@@ -410,7 +410,7 @@ const subjectOf = (name: string): string => name.trim().replace(/ \[[^\]\s]+\]$/
 export function closeStep(tty: string, expect: string, deps: Deps, tab: string, after = ''): string {
   const line = (verb: string): string => `\n\n   \`\`\`\n   ${LAUNCHER} ${verb} --tty ${tty} --expect-title "${expect}"\n   \`\`\``
   if ((deps.paneWindow ?? tmuxWindow)(tty) === 0) {
-    return `**TAKE WINDOW 0**, nothing asked of the operator: your predecessor runs in window 0 of your home session. Run at once, with \`timeout: 600000\`; it waits for its « handed over », or five minutes of an idle transcript, then ends it and moves your window to index 0; its \`took window 0\` line is the proof:${line('takeover')}`
+    return `**TAKE WINDOW 0**, nothing asked of the operator: your predecessor runs in window 0 of your home session. Run at once, with \`timeout: 600000\`; it waits for its « handed over », or five minutes of an idle transcript, then for its close gate (three minutes without input of the operator, « succession engagée », a minute for his answer), then ends it and moves your window to index 0; its \`took window 0\` line is the proof, and an exit 3 or 4 kept it: run it again:${line('takeover')}`
   }
   return `${tab}${line('close')}${after}`
 }

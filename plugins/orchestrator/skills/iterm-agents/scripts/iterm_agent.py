@@ -7037,9 +7037,12 @@ GATE_POLL = 2
 # A close the gate holds while the session's module answers: nothing is wrong, it is tried
 # again (close-agent's ticks do so silently). UNSENT_EXIT stays the refusal of anything else.
 GATE_PENDING_EXIT = 4
-# The whole wait of one launcher command, under the 600 s a caller's tool call is given: the
-# gate's bound shrinks to what is left of it once its other waits are counted.
-CLOSE_DEADLINE = int(os.environ.get("ORCHESTRATOR_CLOSE_DEADLINE", "570"))
+# The whole wait of one launcher command, under the time its caller's tool call is given: the
+# gate's bound shrinks to what is left of it once its other waits are counted, and a close the gate
+# still holds then is refused, its ask standing for the next run. A takeover is run with a timeout of
+# 600 s; a close or a rotation with the default of 120 s.
+TAKEOVER_DEADLINE = 570
+CLOSE_DEADLINE = int(os.environ.get("ORCHESTRATOR_CLOSE_DEADLINE", "110"))
 LAUNCHED = time.time()
 # The ask and the « go » the last await_gate returned on: re-read just before the kill.
 GATE_LAST = {}
@@ -7206,7 +7209,8 @@ def await_gate(what, tty, sid, transcript, bound=None, sleep=time.sleep, clock=t
     gate, which is said: the check of its prompt alone. Answers how it was released."""
     GATE_LAST.clear()
     bound = GATE_WAIT if bound is None else bound
-    bound = min(bound, max(0, LAUNCHED + CLOSE_DEADLINE - INPUT_WAIT - time.time()))
+    deadline = TAKEOVER_DEADLINE if what == "takeover" else CLOSE_DEADLINE
+    bound = min(bound, max(0, LAUNCHED + deadline - INPUT_WAIT - time.time()))
     if not sid or not GATE_SID.fullmatch(sid):
         print("%s: no close gate for the session on %s: its session id cannot be read, so only "
               "the check of its prompt runs" % (what, tty), file=sys.stderr)

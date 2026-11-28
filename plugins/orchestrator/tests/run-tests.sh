@@ -6703,7 +6703,13 @@ import os
 calls = []
 ia.DRY_RUN = False
 ia.pane_tab_tty = lambda tty: tty
-ia.close_host_tty = lambda tty, strict=False: ('orch-suite', ([['0', '/dev/ttys905']], ''), '/dev/ttys905')
+# With HT_GROWN, the server lists a window more once read a first time: one the session opened meanwhile.
+read_host = []
+def close_host_tty(tty, strict=False):
+    read_host.append(1)
+    panes = [['0', '/dev/ttys905']] + ([['1', '/dev/ttys908']] if os.environ.get('HT_GROWN') and len(read_host) > 1 else [])
+    return ('orch-suite', (panes, ''), '/dev/ttys905')
+ia.close_host_tty = close_host_tty
 ia.host_clis_on = lambda tty, strict=False: ['4242']
 ia.host_cli_cwd = lambda tty: None
 ia.recorded_pids = lambda ttys: []
@@ -6715,6 +6721,7 @@ def tmux_out(args, what):
 ia.tmux_out = tmux_out
 def close_home_tab(tty, socket, expect, listed, end_agents):
     calls.append('end ' + socket)
+    print('windows=%d' % len(listed[0]))
     print('closed 1 session on ' + tty)
 ia.close_home_tab = close_home_tab
 # The close gate's harness: the session's id when GATE_RS names one, its gate released when GATE_GO.
@@ -6738,6 +6745,9 @@ res=$(hometab_close "$PEMPTY")
 check "and one whose window 0 shows the placeholder alone ends its server as before" \
   "closed 1 session on /dev/ttys904|calls=-L orch-suite capture-pane -p -e -t home:0|end orch-suite" \
   "$(printf '%s\n' "$res" | grep '^closed')|$(printf '%s\n' "$res" | grep '^calls=')"
+res=$(HT_GROWN=1 hometab_close "$PEMPTY")
+check "a home tab's server is read again after the waits: a window its session opened meanwhile is known to its end" "windows=2" \
+  "$(printf '%s\n' "$res" | grep '^windows=')"
 # A dictation (/voice) draws the words it still hears faint, as the placeholder is drawn, and says
 # below the box that it records (« REC » in tap mode) or transcribes: that box holds his text.
 PDICTATE="$PRULE Orch: x
@@ -6856,6 +6866,26 @@ first = ia.gate_ask('sid-1', 'close', 1795000000.0)
 ia.gate_write(ia.gate_paths('sid-1')[1], dict(v=1, sid='sid-1', ask_at=first['at'], phase='expired', notice_at=None, why='x', seen_at=first['at']))
 again = ia.gate_ask('sid-1', 'close', 1795000100.0)
 print('new' if again['at'] != first['at'] else 'kept')")"
+# A close is run with the default 120 s of a tool call, a takeover with 600 s: the gate's wait
+# stops where the command's deadline leaves no room, refused, never cut by its caller's timeout.
+check "the gate's wait ends within the command's deadline: a close that ran 100 s refuses at once, a takeover waits on" "exit=4|wait" \
+  "$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
+import time
+ia.LAUNCHED = time.time() - 100
+ia.gate_write(ia.gate_paths('sid-1')[2], dict(v=1, sid='sid-1', at='2026-11-28T11:00:00.000Z'))
+try:
+    ia.await_gate('close', '/dev/ttys901', 'sid-1', lambda: None, bound=540, sleep=lambda s: None)
+except SystemExit as e:
+    print('exit=%s' % e.code, end='|')
+calls = []
+def sleep(s):
+    calls.append(s)
+    if len(calls) > 3:
+        raise KeyboardInterrupt
+try:
+    ia.await_gate('takeover', '/dev/ttys901', 'sid-1', lambda: None, bound=540, sleep=sleep)
+except KeyboardInterrupt:
+    print('wait')" 2>/dev/null)"
 # A release then his input before the kill: the gate is asked again from a look after it, and
 # the « go » is read once more at the end, so what he sends after a release takes it back.
 check "the gate again after text seen in his prompt, from a look after it; a « go » taken back before the kill sends it to the gate again" \
@@ -6874,6 +6904,42 @@ def gate_holds():
 ia.await_gate, ia.await_unsent, ia.gate_holds = await_gate, await_unsent, gate_holds
 typed = ia.gated_unsent('close', '/dev/ttys901', 'sid-1', lambda: None, lambda: '')
 print(','.join(calls) + '|' + str(typed))")"
+# The session id a takeover gates on is read in its host's registry under that host's own plan.
+check "the gate's session id is read in the registry of the host's own plan, not the caller's" "sid-other|" \
+  "$(P1="$WORK/gate-plan1" P2="$WORK/gate-plan2"; rm -rf "$P1" "$P2"; mkdir -p "$P1/sessions" "$P2/sessions"
+     printf '{"sessionId": "sid-other"}' > "$P2/sessions/4242.json"
+     CLAUDE_CONFIG_DIR="$P1" P2="$P2" ipy "
+import os
+ia.host_cli_on = lambda tty: '4242'
+ia.process_config = lambda pid: os.environ['P2']
+print(ia.gate_sid('/dev/ttys966', sleep=lambda s: None), end='|')
+ia.process_config = lambda pid: None
+print(ia.gate_sid('/dev/ttys966', sleep=lambda s: None))")"
+# One contract, two languages: the launcher's ask read by the module's parser, the paths the same
+# on both sides, and a state the module's own step writes releasing the launcher's wait.
+gate_ts() { rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
+import time
+ask = ia.gate_ask('sid-1', 'close', time.time())
+ia.gate_write(ia.gate_paths('sid-1')[2], dict(v=1, sid='sid-1', at=ask['at']))
+print(' '.join(ia.gate_paths('a/b c')))" >"$WORK/gate-py-paths"
+  node --experimental-strip-types --no-warnings --input-type=module -e "
+import { readFileSync, writeFileSync } from 'node:fs'
+import { parseGateAsk, gateAskPath, gateStatePath, gateHerePath } from '$ROOT/core/close-gate.ts'
+import { stepGate } from '$ROOT/hooks/close-gate.ts'
+const store = '$GMOD/store'
+const ask = parseGateAsk(readFileSync(gateAskPath(store, 'sid-1'), 'utf8'))
+const py = readFileSync('$WORK/gate-py-paths', 'utf8').trim()
+const ts = [gateAskPath(store, 'a/b c'), gateStatePath(store, 'a/b c'), gateHerePath(store, 'a/b c')].join(' ')
+const now = Date.now()
+const facts = (at) => ({ now: at, askAt: ask.at, spoken: { at: now - 10 * 60_000, text: '' }, box: '' })
+let state = stepGate(null, facts(now - 61_000), 'sid-1').state
+state = stepGate(state, facts(now), 'sid-1').state
+writeFileSync(gateStatePath(store, 'sid-1'), JSON.stringify(state))
+process.stdout.write([ask.sid + ' ' + ask.by, py, ts === py ? 'same' : 'differ:' + ts].join('|') + '|')" 2>&1
+  ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
+print(ia.await_gate('close', '/dev/ttys901', 'sid-1', lambda: None, bound=5, sleep=lambda s: None))" 2>&1; }
+check "the launcher's ask parses in the module, both name the same files, and the module's « go » releases the launcher" \
+  "sid-1 close|$GMOD/store/close-gate/a_b_c.ask $GMOD/store/close-gate/a_b_c.state $GMOD/store/close-gate/a_b_c.here|same|go" "$(gate_ts)"
 check "the « go » read before the kill holds while its state still says go for its ask, and not once taken back" "True|True|False" \
   "$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
 print(ia.gate_holds(), end='|')
@@ -6944,11 +7010,29 @@ ia.recorded_pids = lambda ttys: []
 ia.name_lingering = lambda pids: None
 ia.terminal_for = lambda tty: ia.ITERM
 ia.close_tab = lambda tty, expect: closed.append(tty)
+# The close gate's harness: the session's id when GATE_RS names one, its module there and silent.
+if os.environ.get('GATE_RS'):
+    ia.rotated_session = lambda tty: os.environ['GATE_RS']
+    ia.gate_write(ia.gate_paths(os.environ['GATE_RS'])[2], {'v': 1, 'sid': os.environ['GATE_RS'], 'at': '2026-11-28T11:00:00.000Z'})
 try:
-    ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys906', '--expect-title', 'Agent: x', '--keep-checkout']))
+    if mode == 'rotate':
+        # A rotation's close of its old session, its replacement spawned on /dev/ttys907.
+        ia.refuse_recycled = lambda made, old, after: None
+        ia.presence = lambda old: ('same', 'the session read before the spawn')
+        ia.finish_rotation({'tty': '/dev/ttys907', 'terminal': None}, {'tty': '/dev/ttys906', 'window': False, 'session': 's-old', 'title': '', 'expect': 'Agent: x', 'closing': False, 'host': None, 'host_tty': '/dev/ttys906'}, None)
+    else:
+        ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys906', '--expect-title', 'Agent: x', '--keep-checkout']))
 except SystemExit as e:
     print('exit=%s' % e.code)
 print('closed=' + ','.join(closed))" 2>&1; }
+# The gate holds a close outside any home session too (an agent's tab, the module's close of it),
+# and a rotation's close of its old session: refused, nothing closed, the replacement kept.
+res=$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ORCHESTRATOR_GATE_WAIT=0 GATE_RS=sid-9 iterm_close empty)
+check "the close of an agent's tab its gate has not released refuses, as pending: nothing closed" "1|exit=4|closed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the close gate of the session on /dev/ttys906 has not released it')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"
+res=$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ORCHESTRATOR_GATE_WAIT=0 GATE_RS=sid-9 iterm_close rotate)
+check "a rotation whose old session's gate has not released it keeps both: its close refused before it ended anything" "1|1|closed=" \
+  "$(printf '%s\n' "$res" | grep -c 'the close gate of the session on /dev/ttys906 has not released it')|$(printf '%s\n' "$res" | grep -c 'the old session on /dev/ttys906 was not closed: its close refused before it ended anything')|$(printf '%s\n' "$res" | grep '^closed=')"
 res=$(iterm_close typed)
 check "close of an iTerm2 tab whose prompt holds his text: refused, nothing closed" "1|exit=3|closed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys906 still holds text .*His text: «ma réponse»$')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"

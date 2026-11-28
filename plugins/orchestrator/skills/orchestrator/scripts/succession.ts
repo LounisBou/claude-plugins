@@ -979,9 +979,9 @@ export function tmuxWindow(tty: string): number | undefined {
 /** The launcher's verb that closes the predecessor's place: `takeover` for window 0 of a home session, `close` for a tab. */
 export function closeVerb(tty: string, paneWindow: (tty: string) => number | undefined): { verb: string; where: string } {
   if (tty !== 'none' && paneWindow(tty) === 0) {
-    return { verb: 'takeover', where: 'window 0 of a home session: run it at once with `timeout: 600000`; it waits for the predecessor\'s « handed over » on its transcript, or five minutes of an idle transcript, says which, then kills it and moves yours to index 0' }
+    return { verb: 'takeover', where: 'window 0 of a home session: run it at once with `timeout: 600000`; it waits for the predecessor\'s « handed over » on its transcript, or five minutes of an idle transcript, says which, then for its close gate (three minutes without input of the operator, « succession engagée » shown there, a minute for his answer), then kills it and moves yours to index 0; an exit 3 or 4 kept it: run the takeover again' }
   }
-  return { verb: 'close', where: 'a tab: first wait for its « handed over »; five minutes without it, read its screen with `screen --tty` and close on a prompt with nothing in flight, never while it may still be writing' }
+  return { verb: 'close', where: 'a tab: first wait for its « handed over »; five minutes without it, read its screen with `screen --tty` and close on a prompt with nothing in flight, never while it may still be writing; the close waits for its close gate, and an exit 3 or 4 kept the tab: run the close again' }
 }
 
 /**

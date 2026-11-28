@@ -49,7 +49,7 @@ type Over = {
   closeFails?: boolean
   // Its `close` refuses on the agent's prompt (exit 3) while this holds the operator's text, its bound of the wait recorded in `inputWaits`.
   unsent?: { text: string | null; inputWaits: (string | undefined)[] }
-  gate?: { pending: number; gateWaits: (string | undefined)[] }
+  closeGate?: { pending: number; gateWaits: (string | undefined)[] }
   // Whether `dispatch-record.sh cost` fails.
   costFails?: boolean
   // What `git status --porcelain` prints in an agent's checkout, and how many commits `git rev-list` counts unpushed.
@@ -132,9 +132,9 @@ function fake(over: Over = {}) {
         if (argv[0] === 'bash' && argv[2] === 'list') return listed === null ? { exitCode: 1, stdout: '', stderr: 'no terminal' } : { exitCode: 0, stdout: listed ?? '', stderr: '' }
         if (argv[0] === 'bash' && argv[2] === 'close') {
           over.unsent?.inputWaits.push(init?.env?.['ORCHESTRATOR_INPUT_WAIT'])
-          over.gate?.gateWaits.push(init?.env?.['ORCHESTRATOR_GATE_WAIT'])
-          if (over.gate !== undefined && over.gate.pending > 0) {
-            over.gate.pending--
+          over.closeGate?.gateWaits.push(init?.env?.['ORCHESTRATOR_GATE_WAIT'])
+          if (over.closeGate !== undefined && over.closeGate.pending > 0) {
+            over.closeGate.pending--
             return { exitCode: 4, stdout: '', stderr: `ERROR: close: refused: the close gate of the session on ${argv[4]} has not released it after 0s (waiting for its module to answer). Run this close again later (exit 4)` }
           }
           if (over.unsent?.text != null) return { exitCode: 3, stdout: '', stderr: `close: the prompt on ${argv[4]} holds text the operator typed and has not sent: waiting up to 0s for it to be sent or cleared\nERROR: close: refused: the prompt on ${argv[4]} still holds text the operator typed and has not sent, after 0s: the tab is kept, nothing was closed. His text: «${over.unsent.text}»` }
@@ -658,7 +658,7 @@ test('a close refused on the agent\'s prompt waits for no text, is told once wit
 
 test('a close its gate holds is tried again at each tick with no wait and no line, then closed once released', async () => {
   const gate = { pending: 2, gateWaits: [] as (string | undefined)[] }
-  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n`, ...P17_DONE }, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17'), gate })
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n`, ...P17_DONE }, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17'), closeGate: gate })
   const told = new Set<string>()
   const woke = await prWake(world.dollar, told)
   expect(woke.lines).toEqual([closedLine('acme/app#17', 'is Ready')])
