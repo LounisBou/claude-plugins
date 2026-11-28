@@ -7112,21 +7112,23 @@ def gate_sid(tty, tries=2, sleep=time.sleep):
     still cannot be read: a close is never refused for a reading that fails here, the check of
     its prompt standing, and await_gate says that no gate ran."""
     GATE_UNREAD.discard(tty)
-    pid = None
+    unread = False
     for attempt in range(tries):
         try:
             pid = host_cli_on(tty)
             # Its registry is read under its own plan, which a successor moved to another one is not on.
             with on_plan(process_config(pid) if str(pid).isdigit() else None):
                 sid = rotated_session(tty) or ""
+                # A registry the host wrote but whose id is not read: a session runs there, ungated.
+                unread = bool(pid) and str(pid).isdigit() and os.path.exists(
+                    os.path.join(host_config_dir(), "sessions", "%s.json" % pid))
         except Exception:
-            sid = ""
+            sid, unread = "", True
         if sid:
             return sid
         if attempt < tries - 1:
             sleep(1)
-    # A host runs there and its id stays unread: no gate can run, which await_gate says.
-    if pid:
+    if unread:
         GATE_UNREAD.add(tty)
     return ""
 
@@ -7219,7 +7221,7 @@ def await_gate(what, tty, sid, transcript, bound=None, sleep=time.sleep, clock=t
     deadline = TAKEOVER_DEADLINE if what == "takeover" else CLOSE_DEADLINE
     bound = min(bound, max(0, LAUNCHED + deadline - INPUT_WAIT - time.time()))
     if not sid or not GATE_SID.fullmatch(sid):
-        if GATE_UNREAD or sid:
+        if tty in GATE_UNREAD or sid:
             print("%s: no close gate for the session on %s: its session id cannot be read, so "
                   "only the check of its prompt runs" % (what, tty), file=sys.stderr)
         return "none"

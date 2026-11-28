@@ -105,7 +105,7 @@ test('the end is asked by a call and, when the turn completes after the rename, 
   expect(await handlers['tool.call:end'](fx.dollar, {})).toEqual({ result: 'This session ends once its close gate releases it, after this turn: three minutes without input of the operator, then « succession engagée » shown and a minute for his answer.' })
   expect(fx.runs).toEqual([])
   await handlers['turn.complete'](fx.dollar, {}, pass)
-  // The orchestrator's ruling on item 13 of claude-plugins#671: the exit is the close gate's, on its « go ».
+  // The exit is the close gate's, on its « go »: end_session no longer kills the session itself.
   expect(fx.runs).toEqual([{ command: 'rename', args: 'Orch: phase-3' }])
   const asks = [...fx.written.values()].filter(text => text.includes('"by":"end_session"'))
   expect(asks.length).toBe(1)
@@ -150,7 +150,7 @@ test('no resume on an interrupted turn, for a subagent, or for a session that en
   await handlers['tool.call'](fx.dollar, { name: 'Orch: belt' })
   await handlers['tool.call:end'](fx.dollar, {})
   await handlers['turn.complete'](fx.dollar, { isAborted: false }, pass)
-  // The exit is the close gate's, on its « go » (the orchestrator's ruling on item 13 of claude-plugins#671).
+  // The exit is the close gate's, on its « go »: end_session no longer kills the session itself.
   expect(fx.order).toEqual(['command:rename'])
   expect(fx.submits).toEqual([])
 })
@@ -516,7 +516,7 @@ test('a coordinator moves into its home session at its rename, and a session tha
   await ending.handlers['tool.call:end'](fy.dollar, {})
   await ending.handlers['turn.complete'](fy.dollar, {}, pass)
   expect(fy.processes).toEqual([])
-  // The exit is the close gate's, on its « go » (the orchestrator's ruling on item 13 of claude-plugins#671).
+  // The exit is the close gate's, on its « go »: end_session no longer kills the session itself.
   expect(fy.order).toEqual(['command:rename'])
 })
 

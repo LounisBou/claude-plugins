@@ -6745,7 +6745,7 @@ res=$(hometab_close "$PEMPTY")
 check "and one whose window 0 shows the placeholder alone ends its server as before" \
   "closed 1 session on /dev/ttys904|calls=-L orch-suite capture-pane -p -e -t home:0|end orch-suite" \
   "$(printf '%s\n' "$res" | grep '^closed')|$(printf '%s\n' "$res" | grep '^calls=')"
-res=$(HT_GROWN=1 hometab_close "$PEMPTY")
+res=$(HT_GROWN=1 GATE_RS=sid-grown GATE_GO=1 hometab_close "$PEMPTY")
 check "a home tab's server is read again after the waits: a window its session opened meanwhile is known to its end" "windows=2" \
   "$(printf '%s\n' "$res" | grep '^windows=')"
 # A dictation (/voice) draws the words it still hears faint, as the placeholder is drawn, and says
@@ -6865,15 +6865,24 @@ check "a session whose id is not read has no gate, which is said: the check of i
 res=$(gate nohost)
 check "with no host on the tty there is no session to gate, and nothing is said" "0|none" \
   "$(printf '%s\n' "$res" | grep -c 'no close gate')|$(printf '%s\n' "$res" | tail -1)"
-check "gate_sid marks a tty whose host runs and whose id stays unread, and only that one" "|1||False" \
-  "$(ipy "
+check "gate_sid marks a tty whose host wrote a registry with no id it reads, or whose reading fails, and no other" "|1||False||False||True" \
+  "$(rm -rf "$WORK/gate-unread"; mkdir -p "$WORK/gate-unread/sessions"; printf '{"name": "x"}' > "$WORK/gate-unread/sessions/4242.json"
+CLAUDE_CONFIG_DIR="$WORK/gate-unread" ipy "
+ia.process_config = lambda pid: None
 ia.host_cli_on = lambda tty: '4242'
-ia.rotated_session = lambda tty: ''
 print(ia.gate_sid('/dev/ttys901', sleep=lambda s: None), end='|')
 print(len(ia.GATE_UNREAD), end='|')
 ia.host_cli_on = lambda tty: None
 print(ia.gate_sid('/dev/ttys902', sleep=lambda s: None), end='|')
-print('/dev/ttys902' in ia.GATE_UNREAD)")"
+print('/dev/ttys902' in ia.GATE_UNREAD, end='|')
+ia.host_cli_on = lambda tty: '4343'
+print(ia.gate_sid('/dev/ttys903', sleep=lambda s: None), end='|')
+print('/dev/ttys903' in ia.GATE_UNREAD, end='|')
+def boom(tty):
+    raise OSError('ps could not be run')
+ia.host_cli_on = boom
+print(ia.gate_sid('/dev/ttys904', sleep=lambda s: None), end='|')
+print('/dev/ttys904' in ia.GATE_UNREAD)")"
 check "an ask whose release expired is never reused: the next close asks anew" "new" \
   "$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
 first = ia.gate_ask('sid-1', 'close', 1795000000.0)
@@ -7682,6 +7691,8 @@ ia.cmd_spawn = lambda argv, pair_from='', old_tty='', made=None: None
 ia.session_title = lambda tty, what='close': 'T'
 # No host identity: the close's proof is wait_gone's, stubbed above, and no real pid is read.
 ia.host_identity = lambda t: None
+# The close gate has its own specs: here the close is the checkout's, released at once.
+ia.await_gate = lambda *a, **k: 'none'
 if os.environ.get('CONV_TRANSCRIPT'):
     closed = []
     _close_tab = ia.close_tab
