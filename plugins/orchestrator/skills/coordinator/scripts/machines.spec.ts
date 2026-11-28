@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
-import { fixture, type Fixture } from './fixture.ts'
+import { STALE_MS } from '../../../core/store-io.ts'
+import { listArgv, listedHomes } from '../../../hooks/remote-view.ts'
+import { fixture, NOW, type Fixture } from './fixture.ts'
 import { main } from './machines.ts'
 import type { RunResult } from './context.ts'
 
@@ -59,7 +63,7 @@ describe('machine-add', () => {
     assert.equal(existsSync(`${f.file}.lock`), false)
     // The probe asks for no password and runs `hostname -s` alone.
     const probe = f.runs.find(run => run[0] === '/usr/bin/ssh')!
-    assert.deepEqual(probe.slice(1, 3), ['-o', 'BatchMode=yes'])
+    assert.deepEqual(probe.slice(1, 5), ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes'])
     assert.deepEqual(probe.slice(-2), [DEST, 'hostname -s'])
   })
 
@@ -88,5 +92,53 @@ describe('machine-add', () => {
     const shape = machineFixture(ok('mini-tech2\n'))
     for (const args of [['mini-tech2', '-oProxyCommand=x'], ['a/b', DEST], ['mini-tech2'], ['mini-tech2', DEST, 'extra']]) assert.equal(main(shape.ctx, args), 1)
     assert.equal(shape.runs.length, 0)
+  })
+
+  it('respects a lock another writer holds: refused, nothing written, its lock left', () => {
+    const f = machineFixture(ok('mini-tech2\n'))
+    mkdirSync(f.state, { recursive: true })
+    writeFileSync(`${f.file}.lock`, '1\n')
+    assert.equal(main(f.ctx, ['mini-tech2', DEST]), 1)
+    assert.match(f.err.join('\n'), /stayed locked by another process/)
+    assert.equal(existsSync(f.file), false)
+    assert.equal(existsSync(`${f.file}.lock`), true)
+  })
+
+  it('takes over a lock older than the store\'s bound, its holder killed, and writes', () => {
+    const f = machineFixture(ok('mini-tech2\n'))
+    mkdirSync(f.state, { recursive: true })
+    writeFileSync(`${f.file}.lock`, '1\n')
+    const old = new Date(NOW.getTime() - STALE_MS - 1000)
+    utimesSync(`${f.file}.lock`, old, old)
+    assert.equal(main(f.ctx, ['mini-tech2', DEST]), 0)
+    assert.deepEqual(machines(f.file), { version: 1, machines: { 'mini-tech2': DEST } })
+    assert.equal(existsSync(`${f.file}.lock`), false)
+  })
+})
+
+// The listing of a machine's home servers as the remote runs it: ssh hands its last word to the
+// user's shell, which hands the line to a login zsh. A stand-in tmux answers has-session for the
+// one server that holds `home`. Run where zsh is installed.
+const zsh = spawnSync('sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).status === 0
+describe('the home servers listing', { skip: zsh ? false : 'no zsh on this machine' }, () => {
+  it('names the orch servers that hold a home session, and no other', () => {
+    const root = mkdtempSync(join(tmpdir(), 'list-homes-'))
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'tmux'), '#!/bin/sh\n[ "$1 $2 $3 $4 $5" = "-L orch-0a0b0c0d has-session -t home" ]\n')
+    chmodSync(join(bin, 'tmux'), 0o755)
+    // The login zsh's own profile, read after the system's, puts the stand-in first.
+    writeFileSync(join(root, '.zprofile'), `path=(${bin} $path)\n`)
+    const uid = spawnSync('id', ['-u'], { encoding: 'utf8' }).stdout.trim()
+    const sockets = join(root, 'sockets', `tmux-${uid}`)
+    mkdirSync(sockets, { recursive: true })
+    for (const name of ['orch-0a0b0c0d', 'orch-1b2c3d4e', 'other']) writeFileSync(join(sockets, name), '')
+    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, TMUX_TMPDIR: join(root, 'sockets') }
+    for (const shell of ['sh', 'zsh']) {
+      const ran = spawnSync(shell, ['-c', listArgv('izno').at(-1)!], { encoding: 'utf8', env })
+      assert.equal(ran.status, 0, ran.stderr)
+      assert.deepEqual(listedHomes(ran.stdout), ['orch-0a0b0c0d'])
+    }
+    rmSync(root, { recursive: true, force: true })
   })
 })

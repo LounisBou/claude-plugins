@@ -12,7 +12,7 @@
 // files it decides, written by code only: a machine the rows name and the file does not is looked
 // for among this Mac's ssh aliases and the logins of ~/.env whose name is the machine's, each kept
 // only once ssh to it answers with that machine's host name (a destination given at run time is
-// checked the same way, coordinator.sh machine-add); a machine none proves is a logged line, never
+// checked the same way, machine-add.sh); a machine none proves is a logged line, never
 // a guess. The home servers of every machine the file maps are listed over ssh, so a view rests on
 // its server, not on a fresh row.
 import { HOME_SHAPE, machineLabel, type RemoteRow } from './remote-row.ts'
@@ -31,9 +31,10 @@ export const VIEW_SESSION = 'home'
 const SSH = '/usr/bin/ssh'
 
 // A view lends the remote nothing (no agent, no forwarding) and asks for nothing (no password); a
-// dead link is given up within a minute and a half, so the next tick opens the view again.
+// host key known_hosts does not hold is refused whatever the ssh configuration says; a dead link is
+// given up within a minute and a half, so the next tick opens the view again.
 const SSH_OPTIONS = [
-  '-o', 'BatchMode=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
+  '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
   '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
 ] as const
 

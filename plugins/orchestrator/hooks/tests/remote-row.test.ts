@@ -419,7 +419,10 @@ test('a row received keeps where it came from, for the coordinator\'s word at it
   const chains = mounted()
   const fx = fake()
   await receive(chains, fx.dollar, envelope(rowText(remote()), 'Orch: far', 'bridge:session_02Xy'))
-  expect(parseSender(fx.files.get(`${STORE}/remote-senders/Orch__far`)!)).toMatchObject({ name: 'Orch: far', from: 'bridge:session_02Xy' })
+  const sender = parseSender(fx.files.get(`${STORE}/remote-senders/Orch__far`)!)
+  expect(sender).toMatchObject({ name: 'Orch: far', from: 'bridge:session_02Xy' })
+  // Kept with the time it came, a date read back.
+  expect(Math.abs(Date.now() - Date.parse(sender!.at))).toBeLessThan(60000)
 })
 
 test('a coordinator that started again is learnt from its word: the line consumed, the next row sent to its new address', async () => {

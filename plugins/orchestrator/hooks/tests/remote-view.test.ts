@@ -50,6 +50,8 @@ type World = {
   hosts?: Record<string, string>; homes?: Record<string, string>
   // What another writer does to the files while a destination is probed.
   duringProbe?: (files: Map<string, string>) => void
+  // The destinations whose probe and listing throw, as a run past its bound does.
+  throws?: Set<string>
 }
 
 function fake(world: Partial<World> = {}, file: string | null = machines(), env: Record<string, string> = {}, shared?: Map<string, string>) {
@@ -102,6 +104,7 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
           const dest = argv[argv.length - 2]!
           const remote = argv[argv.length - 1]!
           const answer = (text: string | undefined) => text === undefined ? { exitCode: 255, stdout: '', stderr: 'timeout' } : { ...ok, stdout: text }
+          if (w.throws?.has(dest) && (remote === 'hostname -s' || remote.includes('orch-*(N)'))) throw new Error('timed out')
           if (remote === 'hostname -s') w.duringProbe?.(files)
           if (remote === 'hostname -s') return answer(w.hosts?.[dest] === undefined ? undefined : `${w.hosts[dest]}\n`)
           if (remote.includes('orch-*(N)')) return answer(w.homes?.[dest])
@@ -167,7 +170,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
 })
 
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
-  const options = ['-o', 'BatchMode=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
+  const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
   expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} -CC attach -t home"`])
   expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home"`])
 })
@@ -695,6 +698,20 @@ test('a machine no candidate proves is a line with each candidate\'s answer, the
   expect(probes(fx.runs).length).toBe(4)
 })
 
+test('a probe that throws is that candidate\'s answer: the next one is probed and written', async () => {
+  const fx = withLogin(fake({ hosts: { [FAR_LOCAL]: FAR }, throws: new Set([FAR_DEST]) }, null))
+  await syncViews(fx.dollar, [row({ machine: FAR })], newViewsMemory(), DISCOVER)
+  expect(probes(fx.runs)).toEqual([FAR_DEST, FAR_LOCAL])
+  expect(parseMachines(fx.files.get(FILE)!)).toEqual(new Map([[FAR, FAR_LOCAL]]))
+})
+
+test('a listing that throws on one machine leaves the views of another machine to open', async () => {
+  const fx = fake({ homes: { 'me@minitech': `${OTHER}\n` }, throws: new Set(['izno']) }, machines({ iznoserver: 'izno', minitech: 'me@minitech' }))
+  await syncViews(fx.dollar, [], newViewsMemory(), DISCOVER)
+  expect(opens(fx.runs).length).toBe(1)
+  expect(fx.logged.some(line => line.includes('the home servers of iznoserver could not be listed on izno (no answer)'))).toBe(true)
+})
+
 test('a refused machine file is never written over, and no destination is probed for it', async () => {
   const fx = withLogin(fake({ hosts: { [FAR_DEST]: FAR } }, '{'))
   await syncViews(fx.dollar, [row({ machine: FAR })], newViewsMemory(), DISCOVER)
@@ -754,7 +771,7 @@ test('a listing that fails is a line with ssh\'s answer and is tried again after
 })
 
 test('the probe and the listing ask for no password, start nothing and read the remote only', () => {
-  expect(probeArgv('izno')).toEqual(['/usr/bin/ssh', '-o', 'BatchMode=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
+  expect(probeArgv('izno')).toEqual(['/usr/bin/ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
     '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=8', 'izno', 'hostname -s'])
   const listing = listArgv('izno').at(-1)!
   expect(listing).toContain('has-session -t home')
