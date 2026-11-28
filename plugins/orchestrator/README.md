@@ -263,13 +263,15 @@ the fact.
 
 An orchestrator that runs on another machine keeps its home session on that machine's own home server, with its agents as windows of it; its agents never run here. You see it here through a view: the coordinator's module opens one iTerm2 window per remote home server, a tmux client attached over ssh to that server's `home` session. It finds each machine's ssh destination in `remote-machines.json`, in the state directory (see « The state directory and the data root »). Each tick, a live view is kept, a view that dropped is opened again while its server still runs, and if a second view of one server appears, the module's next tick closes it and keeps the first. Closing a view only detaches your client: nothing ends on the remote, and the orchestrator and its agents keep running. A remote server ends only when its own tab on its own machine is closed. A view holds and kills nothing on the remote.
 
-To add a machine, add its label and its ssh destination (an alias of `~/.ssh/config`, or `user@host`) to `remote-machines.json`:
+Nobody writes `remote-machines.json` by hand. For a machine a row names and the file does not, the coordinator's module tries the `~/.ssh/config` aliases and the `<NAME>_LOGIN` logins of `~/.env` whose name is the machine's, digits or `server` aside (`izno` for IznoServer, `MINITECH` for mini-tech2, a name holding `prod` or `staging` never), each with `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes <destination> hostname -s` (a host key `known_hosts` lacks is refused), and adds the first that answers with the machine's host name. The module log gives each candidate's answer when none does, and the machine is tried again after a bound. A destination this Mac holds nowhere is given once, and written only once it proves the machine the same way:
 
-```json
-{ "version": 1, "machines": { "<label>": "<destination>" } }
+```
+skills/coordinator/scripts/machine-add.sh <machine> <user@host>
 ```
 
-The label is the machine's host name up to its first dot, as the pane shows it; once an orchestrator of that machine runs in its home server, the next tick opens its view. A machine the file does not name gets no view, and the coordinator's module log says so.
+The file reads `{ "version": 1, "machines": { "<label>": "<destination>" } }`, the label the machine's host name up to its first dot, as the pane shows it. The home servers of each machine it maps are listed over ssh once a minute (`tmux has-session -t home` on each `orch-*` server), and each gets its view with no row needed: an idle orchestrator stays visible.
+
+A restarted coordinator keeps the remote rows and tells each remote orchestrator whose row it has ever received that it is there, however it was started and however long that orchestrator was idle, so that their module learns its new address; a hello not delivered is sent again at each reading of its round until it is, or until a row from that orchestrator comes.
 
 ## Uninstall
 

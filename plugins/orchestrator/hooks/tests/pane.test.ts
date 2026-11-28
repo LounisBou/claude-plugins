@@ -12,7 +12,8 @@
 import { expect, test, type Reply } from 'claude-code/testing'
 import { capture, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type FsEntry, type Host, type Noun, type On, type ProcessRunInit, type UiElements } from '../../core/host.ts'
-import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
+import { HELLO_LINE, rowText, type RemoteRow } from '../remote-row.ts'
+import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
 import { readAsked, settle } from '../question.ts'
 import { receiveReplyAck, resendReplies } from '../remote-asked.ts'
 import { type RoundEntry } from '../round.ts'
@@ -3555,6 +3556,190 @@ test('at a phone\'s width each role\'s line wraps with its role, account and cou
   const drawn = shown(await pane.draw(), 40).join(' ')
   for (const said of ['orchestrator · plan 2', 'auditor · plan 1', '(this session)', 'plan 2 · 1 agent', '30%', '21%', '12%']) expect(drawn).toContain(said)
   expect(await countedRows(pane.draw, 40)).toBe(drawScreen(await pane.draw({ bodyColumns: 40 }), 38).length)
+})
+
+test('a coordinator that starts again keeps the remote rows and tells each remote orchestrator it is there', async () => {
+  const fx = coordinatorSession()
+  const store = `${HOME}/.claude/claude-orchestrator/store`
+  const rowFile = `${store}/remote-rows/Orch__far`
+  const kept = JSON.stringify({
+    name: 'Orch: far', role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null,
+    waiting_since: null, updated_at: new Date().toISOString(), machine: 'IznoServer', repo: null, prs: [], held: null, account: null, agents: null,
+  }) + '\n'
+  fx.files.set(rowFile, kept)
+  fx.files.set(`${store}/remote-senders/Orch__far`, JSON.stringify({ name: 'Orch: far', from: 'bridge:session_02Xy', at: new Date().toISOString() }) + '\n')
+  fx.files.set(`${store}/remote-senders/Orch__old`, JSON.stringify({ name: 'Orch: old', from: 'bridge:session_03Old', at: '2026-01-01T00:00:00Z' }) + '\n')
+  const sent: { to: unknown; text: string }[] = []
+  fx.dollar.session.send = async (args: { to: unknown; text: string }) => {
+    sent.push(args)
+    return { isDelivered: true }
+  }
+  forgetViews()
+  mounted(registerSupervision)
+  await mounted(registerWake).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  // However long an orchestrator was idle, it is told.
+  expect([...sent].sort((a, b) => String(a.to).localeCompare(String(b.to)))).toEqual([
+    { to: 'bridge:session_02Xy', text: HELLO_LINE }, { to: 'bridge:session_03Old', text: HELLO_LINE },
+  ])
+  expect(fx.files.get(rowFile)).toBe(kept)
+  // Told once for the module's life: the round's next reading tells no one again.
+  for (const timer of fx.later.filter(t => t.ms === 30000 && !t.cancelled)) await timer.fn()
+  expect(sent.length).toBe(2)
+  forgetViews()
+})
+
+// A remote orchestrator's address as the coordinator keeps it, for the hello specs.
+function senderFile(fx: Fx, name: string, from: string): void {
+  fx.files.set(`${HOME}/.claude/claude-orchestrator/store/remote-senders/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`, JSON.stringify({ name, from, at: '2026-01-01T00:00:00Z' }) + '\n')
+}
+
+test('a coordinator started by hand, recorded after its start, tells each remote orchestrator it is there at its round\'s next reading', async () => {
+  forgetViews()
+  const fx = fakeDollar({ launchName: null })
+  senderFile(fx, 'Orch: far', 'bridge:session_02Xy')
+  const sent: unknown[] = []
+  fx.dollar.session.send = async (args: { to: unknown; text: string }) => {
+    sent.push(args.to)
+    return { isDelivered: true }
+  }
+  const chain = mounted(registerSupervision).handlers
+  await mounted(registerWake).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  expect(sent).toEqual([])
+  // Renamed and registered as the coordinator (commands/coordinator.md, steps 1 and 3), then a turn ends.
+  fx.files.set(`${SESSIONS}/s-one`, JSON.stringify(row({ role: 'coordinator', name: 'Coord: main' })) + '\n')
+  fx.files.set(RECORD, JSON.stringify({ name: 'Coord: main [abc]', tty: '/dev/ttys001' }))
+  await chain['turn.complete'](fx.dollar, firstTurn, (x: unknown) => x)
+  for (const timer of fx.later.filter(t => t.ms === 30000 && !t.cancelled)) await timer.fn()
+  expect(sent).toEqual(['bridge:session_02Xy'])
+  forgetViews()
+})
+
+test('a hello that rejects or is not delivered is logged once, the next orchestrator is still told, and it is sent again at the next reading', async () => {
+  forgetViews()
+  const fx = coordinatorSession()
+  senderFile(fx, 'Orch: a', 'bridge:session_0Aaa')
+  senderFile(fx, 'Orch: b', 'bridge:session_0Bbb')
+  senderFile(fx, 'Orch: c', 'bridge:session_0Ccc')
+  const sent: unknown[] = []
+  let down = true
+  fx.dollar.session.send = async (args: { to: unknown; text: string }) => {
+    sent.push(args.to)
+    if (down && args.to === 'bridge:session_0Aaa') throw new Error('bridge gone')
+    if (down && args.to === 'bridge:session_0Ccc') return { isDelivered: false, reason: 'HTTP 409' }
+    return { isDelivered: true }
+  }
+  mounted(registerSupervision)
+  const waking = mounted(registerWake).handlers
+  await waking['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  expect([...sent].sort()).toEqual(['bridge:session_0Aaa', 'bridge:session_0Bbb', 'bridge:session_0Ccc'])
+  expect(logged(fx, 'hello: Orch: a was not told at bridge:session_0Aaa: bridge gone')).toBe(true)
+  expect(logged(fx, 'hello: Orch: c was not told at bridge:session_0Ccc: HTTP 409')).toBe(true)
+  const tick = async () => {
+    const timer = fx.later.filter(t => t.ms === 30000 && !t.cancelled).at(-1)
+    expect(timer).toBeDefined()
+    await timer!.fn()
+  }
+  sent.length = 0
+  await tick()
+  // The two failed are sent again, the one told is not; the same failure is not logged twice.
+  expect([...sent].sort()).toEqual(['bridge:session_0Aaa', 'bridge:session_0Ccc'])
+  expect(fx.written.filter(line => line.includes('hello: Orch: a was not told')).length).toBe(1)
+  down = false
+  sent.length = 0
+  await tick()
+  expect([...sent].sort()).toEqual(['bridge:session_0Aaa', 'bridge:session_0Ccc'])
+  sent.length = 0
+  await tick()
+  expect(sent).toEqual([])
+  forgetViews()
+})
+
+test('a row received after the start is a hello no longer needed, and the address it came from is told at the next start', async () => {
+  forgetViews()
+  const fx = coordinatorSession()
+  const sent: unknown[] = []
+  fx.dollar.session.send = async (args: { to: unknown; text: string }) => {
+    sent.push(args.to)
+    return { isDelivered: true }
+  }
+  const chain = mounted(registerSupervision).handlers
+  const waking = mounted(registerWake).handlers
+  await waking['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  const remote = {
+    name: 'Orch: far', role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null,
+    waiting_since: null, updated_at: new Date().toISOString(), machine: 'IznoServer', repo: null, prs: [], held: null, account: null, agents: null,
+  }
+  const envelope = `<cross-session-message from="bridge:session_02Xy" from-name="Orch: far" from-mode="prompting">\n${rowText(remote as RemoteRow)}\n</cross-session-message>`
+  expect(await chain['session.receive'](fx.dollar, { origin: { kind: 'peer' }, text: envelope }, (x: unknown) => ({ passed: x }))).toEqual({ consumed: 'orchestrator: a supervision row, stored' })
+  const kept = fx.files.get(`${HOME}/.claude/claude-orchestrator/store/remote-senders/Orch__far`)
+  expect(kept).toBeDefined()
+  expect(Math.abs(Date.now() - Date.parse(JSON.parse(kept!).at))).toBeLessThan(60000)
+  for (const timer of fx.later.filter(t => t.ms === 30000 && !t.cancelled)) await timer.fn()
+  expect(sent).toEqual([])
+  // A coordinator that starts again, the module loaded afresh, tells the address the row came from.
+  forgetViews()
+  const next = successorOf(fx)
+  next.dollar.session.send = fx.dollar.session.send
+  mounted(registerSupervision)
+  await mounted(registerWake).handlers['session.start'](next.dollar, startEvent, (x: unknown) => x)
+  expect(sent).toEqual(['bridge:session_02Xy'])
+  forgetViews()
+})
+
+// The coordinator's wake over a remote machine whose ssh answers: `hostname -s` through `dest` prints
+// IznoServer, the listing of its home servers prints `homes`. Each such run is in `asked`.
+function wakeOverSsh(dest: string, homes: string) {
+  forgetViews()
+  mounted(registerSupervision)
+  const waking = mounted(registerWake).handlers
+  const fx = coordinatorSession()
+  const asked: string[] = []
+  const run = fx.dollar.process.run
+  Object.assign(fx.dollar.process, {
+    run: (argv: readonly string[], options?: unknown) => {
+      if (argv[0] === '/usr/bin/ssh' && argv.at(-2) === dest && argv.at(-1) === 'hostname -s') {
+        asked.push('probe')
+        return Promise.resolve({ exitCode: 0, stdout: 'IznoServer\n', stderr: '' })
+      }
+      if (argv[0] === '/usr/bin/ssh' && argv.at(-2) === dest && argv.at(-1)!.includes("-name 'orch-*'")) {
+        asked.push('listing')
+        return Promise.resolve({ exitCode: 0, stdout: homes, stderr: '' })
+      }
+      return (run as (a: readonly string[], o?: unknown) => Promise<unknown>)(argv, options)
+    },
+  })
+  const tick = async () => {
+    await waking['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+    const timer = fx.later.filter(t => t.ms === 30000 && !t.cancelled).at(-1)
+    expect(timer).toBeDefined()
+    await timer!.fn()
+  }
+  return { fx, asked, tick, opened: () => fx.ran.filter(line => line.startsWith('osascript -e ')).length }
+}
+
+test('the coordinator\'s wake maps a machine alone: the ssh alias of its name probed, written in the file, its home servers listed, the view opened', async () => {
+  const wake = wakeOverSsh('izno', 'orch-0a0b0c0d\n')
+  const state = `${HOME}/.claude/claude-orchestrator`
+  wake.fx.files.set(`${HOME}/.ssh/config`, 'Host izno\n  User izno\n')
+  wake.fx.files.set(`${state}/store/remote-rows/Orch__far`, JSON.stringify({
+    name: 'Orch: far', role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null,
+    waiting_since: null, updated_at: new Date().toISOString(), machine: 'IznoServer', repo: null, prs: [], held: null, account: null, agents: null,
+  }) + '\n')
+  await wake.tick()
+  expect(wake.asked).toEqual(['probe', 'listing'])
+  expect(JSON.parse(wake.fx.files.get(`${state}/remote-machines.json`)!)).toEqual({ version: 1, machines: { iznoserver: 'izno' } })
+  expect(wake.opened()).toBe(1)
+  forgetViews()
+})
+
+test('the coordinator\'s wake opens the view of a mapped machine\'s home server that no row names', async () => {
+  const wake = wakeOverSsh('izno', 'orch-0a0b0c0d\n')
+  wake.fx.files.set(`${HOME}/.claude/claude-orchestrator/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
+  await wake.tick()
+  expect(wake.asked).toEqual(['listing'])
+  expect(wake.fx.ran.some(line => line.includes('tmux -L orch-0a0b0c0d has-session -t home'))).toBe(true)
+  expect(wake.opened()).toBe(1)
+  forgetViews()
 })
 
 test('the coordinator\'s wake opens a remote orchestrator\'s view once, and a sync that throws still arms the next wake', async () => {

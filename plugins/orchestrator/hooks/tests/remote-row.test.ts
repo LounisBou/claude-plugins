@@ -9,7 +9,7 @@ import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
   ROW_MARKER, ROW_REFRESH_MS, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
-  prsInFlight, rowIsNews, rowSent, UNREACHED_RETRY_MS, type RemoteRow,
+  prsInFlight, rowIsNews, rowSent, UNREACHED_RETRY_MS, HELLO_LINE, parseSender, type RemoteRow,
 } from '../remote-row.ts'
 import { paneRows, sendRow, readRemoteRows, forgetRowRetry, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
@@ -414,6 +414,31 @@ for (const [label, body] of [
     expect(fx.logged.some(l => l.includes('receive: a marked row was refused'))).toBe(true)
   })
 }
+
+test('a row received keeps where it came from, for the coordinator\'s word at its next start', async () => {
+  const chains = mounted()
+  const fx = fake()
+  await receive(chains, fx.dollar, envelope(rowText(remote()), 'Orch: far', 'bridge:session_02Xy'))
+  const sender = parseSender(fx.files.get(`${STORE}/remote-senders/Orch__far`)!)
+  expect(sender).toMatchObject({ name: 'Orch: far', from: 'bridge:session_02Xy' })
+  // Kept with the time it came, a date read back.
+  expect(Math.abs(Date.now() - Date.parse(sender!.at))).toBeLessThan(60000)
+})
+
+test('a coordinator that started again is learnt from its word: the line consumed, the next row sent to its new address', async () => {
+  const chains = mounted()
+  const fx = fake()
+  const { result, queued } = await receive(chains, fx.dollar, envelope(HELLO_LINE, 'Coord: ops', 'bridge:session_09New'))
+  expect(typeof result?.['consumed']).toBe('string')
+  expect(queued.length).toBe(0)
+  await sendRow(fx.dollar, 's-one')
+  expect(fx.sent.map(sent => sent.to)).toEqual(['bridge:session_09New'])
+  // The same line from no coordinator teaches nothing.
+  const other = fake()
+  await receive(mounted(), other.dollar, envelope(HELLO_LINE, 'Orch: someone', 'bridge:session_0Bad'))
+  await sendRow(other.dollar, 's-one')
+  expect(other.sent.map(sent => sent.to)).toEqual([COORD_FROM])
+})
 
 test('the envelope is read for its sender, and a text without one is its own body', () => {
   expect(deliveryOf(envelope('hi', 'Coord: ops', COORD_FROM))).toEqual({ from: COORD_FROM, fromName: 'Coord: ops', body: 'hi' })

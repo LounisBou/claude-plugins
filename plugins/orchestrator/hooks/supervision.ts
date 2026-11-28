@@ -39,6 +39,7 @@ import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textS
 import {
   remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
   remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, UNREACHED_RETRY_MS,
+  senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, type RemoteSender,
   type RemoteRow, type LearntSuccessor, type Delivery,
 } from './remote-row.ts'
 import { qAskLine, qAnswerLine, qAckLine, parseQ, parseQAck, isQ, isQAck, joinLines, splitLines, seqOf, type QAck, type QEvent } from './remote-round.ts'
@@ -1657,11 +1658,12 @@ function stopWake(wake: WakeMemory): void {
   wake.told = false
 }
 
-// One reading: the questions just due, then the answers to send again to another machine. A
-// failure of either is one log line, and the next reading still comes. A timer no longer the one
-// armed reads nothing. A session not told yet is asked first, bounded as a start asks it: one told
-// no coordinator ends the chain, one still untold reads nothing and is asked again at the next
-// reading, and one that ended while it was asked reads nothing.
+// One reading: the questions just due, the answers to send again to another machine, the hellos
+// not delivered yet (announceCoordinator), then the remote views. A failure of any is one log line,
+// and the next reading still comes. A timer no longer the one armed reads nothing. A session not
+// told yet is asked first, bounded as a start asks it: one told no coordinator ends the chain, one
+// still untold reads nothing and is asked again at the next reading, and one that ended while it
+// was asked reads nothing.
 async function wakeTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'prompt' | 'session' | 'ui'>, wake: WakeMemory, timer: unknown, generation: number): Promise<void> {
   if (wake.timer !== timer) return
   wake.timer = null
@@ -1691,7 +1693,13 @@ async function wakeTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
     await logLine($, 'supervision', `round resend: ${messageOf(err)}`)
   }
   try {
-    await syncViews($, await readRemoteRows($), views)
+    const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
+    if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
+  } catch (err) {
+    await logLine($, 'supervision', `hello: ${messageOf(err)}`)
+  }
+  try {
+    await syncViews($, await readRemoteRows($), views, { discover: true, listHomes: true })
   } catch (err) {
     await logLine($, 'views', messageOf(err))
   }
@@ -1925,6 +1933,14 @@ let wake: WakeMemory = { timer: null, generation: 0, told: false }
 // The remote views' retries, lines said and homes seen (remote-view.ts), for the module's life.
 const views = newViewsMemory()
 
+/** The remote views' and the hellos' memory forgotten, as at a module load. */
+export function forgetViews(): void {
+  hellos.clear()
+  views.backoff.clear()
+  views.said.clear()
+  views.homes.clear()
+}
+
 // The pane's memory, module memory that register and the record's reconciliation share, started
 // afresh by register like the wake's.
 let shownPane: PaneMemory = freshPane()
@@ -1963,7 +1979,11 @@ export function registerWake(on: On<Held>): void {
       // A start not told in time is untold: its reading asks again.
       const self = await withDeadline(recordedCoordinator($), RELAY_BOUND_MS)
       if (isDegradedPass(self)) await logLine($, 'supervision', `round wake: did not finish within ${RELAY_BOUND_MS} ms`)
-      else if (typeof self === 'object') await reconcilePaneRecord($)
+      else if (typeof self === 'object') {
+        await reconcilePaneRecord($)
+        const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
+        if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
+      }
       else if (self === 'untold') await logLine($, 'supervision', UNTOLD_LINE)
       armFor($, wake, isDegradedPass(self) ? 'untold' : self)
     } catch (err) {
@@ -3841,9 +3861,39 @@ async function ownRole($: Host<'env' | 'fs' | 'process' | 'session'>): Promise<S
   return walked.known ? roleOf(walked.name) : null
 }
 
+// The coordinator's hello (HELLO_LINE), for the module's life: each remote orchestrator whose row
+// this machine received, by its name and the address it came from, `told` once a hello to it was
+// delivered or a row came from it since the module loaded (it addresses this session already), else
+// the reason its last hello failed, so that a failure that repeats is logged once.
+const hellos = new Map<string, string>()
+const HELLO_TOLD = 'told'
+const helloKey = (sender: RemoteSender) => `${sender.name}\n${sender.from}`
+
+// Each remote orchestrator not told yet that the coordinator is here is told, so that its module
+// learns the address this session answers at: at the start of the recorded coordinator and at each
+// reading of its round, which a coordinator started by hand reaches once it is recorded. One idle
+// however long is told too, and a hello not delivered is sent again at the next reading.
+async function announceCoordinator($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>): Promise<void> {
+  const dir = `${await storeOf($)}/${REMOTE_SENDERS_DIR}`
+  const entries: { name: string; kind: string }[] = await $.fs.list(dir).catch(() => [])
+  for (const entry of entries.slice(0, REMOTE_READ_CAP)) {
+    if (!entry || entry.kind !== 'file' || isTemporary(entry.name)) continue
+    const sender = parseSender(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
+    if (!sender || hellos.get(helloKey(sender)) === HELLO_TOLD) continue
+    const sent = await $.session.send({ to: sender.from, text: HELLO_LINE }).catch((err: unknown): SessionSendResult => ({ isDelivered: false, reason: messageOf(err) }))
+    if (sent?.isDelivered) {
+      hellos.set(helloKey(sender), HELLO_TOLD)
+      continue
+    }
+    const reason = sent?.reason ?? 'no answer'
+    if (hellos.get(helloKey(sender)) !== reason) await logLine($, 'supervision', `hello: ${sender.name} was not told at ${sender.from}: ${reason}: sent again at the next reading`)
+    hellos.set(helloKey(sender), reason)
+  }
+}
+
 // A marked delivery: consumed whatever it holds — the marker is the module's own, never a
 // message for the model — and written as a remote row only when it passes every check.
-async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, body: string): Promise<{ consumed: string }> {
+async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, body: string, from: string | null = null): Promise<{ consumed: string }> {
   const row = parseRemoteRow(body)
   if (!row) {
     await logLine($, 'supervision', `receive: a marked row was refused (${body.length} characters)`)
@@ -3857,6 +3907,13 @@ async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>
     // The lock stayed held, or the write failed: the next row the sender sends is stored instead.
     await logLine($, 'supervision', `receive: a remote row of ${row.name} was not stored: ${messageOf(err)}`)
     return { consumed: 'orchestrator: a supervision row, not stored' }
+  }
+  // Where it came from, for the coordinator's word at its next start (announceCoordinator).
+  if (from) {
+    const sender: RemoteSender = { name: row.name, from, at: new Date().toISOString() }
+    hellos.set(helloKey(sender), HELLO_TOLD)
+    await writeAtomic($, `${await storeOf($)}/${senderKey(row.name)}`, JSON.stringify(sender) + '\n')
+      .catch((err: unknown) => logLine($, 'supervision', `receive: the address of ${row.name} was not kept: ${messageOf(err)}`))
   }
   return { consumed: 'orchestrator: a supervision row, stored' }
 }
@@ -4512,8 +4569,13 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
         const received = await receiveWithdrawal($, withdrawal, peerAddress(delivery))
         if (received) return received
       }
+      // A coordinator that started again: its address is learnt, the line is the module's own.
+      if (isHello(delivery.body)) {
+        if (learnt) await learnCoordinator($, learnt)
+        return { consumed: learnt ? 'orchestrator: the coordinator\'s new address, learnt' : 'orchestrator: a coordinator line from no coordinator, dropped' }
+      }
       if (isMarked(delivery.body)) {
-        const received = await receiveRow($, delivery.body)
+        const received = await receiveRow($, delivery.body, peerAddress(delivery))
         // A remote orchestrator's row is one of the deck's keys.
         await refreshDeck($)
         return received
