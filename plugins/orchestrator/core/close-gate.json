@@ -8,6 +8,7 @@
   "here_suffix": ".here",
   "quiet_ms": 180000,
   "notice_ms": 60000,
+  "go_margin_ms": 60000,
   "tick_ms": 5000,
   "fresh_ms": 20000,
   "ask_stale_ms": 1800000

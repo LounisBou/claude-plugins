@@ -21,6 +21,12 @@ export const CLOSE_GATE_QUIET_MS = 3 * MINUTE
 /** Once « succession engagée » is shown, this long for his answer: « patiente », « vas-y », or silence. */
 export const CLOSE_GATE_NOTICE_MS = 1 * MINUTE
 
+/**
+ * Once released, this long past the notice's minute for the close to come: an ask still standing then is
+ * expired, never released again, and the next close asks anew, with a notice of its own.
+ */
+export const CLOSE_GATE_GO_MARGIN_MS = 1 * MINUTE
+
 /** How often the session's module looks at an ask of its own. */
 export const CLOSE_GATE_TICK_MS = 5_000
 
@@ -40,6 +46,7 @@ export const CLOSE_GATE_CONTRACT = {
   here_suffix: '.here',
   quiet_ms: CLOSE_GATE_QUIET_MS,
   notice_ms: CLOSE_GATE_NOTICE_MS,
+  go_margin_ms: CLOSE_GATE_GO_MARGIN_MS,
   tick_ms: CLOSE_GATE_TICK_MS,
   fresh_ms: CLOSE_GATE_FRESH_MS,
   ask_stale_ms: CLOSE_GATE_ASK_STALE_MS,
@@ -53,8 +60,8 @@ export interface GateAsk {
   readonly by: string
 }
 
-/** Where the gate stands: `wait` (a), `notice` (b, shown at `notice_at`), `go` (c, released). */
-export type GatePhase = 'wait' | 'notice' | 'go'
+/** Where the gate stands: `wait` (a), `notice` (b, shown at `notice_at`), `go` (c, released), `expired` (released, no close came). */
+export type GatePhase = 'wait' | 'notice' | 'go' | 'expired'
 
 export interface GateState {
   readonly v: typeof CLOSE_GATE_VERSION
@@ -63,6 +70,8 @@ export interface GateState {
   readonly ask_at: string
   readonly phase: GatePhase
   readonly notice_at: string | null
+  /** The last look that saw his input under way (text in the box, a box not read, a dialog open), ISO UTC, or null. */
+  readonly input_at: string | null
   /** Why the gate stands where it does, one line for the close's caller to print. */
   readonly why: string
   /** The module's last look, ISO UTC: a state older than CLOSE_GATE_FRESH_MS answers nothing. */
@@ -106,14 +115,16 @@ export function parseGateAsk(text: string): GateAsk | null {
   return typeof sid === 'string' && sid !== '' && stamp(at) && typeof by === 'string' ? { v: CLOSE_GATE_VERSION, sid, at, by } : null
 }
 
-const PHASES: readonly GatePhase[] = ['wait', 'notice', 'go']
+const PHASES: readonly GatePhase[] = ['wait', 'notice', 'go', 'expired']
 
 /** A state file's text as a state, or null: of another version, or not one. */
 export function parseGateState(text: string): GateState | null {
   const o = parsed(text)
   if (!o || o['v'] !== CLOSE_GATE_VERSION) return null
   const { sid, ask_at: askAt, phase, notice_at: noticeAt, why, seen_at: seenAt } = o
+  const inputAt = o['input_at'] ?? null
   if (typeof sid !== 'string' || !stamp(askAt) || !PHASES.includes(phase as GatePhase) || !stamp(seenAt) || typeof why !== 'string') return null
   if (noticeAt !== null && !stamp(noticeAt)) return null
-  return { v: CLOSE_GATE_VERSION, sid, ask_at: askAt, phase: phase as GatePhase, notice_at: noticeAt, why, seen_at: seenAt }
+  if (inputAt !== null && !stamp(inputAt)) return null
+  return { v: CLOSE_GATE_VERSION, sid, ask_at: askAt, phase: phase as GatePhase, notice_at: noticeAt, input_at: inputAt, why, seen_at: seenAt }
 }
