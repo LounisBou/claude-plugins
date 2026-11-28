@@ -5,7 +5,7 @@ roots (core's `orchestration.ts` and `roots.ts`):
 
 - **protected**: `<config dir>/claude-orchestrator/`, or `ORCHESTRATOR_STATE_DIR`. What runs or is
   trusted: `venv/`, the launch files under `prompts/`, `mcp.json`, `models.json`, `routing/`,
-  `config.json`, `quota/` (a reading picks the configuration directory a `--plan auto` spawn runs on), `home-release.log` (the launch script's shell appends to it), the status line tap's files, `sleeping.json`, `coordinator.json` and its lock, `iterm-restart/`, `iterm-order.json`, `remote-machines.json` (it picks the ssh destination of a remote view), `views/` (the launch files iTerm2 runs), and
+  `config.json`, `quota/` (a reading picks the configuration directory a `--plan auto` spawn runs on), `home-release.log` (the launch script's shell appends to it), the status line tap's files, `sleeping.json`, `coordinator.json` and its lock, `iterm-restart/`, `iterm-order.json`, `remote-machines.json` (it picks the ssh destination of a remote view), `remote-machines-proven.json` (the destinations it is written back from), `views/` (the launch files iTerm2 runs), and
   `data-root.json`;
 - **data**: the directory the protected root's `data-root.json` names (`{"version": 1, "dir":
   "<absolute path>"}`), else the protected root. What any session writes. Nothing read there decides
@@ -46,6 +46,7 @@ Python launcher.
 | `deck.json` | data | every session | a view of the store, written only when it differs from the file or the file's stamp is a minute old (`DECK_REFRESH_MS`); format fixed by `hooks/tests/golden-deck.ts` |
 | `sleeping.json`, `coordinator.json` | protected | the coordinator's scripts | under the coordinator's lock |
 | `remote-machines.json` | protected | the coordinator's hooks, adding a machine a remote row names once ssh to an alias or a `~/.env` login of its name answers with its host name, and `machine-add.sh`, the same check on a destination given at run time (remote-view.ts, machines.ts); read by the coordinator's hooks | `{"version": 1, "machines": {"<label>": "<ssh destination>"}}`, read whole, refused whole when a label or a destination is not of its shape; written under `<path>.lock` over the file as it stands then, a refused file never written over |
+| `remote-machines-proven.json` | protected | the coordinator's hooks, copying each entry of `remote-machines.json` it lacks (remote-view.ts keepProven) | the same shape; read by the coordinator's hooks, which write a machine it holds back into `remote-machines.json`, gone or lacking it, once that destination answers again with the machine's host name |
 | `views/<machine>-<socket>.sh` | protected | the coordinator's hooks, opening a remote view | one rename, under `<path>.lock`, held across the process table read again, the server's check and the opening |
 | dispatch records, `records/<session>` | data | `dispatch-record.ts` | under core's lock |
 | `measure/<id>.json` | module | the session's own gauge | one writer, replaced whole in one rename, removed (never emptied) at compaction, kept at session end and pruned by `install.sh` past 90 days; read as unmeasured when empty or partial |
