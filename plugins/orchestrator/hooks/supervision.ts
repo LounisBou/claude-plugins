@@ -1683,12 +1683,8 @@ async function wakeTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
     await logLine($, 'supervision', `round resend: ${messageOf(err)}`)
   }
   try {
-    // Only while the record still names this session: a coordinator ended or replaced says nothing.
-    const self = await withDeadline(recordedCoordinator($), RELAY_BOUND_MS)
-    if (!isDegradedPass(self) && typeof self === 'object' && await recordNamesThis($, self)) {
-      const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
-      if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
-    }
+    const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
+    if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
   } catch (err) {
     await logLine($, 'supervision', `hello: ${messageOf(err)}`)
   }
@@ -1906,22 +1902,6 @@ async function recordedCoordinator($: Host<'env' | 'fs' | 'process' | 'session'>
   return { tty, pid }
 }
 
-// Whether the coordinator's record names this session: its host pid when both carry one, else its
-// tty; a record that names neither, or another session, is not this one's.
-async function recordNamesThis($: Host<'env' | 'fs'>, self: { tty: string | null; pid: string | null }): Promise<boolean> {
-  let record: Record<string, unknown>
-  try {
-    record = JSON.parse(String(await $.fs.read(`${await stateDir($)}/coordinator.json`))) as Record<string, unknown>
-  } catch {
-    return false
-  }
-  const field = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim() : ''
-  const pid = field(record?.['pid'])
-  const tty = field(record?.['tty'])
-  if (pid !== '' && self.pid) return pid === self.pid
-  return tty !== '' && tty === self.tty
-}
-
 // The work in flight the host listed at this session's last stop (classic.Stop: its background
 // tasks and scheduled wake-ups), taken by the relay of the turn's end that follows it: an agent
 // that ends a turn to wait on its subagents or background work is not idle, and its orchestrator
@@ -1982,10 +1962,8 @@ export function registerWake(on: On<Held>): void {
       if (isDegradedPass(self)) await logLine($, 'supervision', `round wake: did not finish within ${RELAY_BOUND_MS} ms`)
       else if (typeof self === 'object') {
         await reconcilePaneRecord($)
-        if (await recordNamesThis($, self)) {
-          const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
-          if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
-        }
+        const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
+        if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
       }
       else if (self === 'untold') await logLine($, 'supervision', UNTOLD_LINE)
       armFor($, wake, isDegradedPass(self) ? 'untold' : self)
