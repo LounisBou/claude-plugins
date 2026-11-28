@@ -1232,3 +1232,155 @@ test('a session that is no agent sends nothing, and says so', async () => {
   expect(fx.sent).toEqual([])
   expect(fx.logged.some(l => l.includes('relay: shell-1 sends nothing: not an agent'))).toBe(true)
 })
+
+// --- a held turn end once its session moved on ----------------------------------------------------
+
+test('a held state another turn already sent is not sent again', async () => {
+  const chains = mounted()
+  const fx = retrying()
+  refusedOnce(fx)
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-1'))
+  await drive(chains, 'turn.start', fx.dollar, {})
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-2'))
+  await drive(chains, 'turn.start', fx.dollar, {})
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(QUESTION, 'turn-3'))
+  expect(fx.sent.length).toBe(2)
+  expect(await fx.fire()).toBe(true)
+  expect(fx.sent.length, fx.sent.map(s => s.text.split('\n')[0]).join(' | ')).toBe(2)
+  expect(fx.logged.some(l => l.includes(`relay: ${AGENT} sends nothing: this state was relayed already`))).toBe(true)
+})
+
+test("a held state sent after a newer one leaves the newer key, so the newer one's repeat sends nothing", async () => {
+  const chains = mounted()
+  const fx = retrying()
+  refusedOnce(fx)
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-1'))
+  await drive(chains, 'turn.start', fx.dollar, {})
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(QUESTION, 'turn-2'))
+  expect(await fx.fire()).toBe(true)
+  expect(fx.sent.length).toBe(2)
+  await drive(chains, 'turn.start', fx.dollar, {})
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(QUESTION, 'turn-3'))
+  expect(fx.sent.length, fx.sent.map(s => s.text.split('\n')[0]).join(' | ')).toBe(2)
+})
+
+test('a later try with no new turn writes the wait its first try could not', async () => {
+  const chains = mounted()
+  const fx = retrying({ walk: 'agent' })
+  const { process } = fx.dollar
+  const run = process.run
+  let refuse = true
+  process.run = async (argv, init) => {
+    if (refuse && argv[0] === 'sh' && argv[2] === 'ps -o ppid=,tty= -p $$') {
+      refuse = false
+      throw new Error(`still running after ${init?.timeoutMs} ms`)
+    }
+    return run(argv, init)
+  }
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY))
+  expect(fx.files.has(WAIT)).toBe(false)
+  expect(await fx.fire()).toBe(true)
+  expect(fx.sent.length).toBe(1)
+  const wait = JSON.parse(fx.files.get(WAIT)!)
+  expect([wait.waiting, wait.blocks]).toEqual(['delivered', 'PR #12'])
+})
+
+test("a first try still sending when a turn starts leaves the new turn's cleared wait", async () => {
+  const chains = mounted()
+  const fx = retrying()
+  const { session } = fx.dollar
+  const send = session.send
+  let release: () => void = () => undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  session.send = async args => {
+    await gate
+    return send(args)
+  }
+  const ended = drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await drive(chains, 'turn.start', fx.dollar, {})
+  expect(JSON.parse(fx.files.get(WAIT)!).waiting).toBeNull()
+  release()
+  await ended
+  expect(fx.sent.length).toBe(1)
+  expect(JSON.parse(fx.files.get(WAIT)!).waiting).toBeNull()
+})
+
+// The host's error, in the transcript's tail only, while `tail` reads the turn that wrote it.
+function stopInTranscript(fx: ReturnType<typeof retrying>) {
+  const transcript = `${HOME}/.claude/projects/-w/s-one.jsonl`
+  const error = JSON.stringify({ type: 'assistant', isApiErrorMessage: true, message: { model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 500 Internal server error.' }] } })
+  const tail = { text: `${error}\n` }
+  const { fs, process } = fx.dollar
+  const list = fs.list
+  const run = process.run
+  Object.assign(fs, { list: async (dir: string) => (dir === `${HOME}/.claude/projects` ? [{ name: '-w', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }] : list(dir)) })
+  const exists = fs.exists
+  fs.exists = async (p: string) => p === transcript || exists(p)
+  process.run = async (argv, init) => (argv[0] === 'tail' && argv[3] === transcript ? { exitCode: 0, stdout: tail.text, stderr: '' } : run(argv, init))
+  return tail
+}
+const STOPPED = `[module] ${AGENT} stopped: API error — 500 Internal server error.`
+
+test('a stop read in the transcript is still sent by a try after a new turn moved the transcript on', async () => {
+  const chains = mounted()
+  const fx = retrying()
+  const tail = stopInTranscript(fx)
+  refusedOnce(fx)
+  await drive(chains, 'turn.complete', fx.dollar, { reason: 'error', isAborted: false, turnId: 'turn-9' })
+  expect(fx.sent).toEqual([])
+  await drive(chains, 'turn.start', fx.dollar, {})
+  tail.text += `${JSON.stringify({ type: 'user', message: { content: 'go on' } })}\n`
+  expect(await fx.fire()).toBe(true)
+  expect(fx.sent.map(s => s.text)).toEqual([STOPPED])
+  expect(await fx.fire()).toBe(false)
+})
+
+test('a stop delivered whose relayed mark cannot be written is never sent again', async () => {
+  const chains = mounted()
+  const fx = retrying()
+  stopInTranscript(fx)
+  const { fs } = fx.dollar
+  const write = fs.write
+  fs.write = async (p: string, text: string) => {
+    if (fx.sent.length > 0 && p.includes('/store/waits/')) throw new Error('disk full')
+    return write(p, text)
+  }
+  await drive(chains, 'turn.complete', fx.dollar, { reason: 'error', isAborted: false, turnId: 'turn-9' })
+  expect(fx.sent.map(s => s.text)).toEqual([STOPPED])
+  expect(fx.later).toEqual([])
+  expect(fx.logged.some(l => l.includes(`relay: ${AGENT}'s turn end was sent, its relayed mark not written: disk full`))).toBe(true)
+})
+
+test("a stop sent by a try after a new turn leaves that turn's wait in place", async () => {
+  const chains = mounted()
+  const fx = retrying()
+  stopInTranscript(fx)
+  refusedOnce(fx)
+  await drive(chains, 'turn.complete', fx.dollar, { reason: 'error', isAborted: false, turnId: 'turn-9' })
+  await drive(chains, 'turn.start', fx.dollar, {})
+  // The new turn waits on its background work, its wait written by its own end.
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Lenses running.\nstatus: waiting — 3 review lenses', 'turn-10'))
+  expect(JSON.parse(fx.files.get(WAIT)!).waiting).toBe('waiting')
+  expect(await fx.fire()).toBe(true)
+  expect(fx.sent.map(s => s.text)).toContain(STOPPED)
+  expect(JSON.parse(fx.files.get(WAIT)!).waiting).toBe('waiting')
+})
+
+test('a try past its bound is said with its session, at the first try and at a later one', { timeoutMs: 20000 }, async () => {
+  const chains = mounted()
+  const fx = retrying()
+  const { session } = fx.dollar
+  // Each send answers past the relay's bound, refused.
+  session.send = async () => {
+    await new Promise(resolve => setTimeout(resolve, 5200))
+    return { isDelivered: false, reason: 'busy' }
+  }
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(QUESTION))
+  expect(fx.logged.some(l => l.includes("relay: session s-one's try 1 did not finish within 5000 ms: it goes on, and a failure is said when it answers")), fx.logged.join(' | ')).toBe(true)
+  // The first try answers: its failure arms the second.
+  await new Promise(resolve => setTimeout(resolve, 400))
+  expect(await fx.fire()).toBe(true)
+  expect(fx.logged.some(l => l.includes("relay: session s-one's try 2 did not finish within 5000 ms: it goes on, and a failure is said when it answers")), fx.logged.join(' | ')).toBe(true)
+  await new Promise(resolve => setTimeout(resolve, 400))
+})
