@@ -4790,8 +4790,12 @@ def cmd_takeover(args):
         seen = await_unsent("takeover", args.tty, read)
         if schedule is None or (schedule.get("went") and not seen):
             break
-        if schedule.get("went"):
-            schedule.update(went=False, busy=time.time())
+        # His box was busy until now: the three minutes run from here; text after the schedule
+        # let it go (silence, or his « vas-y ») starts them again, a notice with them.
+        if seen:
+            schedule["busy"] = time.time()
+            if schedule.get("went"):
+                schedule.update(went=False, go=False, notice=None)
         went = await_succession(args.tty, lambda: transcript_on(args.tty), read,
                                 lambda: notify_succession(pred.window), schedule)
         if went is not None:
@@ -6846,9 +6850,11 @@ UNSENT_KEPT = "the tab is kept, nothing was closed"
 # colours).
 PROMPT_RULE = re.compile("^\\s*\u2500{8,}")
 PROMPT_FIRST = re.compile("^\\S?\u00a0")
-# What the host draws below its box while a dictation (/voice) records or is transcribed, in
-# colours that are not faint: « REC » in tap mode, « Transcribing… » once he stops.
-VOICE_SHOWN = re.compile("(?:^|\\s)\\S?\\s?REC(?:\\s|$)|Transcribing\u2026")
+# What the host draws below its box while a dictation (/voice) records or is transcribed: « REC »
+# in tap mode and « Transcribing… » once he stops, not faint; « listening… », « keep holding… »
+# and, in fullscreen, « processing… », faint, which VOICE_FAINT keeps in a capture read as text.
+VOICE_FAINT = re.compile("(?:^|\\s)(?:listening|keep holding|processing|Transcribing)\u2026")
+VOICE_SHOWN = re.compile("(?:^|\\s)\\S?\\s?REC(?:\\s|$)|" + VOICE_FAINT.pattern)
 # What a box read empty under a dictation holds, for the refusal that shows him his text.
 DICTATING = "(a dictation in progress: its words are not on the screen yet)"
 # The escape sequences a pane's capture carries: a style (SGR), any other CSI, an OSC (a link).
@@ -6895,10 +6901,22 @@ def inverse_after(params, inverse):
 def placeholder_cursor(cells):
     """`cells`, as `(text, faint, inverse)`, with what the host draws faint left out: its
     placeholder and its suggestions, and the inverse cell right before one, its cursor on the
-    placeholder's first letter (the rest of it faint)."""
+    placeholder's first letter (the rest of it faint). A faint run that says a dictation records
+    (VOICE_FAINT) is kept: it tells an empty box from one whose words are still heard."""
+    kept, run = set(), []
+    for i, cell in enumerate(cells + [("end", False, False)]):
+        if cell[1]:
+            run.append(i)
+            continue
+        if cell[0] and run:
+            if VOICE_FAINT.search("".join(cells[j][0] for j in run)):
+                kept.update(run)
+            run = []
     out = []
     for i, (text, faint, inverse) in enumerate(cells):
         if faint:
+            if i in kept:
+                out.append(text)
             continue
         if inverse and text and not text.endswith("\n"):
             after = next((cell for cell in cells[i + 1:] if cell[0]), None)
@@ -6952,12 +6970,14 @@ def typed_input(lines):
         if not (first and PROMPT_RULE.match(lines[start])):
             continue
         body = [lines[start + 1][first.end():]]
-        for line in lines[start + 2:]:
-            if PROMPT_RULE.match(line):
+        below = len(lines)
+        for at in range(start + 2, len(lines)):
+            if PROMPT_RULE.match(lines[at]):
+                below = at + 1
                 break
-            body.append(line)
+            body.append(lines[at])
         text = "\n".join(line.replace("\u00a0", " ").strip() for line in body).strip()
-        if not text and any(VOICE_SHOWN.search(line) for line in lines[start:]):
+        if not text and any(VOICE_SHOWN.search(line) for line in lines[below:]):
             return DICTATING
         return text
     return None
@@ -7047,10 +7067,13 @@ SUCCESSION_QUIET = int(os.environ.get("ORCHESTRATOR_SUCCESSION_QUIET", "180"))
 SUCCESSION_NOTICE = int(os.environ.get("ORCHESTRATOR_SUCCESSION_NOTICE", "60"))
 # The origins a transcript gives a prompt of his: typed at the terminal, or through the bridge.
 OPERATOR_ORIGINS = ("human", "composer", "bridge")
+# A prompt queued while a turn runs is written at once as an `enqueue` with no origin, and as an
+# attachment only when the turn takes it: the host's own messages there are one wrapping tag.
+QUEUED_WRAPPER = re.compile(r"^\s*<([A-Za-z][\w-]*)[\s>][\s\S]*</\1>\s*$")
 GO_WORD = re.compile(r"^vas?[\s-]*y[\s.!]*$", re.I)
 HOLD_WORD = re.compile(r"^patiente?[\s.!]*$", re.I)
-NOTICE_TEXT = ("succession engagée : cette session sera fermée dans 1 min. Répondez « patiente » "
-               "pour la garder, « vas-y » pour fermer tout de suite ; sans réponse, elle est fermée.")
+# Whole on a status line of 80 columns: what each word does and what silence does.
+NOTICE_TEXT = "succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
 # A takeover's own deadline, under the 600 s of the tool call that runs it.
 TAKEOVER_DEADLINE = int(os.environ.get("ORCHESTRATOR_TAKEOVER_DEADLINE", "570"))
 LAUNCHED = time.time()
@@ -7058,31 +7081,47 @@ LAUNCHED = time.time()
 
 def operator_inputs(path):
     """His inputs in the transcript `path`, as `(epoch seconds, text)` in their order: his prompts
-    (typed, or through the bridge) and his answers to a dialog (text ""). None when it cannot be
-    read, or an input of his has no time that can be read: nothing is known old then."""
+    (typed, or through the bridge, sent or queued while a turn runs) and his answers to a dialog
+    (text ""). None when it cannot be read, or an input of his has no time that can be read:
+    nothing is known old then."""
     try:
         lines, _ = conversation_tail.read_tail(path)
     except OSError:
         return None
     out = []
     for line in lines:
-        if '"origin"' not in line and '"answers"' not in line:
+        if '"origin"' not in line and '"answers"' not in line and '"enqueue"' not in line:
             continue
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isSidechain"):
+        if not isinstance(entry, dict) or entry.get("isSidechain") or entry.get("isMeta"):
             continue
-        origin = entry.get("origin")
-        answered = entry.get("toolUseResult")
-        if isinstance(origin, dict) and origin.get("kind") in OPERATOR_ORIGINS \
-                and entry.get("promptSource") != "system" and not entry.get("isMeta"):
-            message = entry.get("message")
-            text = conversation_tail.parts_text(message.get("content") if isinstance(message, dict) else None)
-        elif isinstance(answered, dict) and "answers" in answered:
-            text = ""
-        else:
+        text = None
+        kind = entry.get("type")
+        if kind == "user":
+            origin = entry.get("origin")
+            answered = entry.get("toolUseResult")
+            if isinstance(origin, dict) and origin.get("kind") in OPERATOR_ORIGINS \
+                    and entry.get("promptSource") != "system":
+                message = entry.get("message")
+                text = conversation_tail.parts_text(
+                    message.get("content") if isinstance(message, dict) else None)
+            elif isinstance(answered, dict) and "answers" in answered:
+                text = ""
+        elif kind == "attachment":
+            queued = entry.get("attachment")
+            origin = queued.get("origin") if isinstance(queued, dict) else None
+            if isinstance(origin, dict) and queued.get("type") == "queued_command" \
+                    and origin.get("kind") in OPERATOR_ORIGINS and not queued.get("isMeta"):
+                prompt = queued.get("prompt")
+                text = prompt if isinstance(prompt, str) else conversation_tail.parts_text(prompt)
+        elif kind == "queue-operation" and entry.get("operation") == "enqueue":
+            content = entry.get("content")
+            if isinstance(content, str) and not QUEUED_WRAPPER.match(content):
+                text = content
+        if text is None:
             continue
         moment = conversation_tail.stamp(entry)
         if moment is None:
@@ -7092,8 +7131,8 @@ def operator_inputs(path):
 
 
 def notify_succession(window):
-    """« succession engagée » shown on every client of the home server that views `window`, for
-    the notice's minute: answers how many were shown it."""
+    """« succession engagée » shown on every client of the home server, for the notice's minute,
+    `window` the target its format is read in: answers how many were shown it."""
     clients = tmux_out(["list-clients", "-F", "#{client_name}"], "takeover").split()
     for client in clients:
         tmux_out(["display-message", "-c", client, "-d", str(SUCCESSION_NOTICE * 1000), "-t",
@@ -7101,20 +7140,36 @@ def notify_succession(window):
     return len(clients)
 
 
-def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clock=time.time):
+def refuse_succession(tty, why, late=False):
+    """A takeover's refusal from his schedule, window 0 kept (UNSENT_EXIT), `why` its cause,
+    `late` at the takeover's deadline."""
+    print("ERROR: takeover: refused: the predecessor on %s was not let go%s (%s). Run the "
+          "takeover again: his three minutes are read from his transcript: window 0 is kept, "
+          "nothing was closed" % (tty, " before the takeover's deadline" if late else "", why),
+          file=sys.stderr)
+    sys.exit(UNSENT_EXIT)
+
+
+def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clock=time.time,
+                     end=None):
     """Wait, before a takeover kills its predecessor on `tty`, for his schedule to let it go: three
     minutes with no input of his (`transcript()`, its path) and its box empty (`read()`, as
     prompt_text answers), then `notify()`, then a minute for his answer. `state` keeps the notice
     across calls. Answers the line that says why it went, or None as soon as his box is not empty:
-    the caller waits for what he typed (await_unsent), then calls again. Past the takeover's
-    deadline, refuses, the window kept, to be run again."""
-    end = LAUNCHED + TAKEOVER_DEADLINE - INPUT_WAIT
+    the caller waits for what he typed (await_unsent), then calls again. Refuses, the window kept,
+    to be run again, when no transcript is found, when the notice reached no client, and at `end`
+    (the takeover's deadline less a wait on his box), which never cuts a notice's minute: no
+    notice is shown that its minute would pass."""
+    end = LAUNCHED + TAKEOVER_DEADLINE - INPUT_WAIT if end is None else end
     said = set()
     while True:
         now = clock()
         # His « vas-y » read first: the host answering it may draw no box.
         path = transcript()
-        inputs = operator_inputs(path) if path else []
+        if not path:
+            refuse_succession(tty, "no transcript of it was found, so his last input there is "
+                                   "not known")
+        inputs = operator_inputs(path)
         unread = inputs is None
         notice = state.get("notice")
         at, answer = next(((at, text) for at, text in inputs or [] if notice is not None and at > notice),
@@ -7141,8 +7196,15 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                 return "takeover: no answer %ds after « succession engagée »" % (now - notice)
         if notice is None:
             quiet = now - last
+            if now + SUCCESSION_NOTICE > end:
+                refuse_succession(tty, "its transcript cannot be read, so his last input there is "
+                                       "not known" if unread else "his last input is %ds old, under "
+                                  "%ds" % (quiet, SUCCESSION_QUIET), late=True)
             if not unread and quiet >= SUCCESSION_QUIET:
                 shown = notify()
+                if not shown:
+                    refuse_succession(tty, "« succession engagée » reached no client of the home "
+                                           "server, so his silence is no answer")
                 print("takeover: « succession engagée » shown on %d client(s) of window 0: a "
                       "minute for his answer" % shown, file=sys.stderr)
                 state["notice"] = now
@@ -7156,12 +7218,6 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
             print("takeover: the predecessor on %s is kept: %s" % (tty, why), file=sys.stderr)
             sys.stderr.flush()
             said.add(kind)
-        if time.time() >= end:
-            print("ERROR: takeover: refused: the predecessor on %s was not let go before the "
-                  "takeover's deadline (%s). Run the takeover again: his three minutes are read "
-                  "from his transcript: window 0 is kept, nothing was closed" % (tty, why),
-                  file=sys.stderr)
-            sys.exit(UNSENT_EXIT)
         sleep(INPUT_POLL)
 
 

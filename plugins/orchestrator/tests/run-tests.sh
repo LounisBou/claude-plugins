@@ -6647,6 +6647,40 @@ res=$(unsent 'je réponds/sur deux lignes')
 check "his text on several lines is on the refusal's one line, after the way out" "1|0|exit=3" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*this refusal is the launcher.s, no refusal of the host.s: never ask the session to call end_session, which would destroy his text\. His text: «je réponds ⏎ sur deux lignes»$')|$(printf '%s\n' "$res" | grep -c '^sur deux lignes')|$(printf '%s\n' "$res" | tail -1)"
 # A takeover reads its predecessor's pane before the kill: text there keeps window 0 as it is.
+# His inputs for the schedule's specs, `when@kind@text` seconds from the clock's start, each
+# written in the predecessor's transcript once the clock reaches it, in the shapes the host
+# writes: a prompt (human, bridge, composer, peer), one queued while a turn runs (its `enqueue`,
+# its attachment), a dialog's answer, and the machine entries that are not his.
+SCHED_LIB='
+import datetime, json
+def iso(s):
+    return datetime.datetime.fromtimestamp(s, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def said(raw):
+    return [w.split("@") for w in raw.split(",") if w]
+def entry(kind, at, text):
+    stamp = iso(at)
+    if kind in ("queued", "queuedtask"):
+        return {"type": "attachment", "timestamp": stamp, "isSidechain": False, "attachment": {
+            "type": "queued_command", "prompt": text, "commandMode": "prompt", "timestamp": stamp,
+            "origin": {"kind": "human" if kind == "queued" else "task-notification"}}}
+    if kind == "enqueue":
+        return {"type": "queue-operation", "operation": "enqueue", "timestamp": stamp, "sessionId": "s", "content": text}
+    if kind == "answers":
+        return {"type": "user", "timestamp": stamp, "message": {"content": [{"type": "tool_result", "content": "x"}]},
+                "toolUseResult": {"questions": [], "answers": {"q": text}}}
+    e = {"type": "user", "timestamp": stamp, "promptSource": "typed", "message": {"content": text},
+         "origin": {"kind": kind if kind in ("human", "bridge", "composer", "peer") else "human"}}
+    e.update({"side": {"isSidechain": True}, "meta": {"isMeta": True}, "system": {"promptSource": "system"}}.get(kind, {}))
+    if kind == "nostamp":
+        del e["timestamp"]
+    return e
+def write_transcript(path, say, now, t0):
+    with open(path, "w") as fh:
+        fh.write(json.dumps({"type": "user", "origin": {"kind": "peer"}, "timestamp": iso(now), "message": {"content": "peer"}}) + "\n")
+        for when, kind, text in say:
+            if now - t0 >= float(when):
+                fh.write(json.dumps(entry(kind, t0 + float(when), text)) + "\n")
+'
 unsent_takeover() { SCREEN="$1" SCREEN2="${2:-}" ORCHESTRATOR_INPUT_WAIT="${TWAIT:-0}" ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
 import os
 P = ia.Pane
@@ -6681,9 +6715,54 @@ if os.environ.get('GATE_TR'):
     ia.transcript_on = lambda tty: os.environ['GATE_TR']
 if os.environ.get('GATE_LATE'):
     ia.LAUNCHED = 0
+# With GATE_SIM, his schedule on a clock of its own from now (a sleep moves it, a capture takes a
+# second): GATE_SAY his inputs (SCHED_LIB), GATE_SCREENS the screen each span shows
+# (start@stop@VARIABLE, SCREEN elsewhere), GATE_CLIENTS the home server's clients.
+$SCHED_LIB
+shown = []
+if os.environ.get('GATE_SIM'):
+    import types
+    fake = types.ModuleType('time')
+    fake.__dict__.update(ia.time.__dict__)
+    t0 = ia.time.time()
+    now = [t0]
+    polls = []
+    def fake_sleep(s):
+        polls.append(1)
+        if len(polls) > 2000:
+            raise RuntimeError('still waiting after %d polls' % len(polls))
+        now[0] += s
+    fake.time, fake.sleep = (lambda: now[0]), fake_sleep
+    ia.time, ia.LAUNCHED, ia.INPUT_POLL = fake, t0, 2
+    ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE = 180, 60
+    unsent, succession = ia.await_unsent, ia.await_succession
+    ia.await_unsent = lambda what, tty, read, bound=None: unsent(what, tty, read, bound, sleep=fake_sleep, clock=fake.time)
+    ia.await_succession = lambda tty, tr, read, notify, state: succession(tty, tr, read, notify, state, sleep=fake_sleep, clock=fake.time)
+    say = said(os.environ.get('GATE_SAY', ''))
+    path = os.path.join(os.environ['ORCHESTRATOR_STATE_DIR'], 'sim.jsonl')
+    def transcript_on(tty):
+        write_transcript(path, say, now[0], t0)
+        return path
+    ia.transcript_on = transcript_on
+    spans = [s.split('@') for s in os.environ.get('GATE_SCREENS', '').split(',') if s]
+    def tmux_out(args, what):
+        if 'list-clients' in args:
+            return '\n'.join(os.environ.get('GATE_CLIENTS', 'c1 c2').split())
+        if 'display-message' in args and '-d' in args:
+            shown.append('notice@%d: %s' % (now[0] - t0, ' '.join(args)))
+            return ''
+        if 'capture-pane' not in args:
+            return '0'
+        reads.append(1)
+        at = now[0] - t0
+        now[0] += 1
+        return os.environ[next((var for start, stop, var in spans if float(start) <= at < float(stop)), 'SCREEN')]
+    ia.tmux_out = tmux_out
 try:
     ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))
 finally:
+    for line in shown:
+        print(line)
     print('killed=%s' % ','.join(killed))" 2>&1; }
 res=$(unsent_takeover "$PTYPED")
 check "a takeover whose predecessor holds typed text refuses before the kill: window 0 is kept" "1|killed=|0" \
@@ -6697,7 +6776,9 @@ check "a takeover whose predecessor's text is sent during its wait waits, then t
   "$(printf '%s\n' "$res" | grep -c '^takeover: the prompt on /dev/ttys966 holds text the operator typed and has not sent: waiting up to 10s')|$(printf '%s\n' "$res" | grep -c '^conversation: read after 2 prompt reads$')|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 
 # A dictation (/voice) draws the words it still hears faint, as the placeholder is drawn, and says
-# below the box that it records (« REC » in tap mode) or transcribes: that box holds his text.
+# below the box that it records: « REC » (tap) or « Transcribing… », not faint; « listening… »
+# (hold) faint; in fullscreen, his configuration, a faint « listening… », « listening… · tap to
+# send » or « processing… » on the footer's first row. That box holds his text.
 PDICTATE="$PRULE Orch: x
 $(printf '\033[39m❯\302\240\033[2mje dicte ma réponse\033[0m')
 $PRULE
@@ -6706,82 +6787,210 @@ PTRANSCRIBE="$PRULE Orch: x
 $(printf '\033[39m❯\302\240\033[2mje dicte\033[0m')
 $PRULE
 $(printf '  \033[33mTranscribing…\033[39m')"
-check "a dictation's faint words under its « REC » or « Transcribing… » are text in the box, never an empty one; the placeholder alone stays empty" \
-  "1|1|0" \
-  "$(PD="$PDICTATE" PT="$PTRANSCRIBE" PE="$PEMPTY" ipy "
+PFULLTAP="$PRULE Orch: x
+$(printf '\033[39m❯\302\240\033[2mje dicte ma réponse\033[0m')
+$PRULE
+$(printf '  \033[2mlistening… · tap to send\033[0m')
+  x │ Opus"
+PFULLHOLD="$PRULE Orch: x
+$(printf '\033[39m❯\302\240\033[2mje dicte\033[0m')
+$PRULE
+$(printf '  \033[2mlistening…\033[0m')"
+PFULLPROC="$PRULE Orch: x
+$(printf '\033[39m❯\302\240\033[2mje dicte\033[0m')
+$PRULE
+$(printf '  \033[2mprocessing…\033[22m')"
+check "a dictation's faint words under any of its indicators, fullscreen or not, are text in the box, never an empty one; the placeholder alone stays empty" \
+  "1|1|1|1|1|0" \
+  "$(PD="$PDICTATE" PT="$PTRANSCRIBE" PF="$PFULLTAP" PH="$PFULLHOLD" PP="$PFULLPROC" PE="$PEMPTY" ipy "
 import os
 read = lambda v: ia.typed_input(ia.unfaint(os.environ[v]).split('\n'))
-print('|'.join(str(int(read(v) == ia.DICTATING)) for v in ('PD', 'PT', 'PE')))")"
+print('|'.join(str(int(read(v) == ia.DICTATING)) for v in ('PD', 'PT', 'PF', 'PH', 'PP', 'PE')))")"
+check "an iTerm2 screen whose faint « listening… » is below an empty box is a dictation too" "1|" \
+  "$(ipy "
+class Style:
+    def __init__(self, faint): self.faint, self.inverse = faint, False
+class Line:
+    def __init__(self, cells): self.cells = cells
+    def string_at(self, x): return self.cells[x][0]
+    def style_at(self, x): return Style(self.cells[x][1]) if x < len(self.cells) else None
+R = '─' * 40
+box = Line([('❯', False), (' ', False)] + [(c, True) for c in 'je dicte'])
+voice = Line([(' ', False), (' ', False)] + [(c, True) for c in 'listening…'])
+idle = Line([(' ', False), (' ', False)] + [(c, True) for c in '? for shortcuts'])
+print(str(int(ia.typed_input([R, ia.plain_cells(box), R, ia.plain_cells(voice)]) == ia.DICTATING)) + '|' + ia.typed_input([R, ia.plain_cells(box), R, ia.plain_cells(idle)]))")"
+# His typed text under an indicator is his text, shown him; an indicator above the box (the
+# conversation quoting one) makes no box busy.
+PTYPEDVOICE="$PRULE Orch: x
+$(printf '\033[39m❯\302\240')je tape
+$PRULE
+$(printf '  \033[31m● REC\033[39m \033[2mlistening… · processing…\033[0m')"
+PABOVE="$(printf '  ● REC Transcribing… \033[2mlistening… processing… keep holding…\033[0m')
+$PEMPTY"
+check "typed text under a dictation's indicators stays his text; those words above an empty box leave it empty" \
+  "je tape||" \
+  "$(PT="$PTYPEDVOICE" PA="$PABOVE" ipy "
+import os
+read = lambda v: ia.typed_input(ia.unfaint(os.environ[v]).split('\n'))
+print(read('PT') + '|' + read('PA') + '|')")"
 res=$(unsent_takeover "$PDICTATE")
 check "a takeover whose predecessor is dictating refuses before the kill: window 0 is kept" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text .*His text: «(a dictation in progress')|$(printf '%s\n' "$res" | tail -1)"
+res=$(unsent_takeover "$PFULLHOLD")
+check "and one dictating in fullscreen too" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text .*His text: «(a dictation in progress')|$(printf '%s\n' "$res" | tail -1)"
 
 # His schedule for a succession (his order of 2026-11-28): three minutes with no input of his and
 # his box empty, « succession engagée » shown, then a minute: « vas-y » alone or silence goes,
 # « patiente » or any other prompt starts the three minutes again. The clock steps two seconds a
-# read; `say` writes his prompts in the transcript at the times given, `box` what each read shows.
-SUCC="$WORK/succession"
-succ() { rm -rf "$SUCC"; mkdir -p "$SUCC"; SAY="$1" BOX="${2:-}" ipy "
-import json, os
+# read; SAY his inputs (SCHED_LIB), BOX what each span reads (`start@stop@text`, NONE no box,
+# RAISE unread), STATE the state seeded, END the deadline, all in seconds from the clock's start.
+SCHED_DIR="$WORK/succession"
+sched_sim() { rm -rf "$SCHED_DIR"; mkdir -p "$SCHED_DIR"; SAY="$1" BOX="${2:-}" ipy "
+$SCHED_LIB
+import io, os, re, sys
 ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE = 180, 60
-if os.environ.get('LATE'):
-    ia.LAUNCHED = 0
-t = [1795000000.0]
+t0 = 1795000000.0
+t = [t0]
 def clock():
     t[0] += 2
     return t[0]
-def iso(s):
-    import datetime
-    return datetime.datetime.fromtimestamp(s, datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-tr = os.path.join('$SUCC', 't.jsonl')
-said = [w.split('@') for w in os.environ['SAY'].split(',') if w]
+tr = os.path.join('$SCHED_DIR', 't.jsonl')
+say = said(os.environ['SAY'])
 def transcript():
-    with open(tr, 'w') as fh:
-        fh.write(json.dumps({'type': 'user', 'origin': {'kind': 'peer'}, 'timestamp': iso(t[0]), 'message': {'content': 'peer'}}) + '\n')
-        for when, kind, text in said:
-            if t[0] - 1795000000.0 >= float(when):
-                fh.write(json.dumps({'type': 'user', 'origin': {'kind': kind}, 'timestamp': iso(1795000000.0 + float(when)), 'message': {'content': text}}) + '\n')
+    if os.environ.get('NOTR'):
+        return None
+    if os.environ.get('MISSING'):
+        return tr + '.gone'
+    write_transcript(tr, say, t[0], t0)
     return tr
 boxes = [b.split('@') for b in os.environ['BOX'].split(',') if b]
 def read():
-    return next((text for start, stop, text in boxes if float(start) <= t[0] - 1795000000.0 < float(stop)), '')
+    text = next((text for start, stop, text in boxes if float(start) <= t[0] - t0 < float(stop)), '')
+    if text == 'RAISE':
+        raise RuntimeError('unread')
+    return None if text == 'NONE' else text
 shown = []
-state = {}
 def notify():
-    shown.append(int(t[0] - 1795000000.0))
-    return 1
+    shown.append(int(t[0] - t0))
+    return int(os.environ.get('CLIENTS', '1'))
+state = {k: t0 + float(v) for k, v in (w.split('=') for w in os.environ.get('STATE', '').split(',') if w)}
+end = t0 + float(os.environ.get('END', '99999'))
+if os.environ.get('LATE'):
+    ia.LAUNCHED, end = 0, None
+if os.environ.get('LAUNCHED'):
+    ia.LAUNCHED, end = t0 + float(os.environ['LAUNCHED']), None
 # A wait that never ends falls here, after twenty simulated minutes, rather than hanging the suite.
 polls = []
 def sleep(_s):
     polls.append(1)
     if len(polls) > 600:
         raise RuntimeError('still waiting after %d polls' % len(polls))
-try:
-    out = ia.await_succession('/dev/ttys966', transcript, read, notify, state, sleep=sleep, clock=clock)
-except SystemExit as e:
-    out = 'exit=%s' % e.code
-except RuntimeError as e:
-    out = str(e)
-print('%s|notices=%s|busy=%s' % (out, shown, int(state.get('busy', 0) - 1795000000.0) if 'busy' in state else '-'))" 2>/dev/null; }
+sys.stderr = err = io.StringIO()
+outs = []
+# CALLS=2: called again once his box is empty, as the takeover does after its wait on it.
+for call in range(int(os.environ.get('CALLS', '1'))):
+    while call and read() != '':
+        t[0] += 2
+    try:
+        out = ia.await_succession('/dev/ttys966', transcript, read, notify, state, sleep=sleep, clock=clock, end=end)
+    except SystemExit as e:
+        why = re.search(r'let go(?: before the takeover.s deadline)? \((.*)\)\. Run', err.getvalue())
+        out = 'exit=%s%s' % (e.code, '(%s)' % why.group(1) if why else '')
+    except RuntimeError as e:
+        out = str(e)
+    outs.append(str(out))
+    if out is not None:
+        break
+print('%s|notices=%s|busy=%s' % ('/'.join(outs), shown, int(state.get('busy', 0) - t0) if 'busy' in state else '-'))"; }
+NOANSWER="takeover: no answer 60s after « succession engagée »"
 check "his prompt 30 s old: no notice for three minutes from it, then « succession engagée », then silence a minute later lets it go" \
-  "takeover: no answer 60s after « succession engagée »|notices=[150]|busy=-" "$(succ '-30@human@une question')"
+  "$NOANSWER|notices=[150]|busy=-" "$(sched_sim '-30@human@une question')"
 check "his « vas-y » alone after the notice goes at once, before the minute" \
-  "takeover: he said « vas-y » to « succession engagée »|notices=[2]|busy=-" "$(succ '20@human@Vas-y !')"
+  "takeover: he said « vas-y » to « succession engagée »|notices=[2]|busy=-" "$(sched_sim '20@human@Vas-y !')"
 check "« patiente », or any other prompt after the notice, starts the three minutes again and a new notice follows" \
-  "takeover: no answer 60s after « succession engagée »|notices=[2, 200]|busy=-|takeover: no answer 60s after « succession engagée »|notices=[2, 200]|busy=-" \
-  "$(succ '20@human@patiente')|$(succ '20@bridge@vas-y puis merge la PR')"
+  "$NOANSWER|notices=[2, 200]|busy=-|$NOANSWER|notices=[2, 200]|busy=-" \
+  "$(sched_sim '20@human@patiente')|$(sched_sim '20@bridge@vas-y puis merge la PR')"
 check "a prompt through the bridge or the composer is his input too: no notice under three minutes from it" \
   "notices=[130]|notices=[130]" \
-  "$(succ '-50@bridge@depuis le téléphone' | cut -d'|' -f2)|$(succ '-50@composer@depuis le compositeur' | cut -d'|' -f2)"
-check "his box not empty hands back at once, its time kept, for the wait on what he typed" \
-  "None|notices=[]|busy=2" "$(succ '' '0@99@je réponds')"
-check "past the takeover's deadline, kept and refused, to be run again: exit 3" "exit=3|notices=[]|busy=-" \
-  "$(LATE=1 succ '-1@human@là')"
-mkdir -p "$SUCC"
-printf '{"type":"user","origin":{"kind":"human"},"timestamp":"%s","message":{"content":"je suis là"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" > "$SUCC/now.jsonl"
-res=$(GATE_TR="$SUCC/now.jsonl" GATE_LATE=1 ORCHESTRATOR_SUCCESSION_QUIET=180 ORCHESTRATOR_SUCCESSION_NOTICE=60 unsent_takeover "$PEMPTY")
+  "$(sched_sim '-50@bridge@depuis le téléphone' | cut -d'|' -f2)|$(sched_sim '-50@composer@depuis le compositeur' | cut -d'|' -f2)"
+# A prompt he sends while the predecessor works is written at once as an `enqueue`, and as an
+# attachment once the turn takes it: either is his input, the host's own queued messages are not.
+check "a prompt queued while a turn runs, as its attachment or its enqueue, is his: « patiente » there holds, « vas-y » goes, and it starts the three minutes" \
+  "$NOANSWER|notices=[2, 200]|busy=-|$NOANSWER|notices=[2, 200]|busy=-|takeover: he said « vas-y » to « succession engagée »|notices=[2]|busy=-|notices=[130]|notices=[130]" \
+  "$(sched_sim '-500@human@x,20@queued@patiente')|$(sched_sim '-500@human@x,20@enqueue@patiente')|$(sched_sim '-500@human@x,20@enqueue@vas-y')|$(sched_sim '-50@queued@en file' | cut -d'|' -f2)|$(sched_sim '-50@enqueue@en file' | cut -d'|' -f2)"
+check "the host's own queued messages, a sidechain's, a meta or a system prompt are no input of his: the notice at once" \
+  "notices=[2]|notices=[2]|notices=[2]|notices=[2]|notices=[2]" \
+  "$(for k in queuedtask enqueue side meta system; do sched_sim "-50@$k@<task-notification>fin</task-notification>" | cut -d'|' -f2; done | paste -sd'|' -)"
+check "his answer to a dialog is his input: no notice under three minutes from it, and one inside the minute holds" \
+  "notices=[130]|$NOANSWER|notices=[2, 200]|busy=-" \
+  "$(sched_sim '-50@answers@oui' | cut -d'|' -f2)|$(sched_sim '-500@human@x,20@answers@oui')"
+check "his box not empty, undrawn or unread hands back at once, its time kept, for the wait on what he typed" \
+  "None|notices=[]|busy=2|None|notices=[]|busy=2|None|notices=[]|busy=2" \
+  "$(sched_sim '' '0@99@je réponds')|$(sched_sim '' '0@99@NONE')|$(sched_sim '' '0@99@RAISE')"
+check "called again once his box is empty: three minutes from when it was seen busy" \
+  "None/$NOANSWER|notices=[182]|busy=2" "$(CALLS=2 sched_sim '-500@human@x' '0@40@je tape')"
+check "his box busy past the minute of a notice starts the three minutes again: no « no answer » for that notice" \
+  "$NOANSWER|notices=[160]|busy=-20" "$(STATE=notice=-70,busy=-20 sched_sim '-500@human@x')"
+check "a « vas-y » later than the notice's minute is no answer to it: three minutes again" \
+  "$NOANSWER|notices=[176]|busy=-" "$(STATE=notice=-70 sched_sim '-500@human@x,-5@human@vas-y')"
+NOTREAD="exit=3(its transcript cannot be read, so his last input there is not known)|notices=[]|busy=-"
+check "no transcript found, one that cannot be read, or an input of his with no time: no notice, refused, window 0 kept" \
+  "exit=3(no transcript of it was found, so his last input there is not known)|notices=[]|busy=-|$NOTREAD|$NOTREAD" \
+  "$(NOTR=1 sched_sim '')|$(MISSING=1 END=100 sched_sim '')|$(END=100 sched_sim '-50@nostamp@x')"
+check "« succession engagée » shown to no client: his silence is no answer, refused" \
+  "exit=3(« succession engagée » reached no client of the home server, so his silence is no answer)|notices=[2]|busy=-" \
+  "$(CLIENTS=0 sched_sim '-500@human@x')"
+check "past the takeover's deadline, kept and refused, to be run again: exit 3" \
+  "exit=3(his last input is 3s old, under 180s)|notices=[]|busy=-" "$(LATE=1 sched_sim '-1@human@là')"
+check "the deadline never cuts a notice's minute: a notice is shown only when its minute fits, and his « patiente » then refuses" \
+  "$NOANSWER|notices=[2]|busy=-|exit=3(his last input is 2s old, under 180s)|notices=[]|busy=-|exit=3(his last input is 0s old, under 180s)|notices=[2]|busy=-" \
+  "$(END=70 sched_sim '-500@human@x')|$(END=50 sched_sim '0@human@x')|$(END=70 sched_sim '-500@human@x,20@human@patiente')"
+check "the deadline is the takeover's own, less the wait on his box" \
+  "exit=3(his last input is 502s old, under 180s)|notices=[]|busy=-|$NOANSWER|notices=[2]|busy=-" \
+  "$(ORCHESTRATOR_INPUT_WAIT=45 LAUNCHED=-495 sched_sim '-500@human@x')|$(ORCHESTRATOR_INPUT_WAIT=45 LAUNCHED=-400 sched_sim '-500@human@x')"
+check "shipped: three minutes, a minute, a takeover's deadline of 570 s; a notice whole on 80 columns, with both words and what silence does" \
+  "180 60 570|1|1" \
+  "$(unset ORCHESTRATOR_SUCCESSION_QUIET ORCHESTRATOR_SUCCESSION_NOTICE ORCHESTRATOR_TAKEOVER_DEADLINE; ipy "
+print(ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE, ia.TAKEOVER_DEADLINE, end='|')
+print(int(len(ia.NOTICE_TEXT) <= 80), int(all(w in ia.NOTICE_TEXT for w in ('« patiente »', '« vas-y »', 'fermée dans 1 min'))), sep='|')")"
+mkdir -p "$SCHED_DIR"
+printf '{"type":"user","origin":{"kind":"human"},"timestamp":"%s","message":{"content":"je suis là"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" > "$SCHED_DIR/now.jsonl"
+res=$(GATE_TR="$SCHED_DIR/now.jsonl" GATE_LATE=1 ORCHESTRATOR_SUCCESSION_QUIET=180 ORCHESTRATOR_SUCCESSION_NOTICE=60 unsent_takeover "$PEMPTY")
 check "a takeover whose predecessor's operator spoke under three minutes ago is refused before the kill, window 0 kept" "1|killed=|0" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the predecessor on /dev/ttys966 was not let go before the takeover.s deadline (his last input is [0-9]*s old, under 180s)')|$(printf '%s\n' "$res" | tail -1)|$(printf '%s\n' "$res" | grep -c '^took window 0')"
+# The takeover through its schedule, on its own clock (GATE_SIM): the notice on each client of
+# the home server, then the kill, or a refusal that keeps window 0.
+PNOBOX='$ ls'
+# Each capture takes a second of that clock: the minute is read a second late.
+WENT='^takeover: no answer 6[01]s after « succession engagée »$'
+NOTICE_ARGS="display-message -d 60000 -t @1 succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+check "a takeover after three quiet minutes shows « succession engagée » on every client of the home server, then lets the predecessor go on his silence" \
+  "1|1|1|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -cxF "notice@2: ${NOTICE_ARGS/display-message/display-message -c c1}")|$(printf '%s\n' "$res" | grep -cxF "notice@2: ${NOTICE_ARGS/display-message/display-message -c c2}")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_CLIENTS='' unsent_takeover "$PEMPTY")
+check "and with no client to show it to, refuses: window 0 kept" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: .*reached no client of the home server')|$(printf '%s\n' "$res" | tail -1)"
+res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@40@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "his three minutes run from when his box emptied, not from when it was seen busy" "notice@22" \
+  "$(printf '%s\n' "$res" | grep '^notice@' | head -1 | cut -c1-9)"
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x,10@human@vas-y' GATE_SCREENS='10@9999@PNOBOX' PNOBOX="$PNOBOX" unsent_takeover "$PEMPTY")
+check "after his « vas-y » a predecessor that draws no box goes: window 0 taken" "1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -cxF 'takeover: he said « vas-y » to « succession engagée »')|$(printf '%s\n' "$res" | tail -1)"
+res=$(TWAIT=6 GATE_SIM=1 GATE_SAY='-500@human@x,10@human@vas-y' GATE_SCREENS='10@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "and one whose box holds text he typed after it is kept: refused, his text shown" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text .*His text: «je réponds')|$(printf '%s\n' "$res" | tail -1)"
+res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x,10@human@vas-y' GATE_SCREENS='10@20@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "and text he types and sends after it starts his three minutes again: a second notice before the kill" \
+  "2|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | tail -1)"
+# Its polls read the box at 2, 5, … 62 s: the minute is over at 62, and the next read, at 63, is
+# the takeover's own wait on his box.
+res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='63@70@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "text he types once the schedule let it go sends it back to his schedule: three minutes, a second notice, then the kill" \
+  "2|2|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 
 # The close of a home tab, an orchestrator's or a coordinator's, reads window 0 of its server,
 # where the host runs: text there keeps the server and every window, nothing ended.
