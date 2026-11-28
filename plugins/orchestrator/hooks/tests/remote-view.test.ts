@@ -104,10 +104,10 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
           const dest = argv[argv.length - 2]!
           const remote = argv[argv.length - 1]!
           const answer = (text: string | undefined) => text === undefined ? { exitCode: 255, stdout: '', stderr: 'timeout' } : { ...ok, stdout: text }
-          if (w.throws?.has(dest) && (remote === 'hostname -s' || remote.includes('orch-*(N)'))) throw new Error('timed out')
+          if (w.throws?.has(dest) && (remote === 'hostname -s' || remote.includes("-name 'orch-*'"))) throw new Error('timed out')
           if (remote === 'hostname -s') w.duringProbe?.(files)
           if (remote === 'hostname -s') return answer(w.hosts?.[dest] === undefined ? undefined : `${w.hosts[dest]}\n`)
-          if (remote.includes('orch-*(N)')) return answer(w.homes?.[dest])
+          if (remote.includes("-name 'orch-*'")) return answer(w.homes?.[dest])
           const socket = /-L (\S+)/.exec(remote)![1]!
           if (w.hold === socket) await held
           if (w.rejects === socket) throw new Error('timed out')
@@ -657,7 +657,7 @@ const FAR = 'mini-tech2'
 const FAR_DEST = 'geo@mini-tech2'
 const FAR_LOCAL = 'geo@mini-tech2.local'
 const probes = (runs: string[][]) => runs.filter(argv => argv[0] === '/usr/bin/ssh' && argv.at(-1) === 'hostname -s').map(argv => argv.at(-2))
-const listings = (runs: string[][]) => runs.filter(argv => argv[0] === '/usr/bin/ssh' && argv.at(-1)!.includes('orch-*(N)'))
+const listings = (runs: string[][]) => runs.filter(argv => argv[0] === '/usr/bin/ssh' && argv.at(-1)!.includes("-name 'orch-*'"))
 const DISCOVER = { now: NOW, discover: true, listHomes: true }
 // The machine file's locks among those taken (each view opening takes its own).
 const fileLocks = (locks: string[]) => locks.filter(lock => lock === `${FILE}.lock`)
@@ -776,7 +776,7 @@ test('the probe and the listing ask for no password, start nothing and read the 
   const listing = listArgv('izno').at(-1)!
   expect(listing).toContain('has-session -t home')
   // Each dollar escaped from the login shell that hands the line to zsh: expanded there, not before.
-  expect(listing).toContain('for s in \\${TMUX_TMPDIR:-/tmp}/tmux-\\$(id -u)/orch-*(N); do tmux -L \\${s:t} ')
+  expect(listing).toContain("for s in \\$(find \\${TMUX_TMPDIR:-/tmp}/tmux-\\$(id -u) -maxdepth 1 -name 'orch-*' 2>/dev/null); do n=\\${s##*/}; tmux -L \\$n ")
   expect(listing.match(/(?<!\\)\$/g)).toBeNull()
   expect(listing).not.toMatch(/new-session|kill|attach/)
   expect(listedHomes(`${SOCKET}\n${OTHER}\n${SOCKET}\n-oProxyCommand=x\n`)).toEqual([SOCKET, OTHER])

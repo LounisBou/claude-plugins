@@ -3614,6 +3614,30 @@ test('a coordinator started by hand, recorded after its start, tells each remote
   forgetViews()
 })
 
+for (const [label, record] of [
+  ['cleared', null],
+  ['naming another session', JSON.stringify({ name: 'Coord: other [xyz]', tty: '/dev/ttys009', pid: 777 })],
+] as const) {
+  test(`a coordinator whose record was ${label} tells a new remote orchestrator nothing at its round's next reading`, async () => {
+    forgetViews()
+    const fx = coordinatorSession()
+    const sent: unknown[] = []
+    fx.dollar.session.send = async (args: { to: unknown; text: string }) => {
+      sent.push(args.to)
+      return { isDelivered: true }
+    }
+    const chain = mounted(registerSupervision).handlers
+    await mounted(registerWake).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+    if (record === null) fx.files.delete(RECORD)
+    else fx.files.set(RECORD, record)
+    await chain['turn.complete'](fx.dollar, firstTurn, (x: unknown) => x)
+    senderFile(fx, 'Orch: new', 'bridge:session_0New')
+    for (const timer of fx.later.filter(t => t.ms === 30000 && !t.cancelled)) await timer.fn()
+    expect(sent).toEqual([])
+    forgetViews()
+  })
+}
+
 test('a hello that rejects or is not delivered is logged once, the next orchestrator is still told, and it is sent again at the next reading', async () => {
   forgetViews()
   const fx = coordinatorSession()
@@ -3701,7 +3725,7 @@ function wakeOverSsh(dest: string, homes: string) {
         asked.push('probe')
         return Promise.resolve({ exitCode: 0, stdout: 'IznoServer\n', stderr: '' })
       }
-      if (argv[0] === '/usr/bin/ssh' && argv.at(-2) === dest && argv.at(-1)!.includes('orch-*(N)')) {
+      if (argv[0] === '/usr/bin/ssh' && argv.at(-2) === dest && argv.at(-1)!.includes("-name 'orch-*'")) {
         asked.push('listing')
         return Promise.resolve({ exitCode: 0, stdout: homes, stderr: '' })
       }

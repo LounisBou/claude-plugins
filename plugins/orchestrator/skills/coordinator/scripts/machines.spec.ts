@@ -118,27 +118,40 @@ describe('machine-add', () => {
 
 // The listing of a machine's home servers as the remote runs it: ssh hands its last word to the
 // user's shell, which hands the line to a login zsh. A stand-in tmux answers has-session for the
-// one server that holds `home`. Run where zsh is installed.
-const zsh = spawnSync('sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).status === 0
-describe('the home servers listing', { skip: zsh ? false : 'no zsh on this machine' }, () => {
+// one server that holds `home`. The line is POSIX sh: it runs through bash standing in for zsh, so
+// on every machine, and through the real zsh where there is one.
+describe('the home servers listing', () => {
   it('names the orch servers that hold a home session, and no other', () => {
     const root = mkdtempSync(join(tmpdir(), 'list-homes-'))
     const bin = join(root, 'bin')
+    const asBash = join(root, 'as-bash')
     mkdirSync(bin)
+    mkdirSync(asBash)
     writeFileSync(join(bin, 'tmux'), '#!/bin/sh\n[ "$1 $2 $3 $4 $5" = "-L orch-0a0b0c0d has-session -t home" ]\n')
+    writeFileSync(join(asBash, 'zsh'), '#!/bin/sh\nexec bash "$@"\n')
     chmodSync(join(bin, 'tmux'), 0o755)
-    // The login zsh's own profile, read after the system's, puts the stand-in first.
+    chmodSync(join(asBash, 'zsh'), 0o755)
+    // Each login shell's own profile, read after the system's, puts the stand-in tmux first.
     writeFileSync(join(root, '.zprofile'), `path=(${bin} $path)\n`)
+    writeFileSync(join(root, '.bash_profile'), `PATH=${bin}:$PATH\n`)
     const uid = spawnSync('id', ['-u'], { encoding: 'utf8' }).stdout.trim()
     const sockets = join(root, 'sockets', `tmux-${uid}`)
     mkdirSync(sockets, { recursive: true })
     for (const name of ['orch-0a0b0c0d', 'orch-1b2c3d4e', 'other']) writeFileSync(join(sockets, name), '')
-    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, TMUX_TMPDIR: join(root, 'sockets') }
-    for (const shell of ['sh', 'zsh']) {
-      const ran = spawnSync(shell, ['-c', listArgv('izno').at(-1)!], { encoding: 'utf8', env })
-      assert.equal(ran.status, 0, ran.stderr)
-      assert.deepEqual(listedHomes(ran.stdout), ['orch-0a0b0c0d'])
+    const zsh = spawnSync('sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).status === 0
+    const paths = [`${asBash}:${bin}:/usr/bin:/bin`, ...(zsh ? [`${bin}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin`] : [])]
+    const line = listArgv('izno').at(-1)!
+    for (const PATH of paths) {
+      for (const shell of ['sh', 'bash']) {
+        const ran = spawnSync(shell, ['-c', line], { encoding: 'utf8', env: { PATH, HOME: root, TMUX_TMPDIR: join(root, 'sockets') } })
+        assert.equal(ran.status, 0, ran.stderr)
+        assert.deepEqual(listedHomes(ran.stdout), ['orch-0a0b0c0d'])
+      }
     }
+    // No server at all: nothing listed, and the line still ends well.
+    rmSync(join(root, 'sockets'), { recursive: true, force: true })
+    const none = spawnSync('sh', ['-c', line], { encoding: 'utf8', env: { PATH: paths[0]!, HOME: root, TMUX_TMPDIR: join(root, 'sockets') } })
+    assert.deepEqual([none.status, none.stdout], [0, ''])
     rmSync(root, { recursive: true, force: true })
   })
 })

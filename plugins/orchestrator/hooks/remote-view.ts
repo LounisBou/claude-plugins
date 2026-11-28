@@ -119,8 +119,9 @@ export function clientsArgv(dest: string, socket: string): string[] {
 
 // The home servers a machine runs, each socket name on a line: every `orch-*` tmux server of the
 // user's that holds a `home` session. Listing and has-session start nothing on the remote. Each
-// dollar is escaped from the login shell that hands zsh the line, so that zsh expands it.
-export const LIST_HOMES = 'for s in \\${TMUX_TMPDIR:-/tmp}/tmux-\\$(id -u)/orch-*(N); do tmux -L \\${s:t} has-session -t ' + VIEW_SESSION + ' 2>/dev/null && echo \\${s:t}; done; true'
+// dollar is escaped from the login shell that hands zsh the line, so that zsh expands it; the line
+// is POSIX sh, read the same by zsh and bash, and `find` lists no socket where there is none.
+export const LIST_HOMES = "for s in \\$(find \\${TMUX_TMPDIR:-/tmp}/tmux-\\$(id -u) -maxdepth 1 -name 'orch-*' 2>/dev/null); do n=\\${s##*/}; tmux -L \\$n has-session -t " + VIEW_SESSION + " 2>/dev/null && echo \\$n; done; true"
 
 export function listArgv(dest: string): string[] {
   return readArgv(dest, LIST_HOMES)
