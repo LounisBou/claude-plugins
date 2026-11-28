@@ -49,8 +49,9 @@ function mounted() {
 }
 
 type Run = { readonly command: string; readonly args?: string }
-function fakeDollar(): { dollar: World; registered: ToolSpec[]; runs: Run[]; submits: { text: string }[]; order: string[]; logged: string[] } {
+function fakeDollar(): { dollar: World; registered: ToolSpec[]; runs: Run[]; submits: { text: string }[]; order: string[]; logged: string[]; written: Map<string, string> } {
   const logged: string[] = []
+  const written = new Map<string, string>()
   const registered: ToolSpec[] = []
   const runs: Run[] = []
   const submits: { text: string }[] = []
@@ -60,15 +61,16 @@ function fakeDollar(): { dollar: World; registered: ToolSpec[]; runs: Run[]; sub
   const dollar = hostOf({
     plugin: { root: '/plugins/orch-root' },
     env: { get: async (name: string) => (name === 'HOME' ? '/tmp/h' : undefined) },
-    fs: { read: async () => '', write: async () => undefined, list: async () => [] },
+    fs: { read: async () => '', write: async (path: string, text: string) => { written.set(path, text) }, list: async () => [] },
     session: { id: async () => 'a1b2c3' },
+    clock: { now: async () => Date.parse('2026-11-28T12:00:00.000Z') },
     // The module's log lines, kept; any other run answers nothing.
     process: { run: async (argv: readonly string[]) => { const line = logLineOf(argv); if (line !== null) logged.push(line); return { exitCode: 0, stdout: '', stderr: '' } } },
     tool: { register: async (spec: ToolSpec) => { registered.push(spec); return {} } },
     command: { run: (input: Run) => { runs.push(input); order.push(`command:${input.command}`); return Promise.resolve({ text: '' }) } },
     prompt: { submit: (input: { text: string }) => { submits.push(input); order.push('prompt'); return Promise.resolve({ text: input.text }) } },
   })
-  return { dollar, registered, runs, submits, order, logged }
+  return { dollar, registered, runs, submits, order, logged, written }
 }
 
 test('a session names itself Orch or Coord, the subject in the launcher\'s shape', () => {
@@ -95,17 +97,21 @@ test('every start declares the tool with its schema in the prompt', async () => 
   expect(fx.registered.every(spec => spec.isDeferred === false)).toBe(true)
 })
 
-test('the end is asked by a call and run when the turn completes, after the rename', async () => {
+test('the end is asked by a call and, when the turn completes after the rename, asked of the close gate, which runs the exit', async () => {
   const { handlers, matchers } = mounted()
   expect(matchers['tool.call:end']).toEqual({ tool: `mcp__orchestrator__${END_TOOL}` })
   const fx = fakeDollar()
   await handlers['tool.call'](fx.dollar, { name: 'Orch: phase-3' })
-  expect(await handlers['tool.call:end'](fx.dollar, {})).toEqual({ result: 'This session ends when this turn ends.' })
+  expect(await handlers['tool.call:end'](fx.dollar, {})).toEqual({ result: 'This session ends once its close gate releases it, after this turn: three minutes without input of the operator, then « succession engagée » shown and a minute for his answer.' })
   expect(fx.runs).toEqual([])
   await handlers['turn.complete'](fx.dollar, {}, pass)
-  expect(fx.runs).toEqual([{ command: 'rename', args: 'Orch: phase-3' }, { command: 'exit' }])
+  // The orchestrator's ruling on item 13 of claude-plugins#671: the exit is the close gate's, on its « go ».
+  expect(fx.runs).toEqual([{ command: 'rename', args: 'Orch: phase-3' }])
+  const asks = [...fx.written.values()].filter(text => text.includes('"by":"end_session"'))
+  expect(asks.length).toBe(1)
+  expect(JSON.parse(asks[0] ?? '{}')).toMatchObject({ v: 1, sid: 'a1b2c3', by: 'end_session' })
   await handlers['turn.complete'](fx.dollar, {}, pass)
-  expect(fx.runs.length).toBe(2)
+  expect(fx.runs.length).toBe(1)
 })
 
 test('the call records the name and the turn\'s completion runs the rename, once', async () => {
@@ -144,7 +150,8 @@ test('no resume on an interrupted turn, for a subagent, or for a session that en
   await handlers['tool.call'](fx.dollar, { name: 'Orch: belt' })
   await handlers['tool.call:end'](fx.dollar, {})
   await handlers['turn.complete'](fx.dollar, { isAborted: false }, pass)
-  expect(fx.order).toEqual(['command:rename', 'command:exit'])
+  // The exit is the close gate's, on its « go » (the orchestrator's ruling on item 13 of claude-plugins#671).
+  expect(fx.order).toEqual(['command:rename'])
   expect(fx.submits).toEqual([])
 })
 
@@ -509,7 +516,8 @@ test('a coordinator moves into its home session at its rename, and a session tha
   await ending.handlers['tool.call:end'](fy.dollar, {})
   await ending.handlers['turn.complete'](fy.dollar, {}, pass)
   expect(fy.processes).toEqual([])
-  expect(fy.order).toEqual(['command:rename', 'command:exit'])
+  // The exit is the close gate's, on its « go » (the orchestrator's ruling on item 13 of claude-plugins#671).
+  expect(fy.order).toEqual(['command:rename'])
 })
 
 test('the move is the launcher with the session, its name and the resume prompt', () => {

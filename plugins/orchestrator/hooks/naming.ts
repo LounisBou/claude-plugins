@@ -12,6 +12,7 @@ import { launcherOf } from '../core/orchestration.ts'
 import { answerOf, messageOf, reasonOf, type Host, type On } from './host.ts'
 import { currentSessionName, parseSessionName } from '../core/names.ts'
 import { logLine } from './module-io.ts'
+import { askSelfClose } from './close-gate.ts'
 import { sessionNameOf, sessionRole } from './supervision.ts'
 import { typedByOperator } from './models-guard.ts'
 
@@ -173,7 +174,7 @@ export function register(on: On<Held>): void {
       return { result: 'this session was opened by the launcher; its successor closes its tab', isError: true }
     }
     ending = true
-    return { result: 'This session ends when this turn ends.' }
+    return { result: 'This session ends once its close gate releases it, after this turn: three minutes without input of the operator, then « succession engagée » shown and a minute for his answer.' }
   }).catch(async ($, e, next) => {
     await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return { result: 'the end could not be recorded', isError: true }
@@ -278,9 +279,9 @@ export function register(on: On<Held>): void {
     }
     if (ending) {
       ending = false
-      // Queued after any rename, run once the session is idle.
-      $.command.run({ command: 'exit' })
-        .catch((err: unknown) => logLine($, 'naming', `exit failed: ${reasonOf(err)}`))
+      // His order of 2026-11-28: the session ends only once its close gate releases it, which
+      // runs the exit (hooks/close-gate.ts), queued after any rename.
+      await askSelfClose($).catch((err: unknown) => logLine($, 'naming', `the end's close gate could not be asked: ${reasonOf(err)}`))
     }
     return next(e)
   }).catch(async ($, e, next) => {
