@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { describe, it } from 'node:test'
+import { fixture, type Fixture } from './fixture.ts'
+import { main } from './machines.ts'
+import type { RunResult } from './context.ts'
+
+const DEST = 'me@192.0.2.10'
+const ok = (stdout = ''): RunResult => ({ status: 0, stdout, stderr: '' })
+
+// The commands machine-add runs, played on the fixture's disk: the probe answers `answer` (a host
+// name, or a refusal), the lock is an exclusive create, the rename and the removal are real.
+// `meanwhile` is another writer's change to the file while the probe runs.
+function machineFixture(answer: RunResult, meanwhile?: (file: string) => void): Fixture & { file: string; locks: string[] } {
+  const locks: string[] = []
+  let file = ''
+  const f = fixture({
+    run: (command, args) => {
+      if (command === '/usr/bin/ssh') {
+        meanwhile?.(file)
+        return answer
+      }
+      if (command === 'sh') {
+        const lock = String(args.at(-1))
+        if (existsSync(lock)) return { status: 1, stdout: '', stderr: 'exists' }
+        mkdirSync(dirname(lock), { recursive: true })
+        writeFileSync(lock, '1\n')
+        locks.push(lock)
+        return ok()
+      }
+      if (command === 'mv') {
+        renameSync(String(args.at(-2)), String(args.at(-1)))
+        return ok()
+      }
+      if (command === 'rm') {
+        for (const path of args.filter(arg => !arg.startsWith('-'))) rmSync(path, { force: true })
+        return ok()
+      }
+      return { status: 1, stdout: '', stderr: '' }
+    },
+  })
+  file = join(f.state, 'remote-machines.json')
+  return { ...f, file, locks }
+}
+
+const machines = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'))
+
+describe('machine-add', () => {
+  it('writes the destination once ssh to it answers with the machine\'s host name, under the file\'s lock, beside the others', () => {
+    const f = machineFixture(ok('mini-tech2.home\n'), file => {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
+    })
+    assert.equal(main(f.ctx, ['mini-tech2', DEST]), 0)
+    assert.deepEqual(f.out, [`added mini-tech2 ${DEST}`])
+    assert.deepEqual(machines(f.file), { version: 1, machines: { iznoserver: 'izno', 'mini-tech2': DEST } })
+    assert.deepEqual(f.locks, [`${f.file}.lock`])
+    assert.equal(existsSync(`${f.file}.lock`), false)
+    // The probe asks for no password and runs `hostname -s` alone.
+    const probe = f.runs.find(run => run[0] === '/usr/bin/ssh')!
+    assert.deepEqual(probe.slice(1, 3), ['-o', 'BatchMode=yes'])
+    assert.deepEqual(probe.slice(-2), [DEST, 'hostname -s'])
+  })
+
+  it('replaces the destination a machine had', () => {
+    const f = machineFixture(ok('mini-tech2\n'))
+    mkdirSync(f.state, { recursive: true })
+    writeFileSync(f.file, JSON.stringify({ version: 1, machines: { 'mini-tech2': 'me@198.51.100.9' } }))
+    assert.equal(main(f.ctx, ['mini-tech2', DEST]), 0)
+    assert.deepEqual(machines(f.file), { version: 1, machines: { 'mini-tech2': DEST } })
+  })
+
+  it('writes nothing for a host that answers as another machine, one that refuses, a refused file or a destination not of its shape', () => {
+    const other = machineFixture(ok('other-mac\n'))
+    assert.equal(main(other.ctx, ['mini-tech2', DEST]), 1)
+    assert.match(other.err.join('\n'), /answers as other-mac, not mini-tech2: nothing written/)
+    assert.equal(existsSync(other.file), false)
+    const refused = machineFixture({ status: 255, stdout: '', stderr: 'Host key verification failed.\n' })
+    assert.equal(main(refused.ctx, ['mini-tech2', DEST]), 1)
+    assert.match(refused.err.join('\n'), /did not answer \(exit 255: Host key verification failed\.\)/)
+    assert.equal(existsSync(refused.file), false)
+    const broken = machineFixture(ok('mini-tech2\n'))
+    mkdirSync(broken.state, { recursive: true })
+    writeFileSync(broken.file, '{')
+    assert.equal(main(broken.ctx, ['mini-tech2', DEST]), 1)
+    assert.equal(readFileSync(broken.file, 'utf8'), '{')
+    const shape = machineFixture(ok('mini-tech2\n'))
+    for (const args of [['mini-tech2', '-oProxyCommand=x'], ['a/b', DEST], ['mini-tech2'], ['mini-tech2', DEST, 'extra']]) assert.equal(main(shape.ctx, args), 1)
+    assert.equal(shape.runs.length, 0)
+  })
+})

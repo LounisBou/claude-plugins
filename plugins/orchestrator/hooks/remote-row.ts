@@ -380,6 +380,36 @@ export function remoteKey(name: string): string {
   return `${REMOTE_ROWS_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// Where the coordinator keeps the address each remote row came from, beside the rows, one file per
+// sender: `{ "name", "from", "at" }`. A restarted coordinator says it is there to each (HELLO_LINE).
+export const REMOTE_SENDERS_DIR = 'remote-senders'
+
+export function senderKey(name: string): string {
+  return `${REMOTE_SENDERS_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+export type RemoteSender = { name: string; from: string; at: string }
+
+export function parseSender(text: string): RemoteSender | null {
+  try {
+    const o = JSON.parse(text) as Record<string, unknown>
+    const { name, from, at } = o
+    return typeof name === 'string' && typeof from === 'string' && /^(?:uds|bridge):\S{1,200}$/.test(from) && typeof at === 'string' ? { name, from, at } : null
+  } catch {
+    return null
+  }
+}
+
+// The coordinator's line at its start to each remote orchestrator whose row it holds: its envelope
+// teaches the remote module the coordinator's new address (learntOf), so that a restart cuts no
+// row nor question. The module consumes it; an older release learns from it the same way, then
+// shows it.
+export const HELLO_LINE = '[module-coordinator] the coordinator is here'
+
+export function isHello(body: string): boolean {
+  return body.trim() === HELLO_LINE
+}
+
 // A remote row as a store row the pane draws: no pid, so it is judged by its stamp alone
 // (the store's stale rule), and labelled with the machine it runs on.
 export function asSessionRow(row: RemoteRow): SessionRow {

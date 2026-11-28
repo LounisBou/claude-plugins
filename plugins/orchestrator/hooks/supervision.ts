@@ -39,6 +39,7 @@ import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textS
 import {
   remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
   remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, UNREACHED_RETRY_MS,
+  senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, type RemoteSender,
   type RemoteRow, type LearntSuccessor, type Delivery,
 } from './remote-row.ts'
 import { qAskLine, qAnswerLine, qAckLine, parseQ, parseQAck, isQ, isQAck, joinLines, splitLines, seqOf, type QAck, type QEvent } from './remote-round.ts'
@@ -1681,7 +1682,7 @@ async function wakeTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
     await logLine($, 'supervision', `round resend: ${messageOf(err)}`)
   }
   try {
-    await syncViews($, await readRemoteRows($), views)
+    await syncViews($, await readRemoteRows($), views, { discover: true, listHomes: true })
   } catch (err) {
     await logLine($, 'views', messageOf(err))
   }
@@ -1906,6 +1907,13 @@ let wake: WakeMemory = { timer: null, generation: 0, told: false }
 // The remote views' retries, lines said and homes seen (remote-view.ts), for the module's life.
 const views = newViewsMemory()
 
+/** The remote views' memory forgotten, as at a module load. */
+export function forgetViews(): void {
+  views.backoff.clear()
+  views.said.clear()
+  views.homes.clear()
+}
+
 // The pane's memory, module memory that register and the record's reconciliation share, started
 // afresh by register like the wake's.
 let shownPane: PaneMemory = freshPane()
@@ -1944,7 +1952,11 @@ export function registerWake(on: On<Held>): void {
       // A start not told in time is untold: its reading asks again.
       const self = await withDeadline(recordedCoordinator($), RELAY_BOUND_MS)
       if (isDegradedPass(self)) await logLine($, 'supervision', `round wake: did not finish within ${RELAY_BOUND_MS} ms`)
-      else if (typeof self === 'object') await reconcilePaneRecord($)
+      else if (typeof self === 'object') {
+        await reconcilePaneRecord($)
+        const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
+        if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
+      }
       else if (self === 'untold') await logLine($, 'supervision', UNTOLD_LINE)
       armFor($, wake, isDegradedPass(self) ? 'untold' : self)
     } catch (err) {
@@ -3710,9 +3722,25 @@ async function ownRole($: Host<'env' | 'fs' | 'process' | 'session'>): Promise<S
   return walked.known ? roleOf(walked.name) : null
 }
 
+// The coordinator's start: each remote orchestrator whose row came within the stale bound is told it
+// is here, so that its module learns the address this session answers at (HELLO_LINE). A send that
+// fails is one log line: that orchestrator's next send by name finds the coordinator anyway.
+async function announceCoordinator($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>): Promise<void> {
+  const dir = `${await storeOf($)}/${REMOTE_SENDERS_DIR}`
+  const entries: { name: string; kind: string }[] = await $.fs.list(dir).catch(() => [])
+  const now = Date.now()
+  for (const entry of entries.slice(0, REMOTE_READ_CAP)) {
+    if (!entry || entry.kind !== 'file' || isTemporary(entry.name)) continue
+    const sender = parseSender(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
+    if (!sender || !(now - Date.parse(sender.at) < REMOTE_STALE_AFTER_MS)) continue
+    const sent = await $.session.send({ to: sender.from, text: HELLO_LINE }).catch((err: unknown): SessionSendResult => ({ isDelivered: false, reason: messageOf(err) }))
+    if (!sent?.isDelivered) await logLine($, 'supervision', `hello: ${sender.name} was not told at ${sender.from}: ${sent?.reason ?? 'no answer'}`)
+  }
+}
+
 // A marked delivery: consumed whatever it holds — the marker is the module's own, never a
 // message for the model — and written as a remote row only when it passes every check.
-async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, body: string): Promise<{ consumed: string }> {
+async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, body: string, from: string | null = null): Promise<{ consumed: string }> {
   const row = parseRemoteRow(body)
   if (!row) {
     await logLine($, 'supervision', `receive: a marked row was refused (${body.length} characters)`)
@@ -3726,6 +3754,12 @@ async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>
     // The lock stayed held, or the write failed: the next row the sender sends is stored instead.
     await logLine($, 'supervision', `receive: a remote row of ${row.name} was not stored: ${messageOf(err)}`)
     return { consumed: 'orchestrator: a supervision row, not stored' }
+  }
+  // Where it came from, for the coordinator's word at its next start (announceCoordinator).
+  if (from) {
+    const sender: RemoteSender = { name: row.name, from, at: new Date().toISOString() }
+    await writeAtomic($, `${await storeOf($)}/${senderKey(row.name)}`, JSON.stringify(sender) + '\n')
+      .catch((err: unknown) => logLine($, 'supervision', `receive: the address of ${row.name} was not kept: ${messageOf(err)}`))
   }
   return { consumed: 'orchestrator: a supervision row, stored' }
 }
@@ -4381,8 +4415,13 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
         const received = await receiveWithdrawal($, withdrawal, peerAddress(delivery))
         if (received) return received
       }
+      // A coordinator that started again: its address is learnt, the line is the module's own.
+      if (isHello(delivery.body)) {
+        if (learnt) await learnCoordinator($, learnt)
+        return { consumed: learnt ? 'orchestrator: the coordinator\'s new address, learnt' : 'orchestrator: a coordinator line from no coordinator, dropped' }
+      }
       if (isMarked(delivery.body)) {
-        const received = await receiveRow($, delivery.body)
+        const received = await receiveRow($, delivery.body, peerAddress(delivery))
         // A remote orchestrator's row is one of the deck's keys.
         await refreshDeck($)
         return received
