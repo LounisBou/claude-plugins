@@ -18,6 +18,8 @@
 // whose own `deploy.ts --status` fails is refused before the link moves). The directory installed
 // and the one before are kept, and any left within KEEP_MS: a running session finishes on its own.
 //
+// Every run but a rollback first pulls the repository of the configuration directory that owns the
+// plugins (`config-pull.ts`), so what a pulled `settings.json` enables is installed by the same run.
 // Every run also installs, at the user scope, each plugin of the marketplace `settings.json` enables
 // and the host does not have, the run that installs no commit included: settings arrive on their own.
 // A plugin of INSTALL_STEPS then has its install script run, while what it installs is not there:
@@ -25,7 +27,7 @@
 //
 // Green is a successful run of the `ci` workflow (WORKFLOW_PATH) for a push to `main`: its Linux
 // jobs; the night's macOS run does not hold an install back. `installed.json` (version 1) is what
-// another machine reads. Reads GitHub through `gh`, the host through `claude plugin`.
+// another machine reads. Reads GitHub through `gh` and `git`, the host through `claude plugin`.
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -35,6 +37,7 @@ import { INSTALL_TIMEOUT_MS, locatePlaywright } from '../packages/core/src/playw
 import { readText, withLock, writeAtomic } from '../packages/core/src/store.ts'
 import { lockOf } from '../packages/core/src/store-io.ts'
 import { DEPLOY_MARKETPLACE as MARKETPLACE, DEPLOY_STATE_FILE, DEPLOY_STATE_VERSION as STATE_VERSION, DEPLOYS_DIR, parseDeployState as parseState, type DeployState as State } from '../packages/core/src/deploy-state.ts'
+import { pullConfig, type Git } from './lib/config-pull.ts'
 import { processIo, type Io } from './lib/io.ts'
 import { isEntry, isRecord } from './lib/plugins.ts'
 import { WORKFLOW_PATH } from './tested-tree.ts'
@@ -215,6 +218,8 @@ export interface Host {
   readonly installPlugin: (id: string) => void
   /** Runs a plugin's install script for the configuration directory `config`; returns what it printed. */
   readonly installStep: (script: string, config: string) => string
+  /** Runs git in `dir`; returns what it printed. */
+  readonly git: Git
   /** Whether the process `pid` still runs. */
   readonly alive: (pid: number) => boolean
   readonly now: () => number
@@ -250,6 +255,8 @@ export function processHost(): Host {
     update: (id, scope, projectPath) => void commandOf('claude', ['plugin', 'update', id, '--scope', scope], projectPath === undefined ? {} : { cwd: projectPath }),
     installPlugin: id => void commandOf('claude', ['plugin', 'install', id, '--scope', 'user']),
     installStep: (script, config) => String(commandOf('bash', [script], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config }, timeout: STEP_TIMEOUT_MS })),
+    // No terminal is there to answer a prompt for a name or a password.
+    git: (dir, args) => String(commandOf('git', ['-C', dir, ...args], { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).trim(),
     alive: pid => {
       try {
         process.kill(pid, 0)
@@ -459,13 +466,13 @@ function installAbsent(host: Host, state: State, enabled: readonly string[], pre
 
 type InstallStep = (typeof INSTALL_STEPS)[number]
 
-/** The configuration directory a step installs into: the one that owns the plugins, whose siblings link what it holds. */
-function stepConfig(paths: Paths): string {
+/** The configuration directory that owns the plugins, whose siblings link what it holds: a step installs into it, and its repository is the one pulled. */
+function ownerOf(paths: Paths): string {
   return sharingConfigs(paths.config)[0] ?? paths.config
 }
 
 function isDone(step: InstallStep, paths: Paths, io: Io): boolean {
-  return step.done({ ...io.env, CLAUDE_CONFIG_DIR: stepConfig(paths) })
+  return step.done({ ...io.env, CLAUDE_CONFIG_DIR: ownerOf(paths) })
 }
 
 /** The steps to run on the installed commit: their plugin carried by it, enabled and installed, and what they install not there. */
@@ -496,7 +503,7 @@ function runSteps(paths: Paths, host: Host, commit: string, due: readonly Instal
       try {
         // Read again under the lock: a run that held it may have done it.
         if (isDone(step, paths, io)) continue
-        const config = stepConfig(paths)
+        const config = ownerOf(paths)
         const said = host.installStep(join(paths.root, commit, step.script), config)
         io.out(`deploy: ${id} install step: ${said.trim().split('\n').at(-1) ?? ''}`)
       } catch (error) {
@@ -629,6 +636,17 @@ interface Outcome {
   readonly seen: State['lastError']
 }
 
+/** Pulls the owner's repository; a refusal is a failure of the run and holds back nothing else of it. */
+function pullSettings(paths: Paths, host: Host, io: Io): string | undefined {
+  try {
+    const pulled = pullConfig(ownerOf(paths), host.git)
+    if (pulled !== undefined) io.out(`deploy: ${pulled}`)
+    return undefined
+  } catch (error) {
+    return messageOf(error)
+  }
+}
+
 /**
  * The deploy or the rollback, under the deploy's lock. The state's last failure is cleared here only
  * by a run with no failure and no step to run, and kept while one is to run, across a new commit's
@@ -636,9 +654,11 @@ interface Outcome {
  */
 function underLock(paths: Paths, host: Host, args: readonly string[], io: Io): Outcome {
   for (const name of readdirSync(paths.root)) if (name.includes(TEMPORARY)) remove(join(paths.root, name))
-  const enabled = readEnabled(paths.config)
-  const failures: string[] = []
   const back = args.includes('--rollback')
+  // Before the settings are read: what a pulled commit enables is installed by this run.
+  const refused = back ? undefined : pullSettings(paths, host, io)
+  const enabled = readEnabled(paths.config)
+  const failures: string[] = refused === undefined ? [] : [refused]
   let before: State['lastError']
   try {
     before = readState(paths)?.lastError
