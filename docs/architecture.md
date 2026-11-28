@@ -175,10 +175,14 @@ leaves nothing pending: the commit and the updates go on.
 
 How `settings.json` reaches a machine: each run but a rollback first pulls the repository of the
 configuration directory that owns the `plugins`, when that directory is one, on the branch it is on:
-`git pull --autostash` as a fast-forward, its local changes kept. A pull that conflicts with them, or
-that fails (`scripts/lib/config-pull.ts` has the cases), leaves the commit, the index, the files and
-the stashes as they were, is said in one line as the run's failure, holds back nothing else of the
-run, and is tried again by the next one.
+what `git pull --autostash` does on a fast-forward, by steps of its own
+(`scripts/lib/config-pull.ts` has them and the cases), its local changes kept. Every refusal, a
+conflict with those changes among them, comes before any file, the index or the stashes are written.
+The local changes are then set aside in one stash entry, named by the deploy and the commit pulled: a
+failure after that resets nothing, keeps the entry and names it, and no later run pulls until it is
+dropped, the files lacking the local changes until someone applies it. A refusal or a failure is said
+in one line as the run's failure, holds back nothing else of the run, and the next run says it again
+or tries again.
 
 Of the plugins' `install.sh`, which set up what the host's plugin update does not, `deploy.ts` runs
 only those its `INSTALL_STEPS` lists, each one asking nothing and writing no setting: drift's, for an

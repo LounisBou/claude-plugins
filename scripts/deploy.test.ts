@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { PLAYWRIGHT_VERSION } from '../packages/core/src/playwright.ts'
 import { DEPLOYS_DIR, greenCommit, isNew, KEEP_MS, MARKETPLACE, parseState, prunable, run, sharingConfigs, stamped, stampTree, statusLine, versionsIn, type Host, type State } from './deploy.ts'
@@ -801,6 +801,7 @@ function asClone(box: ReturnType<typeof sandbox>) {
   const settings = join(config, 'settings.json')
   return {
     config,
+    upstream,
     publish,
     write: (text: string) => writeFileSync(settings, text),
     settings: () => readFileSync(settings, 'utf8'),
@@ -819,6 +820,67 @@ describe('the pull of the configuration repository', () => {
     assert.equal(deploy(box, f.host), 0)
     box.out.length = 0
     return { box, clone, f }
+  }
+
+  type Clone = ReturnType<typeof asClone>
+
+  /** The fake host with its git watched: every command kept, and `before` run ahead of each. */
+  function watched(f: Fake, before: (command: string, args: readonly string[]) => void = () => {}) {
+    const commands: string[] = []
+    const host: Host = {
+      ...f.host,
+      git: (dir, args) => {
+        const command = args[0] === 'stash' ? `stash ${args[1] ?? ''}` : (args[0] ?? '')
+        commands.push(command)
+        before(command, args)
+        return f.host.git(dir, args)
+      },
+    }
+    return { host, commands }
+  }
+
+  /** Runs `script` once git has merged, before whatever the pull does next: another process at work meanwhile. */
+  function afterTheMerge(clone: Clone, script: string): void {
+    writeFileSync(join(clone.config, '.git', 'hooks', 'post-merge'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  }
+
+  /** A script writing `text` over the clone's settings, as a running session does. */
+  function writes(clone: Clone, text: string): string {
+    const source = join(mkdtempSync(join(tmpdir(), 'deploy-session-')), 'settings.json')
+    writeFileSync(source, text)
+    return `cp '${source}' '${join(clone.config, 'settings.json')}'`
+  }
+
+  /** What tells a file was not even written: its bytes, its inode and its modification time. */
+  function fileOf(path: string) {
+    const { ino, mtimeMs } = statSync(path)
+    return { ino, mtimeMs, bytes: readFileSync(path, 'utf8') }
+  }
+
+  /** The stash entries, newest first. */
+  function entries(clone: Clone): { sha: string; subject: string }[] {
+    const list = git(clone.config, 'stash', 'list', '--format=%H%x09%gs')
+    return list === '' ? [] : list.split('\n').map(line => ({ sha: line.split('\t')[0] ?? '', subject: line.split('\t')[1] ?? '' }))
+  }
+
+  /** A machine whose local theme merges with an incoming commit that enables beta. */
+  function pulling() {
+    const made = machine()
+    const incoming = made.clone.publish({ 'settings.json': settingsText([`beta@${MARKETPLACE}`], 'dark') })
+    made.clone.write(settingsText([], 'local'))
+    return { ...made, incoming }
+  }
+
+  /** That one entry keeps `local`, named by the deploy and the commit pulled, and that the one line of the run says so. */
+  function assertKept(box: ReturnType<typeof sandbox>, clone: Clone, incoming: string, local: string): void {
+    const kept = entries(clone).filter(entry => entry.subject.includes('claude-plugins deploy'))
+    assert.equal(kept.length, 1)
+    assert.match(kept[0]?.subject ?? '', new RegExp(`claude-plugins deploy: local changes set aside to pull ${incoming}$`))
+    assert.equal(git(clone.config, 'show', `${kept[0]?.sha ?? ''}:settings.json`), local.trim())
+    assert.equal(box.err.length, 1)
+    assert.equal(box.err[0]?.includes('\n'), false)
+    assert.ok(box.err[0]?.startsWith(`deploy: ${clone.config} not pulled: `), box.err[0])
+    assert.ok(box.err[0]?.includes(`stash entry ${(kept[0]?.sha ?? '').slice(0, 7)} "claude-plugins deploy: local changes set aside to pull ${incoming}"`), box.err[0])
   }
 
   it('brings the incoming commit in, keeps a local change of the same file, and says it in one line', () => {
@@ -880,17 +942,54 @@ describe('the pull of the configuration repository', () => {
     assert.match(box.err.join('\n'), /not pulled: home has commits of its own/)
   })
 
-  it('does not overwrite an ignored file the commit brings, and puts the local change back', () => {
+  it('does not overwrite an ignored file the commit brings, and writes nothing', () => {
     const { box, clone, f } = machine()
     clone.publish({ 'notes.md': 'upstream\n' })
     writeFileSync(join(clone.config, 'notes.md'), 'mine\n')
     clone.write(settingsText([], 'local'))
     const left = clone.snapshot()
-    assert.equal(deploy(box, f.host), 1)
+    const settings = fileOf(join(clone.config, 'settings.json'))
+    const { host, commands } = watched(f)
+    assert.equal(deploy(box, host), 1)
     assert.deepEqual(clone.snapshot(), left)
+    assert.deepEqual(fileOf(join(clone.config, 'settings.json')), settings)
+    assert.deepEqual(commands.filter(command => command === 'stash push' || command === 'merge'), [])
     assert.equal(readFileSync(join(clone.config, 'notes.md'), 'utf8'), 'mine\n')
     assert.equal(box.err.length, 1)
     assert.match(box.err[0] ?? '', /not pulled: .*notes\.md/)
+  })
+
+  for (const [what, make, added] of [
+    ['an ignored file stands where the commit needs a directory', (config: string) => writeFileSync(join(config, 'extra'), 'mine\n'), 'extra/file'],
+    ['a directory holding an ignored file stands where the commit adds a file', (config: string) => { mkdirSync(join(config, 'extra')); writeFileSync(join(config, 'extra', 'mine'), 'mine\n') }, 'extra'],
+  ] as const) {
+    it(`writes nothing when ${what}`, () => {
+      const { box, clone, f } = machine()
+      mkdirSync(dirname(join(clone.upstream, added)), { recursive: true })
+      clone.publish({ [added]: 'upstream\n' })
+      make(clone.config)
+      clone.write(settingsText([], 'local'))
+      const settings = fileOf(join(clone.config, 'settings.json'))
+      const { host, commands } = watched(f)
+      assert.equal(deploy(box, host), 1)
+      assert.deepEqual(fileOf(join(clone.config, 'settings.json')), settings)
+      assert.deepEqual(commands.filter(command => command === 'stash push' || command === 'merge'), [])
+      assert.match(box.err.join('\n'), /not pulled: .*in the way.*: extra$/)
+    })
+  }
+
+  it('pulls a commit that turns a tracked directory into a file, and a tracked file into a directory', () => {
+    const { box, clone, f } = machine()
+    mkdirSync(join(clone.upstream, 'one'))
+    clone.publish({ 'one/file': 'one\n', two: 'two\n' })
+    assert.equal(deploy(box, f.host), 0)
+    git(clone.upstream, 'rm', '-q', '-r', 'one', 'two')
+    mkdirSync(join(clone.upstream, 'two'))
+    const incoming = clone.publish({ one: 'now a file\n', 'two/file': 'now in a directory\n' })
+    clone.write(settingsText([], 'local'))
+    assert.equal(deploy(box, f.host), 0)
+    assert.equal(git(clone.config, 'rev-parse', 'HEAD'), incoming)
+    assert.equal(clone.settings(), settingsText([], 'local'))
   })
 
   it('refuses while changes are staged, which a pull would unstage', () => {
@@ -905,25 +1004,139 @@ describe('the pull of the configuration repository', () => {
     assert.match(box.err.join('\n'), /not pulled: changes are staged/)
   })
 
-  it('puts all back when a change made while it pulls conflicts, an earlier stash untouched', () => {
-    const { box, clone, f } = machine()
-    clone.write(settingsText([], 'stashed earlier'))
+  it('stops, with no reset, when what it set aside conflicts after all: one named entry, a readable file, an earlier stash untouched', () => {
+    const { box, clone, f, incoming } = pulling()
     git(clone.config, 'stash', 'push', '-q', '-m', 'earlier')
-    clone.publish({ 'settings.json': settingsText([], 'upstream') })
-    const left = clone.snapshot()
-    const raced: Host = {
-      ...f.host,
-      // As a running session writing its settings between the prediction and the merge.
-      git: (dir, args) => {
-        if (args[0] === 'merge') clone.write(settingsText([], 'written meanwhile'))
-        return f.host.git(dir, args)
-      },
-    }
-    assert.equal(deploy(box, raced), 1)
-    assert.deepEqual(clone.snapshot(), { ...left, settings: settingsText([], 'written meanwhile'), status: 'M settings.json' })
-    assert.equal(box.err.length, 1)
-    assert.match(box.err[0] ?? '', /not pulled: a change made while it was pulled conflicts: put back/)
+    clone.write(settingsText([], 'local'))
+    const head = git(clone.config, 'rev-parse', 'HEAD')
+    const meanwhile = settingsText([`gamma@${MARKETPLACE}`], 'local')
+    // As a running session writing its settings between the prediction and the setting aside.
+    const { host, commands } = watched(f, command => { if (command === 'stash push') clone.write(meanwhile) })
+    assert.equal(deploy(box, host), 1)
+    assertKept(box, clone, incoming, meanwhile)
+    assert.equal(git(clone.config, 'rev-parse', 'HEAD'), head)
+    assert.equal(clone.settings(), settingsText([], 'dark'))
+    assert.deepEqual(commands.filter(command => command === 'reset' || command === 'merge' || command === 'stash apply'), [])
+    assert.equal(entries(clone).length, 2)
+    assert.match(entries(clone)[1]?.subject ?? '', /earlier$/)
   })
+
+  it('keeps a file written before the put-back, which git then refuses whole: not reported as pulled', () => {
+    const { box, clone, f, incoming } = pulling()
+    afterTheMerge(clone, writes(clone, settingsText([], 'session')))
+    assert.equal(deploy(box, f.host), 1)
+    assert.equal(box.out.some(line => line.includes('pulled /')), false)
+    assertKept(box, clone, incoming, settingsText([], 'local'))
+    assert.equal(clone.settings(), settingsText([], 'session'))
+    assert.match(stateIn(box).lastError?.message ?? '', /stash entry/)
+  })
+
+  it('refuses every later run while that entry exists, writing nothing, and pulls again once it is gone', () => {
+    const { box, clone, f, incoming } = pulling()
+    afterTheMerge(clone, writes(clone, settingsText([], 'session')))
+    deploy(box, f.host)
+    rmSync(join(clone.config, '.git', 'hooks', 'post-merge'))
+    box.err.length = 0
+    const left = clone.snapshot()
+    const settings = fileOf(join(clone.config, 'settings.json'))
+    const { host, commands } = watched(f)
+    assert.equal(deploy(box, host), 1)
+    assertKept(box, clone, incoming, settingsText([], 'local'))
+    assert.deepEqual(clone.snapshot(), left)
+    assert.deepEqual(fileOf(join(clone.config, 'settings.json')), settings)
+    assert.deepEqual(commands, ['stash list'])
+    git(clone.config, 'stash', 'drop', '-q')
+    box.err.length = 0
+    assert.equal(deploy(box, f.host), 0)
+    assert.deepEqual(box.err, [])
+  })
+
+  it('names the entry when the put-back fails on another git at work, no file half applied', () => {
+    const { box, clone, f, incoming } = pulling()
+    afterTheMerge(clone, `touch '${join(clone.config, '.git', 'index.lock')}'`)
+    assert.equal(deploy(box, f.host), 1)
+    assertKept(box, clone, incoming, settingsText([], 'local'))
+    assert.match(box.err[0] ?? '', /index\.lock/)
+    assert.equal(clone.settings(), settingsText([`beta@${MARKETPLACE}`], 'dark'))
+  })
+
+  it('does not put back onto another commit than the one pulled, which could leave conflict markers', () => {
+    const { box, clone, f, incoming } = pulling()
+    afterTheMerge(clone, `${writes(clone, settingsText([`beta@${MARKETPLACE}`], 'committed meanwhile'))} && git commit -q -a -m meanwhile`)
+    assert.equal(deploy(box, f.host), 1)
+    assertKept(box, clone, incoming, settingsText([], 'local'))
+    assert.equal(clone.settings(), settingsText([`beta@${MARKETPLACE}`], 'committed meanwhile'))
+    assert.equal(git(clone.config, 'ls-files', '--unmerged'), '')
+  })
+
+  it('applies and drops its own entry, never one pushed meanwhile by another', () => {
+    const { box, clone, f, incoming } = pulling()
+    const { host } = watched(f, command => {
+      if (command !== 'stash apply') return
+      writeFileSync(join(clone.config, '.gitignore'), '*\n!.gitignore\n!settings.json\n!third\n')
+      git(clone.config, 'stash', 'push', '-q', '-m', 'third')
+    })
+    assert.equal(deploy(box, host), 0)
+    assert.equal(git(clone.config, 'rev-parse', 'HEAD'), incoming)
+    assert.equal(clone.settings(), settingsText([`beta@${MARKETPLACE}`], 'local'))
+    assert.deepEqual(entries(clone).map(entry => entry.subject), ['On home: third'])
+  })
+
+  it('names the entry when the merge is killed, and says it again at the next run', () => {
+    const { box, clone, f, incoming } = pulling()
+    afterTheMerge(clone, 'kill -9 $PPID')
+    assert.equal(deploy(box, f.host), 1)
+    assertKept(box, clone, incoming, settingsText([], 'local'))
+    rmSync(join(clone.config, '.git', 'hooks', 'post-merge'))
+    box.err.length = 0
+    assert.equal(deploy(box, f.host), 1)
+    assertKept(box, clone, incoming, settingsText([], 'local'))
+  })
+
+  it('does not overwrite an ignored file created after it looked for one', () => {
+    const { box, clone, f } = machine()
+    clone.publish({ 'notes.md': 'upstream\n' })
+    const { host } = watched(f, command => { if (command === 'merge') writeFileSync(join(clone.config, 'notes.md'), 'mine\n') })
+    assert.equal(deploy(box, host), 1)
+    assert.equal(readFileSync(join(clone.config, 'notes.md'), 'utf8'), 'mine\n')
+    assert.match(box.err.join('\n'), /not pulled: .*notes\.md/)
+  })
+
+  it('lets no merge.autostash of the machine set a write of its own aside', () => {
+    const { box, clone, f, incoming } = pulling()
+    git(clone.config, 'config', 'merge.autostash', 'true')
+    const meanwhile = settingsText([], 'session')
+    const { host } = watched(f, command => { if (command === 'merge') clone.write(meanwhile) })
+    assert.equal(deploy(box, host), 1)
+    assertKept(box, clone, incoming, settingsText([], 'local'))
+    assert.equal(clone.settings(), meanwhile)
+    assert.equal(entries(clone).length, 1)
+  })
+
+  it('says a plain refusal, naming no entry, when the changes could not be set aside', () => {
+    const { box, clone, f } = pulling()
+    const left = clone.snapshot()
+    const { host } = watched(f, command => { if (command === 'stash push') throw new Error('no space left') })
+    assert.equal(deploy(box, host), 1)
+    assert.deepEqual(clone.snapshot(), left)
+    assert.deepEqual(box.err, [`deploy: ${clone.config} not pulled: no space left`])
+  })
+
+  for (const asked of ['merge-base', 'merge-tree']) {
+    it(`writes nothing when git ${asked} ends on an error rather than an answer`, () => {
+      const { box, clone, f } = pulling()
+      const left = clone.snapshot()
+      const settings = fileOf(join(clone.config, 'settings.json'))
+      const { host, commands } = watched(f, command => {
+        if (command === asked) throw Object.assign(new Error('git failed'), { status: 128, stdout: '', stderr: `fatal: ${asked} broke\n` })
+      })
+      assert.equal(deploy(box, host), 1)
+      assert.deepEqual(clone.snapshot(), left)
+      assert.deepEqual(fileOf(join(clone.config, 'settings.json')), settings)
+      assert.deepEqual(commands.filter(command => command === 'stash push' || command === 'merge'), [])
+      assert.deepEqual(box.err, [`deploy: ${clone.config} not pulled: fatal: ${asked} broke`])
+    })
+  }
 
   it('pulls origin\'s branch of the same name when the branch has no upstream', () => {
     const { box, clone, f } = machine()
