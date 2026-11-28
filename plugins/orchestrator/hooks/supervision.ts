@@ -1119,12 +1119,16 @@ async function sideReadBoundMs($: Host<'env'>): Promise<number> {
 // kept — the pane of an orchestrator reads its agents from the chain its own tty
 // names — and its host pid, the row's life. Every read carries the bound as its
 // timeout, so a walk that loses the race stops with it instead of running on
-// behind the next one; `known` false then, and the row keeps the name it had.
+// behind the next one; `known` false then, and the row keeps the name it had. `late` says the walk
+// ran out of its bound, or left the name unknown after a process the host refused (one past its
+// timeout, or one that could not start) or once its bound was spent, which a later try may beat;
+// `known` false from a walk that answered in time (a foreign tty, a headless run) is an answer.
 async function walkWithinBound($: Host<'env' | 'fs' | 'process'>, sessionId: string):
-Promise<{ tty: string | null; name: string | null; pid: string | null; known: boolean }> {
+Promise<{ tty: string | null; name: string | null; pid: string | null; known: boolean; late: boolean }> {
   const bound = await sideReadBoundMs($)
   const until = Date.now() + bound
   const left = () => Math.max(1, until - Date.now())
+  let refused = false
   const config = await configDir($)
   const readRecord: ReadRecord = async (pid: string) => {
     try {
@@ -1137,14 +1141,20 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
     const host = (await $.env.get('ORCHESTRATOR_HOST_CLI')) ?? 'claude'
     let resolved: string | null = null
     try {
-      const found = await $.process.run(['sh', '-c', 'command -v -- "$1"', 'sh', host], { timeoutMs: left() })
+      const found = await $.process.run(['sh', '-c', 'command -v -- "$1"', 'sh', host], { timeoutMs: left() }).catch((err: unknown) => {
+        refused = true
+        throw err
+      })
       const path = found.exitCode === 0 ? String(found.stdout ?? '').trim() : ''
       if (path.startsWith('/')) resolved = (await $.fs.stat(path, { resolve: true })).realPath ?? path
     } catch { /* unresolved: the spelled name alone */ }
     return hostBasenames(host, resolved)
   }
   const walked = await withDeadline(walkName(
-    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left() }),
+    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left() }).catch((err: unknown) => {
+      refused = true
+      throw err
+    }),
     async (path: string) => (await $.fs.stat(path)).size,
     (path: string, index: number) => readBlock($, path, index, left()),
     await transcriptPathOf($, sessionId),
@@ -1152,7 +1162,7 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
     hostNames,
     sessionId,
   ), bound)
-  return isDegradedPass(walked) ? { tty: null, name: null, pid: null, known: false } : walked
+  return isDegradedPass(walked) ? { tty: null, name: null, pid: null, known: false, late: true } : { ...walked, late: !walked.known && (refused || Date.now() >= until) }
 }
 
 // The session's own row: its identity, read by a walk (a walk that did not finish leaves the name,
@@ -1900,6 +1910,15 @@ async function recordedCoordinator($: Host<'env' | 'fs' | 'process' | 'session'>
 // is not woken for it. Null when the host listed nothing at all.
 let inFlightAtStop: readonly string[] | null = null
 
+// The relay's memory of this session's turns (relayTurnEndTried): the turns started, the keys it
+// delivered with the count of deliveries at each (`seq` the last), the keys being sent, and the
+// turn whose end last wrote its key to the wait. A held turn end reads them to know whether its
+// session moved on. A reload forgets it, with the held turn ends.
+let relayMemory = freshRelayMemory()
+function freshRelayMemory() {
+  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0 }
+}
+
 // The coordinator's round reading, module memory that register and registerWake share: a reload
 // starts it afresh, the host having dropped the old environment's timers with it.
 let wake: WakeMemory = { timer: null, generation: 0, told: false }
@@ -2058,6 +2077,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // The coordinator's round read for questions just due, armed by a start (registerWake) or a turn
   // end that does not find it told no coordinator.
   wake = { timer: null, generation: 0, told: false }
+  relayMemory = freshRelayMemory()
 
   // The engine allows one no-matcher registration per event, and the gauge
   // owns session.measure's and session.end's: this domain observes the same
@@ -2195,8 +2215,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         inFlightAtStop = null
         const sessionId = await $.session.id()
         const declared = { wait: declarations.current(), handedOver: declarations.handedOver(sessionId) }
-        const done = await withDeadline(relayTurnEnd($, declarations.reportedWith(String(e.answer ?? '')), e.turnId, inFlight, e.reason ?? 'answer', declared, outbox), RELAY_BOUND_MS)
-        if (isDegradedPass(done)) await logLine($, 'supervision', `relay: did not finish within ${RELAY_BOUND_MS} ms`)
+        const held = { turn: relayMemory.turns }
+        const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }, outbox), RELAY_BOUND_MS)
+        if (isDegradedPass(done)) await logLine($, 'supervision', `relay: session ${sessionId}'s try 1 ${UNFINISHED}`)
         // The wait just written is what the pane shows: the row follows it, when it is news.
         const queued = await withDeadline(sendRow($, sessionId, outbox), RELAY_BOUND_MS)
         if (isDegradedPass(queued)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
@@ -2246,6 +2267,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const started = await withDeadline(turnStartRow($, ownRepo), RELAY_BOUND_MS).catch((err: unknown) => logLine($, 'supervision', `row: ${messageOf(err)}`))
       if (isDegradedPass(started)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
     }
+    // A turn end held for a try again sees its session moved on.
+    if (!e.agentId) relayMemory.turns++
     try {
       const sessionId = await $.session.id()
       const wait = await readWait($, sessionId)
@@ -2831,6 +2854,56 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
 // write, the coordinator's record and the send queued. Well inside a handler's ten seconds.
 const RELAY_BOUND_MS = 5000
 
+// The waits before each try again of a turn end's relay, one try more than waits: a walk or a store
+// read that lost the race to a loaded machine is tried for about four minutes, then given up, said.
+const RELAY_RETRY_MS = [15000, 30000, 60000, 120000]
+
+// A try past its bound goes on: what it comes to is said when it answers.
+const UNFINISHED = `did not finish within ${RELAY_BOUND_MS} ms: it goes on, and a failure is said when it answers`
+
+// The turn end a relay holds: the turn it ended (relayMemory.turns then) and the host's stop its
+// first read found, kept so a later try never reads a transcript a newer turn has moved on.
+type HeldTurnEnd = { turn: number; stop?: HostStop | null }
+
+type RelayArgs = { answer: string; turnId: unknown; inFlight: readonly string[] | null; reason: string; declared: { wait: DeclaredWait | null; handedOver: boolean }; held: HeldTurnEnd }
+
+// A turn end's relay, tried again while a try says why it sent nothing (relayTurnEnd): each failed
+// try is one log line naming the session and the reason, the next one armed on the clock after its
+// wait, the turn end held in this closure only, whatever turns the session takes meanwhile. A try
+// that throws fails the same way. The last one failed says the tries are exhausted. A try that
+// sends marks the wait relayed, so a later one finds it relayed and sends nothing; once a turn has
+// started since the held end, a try writes no wait of its own and sends no key this module already
+// delivered (relayMemory). Bounded per try by the caller at the first, by RELAY_BOUND_MS at the
+// next, a try past it going on; the first try's outbox is the caller's to flush, a later one's here.
+async function relayTurnEndTried($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, args: RelayArgs,
+  outbox: Outgoing[], attempt = 1): Promise<void> {
+  const sessionId = await $.session.id().catch(() => 'unknown')
+  let why: string | null
+  try {
+    why = await relayTurnEnd($, args.answer, args.turnId, args.inFlight, args.reason, args.declared, outbox, args.held)
+  } catch (err) {
+    why = `session ${sessionId}: ${messageOf(err)}`
+  }
+  if (attempt > 1) await flushOutbox($, outbox).catch((err: unknown) => logLine($, 'supervision', `send: session ${sessionId}: ${messageOf(err)}`))
+  if (why === null) return
+  const tries = RELAY_RETRY_MS.length + 1
+  const wait = RELAY_RETRY_MS[attempt - 1]
+  if (wait === undefined) {
+    await logLine($, 'supervision', `relay: ${why} — try ${attempt} of ${tries}: tries exhausted, the turn end is not sent`)
+    return
+  }
+  try {
+    $.clock.after(wait, async () => {
+      const done = await withDeadline(relayTurnEndTried($, args, [], attempt + 1), RELAY_BOUND_MS)
+      if (isDegradedPass(done)) await logLine($, 'supervision', `relay: session ${sessionId}'s try ${attempt + 1} ${UNFINISHED}`)
+    })
+  } catch (err) {
+    await logLine($, 'supervision', `relay: ${why} — try ${attempt} of ${tries}, and the next try cannot be armed: ${messageOf(err)}`)
+    return
+  }
+  await logLine($, 'supervision', `relay: ${why} — try ${attempt} of ${tries}, again in ${wait / 1000} s`)
+}
+
 // The bound on each read of a delivery's facts (git's three and gh's one, run at once): inside the relay's.
 const FACTS_BOUND_MS = 3000
 
@@ -2850,14 +2923,15 @@ export function entersRound(role: string | null): boolean {
 }
 
 // The session's name, host pid and tty, with its row: the row's (the measure's walk named it), else
-// a walk of its own when the row names no role, or an agent without its tty.
-export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<{ row: SessionRow | null; name: string | null; pid: string | null; tty: string | null }> {
+// a walk of its own when the row names no role, or an agent without its tty. `late`: that walk ran
+// out of its bound.
+export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<{ row: SessionRow | null; name: string | null; pid: string | null; tty: string | null; late: boolean }> {
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
-  if (row?.role && (row.role !== 'agent' || row.tty)) return { row, name: row.name, pid: row.pid ?? null, tty: row.tty ?? null }
+  if (row?.role && (row.role !== 'agent' || row.tty)) return { row, name: row.name, pid: row.pid ?? null, tty: row.tty ?? null, late: false }
   const walked = await walkWithinBound($, sessionId)
   return walked.known
-    ? { row, name: walked.name, pid: walked.pid ?? row?.pid ?? null, tty: walked.tty ?? row?.tty ?? null }
-    : { row, name: row?.name ?? null, pid: row?.pid ?? null, tty: row?.tty ?? null }
+    ? { row, name: walked.name, pid: walked.pid ?? row?.pid ?? null, tty: walked.tty ?? row?.tty ?? null, late: false }
+    : { row, name: row?.name ?? null, pid: row?.pid ?? null, tty: row?.tty ?? null, late: walked.late }
 }
 
 // A turn's end, read and reported. The role comes from the session's row (the measure's
@@ -2880,18 +2954,38 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
 // An agent's turn the host ended in its own words (its limit or spend text, an API error: relay.ts hostStopOf,
 // read on the answer, else on the transcript's tail) is sent as one stop line (relayStop), work in
 // flight or not: nothing resumes it. Any other end that is no answer is read for that alone.
+// Returns why this try sent nothing when a later one may (its own name not read in time, no
+// orchestrator found, the send refused), for relayTurnEndTried; null when nothing is left to send.
+// Each agent branch that sends nothing on purpose says so in one line.
 export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, answer: string, turnId: unknown, inFlight: readonly string[] | null = null, reason: string = 'answer',
-  declared: { wait: DeclaredWait | null; handedOver: boolean } = { wait: null, handedOver: false }, outbox: Outgoing[] = []): Promise<void> {
+  declared: { wait: DeclaredWait | null; handedOver: boolean } = { wait: null, handedOver: false }, outbox: Outgoing[] = [], held: HeldTurnEnd = { turn: relayMemory.turns }): Promise<string | null> {
   const sessionId = await $.session.id()
-  const { row, name, pid, tty } = await selfOf($, sessionId)
+  // The deliveries counted when this try starts: one of its state made since, by another try, is its own.
+  const seq = relayMemory.seq
+  // The transcript's stop read at the first try that can, before the name, which a later try after
+  // a new turn could no longer find there; a read that failed is read again.
+  const tailed = reason !== 'answer' || answer.trim() === ''
+  if (tailed && held.stop === undefined) {
+    const read = await stopAtTail($, sessionId)
+    if (read !== undefined) held.stop = read
+  }
+  const { row, name, pid, tty, late } = await selfOf($, sessionId)
+  if (!name && late) return `session ${sessionId}'s own name was not read in time`
   const role = roleOf(name)
   const orchestrating = entersRound(role)
-  if (!name || (!orchestrating && role !== 'agent')) return
-  if (role === 'agent') {
-    const stop = hostStopOf(answer) ?? (reason !== 'answer' || answer.trim() === '' ? await stopAtTail($, sessionId) : null)
-    if (stop) return relayStop($, sessionId, name, pid, tty, stop, turnId)
+  if (!name || (!orchestrating && role !== 'agent')) {
+    await logLine($, 'supervision', `relay: ${name ?? `session ${sessionId}`} sends nothing: not an agent`)
+    return null
   }
-  if (reason !== 'answer') return
+  const nothing = async (why: string) => {
+    if (role === 'agent') await logLine($, 'supervision', `relay: ${name} sends nothing: ${why}`)
+    return null
+  }
+  if (role === 'agent') {
+    const stop = hostStopOf(answer) ?? (tailed ? held.stop ?? null : null)
+    if (stop) return relayStop($, sessionId, name, pid, tty, stop, turnId, held)
+  }
+  if (reason !== 'answer') return nothing(`its turn ended on ${reason}, and no stop was read`)
   // An agent's text goes up held to the verdict limit; an orchestrator's to the coordinator is never cut here.
   const whole = answer
   if (role === 'agent') answer = heldReport(answer)
@@ -2905,22 +2999,23 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (successor) await handOver($, sessionId, successor)
   if (!wait && orchestrating) {
     if (before?.waiting) await writeWait($, sessionId, { ...clearedWait(before), relayed, relayed_id: relayedId, name, pid })
-    return
+    return null
   }
   const patch = wait
     ? waitPatch(before, wait, new Date().toISOString())
     : before?.waiting ? clearedWait(before) : null
-  if (patch) await writeWait($, sessionId, { ...patch, relayed, relayed_id: relayedId, name, pid })
-  if (orchestrating && wait?.kind === 'operator') return
-  if (!wait && inFlight !== null && inFlight.length > 0) return
+  if (patch && !movedOn(held)) await writeWait($, sessionId, { ...patch, relayed, relayed_id: relayedId, name, pid })
+  if (orchestrating && wait?.kind === 'operator') return null
+  if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
   const key = wait ? fingerprint(wait) : noStatusKey(turnId, answer)
   let coordinator: Awaited<ReturnType<typeof coordinatorAddress>> = null
+  if (role === 'agent' && movedOn(held) && relayMemory.sent.has(key)) return nothing('this state was relayed already')
   if (relayed === key) {
     // The fingerprint of a question whose entry the coordinator closed (its answer comes by a
     // message, which forgets nothing) or archived blocks nothing: only an entry still open does.
-    if (!orchestrating || !wait || wait.kind !== 'done') return
+    if (!orchestrating || !wait || wait.kind !== 'done') return nothing('this state was relayed already')
     coordinator = await coordinatorAddress($)
-    if (!coordinator?.local || await entryIsOpen($, roundEntryId(sessionId, wait))) return
+    if (!coordinator?.local || await entryIsOpen($, roundEntryId(sessionId, wait))) return null
   } else if (orchestrating) {
     coordinator = await coordinatorAddress($)
   }
@@ -2932,15 +3027,12 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     await forgetShown($, entry.id)
     await changeEntry($, roundPath(await dataDir($), entry.id), () => entry)
     await writeWait($, sessionId, { ...patch, relayed: key, name, pid })
-    return
+    return null
   }
   const to = orchestrating
     ? coordinator?.to ?? null
     : await orchestratorOn($, tty, name, 'relay')
-  if (!to) {
-    if (role === 'agent') await logLine($, 'supervision', `relay: no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`)
-    return
-  }
+  if (!to) return orchestrating ? null : `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
   // A coordinator on another machine is sent the entry itself, to enter in its round: the wait
   // holds it as pending until the acknowledgment, which keeps the fingerprint (receiveAck). The
   // pending mark is written before the send, so an acknowledgment arriving as it returns finds it.
@@ -2957,7 +3049,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
       },
     }
     outbox.push(item)
-    return
+    return null
   }
   /*
    * The figure is the host's own at this turn's end: the row is written by the measure, which
@@ -2981,41 +3073,80 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     ? factsLine(await readDeliveryFacts((argv, timeoutMs) => $.process.run(argv, { timeoutMs: timeoutMs ?? FACTS_BOUND_MS, cwd: checkout }), whole, keptGate($)))
     : null
   const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts) : noStatusText(name, context, answer)
-  const sent = orchestrating ? await sendToCoordinator($, coordinator!, text) : await $.session.send({ to, text })
-  if (sent?.isDelivered) {
-    await writeWait($, sessionId, { ...(patch ?? before ?? {}), relayed: key, name, pid })
-  } else {
-    await logLine($, 'supervision', `relay: not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`)
+  if (orchestrating) {
+    const sent = await sendToCoordinator($, coordinator!, text)
+    if (sent?.isDelivered) await markRelayed($, sessionId, patch ?? before ?? {}, key, name, pid, held)
+    else await logLine($, 'supervision', `relay: not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`)
+    return null
   }
+  // Checked and taken with no wait between: two tries of one state never both send it. One that
+  // finds it being sent tries again later; one that finds it delivered since it started sends nothing.
+  if ((relayMemory.sent.get(key) ?? 0) > seq) return nothing('this state was relayed already')
+  if (relayMemory.sending.has(key)) return `${name}'s same state is being sent by another try`
+  relayMemory.sending.add(key)
+  let sent: Awaited<ReturnType<typeof $.session.send>>
+  try {
+    sent = await $.session.send({ to, text })
+    if (sent?.isDelivered) await markRelayed($, sessionId, patch ?? before ?? {}, key, name, pid, held)
+  } finally {
+    relayMemory.sending.delete(key)
+  }
+  if (sent?.isDelivered) return null
+  return `not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'} (${name}'s turn end)`
 }
 
 // The bytes of the transcript's end read for a stop the host wrote: its last lines, never the whole file.
 const STOP_TAIL_BYTES = 65536
 
-// The stop the session's transcript ends on (relay.ts stopInTail), null when it cannot be read.
-async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null> {
+// The stop the session's transcript ends on (relay.ts stopInTail), null when it ends on none.
+// Undefined when the transcript could not be read.
+async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null | undefined> {
   const path = await transcriptPathOf($, sessionId)
-  if (path === '') return null
+  if (path === '') return undefined
   const tail = await $.process.run(['tail', '-c', String(STOP_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS }).catch(() => null)
-  return tail && tail.exitCode === 0 ? stopInTail(String(tail.stdout ?? '')) : null
+  return tail && tail.exitCode === 0 ? stopInTail(String(tail.stdout ?? '')) : undefined
 }
 
 // An agent stopped by the host, told to its orchestrator in one line, once per stop (relay.ts
 // stopKey in the wait file's `relayed`); a wait it carried is cleared. Nobody to tell, or a send
-// refused, is one log line, and the next turn's end tries again.
+// refused, is the reason returned for a later try (relayTurnEndTried), which clears no wait once its
+// session moved on (markRelayed).
 async function relayStop($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, sessionId: string, name: string,
-  pid: string | null, tty: string | null, stop: HostStop, turnId: unknown): Promise<void> {
+  pid: string | null, tty: string | null, stop: HostStop, turnId: unknown, held: HeldTurnEnd): Promise<string | null> {
   const before = await readWait($, sessionId)
   const key = stopKey(turnId, stop)
-  if (before?.relayed === key) return
-  const to = await orchestratorOn($, tty, name, 'relay')
-  if (!to) {
-    await logLine($, 'supervision', `relay: no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`)
-    return
+  if (before?.relayed === key || (movedOn(held) && relayMemory.sent.has(key))) {
+    await logLine($, 'supervision', `relay: ${name} sends nothing: this stop was relayed already`)
+    return null
   }
+  const to = await orchestratorOn($, tty, name, 'relay')
+  if (!to) return `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
   const sent = await $.session.send({ to, text: stopText(name, stop) })
-  if (sent?.isDelivered) await writeWait($, sessionId, { ...(before?.waiting ? clearedWait(before) : before ?? {}), relayed: key, name, pid })
-  else await logLine($, 'supervision', `relay: not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`)
+  if (!sent?.isDelivered) return `not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'} (${name}'s stop)`
+  await markRelayed($, sessionId, before?.waiting ? clearedWait(before) : before ?? {}, key, name, pid, held)
+  return null
+}
+
+// Whether a turn has started since the held turn end: its wait is no longer the session's.
+function movedOn(held: HeldTurnEnd): boolean {
+  return relayMemory.turns !== held.turn
+}
+
+// A turn end delivered: its key kept in memory, and written to the wait over `own` (the turn's
+// own wait); once a turn has started since, over the wait read now, and only when no newer turn
+// end wrote its key. Read after the send, so a send that outlasts a turn's start finds it. A write
+// that fails is one line, and never a try again: what was delivered is never sent twice.
+async function markRelayed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, own: Partial<WaitRecord>, key: string,
+  name: string, pid: string | null, held: HeldTurnEnd): Promise<void> {
+  relayMemory.sent.set(key, ++relayMemory.seq)
+  if (relayMemory.markedAt > held.turn) return
+  relayMemory.markedAt = held.turn
+  try {
+    const over = movedOn(held) ? await readWait($, sessionId) : own
+    await writeWait($, sessionId, { ...(over ?? {}), relayed: key, name, pid })
+  } catch (err) {
+    await logLine($, 'supervision', `relay: ${name}'s turn end was sent, its relayed mark not written: ${messageOf(err)}`)
+  }
 }
 
 // The session's open entries moved to the successor that confirmed the takeover, within the bound.
