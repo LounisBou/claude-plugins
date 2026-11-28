@@ -48,6 +48,9 @@ failed=''
 # matched the tables the suite itself writes. A test must not read differently depending on
 # who runs it.
 export ORCHESTRATOR_HOST_CLI=claude
+# A succession's schedule (three minutes quiet, then a minute after its notice) has its own specs:
+# elsewhere both are 0, which turns it off.
+export ORCHESTRATOR_SUCCESSION_QUIET=0 ORCHESTRATOR_SUCCESSION_NOTICE=0
 
 # The dispatch record registers itself under the host's session id when it has one. A suite
 # run from inside a session must not write into that operator's own state directory. Nor
@@ -6673,6 +6676,11 @@ ia.wait_gone = lambda *a, **k: None
 ia.await_handover = lambda tty: 'takeover: « handed over » read'
 # Read once the wait is over: what he sent during it is in the conversation.
 ia.conversation_of = lambda tty: 'conversation: read after %d prompt reads' % len(reads)
+# With GATE_TR, the predecessor's transcript; with GATE_LATE, the takeover past its deadline.
+if os.environ.get('GATE_TR'):
+    ia.transcript_on = lambda tty: os.environ['GATE_TR']
+if os.environ.get('GATE_LATE'):
+    ia.LAUNCHED = 0
 try:
     ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))
 finally:
@@ -6687,6 +6695,93 @@ res=$(TWAIT=10 unsent_takeover "$PTYPED" "$PEMPTY")
 check "a takeover whose predecessor's text is sent during its wait waits, then takes window 0, its conversation read after the wait" \
   "1|1|1|killed=@1" \
   "$(printf '%s\n' "$res" | grep -c '^takeover: the prompt on /dev/ttys966 holds text the operator typed and has not sent: waiting up to 10s')|$(printf '%s\n' "$res" | grep -c '^conversation: read after 2 prompt reads$')|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+
+# A dictation (/voice) draws the words it still hears faint, as the placeholder is drawn, and says
+# below the box that it records (« REC » in tap mode) or transcribes: that box holds his text.
+PDICTATE="$PRULE Orch: x
+$(printf '\033[39m❯\302\240\033[2mje dicte ma réponse\033[0m')
+$PRULE
+$(printf '  \033[31m● REC\033[39m\033[2m · tap to send\033[0m')"
+PTRANSCRIBE="$PRULE Orch: x
+$(printf '\033[39m❯\302\240\033[2mje dicte\033[0m')
+$PRULE
+$(printf '  \033[33mTranscribing…\033[39m')"
+check "a dictation's faint words under its « REC » or « Transcribing… » are text in the box, never an empty one; the placeholder alone stays empty" \
+  "1|1|0" \
+  "$(PD="$PDICTATE" PT="$PTRANSCRIBE" PE="$PEMPTY" ipy "
+import os
+read = lambda v: ia.typed_input(ia.unfaint(os.environ[v]).split('\n'))
+print('|'.join(str(int(read(v) == ia.DICTATING)) for v in ('PD', 'PT', 'PE')))")"
+res=$(unsent_takeover "$PDICTATE")
+check "a takeover whose predecessor is dictating refuses before the kill: window 0 is kept" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text .*His text: «(a dictation in progress')|$(printf '%s\n' "$res" | tail -1)"
+
+# His schedule for a succession (his order of 2026-11-28): three minutes with no input of his and
+# his box empty, « succession engagée » shown, then a minute: « vas-y » alone or silence goes,
+# « patiente » or any other prompt starts the three minutes again. The clock steps two seconds a
+# read; `say` writes his prompts in the transcript at the times given, `box` what each read shows.
+SUCC="$WORK/succession"
+succ() { rm -rf "$SUCC"; mkdir -p "$SUCC"; SAY="$1" BOX="${2:-}" ipy "
+import json, os
+ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE = 180, 60
+if os.environ.get('LATE'):
+    ia.LAUNCHED = 0
+t = [1795000000.0]
+def clock():
+    t[0] += 2
+    return t[0]
+def iso(s):
+    import datetime
+    return datetime.datetime.fromtimestamp(s, datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+tr = os.path.join('$SUCC', 't.jsonl')
+said = [w.split('@') for w in os.environ['SAY'].split(',') if w]
+def transcript():
+    with open(tr, 'w') as fh:
+        fh.write(json.dumps({'type': 'user', 'origin': {'kind': 'peer'}, 'timestamp': iso(t[0]), 'message': {'content': 'peer'}}) + '\n')
+        for when, kind, text in said:
+            if t[0] - 1795000000.0 >= float(when):
+                fh.write(json.dumps({'type': 'user', 'origin': {'kind': kind}, 'timestamp': iso(1795000000.0 + float(when)), 'message': {'content': text}}) + '\n')
+    return tr
+boxes = [b.split('@') for b in os.environ['BOX'].split(',') if b]
+def read():
+    return next((text for start, stop, text in boxes if float(start) <= t[0] - 1795000000.0 < float(stop)), '')
+shown = []
+state = {}
+def notify():
+    shown.append(int(t[0] - 1795000000.0))
+    return 1
+# A wait that never ends falls here, after twenty simulated minutes, rather than hanging the suite.
+polls = []
+def sleep(_s):
+    polls.append(1)
+    if len(polls) > 600:
+        raise RuntimeError('still waiting after %d polls' % len(polls))
+try:
+    out = ia.await_succession('/dev/ttys966', transcript, read, notify, state, sleep=sleep, clock=clock)
+except SystemExit as e:
+    out = 'exit=%s' % e.code
+except RuntimeError as e:
+    out = str(e)
+print('%s|notices=%s|busy=%s' % (out, shown, int(state.get('busy', 0) - 1795000000.0) if 'busy' in state else '-'))" 2>/dev/null; }
+check "his prompt 30 s old: no notice for three minutes from it, then « succession engagée », then silence a minute later lets it go" \
+  "takeover: no answer 60s after « succession engagée »|notices=[150]|busy=-" "$(succ '-30@human@une question')"
+check "his « vas-y » alone after the notice goes at once, before the minute" \
+  "takeover: he said « vas-y » to « succession engagée »|notices=[2]|busy=-" "$(succ '20@human@Vas-y !')"
+check "« patiente », or any other prompt after the notice, starts the three minutes again and a new notice follows" \
+  "takeover: no answer 60s after « succession engagée »|notices=[2, 200]|busy=-|takeover: no answer 60s after « succession engagée »|notices=[2, 200]|busy=-" \
+  "$(succ '20@human@patiente')|$(succ '20@bridge@vas-y puis merge la PR')"
+check "a prompt through the bridge or the composer is his input too: no notice under three minutes from it" \
+  "notices=[130]|notices=[130]" \
+  "$(succ '-50@bridge@depuis le téléphone' | cut -d'|' -f2)|$(succ '-50@composer@depuis le compositeur' | cut -d'|' -f2)"
+check "his box not empty hands back at once, its time kept, for the wait on what he typed" \
+  "None|notices=[]|busy=2" "$(succ '' '0@99@je réponds')"
+check "past the takeover's deadline, kept and refused, to be run again: exit 3" "exit=3|notices=[]|busy=-" \
+  "$(LATE=1 succ '-1@human@là')"
+mkdir -p "$SUCC"
+printf '{"type":"user","origin":{"kind":"human"},"timestamp":"%s","message":{"content":"je suis là"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" > "$SUCC/now.jsonl"
+res=$(GATE_TR="$SUCC/now.jsonl" GATE_LATE=1 ORCHESTRATOR_SUCCESSION_QUIET=180 ORCHESTRATOR_SUCCESSION_NOTICE=60 unsent_takeover "$PEMPTY")
+check "a takeover whose predecessor's operator spoke under three minutes ago is refused before the kill, window 0 kept" "1|killed=|0" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the predecessor on /dev/ttys966 was not let go before the takeover.s deadline (his last input is [0-9]*s old, under 180s)')|$(printf '%s\n' "$res" | tail -1)|$(printf '%s\n' "$res" | grep -c '^took window 0')"
 
 # The close of a home tab, an orchestrator's or a coordinator's, reads window 0 of its server,
 # where the host runs: text there keeps the server and every window, nothing ended.
