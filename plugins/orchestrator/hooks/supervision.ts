@@ -1911,9 +1911,13 @@ async function recordedCoordinator($: Host<'env' | 'fs' | 'process' | 'session'>
 let inFlightAtStop: readonly string[] | null = null
 
 // The relay's memory of this session's turns (relayTurnEndTried): the turns started, the keys it
-// delivered, and the turn whose end last wrote its key to the wait. A held turn end reads them to
-// know whether its session moved on. A reload forgets it, with the held turn ends.
-let relayMemory = { turns: 0, sent: new Set<string>(), markedAt: 0 }
+// delivered with the count of deliveries at each (`seq` the last), the keys being sent, and the
+// turn whose end last wrote its key to the wait. A held turn end reads them to know whether its
+// session moved on. A reload forgets it, with the held turn ends.
+let relayMemory = freshRelayMemory()
+function freshRelayMemory() {
+  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0 }
+}
 
 // The coordinator's round reading, module memory that register and registerWake share: a reload
 // starts it afresh, the host having dropped the old environment's timers with it.
@@ -2073,7 +2077,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // The coordinator's round read for questions just due, armed by a start (registerWake) or a turn
   // end that does not find it told no coordinator.
   wake = { timer: null, generation: 0, told: false }
-  relayMemory = { turns: 0, sent: new Set<string>(), markedAt: 0 }
+  relayMemory = freshRelayMemory()
 
   // The engine allows one no-matcher registration per event, and the gauge
   // owns session.measure's and session.end's: this domain observes the same
@@ -2956,6 +2960,15 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
 export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, answer: string, turnId: unknown, inFlight: readonly string[] | null = null, reason: string = 'answer',
   declared: { wait: DeclaredWait | null; handedOver: boolean } = { wait: null, handedOver: false }, outbox: Outgoing[] = [], held: HeldTurnEnd = { turn: relayMemory.turns }): Promise<string | null> {
   const sessionId = await $.session.id()
+  // The deliveries counted when this try starts: one of its state made since, by another try, is its own.
+  const seq = relayMemory.seq
+  // The transcript's stop read at the first try that can, before the name, which a later try after
+  // a new turn could no longer find there; a read that failed is read again.
+  const tailed = reason !== 'answer' || answer.trim() === ''
+  if (tailed && held.stop === undefined) {
+    const read = await stopAtTail($, sessionId)
+    if (read !== undefined) held.stop = read
+  }
   const { row, name, pid, tty, late } = await selfOf($, sessionId)
   if (!name && late) return `session ${sessionId}'s own name was not read in time`
   const role = roleOf(name)
@@ -2969,9 +2982,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     return null
   }
   if (role === 'agent') {
-    const stop = held.stop !== undefined ? held.stop
-      : hostStopOf(answer) ?? (reason !== 'answer' || answer.trim() === '' ? await stopAtTail($, sessionId) : null)
-    held.stop = stop
+    const stop = hostStopOf(answer) ?? (tailed ? held.stop ?? null : null)
     if (stop) return relayStop($, sessionId, name, pid, tty, stop, turnId, held)
   }
   if (reason !== 'answer') return nothing(`its turn ended on ${reason}, and no stop was read`)
@@ -3062,25 +3073,38 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     ? factsLine(await readDeliveryFacts((argv, timeoutMs) => $.process.run(argv, { timeoutMs: timeoutMs ?? FACTS_BOUND_MS, cwd: checkout }), whole, keptGate($)))
     : null
   const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts) : noStatusText(name, context, answer)
-  const sent = orchestrating ? await sendToCoordinator($, coordinator!, text) : await $.session.send({ to, text })
-  if (sent?.isDelivered) {
-    await markRelayed($, sessionId, patch ?? before ?? {}, key, name, pid, held)
+  if (orchestrating) {
+    const sent = await sendToCoordinator($, coordinator!, text)
+    if (sent?.isDelivered) await markRelayed($, sessionId, patch ?? before ?? {}, key, name, pid, held)
+    else await logLine($, 'supervision', `relay: not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`)
     return null
   }
-  const refused = `not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`
-  if (orchestrating) await logLine($, 'supervision', `relay: ${refused}`)
-  return orchestrating ? null : `${refused} (${name}'s turn end)`
+  // Checked and taken with no wait between: two tries of one state never both send it. One that
+  // finds it being sent tries again later; one that finds it delivered since it started sends nothing.
+  if ((relayMemory.sent.get(key) ?? 0) > seq) return nothing('this state was relayed already')
+  if (relayMemory.sending.has(key)) return `${name}'s same state is being sent by another try`
+  relayMemory.sending.add(key)
+  let sent: Awaited<ReturnType<typeof $.session.send>>
+  try {
+    sent = await $.session.send({ to, text })
+    if (sent?.isDelivered) await markRelayed($, sessionId, patch ?? before ?? {}, key, name, pid, held)
+  } finally {
+    relayMemory.sending.delete(key)
+  }
+  if (sent?.isDelivered) return null
+  return `not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'} (${name}'s turn end)`
 }
 
 // The bytes of the transcript's end read for a stop the host wrote: its last lines, never the whole file.
 const STOP_TAIL_BYTES = 65536
 
-// The stop the session's transcript ends on (relay.ts stopInTail), null when it cannot be read.
-async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null> {
+// The stop the session's transcript ends on (relay.ts stopInTail), null when it ends on none.
+// Undefined when the transcript could not be read.
+async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null | undefined> {
   const path = await transcriptPathOf($, sessionId)
-  if (path === '') return null
+  if (path === '') return undefined
   const tail = await $.process.run(['tail', '-c', String(STOP_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS }).catch(() => null)
-  return tail && tail.exitCode === 0 ? stopInTail(String(tail.stdout ?? '')) : null
+  return tail && tail.exitCode === 0 ? stopInTail(String(tail.stdout ?? '')) : undefined
 }
 
 // An agent stopped by the host, told to its orchestrator in one line, once per stop (relay.ts
@@ -3114,7 +3138,7 @@ function movedOn(held: HeldTurnEnd): boolean {
 // that fails is one line, and never a try again: what was delivered is never sent twice.
 async function markRelayed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, own: Partial<WaitRecord>, key: string,
   name: string, pid: string | null, held: HeldTurnEnd): Promise<void> {
-  relayMemory.sent.add(key)
+  relayMemory.sent.set(key, ++relayMemory.seq)
   if (relayMemory.markedAt > held.turn) return
   relayMemory.markedAt = held.turn
   try {

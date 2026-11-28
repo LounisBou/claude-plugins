@@ -1384,3 +1384,107 @@ test('a try past its bound is said with its session, at the first try and at a l
   expect(fx.logged.some(l => l.includes("relay: session s-one's try 2 did not finish within 5000 ms: it goes on, and a failure is said when it answers")), fx.logged.join(' | ')).toBe(true)
   await new Promise(resolve => setTimeout(resolve, 400))
 })
+
+// --- two tries of one state at once ----------------------------------------------------------------
+
+// The first send refused, the second held until released, the next ones delivered.
+function heldSecond(fx: ReturnType<typeof retrying>) {
+  const { session } = fx.dollar
+  const send = session.send
+  let calls = 0
+  let release: () => void = () => undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  session.send = async args => {
+    calls++
+    if (calls === 1) return { isDelivered: false, reason: 'busy' }
+    if (calls === 2) await gate
+    return send(args)
+  }
+  return { release: () => release(), calls: () => calls }
+}
+const delivered = (fx: ReturnType<typeof retrying>) => fx.sent.filter(s => s.text.startsWith(`[module] ${AGENT} reports its delivery`)).length
+const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+
+test('a held try and a new turn end of the same state sending at once deliver it once: the held try first', async () => {
+  const chains = mounted()
+  const fx = retrying()
+  const send = heldSecond(fx)
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-1'))
+  await drive(chains, 'turn.start', fx.dollar, {})
+  const held = fx.fire()
+  await settle()
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-2'))
+  send.release()
+  await held
+  while (await fx.fire()) { /* every try left */ }
+  expect(delivered(fx)).toBe(1)
+})
+
+test('a held try and a new turn end of the same state sending at once deliver it once: the new turn end first', async () => {
+  const chains = mounted()
+  const fx = retrying()
+  const send = heldSecond(fx)
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-1'))
+  await drive(chains, 'turn.start', fx.dollar, {})
+  const ended = drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-2'))
+  await settle()
+  await fx.fire()
+  send.release()
+  await ended
+  while (await fx.fire()) { /* every try left */ }
+  expect(delivered(fx)).toBe(1)
+})
+
+test('a stop in the transcript whose first try read no name is sent once after a new turn', async () => {
+  const chains = mounted()
+  const fx = retrying({ walk: 'agent' })
+  const tail = stopInTranscript(fx)
+  const { process } = fx.dollar
+  const run = process.run
+  let refuse = true
+  process.run = async (argv, init) => {
+    if (refuse && argv[0] === 'sh' && argv[2] === 'ps -o ppid=,tty= -p $$') {
+      refuse = false
+      throw new Error(`still running after ${init?.timeoutMs} ms`)
+    }
+    return run(argv, init)
+  }
+  await drive(chains, 'turn.complete', fx.dollar, { reason: 'error', isAborted: false, turnId: 'turn-9' })
+  expect(fx.sent).toEqual([])
+  await drive(chains, 'turn.start', fx.dollar, {})
+  tail.text += `${JSON.stringify({ type: 'user', message: { content: 'go on' } })}\n`
+  expect(await fx.fire()).toBe(true)
+  expect(fx.sent.map(s => s.text)).toEqual([STOPPED])
+  while (await fx.fire()) { /* every try left */ }
+  expect(fx.sent.map(s => s.text)).toEqual([STOPPED])
+})
+
+test('a try of a state another try delivered while it read its facts sends nothing', async () => {
+  const chains = mounted()
+  const fx = retrying()
+  refusedOnce(fx)
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-1'))
+  await drive(chains, 'turn.start', fx.dollar, {})
+  // The new turn end's try past its wait read, held on its context figure, before its send.
+  const { session } = fx.dollar
+  const usage = session.usage
+  let release: () => void = () => undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let hold = true
+  session.usage = async () => {
+    if (hold) {
+      hold = false
+      await gate
+    }
+    return usage()
+  }
+  const ended = drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY, 'turn-2'))
+  await settle()
+  // The held try delivers the state meanwhile, and is done.
+  expect(await fx.fire()).toBe(true)
+  expect(delivered(fx)).toBe(1)
+  release()
+  await ended
+  while (await fx.fire()) { /* every try left */ }
+  expect(delivered(fx)).toBe(1)
+})
