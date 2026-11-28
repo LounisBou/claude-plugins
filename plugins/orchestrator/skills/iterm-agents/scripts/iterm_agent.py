@@ -4779,6 +4779,14 @@ def cmd_takeover(args):
     read = lambda: prompt_text(lambda: captured(pred.pane))
     schedule = {} if SUCCESSION_QUIET or SUCCESSION_NOTICE else None
     while True:
+        # After his « vas-y », the host answering it may draw no box: only text of his there waits.
+        if schedule and schedule.get("go"):
+            try:
+                left = read()
+            except Exception:
+                left = None
+            if not left:
+                break
         seen = await_unsent("takeover", args.tty, read)
         if schedule is None or (schedule.get("went") and not seen):
             break
@@ -7104,6 +7112,16 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
     said = set()
     while True:
         now = clock()
+        # His « vas-y » read first: the host answering it may draw no box.
+        path = transcript()
+        inputs = operator_inputs(path) if path else []
+        unread = inputs is None
+        notice = state.get("notice")
+        at, answer = next(((at, text) for at, text in inputs or [] if notice is not None and at > notice),
+                          (None, None))
+        if answer is not None and GO_WORD.match(answer) and at - notice <= SUCCESSION_NOTICE:
+            state["go"] = True
+            return "takeover: he said « vas-y » to « succession engagée »"
         try:
             box = read()
         except Exception:
@@ -7111,15 +7129,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
         if box != "":
             state["busy"] = now
             return None
-        path = transcript()
-        inputs = operator_inputs(path) if path else []
-        unread = inputs is None
         last = now if unread else max([at for at, _ in inputs] + [state.get("busy", 0)])
-        notice = state.get("notice")
         if notice is not None:
-            at, answer = next(((at, text) for at, text in inputs or [] if at > notice), (None, None))
-            if answer is not None and GO_WORD.match(answer) and at - notice <= SUCCESSION_NOTICE:
-                return "takeover: he said « vas-y » to « succession engagée »"
             if answer is not None or unread or (now - notice >= SUCCESSION_NOTICE
                                                 and state.get("busy", 0) > notice):
                 print("takeover: he answered « succession engagée »%s: three minutes from his "
