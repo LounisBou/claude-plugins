@@ -153,7 +153,7 @@ log, which every run writes to, no-op runs included. The script is the one deplo
 the scheduler only calls it: on Linux, cron:
 
 ```
-*/5 * * * * PATH=<node, gh and claude> node --experimental-strip-types --no-warnings ~/.claude/deploys/lounisbou/current/scripts/deploy.ts >>~/.claude/deploys/lounisbou/deploy.log 2>&1
+*/5 * * * * PATH=<node, git, gh and claude> node --experimental-strip-types --no-warnings ~/.claude/deploys/lounisbou/current/scripts/deploy.ts >>~/.claude/deploys/lounisbou/deploy.log 2>&1
 ```
 
 On macOS, a LaunchAgent runs the same command, in `~/Library/LaunchAgents/<label>.plist`, `<label>`
@@ -171,8 +171,14 @@ of the marketplace that the `settings.json` of the deploy's configuration direct
 host does not have at the user scope is installed, when the installed commit carries it; a failed
 install, one the host's list does not show afterwards included, leaves the deploy pending, like a
 failed update. A `settings.json` that cannot be read installs nothing and fails the run, which
-leaves nothing pending: the commit and the updates go on. How `settings.json` reaches a machine is not
-the deploy's: it pulls nothing.
+leaves nothing pending: the commit and the updates go on.
+
+How `settings.json` reaches a machine: each run but a rollback first pulls the repository of the
+configuration directory that owns the `plugins`, when that directory is one, on the branch it is on:
+`git pull --autostash` as a fast-forward, its local changes kept. A pull that conflicts with them, or
+that fails (`scripts/lib/config-pull.ts` has the cases), leaves the commit, the index, the files and
+the stashes as they were, is said in one line as the run's failure, holds back nothing else of the
+run, and is tried again by the next one.
 
 Of the plugins' `install.sh`, which set up what the host's plugin update does not, `deploy.ts` runs
 only those its `INSTALL_STEPS` lists, each one asking nothing and writing no setting: drift's, for an

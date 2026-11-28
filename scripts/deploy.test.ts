@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -142,6 +143,7 @@ function fake(now = Date.UTC(2026, 0, 20)): Fake {
         playwrightAt(config, PLAYWRIGHT_VERSION)
         return `drift: Playwright ${PLAYWRIGHT_VERSION} installed\n`
       },
+      git: (dir, args) => git(dir, ...args),
       alive: pid => !self.dead.has(pid),
       now: () => now,
     },
@@ -761,6 +763,205 @@ describe('the plugins enabled in settings.json', () => {
       assert.match(stateIn(box).lastError?.message ?? '', /did not install it/)
     }
     assert.equal(box.out.some(line => line.includes(`installed ${BETA}`)), false)
+  })
+})
+
+// The pull's specs run the real git, on repositories of their own, whatever this machine's git is set to.
+Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' })
+
+function git(dir: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+/** A `settings.json` whose enabled plugins and theme sit far enough apart for git to merge a change of each. */
+function settingsText(enabled: readonly string[], theme: string): string {
+  return `${JSON.stringify({ enabledPlugins: Object.fromEntries([ALPHA, ...enabled].map(id => [id, true])), a: 1, b: 2, c: 3, d: 4, theme }, null, 2)}\n`
+}
+
+/**
+ * Makes the box's configuration directory what `~/.claude` is: a clone, on `home`, of a repository that
+ * ignores all but what it names and tracks `settings.json`.
+ */
+function asClone(box: ReturnType<typeof sandbox>) {
+  const config = box.env['CLAUDE_CONFIG_DIR'] ?? ''
+  const base = mkdtempSync(join(tmpdir(), 'deploy-origin-'))
+  const origin = join(base, 'origin.git')
+  const upstream = join(base, 'upstream')
+  git(base, 'init', '-q', '--bare', '-b', 'home', origin)
+  git(base, 'clone', '-q', origin, upstream)
+  const publish = (files: Record<string, string>): string => {
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(upstream, name), text)
+    git(upstream, 'add', '-f', ...Object.keys(files))
+    git(upstream, 'commit', '-q', '-m', 'upstream')
+    git(upstream, 'push', '-q', 'origin', 'HEAD:home')
+    return git(upstream, 'rev-parse', 'HEAD')
+  }
+  publish({ '.gitignore': '*\n!.gitignore\n!settings.json\n', 'settings.json': settingsText([], 'dark') })
+  git(base, 'clone', '-q', origin, config)
+  const settings = join(config, 'settings.json')
+  return {
+    config,
+    publish,
+    write: (text: string) => writeFileSync(settings, text),
+    settings: () => readFileSync(settings, 'utf8'),
+    /** All a refused pull must leave: the commit, the index, the working tree and the stashes. */
+    snapshot: () => ({ head: git(config, 'rev-parse', 'HEAD'), index: git(config, 'ls-files', '-s'), status: git(config, 'status', '--porcelain'), settings: readFileSync(settings, 'utf8'), stashes: git(config, 'stash', 'list') }),
+  }
+}
+
+describe('the pull of the configuration repository', () => {
+  /** A machine that has deployed once, its configuration directory a clone, with nothing to pull yet. */
+  function machine(tree: string[] = ['alpha']) {
+    const box = sandbox()
+    const clone = asClone(box)
+    const f = fake()
+    f.tree = tree
+    assert.equal(deploy(box, f.host), 0)
+    box.out.length = 0
+    return { box, clone, f }
+  }
+
+  it('brings the incoming commit in, keeps a local change of the same file, and says it in one line', () => {
+    const { box, clone, f } = machine()
+    const before = git(clone.config, 'rev-parse', '--short=7', 'HEAD')
+    const incoming = clone.publish({ 'settings.json': settingsText([`beta@${MARKETPLACE}`], 'dark') })
+    clone.write(settingsText([], 'local'))
+    assert.equal(deploy(box, f.host), 0)
+    assert.equal(git(clone.config, 'rev-parse', 'HEAD'), incoming)
+    assert.equal(clone.settings(), settingsText([`beta@${MARKETPLACE}`], 'local'))
+    assert.equal(git(clone.config, 'stash', 'list'), '')
+    assert.deepEqual(box.out.filter(line => line.includes('pulled')), [`deploy: pulled ${clone.config}: ${before} -> ${incoming.slice(0, 7)}`])
+  })
+
+  it('comes before the installs: what a pulled commit enables is installed, and its step run, by the same run', () => {
+    const { box, clone, f } = machine(['alpha', 'drift'])
+    clone.publish({ 'settings.json': settingsText([`drift@${MARKETPLACE}`], 'dark') })
+    assert.equal(deploy(box, f.host), 0)
+    assert.ok(f.calls.includes(`install drift@${MARKETPLACE}`))
+    assert.equal(f.steps.length, 1)
+  })
+
+  it('refuses a conflicting commit, leaving all as it was, in one line, and the deploy goes on', () => {
+    const { box, clone, f } = machine()
+    const incoming = clone.publish({ 'settings.json': settingsText([], 'upstream') })
+    clone.write(settingsText([], 'local'))
+    const left = clone.snapshot()
+    const { mtimeMs } = statSync(join(clone.config, 'settings.json'))
+    f.green = B
+    assert.equal(deploy(box, f.host), 1)
+    assert.deepEqual(clone.snapshot(), left)
+    assert.equal(statSync(join(clone.config, 'settings.json')).mtimeMs, mtimeMs, 'not even written')
+    assert.deepEqual(box.err, [`deploy: ${clone.config} not pulled: local changes conflict with ${incoming.slice(0, 7)} in settings.json`])
+    assert.equal(stateIn(box).history[0]?.commit, B)
+    assert.equal(stateIn(box).pending, false)
+    assert.match(stateIn(box).lastError?.message ?? '', /not pulled/)
+  })
+
+  it('says a fetch that fails in one line, and leaves all as it was', () => {
+    const { box, clone, f } = machine()
+    git(clone.config, 'remote', 'set-url', 'origin', join(clone.config, 'nowhere.git'))
+    const left = clone.snapshot()
+    assert.equal(deploy(box, f.host), 1)
+    assert.deepEqual(clone.snapshot(), left)
+    assert.equal(box.err.length, 1)
+    assert.match(box.err[0] ?? '', /^deploy: .+ not pulled: .*nowhere\.git/)
+    assert.equal(box.err[0]?.includes('\n'), false)
+  })
+
+  it('refuses a branch with commits of its own that origin has moved past', () => {
+    const { box, clone, f } = machine()
+    writeFileSync(join(clone.config, '.gitignore'), '*\n!.gitignore\n!settings.json\n!mine\n')
+    git(clone.config, 'commit', '-q', '-am', 'mine')
+    clone.publish({ 'settings.json': settingsText([], 'upstream') })
+    clone.write(settingsText([], 'local'))
+    const left = clone.snapshot()
+    assert.equal(deploy(box, f.host), 1)
+    assert.deepEqual(clone.snapshot(), left)
+    assert.match(box.err.join('\n'), /not pulled: home has commits of its own/)
+  })
+
+  it('does not overwrite an ignored file the commit brings, and puts the local change back', () => {
+    const { box, clone, f } = machine()
+    clone.publish({ 'notes.md': 'upstream\n' })
+    writeFileSync(join(clone.config, 'notes.md'), 'mine\n')
+    clone.write(settingsText([], 'local'))
+    const left = clone.snapshot()
+    assert.equal(deploy(box, f.host), 1)
+    assert.deepEqual(clone.snapshot(), left)
+    assert.equal(readFileSync(join(clone.config, 'notes.md'), 'utf8'), 'mine\n')
+    assert.equal(box.err.length, 1)
+    assert.match(box.err[0] ?? '', /not pulled: .*notes\.md/)
+  })
+
+  it('refuses while changes are staged, which a pull would unstage', () => {
+    const { box, clone, f } = machine()
+    clone.publish({ 'settings.json': settingsText([`beta@${MARKETPLACE}`], 'dark') })
+    clone.write(settingsText([], 'staged'))
+    git(clone.config, 'add', 'settings.json')
+    clone.write(settingsText([], 'edited again'))
+    const left = clone.snapshot()
+    assert.equal(deploy(box, f.host), 1)
+    assert.deepEqual(clone.snapshot(), left)
+    assert.match(box.err.join('\n'), /not pulled: changes are staged/)
+  })
+
+  it('puts all back when a change made while it pulls conflicts, an earlier stash untouched', () => {
+    const { box, clone, f } = machine()
+    clone.write(settingsText([], 'stashed earlier'))
+    git(clone.config, 'stash', 'push', '-q', '-m', 'earlier')
+    clone.publish({ 'settings.json': settingsText([], 'upstream') })
+    const left = clone.snapshot()
+    const raced: Host = {
+      ...f.host,
+      // As a running session writing its settings between the prediction and the merge.
+      git: (dir, args) => {
+        if (args[0] === 'merge') clone.write(settingsText([], 'written meanwhile'))
+        return f.host.git(dir, args)
+      },
+    }
+    assert.equal(deploy(box, raced), 1)
+    assert.deepEqual(clone.snapshot(), { ...left, settings: settingsText([], 'written meanwhile'), status: 'M settings.json' })
+    assert.equal(box.err.length, 1)
+    assert.match(box.err[0] ?? '', /not pulled: a change made while it was pulled conflicts: put back/)
+  })
+
+  it('pulls origin\'s branch of the same name when the branch has no upstream', () => {
+    const { box, clone, f } = machine()
+    git(clone.config, 'branch', '--unset-upstream')
+    const incoming = clone.publish({ 'settings.json': settingsText([], 'upstream') })
+    assert.equal(deploy(box, f.host), 0)
+    assert.equal(git(clone.config, 'rev-parse', 'HEAD'), incoming)
+  })
+
+  it('is made in the directory that owns the plugins, whichever configuration runs the deploy', () => {
+    const { clone, f } = machine()
+    const sibling = `${clone.config}-bis`
+    mkdirSync(join(clone.config, 'plugins'), { recursive: true })
+    mkdirSync(sibling)
+    symlinkSync(join(clone.config, 'plugins'), join(sibling, 'plugins'))
+    const incoming = clone.publish({ 'settings.json': settingsText([], 'upstream') })
+    deploy({ env: { CLAUDE_CONFIG_DIR: sibling }, root: join(sibling, DEPLOYS_DIR, MARKETPLACE), out: [], err: [] }, f.host)
+    assert.equal(git(clone.config, 'rev-parse', 'HEAD'), incoming)
+  })
+
+  it('is not made by a rollback', () => {
+    const { box, clone, f } = machine()
+    f.green = B
+    deploy(box, f.host)
+    const head = git(clone.config, 'rev-parse', 'HEAD')
+    clone.publish({ 'settings.json': settingsText([], 'upstream') })
+    assert.equal(deploy(box, f.host, '--rollback'), 0)
+    assert.equal(git(clone.config, 'rev-parse', 'HEAD'), head)
+  })
+
+  it('says nothing when there is nothing to pull, and runs no git where there is no repository', () => {
+    const { box, f } = machine()
+    assert.equal(deploy(box, f.host), 0)
+    assert.equal(box.out.some(line => line.includes('pulled')), false)
+    assert.deepEqual(box.err, [])
+    const plain = sandbox()
+    const refusing: Host = { ...fake().host, git: () => assert.fail('git was run') }
+    assert.equal(deploy(plain, refusing), 0)
   })
 })
 
