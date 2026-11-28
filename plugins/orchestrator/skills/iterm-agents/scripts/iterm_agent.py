@@ -7046,6 +7046,8 @@ CLOSE_DEADLINE = int(os.environ.get("ORCHESTRATOR_CLOSE_DEADLINE", "110"))
 LAUNCHED = time.time()
 # The ask and the « go » the last await_gate returned on: re-read just before the kill.
 GATE_LAST = {}
+# The ttys whose host runs and whose session id could not be read: their close has no gate.
+GATE_UNREAD = set()
 GATE_SID = re.compile(r"[0-9A-Za-z._-]+")
 # The origins a transcript gives a prompt of his: typed at the terminal, or through the bridge.
 OPERATOR_ORIGINS = ("human", "composer", "bridge")
@@ -7109,6 +7111,8 @@ def gate_sid(tty, tries=2, sleep=time.sleep):
     """The session id a close gates on `tty`, read again a few times while it fails, "" when it
     still cannot be read: a close is never refused for a reading that fails here, the check of
     its prompt standing, and await_gate says that no gate ran."""
+    GATE_UNREAD.discard(tty)
+    pid = None
     for attempt in range(tries):
         try:
             pid = host_cli_on(tty)
@@ -7121,6 +7125,9 @@ def gate_sid(tty, tries=2, sleep=time.sleep):
             return sid
         if attempt < tries - 1:
             sleep(1)
+    # A host runs there and its id stays unread: no gate can run, which await_gate says.
+    if pid:
+        GATE_UNREAD.add(tty)
     return ""
 
 
@@ -7212,8 +7219,9 @@ def await_gate(what, tty, sid, transcript, bound=None, sleep=time.sleep, clock=t
     deadline = TAKEOVER_DEADLINE if what == "takeover" else CLOSE_DEADLINE
     bound = min(bound, max(0, LAUNCHED + deadline - INPUT_WAIT - time.time()))
     if not sid or not GATE_SID.fullmatch(sid):
-        print("%s: no close gate for the session on %s: its session id cannot be read, so only "
-              "the check of its prompt runs" % (what, tty), file=sys.stderr)
+        if GATE_UNREAD or sid:
+            print("%s: no close gate for the session on %s: its session id cannot be read, so "
+                  "only the check of its prompt runs" % (what, tty), file=sys.stderr)
         return "none"
     start = clock()
     _, state_path, here_path = gate_paths(sid)
@@ -7456,7 +7464,7 @@ def cmd_close(args):
                                      lambda: prompt_text(lines_of))
     # The server's windows are read again after the waits: one the session opened meanwhile is
     # an agent of it, never ended unseen with the server.
-    if socket:
+    if socket and (sid or typed):
         again = close_host_tty(args.tty)
         if again[0] == socket:
             listed = again[1]

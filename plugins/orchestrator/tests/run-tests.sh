@@ -6816,7 +6816,9 @@ with open(tr, 'w') as fh:
     fh.write(json.dumps({'type': 'user', 'origin': {'kind': 'peer'}, 'timestamp': iso(t[0])}) + '\n')
     if mode == 'cut':
         fh.write('{\"type\": \"user\", \"origin\": {\"kind\": \"hu')
-sid = '' if mode == 'nosid' else 'sid-1'
+sid = '' if mode in ('nosid', 'nohost') else 'sid-1'
+if mode == 'nosid':
+    ia.GATE_UNREAD.add('/dev/ttys901')
 try:
     out = ia.await_gate('close', '/dev/ttys901', sid, lambda: tr, bound=60, sleep=module, clock=clock,
                         after=t[0] + 1000 if mode == 'late' else None)
@@ -6860,6 +6862,18 @@ check "a release that expired with no close is asked anew, and only the new ask'
 res=$(gate nosid)
 check "a session whose id is not read has no gate, which is said: the check of its prompt alone, nothing asked" "1|none|0" \
   "$(printf '%s\n' "$res" | grep -c '^close: no close gate for the session on /dev/ttys901: its session id cannot be read')|$(printf '%s\n' "$res" | tail -1)|$(ls "$GMOD/store/close-gate" 2>/dev/null | wc -l | tr -d ' ')"
+res=$(gate nohost)
+check "with no host on the tty there is no session to gate, and nothing is said" "0|none" \
+  "$(printf '%s\n' "$res" | grep -c 'no close gate')|$(printf '%s\n' "$res" | tail -1)"
+check "gate_sid marks a tty whose host runs and whose id stays unread, and only that one" "|1||False" \
+  "$(ipy "
+ia.host_cli_on = lambda tty: '4242'
+ia.rotated_session = lambda tty: ''
+print(ia.gate_sid('/dev/ttys901', sleep=lambda s: None), end='|')
+print(len(ia.GATE_UNREAD), end='|')
+ia.host_cli_on = lambda tty: None
+print(ia.gate_sid('/dev/ttys902', sleep=lambda s: None), end='|')
+print('/dev/ttys902' in ia.GATE_UNREAD)")"
 check "an ask whose release expired is never reused: the next close asks anew" "new" \
   "$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
 first = ia.gate_ask('sid-1', 'close', 1795000000.0)
