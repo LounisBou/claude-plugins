@@ -68,8 +68,12 @@ export async function closeFacts($: Held, a: ToClose): Promise<CloseFacts> {
 }
 
 // The launcher's exit for a close refused on the session's prompt (text the operator typed and has not sent, or a
-// prompt it cannot read) or by its close gate, not yet released: nothing was closed, and the close is tried again at a later tick.
+// prompt it cannot read), or by its close gate where its module does not answer: nothing was closed, and the close is tried again at a later tick.
 export const UNSENT_EXIT = 3
+
+// The launcher's exit for a close its gate holds while the session's module answers (hooks/close-gate.ts): the
+// normal wait of a minute at least, tried again at a later tick and told to nobody.
+export const GATE_PENDING_EXIT = 4
 
 /**
  * Closes the agent and records its cost; `why`, the fact that failed, null when both are done (an agent whose brief names no row is logged);
@@ -79,6 +83,7 @@ export const UNSENT_EXIT = 3
 export async function closeAgent($: Held, a: ToClose): Promise<{ closed: boolean; why: string | null; later?: true }> {
   const closed = await $.process.run(['bash', launcherOf($.plugin.root), 'close', '--tty', a.tty, '--expect-title', a.agent], { timeoutMs: CLOSE_BOUND_MS, env: { ORCHESTRATOR_INPUT_WAIT: '0', ORCHESTRATOR_GATE_WAIT: '0' } })
     .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
+  if (closed.exitCode === GATE_PENDING_EXIT) return { closed: false, why: null, later: true }
   if (closed.exitCode === UNSENT_EXIT) return { closed: false, why: `left open: ${lastLine(closed) || 'its prompt holds text the operator typed'}`, later: true }
   if (closed.exitCode !== 0) return { closed: false, why: `the launcher's close failed: ${lastLine(closed) || `exit ${closed.exitCode}`}` }
   await logLine($, 'ledger', `closed ${a.agent} on ${a.tty} (session ${a.session})`)

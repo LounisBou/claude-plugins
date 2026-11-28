@@ -6773,43 +6773,117 @@ def iso(s):
     import datetime
     return datetime.datetime.fromtimestamp(s, datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 ask_path, state_path, here_path = ia.gate_paths('sid-1')
-if mode in ('go', 'wait', 'mute'):
+if mode in ('go', 'wait', 'mute', 'other', 'stale', 'expired', 'late'):
     ia.gate_write(here_path, {'v': 1, 'sid': 'sid-1', 'at': iso(t[0])})
+asks = []
 def module(_s):
     t[0] += 1
-    if mode in ('go', 'wait'):
-        ask = json.load(open(ask_path))
-        state = {'v': 1, 'sid': 'sid-1', 'ask_at': ask['at'], 'phase': mode, 'notice_at': None,
-                 'why': 'his last prompt is 40s old, under 180s' if mode == 'wait' else 'he said « vas-y »', 'seen_at': iso(t[0])}
-        ia.gate_write(state_path, state)
+    if mode == 'mute' or not os.path.exists(here_path):
+        return
+    ask = json.load(open(ask_path))
+    if ask['at'] not in asks:
+        asks.append(ask['at'])
+    phase = {'wait': 'wait', 'expired': 'expired' if len(asks) == 1 else 'go'}.get(mode, 'go')
+    seen = t[0] - 100 if mode == 'stale' else t[0]
+    state = {'v': 1, 'sid': 'sid-1', 'ask_at': 'another' if mode == 'other' else ask['at'], 'phase': phase,
+             'notice_at': None, 'input_at': None, 'seen_at': iso(seen),
+             'why': 'his last input is 40s old, under 180s' if mode == 'wait' else 'he said « vas-y »'}
+    ia.gate_write(state_path, state)
 tr = os.path.join(os.environ['ORCHESTRATOR_MODULE_DIR'], 't.jsonl')
 os.makedirs(os.path.dirname(tr), exist_ok=True)
-age = {'old': 400, 'young': 30, 'mute': 400}.get(mode, 0)
+age = {'old': 400, 'young': 30, 'mute': 400, 'stale': 30, 'other': 30}.get(mode, 900)
+young = iso(t[0] - 10)
 with open(tr, 'w') as fh:
     fh.write(json.dumps({'type': 'user', 'origin': {'kind': 'human'}, 'timestamp': iso(t[0] - age)}) + '\n')
+    if mode in ('bridge', 'composer'):
+        fh.write(json.dumps({'type': 'user', 'origin': {'kind': mode}, 'timestamp': young}) + '\n')
+    if mode == 'queued':
+        fh.write(json.dumps({'type': 'attachment', 'timestamp': young, 'attachment': {'type': 'queued_command', 'prompt': 'p', 'origin': {'kind': 'human'}, 'timestamp': young}}) + '\n')
+    if mode == 'dialog':
+        fh.write(json.dumps({'type': 'user', 'timestamp': young, 'toolUseResult': {'questions': [], 'answers': {'q': 'a'}}}) + '\n')
+    if mode == 'badtime':
+        fh.write(json.dumps({'type': 'user', 'origin': {'kind': 'human'}, 'timestamp': 'soon'}) + '\n')
     fh.write(json.dumps({'type': 'user', 'origin': {'kind': 'peer'}, 'timestamp': iso(t[0])}) + '\n')
+    if mode == 'cut':
+        fh.write('{\"type\": \"user\", \"origin\": {\"kind\": \"hu')
 sid = '' if mode == 'nosid' else 'sid-1'
 try:
-    print(ia.await_gate('close', '/dev/ttys901', sid, lambda: tr, bound=60, sleep=module, clock=clock))
+    out = ia.await_gate('close', '/dev/ttys901', sid, lambda: tr, bound=60, sleep=module, clock=clock,
+                        after=t[0] + 1000 if mode == 'late' else None)
+    print('asks=%d' % len(asks))
+    print(out)
 except SystemExit as e:
     print('exit=%s' % e.code)" 2>&1; }
 res=$(gate go)
 check "the module's « go » releases the close" "go" "$(printf '%s\n' "$res" | tail -1)"
 res=$(gate wait)
-check "a gate its module holds keeps the tab past the bound: refused, its why on the line, nothing closed" "1|1|exit=3" \
-  "$(printf '%s\n' "$res" | grep -c '^close: the close of the session on /dev/ttys901 waits for its close gate, up to 60s: its module says: his last prompt is 40s old')|$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the close gate of the session on /dev/ttys901 has not released it after 60s .*the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | tail -1)"
+check "a gate its module holds keeps the tab past the bound: refused as pending (exit 4), its why on the line, nothing closed" "1|1|exit=4" \
+  "$(printf '%s\n' "$res" | grep -c '^close: the close of the session on /dev/ttys901 waits for its close gate, up to 60s: its module says: his last input is 40s old')|$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the close gate of the session on /dev/ttys901 has not released it after 60s .*(exit 4).*the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | tail -1)"
 res=$(gate old)
 check "no module in that session: his last prompt over three minutes old in the transcript lets the close go, nothing asked" "transcript|0" \
   "$(printf '%s\n' "$res" | tail -1)|$(ls "$GMOD/store/close-gate" 2>/dev/null | grep -c '\.ask$')"
 res=$(gate mute)
-check "a module there that never answers: past its freshness the transcript decides, the wait said" "1|transcript" \
-  "$(printf '%s\n' "$res" | grep -c '^close: the close of the session on /dev/ttys901 waits for its close gate, up to 60s: waiting for its module to answer$')|$(printf '%s\n' "$res" | tail -1)"
+check "a module there that never answers releases nothing, whatever its transcript: refused (exit 3), the wait said" "1|1|exit=3" \
+  "$(printf '%s\n' "$res" | grep -c '^close: the close of the session on /dev/ttys901 waits for its close gate, up to 60s: waiting for its module to answer$')|$(printf '%s\n' "$res" | grep -c '^close: .*its module does not answer')|$(printf '%s\n' "$res" | tail -1)"
 res=$(gate young)
 check "no module and his last prompt under three minutes old (a peer's later message counting for nothing): refused at the bound" "1|1|exit=3" \
-  "$(printf '%s\n' "$res" | grep -c '^close: the close of the session on /dev/ttys901 waits for its close gate, up to 60s: no module answers in that session, so no notice can be shown there, and his last prompt there is [0-9]*s old, under 180s$')|$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused')|$(printf '%s\n' "$res" | tail -1)"
+  "$(printf '%s\n' "$res" | grep -c '^close: the close of the session on /dev/ttys901 waits for its close gate, up to 60s: no module answers in that session, so no notice can be shown there, and his last input there is [0-9]*s old, under 180s$')|$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused')|$(printf '%s\n' "$res" | tail -1)"
+for kind in bridge composer queued dialog; do
+  res=$(gate "$kind")
+  check "no module, and his last input ten seconds old ($kind) though his last typed prompt is old: refused at the bound" "exit=3" "$(printf '%s\n' "$res" | tail -1)"
+done
+res=$(gate badtime)
+check "an input of his whose time cannot be read is never taken for old: refused" "1|exit=3" \
+  "$(printf '%s\n' "$res" | grep -c '^close: .*transcript cannot be read')|$(printf '%s\n' "$res" | tail -1)"
+res=$(gate cut)
+check "a transcript whose last line is cut is never taken for old: refused" "exit=3" "$(printf '%s\n' "$res" | tail -1)"
+res=$(gate other)
+check "a « go » of another ask releases nothing" "exit=3" "$(printf '%s\n' "$res" | tail -1)"
+res=$(gate stale)
+check "a « go » older than its freshness releases nothing, though his last prompt is old" "1|exit=3" \
+  "$(printf '%s\n' "$res" | grep -c '^close: .*its module does not answer')|$(printf '%s\n' "$res" | tail -1)"
+res=$(gate late)
+check "a « go » from a look made before the time asked releases nothing" "exit=4" "$(printf '%s\n' "$res" | tail -1)"
+res=$(gate expired)
+check "a release that expired with no close is asked anew, and only the new ask's « go » releases" "1|asks=2|go" \
+  "$(printf '%s\n' "$res" | grep -c 'its last release expired with no close: asked again')|$(printf '%s\n' "$res" | tail -2 | head -1)|$(printf '%s\n' "$res" | tail -1)"
 res=$(gate nosid)
-check "a session whose id is not read has no gate: the check of its prompt alone, nothing asked" "none|0" \
-  "$(printf '%s\n' "$res" | tail -1)|$(ls "$GMOD/store/close-gate" 2>/dev/null | wc -l | tr -d ' ')"
+check "a session whose id is not read has no gate, which is said: the check of its prompt alone, nothing asked" "1|none|0" \
+  "$(printf '%s\n' "$res" | grep -c '^close: no close gate for the session on /dev/ttys901: its session id cannot be read')|$(printf '%s\n' "$res" | tail -1)|$(ls "$GMOD/store/close-gate" 2>/dev/null | wc -l | tr -d ' ')"
+check "an ask whose release expired is never reused: the next close asks anew" "new" \
+  "$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
+first = ia.gate_ask('sid-1', 'close', 1795000000.0)
+ia.gate_write(ia.gate_paths('sid-1')[1], dict(v=1, sid='sid-1', ask_at=first['at'], phase='expired', notice_at=None, why='x', seen_at=first['at']))
+again = ia.gate_ask('sid-1', 'close', 1795000100.0)
+print('new' if again['at'] != first['at'] else 'kept')")"
+# A release then his input before the kill: the gate is asked again from a look after it, and
+# the « go » is read once more at the end, so what he sends after a release takes it back.
+check "the gate again after text seen in his prompt, from a look after it; a « go » taken back before the kill sends it to the gate again" \
+  "gate:None,unsent:True,gate:after,unsent:False,holds:False,gate:after,unsent:False,holds:True|True" \
+  "$(ipy "
+seen, holds, calls = [True, False, False], [False, True], []
+def await_gate(what, tty, sid, transcript, after=None):
+    calls.append('gate:%s' % ('after' if after else None))
+    return 'go'
+def await_unsent(what, tty, read):
+    calls.append('unsent:%s' % seen[0])
+    return seen.pop(0)
+def gate_holds():
+    calls.append('holds:%s' % holds[0])
+    return holds.pop(0)
+ia.await_gate, ia.await_unsent, ia.gate_holds = await_gate, await_unsent, gate_holds
+typed = ia.gated_unsent('close', '/dev/ttys901', 'sid-1', lambda: None, lambda: '')
+print(','.join(calls) + '|' + str(typed))")"
+check "the « go » read before the kill holds while its state still says go for its ask, and not once taken back" "True|True|False" \
+  "$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
+print(ia.gate_holds(), end='|')
+ask = ia.gate_ask('sid-1', 'close', 1795000000.0)
+state = dict(v=1, sid='sid-1', ask_at=ask['at'], phase='go', notice_at=None, why='x', seen_at=ask['at'])
+ia.gate_write(ia.gate_paths('sid-1')[1], state)
+ia.GATE_LAST.update(state=ia.gate_paths('sid-1')[1], ask_at=ask['at'])
+print(ia.gate_holds(), end='|')
+ia.gate_write(ia.gate_paths('sid-1')[1], dict(state, phase='wait'))
+print(ia.gate_holds())")"
 check "a retried close keeps the ask standing, so the session's module keeps its steps; a stale one is asked anew" "same|new" \
   "$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ipy "
 first = ia.gate_ask('sid-1', 'close', 1795000000.0)
@@ -6826,7 +6900,7 @@ res=$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ORCHESTRATOR_GATE_WAIT=0 G
 check "and one its module released takes window 0, the gate's files cleared" "1|killed=@1|0" \
   "$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)|$(ls "$GMOD/store/close-gate" 2>/dev/null | wc -l | tr -d ' ')"
 res=$(rm -rf "$GMOD"; ORCHESTRATOR_MODULE_DIR="$GMOD" ORCHESTRATOR_GATE_WAIT=0 GATE_RS=sid-1 hometab_close "$PEMPTY")
-check "the launcher's close of a session its gate has not released refuses before any end: nothing ended" "1|exit=3|0" \
+check "the launcher's close of a session its gate has not released refuses before any end, as pending: nothing ended" "1|exit=4|0" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the close gate of the session on /dev/ttys904 has not released it')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep -c 'end orch-suite')"
 # The close of an iTerm2 tab reads the app's screen through its API, styles included: his text
 # refuses it, nothing closed; the placeholder alone closes it. Where the API cannot serve (the

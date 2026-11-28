@@ -4780,9 +4780,8 @@ def cmd_takeover(args):
     sys.stdout.flush()
     # His order of 2026-11-28: the predecessor is closed only once its close gate releases it.
     sid = gate_sid(args.tty)
-    await_gate("takeover", args.tty, sid, lambda: transcript_on(args.tty))
     # What the operator typed in its prompt and has not sent is never destroyed (cmd_close).
-    await_unsent("takeover", args.tty,
+    gated_unsent("takeover", args.tty, sid, lambda: transcript_on(args.tty),
                  lambda: prompt_text(lambda: captured(pred.pane)))
     tail = conversation_of(args.tty)
     if tail:
@@ -7035,6 +7034,15 @@ def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time)
 
 GATE_WAIT = int(os.environ.get("ORCHESTRATOR_GATE_WAIT", "540"))
 GATE_POLL = 2
+# A close the gate holds while the session's module answers: nothing is wrong, it is tried
+# again (close-agent's ticks do so silently). UNSENT_EXIT stays the refusal of anything else.
+GATE_PENDING_EXIT = 4
+# The whole wait of one launcher command, under the 600 s a caller's tool call is given: the
+# gate's bound shrinks to what is left of it once its other waits are counted.
+CLOSE_DEADLINE = int(os.environ.get("ORCHESTRATOR_CLOSE_DEADLINE", "570"))
+LAUNCHED = time.time()
+# The ask and the « go » the last await_gate returned on: re-read just before the kill.
+GATE_LAST = {}
 GATE_SID = re.compile(r"[0-9A-Za-z._-]+")
 # The origins a transcript gives a prompt of his: typed at the terminal, or through the bridge.
 OPERATOR_ORIGINS = ("human", "composer", "bridge")
@@ -7083,7 +7091,10 @@ def gate_ask(sid, what, now):
     ask_path = gate_paths(sid)[0]
     ask = gate_read(ask_path)
     at = epoch_of((ask or {}).get("at"))
-    if ask and ask.get("sid") == sid and at is not None and now - at < CLOSE_GATE["ask_stale_ms"] / 1000:
+    state = gate_read(gate_paths(sid)[1])
+    expired = bool(ask and state and state.get("ask_at") == ask.get("at") and state.get("phase") == "expired")
+    if ask and ask.get("sid") == sid and at is not None and now - at < CLOSE_GATE["ask_stale_ms"] / 1000 \
+            and not expired:
         return ask
     ask = {"v": CLOSE_GATE["file_version"], "sid": sid, "at": datetime.datetime.fromtimestamp(
         now, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"), "by": what}
@@ -7091,16 +7102,23 @@ def gate_ask(sid, what, now):
     return ask
 
 
-def gate_sid(tty):
-    """The session id a close gates on `tty`, "" when it cannot be read: a close is never
-    refused for a reading that fails here, the check of its prompt standing."""
-    try:
-        pid = host_cli_on(tty)
-        # Its registry is read under its own plan, which a successor moved to another one is not on.
-        with on_plan(process_config(pid) if str(pid).isdigit() else None):
-            return rotated_session(tty) or ""
-    except Exception:
-        return ""
+def gate_sid(tty, tries=2, sleep=time.sleep):
+    """The session id a close gates on `tty`, read again a few times while it fails, "" when it
+    still cannot be read: a close is never refused for a reading that fails here, the check of
+    its prompt standing, and await_gate says that no gate ran."""
+    for attempt in range(tries):
+        try:
+            pid = host_cli_on(tty)
+            # Its registry is read under its own plan, which a successor moved to another one is not on.
+            with on_plan(process_config(pid) if str(pid).isdigit() else None):
+                sid = rotated_session(tty) or ""
+        except Exception:
+            sid = ""
+        if sid:
+            return sid
+        if attempt < tries - 1:
+            sleep(1)
+    return ""
 
 
 def gate_clear(sid):
@@ -7114,70 +7132,126 @@ def gate_clear(sid):
             pass
 
 
+def operator_input(entry):
+    """Whether a transcript entry is input of his: a prompt (sent, or queued while a turn ran),
+    or his answer to a dialog (AskUserQuestion's `answers`)."""
+    if not isinstance(entry, dict):
+        return False
+    origin = entry.get("origin")
+    if entry.get("type") == "user" and isinstance(origin, dict) and origin.get("kind") in OPERATOR_ORIGINS:
+        return True
+    attached = entry.get("attachment")
+    if entry.get("type") == "attachment" and isinstance(attached, dict) \
+            and attached.get("type") == "queued_command":
+        queued = attached.get("origin")
+        return isinstance(queued, dict) and queued.get("kind") in OPERATOR_ORIGINS
+    answered = entry.get("toolUseResult")
+    return entry.get("type") == "user" and isinstance(answered, dict) and "answers" in answered
+
+
 def last_operator_prompt(path):
-    """When the operator last sent a prompt in the transcript `path`, epoch seconds: 0 when he
-    sent none, None when it cannot be read."""
+    """When the operator last gave input in the transcript `path` (operator_input), epoch
+    seconds: 0 when he gave none, None when it cannot be read, or when an input of his has a
+    time that cannot be read, or its last line is cut: neither is known old."""
     last = 0
     try:
         with open(path, errors="replace") as fh:
-            for line in fh:
-                if '"origin"' not in line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                origin = entry.get("origin") if isinstance(entry, dict) else None
-                if isinstance(origin, dict) and entry.get("type") == "user" \
-                        and origin.get("kind") in OPERATOR_ORIGINS:
-                    last = max(last, epoch_of(entry.get("timestamp")) or 0)
+            lines = fh.readlines()
     except OSError:
         return None
+    for index, line in enumerate(lines):
+        if '"origin"' not in line and '"answers"' not in line and '"queued_command"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            if index == len(lines) - 1:
+                return None
+            continue
+        if not operator_input(entry):
+            continue
+        stamp = (entry.get("attachment") or {}).get("timestamp") if entry.get("type") == "attachment" else None
+        at = epoch_of(entry.get("timestamp") or stamp)
+        if at is None:
+            return None
+        last = max(last, at)
     return last
 
 
-def gate_refuse(msg):
-    """A close's refusal by the gate, nothing closed (UNSENT_EXIT), on one line."""
-    print("ERROR: %s. Run this close again later: its ask stands, and the session's gate keeps "
-          "its steps; this refusal is the launcher's, no refusal of the host's: never ask the "
-          "session to call end_session: %s" % (msg, UNSENT_KEPT), file=sys.stderr)
-    sys.exit(UNSENT_EXIT)
+def gate_refuse(msg, code=UNSENT_EXIT):
+    """A close's refusal by the gate, nothing closed, on one line: GATE_PENDING_EXIT while the
+    session's module answers and holds it, UNSENT_EXIT otherwise."""
+    print("ERROR: %s. Run this close again later (exit %d): its ask stands, and the session's "
+          "gate keeps its steps; this refusal is the launcher's, no refusal of the host's: never "
+          "ask the session to call end_session: %s" % (msg, code, UNSENT_KEPT), file=sys.stderr)
+    sys.exit(code)
 
 
-def await_gate(what, tty, sid, transcript, bound=None, sleep=time.sleep, clock=time.time):
+def gate_holds():
+    """Whether the « go » the last await_gate returned on still stands, read just before the
+    kill: a prompt of his since takes it back. True where no module's go was waited for."""
+    if not GATE_LAST:
+        return True
+    state = gate_read(GATE_LAST["state"])
+    return bool(state and state.get("ask_at") == GATE_LAST["ask_at"] and state.get("phase") == "go")
+
+
+def await_gate(what, tty, sid, transcript, bound=None, sleep=time.sleep, clock=time.time, after=None):
     """Wait, before a close ends the session `sid` on `tty`, for its close gate to release it:
-    the « go » of its module, which says it runs there (its presence file); or, where none runs
-    or answers, his last prompt (`transcript()`, its path) three minutes old. Past `bound`
-    seconds unreleased, refuses: the tab is kept, the ask stands for the next try. A session
-    whose id is not read has no gate: the check of its prompt alone. Answers how it was released,
-    printing nothing unless it waits."""
+    the « go » of its module, which says it runs there (its presence file), from a look made
+    after `after` (epoch seconds) when given; or, where no module runs, his last input
+    (`transcript()`, its path) three minutes old. A module there that does not answer releases
+    nothing. Past `bound` seconds, or what the command's deadline leaves, unreleased, refuses:
+    the tab is kept, the ask stands for the next try. A session whose id is not read has no
+    gate, which is said: the check of its prompt alone. Answers how it was released."""
+    GATE_LAST.clear()
     bound = GATE_WAIT if bound is None else bound
+    bound = min(bound, max(0, LAUNCHED + CLOSE_DEADLINE - INPUT_WAIT - time.time()))
     if not sid or not GATE_SID.fullmatch(sid):
+        print("%s: no close gate for the session on %s: its session id cannot be read, so only "
+              "the check of its prompt runs" % (what, tty), file=sys.stderr)
         return "none"
     start = clock()
     _, state_path, here_path = gate_paths(sid)
-    ask = gate_ask(sid, what, start) if os.path.exists(here_path) else None
+    here = os.path.exists(here_path)
+    ask = gate_ask(sid, what, start) if here else None
     asked = epoch_of(ask["at"]) if ask else None
     fresh, quiet = CLOSE_GATE["fresh_ms"] / 1000, CLOSE_GATE["quiet_ms"] / 1000
     said = set()
     while True:
         now = clock()
         state = gate_read(state_path) if ask else None
-        seen = epoch_of((state or {}).get("seen_at"))
-        if state and state.get("ask_at") == ask["at"] and seen is not None and now - seen <= fresh:
-            if state.get("phase") == "go":
-                return "go"
+        mine = bool(state and state.get("ask_at") == ask["at"])
+        seen = epoch_of((state or {}).get("seen_at")) if mine else None
+        looked = seen is not None and now - seen <= fresh
+        answers = looked and (after is None or seen > after)
+        pending = True
+        if mine and state.get("phase") == "expired":
+            ask = gate_ask(sid, what, now)
+            asked = epoch_of(ask["at"])
+            why = "its last release expired with no close: asked again, a new notice to come"
+        elif answers and state.get("phase") == "go":
+            GATE_LAST.update(state=state_path, ask_at=ask["at"])
+            return "go"
+        elif answers:
             why = "its module says: %s" % state.get("why", "")
-        elif ask and now - asked < fresh:
+        elif looked:
+            why = "waiting for its module's next look, after his input"
+        elif here and now - asked < fresh:
             why = "waiting for its module to answer"
+        elif here:
+            pending = False
+            why = ("its module does not answer (no look of it for %ds), so no notice can be shown "
+                   "there: nothing releases the close" % fresh)
         else:
             path = transcript()
             last = last_operator_prompt(path) if path else None
             if last is not None and now - last >= quiet:
                 return "transcript"
+            pending = False
             why = ("no module answers in that session, so no notice can be shown there, and its "
                    "transcript cannot be read" if last is None else "no module answers in that "
-                   "session, so no notice can be shown there, and his last prompt there is %ds "
+                   "session, so no notice can be shown there, and his last input there is %ds "
                    "old, under %ds" % (now - last, quiet))
         # Said once a kind: its figures move at every read.
         kind = re.sub(r"[0-9]+", "#", why)
@@ -7188,8 +7262,24 @@ def await_gate(what, tty, sid, transcript, bound=None, sleep=time.sleep, clock=t
             said.add(kind)
         if now - start >= bound:
             gate_refuse("%s: refused: the close gate of the session on %s has not released it "
-                        "after %ds (%s)" % (what, tty, bound, why))
+                        "after %ds (%s)" % (what, tty, bound, why),
+                        GATE_PENDING_EXIT if pending else UNSENT_EXIT)
         sleep(GATE_POLL)
+
+
+def gated_unsent(what, tty, sid, transcript, read):
+    """The close gate, then the check of his prompt, again from the gate while he typed or
+    sent during it, and the gate's « go » read once more at the end: what he sends after a
+    release takes it back. Answers whether text was seen in his prompt."""
+    after, typed = None, False
+    while True:
+        released = await_gate(what, tty, sid, transcript, after=after)
+        seen = await_unsent(what, tty, read)
+        typed = typed or seen
+        # No gate ran (no session id): the check of his prompt alone, as before the gate.
+        if released == "none" or (not seen and gate_holds()):
+            return typed
+        after = time.time()
 
 
 def close_tab(tty, expect):
@@ -7358,9 +7448,14 @@ def cmd_close(args):
         terminal_for(host_tty).close_refusals("close", args.tty, args.expect)
     # His order of 2026-11-28: the session is closed only once its close gate releases it.
     sid = gate_sid(host_tty) if guarded else ""
-    if guarded:
-        await_gate("close", args.tty, sid, lambda: transcript_on(host_tty))
-    typed = guarded and await_unsent("close", args.tty, lambda: prompt_text(lines_of))
+    typed = guarded and gated_unsent("close", args.tty, sid, lambda: transcript_on(host_tty),
+                                     lambda: prompt_text(lines_of))
+    # The server's windows are read again after the waits: one the session opened meanwhile is
+    # an agent of it, never ended unseen with the server.
+    if socket:
+        again = close_host_tty(args.tty)
+        if again[0] == socket:
+            listed = again[1]
     # An orchestrator's conversation is read before the kill and printed after the contract
     # line, and any session's where the operator typed during the close: what he sent is in it.
     tail = conversation_of(host_tty) if args.expect.startswith(ORCH_ROLE) or typed else ""
