@@ -7,6 +7,7 @@
 // The fakes play ssh, the process table and iTerm2.
 import { expect, test } from 'claude-code/testing'
 import {
+  PROVEN_FILE,
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, clientsArgv, launchScript, liveViews, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
@@ -19,6 +20,7 @@ import type { SessionRow } from '../supervision.ts'
 const HOME = '/tmp/h'
 const STATE = `${HOME}/.claude/claude-orchestrator`
 const FILE = `${STATE}/${MACHINES_FILE}`
+const PROVEN = `${STATE}/${PROVEN_FILE}`
 const SOCKET = 'orch-cdc52505'
 const OTHER = 'orch-5af6af6f'
 const NOW = Date.parse('2026-11-27T15:00:00Z')
@@ -710,6 +712,35 @@ test('a listing that throws on one machine leaves the views of another machine t
   await syncViews(fx.dollar, [], newViewsMemory(), DISCOVER)
   expect(opens(fx.runs).length).toBe(1)
   expect(fx.logged.some(line => line.includes('the home servers of iznoserver could not be listed on izno (no answer)'))).toBe(true)
+})
+
+// A destination proven once, kept by the module beside the machine file.
+const PROVEN_DEST = 'me@far-host'
+
+test('a machine file deleted is written back from the proven destinations by code alone, that destination proven again first', async () => {
+  const fx = fake({ hosts: { [PROVEN_DEST]: FAR } }, null)
+  fx.files.set(PROVEN, machinesText(new Map([[FAR, PROVEN_DEST]])))
+  await syncViews(fx.dollar, [], newViewsMemory(), DISCOVER)
+  expect(probes(fx.runs)).toEqual([PROVEN_DEST])
+  expect(parseMachines(fx.files.get(FILE)!)).toEqual(new Map([[FAR, PROVEN_DEST]]))
+})
+
+test('a proven destination that no longer answers as its machine is not written back', async () => {
+  const fx = fake({ hosts: { [PROVEN_DEST]: 'someone-else' } }, null)
+  fx.files.set(PROVEN, machinesText(new Map([[FAR, PROVEN_DEST]])))
+  await syncViews(fx.dollar, [], newViewsMemory(), DISCOVER)
+  expect(probes(fx.runs)).toEqual([PROVEN_DEST])
+  expect(fx.files.has(FILE)).toBe(false)
+  expect(fx.logged.some(line => line.includes(`${PROVEN_DEST}: answered as someone-else`))).toBe(true)
+})
+
+test('each destination of the machine file is kept in the proven file, which a reading that changes nothing leaves as it is', async () => {
+  const fx = fake({}, machines({ iznoserver: 'izno', [FAR]: PROVEN_DEST }))
+  await syncViews(fx.dollar, [], newViewsMemory(), DISCOVER)
+  expect(parseMachines(fx.files.get(PROVEN)!)).toEqual(new Map([['iznoserver', 'izno'], [FAR, PROVEN_DEST]]))
+  const locks = fx.locks.filter(lock => lock === `${PROVEN}.lock`).length
+  await syncViews(fx.dollar, [], newViewsMemory(), DISCOVER)
+  expect(fx.locks.filter(lock => lock === `${PROVEN}.lock`).length).toBe(locks)
 })
 
 test('a refused machine file is never written over, and no destination is probed for it', async () => {

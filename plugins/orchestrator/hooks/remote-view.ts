@@ -24,6 +24,12 @@ import { messageOf, type Host } from './host.ts'
 // `{ "version": 1, "machines": { "<label>": "<alias or user@host>" } }`.
 export const MACHINES_FILE = 'remote-machines.json'
 
+// The last destination proven for each machine, in the same shape, beside it and kept by the module
+// alone: each entry of the machine file, written only once its destination answered as its machine,
+// is copied there. A machine the machine file lacks, or a machine file gone, is written back from it,
+// each destination proven again first.
+export const PROVEN_FILE = 'remote-machines-proven.json'
+
 // The home session every home server holds (iterm_agent.py HOME_SESSION).
 export const VIEW_SESSION = 'home'
 
@@ -353,9 +359,12 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   const shape = options.socketShape ?? HOME_SHAPE
   const root = await stateDir($)
   const file = `${root}/${MACHINES_FILE}`
+  const provenFile = `${root}/${PROVEN_FILE}`
+  const provenRead = parseMachines(await $.fs.read(provenFile).then(String, () => ''))
+  const proven: Machines = typeof provenRead === 'string' ? new Map() : provenRead
   let text = await $.fs.read(file).then(String, () => null)
   if (options.discover && (text === null || typeof parseMachines(text) !== 'string')) {
-    if (await discoverMachines($, file, rows, text === null ? new Map() : parseMachines(text) as Machines, memory, now)) text = await $.fs.read(file).then(String, () => null)
+    if (await discoverMachines($, file, rows, text === null ? new Map() : parseMachines(text) as Machines, proven, memory, now)) text = await $.fs.read(file).then(String, () => null)
   }
   if (text === null) {
     await sayOnce($, memory, `no machine file at ${file}: no remote view is opened`)
@@ -366,6 +375,7 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     await sayOnce($, memory, `the machine file ${file} is refused: ${machines}`)
     return
   }
+  if (options.discover) await keepProven($, provenFile, machines, proven)
   for (const { name, machine, home } of rows) {
     if (home !== undefined) memory.homes.set(homeKey(machine, home), { name, machine, home })
   }
@@ -397,13 +407,26 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   }
 }
 
-// Each machine the rows name and the file does not, looked for once per bound: the first candidate
-// whose host name is that machine's is added to the file, under its lock, over what the file holds
-// then; a file refused meanwhile, or a machine another writer added meanwhile, is left as it is.
-// Each candidate's answer is logged. Whether the file was written.
-async function discoverMachines($: ViewHost, file: string, rows: readonly RemoteRow[], machines: Machines, memory: ViewsMemory, now: number): Promise<boolean> {
+// Each entry of the machine file the proven file lacks, copied there under its lock: a refused
+// proven file is written afresh.
+async function keepProven($: ViewHost, provenFile: string, machines: Machines, proven: Machines): Promise<void> {
+  if ([...machines].every(([label, dest]) => proven.get(label) === dest)) return
+  await updateOver(storeIo($), provenFile, current => {
+    let next = current !== undefined && typeof parseMachines(current) === 'string' ? undefined : current
+    for (const [label, dest] of machines) next = withMachine(next, label, dest, true) ?? next
+    return next
+  }, { tries: 5 }).catch((err: unknown) => logLine($, 'views', `the proven machines file ${provenFile} could not be written: ${messageOf(err)}`))
+}
+
+// Each machine the rows or the proven file name and the machine file does not, looked for once per
+// bound: its proven destination first, then its candidates; the first whose host name is that
+// machine's is added to the file, under its lock, over what the file holds then; a file refused
+// meanwhile, or a machine another writer added meanwhile, is left as it is. Each candidate's answer
+// is logged. Whether the file was written.
+async function discoverMachines($: ViewHost, file: string, rows: readonly RemoteRow[], machines: Machines, proven: Machines, memory: ViewsMemory, now: number): Promise<boolean> {
   const labels = new Map<string, string>()
   for (const row of rows) if (!machines.has(row.machine.toLowerCase())) labels.set(row.machine.toLowerCase(), row.machine)
+  for (const label of proven.keys()) if (!machines.has(label) && !labels.has(label)) labels.set(label, label)
   const due = [...labels].filter(([key]) => (memory.backoff.get(`find|${key}`)?.nextAt ?? 0) <= now)
   if (due.length === 0) return false
   const home = (await $.env.get('HOME') ?? '').replace(/\/+$/, '')
@@ -412,7 +435,8 @@ async function discoverMachines($: ViewHost, file: string, rows: readonly Remote
   let written = false
   for (const [key, label] of due) {
     tried(memory.backoff, `find|${key}`, now)
-    const candidates = candidatesFor(label, aliases, logins)
+    const known = proven.get(key)
+    const candidates = [...new Set([...(known ? [known] : []), ...candidatesFor(label, aliases, logins)])]
     const answers: string[] = []
     let found: string | null = null
     for (const dest of candidates) {
