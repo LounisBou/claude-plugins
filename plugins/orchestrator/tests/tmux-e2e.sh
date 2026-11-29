@@ -653,8 +653,12 @@ check "window 0 holds a real predecessor host, which said it handed over" "1|1|1
 # The takeover runs in the successor's own window: a shell beside it there stands in for it.
 SHELL_PANE=$(tm split-window -d -P -F '#{pane_id}' -t "$HEIR_WIN" -c "$WORKDIR" '/bin/bash --noprofile --norc')
 LT="$SHELL_PANE"
-# Waited for past the guard's own 45 s, so a refusal is read as the launcher words it.
+# Waited for past the guard's own 45 s, so a refusal is read as the launcher words it. His
+# schedule is off here: the predecessor's prompt on its command line reads as his input, and its
+# three minutes and notice have their own specs.
+LENV=(ORCHESTRATOR_SUCCESSION_QUIET=0 ORCHESTRATOR_SUCCESSION_NOTICE=0)
 launcher 120 takeover --tty "$OWN_TTY" --expect-title "Orch: e2e lead"
+LENV=()
 check "the takeover reads the predecessor's « handed over », ends window 0 and its host, and gives the successor index 0, the operator's view with it" \
   "0|1|1|0|0 $HEIR_WIN Orch: e2e lead 1|0" \
   "$(rc)|$(out | head -1 | grep -c "^takeover: « handed over » read on .*/${PRED_SID:-none}\.jsonl\$")|$(out | grep -cxF "took window 0: the predecessor's window $W0 on $OWN_TTY was closed")|$(hosts_on "$OWN_TTY")|$(windows | awk '$1 == 0')|$(windows | grep -c " $W0 ")"
