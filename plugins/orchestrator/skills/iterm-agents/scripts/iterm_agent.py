@@ -4798,7 +4798,7 @@ def cmd_takeover(args):
                 schedule.update(went=False, go=False, notice=None)
         went = await_succession(args.tty, lambda: transcript_on(args.tty), read,
                                 lambda: notify_succession(pred.window), schedule,
-                                refresh=lambda left: notify_succession(pred.window, left))
+                                refresh=lambda left: reshow_succession(pred.window, left))
         if went is not None:
             print(went)
             sys.stdout.flush()
@@ -7131,18 +7131,42 @@ def operator_inputs(path):
     return out
 
 
+# Whether this tmux draws a pane under a message (display-message -C, from tmux 3.6), read once.
+NOTICE_LIVE = None
+
+
+def notice_live():
+    """Whether the home server's tmux takes display-message -C, read on its version once: tmux 3.6
+    and later. A version that cannot be read is taken as an older one: its notice is shown once,
+    never refused."""
+    global NOTICE_LIVE
+    if NOTICE_LIVE is None:
+        found = re.search(r"([0-9]+)\.([0-9]+)", tmux_out(["-V"], "takeover"))
+        NOTICE_LIVE = bool(found) and (int(found.group(1)), int(found.group(2))) >= (3, 6)
+    return NOTICE_LIVE
+
+
 def notify_succession(window, left=None):
     """« succession engagée » shown on every client of the home server for `left` seconds, the
     notice's minute by default, `window` the target its format is read in: answers how many were
     shown it. Measured on tmux 3.8: without -C his pane is no longer drawn while a message is up;
     a key he presses clears it and still reaches the pane, which -N would swallow (« patiente »
-    could not be typed): -C, never -N, and await_succession shows it again on each poll."""
+    could not be typed): -C, never -N, and reshow_succession shows it again on each poll. A tmux
+    before 3.6 refuses -C: there it is shown once, without it."""
     clients = tmux_out(["list-clients", "-F", "#{client_name}"], "takeover").split()
     delay = SUCCESSION_NOTICE if left is None else left
+    live = ["-C"] if notice_live() else []
     for client in clients:
-        tmux_out(["display-message", "-c", client, "-C", "-d", str(int(delay) * 1000), "-t",
+        tmux_out(["display-message", "-c", client] + live + ["-d", str(int(delay) * 1000), "-t",
                   window, NOTICE_TEXT], "takeover")
     return len(clients)
+
+
+def reshow_succession(window, left):
+    """The notice shown again for the `left` seconds of its minute, where the pane is drawn under
+    it (notice_live): re-shown without -C, it would freeze his pane for the whole minute."""
+    if notice_live():
+        notify_succession(window, left)
 
 
 def refuse_succession(tty, why, late=False):
@@ -7219,8 +7243,10 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                    else "his last input is %ds old, under %ds" % (quiet, SUCCESSION_QUIET))
         else:
             why = "« succession engagée » shown %ds ago, waiting for his answer" % (now - notice)
-            if refresh is not None and now > notice:
-                refresh(int(SUCCESSION_NOTICE - (now - notice)))
+            left = int(SUCCESSION_NOTICE - (now - notice))
+            # Under a second left, none: a delay of 0 is a message kept until a key.
+            if refresh is not None and now > notice and left >= 1:
+                refresh(left)
         kind = re.sub(r"[0-9]+", "#", why)
         if kind not in said:
             print("takeover: the predecessor on %s is kept: %s" % (tty, why), file=sys.stderr)

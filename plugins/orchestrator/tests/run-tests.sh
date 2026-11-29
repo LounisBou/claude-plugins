@@ -6748,6 +6748,8 @@ if os.environ.get('GATE_SIM'):
     def tmux_out(args, what):
         if 'list-clients' in args:
             return '\n'.join(os.environ.get('GATE_CLIENTS', 'c1 c2').split())
+        if args == ['-V']:
+            return os.environ.get('GATE_TMUX', 'tmux 3.8') + '\n'
         if 'display-message' in args and '-d' in args:
             shown.append('notice@%d: %s' % (now[0] - t0, ' '.join(args)))
             return ''
@@ -6852,8 +6854,9 @@ import io, os, re, sys
 ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE = 180, 60
 t0 = 1795000000.0
 t = [t0]
+# CLOCK_STEP: the seconds a read moves the clock, a fraction for polls that fall between seconds.
 def clock():
-    t[0] += 2
+    t[0] += float(os.environ.get('CLOCK_STEP', '2'))
     return t[0]
 tr = os.path.join('$SCHED_DIR', 't.jsonl')
 say = said(os.environ['SAY'])
@@ -6906,7 +6909,8 @@ for call in range(int(os.environ.get('CALLS', '1'))):
     if out is not None:
         break
 print('%s|notices=%s|busy=%s' % ('/'.join(outs), shown, int(state.get('busy', 0) - t0) if 'busy' in state else '-')
-      + ('|reshown=%d first=%s last=%s' % (len(reshown), reshown[0] if reshown else '-', reshown[-1] if reshown else '-') if refresh else ''))"; }
+      + ('|reshown=%d first=%s last=%s' % (len(reshown), reshown[0] if reshown else '-', reshown[-1] if reshown else '-') if refresh else '')
+      + ('|lefts=%s' % ','.join(r.split(':')[1] for r in reshown) if os.environ.get('REFRESH_ALL') else ''))"; }
 NOANSWER="takeover: no answer 60s after « succession engagée »"
 check "his prompt 30 s old: no notice for three minutes from it, then « succession engagée », then silence a minute later lets it go" \
   "$NOANSWER|notices=[150]|busy=-" "$(sched_sim '-30@human@une question')"
@@ -6915,6 +6919,10 @@ check "the notice is shown again on each poll of its minute with the time left, 
 check "and no longer once his box is busy, or once « patiente » restarts his three minutes" \
   "None|notices=[2]|busy=10|reshown=3 first=4:58 last=8:54|$NOANSWER|notices=[2, 200]|busy=-|reshown=37 first=4:58 last=258:2" \
   "$(REFRESH=1 sched_sim '-500@human@x' '10@99@je tape')|$(REFRESH=1 sched_sim '-500@human@x,20@human@patiente')"
+# Polls 2.37 s apart: one falls in the minute's last second, where the whole seconds left are 0.
+check "a poll in the minute's last second shows nothing: no delay of 0, a message tmux keeps until a key" \
+  "lefts=57,55,52,50,48,45,43,41,38,36,33,31,29,26,24,22,19,17,14,12,10,7,5,3" \
+  "$(REFRESH=1 REFRESH_ALL=1 CLOCK_STEP=2.37 sched_sim '-500@human@x' | grep -o 'lefts=.*')"
 check "his « vas-y » alone after the notice goes at once, before the minute" \
   "takeover: he said « vas-y » to « succession engagée »|notices=[2]|busy=-" "$(sched_sim '20@human@Vas-y !')"
 check "« patiente », or any other prompt after the notice, starts the three minutes again and a new notice follows" \
@@ -6981,6 +6989,35 @@ check "a takeover after three quiet minutes shows « succession engagée » on e
 check "and shows it again on every client through the minute, each time with what is left of it, never past its end" \
   "yes|yes|yes" \
   "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 -C -d [0-9]*000 -t @1 ' | awk '{print ($1 > 10 ? "yes" : "no")}')|$(printf '%s\n' "$res" | grep -c '^notice@.* -c c2 -C -d [0-9]*000 -t @1 ' | awk '{print ($1 > 10 ? "yes" : "no")}')|$(printf '%s\n' "$res" | grep '^notice@' | sed -n 's/.* -d \([0-9]*\) .*/\1/p' | awk 'NR > 2 && ($1 >= 60000 || $1 < 1000) {bad=1} END {print (bad ? "no" : "yes")}')"
+# Each re-show, whole on its line, carries what is left of the minute at its moment, on each
+# client, poll after poll to the minute's last poll; a line with another flag or text is none.
+reshows() { printf '%s\n' "$1" | NOTICE_TEXT="${NOTICE_ARGS#* @1 }" python3 -c "
+import os, re, sys
+text = os.environ['NOTICE_TEXT']
+lines = [l for l in sys.stdin.read().split('\n') if l.startswith('notice@')]
+out = []
+for client in ('c1', 'c2'):
+    mine = [l for l in lines if ' -c %s ' % client in l]
+    full = [re.fullmatch(r'notice@([0-9]+): display-message -c %s -C -d ([0-9]+)000 -t @1 %s' % (client, re.escape(text)), l) for l in mine]
+    if not all(full) or not full:
+        out.append('%s: a line not whole' % client)
+        continue
+    opened = int(full[0].group(1))
+    seq = [(int(m.group(1)) - opened, int(m.group(2))) for m in full]
+    good = seq[0] == (0, 60) and all(d == 60 - at for at, d in seq[1:]) \
+        and all(b[0] - a[0] <= 3 for a, b in zip(seq, seq[1:])) and seq[-1][0] >= 57
+    out.append('%s: %s' % (client, 'left at each poll to the end' if good else seq))
+print('|'.join(out))"; }
+check "on the takeover's path each re-show is the notice whole, with -C, the minute's time left at its moment, poll after poll to its end, on every client" \
+  "c1: left at each poll to the end|c2: left at each poll to the end" "$(reshows "$res")"
+res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+check "a tmux before 3.6, which refuses -C, shows the notice once without it, waits its minute and takes window 0" \
+  "1|1|1|1|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -cxF "notice@2: display-message -c c1 -d 60000 -t @1 ${NOTICE_ARGS#* @1 }")|$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 ')|$(printf '%s\n' "$res" | grep -c '^notice@.* -c c2 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SIM=1 GATE_TMUX='tmux master' GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+check "a version that cannot be read is taken as one before 3.6: shown once, never refused" \
+  "1|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -cxF "notice@2: display-message -c c1 -d 60000 -t @1 ${NOTICE_ARGS#* @1 }")|$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 ')|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_CLIENTS='' unsent_takeover "$PEMPTY")
 check "and with no client to show it to, refuses: window 0 kept" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: .*reached no client of the home server')|$(printf '%s\n' "$res" | tail -1)"
