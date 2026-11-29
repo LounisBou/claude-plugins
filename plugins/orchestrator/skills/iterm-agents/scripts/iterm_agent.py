@@ -7154,6 +7154,8 @@ def notice_live():
 # The session options a notice held on the status line replaced, as (session, [(option, value
 # or None when the session had none of its own)]), for clear_notice to put back.
 NOTICE_HELD = None
+# The SIGTERM and SIGHUP handlers found while a notice is held, for clear_notice to put back.
+NOTICE_SIGNALS = {}
 # On a tmux without -C, the notice held on the right of the status line for its minute: drawn by
 # the status line, it freezes no pane and takes no key.
 NOTICE_STATUS = "#[fg=#000000,bg=#ffaf5f,bold] %s #[default]" % NOTICE_TEXT
@@ -7186,9 +7188,14 @@ def hold_notice(window):
             if own is None or value is None:
                 return False
             kept.append((option, value.rstrip("\n") if own.strip() else None))
+        # A notice a run killed before its clear left there is not the session's own: both
+        # options are unset on clear, never kept at the notice's values.
+        if kept[0][1] == NOTICE_STATUS:
+            kept = [(option, None) for option, _ in kept]
         NOTICE_HELD = (session, kept)
         # A refusal or a death exits through sys.exit: the status line is put back then too.
         atexit.register(clear_notice)
+        notice_signals()
     for option, value in (("status-right-length", str(len(NOTICE_TEXT) + 2)),
                           ("status-right", NOTICE_STATUS)):
         if tmux_quiet(["set-option", "-t", session, option, value]) is None:
@@ -7200,13 +7207,37 @@ def hold_notice(window):
 def clear_notice():
     """The status line's options a held notice replaced put back, its notice gone; never fatal."""
     global NOTICE_HELD
-    if NOTICE_HELD is None:
-        return
-    session, kept = NOTICE_HELD
-    NOTICE_HELD = None
-    for option, value in kept:
-        tmux_quiet(["set-option", "-t", session, option, value] if value is not None
-                   else ["set-option", "-u", "-t", session, option])
+    held, NOTICE_HELD = NOTICE_HELD, None
+    if held is not None:
+        session, kept = held
+        for option, value in kept:
+            tmux_quiet(["set-option", "-t", session, option, value] if value is not None
+                       else ["set-option", "-u", "-t", session, option])
+    put_back(NOTICE_SIGNALS)
+    NOTICE_SIGNALS.clear()
+
+
+def notice_signals():
+    """SIGTERM and SIGHUP take a held notice down before they end the takeover, which runs no
+    atexit on a signal's default action; a signal ignored stays ignored. Only the main thread
+    can set them: elsewhere nothing is changed."""
+    try:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            found = signal.getsignal(sig)
+            if sig not in NOTICE_SIGNALS and found not in (signal.SIG_IGN, None):
+                NOTICE_SIGNALS[sig] = found
+                signal.signal(sig, clear_on_signal)
+    except ValueError:
+        pass
+
+
+def clear_on_signal(signum, frame):
+    """A held notice taken down on SIGTERM or SIGHUP, then the signal raised again through the
+    handler found before it, which ends the process as it would have."""
+    clear_notice()
+    if signal.getsignal(signum) is clear_on_signal:
+        signal.signal(signum, signal.SIG_DFL)
+    signal.raise_signal(signum)
 
 
 def notify_succession(window, left=None):

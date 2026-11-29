@@ -6760,19 +6760,50 @@ if os.environ.get('GATE_SIM'):
         now[0] += 1
         return os.environ[next((var for start, stop, var in spans if float(start) <= at < float(stop)), 'SCREEN')]
     ia.tmux_out = tmux_out
-    # A notice held on the status line (tmux before 3.6): each call, its moment and the windows
-    # killed by then; GATE_HOLD_REFUSE refuses the set, GATE_HOLD_OWN the session's own options.
+    # A notice held on the status line (tmux before 3.6), its calls answered where tmux_call
+    # runs tmux, as tmux answers them: each printed at once (a signal's death runs no finally),
+    # its moment and the windows killed by then, a newline of an argument shown as \n.
+    # GATE_HOLD_OWN the session's own options, GATE_HOLD_STALE the notice a killed run left,
+    # GATE_HOLD_REFUSE refuses the set, GATE_HOLD_READ refuses the reads (refuse) or never
+    # finishes them (hang); GATE_SIGNAL=<name>@<s> sends that signal to itself at that moment.
     own = dict(w.split('=', 1) for w in os.environ.get('GATE_HOLD_OWN', '').split(',') if w)
-    def tmux_quiet(args):
-        shown.append('hold@%d(killed=%d): %s' % (now[0] - t0, len(killed), ' '.join(args)))
+    if os.environ.get('GATE_HOLD_STALE'):
+        own = {'status-right': ia.NOTICE_STATUS, 'status-right-length': '80'}
+    glob = {'status-right': 'global-right', 'status-right-length': '40'}
+    real_call = ia.tmux_call
+    def tmux_call(args, env=None):
+        if args[0] not in ('display-message', 'show-options', 'set-option'):
+            return real_call(args, env)
+        print('hold@%d(killed=%d): %s' % (now[0] - t0, len(killed), ' '.join(a.replace('\n', '\\\\n') for a in args)), flush=True)
+        done = lambda out='', code=0: ia.subprocess.CompletedProcess(args, code, out, '' if code == 0 else 'refused')
         if args[0] == 'display-message':
-            return '\$1\n'
+            # A window's session: its id for #{session_id}, its name for #{session_name}.
+            return done({'#{session_id}': '\$1\n', '#{session_name}': 'home\n'}.get(args[-1], '') if args[1:-1] == ['-p', '-t', '@1'] else '', 0)
         if args[0] == 'show-options':
-            if args[-1] not in own:
-                return ''
-            return own[args[-1]] + '\n' if '-v' in args else '%s %s\n' % (args[-1], own[args[-1]])
-        return None if os.environ.get('GATE_HOLD_REFUSE') else ''
-    ia.tmux_quiet = tmux_quiet
+            if os.environ.get('GATE_HOLD_READ') == 'hang':
+                raise ia.TmuxError('timed out after 5s')
+            if os.environ.get('GATE_HOLD_READ') == 'refuse':
+                return done(code=1)
+            option = args[-1]
+            # Without -g, an option the session does not set itself prints nothing.
+            value = glob[option] if '-g' in args else own.get(option)
+            if value is None:
+                return done()
+            return done(value + '\n' if '-v' in args else '%s %s\n' % (option, value))
+        return done(code=1) if os.environ.get('GATE_HOLD_REFUSE') else done()
+    ia.tmux_call = tmux_call
+    if os.environ.get('GATE_SIGNAL'):
+        import signal
+        name, at = os.environ['GATE_SIGNAL'].split('@')
+        if os.environ.get('GATE_SIGNAL_IGN'):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        sleep_on = fake_sleep
+        def fake_sleep(s):
+            sleep_on(s)
+            if now[0] - t0 >= float(at) and not os.environ.get('GATE_SIGNALLED'):
+                os.environ['GATE_SIGNALLED'] = '1'
+                print('signal@%d: %s' % (now[0] - t0, name), flush=True)
+                os.kill(os.getpid(), getattr(signal, name))
 try:
     ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))
 finally:
@@ -7039,6 +7070,46 @@ check "a tmux before 3.6 holds the notice on the status line for the whole minut
   "$(printf '%s\n' "$res" | grep -c '^notice@')|$(printf '%s\n' "$res" | grep -cxF "hold@2(killed=0): $HOLD_SET")|$(printf '%s\n' "$res" | grep -cxF "hold@2(killed=0): set-option -t \$1 status-right-length 80")|$(printf '%s\n' "$res" | grep '^hold@' | grep -F 'set-option -u -t $1 status-right' | grep -v length | awk -F'[@(]' '$2 >= 60' | grep -c 'killed=0')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 check "and puts back what the session set itself, its length too" "1|1" \
   "$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_OWN='status-right=mine,status-right-length=33' unsent_takeover "$PEMPTY" | grep '^hold@' | grep -cxE 'hold@(6[0-9])\(killed=0\): set-option -t \$1 status-right mine')|$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_OWN='status-right=mine,status-right-length=33' unsent_takeover "$PEMPTY" | grep -cxE 'hold@(6[0-9])\(killed=0\): set-option -t \$1 status-right-length 33')"
+# hold_lines <output> <from> <to> <line>: how many times <line> was called from <from> s to
+# <to> s, with no window killed by then.
+hold_lines() { printf '%s\n' "$1" | awk -v from="$2" -v to="$3" -v line="$4" '{ if (match($0, /^hold@[0-9]+\(killed=0\): /)) { at = substr($0, 6) + 0; if (at >= from && at <= to && substr($0, RLENGTH + 1) == line) n++ } } END { print n + 0 }'; }
+UNSET_RIGHT='set-option -u -t $1 status-right'
+UNSET_LENGTH='set-option -u -t $1 status-right-length'
+check "it reads the session of the window, then each option without -g, as the session set it itself" \
+  "1|1|1|1|1|5" \
+  "$(hold_lines "$res" 2 2 'display-message -p -t @1 #{session_id}')|$(hold_lines "$res" 2 2 'show-options -t $1 status-right')|$(hold_lines "$res" 2 2 'show-options -v -t $1 status-right')|$(hold_lines "$res" 2 2 'show-options -t $1 status-right-length')|$(hold_lines "$res" 2 2 'show-options -v -t $1 status-right-length')|$(printf '%s\n' "$res" | grep -c '^hold@2(killed=0): \(display-message\|show-options\) ')"
+check "and unsets both options the session did not set, the length too, before the kill" "1|1" \
+  "$(hold_lines "$res" 60 70 "$UNSET_RIGHT")|$(hold_lines "$res" 60 70 "$UNSET_LENGTH")"
+check "a notice a killed run left on the status line is never kept as the session's own: both unset" "1|1|0" \
+  "$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_STALE=1 unsent_takeover "$PEMPTY" > "$WORK/stale.out"; hold_lines "$(cat "$WORK/stale.out")" 60 70 "$UNSET_RIGHT")|$(hold_lines "$(cat "$WORK/stale.out")" 60 70 "$UNSET_LENGTH")|$(grep -c '^hold@6[0-9](killed=0): set-option -t \$1 status-right' "$WORK/stale.out")"
+res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x,20@human@patiente' unsent_takeover "$PEMPTY")
+check "his « patiente » takes the held notice down at once, before the three minutes that follow" "1|1|1" \
+  "$(hold_lines "$res" 20 25 "$UNSET_RIGHT")|$(hold_lines "$res" 20 25 "$UNSET_LENGTH")|$(hold_lines "$res" 200 202 "$HOLD_SET")"
+res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='63@70@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "text he types once the schedule let it go takes the held notice down once his box empties" "1|1|1" \
+  "$(hold_lines "$res" 70 75 "$UNSET_RIGHT")|$(hold_lines "$res" 70 75 "$UNSET_LENGTH")|$(hold_lines "$res" 250 256 "$HOLD_SET")"
+res=$(TWAIT=6 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='30@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "a refusal with the notice held puts the status line back at its exit, window 0 kept" "1|killed=|$UNSET_RIGHT|$UNSET_LENGTH" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text')|$(printf '%s\n' "$res" | sed -n '/^killed=/,$p' | sed 's/^hold@[0-9]*(killed=0): //' | paste -sd '|' -)"
+res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGTERM@30 unsent_takeover "$PEMPTY"; echo "exit=$?")
+check "a SIGTERM during the minute takes the held notice down, then ends the takeover as it would have, window 0 kept" \
+  "1|1|0|exit=143" \
+  "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 30 34 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGHUP@30 unsent_takeover "$PEMPTY"; echo "exit=$?")
+check "and a SIGHUP the same" "1|1|exit=129" \
+  "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 30 34 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGHUP@30 GATE_SIGNAL_IGN=1 unsent_takeover "$PEMPTY")
+check "a SIGHUP the takeover ignores (under nohup) stays ignored: the minute runs out, then the kill" "0|1|killed=@1" \
+  "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 60 70 "$UNSET_RIGHT")|$(printf '%s\n' "$res" | tail -1)"
+for read in refuse hang; do
+  res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_HOLD_READ=$read GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+  check "a read of the session's options that tmux $([ $read = refuse ] && echo refuses || echo never finishes) is never fatal: the notice shown once without -C, nothing set" \
+    "1|0|1|killed=@1" \
+    "$(printf '%s\n' "$res" | grep -cxF "notice@2: display-message -c c1 -d 60000 -t @1 ${NOTICE_ARGS#* @1 }")|$(printf '%s\n' "$res" | grep -c '^hold@.* set-option ')|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+done
+res=$(GATE_SIM=1 GATE_TMUX='tmux master' GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+check "a version that cannot be read holds the notice on the status line, as before 3.6" "0|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -c '^notice@')|$(hold_lines "$res" 2 2 "$HOLD_SET")|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "a tmux before 3.6, which refuses -C, shows the notice once without it, waits its minute and takes window 0" \
   "1|1|1|1|1|killed=@1" \
