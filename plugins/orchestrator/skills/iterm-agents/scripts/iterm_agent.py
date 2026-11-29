@@ -7205,16 +7205,35 @@ def hold_notice(window):
 
 
 def clear_notice():
-    """The status line's options a held notice replaced put back, its notice gone; never fatal."""
-    global NOTICE_HELD
-    held, NOTICE_HELD = NOTICE_HELD, None
-    if held is not None:
-        session, kept = held
-        for option, value in kept:
-            tmux_quiet(["set-option", "-t", session, option, value] if value is not None
-                       else ["set-option", "-u", "-t", session, option])
-    put_back(NOTICE_SIGNALS)
-    NOTICE_SIGNALS.clear()
+    """The status line's options a held notice replaced put back, its notice gone; never fatal.
+    SIGTERM and SIGHUP are held back from before the notice is taken to the end of the restore,
+    then raised: the launcher forwards a signal sent to the process group, so a second one may
+    land in the restore. Its tmux calls run apart from the group meanwhile."""
+    global NOTICE_HELD, CHILDREN_APART
+    pending, found = [], {}
+    try:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            handler = signal.getsignal(sig)
+            if handler is not None:
+                found[sig] = handler
+                signal.signal(sig, lambda signum, frame: pending.append(signum))
+    except ValueError:
+        pass
+    apart, CHILDREN_APART = CHILDREN_APART, True
+    try:
+        held, NOTICE_HELD = NOTICE_HELD, None
+        if held is not None:
+            session, kept = held
+            for option, value in kept:
+                tmux_quiet(["set-option", "-t", session, option, value] if value is not None
+                           else ["set-option", "-u", "-t", session, option])
+    finally:
+        CHILDREN_APART = apart
+        put_back(found)
+        put_back(NOTICE_SIGNALS)
+        NOTICE_SIGNALS.clear()
+    if pending:
+        signal.raise_signal(pending[0])
 
 
 def notice_signals():

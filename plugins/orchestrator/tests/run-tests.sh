@@ -6765,7 +6765,10 @@ if os.environ.get('GATE_SIM'):
     # its moment and the windows killed by then, a newline of an argument shown as \n.
     # GATE_HOLD_OWN the session's own options, GATE_HOLD_STALE the notice a killed run left,
     # GATE_HOLD_REFUSE refuses the set, GATE_HOLD_READ refuses the reads (refuse) or never
-    # finishes them (hang); GATE_SIGNAL=<name>@<s> sends that signal to itself at that moment.
+    # finishes them (hang); GATE_SIGNAL=<name>@<s> sends that signal to itself at that moment,
+    # and GATE_SIGNAL_AGAIN once more in the first restore call after it, as the launcher
+    # forwards a signal sent to the process group; GATE_SIGNAL_RESTORE=<name> sends one in the
+    # first restore call of a clear no signal started.
     own = dict(w.split('=', 1) for w in os.environ.get('GATE_HOLD_OWN', '').split(',') if w)
     if os.environ.get('GATE_HOLD_STALE'):
         own = {'status-right': ia.NOTICE_STATUS, 'status-right-length': '80'}
@@ -6775,6 +6778,14 @@ if os.environ.get('GATE_SIM'):
         if args[0] not in ('display-message', 'show-options', 'set-option'):
             return real_call(args, env)
         print('hold@%d(killed=%d): %s' % (now[0] - t0, len(killed), ' '.join(a.replace('\n', '\\\\n') for a in args)), flush=True)
+        if os.environ.get('GATE_SIGNAL_AGAIN') and os.environ.get('GATE_SIGNALLED') and '-u' in args and not os.environ.get('GATE_AGAIN'):
+            os.environ['GATE_AGAIN'] = '1'
+            print('signal again@%d' % (now[0] - t0), flush=True)
+            os.kill(os.getpid(), getattr(ia.signal, os.environ['GATE_SIGNAL'].split('@')[0]))
+        if os.environ.get('GATE_SIGNAL_RESTORE') and '-u' in args and not os.environ.get('GATE_AGAIN'):
+            os.environ['GATE_AGAIN'] = '1'
+            print('signal in restore@%d' % (now[0] - t0), flush=True)
+            os.kill(os.getpid(), getattr(ia.signal, os.environ['GATE_SIGNAL_RESTORE']))
         done = lambda out='', code=0: ia.subprocess.CompletedProcess(args, code, out, '' if code == 0 else 'refused')
         if args[0] == 'display-message':
             # A window's session: its id for #{session_id}, its name for #{session_name}.
@@ -7098,6 +7109,16 @@ check "a SIGTERM during the minute takes the held notice down, then ends the tak
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGHUP@30 unsent_takeover "$PEMPTY"; echo "exit=$?")
 check "and a SIGHUP the same" "1|1|exit=129" \
   "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 30 34 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
+for sig in SIGTERM:143 SIGHUP:129; do
+  res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=${sig%:*}@30 GATE_SIGNAL_AGAIN=1 unsent_takeover "$PEMPTY"; echo "exit=$?")
+  check "a ${sig%:*} sent to the process group, forwarded again by the launcher into the restore, still restores both options before it ends the takeover" \
+    "1|1|1|exit=${sig#*:}" \
+    "$(printf '%s\n' "$res" | grep -c '^signal again@')|$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 30 34 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
+done
+res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL_RESTORE=SIGTERM unsent_takeover "$PEMPTY"; echo "exit=$?")
+check "a SIGTERM that lands in the restore before the kill waits for it, then ends the takeover: both options back, window 0 kept" \
+  "1|1|1|0|exit=143" \
+  "$(printf '%s\n' "$res" | grep -c '^signal in restore@6')|$(hold_lines "$res" 60 70 "$UNSET_RIGHT")|$(hold_lines "$res" 60 70 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGHUP@30 GATE_SIGNAL_IGN=1 unsent_takeover "$PEMPTY")
 check "a SIGHUP the takeover ignores (under nohup) stays ignored: the minute runs out, then the kill" "0|1|killed=@1" \
   "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 60 70 "$UNSET_RIGHT")|$(printf '%s\n' "$res" | tail -1)"
