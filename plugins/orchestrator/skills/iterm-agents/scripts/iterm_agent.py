@@ -4797,7 +4797,8 @@ def cmd_takeover(args):
             if schedule.get("went"):
                 schedule.update(went=False, go=False, notice=None)
         went = await_succession(args.tty, lambda: transcript_on(args.tty), read,
-                                lambda: notify_succession(pred.window), schedule)
+                                lambda: notify_succession(pred.window), schedule,
+                                refresh=lambda left: notify_succession(pred.window, left))
         if went is not None:
             print(went)
             sys.stdout.flush()
@@ -7130,12 +7131,16 @@ def operator_inputs(path):
     return out
 
 
-def notify_succession(window):
-    """« succession engagée » shown on every client of the home server, for the notice's minute,
-    `window` the target its format is read in: answers how many were shown it."""
+def notify_succession(window, left=None):
+    """« succession engagée » shown on every client of the home server for `left` seconds, the
+    notice's minute by default, `window` the target its format is read in: answers how many were
+    shown it. Measured on tmux 3.8: without -C his pane is no longer drawn while a message is up;
+    a key he presses clears it and still reaches the pane, which -N would swallow (« patiente »
+    could not be typed): -C, never -N, and await_succession shows it again on each poll."""
     clients = tmux_out(["list-clients", "-F", "#{client_name}"], "takeover").split()
+    delay = SUCCESSION_NOTICE if left is None else left
     for client in clients:
-        tmux_out(["display-message", "-c", client, "-d", str(SUCCESSION_NOTICE * 1000), "-t",
+        tmux_out(["display-message", "-c", client, "-C", "-d", str(int(delay) * 1000), "-t",
                   window, NOTICE_TEXT], "takeover")
     return len(clients)
 
@@ -7151,7 +7156,7 @@ def refuse_succession(tty, why, late=False):
 
 
 def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clock=time.time,
-                     end=None):
+                     end=None, refresh=None):
     """Wait, before a takeover kills its predecessor on `tty`, for his schedule to let it go: three
     minutes with no input of his (`transcript()`, its path) and its box empty (`read()`, as
     prompt_text answers), then `notify()`, then a minute for his answer. `state` keeps the notice
@@ -7159,7 +7164,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
     the caller waits for what he typed (await_unsent), then calls again. Refuses, the window kept,
     to be run again, when no transcript is found, when the notice reached no client, and at `end`
     (the takeover's deadline less a wait on his box), which never cuts a notice's minute: no
-    notice is shown that its minute would pass."""
+    notice is shown that its minute would pass. `refresh(left)` shows the notice again on each poll
+    of its minute, with the seconds left of it: a key of his, or another message, clears it."""
     end = LAUNCHED + TAKEOVER_DEADLINE - INPUT_WAIT if end is None else end
     said = set()
     while True:
@@ -7213,6 +7219,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                    else "his last input is %ds old, under %ds" % (quiet, SUCCESSION_QUIET))
         else:
             why = "« succession engagée » shown %ds ago, waiting for his answer" % (now - notice)
+            if refresh is not None and now > notice:
+                refresh(int(SUCCESSION_NOTICE - (now - notice)))
         kind = re.sub(r"[0-9]+", "#", why)
         if kind not in said:
             print("takeover: the predecessor on %s is kept: %s" % (tty, why), file=sys.stderr)

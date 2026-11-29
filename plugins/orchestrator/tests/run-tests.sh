@@ -6737,7 +6737,7 @@ if os.environ.get('GATE_SIM'):
     ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE = 180, 60
     unsent, succession = ia.await_unsent, ia.await_succession
     ia.await_unsent = lambda what, tty, read, bound=None: unsent(what, tty, read, bound, sleep=fake_sleep, clock=fake.time)
-    ia.await_succession = lambda tty, tr, read, notify, state: succession(tty, tr, read, notify, state, sleep=fake_sleep, clock=fake.time)
+    ia.await_succession = lambda tty, tr, read, notify, state, refresh=None: succession(tty, tr, read, notify, state, sleep=fake_sleep, clock=fake.time, refresh=refresh)
     say = said(os.environ.get('GATE_SAY', ''))
     path = os.path.join(os.environ['ORCHESTRATOR_STATE_DIR'], 'sim.jsonl')
     def transcript_on(tty):
@@ -6874,6 +6874,9 @@ shown = []
 def notify():
     shown.append(int(t[0] - t0))
     return int(os.environ.get('CLIENTS', '1'))
+# REFRESH=1: each re-show of the notice, as at:left, apart from the notice that opens the minute.
+reshown = []
+refresh = (lambda left: reshown.append('%d:%d' % (t[0] - t0, left))) if os.environ.get('REFRESH') else None
 state = {k: t0 + float(v) for k, v in (w.split('=') for w in os.environ.get('STATE', '').split(',') if w)}
 end = t0 + float(os.environ.get('END', '99999'))
 if os.environ.get('LATE'):
@@ -6893,7 +6896,7 @@ for call in range(int(os.environ.get('CALLS', '1'))):
     while call and read() != '':
         t[0] += 2
     try:
-        out = ia.await_succession('/dev/ttys966', transcript, read, notify, state, sleep=sleep, clock=clock, end=end)
+        out = ia.await_succession('/dev/ttys966', transcript, read, notify, state, sleep=sleep, clock=clock, end=end, refresh=refresh)
     except SystemExit as e:
         why = re.search(r'let go(?: before the takeover.s deadline)? \((.*)\)\. Run', err.getvalue())
         out = 'exit=%s%s' % (e.code, '(%s)' % why.group(1) if why else '')
@@ -6902,10 +6905,16 @@ for call in range(int(os.environ.get('CALLS', '1'))):
     outs.append(str(out))
     if out is not None:
         break
-print('%s|notices=%s|busy=%s' % ('/'.join(outs), shown, int(state.get('busy', 0) - t0) if 'busy' in state else '-'))"; }
+print('%s|notices=%s|busy=%s' % ('/'.join(outs), shown, int(state.get('busy', 0) - t0) if 'busy' in state else '-')
+      + ('|reshown=%d first=%s last=%s' % (len(reshown), reshown[0] if reshown else '-', reshown[-1] if reshown else '-') if refresh else ''))"; }
 NOANSWER="takeover: no answer 60s after « succession engagée »"
 check "his prompt 30 s old: no notice for three minutes from it, then « succession engagée », then silence a minute later lets it go" \
   "$NOANSWER|notices=[150]|busy=-" "$(sched_sim '-30@human@une question')"
+check "the notice is shown again on each poll of its minute with the time left, apart from the one that opens it, until the minute ends" \
+  "$NOANSWER|notices=[2]|busy=-|reshown=29 first=4:58 last=60:2" "$(REFRESH=1 sched_sim '-500@human@x')"
+check "and no longer once his box is busy, or once « patiente » restarts his three minutes" \
+  "None|notices=[2]|busy=10|reshown=3 first=4:58 last=8:54|$NOANSWER|notices=[2, 200]|busy=-|reshown=37 first=4:58 last=258:2" \
+  "$(REFRESH=1 sched_sim '-500@human@x' '10@99@je tape')|$(REFRESH=1 sched_sim '-500@human@x,20@human@patiente')"
 check "his « vas-y » alone after the notice goes at once, before the minute" \
   "takeover: he said « vas-y » to « succession engagée »|notices=[2]|busy=-" "$(sched_sim '20@human@Vas-y !')"
 check "« patiente », or any other prompt after the notice, starts the three minutes again and a new notice follows" \
@@ -6964,11 +6973,14 @@ check "a takeover whose predecessor's operator spoke under three minutes ago is 
 PNOBOX='$ ls'
 # Each capture takes a second of that clock: the minute is read a second late.
 WENT='^takeover: no answer 6[01]s after « succession engagée »$'
-NOTICE_ARGS="display-message -d 60000 -t @1 succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
+NOTICE_ARGS="display-message -C -d 60000 -t @1 succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
 res=$(GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "a takeover after three quiet minutes shows « succession engagée » on every client of the home server, then lets the predecessor go on his silence" \
   "1|1|1|1|killed=@1" \
   "$(printf '%s\n' "$res" | grep -cxF "notice@2: ${NOTICE_ARGS/display-message/display-message -c c1}")|$(printf '%s\n' "$res" | grep -cxF "notice@2: ${NOTICE_ARGS/display-message/display-message -c c2}")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+check "and shows it again on every client through the minute, each time with what is left of it, never past its end" \
+  "yes|yes|yes" \
+  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 -C -d [0-9]*000 -t @1 ' | awk '{print ($1 > 10 ? "yes" : "no")}')|$(printf '%s\n' "$res" | grep -c '^notice@.* -c c2 -C -d [0-9]*000 -t @1 ' | awk '{print ($1 > 10 ? "yes" : "no")}')|$(printf '%s\n' "$res" | grep '^notice@' | sed -n 's/.* -d \([0-9]*\) .*/\1/p' | awk 'NR > 2 && ($1 >= 60000 || $1 < 1000) {bad=1} END {print (bad ? "no" : "yes")}')"
 res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_CLIENTS='' unsent_takeover "$PEMPTY")
 check "and with no client to show it to, refuses: window 0 kept" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: .*reached no client of the home server')|$(printf '%s\n' "$res" | tail -1)"
@@ -6984,13 +6996,13 @@ check "and one whose box holds text he typed after it is kept: refused, his text
 res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x,10@human@vas-y' GATE_SCREENS='10@20@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
 check "and text he types and sends after it starts his three minutes again: a second notice before the kill" \
   "2|1|killed=@1" \
-  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | tail -1)"
+  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 -C -d 60000 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | tail -1)"
 # Its polls read the box at 2, 5, … 62 s: the minute is over at 62, and the next read, at 63, is
 # the takeover's own wait on his box.
 res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='63@70@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
 check "text he types once the schedule let it go sends it back to his schedule: three minutes, a second notice, then the kill" \
   "2|2|1|killed=@1" \
-  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 -C -d 60000 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 
 # The close of a home tab, an orchestrator's or a coordinator's, reads window 0 of its server,
 # where the host runs: text there keeps the server and every window, nothing ended.
