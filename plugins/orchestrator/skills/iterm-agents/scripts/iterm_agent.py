@@ -18,6 +18,7 @@ A spawn is not done until the host CLI is seen in `ps`.
 
 import argparse
 import asyncio
+import atexit
 import collections
 import contextlib
 import datetime
@@ -4796,13 +4797,17 @@ def cmd_takeover(args):
             schedule["busy"] = time.time()
             if schedule.get("went"):
                 schedule.update(went=False, go=False, notice=None)
+                clear_notice()
         went = await_succession(args.tty, lambda: transcript_on(args.tty), read,
                                 lambda: notify_succession(pred.window), schedule,
-                                refresh=lambda left: reshow_succession(pred.window, left))
+                                refresh=lambda left: reshow_succession(pred.window, left),
+                                clear=clear_notice)
         if went is not None:
             print(went)
             sys.stdout.flush()
             schedule["went"] = True
+    # A notice held on the status line comes down before the kill (a refusal, at its exit).
+    clear_notice()
     tail = conversation_of(args.tty)
     if tail:
         print(tail)
@@ -7146,16 +7151,127 @@ def notice_live():
     return NOTICE_LIVE
 
 
+# The session options a notice held on the status line replaced, as (session, [(option, value
+# or None when the session had none of its own)]), for clear_notice to put back.
+NOTICE_HELD = None
+# The SIGTERM and SIGHUP handlers found while a notice is held, for clear_notice to put back.
+NOTICE_SIGNALS = {}
+# On a tmux without -C, the notice held on the right of the status line for its minute: drawn by
+# the status line, it freezes no pane and takes no key.
+NOTICE_STATUS = "#[fg=#000000,bg=#ffaf5f,bold] %s #[default]" % NOTICE_TEXT
+
+
+def tmux_quiet(args):
+    """What tmux printed for one call, or None when it could not be run or refused it: for a
+    call whose failure is never fatal."""
+    try:
+        done = tmux_call(args)
+    except TmuxError:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def hold_notice(window):
+    """The notice set on the right of the status line of `window`'s session until clear_notice,
+    what it replaces kept; answers whether tmux took it."""
+    global NOTICE_HELD
+    session = tmux_quiet(["display-message", "-p", "-t", window, "#{session_id}"])
+    session = (session or "").strip()
+    if not session.startswith("$"):
+        return False
+    if NOTICE_HELD is None:
+        kept = []
+        for option in ("status-right", "status-right-length"):
+            # Shown without -g, an option the session does not set itself prints nothing.
+            own = tmux_quiet(["show-options", "-t", session, option])
+            value = tmux_quiet(["show-options", "-v", "-t", session, option])
+            if own is None or value is None:
+                return False
+            kept.append((option, value.rstrip("\n") if own.strip() else None))
+        # A notice a run killed before its clear left there is not the session's own: both
+        # options are unset on clear, never kept at the notice's values.
+        if kept[0][1] == NOTICE_STATUS:
+            kept = [(option, None) for option, _ in kept]
+        NOTICE_HELD = (session, kept)
+        # A refusal or a death exits through sys.exit: the status line is put back then too.
+        atexit.register(clear_notice)
+        notice_signals()
+    for option, value in (("status-right-length", str(len(NOTICE_TEXT) + 2)),
+                          ("status-right", NOTICE_STATUS)):
+        if tmux_quiet(["set-option", "-t", session, option, value]) is None:
+            clear_notice()
+            return False
+    return True
+
+
+def clear_notice():
+    """The status line's options a held notice replaced put back, its notice gone; never fatal.
+    SIGTERM and SIGHUP are held back from before the notice is taken to the end of the restore,
+    then raised: the launcher forwards a signal sent to the process group, so a second one may
+    land in the restore. Its tmux calls run apart from the group meanwhile."""
+    global NOTICE_HELD, CHILDREN_APART
+    pending, found = [], {}
+    try:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            handler = signal.getsignal(sig)
+            if handler is not None:
+                found[sig] = handler
+                signal.signal(sig, lambda signum, frame: pending.append(signum))
+    except ValueError:
+        pass
+    apart, CHILDREN_APART = CHILDREN_APART, True
+    try:
+        held, NOTICE_HELD = NOTICE_HELD, None
+        if held is not None:
+            session, kept = held
+            for option, value in kept:
+                tmux_quiet(["set-option", "-t", session, option, value] if value is not None
+                           else ["set-option", "-u", "-t", session, option])
+    finally:
+        CHILDREN_APART = apart
+        put_back(found)
+        put_back(NOTICE_SIGNALS)
+        NOTICE_SIGNALS.clear()
+    if pending:
+        signal.raise_signal(pending[0])
+
+
+def notice_signals():
+    """SIGTERM and SIGHUP take a held notice down before they end the takeover, which runs no
+    atexit on a signal's default action; a signal ignored stays ignored. Only the main thread
+    can set them: elsewhere nothing is changed."""
+    try:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            found = signal.getsignal(sig)
+            if sig not in NOTICE_SIGNALS and found not in (signal.SIG_IGN, None):
+                NOTICE_SIGNALS[sig] = found
+                signal.signal(sig, clear_on_signal)
+    except ValueError:
+        pass
+
+
+def clear_on_signal(signum, frame):
+    """A held notice taken down on SIGTERM or SIGHUP, then the signal raised again through the
+    handler found before it, which ends the process as it would have."""
+    clear_notice()
+    if signal.getsignal(signum) is clear_on_signal:
+        signal.signal(signum, signal.SIG_DFL)
+    signal.raise_signal(signum)
+
+
 def notify_succession(window, left=None):
     """« succession engagée » shown on every client of the home server for `left` seconds, the
     notice's minute by default, `window` the target its format is read in: answers how many were
     shown it. Measured on tmux 3.8: without -C his pane is no longer drawn while a message is up;
     a key he presses clears it and still reaches the pane, which -N would swallow (« patiente »
     could not be typed): -C, never -N, and reshow_succession shows it again on each poll. A tmux
-    before 3.6 refuses -C: there it is shown once, without it."""
+    before 3.6 refuses -C: there it is held on the status line (hold_notice) until clear_notice,
+    and only when tmux refuses that, shown once without -C."""
     clients = tmux_out(["list-clients", "-F", "#{client_name}"], "takeover").split()
     delay = SUCCESSION_NOTICE if left is None else left
     live = ["-C"] if notice_live() else []
+    if not live and clients and hold_notice(window):
+        return len(clients)
     for client in clients:
         tmux_out(["display-message", "-c", client] + live + ["-d", str(int(delay) * 1000), "-t",
                   window, NOTICE_TEXT], "takeover")
@@ -7180,7 +7296,7 @@ def refuse_succession(tty, why, late=False):
 
 
 def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clock=time.time,
-                     end=None, refresh=None):
+                     end=None, refresh=None, clear=None):
     """Wait, before a takeover kills its predecessor on `tty`, for his schedule to let it go: three
     minutes with no input of his (`transcript()`, its path) and its box empty (`read()`, as
     prompt_text answers), then `notify()`, then a minute for his answer. `state` keeps the notice
@@ -7189,7 +7305,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
     to be run again, when no transcript is found, when the notice reached no client, and at `end`
     (the takeover's deadline less a wait on his box), which never cuts a notice's minute: no
     notice is shown that its minute would pass. `refresh(left)` shows the notice again on each poll
-    of its minute, with the seconds left of it: a key of his, or another message, clears it."""
+    of its minute, with the seconds left of it: a key of his, or another message, clears it.
+    `clear()` takes it down once his input answers it."""
     end = LAUNCHED + TAKEOVER_DEADLINE - INPUT_WAIT if end is None else end
     said = set()
     while True:
@@ -7222,6 +7339,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                       "input again" % (" with « patiente »" if answer and HOLD_WORD.match(answer)
                                        else ""), file=sys.stderr)
                 notice = state["notice"] = None
+                if clear is not None:
+                    clear()
             elif now - notice >= SUCCESSION_NOTICE:
                 return "takeover: no answer %ds after « succession engagée »" % (now - notice)
         if notice is None:
