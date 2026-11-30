@@ -3034,6 +3034,7 @@ done
 # shifting right, and no tab is asked of the app (the operator's order of 2026-11-30). Its
 # successor opens right of it. A real tmux server of the suite's own, in a tmux directory of its
 # own, the sessions standing in for hosts being `sleep`s; the app is a recorder that must stay empty.
+AUDTRUST="$WORK/aud-trust.json"
 if command -v tmux >/dev/null 2>&1; then
   AIHDIR=$(mktemp -d /tmp/aih.XXXXXX); AIHSRV="orch-aih$$"; AIHMARK=$((5600 + $$ % 1000))
   aihsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV" "$@"; }
