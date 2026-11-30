@@ -9,6 +9,7 @@
 import { register as registerAudit } from './audit.ts'
 import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
+import { register as registerRemovalRefusal } from './removal-refusal.ts'
 import { endIfBackground, register as registerBackground } from './background.ts'
 import { register as registerWait } from './wait.ts'
 import { register as registerUnattended } from './unattended.ts'
@@ -47,6 +48,8 @@ export function register(on: On<Mod>): void {
   // Before the guards and the supervision: the turn's end reads the declared wait it hands on.
   registerWait(on)
   registerGuards(on)
+  // Behind the permission wait, which then keeps no ask of a call refused here.
+  registerRemovalRefusal(on)
   registerBackground(on)
   // Ahead of the supervision: its turn end sends the row and writes the deck, which carry the pull requests this turn end publishes.
   registerUnattended(on)
