@@ -5,14 +5,14 @@
 // found »), so the push of remote-asked.ts reaches no coordinator on another account. The coordinator's
 // machine reaches every remote one over the ssh its views already use (remote-machines.json): at
 // each reading of its round it reads there the owner's objects whose push it has not acknowledged,
-// and takes each as a push from `ssh:<machine>` (receiveAsked). Its lines to the owner — the
-// acknowledgment of a push, the answer given on a replica — are written as files in the owner's
-// inbox (`round/inbox/` under the data root the question was read under), which the owner's module
-// reads at its turn ends and on a timer while one of its questions is open (readInbox). The
-// coordinator learns that an answer it sent there was applied from the owner's next object, closed
-// with that answer.
+// and those it holds that carry no push state, and takes each as a push from `ssh:<machine>`
+// (receiveAsked). Its lines to the owner — the acknowledgment of a push, the answer given on a
+// replica — are written as files in the owner's inbox (`round/inbox/` under the data root the
+// question was read under), which the owner's module reads at its turn ends and on a timer while
+// one of its questions is open (readInbox). The coordinator learns that an answer it sent there
+// was applied from the owner's next object, closed with that answer.
 // The handlers' `$` is the supervision's.
-import { ROUND_DIR } from '../core/orchestration.ts'
+import { ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { dataDir, logLine, stateDir } from './module-io.ts'
 import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
@@ -119,18 +119,28 @@ export function owedHere(asked: Asked): boolean {
   return push === undefined ? asked.status === 'open' : push.seq !== asked.seq || push.state !== 'acked'
 }
 
+// An object with no push state whose replica is held here, one its owner may have closed before it
+// read an acknowledgment: owed whatever its status.
+async function heldHere($: Host<'env' | 'fs'>, asked: Asked): Promise<boolean> {
+  if (asked.origin !== undefined || asked.replica !== undefined) return false
+  const held = await $.fs.read(roundEntryPath(await dataDir($), asked.id)).then(text => parseAsked(String(text)), () => null)
+  return held?.origin?.machine === asked.sender.machine && held.seq <= asked.seq
+}
+
 // The module's memory of the reads: the root each question of each machine was last read under,
 // when each machine is read next, its wait after a failure, the cause last said for it, what was
-// said once already, and whether a pull is running.
+// said once already, the owner's object each acknowledgment written into an inbox answered, and
+// whether a pull is running.
 type Pulls = {
   roots: Map<string, Map<string, string>>
   next: Map<string, number>
   wait: Map<string, number>
   cause: Map<string, string>
   said: Set<string>
+  acked: Map<string, string>
   running: boolean
 }
-const pulls: Pulls = { roots: new Map(), next: new Map(), wait: new Map(), cause: new Map(), said: new Set(), running: false }
+const pulls: Pulls = { roots: new Map(), next: new Map(), wait: new Map(), cause: new Map(), said: new Set(), acked: new Map(), running: false }
 
 /** The memory forgotten, as at a module load. */
 export function forgetPulls(): void {
@@ -139,10 +149,11 @@ export function forgetPulls(): void {
   pulls.wait.clear()
   pulls.cause.clear()
   pulls.said.clear()
+  pulls.acked.clear()
   pulls.running = false
 }
 
-type Pulling = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui'>
+type Pulling = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui' | 'prompt'>
 
 async function machinesOf($: Host<'env' | 'fs'>): Promise<ReadonlyMap<string, string>> {
   const text = await $.fs.read(`${await stateDir($)}/${MACHINES_FILE}`).then(String, () => null)
@@ -181,8 +192,8 @@ async function sayOnChange($: Host<'plugin' | 'env' | 'process'>, key: string, c
 
 /**
  * The coordinator's reading of every remote machine's round, each machine once per PULL_EVERY_MS:
- * each object owned there and not acknowledged here is taken as its push. A machine that does not
- * answer is read again after its wait, its cause said once per change. One pull at a time; `signal`
+ * each object owned there and not acknowledged here, or held here with no push state, is taken as
+ * its push. A machine that does not answer is read again after its wait, its cause said once per change. One pull at a time; `signal`
  * aborted stops it before the next machine and before any write. Never throws.
  */
 export async function pullRemoteAsked($: Pulling, now: number = Date.now(), signal?: AbortSignal): Promise<void> {
@@ -235,10 +246,15 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
       await sayOnce($, `${machine}:object:${String(id)}`, `the object ${String(id)} of the round of ${machine} is no question this module reads: left out`)
       continue
     }
-    if (!owedHere(asked)) continue
+    if (!owedHere(asked) && !await heldHere($, asked)) continue
+    // An acknowledgment stays in the owner's inbox until read: another one is written only once
+    // the owner's object changed in more than its push's time, which a retry of a failed push moves.
+    const key = `${machine}:${id}`
+    const answers = JSON.stringify({ ...object, replica: { ...asked.replica, at: undefined } })
+    if (pulls.acked.get(key) === answers) continue
     // The object as its owner pushes it (remote-asked.ts replicate): no push state, no delivery.
     const { replica: _replica, delivery: _delivery, ...pushed } = object
-    await receiveAsked($, sshAddress(machine), pushed)
+    await receiveAsked($, sshAddress(machine), pushed, () => pulls.acked.set(key, answers))
   }
 }
 

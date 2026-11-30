@@ -269,8 +269,9 @@ export async function resendReplicas($: Pushing, now: number = Date.now()): Prom
  * that parses is written as the replica, with where it came from, when its `seq` is newer than the
  * replica's, and acknowledged. An answer given here still on its way to the owner is kept over an
  * open push; a close the owner made is told to the coordinator here when it was shown the question.
+ * `acked` is called once the acknowledgment reached the owner.
  */
-export async function receiveAsked($: Held, from: string, object: Record<string, unknown>): Promise<{ consumed: string }> {
+export async function receiveAsked($: Held, from: string, object: Record<string, unknown>, acked: () => void = () => undefined): Promise<{ consumed: string }> {
   const asked = parseAsked(JSON.stringify(object))
   if (asked === null || asked.origin !== undefined || asked.replica !== undefined) {
     await logLine($, 'question', `a remote question asked with ask was refused (${String(object['id'])})`)
@@ -316,7 +317,7 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
     await logLine($, 'question', `a remote push of ${asked.id} from ${asked.sender.machine} meets a question here that is no replica of that machine's, ignored`)
     return { consumed: 'orchestrator: a remote push of a question owned here, ignored' }
   }
-  await ack($, from, { id: asked.id, seq: asked.seq, of: 'asked' })
+  if (await ack($, from, { id: asked.id, seq: asked.seq, of: 'asked' })) acked()
   const done = seen.closed
   if (done !== null && done.answer !== null && await closesItself($, done.id)) {
     const text = done.status === 'withdrawn' ? `withdrawn: ${done.answer.text}` : done.answer.text
@@ -344,9 +345,9 @@ export async function receiveAskedAck($: Held, from: string | null, ack: QAck): 
       const now = current === undefined ? null : parseAsked(current)
       if (now === null || now.origin !== undefined) return undefined
       const at = new Date().toISOString()
-      // Never pushed (no coordinator learnt here): the coordinator's machine read it over ssh, and its
-      // acknowledgment is this question's first push state.
-      if (now.replica === undefined && from === INBOX_FROM && now.seq === ack.seq) {
+      // The coordinator's machine read this seq over ssh: its acknowledgment is the push state,
+      // whether the question was never pushed (no coordinator learnt here) or holds an older one.
+      if (from === INBOX_FROM && now.seq === ack.seq && now.replica?.seq !== ack.seq) {
         taken = true
         return `${JSON.stringify({ ...now, replica: { seq: ack.seq, state: 'acked', attempts: 0, at } })}\n`
       }
@@ -682,14 +683,17 @@ async function fromCoordinator($: Held, from: string | null): Promise<boolean> {
   return from !== null && coordinator !== null && !coordinator.local && coordinator.to === from
 }
 
-async function ack($: Held, to: string, ack: QAck): Promise<void> {
+// Answers whether the line reached its reader.
+async function ack($: Held, to: string, ack: QAck): Promise<boolean> {
   // A line read from this machine's inbox has no address to answer: the coordinator reads the
   // owner's state at its next pull instead (remote-pull.ts).
-  if (to === INBOX_FROM) return
+  if (to === INBOX_FROM) return false
   try {
     const sent = await sendLine($, to, qAckLine(ack), ack.id)
-    if (!sent?.isDelivered) await logLine($, 'question', `the acknowledgment of the ${ack.of} of ${ack.id} was not delivered to ${to}: ${sent?.reason ?? 'no answer'}`)
+    if (sent?.isDelivered) return true
+    await logLine($, 'question', `the acknowledgment of the ${ack.of} of ${ack.id} was not delivered to ${to}: ${sent?.reason ?? 'no answer'}`)
   } catch (err) {
     await logLine($, 'question', `the acknowledgment of the ${ack.of} of ${ack.id} was not sent: ${messageOf(err)}`)
   }
+  return false
 }

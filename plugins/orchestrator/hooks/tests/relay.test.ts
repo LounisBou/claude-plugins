@@ -9,7 +9,7 @@ import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLab
 import { roundEntry, type RoundEntry } from '../round.ts'
 import { settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
-import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle } from '../question.ts'
+import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle, withdrawAsked } from '../question.ts'
 import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
@@ -2768,4 +2768,132 @@ test('item 9: an answer failed after its three sends is delivered when the owner
   remote.fail = null
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_CAP_MS)
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
+})
+
+// --- the review of claude-plugins#689, round 2 ----------------------------------------------------
+
+// The inbox lines the coordinator wrote on the owner's machine so far.
+const inboxWrites = (ssh: readonly string[]) => ssh.filter(call => call === 'inbox').length
+// A pull `n` periods after the first one.
+const pullAgain = (coordinator: ReturnType<typeof fake>, n: number) => pullRemoteAsked(coordinator.dollar, Date.now() + n * PULL_EVERY_MS)
+
+test('finding 1: once the answer\'s close is acknowledged, the replica of an owner that learnt no coordinator is at its seq and no pull writes its inbox again', async () => {
+  const { sender, coordinator, ssh, id } = await askedAcross({ coordinator: null })
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  await readInbox(sender.dollar)
+  await pullAgain(coordinator, 1)
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ seq: 2, replica: { seq: 2, state: 'acked' } })
+  const written = inboxWrites(ssh)
+  for (const n of [2, 3]) {
+    await pullAgain(coordinator, n)
+    await readInbox(sender.dollar)
+  }
+  expect(inboxWrites(ssh)).toBe(written)
+  expect(sender.logged.filter(l => l.includes('matches no push'))).toEqual([])
+})
+
+test('finding 1: an acknowledgment its owner never reads is written once: no later pull writes it while the owner\'s object is unchanged', async () => {
+  const { sender, coordinator, ssh, id } = await askedAcross({ coordinator: null })
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  await readInbox(sender.dollar)
+  // The asker's session goes idle, or ends: nothing reads the inbox from here on.
+  const before = inboxWrites(ssh)
+  for (const n of [1, 2, 3, 4]) await pullAgain(coordinator, n)
+  expect(inboxWrites(ssh)).toBe(before + 1)
+  expect(inboxFiles(sender).length).toBe(1)
+  // Read at last, it is that push's acknowledgment.
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'acked' })
+})
+
+test('finding 1: an owner whose push state changed since an acknowledgment was written is acknowledged again', async () => {
+  const { sender, coordinator, ssh, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  // The acknowledgment is lost on the owner, which sends its push again: its object changes.
+  for (const p of inboxFiles(sender)) sender.files.delete(p)
+  await pullAgain(coordinator, 1)
+  expect(inboxWrites(ssh)).toBe(1)
+  await resendReplicas(sender.dollar, Date.now() + ANSWER_RESEND_MS + 1000)
+  expect(objectAt(sender, id).replica.attempts).toBe(2)
+  await pullAgain(coordinator, 2)
+  expect(inboxWrites(ssh)).toBe(2)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'acked' })
+})
+
+test('finding 1: an owner retrying a failed push without reading its inbox stops being written to: a retry changes nothing but its time', async () => {
+  const { sender, coordinator, ssh, id } = await askedAcross()
+  let n = 0
+  const wake = async (later: number) => {
+    await resendReplicas(sender.dollar, Date.now() + later)
+    await pullAgain(coordinator, ++n)
+  }
+  await pullRemoteAsked(coordinator.dollar)
+  // Its two other sends, then its failure: the owner's push state moves each time.
+  for (let i = 0; i < 3; i++) await wake(ANSWER_RESEND_MS + 1000)
+  expect(objectAt(sender, id).replica).toMatchObject({ state: 'failed', attempts: 3, unreached: true })
+  // The first retry gives the failure the host's refusal for its reason; the next ones move its time alone.
+  await wake(UNREACHED_RETRY_MS + 1000)
+  const written = inboxWrites(ssh)
+  const retriedFirst = objectAt(sender, id).replica
+  await new Promise(resolve => setTimeout(resolve, 5))
+  for (let i = 0; i < 4; i++) await wake(UNREACHED_RETRY_MS + 1000)
+  const retriedLast = objectAt(sender, id).replica
+  expect(retriedLast.at).not.toBe(retriedFirst.at)
+  expect({ ...retriedLast, at: null }).toEqual({ ...retriedFirst, at: null })
+  expect(inboxWrites(ssh)).toBe(written)
+})
+
+for (const [how, status, close] of [
+  ['answered in its own pane', 'answered', (sender: ReturnType<typeof fake>, id: string) => answerAskedFromPane(sender.dollar, id, 'B : acme/app#2 first')],
+  ['withdrawn as its session ends', 'withdrawn', (sender: ReturnType<typeof fake>) => withdrawAsked(sender.dollar, 's-one', 'the sender\'s session ended')],
+] as const) {
+  test(`finding 2: a question never pushed, ${how} before its owner read the acknowledgment, closes its replica, though nothing reads that inbox`, async () => {
+    const { sender, coordinator, ssh, id } = await askedAcross({ coordinator: null })
+    await pullRemoteAsked(coordinator.dollar)
+    await close(sender, id)
+    expect(objectAt(sender, id)).toMatchObject({ status, seq: 2 })
+    expect(objectAt(sender, id).replica).toBeUndefined()
+    for (const n of [1, 2, 3]) await pullAgain(coordinator, n)
+    expect(objectAt(coordinator, id)).toMatchObject({ status, seq: 2 })
+    // The close's acknowledgment written once, beside the first one.
+    expect(inboxWrites(ssh)).toBe(2)
+  })
+
+  test(`finding 2: a question never pushed, ${how} before its owner read the acknowledgment, stays owed until an acknowledgment is read`, async () => {
+    const { sender, coordinator, remote, ssh, id } = await askedAcross({ coordinator: null })
+    await pullRemoteAsked(coordinator.dollar)
+    await close(sender, id)
+    // The owner reads the acknowledgment of the seq it closed past: no push state comes of it.
+    await readInbox(sender.dollar)
+    expect(objectAt(sender, id).replica).toBeUndefined()
+    // The close is taken, but its acknowledgment cannot be written: it is owed still.
+    remote.inboxFail = { exitCode: 1, stderr: 'mkdir: Permission denied' }
+    await pullAgain(coordinator, 1)
+    expect(objectAt(coordinator, id)).toMatchObject({ status, seq: 2 })
+    expect(inboxFiles(sender)).toEqual([])
+    remote.inboxFail = null
+    await pullAgain(coordinator, 2)
+    expect(inboxFiles(sender).length).toBe(1)
+    await readInbox(sender.dollar)
+    expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'acked' })
+    const written = inboxWrites(ssh)
+    await pullAgain(coordinator, 3)
+    expect(inboxWrites(ssh)).toBe(written)
+  })
+}
+
+test('finding 2: a question closed on its owner that this coordinator never held is not taken', async () => {
+  const { coordinator, remote } = acrossAccounts()
+  const old = { ...JSON.parse(ownedElsewhere('q-old-mx000000-0000')), status: 'answered', seq: 2, answer: { text: 'A : one', by: 'tab', at: '2026-11-20T10:00:00.000Z', settler: 'Orch: perso' } }
+  remote.stdout = `@root ${ORCH_ROOT}\n${JSON.stringify(old)}\n`
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordinator.files.has(`${ROUND}/q-old-mx000000-0000.json`)).toBe(false)
+  expect(remote.calls).toEqual(['pull'])
 })
