@@ -11029,6 +11029,131 @@ else
   echo "  skip the conf is not loaded: no tmux"
 fi
 
+echo "== iterm-agents: no gesture leaves a home server's pane in copy-mode =="
+# In copy-mode a pane's display stops while its program runs on. A client in a pty of its own is
+# typed the mouse reports a terminal sends. tmux reads a client's input in order, so each run ends
+# on a gesture whose effect is waited for (another window, shown): what came before it is done.
+if command -v tmux >/dev/null 2>&1; then
+  cat > "$WORK/gesture.py" <<'PY'
+# gesture.py <server> <gesture>... : each typed to a client of its own, attached to the session
+# `home` in 80x24 (the tab bar is row 24). Prints the window shown, once it is `two` or 10 s on.
+import fcntl, os, pty, struct, subprocess, sys, termios, threading, time
+
+server = sys.argv[1]
+
+
+def tmux(*args):
+    return subprocess.run(['tmux', '-L', server, *args], capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+def waited(done):
+    for _ in range(100):
+        if done():
+            return
+        time.sleep(0.1)
+
+
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ['TERM'] = 'xterm-256color'
+    os.execvp('tmux', ['tmux', '-u', '-L', server, 'attach', '-t', 'home'])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+
+
+def drain():
+    while True:
+        try:
+            if not os.read(fd, 65536):
+                return
+        except OSError:
+            return
+
+
+threading.Thread(target=drain, daemon=True).start()
+waited(lambda: tmux('list-clients'))
+time.sleep(0.5)
+
+
+def report(button, col, row, end='M'):
+    os.write(fd, ('\x1b[<%d;%d;%d%s' % (button, col, row, end)).encode())
+    time.sleep(0.05)
+
+
+for gesture in sys.argv[2:]:
+    kind, *at = gesture.split(':')
+    at = [int(n) for n in at]
+    if kind == 'wheelup':
+        for _ in range(3):
+            report(64, *at)
+    elif kind in ('drag', 'hold'):  # hold: a drag whose release never arrives
+        c1, r1, c2, r2 = at
+        report(0, c1, r1)
+        report(32, (c1 + c2) // 2, (r1 + r2) // 2)
+        report(32, c2, r2)
+        if kind == 'drag':
+            report(0, c2, r2, 'm')
+    elif kind in ('click', 'double'):
+        for _ in range(2 if kind == 'double' else 1):
+            report(0, *at)
+            report(0, *at, 'm')
+    elif kind == 'next':  # C-b n, read in copy-mode too
+        os.write(fd, b'\x02n')
+    time.sleep(0.7)  # past tmux's double-click time, and a double click's own delay
+waited(lambda: tmux('display', '-p', '-t', 'home:', '#{window_name}') == 'two')
+print(tmux('display', '-p', '-t', 'home:', '#{window_name}'))
+os.kill(pid, 9)
+os.waitpid(pid, 0)
+PY
+  GSRV="suite-gesture-$$"
+  gsrv() { env -u TMUX -u TMUX_PANE tmux -u -L "$GSRV" "$@"; }
+  # A home server on the conf `$1`, window `one` running `$2`, window `two` beside it.
+  gstart() {
+    gsrv kill-server 2>/dev/null
+    gsrv -f "$1" new-session -d -s home -n one -x 80 -y 24 "$2" 2>/dev/null
+    gsrv new-window -d -t home: -n two 'sleep 60' 2>/dev/null
+    local i=0; while [ -z "$(gsrv capture-pane -p -t home:one 2>/dev/null | tr -d '[:space:]')" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  }
+  gesture() { env -u TMUX -u TMUX_PANE python3 -I "$WORK/gesture.py" "$GSRV" "$@"; }
+  gmode() { gsrv display -p -t home:one '#{pane_in_mode}' 2>/dev/null; }
+  # A program that asks for no mouse, with lines above it to scroll back to.
+  GPLAIN='seq 1 100; echo marker words here; exec cat'
+  gstart "$HOMECONF" "$GPLAIN"
+  check "a wheel up on a pane whose program asks for no mouse leaves it out of copy-mode" "two|0" \
+    "$(gesture wheelup:10:5 click:9:24)|$(gmode)"
+  gstart "$HOMECONF" "$GPLAIN"
+  check "a drag released on the tab bar leaves the pane out of copy-mode" "two|0" "$(gesture drag:1:5:30:24 next)|$(gmode)"
+  gstart "$HOMECONF" "$GPLAIN"
+  check "a drag whose release never arrives leaves the pane out of copy-mode" "two|0" "$(gesture hold:1:5:30:8 next)|$(gmode)"
+  gstart "$HOMECONF" 'echo marker words here; exec cat'
+  check "a double click still copies the word, and leaves the mode by itself" "two|0|marker" \
+    "$(gesture double:2:1 next)|$(gmode)|$(gsrv show-buffer 2>/dev/null)"
+  # A program that asks for the mouse, as the host's fullscreen layout does: what it reads is kept.
+  printf '%s\n' 'import os, sys, tty' 'tty.setraw(0)' \
+    'with open(sys.argv[1], "wb", buffering=0) as log:' \
+    '    os.write(1, b"\x1b[?1049h\x1b[?1003h\x1b[?1006hready")' \
+    '    while True:' '        log.write(os.read(0, 4096))' > "$WORK/mousey.py"
+  gstart "$HOMECONF" "exec python3 -I '$WORK/mousey.py' '$WORK/mousey.log'"
+  check "a program that asks for the mouse is still passed the wheel and the whole drag, its pane in no mode" \
+    "two|0|wheel|press|motion|release" \
+    "$(gesture wheelup:10:5 drag:3:6:30:8 next)|$(gmode)|$(for seen in 'wheel:<64;10;5M' 'press:<0;3;6M' 'motion:<32;30;8M' 'release:<0;30;8m'; do
+      LC_ALL=C grep -qaF -- "${seen#*:}" "$WORK/mousey.log" 2>/dev/null && echo "${seen%%:*}" || echo "no ${seen%%:*}"; done | paste -sd'|' -)"
+  gstart "$HOMECONF" 'echo left; exec cat'
+  gsrv split-window -h -d -t home:one 'exec cat' 2>/dev/null
+  gbefore=$(gsrv display -p -t home:one '#{pane_index}')
+  gshown=$(gesture click:70:5 click:9:24)
+  check "a click selects the pane clicked, and a click on a tab block its window" "two|moved" \
+    "$gshown|$([ "$(gsrv display -p -t home:one '#{pane_index}')" != "$gbefore" ] && echo moved || echo same)"
+  # home-reload: a server already running, its bindings tmux's own, reads the conf.
+  printf 'set -g mouse on\n' > "$WORK/mouse-only.conf"
+  gstart "$WORK/mouse-only.conf" "$GPLAIN"
+  gsrv source-file "$HOMECONF" 2>/dev/null
+  check "a running server that reads the conf again keeps its pane out of copy-mode on a wheel up and a drag" "two|0" \
+    "$(gesture wheelup:10:5 drag:1:5:30:24 next)|$(gmode)"
+  gsrv kill-server 2>/dev/null
+else
+  skip_case "no gesture leaves a home server's pane in copy-mode" "no tmux"
+fi
+
 echo "== iterm-agents: a home server refuses its clients' kills =="
 # Closing a view's tab, iTerm2 can be answered « Terminate », which sends kill-window, kill-pane or
 # kill-session to the server: a home server refuses them from its creation (home.conf), and
