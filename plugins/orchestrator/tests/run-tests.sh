@@ -3552,7 +3552,7 @@ except SystemExit as exc:
   # His release lifts the hold alone: the successor it cancelled takes nothing over, closes no
   # predecessor, no other starts beside it, and its close still hands its chain back.
   hold_say release 'go' > /dev/null
-  printf '%s /opt/x/host --name Orch: x\n' "$HOLDS" >> "$WORK/ps-aih.txt"
+  printf '%s claude --name Orch: x\n' "$HOLDS" >> "$WORK/ps-aih.txt"
   cancelled_refusal() { grep -c "^$1.*cancelled by his hold" "$WORK/hold-takeover.out"; }
   hold_succ bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
   HOLDPART="$HOLDRC|$(cancelled_refusal 'ERROR: takeover: refused:')"
@@ -3562,6 +3562,8 @@ except SystemExit as exc:
   check "released, a successor his hold cancelled takes nothing over, closes no predecessor, and no other starts beside it" \
     "3|1|3|1|1|no-app|1|$HOLDBAR" \
     "$HOLDPART|$HOLDSPAWN|$(grep -c '^ERROR: spawn: refused: .*cancelled by his hold.*still runs' "$WORK/aih.err")|$(aih_bar)"
+  # Its host leaves the table with its window: the close's proof reads it gone.
+  grep -v "^$HOLDS " "$WORK/ps-aih.txt" > "$WORK/ps-aih.kept"; mv "$WORK/ps-aih.kept" "$WORK/ps-aih.txt"
   # What a close does to a checkout is recorded, not run: prints the close's lines, then the checkout's fate.
   hold_close_succ() { hold_pred "$py" -c "
 import sys

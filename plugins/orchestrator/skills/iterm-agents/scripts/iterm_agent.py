@@ -8225,6 +8225,24 @@ def host_words(reading):
     return "%s; %s" % (words, note) if note else words
 
 
+def close_watch(host_tty, expect):
+    """The succession in flight on `host_tty` and the orchestration whose hold a close of it
+    watches, refused at once where that hold stands. A side of a succession in flight: under his
+    hold its predecessor is kept, and the close of its successor takes back what it was handed.
+    Read whatever title the line gives."""
+    flying = read_succession("close", "closing", host_tty)
+    if flying["side"] == "predecessor":
+        watched_name = flying["flight"]["name"]
+    elif flying["side"] is None:
+        # No flight in the air names this tty: his hold is found by the orchestrator it runs.
+        named = live_name_on(host_tty) or stable_title(expect)
+        watched_name = named if named.startswith(ORCH_ROLE) else ""
+    else:
+        watched_name = ""
+    watch_hold("close", watched_name)
+    return flying, watched_name
+
+
 def cmd_close(args):
     global CLOSE_PROVED
     if args.bench or args.socket:
@@ -8242,22 +8260,13 @@ def cmd_close(args):
         print("close=%s expect_title=%s" % (args.tty, args.expect))
         return
 
+    # His hold answers before any other refusal: read first on the tty as given, then on the host's.
+    close_watch(args.tty, args.expect)
     # The host's own tty, the pane of window 0 of a home server, names the tab that shows it:
     # the close is the home tab's, server and agents handled as for the tab's own tty.
     args.tty = pane_tab_tty(args.tty)
     socket, listed, host_tty = close_host_tty(args.tty)
-    # A side of a succession in flight: under his hold its predecessor is kept, and the close of
-    # its successor takes back what it was handed. Read whatever title the line gives.
-    flying = read_succession("close", "closing", host_tty)
-    if flying["side"] == "predecessor":
-        watched_name = flying["flight"]["name"]
-    elif flying["side"] is None:
-        # No flight in the air names this tty: his hold is found by the orchestrator it runs.
-        named = live_name_on(host_tty) or stable_title(args.expect)
-        watched_name = named if named.startswith(ORCH_ROLE) else ""
-    else:
-        watched_name = ""
-    watch_hold("close", watched_name)
+    flying, watched_name = close_watch(host_tty, args.expect)
     own = self_tty() or ""
     # A successor closing its predecessor's tab: what he types in its own tab ends it too.
     succeeding = (flying["side"] == "predecessor" and bool(own)
