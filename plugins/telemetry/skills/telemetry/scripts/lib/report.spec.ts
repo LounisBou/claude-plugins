@@ -751,6 +751,13 @@ test('cold rewrites: computed from the calls\' times, per role, by the idle gap\
   })
 })
 
+test('a session whose calls carry the role worker is counted as an agent\'s', () => {
+  const events = [apiCall(S(2), '2026-11-10T09:00:00.000Z', 'q1', 'n1', usageOf(0, 20_000), { role: 'worker' }), apiCall(S(2), '2026-11-10T10:30:00.000Z', 'q2', 'n2', usageOf(0, 20_000))]
+  scratch({ events }, config => {
+    assert.match(find(lines(config), 'cold rewrites: '), /^cold rewrites: agent 1 of 1 \(20k written;/)
+  })
+})
+
 test('cold rewrites: a call read by the live writer and again by a backfill is one; several calls under one prompt are one turn; n/a when no turn follows another', () => {
   const live = apiCall(S(1), '2026-11-09T09:00:00.000Z', 'p1', 'm1', usageOf(0, 30_000), { role: 'agent' })
   const second = apiCall(S(1), '2026-11-09T11:00:00.000Z', 'p2', 'm2', usageOf(0, 30_000))

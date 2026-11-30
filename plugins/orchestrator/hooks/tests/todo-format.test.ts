@@ -115,3 +115,8 @@ test('keeps the images he gave with his words, and prints them on one line', () 
   expect(parseTodoItem({ ...plain.item, images: ['relative.png'] })).toBe(undefined)
   expect(parseTodoItem({ ...plain.item, images: 'a.png' })).toBe(undefined)
 })
+
+test('writes a Work: holder\'s former shape the current way', () => {
+  expect(holderOf('Work : x [abc]')).toBe('Work: x')
+  expect(holderOf('Work:x')).toBe('Work: x')
+})
