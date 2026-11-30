@@ -1662,7 +1662,7 @@ test('a pull request merged by another session, the forge alone or a Bash route 
   expect((await prWake(bash.dollar, new Set())).lines).toEqual([BARE_17])
 })
 
-// Seen after claude-plugins#600 (row 584): an own pr-merge naming no `repo` kept its bare line.
+// Seen after the first silencing of the bare line (row 584): an own pr-merge naming no `repo` kept it.
 test("a pr-merge naming no repository, or naming it in its arguments, is this session's own merge: no bare line", async () => {
   const bare = { tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 17, method: 'merge' } }
   // The origin of the session's directory names it, as the github engine reads it.
