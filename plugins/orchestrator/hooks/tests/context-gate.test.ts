@@ -12,7 +12,7 @@ type Prompt = Events['prompt.submit']
 
 test('each role gets its own line, verbatim from the shell gate', () => {
   expect(roleLine('orchestrator')).toBe('Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.')
-  expect(roleLine('agent')).toBe('Finish the unit in progress, end your turn on your status line, and stop; no new phase is dispatched to you.')
+  expect(roleLine('worker')).toBe('Finish the unit in progress, end your turn on your status line, and stop; no new phase is dispatched to you.')
   expect(roleLine('coordinator')).toContain('skills/coordination/SKILL.md')
   expect(roleLine('coordinator', '/plugins/orch-root')).toContain('/plugins/orch-root/skills/coordination/SKILL.md')
   expect(roleLine('auditor')).toContain('auditor-succession-brief.md')
@@ -20,8 +20,8 @@ test('each role gets its own line, verbatim from the shell gate', () => {
 })
 
 test('the announcement names what was read', () => {
-  const a = gateAnnouncement({ tripped: true, words: '80% (gate 80%)' }, 'agent') // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
-  expect(a).toBe('CONTEXT GATE: this session is at 80% (gate 80%). ' + roleLine('agent')) // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
+  const a = gateAnnouncement({ tripped: true, words: '80% (gate 80%)' }, 'worker') // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
+  expect(a).toBe('CONTEXT GATE: this session is at 80% (gate 80%). ' + roleLine('worker')) // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
 })
 
 test('below the gate nothing is said', () => {
@@ -176,7 +176,7 @@ test('past the gate the role line rides the prompt as one context block', async 
   const seen = await submit(mounted(), dollar)
   expect(seen).toMatchObject({
     text: 'go',
-    context: [`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('agent')}`], // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
+    context: [`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('worker')}`],// the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
   })
 })
 

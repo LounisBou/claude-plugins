@@ -435,7 +435,7 @@ test('the composed register writes the row the gauge just measured', async () =>
   expect(row.window).toBe(100000)
   expect(row.model).toBe('a-model')
   expect(row.busy).toBe(false)
-  expect(row.role).toBe('agent')
+  expect(row.role).toBe('worker')
   expect(row.name).toBe('Agent: belt-p3')
   expect(row.repo).toBe('me/belt')
   expect(row.pid).toBe('501')
@@ -485,7 +485,7 @@ test('a walk that does not finish keeps the name and role the row already had', 
   const row = (await readSessions(fx.dollar))['sessions/s-one']!
   expect(row.context_percent).toBe(61)
   expect(row.name).toBe('Agent: belt-p3')
-  expect(row.role).toBe('agent')
+  expect(row.role).toBe('worker')
 })
 
 test('without a launch name the row is named by the transcript\'s last rename', async () => {
@@ -498,7 +498,7 @@ test('without a launch name the row is named by the transcript\'s last rename', 
   await drive(chains, 'session.measure', fx.dollar, MEASURED)
   const row = (await readSessions(fx.dollar))['sessions/s-one']!
   expect(row.name).toBe('Agent: renamed')
-  expect(row.role).toBe('agent')
+  expect(row.role).toBe('worker')
 })
 
 test('the end handler removes the row through the store', async () => {

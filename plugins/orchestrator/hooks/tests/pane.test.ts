@@ -100,7 +100,7 @@ test('the label carries the name, the role, the fill against the gate and the re
     'sessions/quiet': row({ role: null, updated_at: 't' }),
   })
   const named = rows.find(r => r.label.includes('Agent: one'))!
-  expect(named.label).toContain('agent')
+  expect(named.label).toContain('worker')
   expect(named.label).toContain('30%')
   expect(named.label).toContain('1m')
   expect(named.label).not.toContain('NaN')
