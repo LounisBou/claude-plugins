@@ -46,7 +46,7 @@ function world(setup: Setup = {}) {
   const agents = setup.agents ?? [AGENT]
   const files = new Map<string, string>()
   const role = setup.role ?? 'orchestrator'
-  files.set(`${STORE}/sessions/${SELF}`, JSON.stringify({ role, name: role === 'orchestrator' ? 'Orch: belt [abc123]' : 'Coord: all', tty: 'ttys001', updated_at: 't' }))
+  files.set(`${STORE}/sessions/${SELF}`, JSON.stringify({ role, name: role === 'orchestrator' ? 'Orch: belt [a1b2c3]' : 'Coord: all', tty: 'ttys001', updated_at: 't' }))
   files.set(`${DATA}/chains/ttys001.jsonl`, agents.map((a, n) => JSON.stringify({ tab_id: `T${n}`, tty: a.tty, owner: a.owner ?? OWNER })).join('\n') + '\n')
   agents.forEach((a, n) => {
     files.set(`${CONFIG}/sessions/${900 + n}.json`, JSON.stringify({ sessionId: `s-agent-${n}`, name: a.name, status: 'idle' }))
@@ -57,7 +57,7 @@ function world(setup: Setup = {}) {
   const dollar = hostOf({
     session: { id: async () => SELF, cwd: async () => '/work' },
     plugin: { root: '/plugins/orch' },
-    env: { get: async (name: string) => ({ HOME: '/home/u', CLAUDE_CONFIG_DIR: CONFIG, ITERM_SESSION_ID: `w0t0p0:${OWNER}` })[name] },
+    env: { get: async (name: string) => ({ HOME: '/tmp/h', CLAUDE_CONFIG_DIR: CONFIG, ITERM_SESSION_ID: `w0t0p0:${OWNER}` })[name] },
     fs: {
       read: async (p: string) => {
         const found = files.get(p)

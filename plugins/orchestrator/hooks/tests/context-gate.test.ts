@@ -440,7 +440,7 @@ test('once its successor is spawned, an orchestrator past the gate is told to su
     await hooksOn(handlers, 'tool.call')[1]!.handler(dollar, { tool: 'Bash', tool_use_id: 't1', command } as unknown as Events['tool.call'], async () => out)
   }
   const gateLines = async () => ((await submit(handlers, dollar)).context ?? []).filter(line => line.startsWith('CONTEXT GATE'))
-  expect(await gateLines()).toEqual([`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('orchestrator')}`])
+  expect(await gateLines()).toEqual([`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('orchestrator')}`]) // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
   // A spawn refused is no hand-over: the reminder stands.
   await spawn('bash iterm-agent.sh spawn --successor', { deny: 'succession refused: a delivery waits' })
   expect(await gateLines()).toHaveLength(1)
