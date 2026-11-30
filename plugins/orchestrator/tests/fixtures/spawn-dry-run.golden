@@ -282,7 +282,7 @@ mode_check=skipped
 program=/bin/sh -l <launch-file>
 exit=0
 ### agent, bad title refused
-ERROR: spawn: refused: a title reads "Orch: <subject>" or "Agent: <subject>", the subject at most 25 characters and neither starting nor ending with a space, got 'odd' (pass --title-free for a tab named otherwise)
+ERROR: spawn: refused: a title reads "Orch: <subject>" or "Work: <subject>", the subject at most 25 characters and neither starting nor ending with a space, got 'odd' (pass --title-free for a tab named otherwise)
 exit=1
 ### agent, tier
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
