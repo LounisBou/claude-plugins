@@ -917,7 +917,13 @@ function archivePr(ctx: Context, args: readonly string[]): void {
   if (args.length > 1) die(ctx, `pr-archive: unexpected argument ${args[1]}`)
   const key = prKey(repo, pr)
   const line = ledgerLines(isFile(ctx.record) ? readText(ctx.record) ?? '' : '').find(l => l.repo === repo && l.pr === pr)
-  if (line === undefined) die(ctx, `pr-archive: ${key} has no line in ${ctx.record}`)
+  if (line === undefined) {
+    // A line archived before this call is done, not missing: the archive tells the two apart.
+    const archive = archiveOf(ctx.record)
+    const archived = isFile(archive) && ledgerLines(readText(archive) ?? '').some(l => l.repo === repo && l.pr === pr)
+    if (archived) return say(ctx, `already archived ${key}`)
+    die(ctx, `pr-archive: ${key} has no line in ${ctx.record}`)
+  }
   try {
     update(archiveOf(ctx.record), current => withArchived(current ?? '', [line], ctx.deps.now()))
     update(ctx.record, current => withoutLines(current ?? '', [key]))

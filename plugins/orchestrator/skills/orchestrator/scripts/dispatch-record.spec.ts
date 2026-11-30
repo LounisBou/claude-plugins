@@ -732,6 +732,8 @@ test('a pull request\'s line in the ledger: set, kept beside the rows, archived 
   assert.equal(readFileSync(r, 'utf8').split('\n').filter(Boolean).length, 3)
   assert.equal(await cli(['pr-archive', r, 'acme/app#9']), `1||ERROR: pr-archive: acme/app#9 has no line in ${r}\n`)
   assert.equal(await cli(['pr-archive', r, 'acme/app#7']), '0|archived acme/app#7\n|')
+  // A line already archived is done, not missing: the call says so and writes nothing.
+  assert.equal(await cli(['pr-archive', r, 'acme/app#7']), '0|already archived acme/app#7\n|')
   const archived = readFileSync(join(dir, 'p', 'r.archive.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
   assert.deepEqual(archived.map(line => [line['pr'], line['status'], line['archived']]), [[7, 'parked', '2026-11-08T10:11:12Z']])
   assert.deepEqual(readFileSync(r, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)['pr'] ?? 'row'), ['row', 8])
