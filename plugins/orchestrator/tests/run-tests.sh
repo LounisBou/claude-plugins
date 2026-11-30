@@ -10964,6 +10964,16 @@ if command -v tmux >/dev/null 2>&1; then
   tabclick 0; tabclick 0; tabclick 0
   check "three quick clicks on a marker move three tabs" "4" "$(tabwait 4)"
 
+  # The gap between two tabs is outside every range, as a marker is. One is clicked on each side of
+  # the current tab, then the tab beside the second, which shows the clicks do arrive.
+  tabgap() { tabbar | awk -v name="$1" '{ print index($0, name) - 3 }'; }  # the column left of that tab's block
+  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  gapleft=$(tabgap Tab-07); gapright=$(tabgap Tab-08)
+  tabclick "$gapleft"; sleep 0.5; w1=$(tabcur); sleep 0.2
+  tabclick "$gapright"; sleep 0.5; w2=$(tabcur); sleep 0.2
+  tabclick $((gapright + 2)); w3=$(tabwait 8)
+  check "a click on a gap between two tabs moves nothing, one on the tab beside it selects it" "7|7|8" "$w1|$w2|$w3"
+
   tabselect 7 '^<.*Tab-07.*>$'
   tabmouse 64 0; w1=$(tabwait 6); tabmouse 65 79; w2=$(tabwait 7)
   tabmouse 65 0; w3=$(tabwait 8); tabmouse 64 79; w4=$(tabwait 7)
@@ -10976,9 +10986,32 @@ if command -v tmux >/dev/null 2>&1; then
   tabinview() { tabselect 7 '^<.*Tab-07.*>$'; tabsrv copy-mode -t home:7; sleep 0.7; }
   tabinview; tabclick 0; w1=$(tabwait 6)
   tabinview; tabmouse 65 79; w2=$(tabwait 8)
-  check "from a copy mode whose table takes every other key, the markers still move" "6|8" "$w1|$w2"
-  tabsrv send-keys -t home:7 -X cancel
+  check "from a copy mode whose table takes every other key, a click and the wheel down still move" "6|8" "$w1|$w2"
+  tabinview; tabmouse 64 0
+  check "and so does the wheel up" "6" "$(tabwait 6)"
+  # A quick second and third click are read in the table of the tab the click before them selected:
+  # the three tabs they are made from are all in copy mode.
+  for i in 5 6; do tabsrv set -w -t "home:$i" mode-keys vi; tabsrv copy-mode -t "home:$i"; done
+  tabinview; tabclick 0; tabclick 0; tabclick 0
+  check "and three quick clicks move three tabs, across tabs each in such a copy mode" "4" "$(tabwait 4)"
+  for i in 5 6 7; do tabsrv send-keys -t "home:$i" -X cancel; done
   tabsrv unbind -T copy-mode-vi Any
+
+  # @tabs_width is held to what tmux draws: on a client that wide every tab is on the bar, and on
+  # one a column narrower the list is cut and the > marker moves. Three tabs carry a state, one of
+  # them an icon two columns wide.
+  tabsrv set -w -t home:2 @state busy; tabsrv set -w -t home:9 @state asks; tabsrv set -w -t home:14 @state over
+  tablist=$(tabsrv display -p -t home:0 '#{E:@tabs_width}')
+  case "$tablist" in ''|*[!0-9]*) tablist=0 ;; esac
+  tabterm resize-window -t term -x "$tablist" -y 12 2>/dev/null
+  tabselect 0 'Tab-00.*Tab-14'
+  w1=$(tabbar | grep -c 'Tab-14'); w2=$(tabbar | grep -c '> *$')
+  tabterm resize-window -t term -x $((tablist - 1)) -y 12 2>/dev/null
+  w3=$(tabdrawn '>$' | grep -c '>$'); sleep 0.7
+  tabclick $((tablist - 2)); w4=$(tabwait 1)
+  check "@tabs_width is the width of the list as drawn: every tab on a client that wide, and one column narrower the > marker, which moves" \
+    "1|0|1|1" "$w1|$w2|$w3|$w4"
+  for i in 2 9 14; do tabsrv set -wu -t "home:$i" @state; done
 
   # 220 columns hold the fifteen tabs: no marker, and the last column is empty bar.
   tabterm resize-window -t term -x 220 -y 12
