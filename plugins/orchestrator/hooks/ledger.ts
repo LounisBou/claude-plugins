@@ -21,7 +21,7 @@ import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type N
 import { configDir, dataDir, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { briefOfLaunch, dirOf, isAgent, newestLaunch, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
 import { agentLine, closeFailedLine, holdsOf, mergeNowLine } from './ready-agent.ts'
-import { closeAgent, closeFacts, type CloseFacts as CloseNow, type ToClose } from './close-agent.ts'
+import { closeAgent, closeFacts, startedOf, type CloseFacts as CloseNow, type ToClose } from './close-agent.ts'
 import { hasOwed, OWED_MS, owedOf, reviewersOf, settleOwed, type Owed } from './review-close.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { draftGuardArgv, parseGate, type GateCi } from '../core/ci-gate.ts'
@@ -418,7 +418,25 @@ const readyKey = (pk: string, head: string, agent: string): string => `${pk} rea
 const rowName = (row: HeldRow): string => `row ${row.id} (${dirOf(row.path).split('/').pop()})`
 
 /** What the module does with an agent done with a pull request that holds nothing else, read on facts (close-agent.ts). */
-type Act = { kind: 'close'; session: string; target: ToClose } | { kind: 'refused' | 'later'; why: string; session?: string | undefined; stuck?: true } | { kind: 'gone' }
+type Act = { kind: 'close'; session: string; target: ToClose } | { kind: 'refused' | 'later'; why: string; session?: string | undefined; stuck?: true } | { kind: 'gone' | 'spared' }
+
+// The end of a pull request an agent is closed for: its name, and when the file first saw it.
+type EndSeen = { pk: string; seen: string }
+
+/*
+ * The tabs whose session that end may close. A session started after it was seen never was the one on that pull request: another
+ * of the same name, given later work. It is spared, said in the log; one whose start is not read stays.
+ */
+async function startedBefore<T extends { tty: string }>($: Held, agent: string, tabs: readonly T[], end: EndSeen): Promise<T[]> {
+  const kept: T[] = []
+  for (const tab of tabs) {
+    const session = await sessionOf($, agent, tab.tty)
+    const started = session === undefined ? undefined : await startedOf($, session)
+    if (started !== undefined && started > Date.parse(end.seen)) await logLine($, 'ledger', `${agent} on ${tab.tty} (session ${session}) spared: started ${new Date(started).toISOString()}, after ${end.pk} was seen ended (${end.seen})`)
+    else kept.push(tab)
+  }
+  return kept
+}
 
 // A tty as the chains and the listing may spell it, `/dev/ttys001` or `ttys001`.
 const bareTty = (tty: string): string => tty.replace(/^\/dev\//, '')
@@ -491,7 +509,7 @@ async function handedChain($: Held): Promise<Chain> {
  * idle, or with no session row on that tty, waits for a later tick; one with no tab on the chain is not this
  * orchestration's to close, told once.
  */
-async function closeOf($: Held, agent: string, records: readonly RecordText[], tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]>, chain: () => Promise<Chain>, ended: boolean, review?: Owed, read = false): Promise<Act> {
+async function closeOf($: Held, agent: string, records: readonly RecordText[], tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]>, chain: () => Promise<Chain>, ended: boolean, review?: Owed, read = false, end?: EndSeen): Promise<Act> {
   const listed = tabs.get(agent) ?? []
   // A session the launcher's listing, read, no longer shows is gone: closed already, by hand or otherwise.
   if (listed.length === 0) return read ? { kind: 'gone' } : { kind: 'later', why: 'the launcher does not list it idle' }
@@ -499,7 +517,9 @@ async function closeOf($: Held, agent: string, records: readonly RecordText[], t
   if (!('ttys' in own)) return own
   const ours = listed.filter(tab => own.ttys.has(bareTty(tab.tty)))
   if (ours.length === 0) return { kind: 'refused', why: `its tab on ${listed.map(tab => tab.tty).join(', ')} is on no chain of this orchestration` }
-  const tty = ours.find(tab => tab.idle)?.tty
+  const closable = end === undefined ? ours : await startedBefore($, agent, ours, end)
+  if (closable.length === 0) return { kind: 'spared' }
+  const tty = closable.find(tab => tab.idle)?.tty
   if (tty === undefined) return { kind: 'later', why: 'the launcher does not list it idle' }
   const session = await sessionOf($, agent, tty)
   if (session === undefined) return { kind: 'later', why: `no session row of it on ${tty}`, stuck: true }
@@ -745,10 +765,12 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   const closes = new Map<string, { agent: string; key: string; target: ToClose; ready: string[]; ended: string[]; reviews: Owed[]; silent: string[] }>()
   let chain: Promise<Chain> | undefined
   const ownChain = (): Promise<Chain> => (chain ??= chainTtys($).catch((err: unknown): Chain => ({ kind: 'later', why: `the chain unread: ${messageOf(err)}` })))
-  const actOn = async (agent: string, key: string, what: string, at: { ready?: string; ended?: string; review?: Owed }): Promise<{ act: Act; said: string | null }> => {
+  const actOn = async (agent: string, key: string, what: string, at: { ready?: string; ended?: string; seen?: string | undefined; review?: Owed }): Promise<{ act: Act; said: string | null }> => {
     const fresh = !acts.has(agent)
-    const act = acts.get(agent) ?? await closeOf($, agent, records, reading.tabs, ownChain, at.ended !== undefined || at.review !== undefined, at.review, reading.listed === true)
-    acts.set(agent, act)
+    const end = at.ended === undefined || at.seen === undefined ? undefined : { pk: at.ended, seen: at.seen }
+    const act = acts.get(agent) ?? await closeOf($, agent, records, reading.tabs, ownChain, at.ended !== undefined || at.review !== undefined, at.review, reading.listed === true, end)
+    // A session spared one pull request's end is still acted on for what it did work: nothing is kept for it.
+    if (act.kind !== 'spared') acts.set(agent, act)
     // A close that waits on what is no work of the agent's, tick after tick, is told once at the bound, by name and session.
     const stuckKey = `${session} ${agent}`
     if (fresh && act.kind === 'later' && act.stuck === true) {
@@ -809,7 +831,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
         if (first) said.push(agentLine({ key: pk, what, agent, holds }))
         continue
       }
-      const { act, said: acted } = await actOn(agent, pk, what, { ended: pk })
+      const { act, said: acted } = await actOn(agent, pk, what, { ended: pk, seen: ended.seen })
       if (act.kind === 'later') waiting.add(pk)
       // A refusal is told once; a close waiting on the agent is said with the merge itself.
       const refused = refusedKey(pk, agent)
