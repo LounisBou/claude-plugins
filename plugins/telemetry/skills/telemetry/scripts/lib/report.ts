@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { journalDir, JOURNAL_FOLD_FILE, LEARNING_CONTRACT, parseJournalEvent } from '../../../../core/learning.ts'
-import { ROLES } from '../../../../core/names.ts'
+import { currentRole, ROLES } from '../../../../core/names.ts'
 import { MEASURE_DIR, MODULE_DIR, parseMeasure, RECORDS_DIR, ROUND_ARCHIVE_DIR, ROUND_DIR } from '../../../../core/orchestration.ts'
 import { setting } from '../../../../core/env.ts'
 import { moduleDirUnder } from '../../../../core/roots.ts'
@@ -149,7 +149,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       sessions.set(id, s)
       s.cwd = text(e['cwd']) ?? s.cwd
       s.project = text(e['project']) ?? s.project
-      s.role = text(e['role']) ?? s.role
+      s.role = currentRole(text(e['role']) ?? '') || s.role
       s.plan = text(e['plan']) ?? s.plan
       if (kind === 'api_call') {
         // A subagent's call is its own loop's: it makes no turn of the session.

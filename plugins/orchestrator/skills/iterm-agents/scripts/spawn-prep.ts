@@ -8,8 +8,7 @@
 // trimmed, the gate a number) and the brief's prompt, its lint verdict and its path, and keeps the
 // refusals that read who the caller is: an opening's and a wake's caller, an Orch title's caller.
 import { resolve } from 'node:path'
-import { currentSessionName } from '../../../core/names.ts'
-import { NAMES_CONTRACT } from '../../../core/names.ts'
+import { currentSessionName, NAMES_CONTRACT, prefixesOf, roleOf } from '../../../core/names.ts'
 import type { LauncherRequest, OptionValue } from '../../../core/launcher.ts'
 import type { Run } from '../../orchestrator/scripts/lib/process.ts'
 import { EFFORT_LIST, EFFORTS, modelsMapOf, Refused, resolveTierPair } from './tier.ts'
@@ -19,7 +18,7 @@ export { Refused }
 
 /** A name of one of `prefixes`, written the current way: the word, its colon, a blank, the subject. */
 const shapeOf = (...prefixes: string[]): RegExp => new RegExp(`^(${prefixes.join('|')}): ${NAMES_CONTRACT.subject}$`, 'u')
-export const TITLE_SHAPE = shapeOf('Orch', 'Agent')
+export const TITLE_SHAPE = shapeOf('Orch', ...prefixesOf('agent'))
 export const AUDIT_TITLE_SHAPE = shapeOf('Audit')
 export const COORD_TITLE_SHAPE = shapeOf('Coord')
 /** An auditor's name as read, the strict title or a qualified one: « Audit neutre : <subject> ». */
@@ -143,10 +142,10 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     // An auditor's successor types no title: the marker its caller's launch exported lets the line
     // through, and the adapter, which reads the caller's name, refuses any other successor.
     const auditSuccessor = successor && !title && deps.env['ORCHESTRATOR_AUDITOR'] === '1'
-    if (!(open || wake || auditor || coordinator || auditSuccessor || (resume && title.startsWith('Agent:')))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed agent's resume, an auditor, or the successor of an auditor or of the coordinator: an orchestrator's agents and its successor run on the plan of the session that spawns them")
+    if (!(open || wake || auditor || coordinator || auditSuccessor || (resume && roleOf(title) === 'agent'))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed agent's resume, an auditor, or the successor of an auditor or of the coordinator: an orchestrator's agents and its successor run on the plan of the session that spawns them")
   }
   // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of.
-  if (resume && !wake && !(auditor && of) && (!title.startsWith('Agent:') || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or an agent's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed agent of the same checkout resumes")
+  if (resume && !wake && !(auditor && of) && (roleOf(title) !== 'agent' || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or an agent's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed agent of the same checkout resumes")
   if (resume && !/^[0-9A-Za-z-]+$/.test(resume)) refuse(`spawn: refused: --resume needs a session id, letters, digits and hyphens, got '${resume}'`)
   if ((open || wake) && !deps.env['ORCHESTRATOR_DRY_RUN'] && (deps.env['ORCHESTRATOR_SELF_TTY'] || deps.env['ORCHESTRATOR_PS_TABLE'])) {
     refuse(`spawn: refused: ${open ? '--open' : '--wake'} reads its caller from the real process table, and ORCHESTRATOR_SELF_TTY or ORCHESTRATOR_PS_TABLE would stand in for it: both are for tests and dry runs`)

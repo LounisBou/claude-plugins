@@ -7,6 +7,7 @@
 // sessions or readers on both days, is flagged. Pure: nothing is read from the disk here but
 // `readPrices`'s file.
 import { readFileSync } from 'node:fs'
+import { currentRole } from '../../../../core/names.ts'
 import { messageCost, recordOfEntry, type Price, type Prices } from '../../../../core/usage-cost.ts'
 import { num, record, text } from './manifest.ts'
 
@@ -122,7 +123,7 @@ export class UnitCosts {
     if (kind === undefined || session === undefined) return
     const facts = this.facts.get(session) ?? {}
     this.facts.set(session, facts)
-    facts.role = text(e['role']) ?? facts.role
+    facts.role = currentRole(text(e['role']) ?? '') || facts.role
     facts.tier = text(e['launch_tier']) ?? facts.tier
     // The session's own effort: its own turns and its own end carry it. A subagent's run end (`agent_closed`) carries the subagent's.
     if (e['agent'] === undefined && OWN_EFFORT.includes(kind)) facts.effort = text(e['effort']) ?? facts.effort

@@ -1,6 +1,7 @@
 // A day's manifest, written beside the day file in the logs repository: what the day holds, so a
 // reader can query it without reading every line. Built from the day's events alone, plus the
 // path of each session's redacted transcript in the repository (the export copies it there).
+import { currentRole } from '../../../../core/names.ts'
 import { simpleCommands } from '../../../../core/shell.ts'
 import type { FieldSpec } from '../../../../hooks/schema.ts'
 
@@ -163,7 +164,7 @@ export function buildManifest(input: { day: string; machine: string; text: strin
     const cost = num(e['cost_usd'])
     if (cost !== undefined) s.cost = cost
     if (kind === 'session_end' || kind === 'session_summary') {
-      s.role = text(e['role']) ?? s.role
+      s.role = currentRole(text(e['role']) ?? '') || s.role
       s.turns = num(e['turns']) ?? s.turns
       if (kind === 'session_end') s.ended = true
     }

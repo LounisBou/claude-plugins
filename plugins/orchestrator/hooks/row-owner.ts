@@ -3,10 +3,11 @@
 // merge wake reads it: the live agent whose launch brief was printed for the row (the id the dispatch
 // recorded, in the record of the brief's directory), else, for an agent whose brief names no row, the rows
 // that name it in their `agent` field (`dispatch-record.sh agent`). Pure: the reading of the files is the caller's.
+import { withoutPrefix } from '../core/names.ts'
 import { isLedgerMarked } from '../core/pr-ledger.ts'
 
 /** An agent's name without its role prefix. */
-export const bareName = (name: string): string => name.replace(/^Agent:\s*/, '').trim()
+export const bareName = (name: string): string => withoutPrefix(name, 'agent').trim()
 
 /** Whether the name a row carries in its `agent` field is that agent's: the same name, its reference and its case apart. */
 export function isAgent(named: unknown, agent: string): boolean {

@@ -273,6 +273,36 @@ describe('session names: core owns the shape, the launcher reads it', () => {
     assert.deepEqual(launcher(LAUNCHER.replace(/\/[^/]+$/, ''), names), core)
   })
 
+  // Each decision the launcher takes on a title's role, so that no one of them reads the word.
+  const DECIDED = [
+    'import json, sys',
+    'sys.path.insert(0, sys.argv[1])',
+    'import iterm_agent as ia',
+    'def decided(title, clone):',
+    '    ia.session_name_on = lambda tty: title',
+    '    return {"role": ia.title_role(title), "current": ia.current_name(title),',
+    '            "launched": ia.TITLE_SHAPE.match(title) is not None,',
+    '            "command": ia.build_command("/w", title, "", "auto", "").replace(title, "<title>"),',
+    '            "keeps_clone": ia.keeps_clone(clone, "\\u2733 " + title), "hosts_chain": ia.chain_host_on("t", {"t"})}',
+    'print(json.dumps([decided(title, sys.argv[2]) for title in json.loads(sys.argv[3])]))',
+  ].join('\n')
+
+  it('takes every decision on a Work: title as on an Agent: one', () => {
+    const clone = mkdtempSync(join(tmpdir(), 'names-clone-'))
+    mkdirSync(join(clone, '.git'))
+    const titles = ['Agent: x', 'Work: x', 'Work : x', 'Orch: x', 'Worker: x']
+    const [agent, work, former, orchestrator, other] = JSON.parse(execFileSync('python3',
+      ['-I', '-c', DECIDED, LAUNCHER.replace(/\/[^/]+$/, ''), clone, JSON.stringify(titles)], { encoding: 'utf8' })) as Record<string, unknown>[]
+    assert.deepEqual([agent?.['role'], agent?.['launched'], agent?.['keeps_clone'], agent?.['hosts_chain']], ['Agent', true, true, false])
+    assert.match(String(agent?.['command']), /ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000/)
+    assert.deepEqual(work, { ...agent, current: 'Work: x' })
+    assert.deepEqual([former?.['role'], former?.['current'], former?.['keeps_clone'], former?.['hosts_chain']], ['Agent', 'Work: x', true, false])
+    assert.deepEqual([orchestrator?.['keeps_clone'], orchestrator?.['hosts_chain']], [false, true])
+    assert.deepEqual([other?.['role'], other?.['launched'], other?.['keeps_clone'], other?.['hosts_chain']], ['', false, false, true])
+    assert.deepEqual(titles.map(title => roleOf(title) === 'agent'), [true, true, true, false, false])
+    rmSync(clone, { recursive: true, force: true })
+  })
+
   it('takes the roles and the subject from core\'s data, not from a copy of its own', () => {
     const plugin = mkdtempSync(join(tmpdir(), 'names-'))
     const scripts = join(plugin, 'skills', 'iterm-agents', 'scripts')

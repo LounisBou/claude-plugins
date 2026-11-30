@@ -43,6 +43,18 @@ describe('an agent put on its row by the launcher', () => {
     assert.deepEqual(d.warned, [])
   })
 
+  it('writes a Work: title\'s name on the row as an Agent: one, and nothing for another title', async () => {
+    const files = { [BRIEF]: PHASE, '/b/dispatch-record.jsonl': open(355) }
+    const work = deps(files)
+    await recordAgent(spawned('Work: row knows'), work)
+    assert.deepEqual(work.ran, [['bash', '/x/dispatch-record.sh', 'agent', '/b/dispatch-record.jsonl', '355', 'Work: row knows']])
+    for (const title of ['Orch: row knows', 'Worker: row knows']) {
+      const other = deps(files)
+      await recordAgent(spawned(title), other)
+      assert.deepEqual(other.ran, [], title)
+    }
+  })
+
   it('takes the one record that holds the row open when none sits beside the brief', async () => {
     const d = deps({ [BRIEF]: PHASE, [REGISTRY]: '/r/a.jsonl\n/r/b.jsonl\n', '/r/a.jsonl': open(7), '/r/b.jsonl': open(355) })
     await recordAgent(spawned('Agent: a'), d)
