@@ -1,5 +1,5 @@
 // The sleeping orchestrators: <state>/sleeping.json, an array of {"name","brief","dir","model",
-// "effort","slept","prs","checkouts"[,"session"][,"config"]}, its "brief" the dispatch record a wake
+// "effort","slept","prs","checkouts"[,"session"][,"config"][,"auditors"]}, its "brief" the dispatch record a wake
 // runs the takeover on, written in one rename under the coordinator's
 // lock and kept apart from its own record, so it outlives a succession. A sleeping orchestrator
 // is the operator's to wake or drop: nothing here acts on its own.
@@ -71,9 +71,11 @@ export function sleepingLine(one: Sleeper): string {
   const effort = isNone(one['effort']) ? 'none' : shown(one['effort'])
   const session = isNone(one['session']) ? '' : ` | session ${shown(one['session'])}`
   const config = isNone(one['config']) ? '' : ` | config ${shown(one['config'])}`
+  const auditors = (Array.isArray(one['auditors']) ? one['auditors'] : []).map(fieldsOf)
+    .map(a => ` | auditor ${shown(a['name'])} session ${shown(a['session'])} dir ${shown(a['dir'])}`).join('')
   return `sleeping ${shown(one['name'])} | since ${shown(one['slept'])} | ${shown(one['dir'])}`
     + ` | prs ${prs.length > 0 ? prs.join(', ') : 'none'} | checkouts ${checkouts.length > 0 ? checkouts.join(', ') : 'none'}`
-    + ` | brief ${shown(one['brief'])} | model ${shown(one['model'])} | effort ${effort}${session}${config}`
+    + ` | brief ${shown(one['brief'])} | model ${shown(one['model'])} | effort ${effort}${session}${config}${auditors}`
 }
 
 /** Whether `name` is the launcher's shape for an orchestrator's title, without its reference. */
@@ -114,10 +116,14 @@ function isDirectory(path: string): boolean {
 
 const SLEEP_USAGE = 'sleep: usage: sleep --name "Orch: <subject>" --brief <path> --dir <path> --model <id> --effort <level> [--session <id>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...'
 
+/** An auditor as the close of a home tab prints it after `auditor: `. */
+const AUDITOR_LINE = /^(.+) \| session ([0-9A-Za-z-]+) \| dir (\/.*)$/
+
 export function sleep(ctx: Context, args: readonly string[]): number {
   const single = new Map<string, string>()
   const prs: string[] = []
   const checkouts: string[] = []
+  const auditors: Array<{ name: string; session: string; dir: string }> = []
   // `--mode` is what an older pause line still passes: accepted and ignored for one release.
   for (let i = 0; i < args.length; i += 2) {
     const option = args[i] ?? ''
@@ -125,6 +131,11 @@ export function sleep(ctx: Context, args: readonly string[]): number {
     if (option === '--pr' || option === '--checkout') {
       if (value === undefined || value === '') die(`sleep: ${option} needs a value`)
       ;(option === '--pr' ? prs : checkouts).push(value)
+    } else if (option === '--auditor') {
+      // An auditor of the orchestrator, as the close of its home tab printed it: the wake resumes it.
+      const read = AUDITOR_LINE.exec(value ?? '')
+      if (read === null) die(`sleep: refused: --auditor reads "<name> | session <id> | dir <absolute path>", as the close printed it, got '${value ?? ''}'`)
+      auditors.push({ name: read[1] ?? '', session: read[2] ?? '', dir: read[3] ?? '' })
     } else if (['--name', '--brief', '--dir', '--model', '--effort', '--session', '--mode', '--config'].includes(option)) {
       if (value === undefined) die(`sleep: ${option} needs a value`)
       single.set(option, value)
@@ -157,7 +168,7 @@ export function sleep(ctx: Context, args: readonly string[]): number {
   withCoordinatorLock(ctx, 'sleep', () => {
     const all = readSleeping(state)
     if (all.some(one => named(one, name))) die(`sleep: refused: ${name} is already sleeping`)
-    const record = { name, brief, dir, model, effort, slept: utc(ctx.now()), prs, checkouts, ...(session === '' ? {} : { session }), ...(config === '' ? {} : { config }) }
+    const record = { name, brief, dir, model, effort, slept: utc(ctx.now()), prs, checkouts, ...(session === '' ? {} : { session }), ...(config === '' ? {} : { config }), ...(auditors.length === 0 ? {} : { auditors }) }
     writeWhole(sleepingPath(state), JSON.stringify([...all, record]))
   })
   ctx.out(`sleeping ${name}`)

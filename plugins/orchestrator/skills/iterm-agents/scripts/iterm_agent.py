@@ -4688,6 +4688,33 @@ def home_agents(what, socket, panes):
     return [(index, tty, names.get(index, "")) for index, tty in live]
 
 
+def home_auditors(what, socket, panes):
+    """The auditors of the home server `socket`, in the order of its bar: `[(name without its
+    reference, session id, directory)]` of every window past 0 whose host is an auditor's. A
+    pause records them for the wake, which resumes each right of window 0 (the operator's order
+    of 2026-11-30, to-do 130). One whose session or directory cannot be read refuses, saying the
+    server was NOT ended: its conversation would be lost. `panes` is `home_panes`' answer."""
+    found = []
+    for index, tty in sorted(panes or [], key=lambda pane: int(pane[0])):
+        name = audit_name_on(tty) if index != "0" else None
+        if not name:
+            continue
+        pid = cli_pid_on_tty(tty)
+        record = host_registry(pid) if pid else None
+        session, cwd = (record or {}).get("sessionId", ""), (record or {}).get("cwd", "")
+        if not session or not cwd:
+            die("%s: refused: the session of the auditor %s on %s cannot be read: the server %s "
+                "was NOT ended and the orchestrator stays where it is: its auditor's "
+                "conversation would be lost" % (what, name, tty, socket))
+        found.append((re.sub(r" \[[0-9A-Za-z]+\]\Z", "", name), session, cwd))
+    return found
+
+
+def auditor_line(auditor):
+    """One auditor of a home server ended, as `coordinator.sh sleep --auditor` takes it."""
+    return "auditor: %s | session %s | dir %s" % auditor
+
+
 def agent_line(socket, agent):
     """One live agent of a home server, with the command that attaches to its window."""
     index, tty, name = agent
@@ -4823,6 +4850,7 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False):
         window0_session("close", socket, listed)
         if home_agents("close", socket, listed[0]):
             return keep_home(tty, socket, listed)
+    auditors = home_auditors("close", socket, (listed or home_panes(socket))[0])
     session_id, ttys = end_home(socket, "close", listed, tty)
     trace_home(socket, "server", "close", tty)
     deadline = time.time() + CLOSE_TIMEOUT
@@ -4835,6 +4863,8 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False):
     print("closed 1 session on %s" % tty)
     print("home: ended the server %s and its %d window(s)%s"
           % (socket, len(ttys), ", session %s" % session_id if session_id else ""))
+    for auditor in auditors:
+        print(auditor_line(auditor))
     sys.stdout.flush()
 
 
@@ -6138,6 +6168,14 @@ def pair_of_launch(args, auditor_successor, pair_from=""):
     """`(model, effort, source)` the launch types, for every way in (decision 3). An empty
     model and effort is the host's default, typed as nothing, and only an opening or a wake
     with nothing to read gets it."""
+    if args.auditor and args.resume:
+        # An auditor woken with its orchestrator resumes on the pair its conversation ran on.
+        try:
+            model, effort, path = read_pair(args.resume, any_plan=True)
+        except PairUnreadable as exc:
+            die("spawn: refused: the pair of the auditor's session %s cannot be read (%s)"
+                % (args.resume, exc))
+        return model, effort, "transcript %s" % path
     if args.auditor and args.model:
         # An auditor given its pair runs on it; given none, on its caller's live pair below.
         return args.model, args.effort, pair_from or "flag"
@@ -6240,7 +6278,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # So is the caller's pair, for the launches that always read it there: an inheriting
     # agent, an auditor and the coordinator's successor.
     args.caller_pair = (own_pair("a successor, an auditor or an inheriting spawn")
-                        if (args.inherit and not args.resume) or (args.auditor and not args.model)
+                        if (args.inherit and not args.resume)
+                        or (args.auditor and not args.model and not args.resume)
                         or args.coordinator_successor
                         else None)
     # The anchor first, before a prompt file is written or a trust record changed: an
@@ -6408,7 +6447,13 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     elif routed is not None:
         use_config(routed)
     if args.resume and not (args.wake or args.open_):
-        refuse_stale_resume(args.resume)
+        # An auditor resumed at its orchestrator's wake is woken as its orchestrator is: past
+        # the hour of its cache too.
+        if not args.auditor:
+            refuse_stale_resume(args.resume)
+        elif transcript_of_session(args.resume, any_plan=True) is None:
+            die("spawn: refused: no transcript for the auditor's session %s under %s: nothing "
+                "to resume" % (args.resume, PROJECTS_DIR))
         settle_resume_plan(args.resume, routed)
     # Routed to an account, by --plan or by a move across plans: before anything is written.
     config = os.environ.get("CLAUDE_CONFIG_DIR", "")

@@ -56,6 +56,23 @@ describe('sleep', () => {
       'sleeping Orch: two | since T | /p | prs none | checkouts none | brief /r | model m | effort high | config /h/plan-two')
   })
 
+  it('records the auditors the close of its home printed, in their order, none when it had none', () => {
+    const f = fixture()
+    const { brief, dir } = project(f)
+    const sleep = (name: string, ...more: string[]): number => main(f.ctx, ['sleep', '--name', name, '--brief', brief, '--dir', dir, '--model', 'm', '--effort', 'high', ...more])
+    assert.equal(sleep('Orch: one', '--auditor', 'Audit: first | session s-1 | dir /a/one', '--auditor', 'Audit neutre : second | session s-2 | dir /a/two'), 0)
+    assert.equal(sleep('Orch: two'), 0)
+    assert.deepEqual((records(f) as Array<Record<string, unknown>>).map(r => r['auditors']),
+      [[{ name: 'Audit: first', session: 's-1', dir: '/a/one' }, { name: 'Audit neutre : second', session: 's-2', dir: '/a/two' }], undefined])
+    for (const bad of ['Audit: x | session s 1 | dir /a', 'Audit: x | session s-1 | dir rel', 'Audit: x', '']) {
+      f.err.length = 0
+      assert.equal(sleep('Orch: three', '--auditor', bad), 1, bad)
+      assert.deepEqual(f.err, [`coordinator: sleep: refused: --auditor reads "<name> | session <id> | dir <absolute path>", as the close printed it, got '${bad}'`])
+    }
+    assert.equal(sleepingLine({ name: 'Orch: one', slept: 'T', dir: '/p', brief: '/r', model: 'm', effort: 'high', auditors: [{ name: 'Audit: first', session: 's-1', dir: '/a/one' }] }),
+      'sleeping Orch: one | since T | /p | prs none | checkouts none | brief /r | model m | effort high | auditor Audit: first session s-1 dir /a/one')
+  })
+
   it('refuses what a wake could not start on, and records nothing', () => {
     const f = fixture()
     const { brief, dir } = project(f)
