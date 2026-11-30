@@ -149,9 +149,9 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     #   auditor has none, and written into one it would anchor the orchestrator's next agent.
     #   There alone --plan 1|2|auto moves it to that plan.
     # --auditor [--of <tty>|self]: the auditor of an orchestrator, `--title "Audit: <subject>"`.
-    #   Lands immediately LEFT of the orchestrator it audits, ahead of that orchestrator's
-    #   agents: this session, else the tab --of names (a session that is no orchestrator must
-    #   name it). The place is read after the spawn and repaired once;
+    #   A window of the home of the orchestrator it audits, directly right of window 0, ahead
+    #   of its agents (in no home: a tab LEFT of it): this session, else the tab or window 0
+    #   --of names (a session that is no orchestrator must name it). A tab is repaired once;
     #   the launch records the auditor as this session's, so `move` places it without --force.
     #   --plan runs it there.
     # --wake: a paused orchestrator relaunched on the operator's word, its predecessor already

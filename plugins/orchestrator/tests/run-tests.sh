@@ -3029,6 +3029,162 @@ for AUDSUCCFLAG in "--tier standard" "--model a-model" "--no-remote-control"; do
     "$(audsucc --successor $AUDSUCCFLAG >/dev/null 2>&1; echo $?)|$(audsucc --successor $AUDSUCCFLAG | grep -c -- "spawn: refused: ${AUDSUCCFLAG%% *} is not an auditor's successor's")"
 done
 
+# An orchestrator's auditor is a window of that orchestrator's home server, directly right of
+# window 0: the bar reads the orchestrator, the auditor, then the agents, those already open
+# shifting right, and no tab is asked of the app (the operator's order of 2026-11-30). Its
+# successor opens right of it. A real tmux server of the suite's own, in a tmux directory of its
+# own, the sessions standing in for hosts being `sleep`s; the app is a recorder that must stay
+# empty, and the tab path's home and tab are recorders too.
+AUDTRUST="$WORK/aud-trust.json"
+if command -v tmux >/dev/null 2>&1; then
+  AIHDIR=$(mktemp -d /tmp/aih.XXXXXX); AIHSRV="orch-aih$$"; AIHMARK=$((5600 + $$ % 1000)); AIHUNREAD=
+  AIHBOX="$WORK/aih-box.py"
+  printf '%s\n' "import time" "print('─' * 40 + '\n❯ \n' + '─' * 40, flush=True)" "time.sleep($AIHMARK)" > "$AIHBOX"
+  aihsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV" "$@"; }
+  aih_reset() { # a home server: window 0 the orchestrator (its prompt box drawn), then two agents already open
+    aihsrv kill-server 2>/dev/null
+    aihsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: x' "$py $AIHBOX"
+    aihsrv new-window -d -a -t 'home:{end}' -n 'Agent: one' "sleep $AIHMARK"
+    aihsrv new-window -d -a -t 'home:{end}' -n 'Agent: two' "sleep $AIHMARK"
+    AIH0=$(aihsrv display-message -p -t home:0 '#{pane_tty}')
+    printf '%s /opt/x/host --name Orch: x\n/dev/ttys900 /opt/x/host --name Coord: c\n' "$AIH0" > "$WORK/ps-aih.txt"
+  }
+  aih_bar() { aihsrv list-windows -t home -F '#{window_name}' | nl_join; }
+  aih_env() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" ORCHESTRATOR_TMUX="$(command -v tmux)" ORCHESTRATOR_STATE_DIR="$AUDSTATE" \
+    CLAUDE_CONFIG_DIR="$AUDCFG" ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-aud ORCHESTRATOR_PS_TABLE="${AIHPS:-$WORK/ps-aih.txt}" \
+    ORCHESTRATOR_TRUST_FILE="$AUDTRUST" ORCHESTRATOR_OSASCRIPT=/usr/bin/false ORCHESTRATOR_LOGIN_SHELL=/bin/sh "$@"; }
+  aih_spawn() { # <caller's tty> <caller's pane, or none> <spawn's words...>: the exit code, the app's calls
+    local self="$1" pane="$2"; shift 2
+    aih_env ORCHESTRATOR_SELF_TTY="$self" ${pane:+TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$pane"} "$py" -c "
+import contextlib, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+asked = []
+m.run = lambda fn: asked.append(fn.__name__)
+m.build_command = lambda *a, **k: 'sleep $AIHMARK'
+m.make_home = lambda socket, title, cwd, program, what: asked.append('make_home') or '/dev/ttys961'
+m.open_home_tab = lambda socket, title, anchor, what, place=None: (asked.append('open_home_tab'), ('/dev/ttys962', {'terminal': m.NO_TAB}))[1]
+m.repair_auditor_place = lambda *a, **k: ('', 0)
+m.remember_auditor = lambda *a, **k: None
+if '$AIHUNREAD':
+    m.home_panes = lambda socket: (None, 'refused')
+code = 0
+with open('$WORK/aih.out', 'w') as out, open('$WORK/aih.err', 'w') as err, \
+     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        m.cmd_spawn(m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify'] + sys.argv[1:]))
+    except SystemExit as exc:
+        code = exc.code or 0
+print('%s|%s' % (code, ','.join(asked) or 'no-app'))
+" "$@"; }
+  pane_of() { aihsrv display-message -p -t "home:$1" "#{$2}"; }
+  printf '{"projects":{}}\n' > "$AUDTRUST"
+  aih_reset
+  check "an orchestrator's auditor opens right of its window 0, the agents already open shifted right, no tab asked of the app" \
+    "0|no-app|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two|1" \
+    "$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm')|$(aih_bar)|$(grep -cx "$(pane_of 1 pane_tty)" "$WORK/aih.out")"
+  AIH1=$(pane_of 1 pane_tty); AIH1P=$(pane_of 1 pane_id)
+  printf '%s /opt/x/host --name Audit: tm --permission-mode auto\n' "$AIH1" >> "$WORK/ps-aih.txt"
+  check "its successor opens right of it, before the agents, no tab asked of the app" \
+    "0|no-app|Orch: x⏎Audit: tm⏎Audit: tm⏎Agent: one⏎Agent: two|1" \
+    "$(aih_spawn "$AIH1" "$AIH1P" --successor --permission-mode auto)|$(aih_bar)|$(grep -cx "$(pane_of 2 pane_tty)" "$WORK/aih.out")"
+  # The orchestrator's own successor takes window 0 by the takeover: its auditor stays at index 1,
+  # in front of the agents. A home server that renumbered its windows would put it elsewhere.
+  aih_reset
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' >/dev/null
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Orch: x' "sleep $AIHMARK"
+  AIHS=$(pane_of 4 pane_tty)
+  aih_env ORCHESTRATOR_SELF_TTY="$AIHS" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$(pane_of 4 pane_id)" \
+    bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/aih-takeover.out" 2>&1
+  check "an orchestrator's takeover of window 0 leaves its auditor at index 1, before the agents" \
+    "1|0:Orch: x⏎1:Audit: tm⏎2:Agent: one⏎3:Agent: two" \
+    "$(grep -c '^took window 0' "$WORK/aih-takeover.out")|$(aihsrv list-windows -t home -F '#{window_index}:#{window_name}' | nl_join)"
+  # The session that launched it closes it, from inside the home or from outside it (a
+  # coordinator, a tab): the auditor's window alone, the orchestrator and its agents kept.
+  aih_reset
+  check "a coordinator's auditor of that orchestrator, named by its window 0, opens there too" \
+    "0|no-app|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two" \
+    "$(aih_spawn /dev/ttys900 '' --auditor --of "$AIH0" --title 'Audit: tm')|$(aih_bar)"
+  AIH1=$(pane_of 1 pane_tty)
+  check "and a session outside the home closes the auditor's window, the orchestrator and its agents kept" \
+    "1|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 bash "$AGENT" close --tty "$AIH1" --expect-title 'Audit: tm' 2>/dev/null | grep -cx "closed 1 session on $AIH1")|$(aih_bar)"
+  # The auditor is no agent of its orchestrator's home: a close or a rotation of the orchestrator's
+  # tab reads no agent beside window 0 while the auditor alone runs there, and ends the server.
+  aih_reset
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' >/dev/null
+  printf '%s /opt/x/claude --name Orch: x\n%s /opt/x/claude --name Audit: tm\n%s /opt/x/claude --name Agent: one\n' \
+    "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" > "$WORK/ps-aih-agents.txt"
+  aih_agents() { aih_env ORCHESTRATOR_PS_TABLE="$WORK/ps-aih-agents.txt" "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AIHSRV')[0])) or 'none')"; }
+  check "an orchestrator's home counts its agents and not its auditor" "Agent: one" "$(aih_agents)"
+  aihsrv killw -t home:2
+  check "and with its auditor alone beside window 0 it counts no agent" "none" "$(aih_agents)"
+  # An auditor of no orchestrator's home gets the tab, as before: a window 0 that runs another
+  # session, or a caller that is a window past 0 of a home (--of self from an agent's window).
+  aih_reset
+  printf '%s /opt/x/host --name Agent: x\n' "$AIH0" > "$WORK/ps-aih-agent.txt"
+  check "a window 0 that runs no orchestrator takes no auditor: the app is asked for that tty as a tab, as before, the server left as it was" \
+    "1|probe|1|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-agent.txt" aih_spawn /dev/ttys900 '' --auditor --of "$AIH0" --title 'Audit: tm')|$(grep -c "no session found on $AIH0" "$WORK/aih.err")|$(aih_bar)"
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Orch: y\n' "$AIH0" "$(pane_of 1 pane_tty)" > "$WORK/ps-aih-win.txt"
+  check "an auditor spawned from a window past 0 of a home is no window of it: the tab path" \
+    "0|probe,go,make_home,open_home_tab|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-win.txt" aih_spawn "$(pane_of 1 pane_tty)" "$(pane_of 1 pane_id)" --auditor --title 'Audit: tm')|$(aih_bar)"
+  check "an orchestrator's home that cannot be read gives its auditor the tab and says so on stdout, exit 1" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(AIHUNREAD=1 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' | cut -d'|' -f1)|$(grep -cx "spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV cannot be listed (refused)" "$WORK/aih.out")|$(aih_bar)"
+  # An auditor opened before 2026-11-30 runs in window 0 of a home of its own: its successor
+  # hands over there as before, a window of that home that the takeover moves to 0, never
+  # into its orchestrator's.
+  aih_reset
+  printf '%s /opt/x/host --name Audit: tm --permission-mode auto\n' "$AIH0" > "$WORK/ps-aih-own.txt"
+  check "an auditor in window 0 of a home of its own hands over in that home, as before, no app asked" \
+    "0|no-app|0|Orch: x⏎Agent: one⏎Agent: two⏎Audit: tm" \
+    "$(AIHPS="$WORK/ps-aih-own.txt" aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)|$(grep -c 'not moved' "$WORK/aih.out")|$(aih_bar)"
+  # A session in another home moves an auditor's window of this one: every call of the move goes
+  # to this home's server, the caller's own windows, whose ids are the same, left as they were.
+  AIHSRV2="orch-aib$$"
+  aihsrv2() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV2" "$@"; }
+  aih_reset
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Audit: tm' "sleep $AIHMARK"
+  aihsrv2 -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: b' "sleep $AIHMARK"
+  for AIHB in b1 b2 b3; do aihsrv2 new-window -d -a -t 'home:{end}' -n "Agent: $AIHB" "sleep $AIHMARK"; done
+  AIHB0=$(aihsrv2 display-message -p -t home:0 '#{pane_tty}')
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Audit: tm\n%s /opt/x/host --name Orch: b\n' \
+    "$AIH0" "$(pane_of 3 pane_tty)" "$AIHB0" > "$WORK/ps-aih-two.txt"
+  aih_env ORCHESTRATOR_PS_TABLE="$WORK/ps-aih-two.txt" ORCHESTRATOR_SELF_TTY="$AIHB0" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV2,1,0" \
+    TMUX_PANE="$(aihsrv2 display-message -p -t home:0 '#{pane_id}')" \
+    bash "$AGENT" move --tty "$(pane_of 3 pane_tty)" --right-of "$AIH0" --force > "$WORK/aih-move.out" 2>&1
+  check "a move of an auditor's window from another home reorders that home's windows, never the caller's" \
+    "1|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two|Orch: b⏎Agent: b1⏎Agent: b2⏎Agent: b3" \
+    "$(grep -c '^moved ' "$WORK/aih-move.out")|$(aih_bar)|$(aihsrv2 list-windows -t home -F '#{window_name}' | nl_join)"
+  aihsrv2 kill-server 2>/dev/null
+  aihsrv kill-server 2>/dev/null
+  pkill -fx "sleep $AIHMARK" 2>/dev/null
+  pkill -f "$AIHBOX" 2>/dev/null
+  rm -rf "$AIHDIR"
+else
+  echo "  skip an auditor in its orchestrator's home is not checked: no tmux"
+fi
+
+# A home that cannot be read is said, never taken for no orchestrator's: the auditor's place is
+# then the tab, said on stdout with the exit non-zero.
+aih_unread() { ORCHESTRATOR_STATE_DIR="$AUDSTATE" "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+m.home_of_tab = lambda tty: ''
+m.home_sockets = lambda: ['orch-x']
+m.home_panes = lambda socket: (None, 'refused')
+print('%s|%s' % m.audited_home('/dev/ttys555', '/dev/ttys900'))
+print('%s|%s' % m.orchestrator_home('orch-x'))" 2>&1; }
+check "a home server whose windows cannot be listed is said, never read as no orchestrator's" \
+  "|the windows of orch-x (refused) cannot be listed⏎|the windows of orch-x cannot be listed (refused)" "$(aih_unread | nl_join)"
+
 # An auditor lands where it was told only if the terminal's API answered; the API-less rung
 # places nothing, and any other cause leaves the tab elsewhere with the launch reported as
 # done. So the launcher READS the order the listing prints, repairs once with its own move,
