@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { main } from './coordinator.ts'
@@ -37,11 +37,20 @@ type Printed = {
   chat: { id: string; question: string }[]
 }
 
+const COORD = 'Coord: ops [c0ffee]'
+const ORCH = 'Orch: me [a1b2c3]'
+
+/** The boxes as the session `s-me` is given them: the coordinator, which settles every question, unless the case says who runs. */
 function boxes(f: Fixture, ...args: string[]): Printed {
   f.out.length = 0
-  assert.equal(main(f.ctx, ['round', '--box', ...args]), 0, f.err.join('\n'))
+  const who = args.includes('--as') || args.includes('--mine') ? [] : ['--as', COORD]
+  const ctx = { ...f.ctx, env: { CLAUDE_CODE_SESSION_ID: 's-me', ...f.ctx.env } }
+  assert.equal(main(ctx, ['round', '--box', ...who, ...args]), 0, f.err.join('\n'))
   return JSON.parse(f.out.join('\n')) as Printed
 }
+
+/** A question the session `s-me` asked itself. */
+const mineOf = (id: string, minute: number) => asked(id, minute, ['yes', 'no'], { sender: { session: 's-me', name: 'Orch: me', role: 'orchestrator', machine: 'box' } })
 
 const idsOf = (printed: Printed) => printed.screens.flatMap(screen => screen.ids)
 
@@ -104,7 +113,7 @@ describe('round --box', () => {
     const f = fixture()
     put(f, asked('open', 1, []))
     put(f, asked('boxed', 2, ['yes', 'no']))
-    put(f, { id: 'old', from: 'Orch: old', session: 's-old', kind: 'operator', since: '2026-10-18T10:03:00.000Z', blocks: 'phase 3', question: 'Ship it?', status: 'open' })
+    put(f, { id: 'old', from: 'Orch: old', session: 's-me', kind: 'operator', since: '2026-10-18T10:03:00.000Z', blocks: 'phase 3', question: 'Ship it?', status: 'open' })
     const printed = boxes(f)
     assert.deepEqual(idsOf(printed), ['boxed'])
     assert.deepEqual(printed.chat, [
@@ -124,13 +133,50 @@ describe('round --box', () => {
   })
 
   it('with --mine, holds the questions of the calling session alone', () => {
-    const f = fixture({ env: { CLAUDE_CODE_SESSION_ID: 's-mine' } })
-    put(f, asked('mine', 1, ['yes', 'no']))
+    const f = fixture()
+    put(f, mineOf('mine', 1))
     put(f, asked('theirs', 2, ['yes', 'no']))
     assert.deepEqual(idsOf(boxes(f, '--mine')), ['mine'])
+  })
+
+  it('leaves another session\'s question out of a session\'s boxes when settle would refuse that session its answer', () => {
+    const f = fixture()
+    put(f, mineOf('mine', 1))
+    put(f, asked('theirs', 2, ['yes', 'no']))
+    for (const who of ['Audit: me [a1b2c3]', 'Agent: me [a1b2c3]']) {
+      const printed = boxes(f, '--as', who)
+      assert.deepEqual([idsOf(printed), printed.waiting], [['mine'], ['1/1 — Orch: me — subject mine — blocks: blocks mine']], who)
+    }
+    // A coordinator recorded with no pid: counted live, as the hooks module counts it.
+    const check = join(f.root, 'verify')
+    writeFileSync(check, '#!/bin/sh\n')
+    chmodSync(check, 0o755)
+    writeFileSync(join(f.state, 'coordinator.json'), JSON.stringify({ name: COORD, tty: '/dev/ttys101' }))
+    Object.assign(f.ctx.env, { COORDINATOR_VERIFY: check })
+    assert.deepEqual(idsOf(boxes(f, '--as', ORCH)), ['mine'], 'an orchestrator while a coordinator is recorded')
+    assert.deepEqual(idsOf(boxes(f, '--as', COORD)), ['mine', 'theirs'])
+  })
+
+  it('gives an orchestrator standing in, no coordinator live, every question of this machine and no replica of another\'s', () => {
+    const f = fixture()
+    put(f, mineOf('mine', 1))
+    put(f, asked('theirs', 2, ['yes', 'no']))
+    put(f, asked('replica', 3, ['yes', 'no'], { origin: { machine: 'far', address: 'x' } }))
+    put(f, { id: 'old', from: 'Orch: old', session: 's-old', kind: 'operator', since: '2026-10-18T10:04:00.000Z', blocks: 'phase 3', question: 'Ship it?', status: 'open' })
+    assert.deepEqual(idsOf(boxes(f, '--as', ORCH)), ['mine', 'theirs'])
+    assert.deepEqual(boxes(f, '--as', ORCH).chat, [])
+    const coordinator = boxes(f, '--as', COORD)
+    assert.deepEqual([idsOf(coordinator), coordinator.chat], [['mine', 'theirs', 'replica'], []], 'settle refuses the coordinator an operator entry of an older release')
+  })
+
+  it('refuses to give boxes to a session it cannot name: neither --as nor --mine, or no session id', () => {
+    const f = fixture({ env: { CLAUDE_CODE_SESSION_ID: 's-me' } })
+    assert.equal(main(f.ctx, ['round', '--box']), 1)
     const unnamed = fixture({ env: { CLAUDE_CODE_SESSION_ID: undefined } })
     assert.equal(main(unnamed.ctx, ['round', '--box', '--mine']), 1)
-    assert.deepEqual(unnamed.err, ['coordinator: round: --mine needs the session\'s id in CLAUDE_CODE_SESSION_ID'])
+    assert.deepEqual([...f.err, ...unnamed.err], ['coordinator: round: --box needs --as "<your exact name and reference>", or --mine',
+      'coordinator: round: --box needs the session\'s id in CLAUDE_CODE_SESSION_ID'])
+    assert.deepEqual([...f.out, ...unnamed.out], [])
   })
 
   it('with --if-closed, gives no box while the supervision pane is open, and every one while it is closed', () => {
@@ -164,7 +210,7 @@ describe('round --box', () => {
       assert.equal(main(f.ctx, ['round', ...args]), 1)
     }
     assert.deepEqual(f.err, ['coordinator: round: --mine goes with --box', 'coordinator: round: --if-closed goes with --box',
-      'coordinator: round: --box takes only --mine and --if-closed', 'coordinator: round: --box takes only --mine and --if-closed', 'coordinator: round: --box takes only --mine and --if-closed'])
+      'coordinator: round: --box takes no other listing', 'coordinator: round: --box takes no other listing', 'coordinator: round: --box takes no other listing'])
     assert.deepEqual(f.out, [])
   })
 })

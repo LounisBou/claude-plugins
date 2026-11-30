@@ -43,8 +43,8 @@ taken in order; the count in the header moves with it.
 
 **The box first.** When the user typed this command, ask in the host's box what
 `${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh round --box --mine` gives, as its
-`how` says; run on your own, add `--if-closed`. It holds only what `ask` already stored: a new item
-is asked as below.
+`how` says; run on your own, add `--if-closed`. It holds only what `ask` stored: a new item is
+asked as below.
 
 Re-verify the item and its premise on the artifact in the same turn, just before
 presenting it: the collection may be old. Found settled, it is written back as

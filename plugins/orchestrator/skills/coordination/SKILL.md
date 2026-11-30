@@ -154,9 +154,8 @@ and present the next one in full in the same message; a superseded one makes <id
    `settle` (`withdrawn`, reason: the evidence), which tells its sender it was
    withdrawn, never « the operator answered »; it leaves the count, and the next question is
    presented in full instead. Then wait: you pick nothing for him.
-   **The box** replaces this step's presentation for `/orchestrator:coordinator-decide`, and while
-   your pane is closed: `coordinator.sh round --box` (outside that command, with `--if-closed`) gives
-   it and says how.
+   **In the box** instead, for `/orchestrator:coordinator-decide` and while your pane is closed: as
+   `coordinator.sh round --box --as "<your name>"` says (outside that command, add `--if-closed`).
 6. **On his answer, in the same turn:** « Recorded: <his words> »; for an entry of the round,
    call `settle` (`answered-here`, answer: his words) alone, never a SendMessage
    beside it: it sends the answer to the sender, dated, in the same call

@@ -11,6 +11,7 @@ import { setting } from '../../../core/paths.ts'
 import { isTemporary } from '../../../core/store-io.ts'
 import { update } from '../../../core/store.ts'
 import { OLD_REMOTE_ROWS_DIR, oldRemoteRow, REMOTE_ROWS_DIR } from '../../../hooks/remote-row.ts'
+import { planAsked, planRelayed, type Me, type SettleRequest } from '../../../hooks/settle.ts'
 import { ArchiveError, archiveSettled, DAY_MS } from '../../orchestrator/scripts/lib/round-archive.ts'
 import { BOX_HOW, boxesOf } from './box.ts'
 import { dataOf, die, moduleOf, say, type Context } from './context.ts'
@@ -340,8 +341,9 @@ export function round(ctx: Context, args: readonly string[]): number {
     } else die(`round: unexpected argument ${arg}`)
   }
   if (!box && (mine || ifClosed)) die(`round: ${mine ? '--mine' : '--if-closed'} goes with --box`)
-  if (box && (full || decide || me !== undefined)) die('round: --box takes only --mine and --if-closed')
-  if (box) return boxRound(ctx, mine, ifClosed)
+  if (box && (full || decide)) die('round: --box takes no other listing')
+  if (box && !mine && !me) die('round: --box needs --as "<your exact name and reference>", or --mine')
+  if (box) return boxRound(ctx, me ?? '', mine, ifClosed)
   if (me !== undefined && !decide) die('round: --as goes with --decide')
   if (decide && all) die('round: --decide takes no --all')
   if (decide && (me === undefined || me === '')) die('round: --decide needs --as "<your exact name and reference>"')
@@ -367,25 +369,46 @@ export function round(ctx: Context, args: readonly string[]): number {
 }
 
 /**
- * `round --box [--mine] [--if-closed]`, the open questions to the operator for the host's question
- * box (box.ts), in the round's order: every one, or with --mine the calling session's own; with
- * --if-closed, none while the supervision pane is open. What it gives is recorded as listed, as
- * round records what it prints, never on --mine: a session's own questions were shown to no coordinator.
+ * Whether `settle` takes this session's `answered-here` on an entry: the plan of that close itself
+ * (hooks/settle.ts), made and never written. A box answered where it cannot be closed is asked again.
  */
-function boxRound(ctx: Context, mine: boolean, ifClosed: boolean): number {
+function settles(entry: Entry, me: Me, coordinatorLive: boolean): boolean {
+  const request: SettleRequest = { id: text(entry, 'id'), outcome: 'answered-here', text: '-', author: null, work: null }
+  const plan = entry['v'] === 2 ? planAsked(entry, request, me, '', false, coordinatorLive) : planRelayed(entry, request, me, '', false)
+  return !('error' in plan)
+}
+
+/**
+ * `round --box (--as <name> | --mine) [--if-closed]`, the open questions to the operator for the
+ * host's question box (box.ts), in the round's order: those the session named by --as can settle, or
+ * with --mine its own; with --if-closed, none while the supervision pane is open. What it gives is
+ * recorded as listed, as round records what it prints, never on --mine: a session's own questions
+ * were shown to no coordinator.
+ */
+function boxRound(ctx: Context, name: string, mine: boolean, ifClosed: boolean): number {
   const session = setting(ctx.env, 'CLAUDE_CODE_SESSION_ID')
-  if (mine && session === undefined) die('round: --mine needs the session\'s id in CLAUDE_CODE_SESSION_ID')
+  if (session === undefined) die('round: --box needs the session\'s id in CLAUDE_CODE_SESSION_ID')
+  const me: Me = { session, name, role: roleOf(name) ?? '' }
+  // Read only where `settle` reads it: for an orchestrator, which may stand in for another's question.
+  const coordinatorLive = !mine && me.role === 'orchestrator' ? liveCoordinator(ctx) !== undefined : true
   const state = dataOf(ctx.env)
   const dir = join(state, ROUND_DIR)
   const pane = paneOpen(ctx, state)
   const entries = roundEntries(dir)
-  const asked = ifClosed && pane ? [] : ordered(entries.filter(e => e['status'] === 'open' && e['kind'] === 'operator' && (!mine || e['session'] === session)))
+  const open = entries.filter(e => e['status'] === 'open' && e['kind'] === 'operator' && (!mine || e['session'] === session))
+  const asked = ifClosed && pane ? [] : ordered(open.filter(e => settles(e, me, coordinatorLive)))
   ctx.out(JSON.stringify({ pane: pane ? 'open' : 'closed', how: BOX_HOW, ...boxesOf(asked) }, null, 2))
   if (!mine && isDir(dir)) {
     const view = { pane, text: true, live: new Set<string>(), remote: new Map<string, string>() }
     recordListed(ctx, state, entries, view, entry => asked.includes(entry))
   }
   return 0
+}
+
+/** The coordinator recorded as running. A record naming no pid cannot be judged by the hooks module, which counts it live: so here. */
+function liveCoordinator(ctx: Context) {
+  const recorded = recordedCoordinator(ctx)
+  return recorded !== undefined && recorded.name !== '' && (recorded.live || recorded.pid === '') ? recorded : undefined
 }
 
 function isDir(path: string): boolean {
@@ -409,10 +432,8 @@ function isDir(path: string): boolean {
 const ROUND_LINE = 'load orchestrator:coordination and run its decision round over every entry below, due or not, this command run again before each question and an entry it no longer lists not asked'
 
 function decideRound(ctx: Context, me: string): number {
-  // A record naming no pid cannot be judged by the hooks module, which counts it live: so does the
-  // decide, or it would list entries `settle` then refuses.
-  const recorded = recordedCoordinator(ctx)
-  const coordinator = recorded !== undefined && recorded.name !== '' && (recorded.live || recorded.pid === '') ? recorded : undefined
+  // Counted as the hooks module counts it, or the decide would list entries `settle` then refuses.
+  const coordinator = liveCoordinator(ctx)
   if (coordinator !== undefined && coordinator.name !== me) {
     ctx.out(`decide: elsewhere | ${coordinator.name} | ${coordinator.tty} — that coordinator runs the round, in its tab: say so in one line and stop`)
     return 0
