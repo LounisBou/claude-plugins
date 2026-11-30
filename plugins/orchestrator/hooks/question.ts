@@ -59,6 +59,8 @@ export type AskFields = {
   why: string | null
   blocks: string
   urgent?: true
+  /** Several of the choices may be picked together: its box takes more than one (the coordinator's box.ts). */
+  multi?: true
 }
 
 /** How a question asked here was settled (settle.ts): the answer or the reason, who settled it, when, and the message's author. */
@@ -124,10 +126,13 @@ export function parseAsk(e: Record<string, unknown>): { fields: AskFields } | { 
   if (blocks === '') return { error: 'blocks names what waits on his answer.' }
   if (blocks.length > ASK_BLOCKS_MAX) return { error: `blocks holds at most ${ASK_BLOCKS_MAX} characters.` }
   if (e['urgent'] !== undefined && typeof e['urgent'] !== 'boolean') return { error: 'urgent is true or false.' }
+  if (e['multi'] !== undefined && typeof e['multi'] !== 'boolean') return { error: 'multi is true or false.' }
+  if (e['multi'] === true && count === 0) return { error: 'multi goes with choices: a question without choices has none to pick together.' }
   return {
     fields: {
       subject, context, ask, choices, recommended: letter, why, blocks,
       ...(e['urgent'] === true ? { urgent: true as const } : {}),
+      ...(e['multi'] === true ? { multi: true as const } : {}),
     },
   }
 }
@@ -244,6 +249,7 @@ export function parseAsked(text: string): Asked | null {
     v: ASK_VERSION, id, sender: { session, name, role, machine }, subject, context, ask, choices, recommended, why, blocks,
     status, at, answer, seq,
     ...(o['urgent'] === true ? { urgent: true as const } : {}),
+    ...(o['multi'] === true ? { multi: true as const } : {}),
     ...(origin !== undefined ? { origin } : {}),
     ...(delivery !== undefined ? { delivery } : {}),
     ...(replica !== undefined ? { replica } : {}),
@@ -360,6 +366,16 @@ export async function moveAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
     ...entry, sender: { ...entry.sender, session: successor.session, name: successor.name }, movedFrom: session, seq: entry.seq + 1,
   }))
   for (const entry of moved) await logLine($, 'question', `${entry.id} moved to the successor ${successor.name}`)
+  return moved
+}
+
+/** A cancelled succession: the open questions moved off `session` are its own again. Answers the objects moved back. */
+export async function takeBackAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, session: string, name: string): Promise<Asked[]> {
+  const moved = await changeAsked($, entry => entry.movedFrom === session, entry => {
+    const { movedFrom: _moved, ...rest } = entry
+    return { ...rest, sender: { ...entry.sender, session, name }, seq: entry.seq + 1 }
+  })
+  for (const entry of moved) await logLine($, 'question', `${entry.id} taken back from the cancelled successor`)
   return moved
 }
 
@@ -854,7 +870,7 @@ export function register(on: On<Held>): void {
           + 'One question per turn: a second call in the same turn is refused, ask it after his answer. '
           + 'subject (a few words), context (two to six sentences: the stake, what is known), question (one sentence ending in « ? »), '
           + 'choice_a to choice_e (none, or two to five, each a different piece of work with its cost and gain), recommended (the letter) and why (its argument against the others), '
-          + 'blocks (what waits on the answer), urgent (true to have it presented at once). '
+          + 'blocks (what waits on the answer), urgent (true to have it presented at once), multi (true when several choices may be picked together). '
           + 'For an orchestrator, a coordinator or an auditor.',
         inputSchema: {
           type: 'object',
@@ -867,6 +883,7 @@ export function register(on: On<Held>): void {
             why: { type: 'string' },
             blocks: { type: 'string', maxLength: ASK_BLOCKS_MAX },
             urgent: { type: 'boolean' },
+            multi: { type: 'boolean' },
           },
           required: ['subject', 'context', 'question', 'blocks'],
         },

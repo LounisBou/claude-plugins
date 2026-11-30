@@ -34,12 +34,8 @@ subcommand prints is below, and its header is read only for a line this does not
   Also `remote` lines: the orchestrators on other machines, from the rows they sent (machine,
   freshness, wait, context, their repository and the pull requests they watch), and a pull
   request one of them lists counts as one more orchestrator on it in a `collision pr`.
-- `round` — the round's entries still to rule, the open ones, each with its id, sender, `since`
-  and `blocks`, and its question when it is yours to present (`due`, or a closing proposal), after
-  a line counting the settled ones; `--all` prints those too, the ones
-  he answered from the pane (with the answer sent), then the withdrawn ones;
-  the module's `settle` closes one with his answer and sends it to its sender (« Relaying
-  questions to the operator »).
+- `round` — the open entries, each with its id, sender, `since` and `blocks`, and its question
+  when it is yours to present (`due`, or a closing proposal); `--all` adds the settled ones.
 - `owners` — each open pull request traced to its orchestrator (branch → checkout →
   session → the orchestrator its brief names), « unknown » where the chain breaks or allows
   two answers; an « unknown » one a remote row lists is that row's orchestrator, « remote on
@@ -130,8 +126,7 @@ in the pane before it is due is never presented. When he tells you to
 focus on one subject and present nothing else, present none of the other due questions until
 he lifts that hold: they stay open, in the pane and in the round; an urgent one you signal in
 one line, sender and what it blocks, without leaving the subject. When he asks to take them
-all, `/orchestrator:coordinator-decide` runs one round over every orchestrator's questions. The orchestrator
-that asked does not repeat it either: it stays open in the round until he answers it.
+all, `/orchestrator:coordinator-decide` runs one round over every orchestrator's questions.
 
 **A question settled elsewhere leaves your tab at once.** `round` records each entry whose
 question it prints; the module, for one you were shown so (or woken for), closes it itself the
@@ -141,11 +136,8 @@ superseded (by <id>, present that one) / session ended / handed over … ». It 
 one line, « settled in the pane » or « settled in <sender>'s tab », never ask or relay it again,
 and present the next one in full in the same message; a superseded one makes <id> that next one.
 
-2. **Urgent first, then grouped by sender.** The round orders its questions as `round` prints
-   them, with `--by-urgency` or without: the urgent level first; within each level, all the questions of one orchestrator together,
-   consecutive, the groups ordered by their oldest wait. A question arriving mid-round joins its sender's group in its level,
-   or opens a new group there. It is announced in one line under the next « Recorded », and
-   every count moves with it.
+2. **The order is `round`'s.** A question arriving mid-round is announced in one line under the
+   next « Recorded », and every count moves with it.
 3. **Collect, then open the round.** Collect every pending question first, then open with one
    line naming you and the senders it covers, and the count: « Round by `<your exact name>`:
    N questions, from `<sender>` (3), `<sender>` (1). »
@@ -162,6 +154,8 @@ and present the next one in full in the same message; a superseded one makes <id
    `settle` (`withdrawn`, reason: the evidence), which tells its sender it was
    withdrawn, never « the operator answered »; it leaves the count, and the next question is
    presented in full instead. Then wait: you pick nothing for him.
+   **In the box** instead, for `/orchestrator:coordinator-decide` and while your pane is closed: as
+   `coordinator.sh round --box --as "<your name>"` says (outside that command, add `--if-closed`).
 6. **On his answer, in the same turn:** « Recorded: <his words> »; for an entry of the round,
    call `settle` (`answered-here`, answer: his words) alone, never a SendMessage
    beside it: it sends the answer to the sender, dated, in the same call
@@ -172,12 +166,12 @@ and present the next one in full in the same message; a superseded one makes <id
 7. **The end line.** « The round is complete: N/N. » — then one short list: each ruling
    and the sender told.
 
-**A question of your own** for him is one `ask` call, one per turn: the module stores it and draws it in the pane.
+**A question of your own** for him is asked with `ask`.
 
 **You never answer an operator question yourself**: no question reworded, merged, filtered
 or held back, and no verdict, summary or recommendation of your own added to it. A facts
 question — whose pull request is this, who is on this branch — is not one: you answer it
-yourself, as « Answering a question » says, and asking it stays optional.
+yourself, as « Answering a question » says.
 
 ## Flagging
 
@@ -211,6 +205,7 @@ peer's request, or to make room. Read `references/orchestrators.md` then, and fo
 
 ## Your limits
 
+- Defects: `method:lifecycle`, « Defects ».
 - You write in no repository: no edit, commit, push, branch, pull request or forge comment.
 - You address orchestrators only, never their agents, and you spawn or close no
   session but your own successor, as a successor your predecessor, and an orchestrator the

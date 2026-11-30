@@ -15,7 +15,7 @@ import { simpleCommands, unwrapPath } from '../core/shell.ts'
 import { updateOver } from '../core/store-io.ts'
 import { answerText, PULL_URL } from './audit-events.ts'
 import { chainOwner, isDegradedPass, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
-import { orchestratorOn, parseSessionRow, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
+import { orchestratorOn, parseSessionRow, recordedName, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
 import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
 import { configDir, dataDir, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
@@ -29,7 +29,7 @@ import { parseReconcile, reconcilePath } from '../core/pr-reconcile.ts'
 import { ciGatePath } from '../core/orchestration.ts'
 import { GATE_CI } from './relay.ts'
 import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish } from './unattended.ts'
-import type { FilePr } from './pr-file-format.ts'
+import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
 
 // The nouns a write holds.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'tool'>
@@ -37,6 +37,8 @@ type Call = Events['tool.call']
 
 // The bound of one write: the lookups of the mapping and the record's lock.
 export const LEDGER_BOUND_MS = 10_000
+// The bound of the origin's read for a merge whose call names no repository.
+const ORIGIN_READ_MS = 5000
 
 // Whether the command line runs `gh pr create`, read as the shell reads it (core's shell reader: quotes,
 // heredocs, assignments, `time`, `rtk`, `sudo`, `bash -c`): the words after `gh`, past its repository
@@ -115,23 +117,12 @@ export async function ownRecords($: Host<'fs'>, state: string, id: string, name:
 
 /*
  * The row of a session the module's store holds none of yet: one that creates its pull request in its first turn, before the
- * first measure writes its row. Its name is the host's record of the session (`<config>/sessions/<pid>.json`, the name it was
+ * first measure writes its row. Its name is the host's record of the session (recordedName, the name it was
  * launched with), its role that name's; its tty unknown, so its orchestrator is found by its launch record.
  */
 async function launchedRow($: Held, sessionId: string): Promise<{ role: string | null; name: string; tty: null } | null> {
-  const dir = `${await configDir($)}/sessions`
-  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
-    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
-    try {
-      const read: unknown = JSON.parse(await readOr($, `${dir}/${entry.name}`))
-      if (typeof read !== 'object' || read === null) continue
-      const { sessionId: id, name } = read as Record<string, unknown>
-      if (id === sessionId && typeof name === 'string' && name.trim() !== '') return { role: roleOf(name), name, tty: null }
-    } catch {
-      continue
-    }
-  }
-  return null
+  const name = await recordedName($, sessionId)
+  return name === null ? null : { role: roleOf(name), name, tty: null }
 }
 
 /*
@@ -220,9 +211,9 @@ const mergedHere = new Set<string>()
 
 const mergeKey = (session: string, repo: string, pr: number): string => `${session} ${prKey(repo.toLowerCase(), pr)}`
 
-// The pull request a `pr-merge` of the github tool merged, from the call and its answer; null for any other call, a refused or failed one, or an answer that says it merged nothing.
-export function mergedByCall(e: Readonly<Record<string, unknown>>, result: unknown): { repo: string; pr: number } | null {
-  if (e['tool'] !== 'mcp__github__gh' || e['command'] !== 'pr-merge' || typeof e['repo'] !== 'string') return null
+// The pull request a `pr-merge` of the github tool merged, from the call and its answer, `repo` null when the call names none (originRepo then); null for any other call, a refused or failed one, or an answer that says it merged nothing.
+export function mergedByCall(e: Readonly<Record<string, unknown>>, result: unknown): { repo: string | null; pr: number } | null {
+  if (e['tool'] !== 'mcp__github__gh' || e['command'] !== 'pr-merge') return null
   const args = typeof e['args'] === 'object' && e['args'] !== null ? e['args'] as Record<string, unknown> : {}
   const pr = Number(String(args['pr'] ?? '').replace('#', ''))
   const answer = answerText(result)
@@ -231,10 +222,21 @@ export function mergedByCall(e: Readonly<Record<string, unknown>>, result: unkno
   const end = answer.indexOf('}')
   if (!answer.trimStart().startsWith('{') || end < 0) return null
   try {
-    return (JSON.parse(answer.slice(0, end + 1)) as { merged?: unknown } | null)?.merged === true ? { repo: e['repo'].trim(), pr } : null
+    const merged = (JSON.parse(answer.slice(0, end + 1)) as { merged?: unknown } | null)?.merged === true
+    return merged ? { repo: repoNamed(e['repo']) ?? repoNamed(args['repo']), pr } : null
   } catch {
     return null
   }
+}
+
+const repoNamed = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
+
+// The repository the github engine acts on for a call that names none, in its order: GH_REPO, then the origin of the session's directory.
+async function originRepo($: Held): Promise<string | null> {
+  const set = repoNamed(await $.env.get('GH_REPO'))
+  if (set !== null) return set
+  const origin = await $.process.run(['git', 'remote', 'get-url', 'origin'], { timeoutMs: ORIGIN_READ_MS })
+  return origin.exitCode === 0 ? repoOfOrigin(String(origin.stdout ?? '')) ?? null : null
 }
 
 // The call goes through; its answer is read for a merge, remembered, and for a creation, the line written within the bound.
@@ -243,7 +245,11 @@ async function afterCall($: Held, e: Call, next: Next<Call>, now: () => Date, bo
   // Bookkeeping only: it never touches the answer. A tick that reads the merge before the call returns sends the bare line, as before.
   try {
     const merged = mergedByCall(e, result)
-    if (merged !== null) mergedHere.add(mergeKey(await $.session.id(), merged.repo, merged.pr))
+    if (merged !== null) {
+      const repo = merged.repo ?? await originRepo($)
+      if (repo === null) await logLine($, 'ledger', `a merge by this session not remembered: no repository known for #${merged.pr}`)
+      else mergedHere.add(mergeKey(await $.session.id(), repo, merged.pr))
+    }
   } catch (err) {
     await logLine($, 'ledger', `a merge by this session not remembered: ${messageOf(err)}`)
   }

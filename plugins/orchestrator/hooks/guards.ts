@@ -34,7 +34,9 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { refreshRowAndDeck, showPrStates } from './supervision.ts'
+import { readIds, refreshRowAndDeck, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { heldBy, runsHold, type Hold } from './succession-hold.ts'
+import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
 import { fieldsOf, messageOf, reasonOf, type Host, type On, type ProcessRunResult } from './host.ts'
 import { MODELS_DENY, namesTheMap, typedByOperator, mapPaths, bashWritesTheMap } from './models-guard.ts'
@@ -82,9 +84,9 @@ function pluginFile(root: string, path: string): string {
   return root ? `${root.replace(/\/+$/, '')}/${path}` : path
 }
 
-export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = []): string {
+export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = [], held?: Hold): string {
   if (!gate.tripped) return ''
-  return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${roleLine(role, root)}`
+  return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${held === undefined ? roleLine(role, root) : `Do not succeed: ${heldBy(held)}. Go on in this session.`}`
 }
 
 // A newer commit installed under a running coordinator: only a successor loads it, so it is told to
@@ -300,7 +302,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   let lastTyped: { sessionId: string; text: string; at: string } | null = null
   // The module's tick (moduleTick): armed by a stop a busy agent released or that leaves a pull
   // request of the orchestration open, it stands across the turns until a later stop arms it again.
-  const tick: TickMemory = { timer: null, told: new Map(), own: null, busy: [], busyAt: null, watch: false, anomalies: new Set() }
+  const tick: TickMemory = { timer: null, told: new Map(), own: null, busy: [], busyAt: null, watch: false, anomalies: new Set(), kept: null }
   // The session whose turn end this module refused, until the host fires its stop again: one refusal a turn.
   let refused: string | null = null
   on('prompt.submit', async ($, e, next) => {
@@ -353,7 +355,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (!reading) return answer()
       const env = await gateEnv($)
       const gate = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, env)
-      const announcement = gateAnnouncement(gate, role, root, setNames(env))
+      const held = gate.tripped && role === 'orchestrator' && name !== null ? (await holdOn($, name))?.hold : undefined
+      const announcement = gateAnnouncement(gate, role, root, setNames(env), held)
       if (announcement) blocks.push(announcement)
     } catch (err) {
       // A gate that cannot measure lets the prompt through and says so once in
@@ -420,6 +423,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         await logLine($, 'guards', `the hand-over could not be kept: ${messageOf(err)}`)
       }
     }
+    // His hold just recorded: a predecessor takes back what it handed over before anything else.
+    if (!e.agentId && runsHold(command) && out && !answered(out).isError && !answered(out).deny) {
+      try {
+        await takeBack($, await $.session.id(), declarations)
+      } catch (err) {
+        await logLine($, 'guards', `the held succession could not be taken back: ${messageOf(err)}`)
+      }
+    }
     return out
   }).catch(async ($, e, next) => {
     // The registered net the plan's every-handler rule asks validate to see. A
@@ -471,6 +482,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       }
       const role = roleOf(name)
       if (!role || role === 'agent') return next(e)
+      // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
+      if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
       // Nothing but an agent of its own could wake it. A host that lists no tasks says nothing of them.
       const resting = !refired && declarations.current() === null && !declarations.handedOver(sessionId)
         && hostTasks(e.background_tasks, e.session_crons)?.length === 0
@@ -668,11 +681,13 @@ async function inTime<T>($: Held, work: () => Promise<T>, until: number): Promis
  * whose record says whether it is between turns; `busy` and `busyAt`: the busy agents and the instant
  * their next bound falls (busyWake), null when none is; `told`, the bounds told per agent turn;
  * `watch`, whether its pull requests are read at each tick (prWake, every PR_FILE_INTERVAL_MS);
- * `anomalies`, those told in anomaly.
+ * `anomalies`, what prWake told, kept in the session's store (wokenKey); `kept`, the session whose store was
+ * read and the list it holds, null before the first tick that watches.
  */
 type TickMemory = {
   timer: { cancel(): void } | null; told: Map<string, number>; own: string | null
   busy: readonly OwnAgent[]; busyAt: number | null; watch: boolean; anomalies: Set<string>
+  kept: { session: string; text: string } | null
 }
 
 // The tick armed `delay` ms from now, any timer before it cancelled; a timer no longer the one armed
@@ -706,6 +721,9 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
   memory.timer = null
   const was = { told: new Map(memory.told), busyAt: memory.busyAt, watch: memory.watch, anomalies: new Set(memory.anomalies) }
   try {
+    // The successor of a succession he holds rests: a tick armed before his hold tells and closes nothing.
+    const session = await $.session.id()
+    if (await standingDown($, session, () => sessionNameOf($, session))) return
     const config = await configDir($)
     if (memory.own && hostRecordOf(String(await $.fs.read(`${config}/sessions/${memory.own}.json`).catch(() => '')))?.status === 'busy') {
       armTick($, memory, TICK_RETRY_MS)
@@ -721,6 +739,7 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
     }
     let settle = async (): Promise<void> => undefined
     if (memory.watch) {
+      await recallTold($, memory, was.anomalies)
       const prs = await prWake($, memory.anomalies, now)
       lines.push(...prs.lines)
       memory.watch = prs.watching
@@ -734,6 +753,7 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
       if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
     }
     await settle()
+    await keepTold($, memory)
     const next = Math.min(memory.busyAt ?? Infinity, memory.watch ? now + PR_FILE_INTERVAL_MS : Infinity)
     if (next !== Infinity && memory.timer === null) armTick($, memory, next - now)
   } catch (err) {
@@ -743,6 +763,33 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
     memory.anomalies = was.anomalies
     await logLine($, 'guards', `module tick: ${reasonOf(err)}`)
     if (memory.timer === null) armTick($, memory, TICK_RETRY_MS)
+  }
+}
+
+// What the store holds of what this session was told, added to the memory and to what a failed tick restores:
+// read once for each session id, which a /clear changes.
+async function recallTold($: Held, memory: TickMemory, restored: Set<string>): Promise<void> {
+  const session = await $.session.id()
+  if (memory.kept?.session === session) return
+  const ids = await readIds($, `${await storeOf($)}/${wokenKey(session)}`)
+  for (const key of ids) {
+    memory.anomalies.add(key)
+    restored.add(key)
+  }
+  memory.kept = { session, text: JSON.stringify(ids) }
+}
+
+// What was told, written once its wake is delivered and only when it changed. A write that fails is logged and
+// tried again at the next tick: the wake it follows was delivered.
+async function keepTold($: Held, memory: TickMemory): Promise<void> {
+  const kept = memory.kept
+  const text = JSON.stringify([...memory.anomalies])
+  if (kept === null || kept.text === text) return
+  try {
+    await writeAtomic($, `${await storeOf($)}/${wokenKey(kept.session)}`, `${text}\n`)
+    kept.text = text
+  } catch (err) {
+    await logLine($, 'guards', `module tick: what was told not kept: ${reasonOf(err)}`)
   }
 }
 

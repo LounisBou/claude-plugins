@@ -12,7 +12,8 @@ import {
   NOTICE_TTL_MS, busyWake, parseGoalsCheck, goalsPaths, NOTHING_WAKES, type DeclaredWait,
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
 } from '../stop-gate.ts'
-import { register as registerGuards } from '../guards.ts'
+import { gateAnnouncement, register as registerGuards } from '../guards.ts'
+import { deleteSession } from '../supervision.ts'
 import { oweRound, owedOf, settleOwed } from '../review-close.ts'
 import { register as registerWait, ASK_FIRST, Declarations, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -993,6 +994,81 @@ test('an open pull request entering the anomaly wakes the orchestrator once; not
   await w.timers.shift()!.fire()
   expect(w.submitted.length).toBe(1)
   expect(w.timers.map(t => t.ms)).toEqual([60_000])
+})
+
+// Seen 2026-11-30 (row 592): the same failing heads told to one session twice, a `/reload-plugins` between the
+// two. A reload runs `register` again (a new module memory) and ends no session.
+test('what the tick told stays told through a reload of the module, a dropped wake after it included, and goes with the session', async () => {
+  const w = prWorld([9], 0)
+  const tickAfterReload = async (dollar: World) => {
+    w.timers.length = 0
+    await stop(mounted().handlers['classic.Stop'], dollar, stopEvent({}))
+    await w.timers.shift()!.fire()
+  }
+  await tickAfterReload(w.dollar)
+  expect(w.submitted.length).toBe(1)
+  await tickAfterReload(w.dollar)
+  expect(w.submitted.length).toBe(1)
+  // A line still owed to the session: the wake that says it is dropped, then taken, and the anomaly is not told with it.
+  const path = Object.keys(w.wrote).find(p => p.endsWith('/store/woken/a1b2c3')) ?? ''
+  w.wrote[path] = JSON.stringify([...JSON.parse(w.wrote[path] ?? '[]') as string[], 'owed [module] a close owed'])
+  let drops = 1
+  const dropping = { ...w.dollar, prompt: { ...w.dollar.prompt, submit: async (said: { text: string }) =>
+    drops-- > 0 ? { drop: 'the session is busy' } : (w.dollar.prompt.submit as (p: { text: string }) => Promise<unknown>)(said) } } as unknown as World
+  await tickAfterReload(dropping)
+  await w.timers.shift()!.fire()
+  expect(w.submitted.slice(1)).toEqual(['[module] a close owed'])
+  await deleteSession(w.dollar, 'a1b2c3')
+  expect(w.ran.some(line => line.startsWith('rm -f ') && line.includes('/store/woken/a1b2c3'))).toBe(true)
+})
+
+// The module armed anew, as a reload leaves it: its first tick fires.
+async function tickAfterReload(w: ReturnType<typeof prWorld>, dollar: World = w.dollar) {
+  w.timers.length = 0
+  await stop(mounted().handlers['classic.Stop'], dollar, stopEvent({}))
+  await w.timers.shift()!.fire()
+}
+
+test('a wake dropped before a reload is not kept as told: the reloaded module tells it', async () => {
+  const w = prWorld([9], 1)
+  await tickAfterReload(w)
+  expect(w.submitted).toEqual([])
+  await tickAfterReload(w)
+  expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans agent depuis 2026-11-15T07:00Z) — reattach an agent, refresh its wait, or ask'])
+})
+
+test('a close that fails after the wake is kept with what was told: a module reloaded then still says it', async () => {
+  const w = prWorld([], 0, {
+    records: [`${JSON.stringify({ id: 9, state: 'closed', label: 'row 9', agent: 'Agent: idle-p3' })}\n`],
+    listing: IDLE_ROW, chain: IDLE_OWNED,
+    sessions: {
+      a1b2c3: JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', tty: '/dev/ttys001', updated_at: new Date().toISOString() }),
+      's-idle': JSON.stringify({ role: 'agent', name: 'Agent: idle-p3 [a1b2c3]', tty: '/dev/ttys003', updated_at: new Date().toISOString() }),
+    },
+    hostRecord: JSON.stringify({ pid: 77, sessionId: 's-idle', cwd: '/tmp/h/work/belt', status: 'idle', name: 'Agent: idle-p3' }),
+    files: { [`${STATE}/store/waits/s-idle`]: JSON.stringify({ waiting: 'delivered', blocks: 'row 9', waiting_since: '2026-11-15T07:00:00Z', name: 'Agent: idle-p3', pid: '77' }) },
+  })
+  const run = w.dollar.process.run
+  const failing = { ...w.dollar, process: { ...w.dollar.process, run: async (argv: readonly string[], init?: ProcessRunInit) =>
+    argv[1] === LAUNCHER && argv[2] === 'close' ? { exitCode: 1, stdout: '', stderr: 'ERROR: close: refused: another window' } : run(argv, init) } } as unknown as World
+  await tickAfterReload(w, failing)
+  expect(w.submitted.length).toBe(1)
+  await tickAfterReload(w, failing)
+  expect(w.submitted[1]).toContain("the launcher's close failed: ERROR: close: refused: another window")
+})
+
+// A /clear gives the session a new id under the same module, with no session start.
+test('after a change of session id what was told is kept under the new id, and a reload under it tells nothing again', async () => {
+  const row = JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', repo: 'acme/app', context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })
+  const w = prWorld([9], 0, { sessions: { a1b2c3: row, d4e5f6: row } })
+  let session = 'a1b2c3'
+  const cleared = { ...w.dollar, session: { ...w.dollar.session, id: async () => session } } as unknown as World
+  await tickAfterReload(w, cleared)
+  session = 'd4e5f6'
+  await w.timers.shift()!.fire()
+  expect(Object.keys(w.wrote).some(path => path.endsWith('/store/woken/d4e5f6'))).toBe(true)
+  await tickAfterReload(w, cleared)
+  expect(w.submitted.length).toBe(1)
 })
 
 test('the tick that finds the pull requests of the record moved puts them on the session\'s row and in the deck, with no turn ended', async () => {
@@ -2008,3 +2084,123 @@ test('declare_wait takes no tool wait: what the module reads in flight passes wi
   }
   expect(fx.written.some(l => l.includes('| stop gate: warn') || l.includes('| stop gate: check1'))).toBe(false)
 })
+
+// --- his hold on a succession -----------------------------------------------------------------
+
+test('the successor of a held succession ends its turn unrefused, nothing running and no wait declared', async () => {
+  const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+  const dir = '/succession'
+  const files: Record<string, string> = {
+    'Orch: belt.hold.json': JSON.stringify({ v: 1, words: 'hold it', at: 'T' }),
+    'Orch: belt.flight.json': JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }),
+  }
+  const { read, list } = dollar.fs
+  const held: World = {
+    ...dollar,
+    fs: {
+      ...dollar.fs,
+      read: async (path: string) => (path.includes(`${dir}/`) ? files[path.slice(path.lastIndexOf('/') + 1)]! : read(path)),
+      list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+    },
+  }
+  expect((await endTurn(mounted().handlers, held)).block).toBeUndefined()
+})
+
+// A tick armed by a stop made before his hold outlives it: the later stops return early and cancel nothing.
+test('a tick armed before his hold neither wakes the held successor nor acts; its predecessor\'s tick goes on', async () => {
+  const dir = '/succession'
+  for (const [session, rests] of [['s-predecessor', true], ['a1b2c3', false]] as const) {
+    const { handlers } = mounted()
+    const w = prWorld([])
+    // Empty until his hold: the stop below arms the tick as any other.
+    const files: Record<string, string> = {}
+    const { read, list } = w.dollar.fs
+    const held: World = {
+      ...w.dollar,
+      fs: {
+        ...w.dollar.fs,
+        read: async (path: string) => (path.includes(`${dir}/`) ? files[path.slice(path.lastIndexOf('/') + 1)]! : read(path)),
+        list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+      },
+    }
+    await stop(handlers['classic.Stop'], held, stopEvent({}))
+    expect(w.timers.map(t => t.ms)).toEqual([0])
+    files['Orch: belt.hold.json'] = JSON.stringify({ v: 1, words: 'hold it', at: 'T' })
+    files['Orch: belt.flight.json'] = JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session, fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false })
+    await w.timers.shift()!.fire()
+    expect(w.submitted).toEqual(rests ? [] : ['[module] acme/app#9 merged.'])
+    // Resting, it archives no line, and arms nothing: its next turn end does once the hold is lifted.
+    expect(Object.keys(w.wrote).some(path => path.endsWith('.archive.jsonl'))).toBe(!rests)
+    expect(w.timers).toEqual([])
+  }
+})
+
+// `dollar` with these files as the succession directory; `unreadable` names those whose read fails.
+function successionDir(dollar: World, files: Record<string, string>, unreadable: readonly string[] = []): World {
+  const dir = '/succession'
+  const { read, list } = dollar.fs
+  const named = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+  return {
+    ...dollar,
+    fs: {
+      ...dollar.fs,
+      read: async (path: string) => {
+        if (!path.includes(`${dir}/`)) return read(path)
+        if (unreadable.includes(named(path))) throw new Error('EACCES: permission denied')
+        const text = files[named(path)]
+        if (text === undefined) throw new Error(`ENOENT: ${path}`)
+        return text
+      },
+      list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+    },
+  }
+}
+const SUCCESSOR_FLIGHT = { v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }
+const CANCELLED = { v: 1, words: 'hold it', at: 'T' }
+
+test('a successor his hold cancelled rests after the release too, until its flight lands', async () => {
+  for (const [landed, rests] of [[false, true], [true, false]] as const) {
+    const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+    const released = successionDir(dollar, { 'Orch: belt.flight.json': JSON.stringify({ ...SUCCESSOR_FLIGHT, cancelled: CANCELLED, landed }) })
+    expect((await endTurn(mounted().handlers, released)).block === undefined).toBe(rests)
+  }
+})
+
+test('a hold listed but unreadable still rests the successor', async () => {
+  const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+  const files = { 'Orch: belt.hold.json': JSON.stringify(CANCELLED), 'Orch: belt.flight.json': JSON.stringify(SUCCESSOR_FLIGHT) }
+  expect((await endTurn(mounted().handlers, successionDir(dollar, files, ['Orch: belt.hold.json']))).block).toBeUndefined()
+})
+
+test('past the gate under his hold, an orchestrator is told not to succeed', () => {
+  const tripped = { tripped: true, words: '315k/300k' }
+  expect(gateAnnouncement(tripped, 'orchestrator')).toContain('/orchestrator:succeed')
+  const held = gateAnnouncement(tripped, 'orchestrator', '', [], { v: 1, words: 'hold it', at: 'T' })
+  expect(held).not.toContain('/orchestrator:succeed')
+  expect(held).toContain('hold it')
+})
+
+test('right after a predecessor records his hold, it holds its work again; a hold command that failed changes nothing', async () => {
+  const dir = '/succession'
+  const files: Record<string, string> = {
+    'Orch: belt.hold.json': JSON.stringify({ v: 1, words: 'hold it', at: 'T' }),
+    'Orch: belt.flight.json': JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 'a1b2c3', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }),
+  }
+  for (const [outcome, kept] of [[{ result: 'refused', isError: true }, true], [{ result: 'held' }, false]] as const) {
+    const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+    const { read, list } = dollar.fs
+    const held: World = {
+      ...dollar,
+      fs: {
+        ...dollar.fs,
+        read: async (path: string) => (path.includes(`${dir}/`) ? files[path.slice(path.lastIndexOf('/') + 1)]! : read(path)),
+        list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+      },
+    }
+    const declarations = new Declarations()
+    declarations.handOver('a1b2c3')
+    await mounted(declarations).handlers['tool.call'](held, { tool: 'Bash', command: 'bash /p/scripts/succession.sh hold "hold it"' }, async () => outcome)
+    expect(declarations.handedOver('a1b2c3')).toBe(kept)
+  }
+})
+

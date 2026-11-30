@@ -5,6 +5,8 @@
 // orchestrator's dispatch record, its hooks module (the turn-end line, the declared wait, the
 // pane) and the coordinator's facts, through what the module stores.
 
+import { roleOf } from './names.ts'
+
 /** The mark and version a ledger line carries, its three statuses, and the archive's name. */
 export const PR_LEDGER_CONTRACT = {
   version: 1,
@@ -442,9 +444,10 @@ export function atWord(text: string, max: number = SUBJECT_MAX): string {
   return `${(space > 0 ? cut.slice(0, space) : cut).replace(LOOSE_END, '')}…`
 }
 
-/** The subject of an `Agent: <subject>` session name, lowercased; null for any other name. */
+/** The subject of an agent's session name, under either prefix of the role, lowercased; null for any other name. */
 function agentSubject(name: string | undefined): string | null {
-  const match = /^Agent ?: (.+?)(?: \[[^\]]*\])?$/u.exec((name ?? '').trim())
+  const trimmed = (name ?? '').trim()
+  const match = roleOf(trimmed) === 'agent' ? /^[^:]*: (.+?)(?: \[[^\]]*\])?$/u.exec(trimmed) : null
   return match?.[1] === undefined ? null : match[1].toLowerCase()
 }
 
@@ -480,15 +483,33 @@ export function blockerFallen(blocker: unknown, now: number): boolean {
  * has passed; with any other blocker it is never listed. `texts` are the dispatch records' texts; the ledger's
  * lines and any other line are no row.
  */
-export function readyRows(input: {
+export function readyRows(input: RowsRead): ReadyRow[] {
+  const now = input.now ?? Date.now()
+  return unheldRows(input).flatMap(row => {
+    const { blocker } = row
+    if (!blockerFallen(blocker, now)) return []
+    // A deferred row comes back on its date, an `until`: any other blocker is no date.
+    if (isPutOff(row) && (typeof blocker !== 'string' || untilOf(blocker) === undefined)) return []
+    return [namedRow(row)]
+  })
+}
+
+/** What a reading of the rows takes: the records' texts, the ledger's lines and the sessions the launcher lists running. */
+export interface RowsRead {
   readonly texts: readonly string[]
   readonly lines: readonly LedgerLine[]
   readonly live: ReadonlySet<string>
   readonly now?: number
-}): ReadyRow[] {
-  const now = input.now ?? Date.now()
+}
+
+type OpenRow = Record<string, unknown> & { readonly id: number }
+
+const isPutOff = (row: OpenRow): boolean => typeof row['deferred'] === 'string' && row['deferred'].trim() !== ''
+
+// The open rows of the records that neither a live agent nor an open pull request holds.
+function unheldRows(input: RowsRead): OpenRow[] {
   const alive = [...input.live].flatMap(name => agentSubject(name) ?? [])
-  const ready: ReadyRow[] = []
+  const unheld: OpenRow[] = []
   for (const text of input.texts) {
     for (const raw of text.split('\n')) {
       let value: unknown
@@ -499,21 +520,51 @@ export function readyRows(input: {
       }
       if (typeof value !== 'object' || value === null || Array.isArray(value) || isLedgerMarked(value)) continue
       const row = value as Record<string, unknown>
-      const { id, state, blocker, deferred, label, note } = row
-      if (typeof id !== 'number' || state !== 'open' || !blockerFallen(blocker, now)) continue
-      const putOff = typeof deferred === 'string' && deferred.trim() !== ''
-      // A deferred row comes back on its date, an `until`: any other blocker is no date.
-      if (putOff && (typeof blocker !== 'string' || untilOf(blocker) === undefined)) continue
-      const words = typeof label === 'string' ? label.trim() : ''
-      const keyword = /^[^\s:]+/u.exec(words)?.[0] ?? ''
+      const { id, state, note } = row
+      if (typeof id !== 'number' || state !== 'open') continue
       const held = (typeof note === 'string' ? note : '').toLowerCase()
       const agent = agentSubject(typeof row['agent'] === 'string' ? row['agent'] : undefined)
       if (agent !== null && alive.includes(agent)) continue
       if (input.lines.some(line => (agent !== null && agentsOf(line).some(name => agentSubject(name) === agent)) || new RegExp(`(?<![a-z0-9._-])${(line.repo.split('/')[1] ?? '').replace(/\./g, '\\.')}#${line.pr}(?![0-9])`, 'i').test(held))) continue
-      ready.push({ id, keyword: keyword === '' ? 'no keyword' : keyword, subject: subjectOf(words), ...(putOff ? { deferred: true as const } : {}) })
+      unheld.push({ ...row, id })
     }
   }
-  return ready
+  return unheld
+}
+
+function namedRow(row: OpenRow): ReadyRow {
+  const words = typeof row['label'] === 'string' ? row['label'].trim() : ''
+  const keyword = /^[^\s:]+/u.exec(words)?.[0] ?? ''
+  return { id: row.id, keyword: keyword === '' ? 'no keyword' : keyword, subject: subjectOf(words), ...(isPutOff(row) ? { deferred: true as const } : {}) }
+}
+
+/** The classes of a row whose work is a defect. */
+const DEFECT_CLASSES: ReadonlySet<unknown> = new Set(['defect', 'fix', 'bugfix'])
+
+export const isDefectClass = (klass: unknown): boolean => DEFECT_CLASSES.has(klass)
+
+/**
+ * The open defect rows nobody is on and that wait on no date: neither a live agent nor an open pull request
+ * holds the row (as `readyRows` reads it), its blocker is no `until` still to come, and the operator has not
+ * deferred it. Any other blocker holds none of them: a defect is fixed, never parked.
+ */
+export function unstaffedDefects(input: RowsRead): ReadyRow[] {
+  const now = input.now ?? Date.now()
+  return unheldRows(input).flatMap(row => {
+    const { blocker } = row
+    const until = typeof blocker === 'string' ? untilOf(blocker) : undefined
+    return !isDefectClass(row['class']) || isPutOff(row) || (until !== undefined && until > now) ? [] : [namedRow(row)]
+  })
+}
+
+/**
+ * « Défauts sans agent ni date : <keyword> (ligne <id>) ; … — … »; null when none. One line, each row by its
+ * keyword: the orchestrator reads it again at every turn end.
+ */
+export function defectRowsLine(list: readonly ReadyRow[]): string | null {
+  if (list.length === 0) return null
+  return `Défauts sans agent ni date : ${list.map(row => `${row.keyword} (ligne ${row.id})`).join(' ; ')} — `
+    + 'mets un agent sur chacun dans ce tour (une mesure est sa première phase), ou une date `until` (machine trop chargée, mesure en service)'
 }
 
 /**

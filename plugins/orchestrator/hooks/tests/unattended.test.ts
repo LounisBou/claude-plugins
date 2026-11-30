@@ -331,6 +331,46 @@ test('a row whose until time has passed is ready, one before it is not; a measur
   expect((await readUnattended(dollar, 's-orch', Date.parse('2026-11-14T12:00:00Z')))?.ready).toEqual([{ id: 31, keyword: 'WAKEUP', subject: 'at ten' }, { id: 32, keyword: 'LATEWAKE', subject: 'at noon' }])
 })
 
+const DEFECT = (id: number, label: string, more: Record<string, unknown> = {}) => ROW(id, label, { class: 'defect', blocker: 'measure the cause', ...more })
+const DEFECTS_SAID = 'Défauts sans agent ni date : '
+
+test('the reading names the open defect rows with no live agent and no date, whatever blocker parks them', async () => {
+  const rows = [DEFECT(41, 'PARKED: nobody on it'), DEFECT(42, 'HELD: its agent runs', { agent: 'Agent: held' }), DEFECT(43, 'DATED: in service', { blocker: 'until 2026-11-14T12:00:00Z' }), ROW(44, 'FEATURE: no defect', { blocker: 'measure the load' })]
+  // No row is ready here: the launcher's listing is read for the defect rows alone.
+  const { dollar, files } = world({ launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: held | Agent: held' })
+  files.set(RECORD, readyRecord(rows))
+  const reading = await readUnattended(dollar, 's-orch', NOW)
+  expect(reading?.ready).toEqual([])
+  expect(reading?.defectLine?.startsWith(`${DEFECTS_SAID}PARKED (ligne 41) — `)).toBe(true)
+  // A listing that cannot be read names none: an agent may be on each.
+  const unread = world({ launcher: null })
+  unread.files.set(RECORD, readyRecord(rows))
+  expect((await readUnattended(unread.dollar, 's-orch', NOW))?.defectLine).toBe(null)
+})
+
+test('every turn end says the defect line again, until each row has an agent, a date or the operator\'s ruling', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world({ forge: { 'acme/app': JSON.stringify([{ number: 7 }]) }, launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: seven | Agent: seven\nw1/t2 | /dev/ttys002 | ✳ Agent: second | Agent: second' })
+  const turn = async (rows: object[]): Promise<string[]> => {
+    files.set(RECORD, readyRecord(rows))
+    await handlers['turn.complete'](dollar, { reason: 'answer' })
+    const context = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
+    return context.filter((said: string) => said.startsWith(DEFECTS_SAID)).map((said: string) => said.slice(DEFECTS_SAID.length).split(' — ')[0]!)
+  }
+  const parked = [DEFECT(41, 'FIRST: parked'), DEFECT(42, 'SECOND: parked'), DEFECT(43, 'THIRD: parked')]
+  const all = ['FIRST (ligne 41) ; SECOND (ligne 42) ; THIRD (ligne 43)']
+  expect(await turn(parked)).toEqual(all)
+  // Nothing changed: it is said again, unlike the other lines.
+  expect(await turn(parked)).toEqual(all)
+  // Two turn ends with no prompt between them leave it once.
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  expect(await turn(parked)).toEqual(all)
+  // An agent on the second, a date on the first, his ruling on the third: each leaves the line, then the line goes.
+  expect(await turn([parked[0]!, DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['FIRST (ligne 41) ; THIRD (ligne 43)'])
+  expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['THIRD (ligne 43)'])
+  expect(await turn([DEFECT(43, 'THIRD: parked', { blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' })])).toEqual([])
+})
+
 test('an open pull request in the ledger holds its row, with no agent running; the launcher is asked once, and only when a row may be ready', async () => {
   // Line 7 names Agent: seven; the listing shows nobody running, so the pull request alone holds row 25.
   const { dollar, files, runs } = world({ launcher: 'w1/t1 | /dev/ttys001 | zsh | zsh' })
@@ -736,4 +776,54 @@ test('the open pull requests of a repository are the file\'s, whoever opened the
   expect(openOf(file, 'acme/app', NOW)?.map(p => p.pr)).toEqual([1, 2, 3])
   expect(openOf(file, 'acme/lib', NOW)).toBe(undefined)
   expect(openOf({ ...file, error: 'HTTP 502' }, 'acme/app', NOW)).toBe(undefined)
+})
+
+// His hold on `Orch: app`, the session under test the successor of the succession in flight.
+const standDown = (files: Map<string, string>) => {
+  files.set(`${MODULE}/succession/Orch: app.hold.json`, JSON.stringify({ v: 1, words: 'hold it', at: 'T' }))
+  files.set(`${MODULE}/succession/Orch: app.flight.json`, JSON.stringify({ v: 1, name: 'Orch: app', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }))
+}
+
+test('declare_wait holds the successor of a held succession on none of its predecessor\'s work: pull requests, ready rows, open rows', async () => {
+  const declare = declaring(new Declarations())
+  const taken = async (made: ReturnType<typeof world>, input: Readonly<Record<string, unknown>>) => {
+    expect((await declare(made.dollar, input)).isError).toBe(true)
+    standDown(made.files)
+    expect((await declare(made.dollar, input)).isError).toBe(undefined)
+  }
+  // Unattended pull requests alone hold a done: every row is closed.
+  const pulls = world()
+  closedRows(pulls.files)
+  await taken(pulls, { kind: 'done' })
+  // A row ready with nobody on it holds an operator wait.
+  const ready = world()
+  ready.files.set(RECORD, readyRecord([ROW(6, 'SIX: nobody on it')]))
+  ready.files.set(`${MODULE}/round/q-s-orch-1.json`, QUESTION)
+  await taken(ready, { kind: 'operator', blocks: 'the merge' })
+  // An open row of the record alone holds a done: the forge lists no pull request.
+  await taken(world({ forge: { 'acme/app': '[]' } }), { kind: 'done' })
+})
+
+test('the successor of a held succession is told no line at its next prompt, its hold said after the turn end that read them; released, they are said', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world()
+  files.set(RECORD, readyRecord([READY_ROWS[0]!, DEFECT(41, 'PARKED: nobody on it')]))
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  standDown(files)
+  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toBe(undefined)
+  files.delete(`${MODULE}/succession/Orch: app.hold.json`)
+  const said: readonly string[] = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
+  expect(said.filter(text => text.startsWith('Sujets prêts sans agent : ')).length).toBe(1)
+  expect(said.filter(text => text.startsWith(DEFECTS_SAID)).length).toBe(1)
+})
+
+test('under his hold, the predecessor that keeps the orchestration is still told its lines', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world({ session: 's-orch' })
+  files.set(RECORD, readyRecord([READY_ROWS[0]!]))
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  standDown(files)
+  const flight = `${MODULE}/succession/Orch: app.flight.json`
+  files.set(flight, files.get(flight)!.replace('"s-predecessor"', '"s-orch"'))
+  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toContain('Sujets prêts sans agent : nobody on it (ligne 21)')
 })

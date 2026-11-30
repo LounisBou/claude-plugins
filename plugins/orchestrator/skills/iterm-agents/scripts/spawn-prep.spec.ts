@@ -138,6 +138,14 @@ describe('a spawn prepared from its line', () => {
     assert.equal(AUDIT_NAME_SHAPE.test('Audit neutre : x'), true)
   })
 
+  it('takes a Work: title wherever it takes an Agent: one', async () => {
+    for (const title of ['Work: a', 'Work : a']) assert.equal((await prepareSpawn(spawnOf('--title', title, '--prompt', 'p'), deps()))['title'], 'Work: a', title)
+    assert.equal(await refusal(['--title', 'Work: a', '--tier', 'light', '--prompt', 'p', '--resume', 'abc-123']), 'prepared')
+    assert.equal(await refusal(['--title', 'Work: a', '--prompt', 'p', '--resume', 'abc-123', '--plan', '2']), 'prepared')
+    assert.equal(TITLE_SHAPE.test('Work: a'), true)
+    assert.equal(TITLE_SHAPE.test('Worker: a'), false)
+  })
+
   it('reads a rotation\'s own refusals before its spawn\'s, and leaves other commands as they are', async () => {
     const rotation = async (words: string[]): Promise<string> => {
       try {

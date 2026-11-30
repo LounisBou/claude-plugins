@@ -16,6 +16,7 @@
 import { blocksNothing, waitLine, type DeclaredWait } from './stop-gate.ts'
 import { chainTtyOf, parseChain } from '../core/chain-entries.ts'
 import { machineLine, reportStatus } from '../core/method.ts'
+import { repoOfOrigin } from './pr-file-format.ts'
 import type { SessionRow } from './supervision.ts'
 import { cutAt, shorten, VERDICT_LIMIT, verdictOf } from '../core/verdict.ts'
 
@@ -70,9 +71,12 @@ export function parseStatus(answer: string): Wait | null {
   return { kind: STATUS_KIND[status.status], blocks: status.reason, question: lines.slice(0, -1).join('\n').trim() }
 }
 
+// The defects an agent sends to be dispatched: `to dispatch: <…>`, to the next « — » or the line's end.
+const TO_DISPATCH = /\bto dispatch:.*?(?= — |$)/gm
+
 // An agent's turn text held to the verdict limit before it is relayed: whole under it, else its
 // status line kept whole and the text above it cut, the cut naming the report the text names, or
-// saying it names none.
+// saying it names none. A list to dispatch the cut does not leave whole follows it.
 export function heldReport(answer: string): string {
   const text = answer.trim()
   const short = shorten(text)
@@ -81,7 +85,8 @@ export function heldReport(answer: string): string {
   const status = lines.length > 1 && parseStatus(text) ? lines[lines.length - 1] : ''
   const body = status ? lines.slice(0, -1).join('\n') : text
   const cut = cutAt(body, status ? Math.max(0, VERDICT_LIMIT - status.length - 1) : VERDICT_LIMIT, short.kind === 'cut' ? short.path : null)
-  return status ? `${cut}\n${status}` : cut
+  const lost = (body.match(TO_DISPATCH) ?? []).filter(list => !cut.includes(list))
+  return [cut, ...lost, ...(status ? [status] : [])].join('\n')
 }
 
 // ── The facts of a delivery, read on the repository ──────────────────────────
@@ -110,6 +115,8 @@ export type DeliveryFacts = {
   ciWhy?: string
   /** The pull request and head the agent's verdict line names, if it names one. */
   claimed: { pr: number; head: string } | null
+  /** Set when the verdict line names a pull request of another repository than the checkout's: the checkout's head is not that pull request's to match. */
+  elsewhere?: { checkout: string; named: string }
 }
 
 // The gate's `ci.result` as a word of the facts line. The gate (github's `pr-gate`) is the one
@@ -151,26 +158,59 @@ const repoOfUrl = (url: unknown): string | null => {
   return m?.[1] ?? null
 }
 
+type View = { number?: unknown; headRefOid?: unknown; url?: unknown }
+
+// gh's answer as read, empty when it is none or no JSON.
+const viewOf = (json: string | null): View => {
+  try {
+    return json ? JSON.parse(json) as View : {}
+  } catch {
+    return {}
+  }
+}
+
+// Whether `named` (`owner/name`, or the name alone as a verdict line writes it) is the repository `full`.
+const namesRepo = (named: string, full: string): boolean =>
+  (named.includes('/') ? full : full.slice(full.indexOf('/') + 1)).toLowerCase() === named.toLowerCase()
+
+/*
+ * The delivery's pull request as gh answers for it. gh reads a number in the checkout's repository: when the verdict
+ * line names another one (a delivery spanning two repositories), that answer is another pull request's, or none, and the
+ * named one is read in its own repository. The checkout's repository is the one gh answered in, else its origin's.
+ */
+async function deliveryView(quiet: FactsRun, named: { repo: string; pr: number } | null): Promise<{ view: string | null; elsewhere?: { checkout: string; named: string } }> {
+  // One --json argument, the fields comma-joined: gh reads a second word as a positional.
+  const ask = async (there: readonly string[]) => lineOf(await quiet(['gh', 'pr', 'view', ...(named ? [String(named.pr)] : []), ...there, '--json', 'number,headRefOid,url']))
+  const view = await ask([])
+  if (named === null) return { view }
+  const read = repoOfUrl(viewOf(view).url)
+  if (read !== null && namesRepo(named.repo, read)) return { view }
+  const checkout = read ?? repoOfOrigin(lineOf(await quiet(['git', 'remote', 'get-url', 'origin'])) ?? '') ?? null
+  if (checkout === null || namesRepo(named.repo, checkout)) return { view }
+  const repo = named.repo.includes('/') ? named.repo : `${checkout.slice(0, checkout.indexOf('/'))}/${named.repo}`
+  return { view: await ask(['-R', repo]), elsewhere: { checkout, named: repo } }
+}
+
 // The facts of the delivery `report` claims, every read at once: git's three in the checkout,
-// gh's one on the pull request the verdict line names (verdictOf), else on the branch's, and CI as
+// gh's on the pull request the verdict line names (verdictOf), else on the branch's (deliveryView), and CI as
 // the gate's last reading ci-watch kept for that pull request (`kept`) says it at its head.
 export async function readDeliveryFacts(run: FactsRun, report: string, kept: KeptGate): Promise<DeliveryFacts> {
   const named = verdictOf(report)
   const quiet = (argv: readonly string[], timeoutMs?: number) => run(argv, timeoutMs).catch(() => null)
-  const [status, head, unpushed, view] = await Promise.all([
+  const [status, head, unpushed, delivery] = await Promise.all([
     quiet(['git', 'status', '--porcelain']),
     quiet(['git', 'rev-parse', 'HEAD']),
     quiet(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']),
-    // One --json argument, the fields comma-joined: gh reads a second word as a positional.
-    quiet(['gh', 'pr', 'view', ...(named ? [String(named.pr)] : []), '--json', 'number,headRefOid,url']),
+    deliveryView(quiet, named),
   ])
   const porcelain = status && status.exitCode === 0 ? String(status.stdout ?? '') : null
   return {
     dirty: porcelain === null ? null : porcelain.split('\n').filter(line => line.trim() !== '').length,
     unpushed: countOf(lineOf(unpushed)),
     head: lineOf(head) || null,
-    ...await pullRequestOf(lineOf(view), kept),
+    ...await pullRequestOf(delivery.view, kept),
     claimed: named ? { pr: named.pr, head: named.head } : null,
+    ...(delivery.elsewhere ? { elsewhere: delivery.elsewhere } : {}),
   }
 }
 
@@ -178,12 +218,7 @@ export async function readDeliveryFacts(run: FactsRun, report: string, kept: Kep
 // read has no head to compare the reading with: its CI is unread too, said beside it. A reading that
 // cannot be read is unread, never a missing CI word.
 async function pullRequestOf(json: string | null, kept: KeptGate): Promise<Pick<DeliveryFacts, 'pr' | 'ciWhy'>> {
-  let read: { number?: unknown; headRefOid?: unknown; url?: unknown } = {}
-  try {
-    read = json ? JSON.parse(json) as typeof read : {}
-  } catch {
-    read = {}
-  }
+  const read = viewOf(json)
   if (typeof read.number !== 'number' || typeof read.headRefOid !== 'string') return { pr: null, ciWhy: 'the pull request was not read' }
   const repo = repoOfUrl(read.url)
   let ci: { ci: CiState; why?: string }
@@ -196,30 +231,39 @@ async function pullRequestOf(json: string | null, kept: KeptGate): Promise<Pick<
 }
 
 // What the facts contradict in a claimed delivery: a dirty tree, unpushed commits, a local head
-// that is not the pull request's, a head or a pull request other than the verdict line names.
+// that is not the pull request's, a head or a pull request other than the verdict line names. For a pull
+// request of another repository than the checkout's, the head named is held to that pull request's.
 export function falseClaims(f: DeliveryFacts): string[] {
   const wrong: string[] = []
   if (f.dirty !== null && f.dirty > 0) wrong.push('tree dirty')
   if (f.unpushed !== null && f.unpushed > 0) wrong.push('commits unpushed')
-  if (f.head && f.pr && f.head !== f.pr.head) wrong.push('local head is not the pull request\'s')
-  if (f.claimed && f.head && !f.head.startsWith(f.claimed.head)) wrong.push(`named head ${f.claimed.head} is not the local head`)
+  if (f.elsewhere) {
+    if (f.claimed && f.pr && !f.pr.head.startsWith(f.claimed.head)) wrong.push(`named head ${f.claimed.head} is not #${f.pr.number}'s head`)
+  } else {
+    if (f.head && f.pr && f.head !== f.pr.head) wrong.push('local head is not the pull request\'s')
+    if (f.claimed && f.head && !f.head.startsWith(f.claimed.head)) wrong.push(`named head ${f.claimed.head} is not the local head`)
+  }
   if (f.claimed && f.pr && f.pr.number !== f.claimed.pr) wrong.push(`#${f.claimed.pr} named, #${f.pr.number} read`)
   return wrong
 }
 
 // The facts as the orchestrator receives them, one line: each fact or « unread », and, when they
-// contradict the claimed delivery, what is false said first.
+// contradict the claimed delivery, what is false said first. A pull request of another repository that was
+// not read leaves the named head held to nothing, said first too: a misspelled repository of the checkout's
+// own ends there, and the line never reads as a clean delivery.
 export function factsLine(f: DeliveryFacts): string {
   const h7 = (sha: string) => sha.slice(0, 7)
   const tree = f.dirty === null ? 'tree unread' : f.dirty === 0 ? 'tree clean' : `tree dirty (${f.dirty} paths)`
   const pushed = f.unpushed === null ? 'unpushed unread' : `${f.unpushed} unpushed`
   const head = !f.head ? 'head unread'
+    : f.elsewhere ? `checkout head ${h7(f.head)} (${f.elsewhere.checkout}, not compared), ${f.elsewhere.named}#${f.pr ? `${f.pr.number}'s head ${h7(f.pr.head)}` : `${f.claimed?.pr ?? '?'} unread${f.ciWhy ? `, CI unread (${f.ciWhy})` : ''}`}`
     : !f.pr ? `head ${h7(f.head)}, pull request unread${f.ciWhy ? `, CI unread (${f.ciWhy})` : ''}`
     : f.head === f.pr.head ? `head ${h7(f.head)} = #${f.pr.number}'s head` : `head ${h7(f.head)} ≠ #${f.pr.number}'s head ${h7(f.pr.head)}`
   const ci = f.pr ? `, CI ${f.pr.ci}${f.pr.ciWhy ? ` (${f.pr.ciWhy})` : ''} at ${h7(f.pr.head)}` : ''
   const wrong = falseClaims(f)
   const said = wrong.length > 0 ? `FALSE CLAIM of delivery (${wrong.join('; ')}) — ` : ''
-  return `facts (read by the module): ${said}${tree}, ${pushed}, ${head}${ci}`
+  const unheld = f.elsewhere && !f.pr && f.claimed ? `DELIVERY NOT CHECKED (${f.elsewhere.named}#${f.claimed.pr} not read: named head ${f.claimed.head} is held to nothing) — ` : ''
+  return `facts (read by the module): ${said}${unheld}${tree}, ${pushed}, ${head}${ci}`
 }
 
 // The wait as its file last held it: the current wait, or the one a turn's start

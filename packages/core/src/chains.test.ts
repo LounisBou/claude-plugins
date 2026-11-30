@@ -36,6 +36,7 @@ describe('the chain format', () => {
     assert.equal(chainPath('/s', '/dev/ttys004'), '/s/chains/ttys004.jsonl')
     assert.equal(chainPath('/s', 'ttys004'), '/s/chains/ttys004.jsonl')
     assert.equal(chainTtyOf('ttys004.jsonl'), '/dev/ttys004')
+    assert.equal(chainTtyOf('0.jsonl'), '/dev/pts/0')
     assert.equal(chainTtyOf('.jsonl'), undefined)
     assert.equal(chainTtyOf('ttys004.jsonl.tmp-1'), undefined)
   })

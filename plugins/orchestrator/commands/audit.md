@@ -33,7 +33,7 @@ Usage: `/orchestrator-audit <subject> [--since <date>]`. The subject becomes the
    « unverified » or « API is not available », read `list` and move the tab only if misplaced.
 3. **The spawn's success line is its proof**, read once.
 4. **Tell the operator** in one line: the tab, and the report path. Then carry on with your
-   own work: the auditor messages nobody but an orchestrator he orders it to, and ends by itself.
+   own work: the auditor ends by itself.
 5. **Close its tab yourself** once the auditor has delivered its report and you have relayed
    its verdict to the operator: `iterm-agent.sh close --tty <its tty> --expect-title "Audit: <subject>"`.
    It stays open only on his word.

@@ -14,6 +14,8 @@ import { currentSessionName, parseSessionName } from '../core/names.ts'
 import { logLine } from './module-io.ts'
 import { sessionNameOf, sessionRole } from './supervision.ts'
 import { typedByOperator } from './models-guard.ts'
+import { keepingOn, standingDown } from './succession-standing.ts'
+import { ownOrchestrator } from './todo.ts'
 
 // The nouns naming holds.
 type Held = Host<'plugin' | 'env' | 'process' | 'session' | 'tool' | 'command' | 'prompt' | 'fs' | 'clock' | 'ui'>
@@ -26,6 +28,9 @@ export const RENAME_TOOL = 'rename_session'
 // to end its own session instead, which no refusal reaches: the run is the
 // module's. A session the launcher opened is closed by its successor and never sees this tool.
 export const END_TOOL = 'end_session'
+
+// What end_session answers the predecessor of a held succession.
+export const KEEPS_ON = 'His hold on this succession stands: you stay the orchestrator, and this session does not end.'
 
 // The names a session takes for itself: the two roles a session the operator
 // starts by hand declares. An agent and an auditor are named by the launcher at
@@ -172,6 +177,7 @@ export function register(on: On<Held>): void {
     if (await $.env.get('ORCHESTRATOR_SPAWNED')) {
       return { result: 'this session was opened by the launcher; its successor closes its tab', isError: true }
     }
+    if (await keepingOn($, await $.session.id())) return { result: KEEPS_ON, isError: true }
     ending = true
     return { result: 'This session ends when this turn ends.' }
   }).catch(async ($, e, next) => {
@@ -257,6 +263,8 @@ export function register(on: On<Held>): void {
     // not happen, the turn that ended on the announcement is not followed by one of its own making,
     // so the module starts it, as it does for a session resumed under its name.
     else if (homeAfterTakeover && !ending) {
+      // His hold said after the takeover: this successor stands down, and nothing moves or pushes it.
+      if (await standingDown($, await $.session.id(), () => ownOrchestrator($))) return next(e)
       const done = await moveHome($, hold, '', TAKEN_OVER_TEXT)
       if (done === 'moved') {
         askMoveExit($, hold, 'exit after the move into the home session failed')

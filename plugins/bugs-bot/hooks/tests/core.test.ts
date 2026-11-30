@@ -20,6 +20,13 @@ test('the agent\'s row: its title, case and spacing aside, or followed by more w
   expect(isAgentRow('Agent : Demo Bugs', 'Agent: Demo Bugs')).toBe(true)
 })
 
+test('the agent\'s row under either prefix of its role, whichever the project file carries', () => {
+  expect(isAgentRow('Work: Demo Bugs', 'Agent: Demo Bugs')).toBe(true)
+  expect(isAgentRow('Agent: Demo Bugs 2', 'Work : Demo Bugs')).toBe(true)
+  expect(isAgentRow('Work: other', 'Agent: Demo Bugs')).toBe(false)
+  expect(isAgentRow('Orch: Demo Bugs', 'Work: Demo Bugs')).toBe(false)
+})
+
 test('a tagged orchestrator version is read by its release, never by the directory\'s sort', () => {
   expect(versionAtLeast('0.49.1-2afa38391c2b', '0.46.1')).toBe(true)
   expect(versionAtLeast('0.46.1', '0.46.1')).toBe(true)

@@ -128,6 +128,11 @@ ia.coord_name_on = lambda tty: names.get(tty) if names.get(tty, "").startswith("
 ia.registered_coord_on = lambda tty: ia.coord_name_on(tty) if registered[0] == tty else None
 registered = [""]
 ia.host_cli_on = lambda tty: None
+ia.host_clis_on = lambda tty, strict=False: []
+# The live hosts of the whole machine: none is read, so no orphan is listed nor a chain pruned.
+ia.live_host_ttys = lambda: None
+# No tab of the probe shows a home server: its tty reads no tmux client from the process table.
+ia.tmux_client_socket = lambda tty: ""
 ia.process_config = lambda pid: None
 ia.host_identity = lambda tty: None
 ia.wait_gone = lambda tty, timeout=None: None

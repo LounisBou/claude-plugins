@@ -33,6 +33,11 @@ test('a session carries its role, models, title, project, cost, span and the poi
   })
 })
 
+test('a session whose events carry the role worker reads as an agent\'s', () => {
+  const m = manifestOf([ev('10:00:00', 'session_end', A, { role: 'worker' }), ev('10:00:00', 'session_end', B, { role: 'auditor' })])
+  assert.deepEqual(m.sessions.map(s => s.role), ['agent', 'auditor'])
+})
+
 test('a session\'s role is unknown, not guessed, when neither its end nor its spawn says it', () => {
   const m = manifestOf([ev('10:00:00', 'session_start', A, { model: 'm' })])
   assert.equal(m.sessions[0]?.role, null)

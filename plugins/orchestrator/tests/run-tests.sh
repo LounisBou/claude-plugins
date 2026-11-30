@@ -3450,6 +3450,209 @@ with open('$WORK/aih.out', 'w') as out, contextlib.redirect_stdout(out), context
     except SystemExit as exc:
         code = exc.code or 0
 print('%s|%d' % (code, any('aud-model' in a and 'max' in a and ('--resume', 's-aud-old') in a for a in seen)))")|$(aih_bar)|$(aih_env ORCHESTRATOR_PROJECTS_DIR="$AUDCFG/projects" ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" spawn --dir "$WORK" --prompt p --trust --auditor --of "$AIH0" --title 'Audit: tm' --resume s-aud-old 2>/dev/null | grep -cx 'pair_source=transcript .*s-aud-old.jsonl')"
+  # His hold on a succession (« Pas de succession avant la fin de nos tests ! », 2026-11-30), end to
+  # end on this server: the real spawn records the succession in flight, `succession.sh hold` ends a
+  # takeover wherever it waits, and the predecessor keeps its window, closes its successor and has
+  # its chain back. A state of its own: a chain change prunes the others.
+  HOLDKEPT_STATE="$AUDSTATE"; HOLDKEPT_BOX="$AIHBOX"
+  AUDSTATE="$WORK/hold-state"; mkdir -p "$AUDSTATE/chains"
+  HOLDTYPED="$WORK/hold-typed-box.py"
+  "$py" -c "
+import pathlib, re
+p = pathlib.Path('$AIHBOX')
+pathlib.Path('$HOLDTYPED').write_text(re.sub(r'(\u276f.)\\\\n', r'\1not sent yet\\\\n', p.read_text(), count=1))"
+  AIHBOX="$HOLDTYPED"; aih_reset; AIHBOX="$HOLDKEPT_BOX"
+  HOLDOWN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 pane_id)"
+  printf '{"tab_id":"agent-tab","tty":"/dev/ttys999","owner":"%s"}\n' "$HOLDOWN" > "$AUDSTATE/chains/${AIH0##*/}.jsonl"
+  HOLDWIN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 window_id)"
+  printf '/dev/ttys950 claude --name Orch: parent\n' >> "$WORK/ps-aih.txt"
+  printf '{"tab_id":"%s","tty":"%s","owner":"S-PARENT","resident":true}\n' "$HOLDWIN" "$AIH0" > "$AUDSTATE/chains/ttys950.jsonl"
+  parent_entry() { jq -r '"\(.tty) \(.tab_id) \(.owner) \(.resident)"' "$AUDSTATE/chains/ttys950.jsonl"; }
+  HOLDSPAWN=$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)
+  HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
+  HOLDFLIGHT="$AUDSTATE/succession/Orch: x.flight.json"
+  check "an orchestrator's successor spawn records the succession in flight, and hands it the chain" \
+    "0|no-app|$AIH0 $HOLDS s-aud false|1" \
+    "$HOLDSPAWN|$(jq -r '"\(.from) \(.to) \(.session) \(.landed)"' "$HOLDFLIGHT")|$(grep -c ttys999 "$AUDSTATE/chains/${HOLDS##*/}.jsonl")"
+  check "the entry naming its tab in its own orchestrator's chain follows the successor" \
+    "$HOLDS tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 3 window_id) S-PARENT true" "$(parent_entry)"
+  hold_succ() { aih_env ORCHESTRATOR_SELF_TTY="$HOLDS" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$HOLDSP" "$@"; }
+  hold_pred() { aih_env ORCHESTRATOR_SELF_TTY="$AIH0" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$(pane_of 0 pane_id)" "$@"; }
+  hold_say() { aih_env bash "$ROOT/skills/orchestrator/scripts/succession.sh" "$@" --name 'Orch: x'; }
+  HOLDBAR="Orch: x⏎Agent: one⏎Agent: two⏎Orch: x"
+  # The successor's takeover waits on the text in the predecessor's box; the hold is said meanwhile.
+  hold_succ env ORCHESTRATOR_INPUT_WAIT=90 bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1 &
+  HOLDPID=$!
+  HOLDN=0; while [ "$HOLDN" -lt 150 ] && ! grep -q 'holds text' "$WORK/hold-takeover.out"; do sleep 0.2; HOLDN=$((HOLDN + 1)); done
+  hold_say hold 'no succession before the tests end' > /dev/null
+  wait "$HOLDPID"; HOLDRC=$?
+  check "a hold said while a takeover waits ends it, window 0 and every window kept" "1|3|1|0|$HOLDBAR" \
+    "$(grep -c 'holds text' "$WORK/hold-takeover.out")|$HOLDRC|$(grep -c '^ERROR: takeover: refused: his hold on this succession: « no succession before the tests end »' "$WORK/hold-takeover.out")|$(grep -c '^took window 0' "$WORK/hold-takeover.out")|$(aih_bar)"
+  hold_succ bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  check "a takeover started under the hold waits on nothing" "3|0|$HOLDBAR" \
+    "$HOLDRC|$(grep -c 'holds text' "$WORK/hold-takeover.out")|$(aih_bar)"
+  hold_succ bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-close.out" 2>&1; HOLDRC=$?
+  check "and a close of the predecessor is refused the same, from a tab's successor as from a window's" "3|1|$HOLDBAR" \
+    "$HOLDRC|$(grep -c '^ERROR: close: refused: his hold on this succession' "$WORK/hold-close.out")|$(aih_bar)"
+  hold_succ bash "$AGENT" close --tty "$AIH0" --expect-title 'x' > "$WORK/hold-close.out" 2>&1; HOLDRC=$?
+  HOLDPART="$HOLDRC|$(grep -c '^ERROR: close: refused: his hold on this succession' "$WORK/hold-close.out")"
+  hold_succ bash "$AGENT" close --tty "$AIH0" > "$WORK/hold-close.out" 2>&1; HOLDRC=$?
+  check "a close naming part of the title, or none, reads his hold all the same" "3|1|3|1|$HOLDBAR" \
+    "$HOLDPART|$HOLDRC|$(grep -c '^ERROR: close: refused: his hold on this succession' "$WORK/hold-close.out")|$(aih_bar)"
+  HOLDSPAWN=$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)
+  check "no successor is spawned under the hold" "1|no-app|1|$HOLDBAR" \
+    "$HOLDSPAWN|$(grep -c '^ERROR: spawn: refused: his hold on this succession' "$WORK/aih.err")|$(aih_bar)"
+  check "the predecessor's own hold names the successor to close" "1" \
+    "$(aih_env bash "$ROOT/skills/orchestrator/scripts/succession.sh" hold 'again' --name 'Orch: x' | grep -c "close --tty $HOLDS --expect-title")"
+  # Its checkout may be the predecessor's own: what a close does to a checkout is recorded, not run.
+  HOLDCLOSE=$(hold_pred "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+touched = []
+m.host_cli_cwd = lambda tty: '$WORK'
+m.checkout_of = lambda cwd: cwd
+m.delete_checkout = lambda path: touched.append('deleted')
+m.mark_kept = lambda path: touched.append('marked')
+m.cmd_close(m.args_from_line('close', ['--tty', '$HOLDS', '--expect-title', 'Orch: x']))
+print('checkout %s' % (','.join(touched) or 'untouched'))" 2>/dev/null)
+  check "the predecessor closes its successor: its chain back under its own key, the succession over, no checkout touched" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|$HOLDOWN|true" \
+    "$(printf '%s\n' "$HOLDCLOSE" | grep -cx "closed 1 session on $HOLDS")|$(printf '%s\n' "$HOLDCLOSE" | grep -cx 'checkout untouched')|$(aih_bar)|$(jq -r 'select(.tty == "/dev/ttys999") | .owner' "$AUDSTATE/chains/${AIH0##*/}.jsonl")|$(jq -r .landed "$HOLDFLIGHT")"
+  check "and comes back to the predecessor once its cancelled successor is closed" "$AIH0 $HOLDWIN S-PARENT true" "$(parent_entry)"
+  # No flight in the air names the predecessor now, then none at all: its name alone finds the hold.
+  hold_other() { aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 "$@"; }
+  hold_other bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-close.out" 2>&1; HOLDRC=$?
+  HOLDPART="$HOLDRC|$(grep -c '^ERROR: close: refused: his hold on this succession' "$WORK/hold-close.out")"
+  mv "$HOLDFLIGHT" "$WORK/hold-flight.kept"
+  hold_other bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-close.out" 2>&1; HOLDRC=$?
+  check "under his hold, a close of the orchestrator with no flight to name it keeps it" "3|1|3|1|Orch: x⏎Agent: one⏎Agent: two" \
+    "$HOLDPART|$HOLDRC|$(grep -c '^ERROR: close: refused: his hold on this succession' "$WORK/hold-close.out")|$(aih_bar)"
+  mv "$WORK/hold-flight.kept" "$HOLDFLIGHT"
+  # Released, a succession runs to its end; a hold said at the last moment, once every wait is over,
+  # still keeps the window.
+  hold_say release 'the tests are over' > /dev/null
+  # A home, the chain of its window 0 written whatever pty it gets: the predecessor holding one
+  # agent in a tab, its box `$1`'s.
+  hold_home() {
+    AIHBOX="$1"; aih_reset; AIHBOX="$HOLDKEPT_BOX"
+    rm -f "$AUDSTATE"/chains/*.jsonl
+    HOLDOWN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 pane_id)"
+    printf '{"tab_id":"agent-tab","tty":"/dev/ttys999","owner":"%s"}\n' "$HOLDOWN" > "$AUDSTATE/chains/${AIH0##*/}.jsonl"
+    aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto > /dev/null
+    HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
+  }
+  hold_home "$HOLDKEPT_BOX"
+  HOLDLAST=$(hold_succ "$py" -c "
+import subprocess, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+def late(tty):
+    subprocess.run(['bash', '$ROOT/skills/orchestrator/scripts/succession.sh', 'hold', 'stop', '--name', 'Orch: x'], capture_output=True, check=True)
+    return ''
+m.conversation_of = late
+try:
+    m.cmd_takeover(m.args_from_line('takeover', ['--tty', '$AIH0', '--expect-title', 'Orch: x']))
+except SystemExit as exc:
+    print('exit %s' % exc.code)" 2>/dev/null)
+  check "a hold said once the takeover's waits are over still keeps window 0" "1|0|Orch: x⏎Agent: one⏎Agent: two⏎Orch: x" \
+    "$(printf '%s\n' "$HOLDLAST" | grep -cx 'exit 3')|$(printf '%s\n' "$HOLDLAST" | grep -c '^took window 0')|$(aih_bar)"
+  # His release lifts the hold alone: the successor it cancelled takes nothing over, closes no
+  # predecessor, no other starts beside it, and its close still hands its chain back.
+  hold_say release 'go' > /dev/null
+  printf '%s claude --name Orch: x\n' "$HOLDS" >> "$WORK/ps-aih.txt"
+  cancelled_refusal() { grep -c "^$1.*cancelled by his hold" "$WORK/hold-takeover.out"; }
+  hold_succ bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  HOLDPART="$HOLDRC|$(cancelled_refusal 'ERROR: takeover: refused:')"
+  hold_succ bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  HOLDPART="$HOLDPART|$HOLDRC|$(cancelled_refusal 'ERROR: close: refused:')"
+  HOLDSPAWN=$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)
+  check "released, a successor his hold cancelled takes nothing over, closes no predecessor, and no other starts beside it" \
+    "3|1|3|1|1|no-app|1|$HOLDBAR" \
+    "$HOLDPART|$HOLDSPAWN|$(grep -c '^ERROR: spawn: refused: .*cancelled by his hold.*still runs' "$WORK/aih.err")|$(aih_bar)"
+  # Its host leaves the table with its window: the close's proof reads it gone.
+  grep -v "^$HOLDS " "$WORK/ps-aih.txt" > "$WORK/ps-aih.kept"; mv "$WORK/ps-aih.kept" "$WORK/ps-aih.txt"
+  # What a close does to a checkout is recorded, not run: prints the close's lines, then the checkout's fate.
+  hold_close_succ() { hold_pred "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+touched = []
+m.host_cli_cwd = lambda tty: '$WORK'
+m.checkout_of = lambda cwd: cwd
+m.delete_checkout = lambda path: touched.append('deleted')
+m.mark_kept = lambda path: touched.append('marked')
+m.cmd_close(m.args_from_line('close', ['--tty', '$HOLDS', '--expect-title', 'Orch: x']))
+print('checkout %s' % (','.join(touched) or 'untouched'))" 2>/dev/null; }
+  handed() { local n; n=$(grep -c ttys999 "$AUDSTATE/chains/$1.jsonl" 2>/dev/null); echo "${n:-0}"; }
+  HOLDCLOSE=$(hold_close_succ)
+  check "closed after the release, the cancelled successor still hands its chain back" \
+    "1|checkout untouched|1|true" \
+    "$(printf '%s\n' "$HOLDCLOSE" | grep -cx "closed 1 session on $HOLDS")|$(printf '%s\n' "$HOLDCLOSE" | grep -x 'checkout .*')|$(handed "${AIH0##*/}")|$(jq -r .landed "$HOLDFLIGHT")"
+  hold_home "$HOLDKEPT_BOX"
+  HOLDCLOSE=$(hold_close_succ)
+  check "the close of a successor nothing held hands nothing back, ends its checkout as any close and ends the succession" \
+    "1|checkout deleted|0|1|true" \
+    "$(printf '%s\n' "$HOLDCLOSE" | grep -cx "closed 1 session on $HOLDS")|$(printf '%s\n' "$HOLDCLOSE" | grep -x 'checkout .*')|$(handed "${AIH0##*/}")|$(handed "${HOLDS##*/}")|$(jq -r .landed "$HOLDFLIGHT")"
+  # What he types in the successor's own tab: the launcher reads its transcript, what the session
+  # has not read yet, and its prompt box.
+  HOLDPROJ="$WORK/hold-projects"; mkdir -p "$HOLDPROJ/p"
+  hold_tr() { rm -f "$HOLDPROJ/p/s-succ.jsonl"; "$py" -c "
+import datetime, json, sys, time
+def at(s):
+    return datetime.datetime.fromtimestamp(time.time() + s, datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+with open('$HOLDPROJ/p/s-succ.jsonl', 'a') as fh:
+    for word in sys.argv[1:]:
+        kind, when, text = word.split('@', 2)
+        entry = {'type': 'queue-operation', 'operation': 'enqueue', 'timestamp': at(int(when)), 'content': text} if kind == 'queued' else {'type': 'user', 'timestamp': at(int(when)), 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't', 'content': text}]}}
+        fh.write(json.dumps(entry) + chr(10))
+" "$@"; }
+  own_queue() { "$py" -c "
+import datetime, json
+at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+open('$HOLDPROJ/p/s-succ.jsonl', 'a').write(json.dumps({'type': 'queue-operation', 'operation': 'enqueue', 'timestamp': at, 'content': 'annule la succession'}) + chr(10))"; }
+  succ_own() { hold_succ env CLAUDE_CODE_SESSION_ID=s-succ ORCHESTRATOR_PROJECTS_DIR="$HOLDPROJ" "$@"; }
+  typed_here() { grep -c "^ERROR: $1: refused: he typed in this tab.*«annule la succession»" "$WORK/hold-takeover.out"; }
+  hold_home "$HOLDTYPED"
+  hold_tr result@-20@ok
+  succ_own env ORCHESTRATOR_INPUT_WAIT=90 bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1 &
+  HOLDPID=$!
+  HOLDN=0; while [ "$HOLDN" -lt 150 ] && ! grep -q 'holds text' "$WORK/hold-takeover.out"; do sleep 0.2; HOLDN=$((HOLDN + 1)); done
+  own_queue
+  wait "$HOLDPID"; HOLDRC=$?
+  check "a stop he types in the successor's tab while its takeover waits ends it, every window kept" "1|3|1|$HOLDBAR" \
+    "$(grep -c 'holds text' "$WORK/hold-takeover.out")|$HOLDRC|$(typed_here takeover)|$(aih_bar)"
+  hold_home "$HOLDKEPT_BOX"
+  hold_tr result@-20@ok 'queued@-5@annule la succession'
+  succ_own bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  HOLDPART="$HOLDRC|$(typed_here takeover)"
+  succ_own bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  check "what he queued there before the command, still unread, ends a takeover and a close of the predecessor" "3|1|3|1|$HOLDBAR" \
+    "$HOLDPART|$HOLDRC|$(typed_here close)|$(aih_bar)"
+  hold_tr result@-20@ok
+  aihsrv respawn-pane -k -t "$HOLDSP" "$py $HOLDTYPED"
+  HOLDS=$(pane_of 3 pane_tty)
+  HOLDN=0; while [ "$HOLDN" -lt 50 ] && ! aihsrv capture-pane -p -t "$HOLDSP" | grep -q 'not sent yet'; do sleep 0.2; HOLDN=$((HOLDN + 1)); done
+  succ_own env ORCHESTRATOR_INPUT_WAIT=2 bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  check "text he has not sent in the successor's own box keeps the predecessor's window" "3|1|$HOLDBAR" \
+    "$HOLDRC|$(grep -c "^ERROR: takeover: refused: the prompt on $HOLDS still holds text" "$WORK/hold-takeover.out")|$(aih_bar)"
+  # A hold that cannot be read refuses all three, nothing done.
+  hold_home "$HOLDKEPT_BOX"
+  mkdir "$AUDSTATE/succession/Orch: x.hold.json"
+  unread_refusal() { grep -c "^ERROR: $1: refused: whether his hold on a succession stands cannot be read" "$2"; }
+  succ_own bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  succ_own bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-close.out" 2>&1; HOLDRC="$HOLDRC|$?"
+  HOLDSPAWN=$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)
+  check "a hold that cannot be read refuses the takeover, the close and the spawn, nothing done" "1|1|1|1|1|no-app|1|$HOLDBAR" \
+    "$HOLDRC|$(unread_refusal takeover "$WORK/hold-takeover.out")|$(unread_refusal close "$WORK/hold-close.out")|$HOLDSPAWN|$(unread_refusal spawn "$WORK/aih.err")|$(aih_bar)"
+  rmdir "$AUDSTATE/succession/Orch: x.hold.json"
+  # What he typed before the session's last read is read already: this takeover goes.
+  hold_tr 'queued@-30@vas-y' result@-20@ok
+  succ_own bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1
+  check "released, the takeover takes window 0 and the succession is recorded as over" "1|true" \
+    "$(grep -c '^took window 0' "$WORK/hold-takeover.out")|$(jq -r .landed "$HOLDFLIGHT")"
+  AUDSTATE="$HOLDKEPT_STATE"
+  pkill -f "$HOLDTYPED" 2>/dev/null
   aihsrv2 kill-server 2>/dev/null
   aihsrv kill-server 2>/dev/null
   pkill -fx "sleep $AIHMARK" 2>/dev/null
@@ -6890,6 +7093,82 @@ ia.tmux_out = lambda args, what: ('─' * 40 + '\n❯\u00a0\n' + '─' * 40) if 
 ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))" 2>&1)
 check "a successor's takeover ends its predecessor's host before it takes window 0" "1|1|gone" \
   "$(printf '%s' "$out" | grep -c "SIGKILL sent to $st")|$(printf '%s' "$out" | grep -c '^took window 0')|$(alive "$st")"
+# A Linux pty's chain file is named by its number: it stands for /dev/pts/<n>, never /dev/<n>.
+res=$(ORCHESTRATOR_STATE_DIR="$WORK/pts-state" ipy "
+import os
+os.makedirs(ia.CHAINS_DIR, exist_ok=True)
+for n in ('0', '7'):
+    open(os.path.join(ia.CHAINS_DIR, n + '.jsonl'), 'w').write('{\"tab_id\":\"t%s\",\"tty\":\"/dev/pts/9\"}\n' % n)
+ia.live_host_ttys = lambda: {'/dev/pts/0'}
+ia.session_name_on = lambda tty: 'Orch: x'
+ia.home_of_tab = lambda tty, strict=False: ''
+ia.chain_prune(set())
+print('%s|%s' % (','.join(sorted(os.listdir(ia.CHAINS_DIR))), ','.join('%s=%s' % kv for kv in sorted(ia.chain_holders().items()))))
+" 2>&1)
+check "a Linux pty's chain is kept while its host runs, and read back as that pty's; a dead one goes" "0.jsonl|t0=/dev/pts/0" "$res"
+# His hold said while a takeover waits for the predecessor's « handed over » ends that wait too.
+HOLDHO="$WORK/hold-handover"; mkdir -p "$HOLDHO"; printf '{"type":"user","message":{"content":"x"}}\n' > "$HOLDHO/transcript.jsonl"
+res=$(ORCHESTRATOR_STATE_DIR="$HOLDHO" ipy "
+ia.transcript_on = lambda tty: '$HOLDHO/transcript.jsonl'
+path = ia.read_succession('takeover', 'read', 'Orch: x')['holdPath']
+ia.watch_hold('takeover', 'Orch: x', path)
+polls = []
+def said(seconds):
+    polls.append(1)
+    if len(polls) > 3:
+        raise RuntimeError('still waiting')
+    import os
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, 'w').write('{\"v\":1,\"words\":\"hold it\",\"at\":\"T\"}')
+try:
+    print(ia.await_handover('/dev/ttys966', idle=10**9, sleep=said))
+except SystemExit as exc:
+    print('exit %s after %d poll(s)' % (exc.code, len(polls)))
+" 2>/dev/null)
+check "a hold ends a takeover's wait for the predecessor's handed over" "exit 3 after 1 poll(s)" "$res"
+
+# A close of a succession's predecessor, a tab's successor closing it: his hold, said while the
+# close waits on the text in the box or once that wait is over, keeps the tab. And the close of a tab
+# that shows a home server records the succession as over.
+HOLDCL="$WORK/hold-close-unit"
+hold_close_sim() { ORCHESTRATOR_STATE_DIR="$HOLDCL/$1" ORCHESTRATOR_INPUT_WAIT=4 ipy "
+import subprocess
+ia.node_answer(ia.SUCCESSION_STATE, ('fly', 'Orch: x', '/dev/ttys966', '/dev/ttys967', 's-pred', '', '', '', ''))
+def say():
+    subprocess.run(['bash', '$ROOT/skills/orchestrator/scripts/succession.sh', 'hold', 'stop', '--name', 'Orch: x'], capture_output=True, check=True)
+reads, closed = [], []
+class Tab:
+    def prompt_lines(self, tty):
+        reads.append(1)
+        if len(reads) == 1:
+            say()
+        return ['─' * 40, '❯\u00a0not sent yet', '─' * 40]
+ia.INPUT_POLL = 0.2
+ia.pane_tab_tty = lambda tty: tty
+ia.close_host_tty = lambda tty: ('orch-h' if '$1' == 'home' else None, [], tty)
+ia.terminal_for = lambda tty: Tab()
+ia.take_predecessors_place = lambda *a: None
+ia.read_order = lambda: None
+ia.host_cli_on = lambda tty: None
+ia.host_cli_cwd = lambda tty: None
+ia.host_clis_on = lambda tty, strict=False: [] if '$1' == 'home' else ['1']
+ia.conversation_of = lambda tty: ''
+ia.close_tab = lambda tty, expect: closed.append(tty)
+ia.close_home_tab = lambda tty, *a: closed.append(tty)
+if '$1' == 'after':
+    ia.await_unsent = lambda *a, **k: say() or False
+code = 0
+try:
+    ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))
+except SystemExit as exc:
+    code = exc.code
+print('exit=%s closed=%d early=%d' % (code, len(closed), len(reads) < 3))" 2>&1; }
+hold_closed() { res=$(hold_close_sim "$1"); printf '%s|%s' "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his hold on this succession: « stop »')" "$(printf '%s\n' "$res" | grep '^exit=')"; }
+check "a hold said while the close of a predecessor waits on his box ends that wait at once, the tab kept" \
+  "1|exit=3 closed=0 early=1" "$(hold_closed during)"
+check "and one said once that wait is over still keeps the tab" "1|exit=3 closed=0 early=1" "$(hold_closed after)"
+check "the close of a predecessor's tab that shows a home server records the succession as over" "0|exit=0 closed=1 early=1|true" \
+  "$(hold_closed home)|$(jq -r .landed "$HOLDCL/home/succession/Orch: x.flight.json")"
 # A takeover kills its predecessor only on its « handed over », read on its transcript after the
 # « takeover confirmed » it answers, or on a transcript left idle; it never claims a hand-over it
 # did not read, and it waits while the predecessor still writes.
@@ -6978,13 +7257,14 @@ print(ia.conversation_of('/dev/ttys966'))" 2>&1)
 check "the launcher reads a session's conversation on its tty, and says why when it cannot" \
   "1|1|1|2|1" \
   "$(printf '%s\n' "$res" | grep -c '^conversation: the end of the conversation')|$(printf '%s\n' "$res" | grep -c 'operator: CONV-ASK')|$(printf '%s\n' "$res" | grep -c 'CONV-ANSWER')|$(printf '%s\n' "$res" | grep -c '^conversation:')|$(printf '%s\n' "$res" | grep -c '^conversation: not read (no table)$')"
+printf '%s\n' '{"type":"assistant","timestamp":"2026-11-20T15:00:05.000Z","message":{"model":"m","content":[{"type":"text","text":"ok"}]}}' > "$WORK/conv-own.jsonl"
 CVS="$WORK/conv-surrogate.jsonl"
 printf '%s\n' '{"type":"user","timestamp":"2026-11-20T15:00:00.000Z","origin":{"kind":"human"},"message":{"content":"SURR-ASK"}}' \
   '{"type":"assistant","timestamp":"2026-11-20T15:00:05.000Z","message":{"model":"m","content":[{"type":"text","text":"x\ud83dy SURR-ANSWER"}]}}' > "$CVS"
 # A takeover whose predecessor's session is read as `kind` says: `late` makes the session
 # unreadable once the window is killed, `boom` makes the read raise.
 conv_takeover() {
-  CONV_KIND="$1" CONV_FILE="$2" ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
+  CONV_KIND="$1" CONV_FILE="$2" CONV_OWN="$WORK/conv-own.jsonl" ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
 import os
 P = ia.Pane
 killed = []
@@ -7008,7 +7288,9 @@ ia.host_identity = lambda tty: None
 ia.wait_gone = lambda *a, **k: None
 ia.await_handover = lambda tty: 'takeover: « handed over » read'
 ia.rotated_session = sid
-ia.transcript_of_session = lambda s: os.environ['CONV_FILE']
+# Its own transcript, where he typed nothing: what he types in its tab is read and finds nothing.
+os.environ['CLAUDE_CODE_SESSION_ID'] = 's-own'
+ia.transcript_of_session = lambda s: os.environ['CONV_OWN'] if s == 's-own' else os.environ['CONV_FILE']
 ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))"
 }
 res=$(conv_takeover ok "$CVT" 2>&1)
@@ -7024,6 +7306,38 @@ check "a takeover whose conversation cannot be read still kills and takes window
 res=$(conv_takeover ok "$CVS" 2>&1)
 check "a takeover whose transcript holds a lone surrogate prints its conversation and takes window 0" "1|1" \
   "$(printf '%s\n' "$res" | grep -c 'SURR-ANSWER')|$(printf '%s\n' "$res" | grep -c '^took window 0')"
+# A rename changes the session's name, never its window's: a takeover takes the title of either,
+# and reads his hold under the session's name, where `succession.sh hold` writes it.
+RENAMED="$WORK/renamed-takeover"; mkdir -p "$RENAMED/cfg/sessions" "$RENAMED/state"
+printf '/dev/ttys966 999999966 a-host --name Orch: old\n' > "$RENAMED/ps.txt"
+printf '{"sessionId":"s-pred","name":"Orch: new"}\n' > "$RENAMED/cfg/sessions/999999966.json"
+renamed_takeover() { ORCHESTRATOR_PS_TABLE="$RENAMED/ps.txt" CLAUDE_CONFIG_DIR="$RENAMED/cfg" ORCHESTRATOR_STATE_DIR="$RENAMED/state" ipy "
+P = ia.Pane
+class Home:
+    def window_of(self, tty, what):
+        return P('home', '0', '@1', '%1', tty, 'Orch: old', '') if tty == '/dev/ttys966' \\
+            else P('home', '2', '@3', '%3', tty, 'Orch: new', '')
+    def kill(self, window, what): pass
+    def survives(self, stable_id): return False
+    def stable_id(self, window): return 'tmux:s:' + window
+    def session(self): return 'home'
+ia.TmuxTerminal = Home
+ia.in_home_session = lambda: True
+ia.self_tty = lambda: '/dev/ttys967'
+ia.tmux_out = lambda args, what: ('─' * 40 + '\\n❯\\u00a0\\n' + '─' * 40) if 'capture-pane' in args else '0'
+ia.host_identity = lambda tty: None
+ia.wait_gone = lambda *a, **k: None
+ia.await_handover = lambda tty: 'takeover: « handed over » read'
+ia.conversation_of = lambda tty: ''
+ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', '$1']))" 2>&1; }
+renamed_took() { res=$(renamed_takeover "$1"); rc=$?; printf '%s|%s|%s' "$rc" "$(printf '%s\n' "$res" | grep -c '^took window 0')" "$(printf '%s\n' "$res" | grep -c "$2")"; }
+check "a takeover after the predecessor's rename takes the session's name, and still its window's" "0|1|0 0|1|0" \
+  "$(renamed_took 'Orch: new' '^ERROR') $(renamed_took 'Orch: old' '^ERROR')"
+check "and refuses a title neither of them holds" "1|0|1" \
+  "$(renamed_took 'Orch: other' "^ERROR: takeover: refused: the window on /dev/ttys966 is named 'Orch: old'")"
+ORCHESTRATOR_STATE_DIR="$RENAMED/state" bash "$ROOT/skills/orchestrator/scripts/succession.sh" hold 'not now' --name 'Orch: new' > /dev/null
+check "and his hold, written under the new name, still keeps window 0" "3|0|1 3|0|1" \
+  "$(renamed_took 'Orch: new' '^ERROR: takeover: refused: his hold on this succession: « not now »') $(renamed_took 'Orch: old' '^ERROR: takeover: refused: his hold on this succession: « not now »')"
 # The takeover text tells its reader to show the operator what the conversation leaves pending.
 check "step 1 of the succession brief has its reader show the operator, verbatim, what a conversation section leaves pending" "1" \
   "$(awk '/^1\. /{f=1} /^2\. /{f=0} f' "$SUCC" | tr '\n' ' ' | tr -s ' ' | grep -oF -- 'Show him verbatim what any `conversation:` section leaves pending' | wc -l | tr -d ' ')"
@@ -9323,6 +9637,10 @@ printf '/dev/ttys900 claude --name Audit neutre : f\n' > "$NEUTRALPS"
 printf '/dev/ttys900 claude --name Agent: f\n' > "$AGENTPS"
 check "a wake from a session named otherwise is refused before any tab exists, the orchestrator's still goes" "1|0|1|0" \
   "$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")|$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c '^launch=')|$(orchp "$AGENTPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an agent never wakes an orchestrator")|$(orchp "$ORCHPS" --title 'Orch: x' --wake --model a-model --effort high >/dev/null 2>&1; echo $?)"
+WORKPS="$WORK/ps-workcaller.txt"
+printf '/dev/ttys900 claude --name Work: f\n' > "$WORKPS"
+check "a Work: caller's wake is an agent's, never read as an auditor's" "1|0" \
+  "$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an agent never wakes an orchestrator")|$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")"
 # A coordinator opened by hand and renamed carries a readable name that is not `Coord: `;
 # only its own record places it on the tty. The auditor guard reads that record too.
 RENSTATE="$WORK/orchstate-renamed"; mkdir -p "$RENSTATE/chains"
@@ -10785,7 +11103,10 @@ printf '%s\n' '$1	0	@0	%0	/dev/ttys900	Orch: home	✳ Orch: home' '$1	1	@1	%1	/d
   '$1	2	@2	%2	/dev/ttys902	Agent: two	⠂ Agent: two' '$2	0	@3	%3	/dev/ttys950	other	✳ elsewhere' \
   '$1	9	@4	%4	/dev/ttys903	Orch: home	✳ Orch: home' > "$TR/panes"
 rm -f "$TR/calls"
-out=$(heir takeover --tty /dev/ttys900 --expect-title "Orch: home" 2>&1)
+# Its own transcript, where he typed nothing: what he types in its window is read and finds nothing.
+mkdir -p "$WORK/heir-projects/p"
+printf '%s\n' '{"type":"assistant","timestamp":"2026-11-20T15:00:05.000Z","message":{"model":"m","content":[{"type":"text","text":"ok"}]}}' > "$WORK/heir-projects/p/s-heir.jsonl"
+out=$(CLAUDE_CODE_SESSION_ID=s-heir ORCHESTRATOR_PROJECTS_DIR="$WORK/heir-projects" heir takeover --tty /dev/ttys900 --expect-title "Orch: home" 2>&1)
 # No transcript of the predecessor is found here: the line says no « handed over » was read.
 check "takeover kills window 0 by its id, proved gone, and moves the successor to index 0 detached" \
   "takeover: no transcript of the session on /dev/ttys900 was found: no « handed over » read
@@ -10899,6 +11220,133 @@ check "nothing but blanks reads as nothing" '[]' \
 # line says the check was skipped rather than passed.
 check "the dry run skips the reading and says so" "1" \
   "$(shaped --title 'Agent: x' | grep -c '^mode_check=skipped$')"
+
+echo "== iterm-agents: a home server's tab bar reaches every tab =="
+# Fifteen windows on an 80-column bar, which shows six. The mouse reaches a server through its
+# client's terminal alone: a second throwaway tmux holds that terminal, is sent the reports a
+# terminal sends, and its capture is the bar as drawn.
+if command -v tmux >/dev/null 2>&1; then
+  TABSRV="suite-tabs-$$-home"; TABTERM="suite-tabs-$$-term"
+  tabsrv() { env -u TMUX -u TMUX_PANE tmux -u -L "$TABSRV" "$@"; }
+  tabterm() { env -u TMUX -u TMUX_PANE tmux -u -L "$TABTERM" "$@"; }
+  tabbar() { tabterm capture-pane -p -t term | tail -1; }
+  tabcur() { tabsrv display -p -t home '#{window_index}'; }
+  # <button> <column> [M|m]: one SGR report on the status line, the last of the 12 rows. 0 is the
+  # left button (M pressed, m released), 64 and 65 the wheel up and down.
+  tabmouse() { tabterm send-keys -t term -l "$(printf '\033[<%s;%s;12%s' "$1" "$(($2 + 1))" "${3:-M}")"; }
+  tabclick() { tabmouse 0 "$1" M; tabmouse 0 "$1" m; }
+  tabwait() {  # <window>: the selected window once it is that one, or what it still is after 3 s
+    local i=0
+    while [ "$(tabcur)" != "$1" ] && [ $i -lt 60 ]; do sleep 0.05; i=$((i+1)); done
+    tabcur
+  }
+  tabdrawn() {  # <pattern>: the bar once it matches, or as it is after 3 s
+    local i=0
+    while ! tabbar | grep -q -- "$1" && [ $i -lt 60 ]; do sleep 0.05; i=$((i+1)); done
+    tabbar
+  }
+  tabselect() { tabsrv select-window -t "home:$1"; tabdrawn "$2" >/dev/null; }
+  tabsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Tab-00' -x 80 -y 12 'sleep 600'
+  for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do tabsrv new-window -d -t home: -n "Tab-$i" 'sleep 600'; done
+  tabterm -f /dev/null new-session -d -s term -x 80 -y 12 "env -u TMUX TERM=xterm-256color tmux -u -L $TABSRV attach -t home"
+  tabterm set -g status off
+  tabdrawn 'Tab-00' >/dev/null
+
+  tabselect 7 '^<.*Tab-07.*>$'
+  tabclick 0; tableft=$(tabwait 6)
+  sleep 0.7; tabclick 79; tabright=$(tabwait 7)
+  check "a click on the < marker selects the tab before, one on the > marker the tab after" "6|7" "$tableft|$tabright"
+
+  # From the first tab, the > marker is clicked while it is drawn, then back with the < one: each
+  # name the bar showed on the way is kept.
+  tabwalk() {  # <column> <marker at that end of the bar>
+    local i=0 at
+    while at=$(tabcur); tabbar | grep -q -- "$2" && [ $i -lt 20 ]; do
+      tabclick "$1"; [ "$(tabwait $((at + $3)))" != "$at" ] || break
+      sleep 0.1; tabbar >> "$WORK/tabs-seen.txt"; i=$((i+1))
+    done
+  }
+  : > "$WORK/tabs-seen.txt"
+  tabselect 0 'Tab-00.*>$'
+  tabwalk 79 '>$' 1; tabend=$(tabbar)
+  check "by the > marker every tab is shown, up to the last one, where the marker goes" "15|1|0" \
+    "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c 'Tab-14 *$')|$(printf '%s' "$tabend" | grep -c '>$')"
+  : > "$WORK/tabs-seen.txt"
+  tabselect 14 '^<.*Tab-14'
+  tabwalk 0 '^<' -1; tabend=$(tabbar)
+  check "and back by the < marker, down to the first one" "15|1" \
+    "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c '^ Tab-00')"
+
+  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  tabclick 0; tabclick 0; tabclick 0
+  check "three quick clicks on a marker move three tabs" "4" "$(tabwait 4)"
+
+  # The gap between two tabs is outside every range, as a marker is. One is clicked on each side of
+  # the current tab, then the tab beside the second, which shows the clicks do arrive. tmux 3.4 ends
+  # each range one column late (format-draw.c, `cx + 1`), on the separator's first column, which is
+  # that tab's there: the gap is widened to two columns, and the second one is clicked.
+  tabgap() { tabbar | awk -v name="$1" '{ print index($0, name) - 3 }'; }  # the column left of that tab's block
+  tabsep=$(tabsrv show -gwv window-status-separator)
+  tabsrv set -gw window-status-separator '  '
+  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  gapleft=$(tabgap Tab-07); gapright=$(tabgap Tab-08)
+  tabclick "$gapleft"; sleep 0.5; w1=$(tabcur); sleep 0.2
+  tabclick "$gapright"; sleep 0.5; w2=$(tabcur); sleep 0.2
+  tabclick $((gapright + 2)); w3=$(tabwait 8)
+  check "a click on a gap between two tabs moves nothing, one on the tab beside it selects it" "7|7|8" "$w1|$w2|$w3"
+  tabsrv set -gw window-status-separator "$tabsep"
+
+  tabselect 7 '^<.*Tab-07.*>$'
+  tabmouse 64 0; w1=$(tabwait 6); tabmouse 65 79; w2=$(tabwait 7)
+  tabmouse 65 0; w3=$(tabwait 8); tabmouse 64 79; w4=$(tabwait 7)
+  check "the wheel over either marker moves one tab, up to the left and down to the right" "6|7|8|7" "$w1|$w2|$w3|$w4"
+
+  # A pane in copy mode with vi keys reads that table first: a catch-all there takes every mouse
+  # key the table does not name, which tmux would otherwise look up in the root table.
+  tabsrv bind -T copy-mode-vi Any display-message -d 1 taken
+  tabsrv set -w -t home:7 mode-keys vi
+  tabinview() { tabselect 7 '^<.*Tab-07.*>$'; tabsrv copy-mode -t home:7; sleep 0.7; }
+  tabinview; tabclick 0; w1=$(tabwait 6)
+  tabinview; tabmouse 65 79; w2=$(tabwait 8)
+  check "from a copy mode whose table takes every other key, a click and the wheel down still move" "6|8" "$w1|$w2"
+  tabinview; tabmouse 64 0
+  check "and so does the wheel up" "6" "$(tabwait 6)"
+  # A quick second and third click are read in the table of the tab the click before them selected:
+  # the three tabs they are made from are all in copy mode.
+  for i in 5 6; do tabsrv set -w -t "home:$i" mode-keys vi; tabsrv copy-mode -t "home:$i"; done
+  tabinview; tabclick 0; tabclick 0; tabclick 0
+  check "and three quick clicks move three tabs, across tabs each in such a copy mode" "4" "$(tabwait 4)"
+  for i in 5 6 7; do tabsrv send-keys -t "home:$i" -X cancel; done
+  tabsrv unbind -T copy-mode-vi Any
+
+  # @tabs_width is held to what tmux draws: on a client that wide every tab is on the bar, and on
+  # one a column narrower the list is cut and the > marker moves. Three tabs carry a state, one of
+  # them an icon two columns wide.
+  tabsrv set -w -t home:2 @state busy; tabsrv set -w -t home:9 @state asks; tabsrv set -w -t home:14 @state over
+  tablist=$(tabsrv display -p -t home:0 '#{E:@tabs_width}')
+  case "$tablist" in ''|*[!0-9]*) tablist=0 ;; esac
+  tabterm resize-window -t term -x "$tablist" -y 12 2>/dev/null
+  tabselect 0 'Tab-00.*Tab-14'
+  w1=$(tabbar | grep -c 'Tab-14'); w2=$(tabbar | grep -c '> *$')
+  tabterm resize-window -t term -x $((tablist - 1)) -y 12 2>/dev/null
+  w3=$(tabdrawn '>$' | grep -c '>$'); sleep 0.7
+  tabclick $((tablist - 2)); w4=$(tabwait 1)
+  check "@tabs_width is the width of the list as drawn: every tab on a client that wide, and one column narrower the > marker, which moves" \
+    "1|0|1|1" "$w1|$w2|$w3|$w4"
+  for i in 2 9 14; do tabsrv set -wu -t "home:$i" @state; done
+
+  # 220 columns hold the fifteen tabs: no marker, and the last column is empty bar.
+  tabterm resize-window -t term -x 220 -y 12
+  tabselect 7 '^ Tab-00.*Tab-14 *$'; sleep 0.7
+  tabclick 219; sleep 0.5; w1=$(tabcur)
+  tabmouse 65 219; w2=$(tabwait 8)
+  check "on a bar that shows every tab, a click on its empty end moves nothing, the wheel there does" "7|8" "$w1|$w2"
+
+  tabterm kill-server 2>/dev/null
+  tabsrv kill-server 2>/dev/null
+else
+  echo "  skip the tab bar is not driven: no tmux"
+fi
 
 echo "== iterm-agents: the home server's configuration =="
 # Read by home servers alone, through `-f`: the keys the host needs (Shift-Enter as a newline
@@ -14658,6 +15106,8 @@ DEF="$WORK/defaults"; mkdir -p "$DEF"
 rpick() { ORCHESTRATOR_STATE_DIR="$PS" ORCHESTRATOR_ROUTING_DEFAULTS="$DEF" python3 "$ROUTING" pick --repo "$T/laravel" "$@"; }
 check "nothing measured: the tier table through the map" $'pair=b-model/medium source=tier-table\ncorrective=b-model/high' "$(rpick --class behaviour-phase)"
 check "nothing measured, a tier bound to a model alone" "pair=c-model source=tier-table" "$(rpick --class search)"
+# The dispatch record's guards of a defect row read its class: the routing takes `defect`, so a defect's row can carry it.
+check "a defect is a class pick takes, at the standard tier" $'pair=b-model/medium source=tier-table\ncorrective=b-model/high' "$(rpick --class defect 2>&1)"
 mv "$PS/models.json" "$PS/models.json.off"
 check "nothing measured and nothing bound: the host's default" "pair=host-default source=tier-table" "$(rpick --class search)"
 mv "$PS/models.json.off" "$PS/models.json"

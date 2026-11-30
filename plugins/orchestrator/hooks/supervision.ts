@@ -35,7 +35,7 @@ import {
 import { receiveAsked, receiveAskedAck, receiveReply, receiveReplyAck, rearmResend, resendReplies } from './remote-asked.ts'
 import { PULL_BOUND_MS, pullRemoteAsked } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
-import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
+import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
@@ -48,14 +48,15 @@ import { newViewsMemory, syncViews } from './remote-view.ts'
 import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
 import { deckOf, deckText, deckIsNews, DECK_FILE, DECK_VERSION, type Deck, type DeckUsage } from './deck.ts'
 import { newBook, settle, ingest, rewind, forget, usageOf, appendedArgv, consumedOf, COST_RULE, type Price, type Prices, type UsageBook } from './usage.ts'
+import { heldSuccessions, landFlightsOf, standingDown } from './succession-standing.ts'
 import { configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
 import { isDeckUsage, parseDeck } from '../core/deck.ts'
 import { ciGatePath, ROUND_DIR } from '../core/orchestration.ts'
-import { orchForm } from '../core/names.ts'
+import { currentRole, orchForm } from '../core/names.ts'
 import { planOfConfig } from '../core/quota.ts'
-import { fieldsOf, messageOf, type Events, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
+import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import type { DeclaredWait } from './stop-gate.ts'
 
@@ -414,8 +415,10 @@ export function parseSessionRow(text: string): SessionRow | null {
       && (pr['waits'] === undefined || (isRecord(pr['waits']) && ['ready', 'hold', 'record'].includes(String(pr['waits']['why'])) && (pr['waits']['on'] === undefined || isText(pr['waits']['on'])))))
     && Array.isArray(value['unread']) && value['unread'].every(isText)
     && (value['open'] === undefined || (Array.isArray(value['open']) && value['open'].every(isText))))
+  // A role stored under its other value reads as the role it means.
+  const role = isText(read['role']) ? currentRole(read['role']) : null
   return {
-    role: field('role', isRole, null),
+    role: isRole(role) ? role : null,
     name: field('name', isText, null),
     repo: field('repo', isText, null),
     context_percent: field('context_percent', isFigure, 0),
@@ -488,6 +491,13 @@ export function toldKey(id: string): string {
 // session that never took a predecessor's place. It goes with the session's row.
 export function inheritKey(id: string): string {
   return `inherit/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+// What the module's tick already told the session of its pull requests (`woken/<session>`, a JSON list of
+// prWake's keys): kept so a reload of the module, which empties its memory, tells none again. It goes with the
+// session's row.
+export function wokenKey(id: string): string {
+  return `woken/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
 export function parseWaitRecord(text: string): WaitRecord | null {
@@ -747,7 +757,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -1016,10 +1026,10 @@ function parseTold(text: string): Told | null {
 
 // One agent sent the line that names its orchestrator now, and the fact recorded once it was
 // delivered: a refused or failed send is one log line, the agent left untold for the next try.
-async function tellAgent($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, agent: { name: string | null; sessionId: string }, successor: { name: string; session: string | null }): Promise<boolean> {
+async function tellAgent($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, agent: { name: string | null; sessionId: string }, successor: { name: string; session: string | null }, text = successorText(successor)): Promise<boolean> {
   let sent: { isDelivered: boolean; reason?: string | undefined } | null | undefined
   try {
-    sent = await $.session.send({ to: { sessionId: agent.sessionId }, text: successorText(successor) })
+    sent = await $.session.send({ to: { sessionId: agent.sessionId }, text })
   } catch (err) {
     sent = { isDelivered: false, reason: messageOf(err) }
   }
@@ -1035,8 +1045,55 @@ async function tellAgent($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   return true
 }
 
-const toldOf = async ($: Host<'env' | 'fs'>, agentSession: string): Promise<Told | null> =>
-  parseTold(String(await $.fs.read(`${await storeOf($)}/${toldKey(agentSession)}`).catch(() => '')))
+async function toldOf($: Host<'env' | 'fs'>, agentSession: string): Promise<Told | null> {
+  return parseTold(String(await $.fs.read(`${await storeOf($)}/${toldKey(agentSession)}`).catch(() => '')))
+}
+
+// The line an agent told of a successor is sent when that succession is cancelled.
+export function keptText(name: string, session: string): string {
+  return `[module] Your orchestrator is still ${name} (session ${session}): the succession announced to you is cancelled. Send your reports, questions and deliveries to it.`
+}
+
+/*
+ * Under his hold, the predecessor takes back what it handed over: the turn's hand-over, the
+ * successor it learnt, the open questions moved to it, and the agents told of it, in its own chain
+ * or in the one the launcher handed on. Run after its `succession.sh hold` and at each of its turn
+ * ends: what is already back is left as it is. Nothing is done with no held succession of its own.
+ */
+export async function takeBack($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, declarations: Declarations): Promise<void> {
+  const held = await heldSuccessions($, sessionId)
+  const first = held[0]
+  if (first === undefined) return
+  declarations.takeBack(sessionId)
+  const store = await storeOf($)
+  const name = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? first.flight.name
+  if (await readSuccessor($, sessionId)) {
+    await $.process.run(['rm', '-f', `${store}/${successorKey(sessionId)}`], { timeoutMs: 5000 })
+    await logLine($, 'supervision', 'succession held: the successor learnt is forgotten')
+  }
+  for (const { path, entry } of await readRound($)) {
+    if (entry.movedFrom !== sessionId || entry.status !== 'open') continue
+    try {
+      await changeEntry($, path, fresh => {
+        if (!fresh || fresh.status !== 'open' || fresh.movedFrom !== sessionId) return null
+        const { movedFrom: _moved, ...rest } = fresh
+        return { ...rest, session: sessionId, from: name }
+      })
+    } catch (err) {
+      await logLine($, 'supervision', `round: ${messageOf(err)}`)
+    }
+  }
+  await takeBackAsked($, sessionId, name)
+  const seen = new Set<string>([sessionId])
+  for (const tty of held.flatMap(one => [one.flight.from, one.flight.to])) {
+    for (const agent of await chainAgents($, tty, null)) {
+      if (seen.has(agent.sessionId) || roleOf(agent.name) !== 'agent') continue
+      seen.add(agent.sessionId)
+      const told = await toldOf($, agent.sessionId)
+      if (told !== null && told.session !== sessionId) await tellAgent($, agent, { name, session: sessionId }, keptText(name, sessionId))
+    }
+  }
+}
 
 /*
  * At a successor's « takeover confirmed », the agents of the chain are told who their orchestrator
@@ -1085,6 +1142,8 @@ async function tellInheritedAgents($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (telling.has(sessionId)) return
   telling.add(sessionId)
   try {
+    // The successor of a held succession tells nobody: the agents stay its predecessor's.
+    if (await standingDown($, sessionId, async () => name)) return
     const config = await configDir($)
     const owner = await chainOwner($)
     const started = hostRecordOf(String(await $.fs.read(`${config}/sessions/${pid}.json`).catch(() => '')))?.startedAt
@@ -1167,8 +1226,23 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
   return isDegradedPass(walked) ? { tty: null, name: null, pid: null, known: false, late: true } : { ...walked, late: !walked.known && (refused || Date.now() >= until) }
 }
 
+/*
+ * The name the host's record of the session carries (`<config>/sessions/<pid>.json`, found by its id), read from files
+ * alone, no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not
+ * written yet. Null when no record names it.
+ */
+export async function recordedName($: Host<'env' | 'fs'>, sessionId: string): Promise<string | null> {
+  const dir = `${await configDir($)}/sessions`
+  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
+    const record = hostRecordOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
+    if (record?.sessionId === sessionId && record.name !== null) return record.name
+  }
+  return null
+}
+
 // The session's own row: its identity, read by a walk (a walk that did not finish leaves the name,
-// role, pid and tty as they were), its window, configuration directory, chain owner and repository,
+// role, pid and tty as they were, a row holding no name taking the host record's), its window, configuration directory, chain owner and repository,
 // and, when a reading is given, its figures. Written at each measure, and at the first turn's start
 // of a session with no row yet (turnStartRow), so a session shows in the pane from its first turn.
 // Returns the walk, which the measure reads on.
@@ -1176,8 +1250,10 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // The side reads run bounded: a walk that cannot answer in time is quietly no new name — the
   // figures still land, and the next measure names the row.
   const walked = await walkWithinBound($, sessionId)
+  const held = !walked.late ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? null
+  const recorded = !walked.late || held !== null ? null : await recordedName($, sessionId)
   await writeSession($, sessionId, {
-    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : {}),
+    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : recorded !== null ? { role: roleOf(recorded), name: recorded } : {}),
     ...(walked.pid ? { pid: walked.pid } : {}),
     ...(walked.tty ? { tty: walked.tty } : {}),
     tmux: await windowAddress($),
@@ -1519,7 +1595,7 @@ async function readWoken($: Host<'env' | 'fs'>): Promise<string[]> {
   return readIds($, await wokenPath($))
 }
 
-async function readIds($: Host<'fs'>, path: string): Promise<string[]> {
+export async function readIds($: Host<'fs'>, path: string): Promise<string[]> {
   try {
     const ids: unknown = JSON.parse(String(await $.fs.read(path)))
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
@@ -1993,7 +2069,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', REMOTE_ROWS_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -2219,6 +2295,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     try {
       stopWake(wake)
       successor = await readSuccessor($, sessionId)
+      await landFlightsOf($, sessionId)
       await deleteSession($, sessionId)
       await recordPaneClosed($)
     } catch (err) {
@@ -2278,6 +2355,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const inFlight = inFlightAtStop
         inFlightAtStop = null
         const sessionId = await $.session.id()
+        const back = await withDeadline(takeBack($, sessionId, declarations).catch(err => logLine($, 'supervision', `succession held: ${messageOf(err)}`)), RELAY_BOUND_MS)
+        if (isDegradedPass(back)) await logLine($, 'supervision', `succession held: not taken back within ${RELAY_BOUND_MS} ms`)
         const declared = { wait: declarations.current(), handedOver: declarations.handedOver(sessionId) }
         const held = { turn: relayMemory.turns }
         const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }, outbox), RELAY_BOUND_MS)
@@ -3289,10 +3368,12 @@ export async function reportsToOrchestrator($: Host<'env' | 'fs' | 'plugin' | 'p
   return (await orchestratorOn($, tty, name, 'review session')) !== null
 }
 
-// The session's name: the one its row holds, else the one its walk reads.
+// The session's name: the one its row holds, else the one its walk reads, else, from a walk that did not finish, the host record's.
 export async function sessionNameOf($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<string | null> {
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
-  return row?.name ?? (await walkWithinBound($, sessionId)).name ?? null
+  if (row?.name != null) return row.name
+  const walked = await walkWithinBound($, sessionId)
+  return walked.name ?? (walked.late ? await recordedName($, sessionId) : null)
 }
 
 // Whether the session is an orchestrator.
@@ -4626,7 +4707,10 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
       }
       if (learnt) await learnCoordinator($, learnt)
       const successor = successorOf(delivery, Date.now())
-      const taken = successor ? await learnSuccessor($, successor) : null
+      // Under his hold, a « takeover confirmed » hands nothing over: no successor is learnt.
+      const refused = successor !== null && (await heldSuccessions($, await $.session.id())).length > 0
+      if (refused) await logLine($, 'supervision', 'receive: « takeover confirmed » under his hold: no successor learnt')
+      const taken = successor && !refused ? await learnSuccessor($, successor) : null
       if (taken) {
         const sessionId = await $.session.id()
         await tellAgentsSuccessor($, sessionId, taken)

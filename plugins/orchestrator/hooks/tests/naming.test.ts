@@ -624,3 +624,43 @@ test('the takeover is read on the succession script, by either of its names', ()
   expect(runsTakeover('/p/scripts/succession.sh check rec')).toBe(false)
   expect(runsTakeover('/p/scripts/iterm-agent.sh takeover --tty /dev/ttys1')).toBe(false)
 })
+
+// --- his hold on a succession -----------------------------------------------------------------
+
+// The succession's files over `fx`: his hold on `name`, its flight naming `session` as the predecessor.
+function heldSuccession(fx: { dollar: World }, name: string, session: string, landed = false) {
+  const dir = '/tmp/h/.claude/claude-orchestrator/succession'
+  const files = new Map<string, string>([
+    [`${dir}/${name}.hold.json`, JSON.stringify({ v: 1, words: 'no succession before the tests end', at: 'T' })],
+    [`${dir}/${name}.flight.json`, JSON.stringify({ v: 1, name, from: '/dev/ttys001', to: '/dev/ttys009', session, fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed })],
+    ['/tmp/h/.claude/claude-orchestrator/store/sessions/S-1', JSON.stringify({ role: 'orchestrator', name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })],
+    ['/tmp/h/.claude/claude-orchestrator/store/sessions/a1b2c3', JSON.stringify({ role: 'orchestrator', name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })],
+  ])
+  fx.dollar.fs.read = async (path: string) => {
+    const text = files.get(path)
+    if (text === undefined) throw new Error(`ENOENT: ${path}`)
+    return text
+  }
+  fx.dollar.fs.list = async (path: string) => [...files.keys()].filter(file => file.startsWith(`${path}/`) && !file.slice(path.length + 1).includes('/'))
+    .map(file => ({ name: file.slice(path.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }))
+}
+
+test('the successor of a held succession is moved nowhere and pushed by nothing after its takeover turn', async () => {
+  const { handlers } = mounted()
+  const fx = movingDollar({ exitCode: 0, stdout: 'stay: this session already runs in a home session\n' })
+  heldSuccession(fx, 'Orch: belt', 'S-predecessor')
+  await handlers['tool.call:takeover'](fx.dollar, { command: TAKEOVER_LINE }, async () => ({ result: 'printed' }))
+  await handlers['turn.complete'](fx.dollar, {}, pass)
+  expect(fx.processes).toEqual([])
+  expect(fx.submits).toEqual([])
+  expect(fx.order).toEqual([])
+})
+
+test('end_session is refused to the predecessor of a held succession in flight, and taken once no successor is left', async () => {
+  for (const [landed, refused] of [[false, true], [true, undefined]] as const) {
+    const { handlers } = mounted()
+    const fx = fakeDollar()
+    heldSuccession(fx, 'Orch: belt', 'a1b2c3', landed)
+    expect((await handlers['tool.call:end'](fx.dollar, {})).isError).toBe(refused)
+  }
+})

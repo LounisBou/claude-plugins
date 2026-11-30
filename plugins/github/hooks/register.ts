@@ -243,6 +243,13 @@ function failed(result: unknown): boolean {
   return ('deny' in result && result.deny !== undefined) || ('isError' in result && result.isError === true)
 }
 
+// Whether a Bash call answered with its run still going in a background task: asked so, or moved there by the host
+// (its timeout, the person). Such an answer is no error and says nothing of the command's exit.
+function inBackground(result: unknown): boolean {
+  const answered = isRecord(result) ? result['result'] : undefined
+  return isRecord(answered) && Boolean(answered['backgroundTaskId'])
+}
+
 function describe(e: GhRequest): string {
   const detail = JSON.stringify(e.args ?? {})
   return 'Run gh ' + e.command + ' on ' + (e.repo || 'the origin repository') + ' with '
@@ -2810,7 +2817,8 @@ const SHELL_WORDS = new Set(['coproc', 'time', 'exec', 'eval', 'command', 'built
 // Leading `NAME=value` words, set for the command after them: no expansion, quote, separator or space in the value.
 const LEADING_ASSIGNMENTS = /^(?:[A-Za-z_][A-Za-z0-9_]*=[^$`'"\\()\s;|&<>]*\s+)+/
 // `alone`: the line is one command, not a pipe, a chain or a second line; only such a run can be the one a `ran` names.
-const observedRuns: Array<{ line: string; cwd: string; ok: boolean; at: number; alone: boolean }> = []
+// `ended`: false for a run gone to the background, whose exit this module never sees; `ok` then says nothing.
+const observedRuns: Array<{ line: string; cwd: string; ok: boolean; ended: boolean; at: number; alone: boolean }> = []
 // A command line that starts in another directory: `cd <absolute path> && …`. The `;` form is not read: when its `cd`
 // fails, the command runs in the old directory and its exit code still reads as a pass.
 const CD_FIRST = /^\s*cd\s+(\/[^\s;&|]+)\s*&&\s*/
@@ -2818,11 +2826,11 @@ const CD_FIRST = /^\s*cd\s+(\/[^\s;&|]+)\s*&&\s*/
 const PIPEFAIL_TAIL = /^set\s+-o\s+pipefail\s*;\s*(\S.*?)\s+2>&1\s*\|\s*tail\s+-n\s*\d+\s*$/s
 const commandOf = (line: string): string => PIPEFAIL_TAIL.exec(line.trim())?.[1] ?? line
 
-// A Bash call run to its end, kept with the directory it ran in, whether it succeeded and when it started. A line
+// A Bash call, kept with the directory it ran in, whether it ran to its end, succeeded, and when it started. A line
 // that starts with a `cd` is kept as the command after it, in that directory. A line that still pipes, chains,
 // backgrounds or holds a second line (outside quotes) is kept unflagged: its exit code is not the command's, so a
 // `ran` never matches it, but the refusal may quote it.
-async function noteRun($: Mod, line: string, started: number, result: unknown): Promise<void> {
+async function noteRun($: Mod, line: string, started: number, result: unknown, ended: boolean): Promise<void> {
   try {
     const cd = CD_FIRST.exec(line)
     const cwd = cd ? String(cd[1]) : String(await $.session.cwd())
@@ -2838,7 +2846,7 @@ async function noteRun($: Mod, line: string, started: number, result: unknown): 
     const first = rest.split(/\s+/)[0] ?? ''
     const plain = /^[A-Za-z0-9_./~+-]+$/.test(first) && !SHELL_WORDS.has(first)
     const alone = plain && !command.includes('\\') && !/['"|;&\n]/.test(bare)
-    observedRuns.push({ line: command.trim(), cwd: cwd.replace(/\/+$/, ''), ok: !failed(result), at: started, alone })
+    observedRuns.push({ line: command.trim(), cwd: cwd.replace(/\/+$/, ''), ok: !failed(result), ended, at: started, alone })
     if (observedRuns.length > OBSERVED_RUNS_MAX) observedRuns.splice(0, observedRuns.length - OBSERVED_RUNS_MAX)
   } catch {
     // An unread directory leaves the run unobserved: the record asks for it again.
@@ -2885,6 +2893,13 @@ async function e2eOutcome($: Mod, run: E2eRun, dir: string | undefined, head: st
   const moved = await headMovedAt($, inDir)
   if (moved === undefined) return { deny: 'github: when the checkout ' + cwd + ' last moved cannot be read from its reflog: leave "ran" out and give "result" to record it as stated.' }
   const seen = observedRuns.filter((r) => r.alone && r.line === run.ran && r.cwd === cwd && r.at >= moved).pop()
+  // The line's last run decides: no earlier run, and no word of the session's, stands in for one that has not ended.
+  if (seen && !seen.ended) {
+    return {
+      deny: 'github: the last run of `' + run.ran + '` in ' + cwd + ' since its head ' + head.slice(0, 7) + ' was checked out went to the background (a background run is not observed): no record rests on it, nor on an earlier run. '
+        + 'Run `' + run.ran + '` again alone as one foreground Bash line, with a `timeout` it ends within, then record with "ran": "' + run.ran + '". Or leave "ran" out and give "result" to record it as stated.',
+    }
+  }
   if (!seen) {
     if (given !== 'pass' && given !== 'fail') {
       // The closest run this session made that contains the command: a compound line, most often.
@@ -3329,8 +3344,9 @@ export function register(on: On<Mod>): void {
     }
     const started = Date.now()
     const result = await next(e)
-    // A run to its end is observed for an E2E record; a background one has not ended.
-    if (e['run_in_background'] !== true) await noteRun($, line, started, result)
+    // Observed for an E2E record. A run gone to the background is kept as not ended; a refused background call ran nothing.
+    const ended = e['run_in_background'] !== true && !inBackground(result)
+    if (ended || !failed(result)) await noteRun($, line, started, result, ended)
     if (!failed(result)) {
       for (const then of after) {
         try {
