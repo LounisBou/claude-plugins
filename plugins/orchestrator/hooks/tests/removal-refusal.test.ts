@@ -8,7 +8,8 @@ import { expect, test } from 'claude-code/testing'
 import { capture, hookOf, hostOf, type HostParts } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun } from '../../core/host.ts'
 import { register as registerModule } from '../register.ts'
-import { flaggedRemoval, refusalOf, register } from '../removal-refusal.ts'
+import { register as registerPermissionWait } from '../permission-wait.ts'
+import { flaggedRemoval, refusalOf } from '../removal-refusal.ts'
 import { logLineOf } from './fakes.ts'
 
 type World = Host<Noun>
@@ -115,7 +116,7 @@ const CHECK: Events['tool.check'] = { tool: 'Bash', input: { command: 'for f in 
 
 // What the hook answers over `verdict`, the host's own, for `parts` and the call `e`.
 function answer(parts: HostParts, verdict: unknown, e: Events['tool.check'] = CHECK): Promise<unknown> {
-  return hookOf(capture<World>(register), 'tool.check', { tool: 'Bash' }).handler(hostOf(parts), e, async () => verdict)
+  return hookOf(capture<World>(on => registerPermissionWait(on)), 'tool.check').handler(hostOf(parts), e, async () => verdict)
 }
 
 test('each measured case is refused before any dialog', async () => {
@@ -139,6 +140,11 @@ test("each message of the host's removal check is refused in an agent's session,
 test("a subagent's call in an agent's session, a lens's, is refused the same", async () => {
   const given = await answer(fake().parts, { decision: 'ask', reason: UNCHECKED_SCRIPT }, { ...CHECK, agentId: 'a-lens' })
   expect(fieldsOf(given)?.['decision']).toBe('deny')
+})
+
+test("another tool's ask is left as the host's, whatever its reason says", async () => {
+  const verdict = { decision: 'ask', reason: UNCHECKED_SCRIPT }
+  expect(await answer(fake().parts, verdict, { ...CHECK, tool: 'Write', input: { file_path: '/w/notes.txt' } })).toBe(verdict)
 })
 
 test('a refusal is one line of the log, naming the session', async () => {
@@ -200,7 +206,7 @@ test("a session that cannot be read keeps the host's dialog, and the log says wh
 })
 
 test("the net hands the call back to the host's own check", async () => {
-  const hook = hookOf(capture<World>(register), 'tool.check', { tool: 'Bash' })
+  const hook = hookOf(capture<World>(on => registerPermissionWait(on)), 'tool.check')
   const verdict = { decision: 'ask', reason: UNCHECKED_SCRIPT }
   const failed = Object.assign(async () => verdict, { called: false, error: { kind: 'budget', message: 'the hook ran past its budget' } })
   expect(await hook.net?.(hostOf(fake().parts), CHECK, failed)).toBe(verdict)
@@ -213,6 +219,8 @@ test('the pure half: only a removal ask is flagged, and the refusal quotes one s
   expect(refusalOf(UNPARSED).includes('This requires explicit approval')).toBe(false)
 })
 
-test('the module mounts the refusal on the permission check of Bash', () => {
-  hookOf(capture(registerModule), 'tool.check', { tool: 'Bash' })
+test("the module's mounted permission check refuses an agent's removal ask", async () => {
+  const hook = hookOf(capture<World>(registerModule), 'tool.check')
+  const given = await hook.handler(hostOf(fake().parts), CHECK, async () => ({ decision: 'ask', reason: UNCHECKED_SCRIPT }))
+  expect(fieldsOf(given)?.['decision']).toBe('deny')
 })

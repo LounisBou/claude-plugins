@@ -4,11 +4,12 @@
 // also a line or a script it cannot read, which may remove nothing. Its reading is not copied here:
 // the permission check's verdict is read, and an ask whose reason is one of that check's becomes a
 // deny, in a session the launcher spawned and named an agent. No verdict is ever loosened, and a
-// check the host rewords, or a session that cannot be read, keeps the host's ask: its dialog.
+// check the host rewords, or a session that cannot be read, keeps the host's ask: its dialog. The
+// module's one hook on `tool.check` (permission-wait.ts) calls it.
 import { selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
-import { fieldsOf, messageOf, type Host, type On, type ToolCheckResult } from './host.ts'
+import { fieldsOf, messageOf, type Events, type Host } from './host.ts'
 
 /*
  * How the host's removal check starts each reason it asks with. Anchored at the start: an ask of
@@ -55,24 +56,21 @@ async function spawnedAgent($: Reader): Promise<string | null> {
   return roleOf(name) === 'agent' ? name : null
 }
 
-export function register(on: On<Reader>): void {
-  on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
-    const verdict = await next(e)
-    try {
-      const reason = flaggedRemoval(verdict)
-      if (reason === null) return verdict
-      const agent = await spawnedAgent($)
-      if (agent === null) return verdict
-      await logLine($, 'guards', `removal refusal: ${agent}: ${firstSentence(reason)}`)
-      const refused: ToolCheckResult = { decision: 'deny', reason: refusalOf(reason) }
-      return refused
-    } catch (err) {
-      // Nothing to protect here: the host's ask stands, and its dialog with it.
-      await logLine($, 'guards', `removal refusal: ${messageOf(err)}`)
-      return verdict
-    }
-  }).catch(async ($, e, next) => {
-    await logLine($, 'guards', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
-  })
+/**
+ * What the permission check of the call `e` is answered with: the refusal in place of a Bash call's
+ * removal ask in an agent's session, else the host's own `verdict`, untouched.
+ */
+export async function refuseRemoval($: Reader, e: Events['tool.check'], verdict: unknown): Promise<unknown> {
+  try {
+    const reason = e.tool === 'Bash' ? flaggedRemoval(verdict) : null
+    if (reason === null) return verdict
+    const agent = await spawnedAgent($)
+    if (agent === null) return verdict
+    await logLine($, 'guards', `removal refusal: ${agent}: ${firstSentence(reason)}`)
+    return { decision: 'deny', reason: refusalOf(reason) }
+  } catch (err) {
+    // Nothing to protect here: the host's ask stands, and its dialog with it.
+    await logLine($, 'guards', `removal refusal: ${messageOf(err)}`)
+    return verdict
+  }
 }
