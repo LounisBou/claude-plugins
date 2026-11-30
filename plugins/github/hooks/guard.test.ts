@@ -1576,6 +1576,17 @@ test('an E2E "ran" rests on a Bash run this session observed in the checkout sin
   expect(background.deny).toContain('a background run is not observed')
 })
 
+// The host moves a foreground command past its timeout to the background: its answer is no error and names the task, and the run has not ended.
+test('an E2E "ran" is not observed from a foreground run the host moved to the background', async ($, on) => {
+  const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+  const bashResult = { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1', timedOutAfterMs: 600_000 } }
+  const seen = await world($, on, { git: { ...CLEAN, ...moved }, bashResult })
+  await $.tool.call({ tool: 'Bash', command: 'npm run e2e', timeout: 600_000 })
+  const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e' })
+  expect(out.deny).toContain('a background run is not observed')
+  expect(recordRun(seen)).toBeUndefined()
+})
+
 test('an E2E "ran" observes a whole `set -o pipefail; <cmd> 2>&1 | tail -n <N>` line as <cmd>, and only that form of pipe', async ($, on) => {
   const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
   const seen = await world($, on, { git: { ...CLEAN, ...moved } })

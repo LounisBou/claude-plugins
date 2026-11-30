@@ -243,6 +243,13 @@ function failed(result: unknown): boolean {
   return ('deny' in result && result.deny !== undefined) || ('isError' in result && result.isError === true)
 }
 
+// Whether a Bash call answered with its run still going in a background task: asked so, or moved there by the host
+// (its timeout, the person). Such an answer is no error and says nothing of the command's exit.
+function inBackground(result: unknown): boolean {
+  const answered = isRecord(result) ? result['result'] : undefined
+  return isRecord(answered) && Boolean(answered['backgroundTaskId'])
+}
+
 function describe(e: GhRequest): string {
   const detail = JSON.stringify(e.args ?? {})
   return 'Run gh ' + e.command + ' on ' + (e.repo || 'the origin repository') + ' with '
@@ -3330,7 +3337,7 @@ export function register(on: On<Mod>): void {
     const started = Date.now()
     const result = await next(e)
     // A run to its end is observed for an E2E record; a background one has not ended.
-    if (e['run_in_background'] !== true) await noteRun($, line, started, result)
+    if (e['run_in_background'] !== true && !inBackground(result)) await noteRun($, line, started, result)
     if (!failed(result)) {
       for (const then of after) {
         try {
