@@ -358,15 +358,45 @@ check "a server named to tmux is refused outside it before tmux runs" "1|1|0" "$
 check "and in a directory that does not exist, from which tmux would fall back to the user's" "1|1|0" \
   "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" TMUX_TMPDIR="$GIN/absent")"
 check "inside it, the call reaches tmux" "0|0|1" "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" TMUX_TMPDIR="$GIN")"
+# A real launch's environment: nothing a test run exports, TMUX_TMPDIR among it. Resolving a path
+# and calling the recorder reach no server.
+REAL_ENV=(-i "PATH=$PATH" "HOME=$WORK")
+check "outside a test run, a server named to tmux reaches it with TMUX_TMPDIR unset" "0|0|1" \
+  "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${REAL_ENV[@]}")"
 : > "$GOUT/calls"
 out=$(env ORCHESTRATOR_TMUX="$GOUT/tmux" ORCHESTRATOR_STATE_DIR="$WORK/guardstate" TMUX_TMPDIR="$GOUT" bash "$ROOT/skills/iterm-agents/scripts/iterm-agent.sh" home-reload 2>&1); status=$?
 check "a launcher command then exits non-zero and says why" "1|1" "$status|$(printf '%s' "$out" | grep -c '^ERROR: tmux: refused: this test run')"
 check "outside a test run, the launcher resolves where it always did" "/tmp/$GSOCK/orch-probe" \
-  "$(env -u ORCHESTRATOR_TEST_TMUX_ROOT -u TMUX_TMPDIR "$py" -c "
+  "$(env "${REAL_ENV[@]}" "$py" -c "
 import sys
 sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
 import iterm_agent as ia
 print(ia.home_socket_path('orch-probe'))")"
+# An entry point that forgets own_tmux_root has no marker and no tmux directory of its own: any
+# one of the launcher's test stand-ins it carries still makes it a test run.
+check "an entry point that took no tmux directory is refused before tmux runs, on any one test stand-in" "" \
+  "$(for sign in ORCHESTRATOR_SELF_TTY ORCHESTRATOR_SELF_ID ORCHESTRATOR_PS_TABLE ORCHESTRATOR_CWD_TABLE \
+       ORCHESTRATOR_HOST_ARGV ORCHESTRATOR_HOST_ENV ORCHESTRATOR_NEW_SESSION_ID ORCHESTRATOR_TEST_RUN \
+       ORCHESTRATOR_TRUST_FILE NODE_TEST_CONTEXT; do
+     got=$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${REAL_ENV[@]}" "$sign=x")
+     [ "$got" = "1|1|0" ] || echo "$sign $got"
+   done)"
+FORGOT=("${REAL_ENV[@]}" ORCHESTRATOR_TRUST_FILE="$WORK/suite-trust.json")
+check "such an entry point cannot even resolve a socket in the user's directory" "1|1|0" "$(guarded "$RESOLVE" "${FORGOT[@]}")"
+check "nor by naming tmux's default directory" "1|1|0" "$(guarded "$RESOLVE" "${FORGOT[@]}" TMUX_TMPDIR=/tmp)"
+ln -s /tmp "$GIN/link-default"
+check "nor through a link leading there" "1|1|0" "$(guarded "$RESOLVE" "${FORGOT[@]}" TMUX_TMPDIR="$GIN/link-default")"
+check "nor by naming a directory that does not exist" "1|1|0" \
+  "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${FORGOT[@]}" TMUX_TMPDIR="$GIN/absent")"
+check "with a tmux directory of its own, its call reaches tmux" "0|0|1" \
+  "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${FORGOT[@]}" TMUX_TMPDIR="$GIN")"
+check "a dry run by hand is no test run: it resolves where a launch does" "0|0|0" \
+  "$(guarded "$RESOLVE" "${REAL_ENV[@]}" ORCHESTRATOR_DRY_RUN=1)"
+# So each script that runs the launcher exports a stand-in itself, apart from the helper.
+check "every test script that takes a tmux directory names a stand-in apart from taking it" "" \
+  "$(grep -lE '^own_tmux_root \|\|' "$ROOT"/tests/*.sh "$ROOT"/tests/fixtures/*.sh | while read -r script; do
+     grep -qE '^export ([^#]* )?ORCHESTRATOR_(TEST_RUN|TRUST_FILE)=' "$script" || echo "${script#"$ROOT/"}"
+   done)"
 
 echo "== repository policy =="
 

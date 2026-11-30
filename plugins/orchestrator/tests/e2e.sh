@@ -37,6 +37,9 @@ check() {
 # it has a directory.
 SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/orchestrator-XXXXXX")
 [ -d "${SANDBOX}" ] || { echo "cannot create a working directory under ${TMPDIR:-/tmp}" >&2; exit 1; }
+# A stand-in of the launcher's, apart from own_tmux_root: should that call be lost, the launcher
+# still refuses the user's tmux directory.
+export ORCHESTRATOR_TEST_RUN=1
 # The launcher here reaches no tmux server of the user's, the one this runs in among them.
 # shellcheck source=e2e-host.sh
 . "$ROOT/tests/e2e-host.sh"

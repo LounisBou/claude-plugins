@@ -84,6 +84,9 @@ BASE=${ORCHESTRATOR_E2E_DIR:-/tmp}
 # Resolved to its real path: the host keys its projects on the real path.
 SANDBOX=$(mktemp -d "$BASE/tmux-e2e-XXXXXX") && SANDBOX=$(cd "$SANDBOX" && pwd -P)
 [ -d "${SANDBOX}" ] || { echo "cannot create a working directory under $BASE" >&2; exit 1; }
+# A stand-in of the launcher's, apart from own_tmux_root: should that call be lost, the launcher
+# still refuses the user's tmux directory.
+export ORCHESTRATOR_TEST_RUN=1
 # Every server of the run, the home servers its launcher makes among them, lives in a tmux
 # directory of the run's own: the run lists, reads and closes none of the user's.
 # shellcheck source=e2e-host.sh
@@ -383,7 +386,7 @@ owhome
 KWIN=$(kwindow_of)
 KTTY=$(owsrv display -p -t "$KWIN" '#{pane_tty}')
 KSHELL=$(owsrv new-window -d -P -F '#{pane_id}' -t home: -n caller -c "$WORKDIR" \
-  "exec env -i HOME=\"\$HOME\" USER=\"$USER\" PATH=$EPATH TERM=xterm-256color TMUX=\"\$TMUX\" TMUX_PANE=\"\$TMUX_PANE\" TMUX_TMPDIR=\"$TMUX_TMPDIR\" ORCHESTRATOR_TEST_TMUX_ROOT=\"$ORCHESTRATOR_TEST_TMUX_ROOT\" /bin/bash --noprofile --norc")
+  "exec env -i HOME=\"\$HOME\" USER=\"$USER\" PATH=$EPATH TERM=xterm-256color TMUX=\"\$TMUX\" TMUX_PANE=\"\$TMUX_PANE\" TMUX_TMPDIR=\"$TMUX_TMPDIR\" ORCHESTRATOR_TEST_TMUX_ROOT=\"$ORCHESTRATOR_TEST_TMUX_ROOT\" ORCHESTRATOR_TEST_RUN=1 /bin/bash --noprofile --norc")
 KHELD="$(viewkill "$KWIN")|$(kwindows "$KWIN")"
 LT="$OWSRV::$KSHELL"
 LENV=(ORCHESTRATOR_STATE_DIR="$STATE" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" ORCHESTRATOR_OSASCRIPT=/usr/bin/false)
