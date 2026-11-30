@@ -20,7 +20,8 @@ export type Boxes = { waiting: string[]; screens: Screen[]; chat: { id: string; 
 export const BOX_HOW = 'Before the first box, write the `waiting` lines as one short list. Then the first of `screens` alone: re-verify its items on their artifacts '
   + '(one found settled leaves the call), call AskUserQuestion with its `call` as it stands, and `settle` each of its `ids`, in the questions\' order, `answered-here`: '
   + 'the answer is the letter each tapped label opens with (several: « A, C »), any other text his words as given. A box he dismisses settles nothing and ends the round. '
-  + 'Run the same command again before the next screen: what it no longer gives is not asked, and a question he left unanswered is not asked twice. '
+  + 'The screens and their numbers are those of this first listing: before each later screen, run the same command again only to drop from that screen the ids it no longer gives; '
+  + 'an id new to it is announced and added as the round\'s rule says. A question he left unanswered is not asked twice. '
   + 'A `chat` entry, which the box cannot hold, is asked in the chat, in its place in the count.'
 
 type Entry = Record<string, unknown>
