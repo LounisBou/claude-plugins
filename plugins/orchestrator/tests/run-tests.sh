@@ -11972,7 +11972,7 @@ ia.CLOSE_TIMEOUT = 0
 real_client_on = ia.client_on
 ia.client_on = lambda socket, tty: (setattr(ia, "SPAWN_TIMEOUT", 0), real_client_on(socket, tty), setattr(ia, "SPAWN_TIMEOUT", 1))[1]
 ia.self_tty = lambda: "/dev/ttys900"
-ia.session_name_on = lambda tty: "Coord: c" if tty == "/dev/ttys900" else None
+ia.session_name_on = lambda tty, rows=None: "Coord: c" if tty == "/dev/ttys900" else None
 def iterm_title(tty):
     # No session on 999, nor behind the home tab on 971; the API cannot serve 997.
     if tty == "/dev/ttys997": raise ia.Unreachable("the API is not enabled")
