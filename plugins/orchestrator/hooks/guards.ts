@@ -708,8 +708,8 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
   try {
     const config = await configDir($)
     if (memory.own && hostRecordOf(String(await $.fs.read(`${config}/sessions/${memory.own}.json`).catch(() => '')))?.status === 'busy') {
-      await logLine($, 'guards', `module tick: pid ${memory.own} busy, read again in ${TICK_RETRY_MS / 1000} s`)
       armTick($, memory, TICK_RETRY_MS)
+      await logLine($, 'guards', `module tick: pid ${memory.own} busy, read again in ${TICK_RETRY_MS / 1000} s`)
       return
     }
     const now = Date.now()
