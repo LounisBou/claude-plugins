@@ -7248,6 +7248,20 @@ res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_HOLD_REFUSE=1 GATE_SAY='-500
 check "a refused line before 3.6 shows no sign, never a message without -C over what he types, and the takeover goes on" \
   "0|killed=@1" \
   "$(printf '%s\n' "$res" | grep 'succession retenue' | grep -c 'display-message')|$(printf '%s\n' "$res" | tail -1)"
+# The simulated takeover's clock counts whole seconds, so no poll of it falls under a second from
+# the wait's end: the wait is called alone, on a limit that falls between two seconds.
+res=$(ipy "
+now = [0.0]
+def read():
+    now[0] += 1
+    return 'x'
+lefts = []
+try:
+    ia.await_unsent('takeover', '/dev/ttys966', read, bound=4.5, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0], hold=lefts.append)
+except SystemExit:
+    print(lefts)" 2>&1)
+check "a poll under a second from the wait's end shows no sign: a delay of 0 is a message kept until a key" \
+  "[3.5]" "$(printf '%s\n' "$res" | tail -1)"
 
 # On a real tmux, the home server's own configuration: the second line keeps the tabs' line, and
 # once taken away the session holds no status option of its own.
