@@ -21,9 +21,11 @@ export function chainPath(state: string, tty: string): string {
   return `${state}/${CHAINS_DIR}/${tty.slice(tty.lastIndexOf('/') + 1)}${SUFFIX}`
 }
 
-/** The tty a chain file's name stands for, or undefined for a name that is no chain. */
+/** The tty a chain file's name stands for, a number being a Linux pty's, or undefined for a name that is no chain. */
 export function chainTtyOf(name: string): string | undefined {
-  return name.endsWith(SUFFIX) && name.length > SUFFIX.length ? `/dev/${name.slice(0, -SUFFIX.length)}` : undefined
+  if (!name.endsWith(SUFFIX) || name.length <= SUFFIX.length) return undefined
+  const stem = name.slice(0, -SUFFIX.length)
+  return /^\d+$/.test(stem) ? `/dev/pts/${stem}` : `/dev/${stem}`
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
