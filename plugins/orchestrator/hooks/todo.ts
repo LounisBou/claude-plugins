@@ -8,8 +8,8 @@
 // coordinator's end). A request for another session is written into that session's list first, then
 // sent, in one call: no relay goes out unrecorded. A session on another machine is written the
 // request into its machine's inbox over ssh when its row came from a mapped machine, its module
-// recording it there (carryOverSsh); the coordinator on another machine, the send refused, is left
-// it under this machine's data root, where its machine's pull reads it (remote-pull.ts leaveLine).
+// recording it there (carryOverSsh); a request for the coordinator on another machine whose send is
+// refused is left under this machine's data root, where its machine's pull reads it (leaveLine).
 import { updateOver } from '../core/store-io.ts'
 import {
   addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
