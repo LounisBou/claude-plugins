@@ -3532,9 +3532,17 @@ print('checkout %s' % (','.join(touched) or 'untouched'))" 2>/dev/null)
   # Released, a succession runs to its end; a hold said at the last moment, once every wait is over,
   # still keeps the window.
   hold_say release 'the tests are over' > /dev/null
-  aih_reset
-  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto > /dev/null
-  HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
+  # A home, the chain of its window 0 written whatever pty it gets: the predecessor holding one
+  # agent in a tab, its box `$1`'s.
+  hold_home() {
+    AIHBOX="$1"; aih_reset; AIHBOX="$HOLDKEPT_BOX"
+    rm -f "$AUDSTATE"/chains/*.jsonl
+    HOLDOWN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 pane_id)"
+    printf '{"tab_id":"agent-tab","tty":"/dev/ttys999","owner":"%s"}\n' "$HOLDOWN" > "$AUDSTATE/chains/${AIH0##*/}.jsonl"
+    aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto > /dev/null
+    HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
+  }
+  hold_home "$HOLDKEPT_BOX"
   HOLDLAST=$(hold_succ "$py" -c "
 import subprocess, sys
 sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
@@ -3581,15 +3589,6 @@ print('checkout %s' % (','.join(touched) or 'untouched'))" 2>/dev/null; }
   check "closed after the release, the cancelled successor still hands its chain back" \
     "1|checkout untouched|1|true" \
     "$(printf '%s\n' "$HOLDCLOSE" | grep -cx "closed 1 session on $HOLDS")|$(printf '%s\n' "$HOLDCLOSE" | grep -x 'checkout .*')|$(handed "${AIH0##*/}")|$(jq -r .landed "$HOLDFLIGHT")"
-  # A home as before, the predecessor holding one agent in a tab, its box `$1`'s.
-  hold_home() {
-    AIHBOX="$1"; aih_reset; AIHBOX="$HOLDKEPT_BOX"
-    rm -f "$AUDSTATE"/chains/*.jsonl
-    HOLDOWN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 pane_id)"
-    printf '{"tab_id":"agent-tab","tty":"/dev/ttys999","owner":"%s"}\n' "$HOLDOWN" > "$AUDSTATE/chains/${AIH0##*/}.jsonl"
-    aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto > /dev/null
-    HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
-  }
   hold_home "$HOLDKEPT_BOX"
   HOLDCLOSE=$(hold_close_succ)
   check "the close of a successor nothing held hands nothing back, ends its checkout as any close and ends the succession" \
@@ -7258,13 +7257,14 @@ print(ia.conversation_of('/dev/ttys966'))" 2>&1)
 check "the launcher reads a session's conversation on its tty, and says why when it cannot" \
   "1|1|1|2|1" \
   "$(printf '%s\n' "$res" | grep -c '^conversation: the end of the conversation')|$(printf '%s\n' "$res" | grep -c 'operator: CONV-ASK')|$(printf '%s\n' "$res" | grep -c 'CONV-ANSWER')|$(printf '%s\n' "$res" | grep -c '^conversation:')|$(printf '%s\n' "$res" | grep -c '^conversation: not read (no table)$')"
+printf '%s\n' '{"type":"assistant","timestamp":"2026-11-20T15:00:05.000Z","message":{"model":"m","content":[{"type":"text","text":"ok"}]}}' > "$WORK/conv-own.jsonl"
 CVS="$WORK/conv-surrogate.jsonl"
 printf '%s\n' '{"type":"user","timestamp":"2026-11-20T15:00:00.000Z","origin":{"kind":"human"},"message":{"content":"SURR-ASK"}}' \
   '{"type":"assistant","timestamp":"2026-11-20T15:00:05.000Z","message":{"model":"m","content":[{"type":"text","text":"x\ud83dy SURR-ANSWER"}]}}' > "$CVS"
 # A takeover whose predecessor's session is read as `kind` says: `late` makes the session
 # unreadable once the window is killed, `boom` makes the read raise.
 conv_takeover() {
-  CONV_KIND="$1" CONV_FILE="$2" ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
+  CONV_KIND="$1" CONV_FILE="$2" CONV_OWN="$WORK/conv-own.jsonl" ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
 import os
 P = ia.Pane
 killed = []
@@ -7288,7 +7288,9 @@ ia.host_identity = lambda tty: None
 ia.wait_gone = lambda *a, **k: None
 ia.await_handover = lambda tty: 'takeover: « handed over » read'
 ia.rotated_session = sid
-ia.transcript_of_session = lambda s: os.environ['CONV_FILE']
+# Its own transcript, where he typed nothing: what he types in its tab is read and finds nothing.
+os.environ['CLAUDE_CODE_SESSION_ID'] = 's-own'
+ia.transcript_of_session = lambda s: os.environ['CONV_OWN'] if s == 's-own' else os.environ['CONV_FILE']
 ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))"
 }
 res=$(conv_takeover ok "$CVT" 2>&1)
@@ -11101,7 +11103,10 @@ printf '%s\n' '$1	0	@0	%0	/dev/ttys900	Orch: home	✳ Orch: home' '$1	1	@1	%1	/d
   '$1	2	@2	%2	/dev/ttys902	Agent: two	⠂ Agent: two' '$2	0	@3	%3	/dev/ttys950	other	✳ elsewhere' \
   '$1	9	@4	%4	/dev/ttys903	Orch: home	✳ Orch: home' > "$TR/panes"
 rm -f "$TR/calls"
-out=$(heir takeover --tty /dev/ttys900 --expect-title "Orch: home" 2>&1)
+# Its own transcript, where he typed nothing: what he types in its window is read and finds nothing.
+mkdir -p "$WORK/heir-projects/p"
+printf '%s\n' '{"type":"assistant","timestamp":"2026-11-20T15:00:05.000Z","message":{"model":"m","content":[{"type":"text","text":"ok"}]}}' > "$WORK/heir-projects/p/s-heir.jsonl"
+out=$(CLAUDE_CODE_SESSION_ID=s-heir ORCHESTRATOR_PROJECTS_DIR="$WORK/heir-projects" heir takeover --tty /dev/ttys900 --expect-title "Orch: home" 2>&1)
 # No transcript of the predecessor is found here: the line says no « handed over » was read.
 check "takeover kills window 0 by its id, proved gone, and moves the successor to index 0 detached" \
   "takeover: no transcript of the session on /dev/ttys900 was found: no « handed over » read
