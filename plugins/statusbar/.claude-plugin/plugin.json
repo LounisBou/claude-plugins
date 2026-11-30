@@ -101,6 +101,18 @@
       "title": "Lines changed",
       "description": "Show the +added/-removed counter",
       "default": true
+    },
+    "SHOW_MACHINE": {
+      "type": "boolean",
+      "title": "Machine",
+      "description": "Show the machine's name after the session name",
+      "default": true
+    },
+    "SHOW_PLAN": {
+      "type": "boolean",
+      "title": "Claude plan",
+      "description": "Show the Claude plan of the account after the session name",
+      "default": true
     }
   }
 }
