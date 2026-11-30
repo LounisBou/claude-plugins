@@ -1618,17 +1618,73 @@ const STARTED = { cwd: '/tmp/w', surface: 'terminal', isInteractive: true }
 const resendTimers = (fx: ReturnType<typeof fake>) => fx.later.filter(t => t.ms === ANSWER_RESEND_MS + 1000)
 const refusing = (fx: ReturnType<typeof fake>) => { fx.dollar.session.send = async () => ({ isDelivered: false, reason: 'No agent is reachable.' }) }
 
-test('a question closed while its coordinator is out of reach is retried no more, and keeps no timer armed', async () => {
+// A question answered or withdrawn on its owner's machine while the coordinator was out of reach
+// (row 582, 2026-11-30): its close is pushed again until the replica takes it, or the operator's
+// panel keeps it open.
+test('a question closed while its coordinator is out of reach is pushed again until the replica takes its close, then keeps no timer armed', async () => {
   forgetResendTimer()
-  const { sender, id } = await askedRemotely()
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
   await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
   failedUnreached(sender, id, 121_000)
   const sofar = pushes(sender).length
   await resendReplicas(sender.dollar)
-  expect(pushes(sender).length).toBe(sofar)
+  expect(pushes(sender).length).toBe(sofar + 1)
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'sent', attempts: 1 })
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'withdrawn', seq: 2 })
+  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', qAcks(coordinator, 'asked').at(-1)!.text))
+  expect(objectAt(sender, id).replica.state).toBe('acked')
+  // Acknowledged: the timer's tick sends nothing and arms no other.
   const armed = resendTimers(sender).length
   await only(resendTimers(sender), armed - 1).fn()
-  expect([pushes(sender).length, resendTimers(sender).length]).toEqual([sofar, armed])
+  expect([pushes(sender).length, resendTimers(sender).length]).toEqual([sofar + 1, armed])
+})
+
+// The same close, its asker waiting and ending no turn: the timer alone carries it to the replica.
+test('a question closed while its coordinator is out of reach is pushed again by the timer alone until the replica takes its close', async () => {
+  forgetResendTimer()
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  const reachable = sender.dollar.session.send
+  refusing(sender)
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'sent', unreached: true })
+  const age = (ms: number) => {
+    const now = objectAt(sender, id)
+    sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - ms).toISOString() } }) + '\n')
+  }
+  let fired = 0
+  const tick = async () => {
+    const timers = resendTimers(sender)
+    expect(timers.length).toBe(fired + 1)
+    await only(timers, fired++).fn()
+  }
+  for (let sends = 0; sends < 3; sends++) { age(31_000); await tick() }
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'failed', unreached: true })
+  // Failed having reached nobody: the timer stays armed for the retry two minutes on.
+  sender.dollar.session.send = reachable
+  age(121_000)
+  await tick()
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'sent', attempts: 1 })
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'withdrawn', seq: 2 })
+  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', qAcks(coordinator, 'asked').at(-1)!.text))
+  expect(objectAt(sender, id).replica.state).toBe('acked')
+  await tick()
+  expect(resendTimers(sender).length).toBe(fired)
+})
+
+// A reload forgets the module's timers: a close still to reach the coordinator is taken back at the start.
+test('a module loaded again takes back the retry of a closed question\'s push that reached nobody, with no turn', async () => {
+  const { chains, sender, id } = await askedRemotely()
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  forgetResendTimer()
+  sender.later.length = 0
+  refusing(sender)
+  failedUnreached(sender, id, 1_000)
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  expect(resendTimers(sender).length).toBe(1)
 })
 
 for (const [label, refused] of [['every send delivered', 0], ['a send refused, the last one delivered', 1]] as const) {

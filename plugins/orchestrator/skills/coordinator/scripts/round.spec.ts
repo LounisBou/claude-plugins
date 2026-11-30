@@ -74,6 +74,25 @@ describe('round-archive', () => {
     assert.deepEqual(readdirSync(join(f.state, 'round')).sort(), ['archive', 'k-failed.json', 'k-fresh.json', 'k-open.json', 'k-pending.json', 'k-sent.json', 'v-open.json'])
   })
 
+  // Row 582: a close made on the owner's machine while the coordinator was out of reach is pushed
+  // again from the round alone; archived, it would never reach the replica, left open in the pane.
+  it('keeps a question asked with ask whose close its coordinator has not acknowledged, and moves it once acknowledged', () => {
+    const f = fixture()
+    const owned = (id: string, replica: Record<string, unknown> | undefined, more: Record<string, unknown> = {}) =>
+      ({ v: 2, id, status: 'answered', seq: 2, at: OLD, answer: { text: 'A', by: 'tab', at: OLD }, ...(replica ? { replica } : {}), ...more })
+    put(f, 'k-unreached', owned('k-unreached', { seq: 2, state: 'failed', attempts: 3, at: OLD, unreached: true }))
+    put(f, 'k-sent', owned('k-sent', { seq: 2, state: 'sent', attempts: 1, at: OLD }))
+    put(f, 'k-older', owned('k-older', { seq: 1, state: 'acked', attempts: 1, at: OLD }))
+    put(f, 'm-acked', owned('m-acked', { seq: 2, state: 'acked', attempts: 1, at: OLD, unreached: true }))
+    put(f, 'm-spent', owned('m-spent', { seq: 2, state: 'failed', attempts: 3, at: OLD, reason: 'no acknowledgment after 3 sends' }))
+    put(f, 'm-local', owned('m-local', undefined))
+    put(f, 'm-replica', owned('m-replica', undefined, { origin: { machine: 'far', address: 'bridge:x' }, delivery: { state: 'delivered', at: OLD, attempts: 1 } }))
+    assert.equal(main(f.ctx, ['round-archive']), 0)
+    assert.deepEqual(f.out, ['archived 4'])
+    assert.deepEqual(readdirSync(join(f.state, 'round', 'archive')).sort(), ['m-acked.json', 'm-local.json', 'm-replica.json', 'm-spent.json'])
+    assert.deepEqual(readdirSync(join(f.state, 'round')).sort(), ['archive', 'k-older.json', 'k-sent.json', 'k-unreached.json'])
+  })
+
   it('removes a temporary file a day old and keeps a fresh one', () => {
     const f = fixture()
     const old = put(f, 'old', '').replace(/old\.json$/, 'old.json.tmp-1-abc')
