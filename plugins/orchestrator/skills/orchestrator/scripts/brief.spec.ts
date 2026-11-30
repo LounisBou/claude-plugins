@@ -380,7 +380,8 @@ test('a template field this command does not fill, or a template missing, is ref
   const extra = join(dir, 'extra.md')
   writeFileSync(extra, '{{NOPE}}')
   const io = { out: () => {}, err: (t: string) => { w.err.push(t) } }
-  const deps: Deps = { env: { ORCHESTRATOR_STATE_DIR: w.state }, now: () => new Date(), git: () => undefined }
+  // The pane's window is a stand-in, as in `world`: left out, the brief asks the caller's own tmux server.
+  const deps: Deps = { env: { ORCHESTRATOR_STATE_DIR: w.state }, now: () => new Date(), git: () => undefined, paneWindow: () => undefined }
   const args = ['coordinator-takeover', '--name', 'Coord: m', '--tty', 't']
   assert.equal(main(args, io, deps, { ...TEMPLATES, 'coordinator-takeover': extra }), 2)
   assert.equal(main(args, io, deps, { ...TEMPLATES, 'coordinator-takeover': join(dir, 'gone.md') }), 2)

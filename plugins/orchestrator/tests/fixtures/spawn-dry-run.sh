@@ -25,8 +25,12 @@ printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$WORK" > "$ORCHE
 export CLAUDE_CONFIG_DIR="$WORK/config"
 # The caller's model, as the hooks module records it each turn, for the forms that inherit it.
 export CLAUDE_CODE_SESSION_ID=s-dry
-# Outside tmux, whatever shell runs this: the owner is the caller's app session id.
-unset TMUX TMUX_PANE
+# Outside tmux, whatever shell runs this: the owner is the caller's app session id. A tmux
+# directory of its own, which also unsets TMUX and TMUX_PANE.
+# shellcheck source=../e2e-host.sh
+. "$HERE/../e2e-host.sh"
+own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
+trap 'rm -rf "$WORK" "$OWN_TMUX_ROOT"' EXIT
 mkdir -p "$CLAUDE_CONFIG_DIR/claude-orchestrator/measure" "$CLAUDE_CONFIG_DIR/plugins"
 # The host's install record: the plugins a role turns off are found under their keys there.
 printf '{"plugins":{"pr-review@m":[],"pr-review-toolkit@o":[],"superpowers@o":[],"norms@m":[],"method@m":[]}}\n' \
