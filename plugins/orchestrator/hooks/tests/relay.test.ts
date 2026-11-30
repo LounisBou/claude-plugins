@@ -2785,6 +2785,71 @@ test('a request read from the inbox by another session of that machine is left f
   expect(submitted.length).toBe(1)
 })
 
+// --- a to-do for an orchestrator whose module leaves no row yet (row 619, 2026-11-30) --------------
+// Kept waiting in the coordinator's store, shown in its facts, written into the inbox by the pull that
+// first reads that orchestrator's left row; read twice, recorded once.
+const CARRIED = `${HOME}/.claude/claude-orchestrator/store/carried/Orch__belt.jsonl`
+const LEFT_ROW = `${ORCH_ROOT}/left-rows/Orch__belt.json`
+
+test('a to-do for an orchestrator whose module leaves no row yet is kept waiting, then written into its inbox by the pull that reads its row', async () => {
+  const { sender, coordinator, submitted } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
+  // Its row reached the coordinator once, from a module that leaves none for the pull.
+  await sendRow(sender.dollar, 's-one')
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...JSON.parse(sender.files.get(LEFT_ROW)!), machine: 'IznoServer' }) + '\n')
+  sender.files.delete(LEFT_ROW)
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  expect(added.isError).toBeUndefined()
+  expect(added.result).toContain('Kept waiting for Orch: belt')
+  expect(coordinator.files.get(CARRIED)).toContain('check the scanner')
+  expect(inboxFiles(sender)).toEqual([])
+  // Its module now leaves its row: the next pull writes the request into its inbox and keeps it no longer.
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(coordinator.files.get(CARRIED)).toBe('')
+  await readInbox(sender.dollar)
+  expect(sender.files.get(`${ORCH_ROOT}/todo/Orch: belt.jsonl`)).toContain('check the scanner')
+  expect(submitted.length).toBe(1)
+  expect([coordinator.sent, prompted]).toEqual([[], []])
+})
+
+test('a request written twice into the inbox is recorded once, and told once', async () => {
+  const { sender, coordinator, submitted } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...JSON.parse(coordinator.files.get(PULLED_ROW)!), machine: 'IznoServer' }) + '\n')
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  const [line] = inboxFiles(sender)
+  const text = sender.files.get(line!)!
+  await readInbox(sender.dollar)
+  sender.files.set(line!, text)
+  await readInbox(sender.dollar)
+  expect((sender.files.get(`${ORCH_ROOT}/todo/Orch: belt.jsonl`) ?? '').trim().split('\n').length).toBe(1)
+  expect(submitted.length).toBe(1)
+  expect(inboxFiles(sender)).toEqual([])
+})
+
+test('the row an orchestrator left for the pull goes with its session end', async () => {
+  const { chains, sender } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  expect(sender.files.has(LEFT_ROW)).toBe(true)
+  await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
+  expect(sender.files.has(LEFT_ROW)).toBe(false)
+})
+
+test('a list keeper whose name its start did not know reads its inbox on a timer from its next turn end', async () => {
+  const { chains, sender } = acrossAccounts()
+  const row = sender.files.get(ROW)!
+  sender.files.delete(ROW)
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const polls = () => sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS)
+  expect(polls().length).toBe(0)
+  sender.files.set(ROW, row)
+  await drive(chains, 'turn.complete', sender.dollar, { answer: 'Done.', reason: 'answer', isAborted: false, turnId: 't' })
+  expect(polls().length).toBe(1)
+})
+
 test('item 7: an inbox line that cannot be read is left in place and said; a claim whose reader is gone is put back and read', async () => {
   const { sender, coordinator, id } = await askedAcross()
   await pullRemoteAsked(coordinator.dollar)

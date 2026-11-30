@@ -92,6 +92,10 @@ export function todoImagesLine(item: Pick<TodoItem, 'images'>): string | null {
 const REFERENCE = / \[[^\]\s]+\]$/
 const ROLE_COLON = new RegExp(`^(${Object.keys({ ...ROLES, ...ALSO }).join('|')}) ?: *`, 'u')
 
+// The store's directory of the requests kept waiting for a session on another machine, one file per
+// holder (todo.ts keepWaiting), shown in the coordinator's facts.
+export const CARRIED_DIR = 'carried'
+
 /** The name a list belongs to: the session's name without its reference, in the current shape. */
 export function holderOf(name: string): string {
   return name.trim().replace(REFERENCE, '').trim().replace(ROLE_COLON, '$1: ')

@@ -132,8 +132,7 @@ export async function rearmResend($: Pushing, session: string): Promise<void> {
   const coordinator = await coordinatorAddress($)
   if (coordinator?.local) return
   const asked = await readAsked($)
-  if (asked.some(entry => entry.sender.session === session && awaitsInbox(entry))) armInbox($ as Inboxing)
-  if (await pollsRequests($ as Inboxing)) armRequests($ as Inboxing)
+  await armInboxDue($ as Inboxing, session)
   if (coordinator && asked.some(entry => entry.sender.session === session && awaitsResend(entry))) armResend($)
 }
 
@@ -151,59 +150,51 @@ function awaitsInbox(entry: Asked): boolean {
   return entry.origin === undefined && entry.status === 'open'
 }
 
-let inboxArmed = false
-function armInbox($: Inboxing): void {
-  if (inboxArmed) return
-  try {
-    $.clock.after(INBOX_EVERY_MS, () => inboxTick($))
-    inboxArmed = true
-  } catch {
-    // A host with no timer: the turns' ends read the inbox.
-  }
-}
-
-/** The inbox's timers forgotten, as at a module load. */
-export function forgetInboxTimer(): void {
-  inboxArmed = false
-  requestsArmed = false
-}
-
 // How often a session that keeps a list, its coordinator not on this machine, reads the inbox for the
-// requests carried to it (todo.ts carryOverSsh), however idle: an orchestrator waiting ends no turn.
+// requests carried to it (todo.ts carryOverSsh) when none of its questions is open, however idle.
 export const TODO_INBOX_EVERY_MS = 60_000
 
-let requestsArmed = false
-function armRequests($: Inboxing): void {
-  if (requestsArmed) return
+// The inbox's one timer: the period it was armed at, and its turn, so that one a shorter period
+// replaced reads nothing when it fires.
+let inboxTimer: { ms: number; turn: number } | null = null
+let inboxTurn = 0
+function armInbox($: Inboxing, ms = INBOX_EVERY_MS): void {
+  if (inboxTimer !== null && inboxTimer.ms <= ms) return
+  const turn = ++inboxTurn
   try {
-    $.clock.after(TODO_INBOX_EVERY_MS, () => requestsTick($))
-    requestsArmed = true
+    $.clock.after(ms, () => (inboxTimer?.turn === turn ? inboxTick($) : undefined))
+    inboxTimer = { ms, turn }
   } catch {
     // A host with no timer: the turns' ends read the inbox.
   }
 }
 
-async function pollsRequests($: Inboxing): Promise<boolean> {
-  const coordinator = await coordinatorAddress($)
-  return !coordinator?.local && (await whoAmI($)) !== null
+/** The inbox's timer forgotten, as at a module load. */
+export function forgetInboxTimer(): void {
+  inboxTimer = null
 }
 
-async function requestsTick($: Inboxing): Promise<void> {
-  requestsArmed = false
-  try {
-    await readInbox($)
-    if (await pollsRequests($)) armRequests($)
-  } catch (err) {
-    await logLine($, 'todo', `inbox: ${messageOf(err)}`)
-  }
+// The period this session reads the inbox at with no turn ending: INBOX_EVERY_MS while a question
+// (its own when `session` is given) is open, TODO_INBOX_EVERY_MS for a session that keeps a list,
+// none when the coordinator runs on this machine.
+async function inboxPeriod($: Inboxing, session: string | null): Promise<number | null> {
+  const coordinator = await coordinatorAddress($)
+  if (coordinator?.local) return null
+  if ((await readAsked($)).some(entry => (session === null || entry.sender.session === session) && awaitsInbox(entry))) return INBOX_EVERY_MS
+  return (await whoAmI($)) !== null ? TODO_INBOX_EVERY_MS : null
+}
+
+/** The inbox's timer armed when this session has a reason to read it: at its start and at each turn end. */
+export async function armInboxDue($: Inboxing, session: string | null = null): Promise<void> {
+  const ms = await inboxPeriod($, session)
+  if (ms !== null) armInbox($, ms)
 }
 
 async function inboxTick($: Inboxing): Promise<void> {
-  inboxArmed = false
+  inboxTimer = null
   try {
     await readInbox($)
-    const coordinator = await coordinatorAddress($)
-    if (!coordinator?.local && (await readAsked($)).some(awaitsInbox)) armInbox($)
+    await armInboxDue($)
   } catch (err) {
     await logLine($, 'question', `inbox: ${messageOf(err)}`)
   }

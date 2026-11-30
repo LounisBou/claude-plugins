@@ -2296,7 +2296,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       stopWake(wake)
       successor = await readSuccessor($, sessionId)
       await landFlightsOf($, sessionId)
+      const ended = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
       await deleteSession($, sessionId)
+      await forgetLeftRow($, ended?.name)
       await recordPaneClosed($)
     } catch (err) {
       // The end is never held on the store's own failure; it is said.
@@ -3763,6 +3765,13 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
 async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, row: RemoteRow): Promise<void> {
   const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(row.name)}`
   await writeAtomic($, path, JSON.stringify(row) + '\n').catch((err: unknown) => logLine($, 'supervision', `row: not left for the pull: ${messageOf(err)}`))
+}
+
+// The row an orchestrator left for the pull goes at its session end, unless a live session of that
+// name still runs here: a later session of an older module would be written requests it drops.
+async function forgetLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, name: string | null | undefined): Promise<void> {
+  if (!name || Object.values(await readSessions($)).some(row => row.name === name)) return
+  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
 }
 
 // A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that

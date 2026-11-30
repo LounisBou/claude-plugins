@@ -22,6 +22,7 @@ import { receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR } from './remote-row.ts'
 import { keepRemoteRow } from './supervision.ts'
 import { askedId } from './remote-round.ts'
+import { carryWaiting } from './todo.ts'
 
 // The address of an owner's machine reached over ssh: its label in the machine file.
 export const SSH_ADDRESS = /^ssh:([a-z0-9_-]{1,64})$/
@@ -273,8 +274,10 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
 }
 
 // The rows orchestrators left on a machine, each stored as a row received when it passes the
-// receiver's checks, is within the stale bound and is newer than the one held.
+// receiver's checks, is within the stale bound and is newer than the one held; then the requests
+// kept waiting for those sessions are written into their inbox (todo.ts carryWaiting).
 async function keepRows($: Pulling, machine: string, rows: readonly Read[], now: number): Promise<void> {
+  const fresh: string[] = []
   for (const { object } of rows) {
     const row = parseRemoteRow(`${ROW_MARKER}${JSON.stringify(object)}`)
     if (row === null) {
@@ -282,8 +285,10 @@ async function keepRows($: Pulling, machine: string, rows: readonly Read[], now:
       continue
     }
     if (isRemoteStale(row, now, REMOTE_STALE_AFTER_MS)) continue
+    fresh.push(row.name)
     await keepRemoteRow($, row, true).catch((err: unknown) => logLine($, 'supervision', `the row of ${row.name} read on ${machine} was not stored: ${messageOf(err)}`))
   }
+  await carryWaiting($, machine, fresh).catch((err: unknown) => logLine($, 'todo', `the requests waiting on ${machine}: ${messageOf(err)}`))
 }
 
 // A line said once in the module's life.

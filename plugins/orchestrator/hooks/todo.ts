@@ -11,7 +11,7 @@
 // recording it there (carryOverSsh); else it is only sent the message, and told so.
 import { updateOver } from '../core/store-io.ts'
 import {
-  addTodo, closeTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
+  addTodo, CARRIED_DIR, closeTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
   isImageList, parseTodoItem, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
@@ -79,7 +79,7 @@ export async function ownOrchestrator($: Held): Promise<string | null> {
 }
 
 /** The items a holder's list keeps, open or closed; none when there is no list. */
-export async function readTodos($: Held, name: string): Promise<TodoItem[]> {
+export async function readTodos($: Listing, name: string): Promise<TodoItem[]> {
   return todoItems(String(await $.fs.read(todoPath(await dataDir($), name)).catch(() => '')))
 }
 
@@ -172,10 +172,11 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   }
   if (await onAnotherMachine($, to)) {
     const carried = await carryOverSsh($, to, set)
-    if (carried !== null) return carried
+    if (carried !== null && typeof carried === 'object') return carried
     const sent = await $.session.send({ to, text: messageOfRequest(null, set, now) })
-    return sent.isDelivered ? { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
-      : refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
+    if (sent.isDelivered) return { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
+    if (typeof carried === 'string') return keepWaiting($, to, set, carried, now)
+    return refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
   }
   // The list first, the message after: a send that fails leaves the item written.
   const made = await writeTodos($, to, text => addTodo(text, set, now))
@@ -239,28 +240,94 @@ async function remoteRowOfHolder($: Held, holder: string): Promise<RemoteRow | n
 
 // A request for a session whose row was read over ssh from a mapped machine is written into the inbox
 // of the root that row was read under, its images copied beside it first: its module records it in
-// that session's list and tells it. Null when no such route is known: the caller sends it as a message.
-async function carryOverSsh($: Held, to: string, set: TodoAdd): Promise<Answer | null> {
+// that session's list and tells it. Null when that session has no remote row here: the caller sends it
+// as a message; a string when it has one but no route over ssh yet: why, the request kept waiting.
+async function carryOverSsh($: Held, to: string, set: TodoAdd): Promise<Answer | string | null> {
   const row = await remoteRowOfHolder($, holderOf(to))
   if (row === null) return null
   const machine = row.machine.toLowerCase()
   const at = await rootOver($, machine, `${ROW_ROOT}${row.name}`)
   if ('refused' in at) {
     await logLine($, 'todo', `a request for ${holderOf(to)} is not carried over ssh: ${at.refused}`)
-    return null
+    return at.refused
   }
+  const refused = await carryTo($, machine, at, to, set)
+  if (refused !== null) return refuse(`Not sent to ${to} on ${row.machine} (${refused}); not recorded there.`)
+  return { result: `Sent to ${to} on ${row.machine} through its inbox: its module records it in its list there and tells it.` }
+}
+
+// One request written into the inbox under `at` on `machine`, its images first: null once written, else why not.
+async function carryTo($: Host<'process'>, machine: string, at: { dest: string; root: string }, to: string, set: TodoAdd): Promise<string | null> {
   const files: InboxFile[] = []
   const stamp = Date.now()
   for (const [i, image] of (set.images ?? []).entries()) {
     const read = await $.process.run(['base64', '-i', image], { timeoutMs: 20_000 }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
     const base64 = String(read.stdout ?? '').replace(/\s/g, '')
-    if (read.exitCode !== 0 || base64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return refuse(`Not sent to ${to}: the image ${image} could not be read.`)
+    if (read.exitCode !== 0 || base64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return `the image ${image} could not be read`
     files.push({ path: `${inboxFilesDir(at.root)}/${stamp}-${i}-${image.slice(image.lastIndexOf('/') + 1).replace(/[^A-Za-z0-9._-]/g, '_')}`, base64 })
   }
   const carried: TodoAdd = { ...set, ...(files.length > 0 ? { images: files.map(file => file.path) } : {}) }
-  const refused = await writeOver($, machine, at, todoLine(to, carried), files)
-  if (refused !== null) return refuse(`Not sent to ${to} on ${row.machine} (${refused}); not recorded there.`)
-  return { result: `Sent to ${to} on ${row.machine} through its inbox: its module records it in its list there and tells it.` }
+  return writeOver($, machine, at, todoLine(to, carried), files)
+}
+
+// --- a request kept waiting for a session whose module leaves no row yet ---------------------------
+// Its module predates the route, or it is not running: the request waits in the store, one file per
+// holder, until the coordinator's pull reads that session's left row and writes it into its inbox
+// (carryWaiting); the facts show it waiting meanwhile (skills/coordinator/scripts/facts.ts).
+type Waiting = { to: string; set: TodoAdd; at: string; reason: string }
+
+const carriedPath = (store: string, holder: string): string => `${store}/${CARRIED_DIR}/${holder.replace(/[^A-Za-z0-9._-]/g, '_')}.jsonl`
+
+function waitingOf(text: string): { line: string; waiting: Waiting }[] {
+  return text.split('\n').flatMap(line => {
+    try {
+      const raw: unknown = JSON.parse(line)
+      const o = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+      const set = o['set'] as TodoAdd | undefined
+      return typeof o['to'] === 'string' && typeof set?.words === 'string' && typeof set.said_at === 'string' && typeof set.from === 'string'
+        ? [{ line, waiting: raw as Waiting }] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+async function keepWaiting($: Held, to: string, set: TodoAdd, reason: string, now: Date): Promise<Answer> {
+  const path = carriedPath(await storeOf($), holderOf(to))
+  const waiting: Waiting = { to, set, at: `${now.toISOString().slice(0, 19)}Z`, reason }
+  try {
+    await updateOver(storeIo($), path, current => `${current ?? ''}${JSON.stringify(waiting)}\n`)
+  } catch (err) {
+    return refuse(`Not sent to ${to} (${reason}), and not kept waiting: ${messageOf(err)}.`)
+  }
+  return { result: `Kept waiting for ${to} (${reason}): the coordinator's pull writes it into its inbox once its module leaves its row there; the facts show it waiting until then.` }
+}
+
+/**
+ * The requests kept waiting for the sessions whose rows were just read on `machine` (remote-pull.ts
+ * keepRows), written into their inbox there; each written is taken out of its file, one that fails stays.
+ */
+export async function carryWaiting($: Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>, machine: string, names: readonly string[]): Promise<void> {
+  const store = await storeOf($)
+  for (const name of names) {
+    const path = carriedPath(store, holderOf(name))
+    const waiting = waitingOf(String(await $.fs.read(path).catch(() => '')))
+    if (waiting.length === 0) continue
+    const at = await rootOver($, machine, `${ROW_ROOT}${name}`)
+    if ('refused' in at) {
+      await logLine($, 'todo', `the requests waiting for ${holderOf(name)} are not carried: ${at.refused}`)
+      continue
+    }
+    const written = new Set<string>()
+    for (const { line, waiting: one } of waiting) {
+      const refused = await carryTo($, machine, at, one.to, one.set)
+      if (refused === null) written.add(line)
+      else await logLine($, 'todo', `a request waiting for ${holderOf(name)} is not carried: ${refused}`)
+    }
+    if (written.size === 0) continue
+    await updateOver(storeIo($), path, current => (current ?? '').split('\n').filter(line => line !== '' && !written.has(line)).map(line => `${line}\n`).join(''))
+    await logLine($, 'todo', `${written.size} request(s) waiting for ${holderOf(name)} written into its inbox on ${machine}`)
+  }
 }
 
 /**
@@ -273,6 +340,12 @@ export async function takeTodoLine($: Listing & Host<'prompt'>, carried: Carried
   const me = await whoAmI($)
   const mine = me !== null && holderOf(me.name) === holder
   if (!mine && Object.values(live).some(row => row.name && holderOf(row.name) === holder)) return false
+  // A line written again (the coordinator's pull retrying it) is the same request: its words, who carried them and when he said them.
+  const same = (item: TodoItem): boolean => item.words === carried.set.words && item.from === carried.set.from && item.said_at === carried.set.said_at
+  if ((await readTodos($, carried.to)).some(same)) {
+    await logLine($, 'todo', `a request for ${holder} read from the inbox is already in its list: dropped`)
+    return true
+  }
   const made = await writeTodos($, carried.to, text => addTodo(text, carried.set, now))
   if ('error' in made) {
     await logLine($, 'todo', `a request for ${holder} read from the inbox is not recorded: ${made.error}`)
