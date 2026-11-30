@@ -18,6 +18,7 @@ import { coordinatorAddress, parseSessionRow, readOldRemoteRows, sessionKey, ses
 import { roleOf } from './session-name.ts'
 import { parseRemoteRow, REMOTE_ROWS_DIR, ROW_MARKER } from './remote-row.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
+import { standingDown } from './succession-standing.ts'
 import { messageOf, type Host, type On, type Timer } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock'>
@@ -65,6 +66,12 @@ export async function whoAmI($: Held): Promise<{ name: string; role: string } | 
   if (walked.name && role && KEEPERS.includes(role)) return { name: walked.name, role }
   unnamed.set(sessionId, Date.now())
   return null
+}
+
+/** The session's orchestration when it is an orchestrator, else null. */
+export async function ownOrchestrator($: Held): Promise<string | null> {
+  const me = await whoAmI($)
+  return me?.role === 'orchestrator' ? me.name : null
 }
 
 /** The items a holder's list keeps, open or closed; none when there is no list. */
@@ -196,6 +203,10 @@ async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | '
     const made = await writeTodos($, me.name, text => rowTodo(text, id, row))
     return 'error' in made ? refuse(made.error) : { result: `To-do ${id} names rows ${made.item.rows?.join(', ')}; their state is the record's.` }
   }
+  // The list is shared with the predecessor, whose items are not a stood-down successor's to close.
+  if (await standingDown($, await $.session.id(), async () => me.name)) {
+    return refuse(`${action} is refused while his hold on this succession stands: the list is your predecessor's.`)
+  }
   const said = (field: 'outcome' | 'words'): string => (typeof e[field] === 'string' ? e[field].trim() : '')
   if (action === 'done' && said('outcome') === '') return refuse('done names in `outcome` the proof: a pull request, a file, or « row 170 ».')
   if (action === 'drop' && said('words') === '') return refuse('drop passes in `words` his own words that drop it, dated: it is closed without being done.')
@@ -285,7 +296,7 @@ export function surfaceText(due: readonly DueTodo[]): string {
  */
 export async function surfaceDue($: Surfacing, name: string, now: number = Date.now()): Promise<DueTodo[]> {
   const due = dueTodos(await readTodos($, name), now)
-  if (due.length === 0) return []
+  if (due.length === 0 || await standingDown($, await $.session.id(), async () => name)) return []
   const taken: unknown = await $.prompt.submit({ text: surfaceText(due) })
   if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
   // Marked only as told: the same item, date and wait. One whose wait was set anew meanwhile is left due.

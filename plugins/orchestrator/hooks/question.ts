@@ -369,6 +369,16 @@ export async function moveAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   return moved
 }
 
+/** A cancelled succession: the open questions moved off `session` are its own again. Answers the objects moved back. */
+export async function takeBackAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, session: string, name: string): Promise<Asked[]> {
+  const moved = await changeAsked($, entry => entry.movedFrom === session, entry => {
+    const { movedFrom: _moved, ...rest } = entry
+    return { ...rest, sender: { ...entry.sender, session, name }, seq: entry.seq + 1 }
+  })
+  for (const entry of moved) await logLine($, 'question', `${entry.id} taken back from the cancelled successor`)
+  return moved
+}
+
 /**
  * Questions moved to a successor by its name alone, whose session a live record of that name now
  * names (`named`, by id): their session written, so its end and its hand-over find them.

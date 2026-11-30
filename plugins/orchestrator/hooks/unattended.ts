@@ -12,7 +12,8 @@ import {
 import { updateOver } from '../core/store-io.ts'
 import { launcherOf, RECORDS_DIR, recordsRegistryPath } from '../core/orchestration.ts'
 import { tabsOf, isDegradedPass, isOwnRecord, listing, liveNames, orchestrationOf, ownerOf, withDeadline, type DeclaredWait } from './stop-gate.ts'
-import { parseSessionRow, publishUnattended, sessionKey, storeOf } from './supervision.ts'
+import { parseSessionRow, publishUnattended, sessionKey, sessionNameOf, storeOf } from './supervision.ts'
+import { standingDown } from './succession-standing.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fileWanted, readPrFile, refreshPrFile } from './pr-file.ts'
@@ -371,7 +372,8 @@ export function register(on: On<Held>): void {
     try {
       const sessionId = await $.session.id()
       const said = pending.get(sessionId)
-      if (said !== undefined) {
+      // The successor of a succession he holds is pushed to nothing: its lines wait for his release.
+      if (said !== undefined && !await standingDown($, sessionId, () => sessionNameOf($, sessionId))) {
         pending.delete(sessionId)
         return next({ ...e, context: [...(e.context ?? []), ...said] })
       }

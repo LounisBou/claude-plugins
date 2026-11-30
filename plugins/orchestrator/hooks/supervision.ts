@@ -35,7 +35,7 @@ import {
 import { receiveAsked, receiveAskedAck, receiveReply, receiveReplyAck, rearmResend, resendReplies } from './remote-asked.ts'
 import { PULL_BOUND_MS, pullRemoteAsked } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
-import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
+import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
@@ -48,6 +48,7 @@ import { newViewsMemory, syncViews } from './remote-view.ts'
 import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
 import { deckOf, deckText, deckIsNews, DECK_FILE, DECK_VERSION, type Deck, type DeckUsage } from './deck.ts'
 import { newBook, settle, ingest, rewind, forget, usageOf, appendedArgv, consumedOf, COST_RULE, type Price, type Prices, type UsageBook } from './usage.ts'
+import { heldSuccessions, landFlightsOf, standingDown } from './succession-standing.ts'
 import { configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
@@ -1025,10 +1026,10 @@ function parseTold(text: string): Told | null {
 
 // One agent sent the line that names its orchestrator now, and the fact recorded once it was
 // delivered: a refused or failed send is one log line, the agent left untold for the next try.
-async function tellAgent($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, agent: { name: string | null; sessionId: string }, successor: { name: string; session: string | null }): Promise<boolean> {
+async function tellAgent($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, agent: { name: string | null; sessionId: string }, successor: { name: string; session: string | null }, text = successorText(successor)): Promise<boolean> {
   let sent: { isDelivered: boolean; reason?: string | undefined } | null | undefined
   try {
-    sent = await $.session.send({ to: { sessionId: agent.sessionId }, text: successorText(successor) })
+    sent = await $.session.send({ to: { sessionId: agent.sessionId }, text })
   } catch (err) {
     sent = { isDelivered: false, reason: messageOf(err) }
   }
@@ -1044,8 +1045,55 @@ async function tellAgent($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   return true
 }
 
-const toldOf = async ($: Host<'env' | 'fs'>, agentSession: string): Promise<Told | null> =>
-  parseTold(String(await $.fs.read(`${await storeOf($)}/${toldKey(agentSession)}`).catch(() => '')))
+async function toldOf($: Host<'env' | 'fs'>, agentSession: string): Promise<Told | null> {
+  return parseTold(String(await $.fs.read(`${await storeOf($)}/${toldKey(agentSession)}`).catch(() => '')))
+}
+
+// The line an agent told of a successor is sent when that succession is cancelled.
+export function keptText(name: string, session: string): string {
+  return `[module] Your orchestrator is still ${name} (session ${session}): the succession announced to you is cancelled. Send your reports, questions and deliveries to it.`
+}
+
+/*
+ * Under his hold, the predecessor takes back what it handed over: the turn's hand-over, the
+ * successor it learnt, the open questions moved to it, and the agents told of it, in its own chain
+ * or in the one the launcher handed on. Run after its `succession.sh hold` and at each of its turn
+ * ends: what is already back is left as it is. Nothing is done with no held succession of its own.
+ */
+export async function takeBack($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, declarations: Declarations): Promise<void> {
+  const held = await heldSuccessions($, sessionId)
+  const first = held[0]
+  if (first === undefined) return
+  declarations.takeBack(sessionId)
+  const store = await storeOf($)
+  const name = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? first.flight.name
+  if (await readSuccessor($, sessionId)) {
+    await $.process.run(['rm', '-f', `${store}/${successorKey(sessionId)}`], { timeoutMs: 5000 })
+    await logLine($, 'supervision', 'succession held: the successor learnt is forgotten')
+  }
+  for (const { path, entry } of await readRound($)) {
+    if (entry.movedFrom !== sessionId || entry.status !== 'open') continue
+    try {
+      await changeEntry($, path, fresh => {
+        if (!fresh || fresh.status !== 'open' || fresh.movedFrom !== sessionId) return null
+        const { movedFrom: _moved, ...rest } = fresh
+        return { ...rest, session: sessionId, from: name }
+      })
+    } catch (err) {
+      await logLine($, 'supervision', `round: ${messageOf(err)}`)
+    }
+  }
+  await takeBackAsked($, sessionId, name)
+  const seen = new Set<string>([sessionId])
+  for (const tty of held.flatMap(one => [one.flight.from, one.flight.to])) {
+    for (const agent of await chainAgents($, tty, null)) {
+      if (seen.has(agent.sessionId) || roleOf(agent.name) !== 'agent') continue
+      seen.add(agent.sessionId)
+      const told = await toldOf($, agent.sessionId)
+      if (told !== null && told.session !== sessionId) await tellAgent($, agent, { name, session: sessionId }, keptText(name, sessionId))
+    }
+  }
+}
 
 /*
  * At a successor's « takeover confirmed », the agents of the chain are told who their orchestrator
@@ -1094,6 +1142,8 @@ async function tellInheritedAgents($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (telling.has(sessionId)) return
   telling.add(sessionId)
   try {
+    // The successor of a held succession tells nobody: the agents stay its predecessor's.
+    if (await standingDown($, sessionId, async () => name)) return
     const config = await configDir($)
     const owner = await chainOwner($)
     const started = hostRecordOf(String(await $.fs.read(`${config}/sessions/${pid}.json`).catch(() => '')))?.startedAt
@@ -2245,6 +2295,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     try {
       stopWake(wake)
       successor = await readSuccessor($, sessionId)
+      await landFlightsOf($, sessionId)
       await deleteSession($, sessionId)
       await recordPaneClosed($)
     } catch (err) {
@@ -2304,6 +2355,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const inFlight = inFlightAtStop
         inFlightAtStop = null
         const sessionId = await $.session.id()
+        const back = await withDeadline(takeBack($, sessionId, declarations).catch(err => logLine($, 'supervision', `succession held: ${messageOf(err)}`)), RELAY_BOUND_MS)
+        if (isDegradedPass(back)) await logLine($, 'supervision', `succession held: not taken back within ${RELAY_BOUND_MS} ms`)
         const declared = { wait: declarations.current(), handedOver: declarations.handedOver(sessionId) }
         const held = { turn: relayMemory.turns }
         const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }, outbox), RELAY_BOUND_MS)
@@ -4654,7 +4707,10 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
       }
       if (learnt) await learnCoordinator($, learnt)
       const successor = successorOf(delivery, Date.now())
-      const taken = successor ? await learnSuccessor($, successor) : null
+      // Under his hold, a « takeover confirmed » hands nothing over: no successor is learnt.
+      const refused = successor !== null && (await heldSuccessions($, await $.session.id())).length > 0
+      if (refused) await logLine($, 'supervision', 'receive: « takeover confirmed » under his hold: no successor learnt')
+      const taken = successor && !refused ? await learnSuccessor($, successor) : null
       if (taken) {
         const sessionId = await $.session.id()
         await tellAgentsSuccessor($, sessionId, taken)

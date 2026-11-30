@@ -34,7 +34,9 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { readIds, refreshRowAndDeck, showPrStates, storeOf, wokenKey } from './supervision.ts'
+import { readIds, refreshRowAndDeck, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { heldBy, runsHold, type Hold } from './succession-hold.ts'
+import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
 import { fieldsOf, messageOf, reasonOf, type Host, type On, type ProcessRunResult } from './host.ts'
 import { MODELS_DENY, namesTheMap, typedByOperator, mapPaths, bashWritesTheMap } from './models-guard.ts'
@@ -82,9 +84,9 @@ function pluginFile(root: string, path: string): string {
   return root ? `${root.replace(/\/+$/, '')}/${path}` : path
 }
 
-export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = []): string {
+export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = [], held?: Hold): string {
   if (!gate.tripped) return ''
-  return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${roleLine(role, root)}`
+  return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${held === undefined ? roleLine(role, root) : `Do not succeed: ${heldBy(held)}. Go on in this session.`}`
 }
 
 // A newer commit installed under a running coordinator: only a successor loads it, so it is told to
@@ -353,7 +355,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (!reading) return answer()
       const env = await gateEnv($)
       const gate = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, env)
-      const announcement = gateAnnouncement(gate, role, root, setNames(env))
+      const held = gate.tripped && role === 'orchestrator' && name !== null ? (await holdOn($, name))?.hold : undefined
+      const announcement = gateAnnouncement(gate, role, root, setNames(env), held)
       if (announcement) blocks.push(announcement)
     } catch (err) {
       // A gate that cannot measure lets the prompt through and says so once in
@@ -420,6 +423,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         await logLine($, 'guards', `the hand-over could not be kept: ${messageOf(err)}`)
       }
     }
+    // His hold just recorded: a predecessor takes back what it handed over before anything else.
+    if (!e.agentId && runsHold(command) && out && !answered(out).isError && !answered(out).deny) {
+      try {
+        await takeBack($, await $.session.id(), declarations)
+      } catch (err) {
+        await logLine($, 'guards', `the held succession could not be taken back: ${messageOf(err)}`)
+      }
+    }
     return out
   }).catch(async ($, e, next) => {
     // The registered net the plan's every-handler rule asks validate to see. A
@@ -471,6 +482,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       }
       const role = roleOf(name)
       if (!role || role === 'agent') return next(e)
+      // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
+      if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
       // Nothing but an agent of its own could wake it. A host that lists no tasks says nothing of them.
       const resting = !refired && declarations.current() === null && !declarations.handedOver(sessionId)
         && hostTasks(e.background_tasks, e.session_crons)?.length === 0
@@ -708,6 +721,9 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
   memory.timer = null
   const was = { told: new Map(memory.told), busyAt: memory.busyAt, watch: memory.watch, anomalies: new Set(memory.anomalies) }
   try {
+    // The successor of a succession he holds rests: a tick armed before his hold tells and closes nothing.
+    const session = await $.session.id()
+    if (await standingDown($, session, () => sessionNameOf($, session))) return
     const config = await configDir($)
     if (memory.own && hostRecordOf(String(await $.fs.read(`${config}/sessions/${memory.own}.json`).catch(() => '')))?.status === 'busy') {
       armTick($, memory, TICK_RETRY_MS)

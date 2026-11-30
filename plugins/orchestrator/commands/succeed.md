@@ -25,11 +25,9 @@ Then:
    decision mode, or the successor stops at its first prompt in a tab nobody watches
    (its pair: `references/succession-predecessor.md`, « Succession — the predecessor », step 2).
    No title: `--successor` takes THIS session's own name, so the successor is the same
-   `Orch: <subject>` with a reference of its own, which is what every brief cites. Where the
+   `Orch: <subject>` with a reference of its own. Where the
    launcher reads no such name, it says to type one: pass `--title "<this session's current
    name>"`, the name `ListAgents` prints for it without its bracketed reference.
-   `--successor` places it immediately right of this tab, between it and the first agent,
-   and hands it the chain.
 3. Start nothing new. Wait for the successor's "takeover confirmed"; answer its questions about state only,
    and the operator's in one line naming the successor, who answers them.
    On the confirmation, send it « handed over » as your

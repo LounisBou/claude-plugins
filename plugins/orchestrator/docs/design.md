@@ -74,6 +74,7 @@ skills/iterm-agents/scripts/agent-row.ts, skills/iterm-agents/scripts/agent-row.
 skills/iterm-agents/scripts/spawn-prep.ts, skills/iterm-agents/scripts/spawn-prep.spec.ts  what a spawn's line decides alone: refusals, title, tools, gate, prompt
 skills/iterm-agents/scripts/tier.ts, skills/iterm-agents/scripts/tier.spec.ts  a tier's binding in the operator's map
 skills/iterm-agents/scripts/chains.ts, skills/iterm-agents/scripts/chains.spec.ts  the adapter's chain changes, through core's store
+skills/iterm-agents/scripts/succession-state.ts, skills/iterm-agents/scripts/succession-state.spec.ts  the launcher's reads and writes of his hold and of the succession in flight
 skills/iterm-agents/scripts/data-root.spec.ts  the launcher on a data root placed apart: what it reads protected, what it writes as data
 skills/iterm-agents/scripts/iterm_agent.py   the adapter: the request performed, over the app API
 skills/iterm-agents/scripts/iterm_restart.py   `restart`: the app stopped and started again, every session kept
@@ -169,6 +170,8 @@ hooks/pattern-kills.ts               the kill guard's reading, pure: every kill 
 hooks/models-guard.ts                the tier map's guard, pure: a Bash line that writes the operator's models.json, and the prompt that lifts it
 hooks/stop-gate.ts                   the turn end's pure parts: the listing, the refusals of a declared wait, the busy wake
 hooks/wait.ts                        the declared wait: the `declare_wait` tool, its validator and its hand-on to the turn's end
+hooks/succession-hold.ts             his hold on a succession and the succession in flight, pure: the files the scripts and the module read
+hooks/succession-standing.ts         where this session stands under that hold: a held successor rests, its predecessor keeps the orchestration
 hooks/tab-state.ts                   the state a window shows in its home session's tab bar, pure
 hooks/pr-file.ts                     the machine's one pull request file (`<state>/prs.json`), refreshed in one GraphQL call under its lock
 hooks/pr-file-format.ts              the pull request file's format, pure, read by pr-file.ts, the sweep, the coordinator's facts and the takeover

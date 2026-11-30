@@ -79,6 +79,8 @@ type Setup = {
   diff?: { exitCode: number; stdout: string }
   // What the installed launcher's home-reload answers; by default it succeeds.
   reload?: { exitCode: number; stdout: string; stderr: string }
+  // His words holding the succession of `Orch: belt`.
+  hold?: string
 }
 
 function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: string[][] } {
@@ -86,6 +88,7 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
   // Every other command the hooks ran, as argv.
   const ran: string[][] = []
   const env: Record<string, string> = { HOME, ORCHESTRATOR_HOST_CLI: '/usr/local/bin/host', ...(setup.env ?? {}) }
+  const succession = `${HOME}/.claude/claude-orchestrator/succession`
   const dollar = hostOf({
     session: {
       id: async () => {
@@ -104,6 +107,7 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
           return setup.measure
         }
         if (p === '/cfg/deploys/lounisbou/installed.json' && setup.installed !== undefined) return setup.installed
+        if (p === `${succession}/Orch: belt.hold.json` && setup.hold !== undefined) return JSON.stringify({ v: 1, words: setup.hold, at: 'T' })
         throw new Error(`unread: ${p}`)
       },
       write: async () => undefined,
@@ -116,7 +120,9 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
       list: async (p: string) => (
         p === `${HOME}/.claude/projects`
           ? [{ name: '-a-project', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }]
-          : []
+          : p === succession && setup.hold !== undefined
+            ? [{ name: 'Orch: belt.hold.json', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }]
+            : []
       ),
       exists: async (p: string) => p === TRANSCRIPT && setup.transcript !== undefined,
     },
@@ -171,6 +177,15 @@ test('past the gate the role line rides the prompt as one context block', async 
     text: 'go',
     context: [`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('agent')}`], // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
   })
+})
+
+test('past the gate, an orchestrator whose succession he holds reads his words in place of the order to succeed', async () => {
+  const setup = { transcript: '{"type":"assistant","message":{"role":"assistant","content":"an answer"}}\n', measure: MEASURED_84, launchName: 'Orch: belt' }
+  const free = (await submit(mounted(), fakeDollar(setup).dollar)).context?.[0]
+  expect(free).toContain(roleLine('orchestrator', '/plugins/orch-root'))
+  const held = (await submit(mounted(), fakeDollar({ ...setup, hold: 'not before the tests end' }).dollar)).context?.[0]
+  expect(held).toContain('not before the tests end')
+  expect(held).not.toContain('/orchestrator:succeed')
 })
 
 test('the gate an env var lowered trips on a fill the default lets by', async () => {

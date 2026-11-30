@@ -777,3 +777,53 @@ test('the open pull requests of a repository are the file\'s, whoever opened the
   expect(openOf(file, 'acme/lib', NOW)).toBe(undefined)
   expect(openOf({ ...file, error: 'HTTP 502' }, 'acme/app', NOW)).toBe(undefined)
 })
+
+// His hold on `Orch: app`, the session under test the successor of the succession in flight.
+const standDown = (files: Map<string, string>) => {
+  files.set(`${MODULE}/succession/Orch: app.hold.json`, JSON.stringify({ v: 1, words: 'hold it', at: 'T' }))
+  files.set(`${MODULE}/succession/Orch: app.flight.json`, JSON.stringify({ v: 1, name: 'Orch: app', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }))
+}
+
+test('declare_wait holds the successor of a held succession on none of its predecessor\'s work: pull requests, ready rows, open rows', async () => {
+  const declare = declaring(new Declarations())
+  const taken = async (made: ReturnType<typeof world>, input: Readonly<Record<string, unknown>>) => {
+    expect((await declare(made.dollar, input)).isError).toBe(true)
+    standDown(made.files)
+    expect((await declare(made.dollar, input)).isError).toBe(undefined)
+  }
+  // Unattended pull requests alone hold a done: every row is closed.
+  const pulls = world()
+  closedRows(pulls.files)
+  await taken(pulls, { kind: 'done' })
+  // A row ready with nobody on it holds an operator wait.
+  const ready = world()
+  ready.files.set(RECORD, readyRecord([ROW(6, 'SIX: nobody on it')]))
+  ready.files.set(`${MODULE}/round/q-s-orch-1.json`, QUESTION)
+  await taken(ready, { kind: 'operator', blocks: 'the merge' })
+  // An open row of the record alone holds a done: the forge lists no pull request.
+  await taken(world({ forge: { 'acme/app': '[]' } }), { kind: 'done' })
+})
+
+test('the successor of a held succession is told no line at its next prompt, its hold said after the turn end that read them; released, they are said', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world()
+  files.set(RECORD, readyRecord([READY_ROWS[0]!, DEFECT(41, 'PARKED: nobody on it')]))
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  standDown(files)
+  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toBe(undefined)
+  files.delete(`${MODULE}/succession/Orch: app.hold.json`)
+  const said: readonly string[] = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
+  expect(said.filter(text => text.startsWith('Sujets prêts sans agent : ')).length).toBe(1)
+  expect(said.filter(text => text.startsWith(DEFECTS_SAID)).length).toBe(1)
+})
+
+test('under his hold, the predecessor that keeps the orchestration is still told its lines', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world({ session: 's-orch' })
+  files.set(RECORD, readyRecord([READY_ROWS[0]!]))
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  standDown(files)
+  const flight = `${MODULE}/succession/Orch: app.flight.json`
+  files.set(flight, files.get(flight)!.replace('"s-predecessor"', '"s-orch"'))
+  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toContain('Sujets prêts sans agent : nobody on it (ligne 21)')
+})
