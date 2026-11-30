@@ -16,12 +16,14 @@ import { orchestratorRoots } from '../../../core/roots.ts'
 import { claimOwner, createOnly, firstLineOf, readText, releaseOwner, update } from '../../../core/store.ts'
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 import { goalsFileOf, ownerFileOf } from './lib/record-paths.ts'
+import { closingRefs, crossings, RETURN_WINDOW_MS, warningLine, type Fix } from './lib/returns.ts'
+import { CALLS_PER_RUN, FILES_PER_PR, isSettled, parseCache, READ_TRIES, readPr, returnsFileOf, serializeCache, type PrEntry } from './lib/returns-read.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
 import { archiveOf, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|summary|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|summary|goals|pr|pr-archive|returns} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'agent', 'escaped', 'cost'])
@@ -876,7 +878,86 @@ async function goals(ctx: Context, args: readonly string[]): Promise<void> {
 const STEPS: Readonly<Record<string, (row: Row) => void>> = {
   round: row => { row['rounds'] = asNumber(row['rounds']) + 1 },
   undefer: row => { delete row['deferred'] },
-  escaped: row => { row['escaped'] = true },
+}
+
+/** `escaped`: a defect got past a review; `--of` names the other row of the escape, kept as `escapeOf`. */
+function escaped(ctx: Context, id: string, args: readonly string[]): void {
+  const found = options(ctx, 'escaped', args, ['--of'])
+  const of = found.length === 0 ? undefined : last(found, '--of')
+  const other = of === undefined ? undefined : parseId(of)
+  if (of !== undefined && (other === parseId(id) || !readRows(ctx).some(row => row['id'] === other))) die(ctx, `escaped: --of takes the id of another row of ${ctx.record}, got: ${of || 'nothing'}`)
+  rewrite(ctx, id, row => Object.assign(row, { escaped: true }, other === undefined ? {} : { escapeOf: other }))
+  const record = rowFact(ctx, id).record
+  writeEscape(ctx.deps.journal, auditRun(ctx.deps.env, ctx.deps.now()), 'orchestrator.dispatch.escaped', record === null ? [] : [{ type: 'record', path: record }])
+}
+
+/**
+ * `returns`: says each anchor that has crossed the threshold of returns (lib/returns.ts) and was not
+ * said since. Reads, once each, the pull requests closing the defect rows of the last two windows (a
+ * return's prior reaches one window further back), the newest closes first, within the run's calls. It
+ * writes its cache alone, never a row, and refuses nothing.
+ */
+async function returns(ctx: Context, args: readonly string[]): Promise<void> {
+  if (args.length > 0) die(ctx, `returns: unexpected argument ${args[0]}`)
+  if (!isFile(ctx.record)) return
+  const now = ctx.deps.now().getTime()
+  // A reference with no owner takes the owner of a repository of that name in the record's ledger.
+  const ledger = [ctx.record, archiveOf(ctx.record)].flatMap(path => ledgerLines(isFile(path) ? readText(path) ?? '' : ''))
+  const keyOfRef = (ref: string): string[] => {
+    const [name = '', number = ''] = ref.split('#')
+    const repo = name.includes('/') ? name : ledger.find(line => line.repo.split('/')[1]?.toLowerCase() === name.toLowerCase())?.repo
+    return repo === undefined ? [] : [`${repo.toLowerCase()}#${number}`]
+  }
+  const closed = readRows(ctx).map(withCurrentClass).flatMap(row => {
+    const at = Date.parse(text(row['closed']))
+    return isDefectClass(row['class']) && row['state'] === 'closed' && at > now - 2 * RETURN_WINDOW_MS
+      ? [{ row, at, keys: closingRefs(row).flatMap(keyOfRef) }] : []
+  })
+  const file = returnsFileOf(ctx.record)
+  const keep = (key: string, entry: PrEntry): void => {
+    update(file, current => {
+      const cache = parseCache(current)
+      return serializeCache({ ...cache, prs: { ...cache.prs, [key]: entry } })
+    })
+  }
+  const held = parseCache(isFile(file) ? readText(file) : undefined)
+  const prs: Record<string, PrEntry> = { ...held.prs }
+  let calls = 0
+  const counted: Run = (argv, options) => {
+    calls++
+    return ctx.deps.run(argv, options)
+  }
+  for (const key of new Set([...closed].sort((a, b) => b.at - a.at).flatMap(one => one.keys))) {
+    if (calls >= CALLS_PER_RUN) break
+    if (isSettled(prs[key])) continue
+    const [repo = '', number = ''] = key.split('#')
+    const read = await readPr(counted, repo, Number(number))
+    // Every further call would fail too, and none says anything of this pull request.
+    if (read === 'limited') {
+      warn(ctx, 'returns: the GitHub rate limit is spent: nothing more is read this run')
+      break
+    }
+    if (read === 'unread') warn(ctx, `returns: could not read ${key}`)
+    if (read === 'wide') warn(ctx, `returns: ${key} touches more than ${FILES_PER_PR} files of code: left unanchored`)
+    // One still open closes no row yet, and a reference that stays open is a mention: tried like an unread one.
+    const entry = typeof read !== 'string' ? read : { tries: read === 'wide' ? READ_TRIES : (prs[key]?.tries ?? 0) + 1 }
+    prs[key] = entry
+    keep(key, entry)
+  }
+  const fixes: Fix[] = closed.map(({ row, at, keys }) => {
+    const merged = keys.filter(key => prs[key]?.merged === true)
+    const anchors = merged.flatMap(key => (prs[key]?.anchors ?? []).map(anchor => `${key.slice(key.indexOf('/') + 1, key.indexOf('#'))}:${anchor}`))
+    return { id: asNumber(row['id']), closed: at, escaped: row['escaped'] === true, prs: merged, anchors: [...new Set(anchors)] }
+  })
+  const found = crossings(fixes, now)
+  if (found.length === 0 && !isFile(file)) return
+  let fresh = found
+  update(file, current => {
+    const cache = parseCache(current)
+    fresh = found.filter(one => !cache.told.includes(one.anchor))
+    return serializeCache({ ...cache, told: found.map(one => one.anchor) })
+  })
+  for (const one of fresh) say(ctx, warningLine(one))
 }
 
 /** The pull request a ledger command names, or the command dies saying what it takes. */
@@ -935,8 +1016,9 @@ function archivePr(ctx: Context, args: readonly string[]): void {
 
 async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   const { cmd } = ctx
-  if (WRITES.has(cmd) || LEDGER_WRITES.has(cmd) || (cmd === 'goals' && GOAL_WRITES.has(argv[2] ?? ''))) guardOwner(ctx)
+  if (WRITES.has(cmd) || LEDGER_WRITES.has(cmd) || cmd === 'returns' || (cmd === 'goals' && GOAL_WRITES.has(argv[2] ?? ''))) guardOwner(ctx)
   const rest = argv.slice(2)
+  if (cmd === 'returns') return returns(ctx, rest)
   if (cmd === 'pr') return setPr(ctx, rest)
   if (cmd === 'pr-archive') return archivePr(ctx, rest)
   if (cmd === 'open') return open(ctx, rest)
@@ -952,10 +1034,9 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (step !== undefined) {
     rewrite(ctx, id, step)
     if (cmd === 'round') noteStep(ctx, 'round', id, 'correction', 'start')
-    const record = rowFact(ctx, id).record
-    if (cmd === 'escaped') writeEscape(ctx.deps.journal, auditRun(ctx.deps.env, ctx.deps.now()), 'orchestrator.dispatch.escaped', record === null ? [] : [{ type: 'record', path: record }])
     return
   }
+  if (cmd === 'escaped') return escaped(ctx, id, args)
   if (cmd === 'review') return review(ctx, id, args)
   if (cmd === 'verdict') return verdict(ctx, id, args)
   if (cmd === 'fixed') return fixed(ctx, id, args)

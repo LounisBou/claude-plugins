@@ -738,3 +738,160 @@ test('a pull request\'s line in the ledger: set, kept beside the rows, archived 
   assert.deepEqual(archived.map(line => [line['pr'], line['status'], line['archived']]), [[7, 'parked', '2026-11-08T10:11:12Z']])
   assert.deepEqual(readFileSync(r, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)['pr'] ?? 'row'), ['row', 8])
 })
+
+test('escaped --of writes the other row beside the boolean; the boolean alone stays as it was', async () => {
+  await withGoals()
+  const r = rec()
+  for (let k = 0; k < 3; k++) await cli(['open', r, '--class', 'fix', '--tier', 'deep'])
+  assert.equal(await cli(['escaped', r, '1']), '0||')
+  assert.equal(await cli(['escaped', r, '3', '--of', '2']), '0||')
+  assert.deepEqual(rows().map(row => [row['escaped'], row['escapeOf']]), [[true, undefined], [undefined, undefined], [true, 2]])
+  for (const other of ['3', '9', 'x', '']) assert.equal(await cli(['escaped', r, '3', '--of', other]), `1||ERROR: escaped: --of takes the id of another row of ${r}, got: ${other || 'nothing'}\n`)
+  assert.equal(await cli(['escaped', r, '2', '--bogus']), '1||ERROR: escaped: unknown option --bogus\n')
+  assert.equal(rows()[1]?.['escaped'], undefined)
+})
+
+const SOURCE = 'export function close() {\n  return 1\n}\n'
+const CHANGE = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -2,1 +2,1 @@ export function close() {\n-  return 0\n+  return 1\n'
+
+/** gh as `returns` reads it: each pull request's state, one diff, one file at its head. */
+function forge(states: Record<string, string> = {}): Deps & World {
+  const d = deps()
+  return {
+    ...d,
+    run: async argv => {
+      d.calls.push(argv.join(' '))
+      const line = argv.join(' ')
+      const pr = argv[3] ?? ''
+      if (states[pr] === 'unread') return { status: 1, stdout: '', stderr: '' }
+      if (line.startsWith('gh pr view ')) return ok(JSON.stringify({ headRefOid: 'abc1234', state: states[pr] ?? 'MERGED' }))
+      if (line.startsWith('gh pr diff ')) return ok(CHANGE)
+      if (line.startsWith('gh api ')) return ok(SOURCE)
+      return ok('')
+    },
+  }
+}
+
+const closedRow = (id: number, pr: number, extra: Record<string, unknown> = {}): string =>
+  JSON.stringify({ id, class: 'fix', state: 'closed', closed: `2026-11-0${id}T10:00:00Z`, verdict: `merged app#${pr}`, ...extra })
+const LEDGER = JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr: 99, status: 'working', agent: 'Agent: a', since: '2026-11-08T00:00:00Z', updated: '2026-11-08T00:00:00Z' })
+const SIGNAL = 'Return signal: 3 returns in 7 days on app:src/a.ts::close (rows 2, 3, 4): step back before a 4th fix (nothing is refused).\n'
+
+test('returns says an anchor once when it crosses 3 returns, reads each pull request once, and changes no row', async () => {
+  await withGoals()
+  const r = rec()
+  const written = [closedRow(1, 11), closedRow(2, 12), closedRow(3, 13), LEDGER].join('\n') + '\n'
+  writeFileSync(r, written)
+  assert.equal(await cli(['returns', r], forge()), '0||')
+  const fourth = `${written}${closedRow(4, 14)}\n`
+  writeFileSync(r, fourth)
+  const d = forge()
+  assert.equal(await cli(['returns', r], d), `0|${SIGNAL}|`)
+  assert.equal(readFileSync(r, 'utf8'), fourth)
+  assert.deepEqual(d.calls, [
+    'gh pr view 14 -R acme/app --json headRefOid,state',
+    'gh pr diff 14 -R acme/app',
+    'gh api repos/acme/app/contents/src/a.ts?ref=abc1234 -H Accept: application/vnd.github.raw+json',
+  ])
+  // Told once: the same crossing, then a further return on it, say nothing.
+  assert.equal(await cli(['returns', r], forge()), '0||')
+  writeFileSync(r, `${fourth}${closedRow(5, 15)}\n`)
+  assert.equal(await cli(['returns', r], forge()), '0||')
+})
+
+test('returns says a crossing again once the anchor has fallen under the threshold', async () => {
+  await withGoals()
+  const r = rec()
+  const escaped = [2, 3, 4].map(id => closedRow(id, 10 + id, { escaped: true })).join('\n')
+  writeFileSync(r, `${escaped}\n${LEDGER}\n`)
+  assert.equal(await cli(['returns', r], forge()), `0|${SIGNAL}|`)
+  assert.equal(await cli(['returns', r], { ...forge(), now: () => new Date('2026-11-20T00:00:00Z') }), '0||')
+  assert.equal(await cli(['returns', r], forge()), `0|${SIGNAL}|`)
+})
+
+test('returns reads only a merged pull request of a defect row closed in the last 14 days; one unread is tried 3 times', async () => {
+  await withGoals()
+  const r = rec()
+  writeFileSync(r, [
+    closedRow(1, 11), closedRow(2, 12, { class: 'feature' }), closedRow(3, 13, { state: 'open' }), closedRow(4, 14, { closed: '2026-10-01T00:00:00Z' }),
+    closedRow(5, 15, { verdict: 'merged other#15' }), closedRow(6, 16, { verdict: 'merged acme/web#16' }), LEDGER,
+  ].join('\n') + '\n')
+  let said = ''
+  const reads = async (states: Record<string, string>): Promise<string[]> => {
+    const d = forge(states)
+    said = await cli(['returns', r], d)
+    return d.calls.filter(call => call.startsWith('gh pr view ')).map(call => call.split(' ').slice(3, 6).join(' '))
+  }
+  // The newest close first.
+  assert.deepEqual(await reads({ 11: 'unread', 16: 'OPEN' }), ['16 -R acme/web', '11 -R acme/app'])
+  assert.match(said, /could not read acme\/app#11/)
+  assert.deepEqual(await reads({ 11: 'unread', 16: 'CLOSED' }), ['16 -R acme/web', '11 -R acme/app'])
+  const kept = JSON.parse(readFileSync(`${r}.returns.json`, 'utf8')) as { prs: Record<string, unknown> }
+  assert.deepEqual(kept.prs['acme/web#16'], { merged: false, anchors: [] })
+  // Closed unmerged is no closing pull request, and is not read again; an unread one is given up after 3 tries.
+  assert.deepEqual(await reads({ 11: 'unread' }), ['11 -R acme/app'])
+  assert.deepEqual(await reads({ 11: 'unread' }), [])
+})
+
+test('returns is the owner\'s, and a record with no file or a broken cache is read as nothing told', async () => {
+  await withGoals()
+  const r = rec()
+  assert.equal(await cli(['returns', r], forge()), '0||')
+  writeFileSync(r, [2, 3, 4].map(id => closedRow(id, 10 + id, { escaped: true })).join('\n') + `\n${LEDGER}\n`)
+  writeFileSync(`${r}.returns.json`, 'not json')
+  assert.equal(await cli(['returns', r], forge()), `0|${SIGNAL}|`)
+  writeFileSync(`${r}.returns.json`, '{"version":1,"prs":{"acme/app#12":{"anchors":[1]}},"told":"x"}')
+  assert.equal(await cli(['returns', r], forge()), `0|${SIGNAL}|`)
+  assert.equal(await cli(['returns', r, 'x'], forge()), '1||ERROR: returns: unexpected argument x\n')
+  mkdirSync(join(dir, 'cfg', 'sessions'), { recursive: true })
+  writeFileSync(join(dir, 'cfg', 'sessions', '2.json'), '{"sessionId":"s2","name":"Orch: other","updatedAt":1}')
+  writeFileSync(`${r}.owner`, 'Orch: build\n')
+  const other = forge()
+  assert.match(await cli(['returns', r], { ...other, env: { ...other.env, CLAUDE_CODE_SESSION_ID: 's2' } }), /^1\|\|ERROR: returns: .* belongs to Orch: build/)
+  assert.deepEqual(other.calls, [])
+})
+
+test('returns spends a bounded number of calls a run, the newest closes first, and reads the rest at the next', async () => {
+  await withGoals()
+  const r = rec()
+  const many = Array.from({ length: 20 }, (_, k) => closedRow(1 + (k % 7), 100 + k, { id: k + 1 }))
+  writeFileSync(r, `${[...many, LEDGER].join('\n')}\n`)
+  const runs: number[] = []
+  const viewed: string[] = []
+  for (let n = 0; n < 3; n++) {
+    const d = forge()
+    await cli(['returns', r], d)
+    runs.push(d.calls.length)
+    viewed.push(...d.calls.filter(call => call.startsWith('gh pr view ')).map(call => call.split(' ')[3] ?? ''))
+  }
+  // 3 calls a pull request: a run starts no other once it has spent 40.
+  assert.deepEqual(runs, [42, 18, 0])
+  assert.equal(new Set(viewed).size, 20)
+})
+
+test('returns stops at a rate limit and counts no try against the pull request', async () => {
+  await withGoals()
+  const r = rec()
+  writeFileSync(r, `${[closedRow(2, 12), closedRow(3, 13), LEDGER].join('\n')}\n`)
+  for (let n = 0; n < 4; n++) {
+    const d = forge()
+    const limited: Deps & World = { ...d, run: async argv => { d.calls.push(argv.join(' ')); return { status: 1, stdout: '', stderr: 'HTTP 403: API rate limit exceeded for user ID 1' } } }
+    assert.equal(await cli(['returns', r], limited), '0||WARNING: returns: the GitHub rate limit is spent: nothing more is read this run\n')
+    assert.equal(d.calls.length, 1)
+  }
+  const d = forge()
+  await cli(['returns', r], d)
+  assert.equal(d.calls.filter(call => call.startsWith('gh pr view ')).length, 2)
+})
+
+test('returns leaves unanchored a pull request of more than 30 code files, reading none of them', async () => {
+  await withGoals()
+  const r = rec()
+  writeFileSync(r, `${closedRow(2, 12)}\n${LEDGER}\n`)
+  const d = forge()
+  const wide = Array.from({ length: 31 }, (_, k) => CHANGE.replaceAll('src/a.ts', `src/f${k}.ts`)).join('')
+  const sweep: Deps & World = { ...d, run: async (argv, options) => (argv[2] === 'diff' ? (d.calls.push(argv.join(' ')), ok(wide)) : d.run(argv, options)) }
+  assert.equal(await cli(['returns', r], sweep), '0||WARNING: returns: acme/app#12 touches more than 30 files of code: left unanchored\n')
+  assert.equal(d.calls.length, 2)
+  assert.equal(await cli(['returns', r], forge()), '0||')
+})

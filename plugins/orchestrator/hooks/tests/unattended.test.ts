@@ -6,6 +6,7 @@
 import { expect, test } from 'claude-code/testing'
 import { readUnattended, register as registerUnattended, unattendedRefusal } from '../unattended.ts'
 import { openOf, readOr, republish } from '../unattended.ts'
+import { returnsSettled } from '../returns.ts'
 import { register as registerWait, Declarations, ASK_FIRST, BLOCKS_MAX, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
 import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
@@ -776,4 +777,23 @@ test('the open pull requests of a repository are the file\'s, whoever opened the
   expect(openOf(file, 'acme/app', NOW)?.map(p => p.pr)).toEqual([1, 2, 3])
   expect(openOf(file, 'acme/lib', NOW)).toBe(undefined)
   expect(openOf({ ...file, error: 'HTTP 502' }, 'acme/app', NOW)).toBe(undefined)
+})
+
+test('the turn end starts the pass on the returns of a subject, and the next prompt says its line beside the others', async () => {
+  const handlers = mounted()
+  const signal = 'Return signal: 3 returns in 7 days on app:src/a.ts::close (rows 2, 3, 4): step back before a 4th fix (nothing is refused).'
+  const { dollar } = world({ session: 's-orch', extra: [JSON.stringify({ id: 40, class: 'fix', state: 'closed', closed: '2026-11-14T10:00:00Z' })] })
+  const run = dollar.process.run
+  const asked: string[] = []
+  dollar.process.run = async (argv, options) => {
+    if (argv[2] !== 'returns') return run(argv, options)
+    asked.push(String(argv[3]))
+    return { exitCode: 0, stdout: `${signal}\n`, stderr: '' }
+  }
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  await returnsSettled('s-orch')
+  expect(asked).toEqual([RECORD])
+  const context = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
+  expect(context.at(-1)).toBe(`[module] ${signal}`)
+  expect(context.length > 1).toBe(true)
 })

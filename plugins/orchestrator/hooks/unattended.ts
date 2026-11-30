@@ -4,7 +4,8 @@
 // context, published on its row for the pane and the coordinator's facts, and read again when it
 // declares itself done or deferred, the one refusal they make, and by the module's tick, which wakes
 // the orchestrator on a pull request merged, closed or entering the anomaly. Every read is bounded;
-// one that fails is said, never a refusal.
+// one that fails is said, never a refusal. The same turn end starts the pass on the returns of a
+// subject (returns.ts), whose lines go with the next prompt's.
 import {
   archiveOf, defectRowsLine, everyAgentOf, isLedgerMarked, ledgerLines, prKey, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
   withArchived, withoutLines, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
@@ -18,6 +19,7 @@ import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fileWanted, readPrFile, refreshPrFile } from './pr-file.ts'
 import { prsOfRepo, type FilePr, type PrFile } from './pr-file-format.ts'
 import { readyHeadsOf } from './ready-agent.ts'
+import { signalReturns, takeReturns } from './returns.ts'
 import { hasOwed } from './review-close.ts'
 import type { RecordText } from './row-owner.ts'
 
@@ -356,6 +358,8 @@ export function register(on: On<Held>): void {
         if (owed.length === 0) pending.delete(sessionId)
         else pending.set(sessionId, owed)
         await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys })
+        // Never awaited: it reads pull requests from the forge.
+        void signalReturns($, sessionId, reading.records)
       }
     } catch (err) {
       await logLine($, 'unattended', messageOf(err))
@@ -370,8 +374,8 @@ export function register(on: On<Held>): void {
   on('prompt.submit', {}, async ($, e, next) => {
     try {
       const sessionId = await $.session.id()
-      const said = pending.get(sessionId)
-      if (said !== undefined) {
+      const said = [...(pending.get(sessionId) ?? []), ...takeReturns(sessionId)]
+      if (said.length > 0) {
         pending.delete(sessionId)
         return next({ ...e, context: [...(e.context ?? []), ...said] })
       }

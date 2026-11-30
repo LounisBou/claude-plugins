@@ -15,7 +15,8 @@
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
 #   dispatch-record.sh agent   <record> <id> "Agent: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
-#   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
+#   dispatch-record.sh escaped <record> <id> [--of <id>]   (a defect got past this row's review; --of: the other row of the escape, kept as `escapeOf`)
+#   dispatch-record.sh returns <record>   (the module's: says each code anchor that crossed 3 returns in 7 days)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
 #   dispatch-record.sh summary <record> [--open [--ids | --label <id>[,<id>...]]]
 #   dispatch-record.sh goals   <record> init --spec <path>|none [--aim "<text>"] [--goal "<text>"]... [--replace]
@@ -71,6 +72,15 @@
 # memory - and an economy nobody measures is one that always looks free, because its cost
 # lands rounds later where nobody attributes it. `summary` names the classes where the
 # drop did not pay, so the reversion is a reading rather than an impression.
+#
+# `returns` counts the returns of a subject (lib/returns.ts says what one is): the subject is a code
+# anchor, `file::top-level function`, of the non-test diff of the pull requests closing a defect row
+# (those its surface or verdict names, else those its note says merged). It reads each once through gh
+# and keeps it, with the anchors already said, in `<record>.returns.json`. The line it prints is a
+# signal, once per anchor and crossing: nothing is refused. The hooks module runs it after a turn end
+# of an orchestrator whose record holds a closed defect row, 5 minutes apart at least, and says each line
+# to the orchestrator and its auditor. A run spends 40 gh calls and the pull request it started (2 and
+# one a file of code, 30 at most), and stops at a rate limit.
 #
 # `review` records the head a review session read, and `fixed` the correction round the
 # orchestrator verified on the artifact (with no review, or a second time, it records what it was
