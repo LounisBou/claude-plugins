@@ -1,5 +1,5 @@
 // hooks/remote-pull.ts
-// The questions asked with `ask` on another machine, carried whatever Claude account each session
+// The questions asked with `ask` on another machine, carried whatever account each session
 // runs on. The host reaches only the sessions of its own account, by name and by a Remote Control
 // address alike (measured for row 582: a `bridge:` send from another account is refused « session not
 // found »), so the push of remote-asked.ts reaches no coordinator on another account. The coordinator's
@@ -48,7 +48,7 @@ const SSH = '/usr/bin/ssh'
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ConnectTimeout=10'] as const
 // The remote command: a POSIX shell reading its script on its standard input. The user's login
 // shell only starts it, so its own rules never apply to the script: zsh aborts a command list on a
-// glob that matches nothing (measured on IznoServer, review of claude-plugins#689).
+// glob that matches nothing (measured on a remote machine, in review).
 export const REMOTE_SHELL = '/bin/sh -s'
 
 /*

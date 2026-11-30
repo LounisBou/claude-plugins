@@ -3780,7 +3780,7 @@ test('the coordinator\'s wake opens a remote orchestrator\'s view once, and a sy
   expect(fx.later.filter(t => t.ms === 30000 && !t.cancelled && !fired.has(t)).length).toBe(1)
 })
 
-// Row 582: an orchestrator on another Claude account reaches no session here; the coordinator's wake
+// Row 582: an orchestrator on another account reaches no session here; the coordinator's wake
 // reads its machine's round over the ssh of the views, and its open question enters the round here.
 test('the coordinator\'s wake reads a mapped machine\'s round over ssh: a question asked there enters the round here', async () => {
   forgetViews()
@@ -3800,7 +3800,7 @@ test('the coordinator\'s wake reads a mapped machine\'s round over ssh: a questi
   const run = fx.dollar.process.run
   Object.assign(fx.dollar.process, {
     run: (argv: readonly string[], options?: { stdin?: string }) => argv[0] === '/usr/bin/ssh' && argv.at(-2) === 'izno' && options?.stdin === PULL_COMMAND
-      ? Promise.resolve({ exitCode: 0, stdout: `@root /Users/izno/.claude/claude-orchestrator\n${JSON.stringify(owned)}\n`, stderr: '' })
+      ? Promise.resolve({ exitCode: 0, stdout: `@root /srv/owner/.claude/claude-orchestrator\n${JSON.stringify(owned)}\n`, stderr: '' })
       : (run as (a: readonly string[], o?: unknown) => Promise<unknown>)(argv, options),
   })
   await waking['session.start'](fx.dollar, startEvent, (x: unknown) => x)

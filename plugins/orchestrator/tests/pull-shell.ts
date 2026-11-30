@@ -50,8 +50,8 @@ function owned(id: string): string {
   })}\n`
 }
 
-// The owner's machine: `.claude` and `.claude-bis` share one root, `.claude-perso` holds no question,
-// `.claude-z`'s data root is elsewhere.
+// The owner's machine: two config directories share one root, a third holds no question, and a
+// fourth's data root is elsewhere.
 const shared = join(farHome, '.claude', 'claude-orchestrator')
 const empty = join(farHome, '.claude-perso', 'claude-orchestrator')
 const moved = join(work, 'zdata')

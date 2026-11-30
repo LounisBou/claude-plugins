@@ -155,6 +155,7 @@ hooks/remote-row.ts                  an orchestrator's row for a coordinator on 
 hooks/remote-view.ts                 the coordinator's view of each remote home server: opened, reused, opened again and never doubled
 hooks/remote-round.ts                a remote orchestrator's question for the coordinator's round, pure: the only question line between machines
 hooks/remote-asked.ts                a question asked with `ask` whose coordinator runs on another machine: its replica, its answer, its resends
+hooks/remote-pull.ts                 the coordinator's read of each remote machine's round over ssh: the questions it owes, taken as pushes
 hooks/deck.ts                        the machine's deck, pure: the versioned `deck.json` D3vDeck reads
 hooks/usage.ts                       a session's token use and cost at API list prices, pure: core's `usage-cost.ts` over transcript lines
 hooks/commands.ts                    the commands the markdown files declare, answered without a model turn
@@ -207,6 +208,7 @@ tests/e2e-host.sh                    the live host the pane's test starts
 tests/deck-e2e.ts                    the deck built once from this machine's real state, read-only
 tests/usage-rule.ts                  the deck's usage rule run under node, for the suite to hold to routing.py cost
 tests/row-rule.ts                    the module's row writer run under node, for the suite to hold the launcher's row_write to it
+tests/pull-shell.ts                  the coordinator's ssh reads and writes run by a real login shell (zsh, bash, sh), for the suite to hold the remote command to them
 tests/pane-e2e.sh                    the coordinator's pane answered from the keyboard in a live host, under tmux
 tests/tmux-e2e.sh                    agents as windows of a home session, driven by the launcher on live hosts, under tmux
 tests/question-relay-proof.sh        a home succession watched on a live machine, with a dry run over fixtures

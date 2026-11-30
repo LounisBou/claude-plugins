@@ -2324,7 +2324,7 @@ test('a reply reaching a session of another name, the asker gone, goes to the as
   expect(sender.sent.slice(before).filter(s => s.text.startsWith('[module] ')).map(s => s.to)).toEqual(['Orch: belt'])
 })
 
-// --- a sender on one Claude account, its coordinator on another (row 582, 2026-11-30) -------------
+// --- a sender on one account, its coordinator on another (row 582, 2026-11-30) --------------------
 
 // The host reaches no session of another account, by name or by Remote Control address: every send
 // from the sender's machine to the coordinator is refused. The coordinator's machine reaches the
@@ -2472,7 +2472,7 @@ test('a turn end reads the inbox', async () => {
   expect(objectAt(sender, id).replica.state).toBe('acked')
 })
 
-// --- the review of claude-plugins#689, round 1 ----------------------------------------------------
+// --- review round 1 ------------------------------------------------------------------------------
 
 const inboxFiles = (fx: ReturnType<typeof fake>, root = ORCH_ROOT) => [...fx.files.keys()].filter(p => p.startsWith(`${root}/round/inbox/`))
 // The answer's last send made ANSWER_RESEND_MS ago, as the next wake finds it.
@@ -2488,7 +2488,7 @@ function ownedElsewhere(id: string): string {
     recommended: 'A', why: 'smaller', blocks: 'tm#1', status: 'open', at: new Date().toISOString(), answer: null, seq: 1,
   })}\n`
 }
-const PERSO_ROOT = '/Users/izno/.claude-perso/claude-orchestrator'
+const PERSO_ROOT = '/srv/owner/.claude-perso/claude-orchestrator'
 
 test('item 3: on a machine with two module roots, the answer to a question goes to the inbox of the root it was read under', async () => {
   const { sender, coordinator, remote, ssh, id } = await askedAcross()
@@ -2770,7 +2770,7 @@ test('item 9: an answer failed after its three sends is delivered when the owner
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
 })
 
-// --- the review of claude-plugins#689, round 2 ----------------------------------------------------
+// --- review round 2 ------------------------------------------------------------------------------
 
 // The inbox lines the coordinator wrote on the owner's machine so far.
 const inboxWrites = (ssh: readonly string[]) => ssh.filter(call => call === 'inbox').length
