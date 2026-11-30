@@ -28,7 +28,7 @@ import { remoteKey, UNREACHED_RETRY_MS } from './remote-row.ts'
 import { ASKED_LINE_CAP, parseQ, parseQAck, qAckLine, qAskedLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
 import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS, TODO_INBOX_DIR } from './remote-pull.ts'
 import { settledMessage } from './settle.ts'
-import { parseTodoLine, takeTodoLine, whoAmI } from './todo.ts'
+import { parseTodoLine, takeTodoLine, takeWaiting, whoAmI } from './todo.ts'
 
 type Replica = NonNullable<Asked['replica']>
 
@@ -236,6 +236,8 @@ export async function readInbox($: Inboxing): Promise<void> {
       await logLine($, 'todo', `inbox: a line that is no request, dropped (${line.slice(0, 80)})`)
       return true
     }, Date.now(), TODO_INBOX_DIR)
+    // Those kept waiting on this machine for a name that runs here now.
+    await takeWaiting($)
   } catch (err) {
     await logLine($, 'question', `inbox: ${messageOf(err)}`)
   }

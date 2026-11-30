@@ -2975,6 +2975,66 @@ test('a request for a holder that runs nowhere here is left for it by every othe
   expect(todoFiles(sender).length).toBe(1)
 })
 
+test('a waiting file that cannot be read again after the pull wrote a request removes none of them', async () => {
+  const { sender, coordinator } = await routed(false)
+  let readable = false
+  imageReads(coordinator, () => readable)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order', images: ['/tmp/uploads/gone.jpg'] })
+  await sendRow(sender.dollar, 's-one')
+  const read = coordinator.dollar.fs.read
+  let reads = 0
+  coordinator.dollar.fs.read = async (p: string) => (p === CARRIED && ++reads > 1 ? Promise.reject(new Error('EIO: i/o error')) : read(p))
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  coordinator.dollar.fs.read = read
+  expect(reads).toBeGreaterThan(1)
+  expect(waitingWords(coordinator)).toEqual(['first order', 'second order'])
+})
+
+test('a request kept waiting for a name once seen from another machine is taken by its session running here', async () => {
+  const { coordinator } = acrossAccounts()
+  coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
+  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-01-01T06:17:18Z' }) + '\n')
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'local order' })
+  expect(added.result).toContain('Kept waiting for Orch: belt')
+  coordinator.files.set(`${STORE}/sessions/s-belt`, JSON.stringify({ ...JSON.parse(coordinator.files.get(COORD_ROW)!), role: 'orchestrator', name: 'Orch: belt' }) + '\n')
+  const told = promptsOf(coordinator)
+  const holder = { ...coordinator.dollar, session: { ...coordinator.dollar.session, id: async () => 's-belt' } }
+  await readInbox(holder as typeof coordinator.dollar)
+  expect(listOf(coordinator).map(item => item.words)).toEqual(['local order'])
+  expect(told.length).toBe(1)
+  expect(told[0]).toContain('local order')
+  expect(waitingWords(coordinator)).toEqual([])
+  await readInbox(holder as typeof coordinator.dollar)
+  expect([listOf(coordinator).length, told.length]).toEqual([1, 1])
+})
+
+test('a send that throws for a holder on another machine keeps the request waiting', async () => {
+  const { coordinator } = acrossAccounts()
+  coordinator.dollar.session.send = async () => { throw new Error('send timed out') }
+  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-11-29T06:17:18Z' }) + '\n')
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  expect(added).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (no row of Orch: belt is read here)') })
+  expect(waitingWords(coordinator)).toEqual(['check the scanner'])
+  expect(coordinator.files.has(LIST)).toBe(false)
+})
+
+test('under his hold, the successor leaves a carried request for its predecessor, who takes it', async () => {
+  const { sender, coordinator, submitted } = await routed(true)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  sender.files.set(FLIGHT, JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }) + '\n')
+  sender.files.set(`${SUCCESSION}/Orch: belt.hold.json`, JSON.stringify({ v: 1, words: 'no succession before the tests end', at: '2026-11-30T16:49:00Z' }) + '\n')
+  await readInbox(sender.dollar)
+  expect(submitted).toEqual([])
+  expect(todoFiles(sender).length).toBe(1)
+  expect(sender.files.has(LIST)).toBe(false)
+  sender.files.set(`${STORE}/sessions/s-predecessor`, sender.files.get(ROW)!)
+  const predecessor = { ...sender.dollar, session: { ...sender.dollar.session, id: async () => 's-predecessor' } }
+  await readInbox(predecessor as typeof sender.dollar)
+  expect(submitted.length).toBe(1)
+  expect(todoFiles(sender)).toEqual([])
+})
+
 test('the row an orchestrator left for the pull goes with its session end', async () => {
   const { chains, sender } = acrossAccounts()
   await sendRow(sender.dollar, 's-one')

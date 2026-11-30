@@ -186,7 +186,9 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     const write = { ...set, ref: `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}` }
     const carried = remote === 'row' ? await carryOverSsh($, to, write) : `no row of ${holderOf(to)} is read here`
     if (typeof carried !== 'string') return carried
+    // A send that throws is a send refused: the request is kept waiting all the same.
     const sent = await $.session.send({ to, text: messageOfRequest(null, set, now) })
+      .catch((err: unknown) => ({ isDelivered: false as const, reason: `the send threw: ${messageOf(err)}` }))
     if (sent.isDelivered) return { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
     if (remote !== 'coordinator') return keepWaiting($, to, write, carried, now)
     return refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
@@ -359,6 +361,8 @@ export async function takeTodoLine($: Listing & Host<'prompt'>, carried: Carried
   try {
     const me = await whoAmI($)
     if (me === null || holderOf(me.name) !== holder) return false
+    // The successor of a held succession takes nothing: the request is its predecessor's to be told.
+    if (await standingDown($, await $.session.id(), async () => me.name)) return false
     const ref = carried.set.ref
     let item = ref === undefined ? undefined : (await readTodos($, carried.to)).find(one => one.ref === ref)
     if (item?.told !== undefined) {
@@ -388,6 +392,24 @@ export async function takeTodoLine($: Listing & Host<'prompt'>, carried: Carried
     await logLine($, 'todo', `a request for ${holder} read from the inbox is left for the next reading: ${messageOf(err)}`)
     return false
   }
+}
+
+/**
+ * The requests kept waiting here for this session's own name (keepWaiting), taken as a line of the
+ * request directory is (takeTodoLine): a name once seen from another machine may run on this one now,
+ * where no pull carries them. Each taken leaves its file; one left stays for the next reading.
+ */
+export async function takeWaiting($: Listing & Host<'prompt'>, now: Date = new Date()): Promise<void> {
+  const me = await whoAmI($)
+  if (me === null) return
+  const path = carriedPath(await storeOf($), holderOf(me.name))
+  const taken = new Set<string>()
+  for (const { line, waiting } of waitingOf(String(await $.fs.read(path).catch(() => '')))) {
+    if (await takeTodoLine($, { to: waiting.to, set: waiting.set }, now)) taken.add(line)
+  }
+  if (taken.size === 0) return
+  const unread = await changeFile($, path, current => current.split('\n').filter(line => line !== '' && !taken.has(line)).map(line => `${line}\n`).join(''))
+  if (unread !== null) await logLine($, 'todo', `the requests taken by ${holderOf(me.name)} here are still waiting: their file could not be read again (${unread})`)
 }
 
 async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | 'done' | 'drop' | 'defer', e: Record<string, unknown>, now: Date): Promise<Answer> {
