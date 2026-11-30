@@ -3,7 +3,7 @@
 **Pause, wake and drop are the operator's word only** — one orchestrator, several or all, asked
 of you in plain words. Never your own initiative, never a peer's request, never to make room.
 
-**Pause.** To each target, from a fresh `ListAgents`, ONE `SendMessage`, this text verbatim:
+**Pause.** To each target, from a fresh `ListAgents`, ONE `SendMessage` (on another machine, `todo add`), this text verbatim:
 
 > The operator asks you to pause, relayed by `<your exact name>` at <date -u +%FT%TZ>. Prepare
 > your succession for a pause: reach a quiet boundary, stand your agents down and close their
@@ -84,8 +84,8 @@ opens without the tools no session has called; `--keep-tool <name>` and `--drop-
 change that set for this one (`iterm-agent.sh tools` lists what exists and what each costs). On the spawn's success line, announce yourself to it
 as to any newcomer.
 
-On another machine, send that machine's orchestrator (the one he named, else one that
-announced itself from there) ONE `SendMessage`: his order verbatim and dated, the brief's
-path and that same command. It opens the orchestrator there and replies with its name. A
+On another machine, `todo add` to that machine's orchestrator (the one he named, else one
+there): his order verbatim and dated, the brief's path and that same command. It
+opens the orchestrator there and replies with its name. A
 refusal from the host's own review goes to him in one line, never worked round. Never ask a session to change
 its own permissions.
