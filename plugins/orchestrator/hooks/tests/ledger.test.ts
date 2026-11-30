@@ -4,7 +4,7 @@
 // orchestration the creating session belongs to — an agent's, its orchestrator's — once; a session of
 // no orchestration writes nothing, and a write that fails changes nothing of the tool's answer.
 import { expect, test } from 'claude-code/testing'
-import { ciFailingLine, createdPr, prWake, register, STUCK_TICKS, stuckLine } from '../ledger.ts'
+import { ciFailingLine, createdPr, HANDED_MS, prWake, register, STUCK_TICKS, stuckLine } from '../ledger.ts'
 import { ledgerLineOf } from '../../core/pr-ledger.ts'
 import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
 import { prWantedPath } from '../pr-file-format.ts'
@@ -807,6 +807,47 @@ test('a session with no chain owner closes nothing and says why once; a chain th
   await later.settle()
   expect([later.lines, closes(unread.runs)]).toEqual([[], []])
   expect(unread.logged.some(line => line.includes('the chain of /dev/ttys001 unread'))).toBe(true)
+})
+
+// The orchestrator s-orch whose chain file `spawn --successor` removed; `successor` adds the successor's row on ttys009 and its chain
+// (owner tmux:home:%9, the agent on ttys000), `learnt` its « takeover confirmed » learnt that many ms ago.
+function handedOver(over: { successor?: boolean; learnt?: number } = {}) {
+  const rows: Record<string, string> = { [RECORD]: `${P17_LINE}\n`, ...P17_DONE }
+  if (over.successor) {
+    rows[`${STATE}/store/sessions/s-next`] = JSON.stringify({ ...JSON.parse(row('orchestrator', `${ORCH} [a1b2c3]`, '/dev/ttys009')), chain_owner: 'tmux:home:%9' })
+    rows[`${STATE}/chains/ttys009.jsonl`] = `${JSON.stringify({ tab_id: 'tab-0', tty: '/dev/ttys000', owner: 'tmux:home:%9' })}\n`
+  }
+  if (over.learnt !== undefined) rows[`${STATE}/store/successors/s-orch`] = JSON.stringify({ name: ORCH, from: null, session: 's-next', at: new Date(Date.now() - over.learnt).toISOString() })
+  const world = fake({ session: 's-orch', reportsTo: null, rows, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17') })
+  world.files.delete(`${STATE}/chains/ttys001.jsonl`)
+  return world
+}
+
+test('a session whose chain was handed to its successor closes its agent on the successor\'s chain', async () => {
+  const world = handedOver({ successor: true })
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([[closedLine('acme/app#17', 'is Ready')], ['--tty /dev/ttys000 --expect-title Agent: p17']])
+})
+
+test('with no chain file and no successor the close is refused as before, the reason logged', async () => {
+  const world = handedOver()
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
+  expect(world.logged.some(line => line.includes('no chain file and no successor'))).toBe(true)
+})
+
+test('a successor learnt whose chain is not read yet waits a later tick, then past HANDED_MS the close is refused, logged', async () => {
+  const soon = handedOver({ learnt: 1000 })
+  const waits = await prWake(soon.dollar, new Set())
+  await waits.settle()
+  expect([waits.lines, closes(soon.runs)]).toEqual([[], []])
+  const late = handedOver({ learnt: HANDED_MS + 1000 })
+  const woke = await prWake(late.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(late.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
+  expect(late.logged.some(line => line.includes(`unread past ${HANDED_MS / 1000} s`))).toBe(true)
 })
 
 test('an agent whose tree turned dirty between its wake and the close is left open and told once; its merged line is archived', async () => {
