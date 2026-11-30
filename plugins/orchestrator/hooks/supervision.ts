@@ -1191,8 +1191,8 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // The side reads run bounded: a walk that cannot answer in time is quietly no new name — the
   // figures still land, and the next measure names the row.
   const walked = await walkWithinBound($, sessionId)
-  const held = walked.known ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? null
-  const recorded = walked.known || held !== null ? null : await recordedName($, sessionId)
+  const held = !walked.late ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? null
+  const recorded = !walked.late || held !== null ? null : await recordedName($, sessionId)
   await writeSession($, sessionId, {
     ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : recorded !== null ? { role: roleOf(recorded), name: recorded } : {}),
     ...(walked.pid ? { pid: walked.pid } : {}),
@@ -3311,7 +3311,7 @@ export async function sessionNameOf($: Host<'env' | 'fs' | 'process'>, sessionId
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
   if (row?.name != null) return row.name
   const walked = await walkWithinBound($, sessionId)
-  return walked.name ?? (walked.known ? null : await recordedName($, sessionId))
+  return walked.name ?? (walked.late ? await recordedName($, sessionId) : null)
 }
 
 // Whether the session is an orchestrator.
