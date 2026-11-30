@@ -292,6 +292,6 @@ export function callerOf(sessions: readonly LiveSession[], id: string | undefine
 export function makerOf(caller: LiveSession | null, reportsTo: string | undefined): { orchestrator: string | null; agent: string | null } {
   const to = reportsTo === undefined || reportsTo.trim() === '' ? null : bareName(reportsTo)
   if (caller === null) return { orchestrator: to, agent: null }
-  if (roleOf(caller.name) === 'agent') return { orchestrator: to, agent: caller.name }
+  if (roleOf(caller.name) === 'worker') return { orchestrator: to, agent: caller.name }
   return { orchestrator: caller.name, agent: null }
 }

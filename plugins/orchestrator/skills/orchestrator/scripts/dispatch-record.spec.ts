@@ -227,9 +227,9 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
   // A rotation: the replacement takes the row.
   assert.equal(await cli(['agent', r, '1', 'Agent: row knows 2']), '0||')
   assert.equal(rows()[0]?.['agent'], 'Agent: row knows 2')
-  assert.match(await cli(['agent', r, '1', 'Orch: someone']), /agent: give the session's name, one argument, `Agent: <subject>`, got: Orch: someone/)
+  assert.match(await cli(['agent', r, '1', 'Orch: someone']), /agent: give the session's name, one argument, `Work: <subject>`, got: Orch: someone/)
   assert.match(await cli(['agent', r, '1']), /agent: give the session's name/)
-  assert.match(await cli(['agent', r, '1', 'Agent: a', 'extra']), /agent: give the session's name, one argument, `Agent: <subject>`, got: Agent: a extra/)
+  assert.match(await cli(['agent', r, '1', 'Agent: a', 'extra']), /agent: give the session's name, one argument, `Work: <subject>`, got: Agent: a extra/)
   assert.equal(rows()[0]?.['agent'], 'Agent: row knows 2')
   assert.equal(await cli(['agent', r, '9', 'Agent: a']), `1||ERROR: agent: no row with id 9 in ${r}\n`)
   // A deferred row has no agent: refused on it, dropped by the deferral, so a row that comes back is not hidden.

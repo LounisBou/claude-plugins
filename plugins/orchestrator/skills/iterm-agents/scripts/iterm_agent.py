@@ -188,12 +188,12 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "
     NAMES = json.load(_fh)
 ROLE_WORDS = tuple(NAMES["roles"])
 _WORD = {role: word for word, role in NAMES["roles"].items()}
-ORCH, COORD, AUDIT, AGENT = (_WORD[role] for role in ("orchestrator", "coordinator", "auditor", "agent"))
-# The words read beside those, each standing for the written word of its role: a title carrying
-# one is decided on as that word's, so no decision reads which word it was.
-_ALSO = {word: _WORD[role] for word, role in NAMES["also"].items()}
-READ_WORDS = ROLE_WORDS + tuple(_ALSO)
-AGENT_WORDS = (AGENT,) + tuple(word for word, written in _ALSO.items() if written == AGENT)
+ORCH, COORD, AUDIT, WORKER = (_WORD[role] for role in ("orchestrator", "coordinator", "auditor", "worker"))
+# The former words read beside those, each standing for the written word of its role: a title
+# carrying one is decided on as that word's, so no decision reads which word it was.
+_FORMER_WORD = {word: _WORD[role] for word, role in NAMES["former"].items()}
+READ_WORDS = ROLE_WORDS + tuple(_FORMER_WORD)
+WORKER_WORDS = (WORKER,) + tuple(word for word, written in _FORMER_WORD.items() if written == WORKER)
 # The resume window and the plans' directories, data the checkouts' sweep (workspace.ts) reads too.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "orchestrator",
                        "scripts", "lib", "resume-window.json")) as _fh:
@@ -251,7 +251,7 @@ def name_shape(*words):
     return re.compile(r"^(%s): %s\Z" % ("|".join(words), NAMES["subject"]))
 
 
-# A title reads `Orch: <subject>` or `Agent: <subject>`: two roles, and a subject held to the
+# A title reads `Orch: <subject>` or `Work: <subject>`: two roles, and a subject held to the
 # shape. It is the session's NAME (§24), so it is the operator's format or it is nothing an
 # orchestrator can recognise in a listing — a successor once came up as `steward-successor`
 # because the launcher took whatever was typed (§39). The roles are SHORT and the subject is
@@ -261,7 +261,7 @@ def name_shape(*words):
 # in its own process line, measured live at 366 characters. The title travels through a launch
 # file and back out of the process table, where a second line is not part of a name; a name
 # that reads as empty, or as its trimmed twin, never reaches a listing (§45).
-TITLE_SHAPE = name_shape(ORCH, *AGENT_WORDS)
+TITLE_SHAPE = name_shape(ORCH, *WORKER_WORDS)
 # An auditor's title, and ONLY an auditor's (§52). An auditor reads an orchestrator's method
 # and results; it is neither that orchestrator's successor nor one of its agents, and the
 # operator tells the three apart in his window by the role word. So `Audit:` is accepted
@@ -326,7 +326,7 @@ AGENT_UNUSED = ("AskUserQuestion", "mcp__cloudflare", "mcp__bugs-bot", PR_REVIEW
 # with the one it depends on (implement with superpowers): left on, the host does not load it and
 # counts an error.
 PR_REVIEW_PLUGINS = ("pr-review", "pr-review-toolkit")
-ROLE_PLUGINS_OFF = {AGENT: PR_REVIEW_PLUGINS,
+ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
                     ORCH: PR_REVIEW_PLUGINS + ("superpowers", "implement", "norms")}
 # The host's own switches for what it adds to a session's context on its own. The first is
 # internal and undocumented, the second too: a probe proves each on the host version that
@@ -1492,7 +1492,7 @@ def keeps_clone(path, expect):
     sweep ends it as it ends any. The title is read as the close's guard reads it, its leading
     activity glyph stripped. A review's pin (a worktree: `.git` is a file) and the checkout
     of any other session are deleted at the close."""
-    return title_role(stable_title(expect)) == AGENT and os.path.isdir(os.path.join(path, ".git"))
+    return title_role(stable_title(expect)) == WORKER and os.path.isdir(os.path.join(path, ".git"))
 
 
 def delete_checkout(path):
@@ -2023,7 +2023,7 @@ def chain_host_on(tty, live):
     costs a chain."""
     if tty not in live:
         return False
-    return title_role(session_name_on(tty) or "") != AGENT
+    return title_role(session_name_on(tty) or "") != WORKER
 
 
 def chain_owner_lives(tty, live):
@@ -5842,11 +5842,11 @@ def write_prompt_file(prompt, title):
 
 
 def title_role(title):
-    """`Orch`, `Coord`, `Audit` or `Agent`, the written word of the role the title names, else
+    """`Orch`, `Coord`, `Audit` or `Work`, the written word of the role the title names, else
     empty. A qualified auditor's name (« Audit neutre : <subject> ») is an auditor's too."""
     found = ROLE_PREFIX.match(title)
     if found:
-        return _ALSO.get(found.group(1), found.group(1))
+        return _FORMER_WORD.get(found.group(1), found.group(1))
     return AUDIT if AUDIT_NAME_SHAPE.match(title) else ""
 
 
@@ -5977,7 +5977,7 @@ def host_cuts(role):
     token countdown goes (its figure is not the gate the module measures)."""
     env = {TOTAL_TOKENS_ENV: "off"}
     cuts = {}
-    if role == AGENT:
+    if role == WORKER:
         cuts["awaySummaryEnabled"] = False
         env[SILENT_TURN_ENV] = "0"
     cuts["env"] = env
@@ -6030,7 +6030,7 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
         # The brief the session starts on, measured by the module's gauge at its first measure
         # beside the starting context (the measure file's `start`).
         parts.insert(2, "export ORCHESTRATOR_BRIEF=%s" % shq(brief))
-    if not gate_tokens and title_role(title) == AGENT:
+    if not gate_tokens and title_role(title) == WORKER:
         gate_tokens = AGENT_GATE_TOKENS
     if gate_tokens:
         # The session's own context gate, read from the environment by the module's context
@@ -6635,7 +6635,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         caller = session_name_on(self_tty() or "")
         if caller == UNREADABLE_NAME or (caller and (caller.startswith(ORCH_ROLE + " ")
                                                      or caller.startswith(COORD_ROLE)
-                                                     or title_role(caller) == AGENT
+                                                     or title_role(caller) == WORKER
                                                      or registered_coord_on(self_tty() or ""))):
             caller = None
         if not caller and os.environ.get("ORCHESTRATOR_AUDITOR") == "1":
@@ -6702,7 +6702,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             die("spawn: refused: the caller's session name '%s' does not read "
                 '"Orch: <subject>"; pass --title "Orch: <subject>"' % title[:40])
     elif not args.auditor and not args.coordinator_successor and not TITLE_SHAPE.match(title):
-        die("spawn: refused: a title reads \"Orch: <subject>\" or \"Agent: <subject>\", "
+        die("spawn: refused: a title reads \"Orch: <subject>\" or \"Work: <subject>\", "
             "the subject at most 25 characters and neither starting nor ending with a "
             "space, got '%s' (pass --title-free for a tab named otherwise)" % title)
     # An orchestrator's succession is what his hold stops, and what a cancel takes back: refused

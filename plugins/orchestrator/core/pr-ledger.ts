@@ -445,10 +445,10 @@ export function atWord(text: string, max: number = SUBJECT_MAX): string {
   return `${(space > 0 ? cut.slice(0, space) : cut).replace(LOOSE_END, '')}…`
 }
 
-/** The subject of an agent's session name, under either prefix of the role, lowercased; null for any other name. */
+/** The subject of a worker's session name, under either prefix of the role, lowercased; null for any other name. */
 function agentSubject(name: string | undefined): string | null {
   const trimmed = (name ?? '').trim()
-  const match = roleOf(trimmed) === 'agent' ? /^[^:]*: (.+?)(?: \[[^\]]*\])?$/u.exec(trimmed) : null
+  const match = roleOf(trimmed) === 'worker' ? /^[^:]*: (.+?)(?: \[[^\]]*\])?$/u.exec(trimmed) : null
   return match?.[1] === undefined ? null : match[1].toLowerCase()
 }
 

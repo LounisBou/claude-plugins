@@ -190,7 +190,7 @@ test('question: a round question declared to the operator', () => {
 
 test('agent_spawned and agent_closed: a session launched and closed through the launcher', () => {
   const spawn = toolEvents(AT, S, F('tool.call.spawn'), F('result.ok'), undefined, 9000)[1]
-  assert.deepEqual(spawn, { ...HEAD, event: 'agent_spawned', kind: 'session', title: 'Agent: telemetry', role: 'agent', tier: 'deep' })
+  assert.deepEqual(spawn, { ...HEAD, event: 'agent_spawned', kind: 'session', title: 'Agent: telemetry', role: 'worker', tier: 'deep' })
   const close = toolEvents(AT, S, F('tool.call.close'), F('result.ok'), undefined, 10)[1]
   assert.deepEqual(close, { ...HEAD, event: 'agent_closed', kind: 'session', title: 'Agent: telemetry' })
   assert.equal(toolEvents(AT, S, F('tool.call.spawn'), F('result.failed'), undefined, 1).length, 1)
@@ -266,9 +266,9 @@ test('origin: the launcher\'s orchestrator and tier, on every event the collecto
 test('roles from titles; projects from directories; MCP names', () => {
   assert.deepEqual(
     ['Orch: billing', 'Coord: machine', 'Agent: x', 'Audit: y', 'Review telemetry', 'scratch', undefined].map(t => roleOf(t)),
-    ['orchestrator', 'coordinator', 'agent', 'auditor', 'reviewer', 'other', 'other'],
+    ['orchestrator', 'coordinator', 'worker', 'auditor', 'reviewer', 'other', 'other'],
   )
-  assert.equal(roleOf(undefined, true), 'agent')
+  assert.equal(roleOf(undefined, true), 'worker')
   assert.equal(projectOf('/a/b/'), 'b')
   assert.equal(projectOf('/a/b/', 'o/n'), 'o/n')
   assert.equal(projectOf(undefined), undefined)
@@ -366,8 +366,8 @@ test('title: the Collector stamps its events with the session\'s title and role 
   c.push(before, toolEvents(AT, S, F('tool.call.spawn'), F('result.ok'), undefined, 1)[1] as never)
   const lines = c.drain().trim().split('\n').map(l => JSON.parse(l) as Record<string, unknown>)
   assert.deepEqual([lines[0]?.['title'], lines[0]?.['role']], [undefined, undefined])
-  assert.deepEqual([lines[1]?.['title'], lines[1]?.['role']], ['Agent: actor', 'agent'])
-  assert.deepEqual([lines[2]?.['title'], lines[2]?.['role']], ['Agent: telemetry', 'agent'])
+  assert.deepEqual([lines[1]?.['title'], lines[1]?.['role']], ['Agent: actor', 'worker'])
+  assert.deepEqual([lines[2]?.['title'], lines[2]?.['role']], ['Agent: telemetry', 'worker'])
   c.setTitle('Orch: billing')
   c.push(before)
   assert.deepEqual([JSON.parse(c.drain())['title'], c.title], ['Orch: billing', 'Orch: billing'])
@@ -411,7 +411,7 @@ test('title: a launched session\'s spawn and close take the role of the child\'s
   c.push(spawn as never, close as never)
   const lines = c.drain().trim().split('\n').map(l => JSON.parse(l) as Record<string, unknown>)
   assert.deepEqual([lines[0]?.['title'], lines[0]?.['role']], ['Review: x', 'reviewer'])
-  assert.deepEqual([lines[1]?.['title'], lines[1]?.['role']], ['Agent: x', 'agent'])
+  assert.deepEqual([lines[1]?.['title'], lines[1]?.['role']], ['Agent: x', 'worker'])
 })
 
 test('title: it is cut like any free text', () => {

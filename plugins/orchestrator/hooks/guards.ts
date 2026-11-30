@@ -63,7 +63,7 @@ export function roleLine(role: string, root = ''): string {
   // plugin's checkout names a file the model cannot open.
   switch (role) {
     case 'orchestrator': return 'Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.'
-    case 'agent': return 'Finish the unit in progress, end your turn on your status line, and stop; no new phase is dispatched to you.'
+    case 'worker': return 'Finish the unit in progress, end your turn on your status line, and stop; no new phase is dispatched to you.'
     case 'auditor': return `Report not written, or nothing the operator gave you after it: write the one report with what you have read, and stop. Work he gave you after the report still in hand: tell him this height and go on; hand over only on his word — ${auditorBrief(root)}.`
     case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
     default: return ''
@@ -482,7 +482,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         return next(e)
       }
       const role = roleOf(name)
-      if (!role || role === 'agent') return next(e)
+      if (!role || role === 'worker') return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
       // Nothing but an agent of its own could wake it. A host that lists no tasks says nothing of them.

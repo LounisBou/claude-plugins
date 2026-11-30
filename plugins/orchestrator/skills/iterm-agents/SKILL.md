@@ -72,7 +72,7 @@ Every session the launcher opens loses the tools no session has called, because 
 - `--keep-synced-skills` leaves the account's synced skills (`anthropic-skills:*`, hidden from every launched session by default) in the session, for a brief that invokes one.
 - `tools` lists what a session on this machine is given and what each item costs per call, read from a transcript (yours by default, `--transcript <path>` for another), with the roles whose default removes it.
 
-An `Agent:` session also comes up without the away recap and the silent-turn reminder, and every launched session without the host's token countdown (the gate is the module's, not that figure). Its synopses and refusals are in `references/commands.md`, « Quick reference ».
+A `Work:` session also comes up without the away recap and the silent-turn reminder, and every launched session without the host's token countdown (the gate is the module's, not that figure). Its synopses and refusals are in `references/commands.md`, « Quick reference ».
 
 ## Window and tab hygiene
 

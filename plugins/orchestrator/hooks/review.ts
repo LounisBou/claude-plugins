@@ -3,7 +3,7 @@
 // orchestrator records the verdict for the github ready gate, a pass, a fail, or an acceptance
 // that sets non-critical points aside, each with its reason. The record is github's (core's
 // pr-record.ts): this tool writes it from an orchestrator session, or a pass or a fail from a review
-// session outside an orchestration (implement's /implement:review, `Agent: review <subject>`), the
+// session outside an orchestration (implement's /implement:review, `Work: review <subject>`), the
 // acceptance, the check plan and the row staying the orchestrator's; github checks the rest
 // at the head of the clean checkout it reads: the caller's plugin, a session that did not push
 // that head, and no pass over a failed review there. In place of a verdict, the same tool writes the pull
@@ -38,11 +38,11 @@ const FINDING = {
   severity: { type: 'string', enum: [...AUDIT_CONTRACT.finding_severities] },
 }
 
-export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Agent: review <subject>`) a pass or a fail: the review round and the scope are theirs.'
+export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Work: review <subject>`) a pass or a fail: the review round and the scope are theirs.'
 
 // A review session's name: an agent whose subject starts with « review », as implement's /implement:review names it.
 export function isReviewSessionName(name: string | null): boolean {
-  return roleOf(name) === 'agent' && /^\S+ ?: review \S/u.test(name ?? '')
+  return roleOf(name) === 'worker' && /^\S+ ?: review \S/u.test(name ?? '')
 }
 
 // Whether a session that is no orchestrator records this verdict: a review session outside an
@@ -299,7 +299,7 @@ export function register(on: On<Held>): void {
       await $.tool.register({
         name: REVIEW_TOOL,
         isDeferred: false,
-        description: 'Records the review round\'s verdict at a pull request\'s head for the github ready gate: pass, fail, or accepted with each point set aside and its reason. From a clean checkout at the head; in an orchestrator session, or a pass or a fail in a review session (`Agent: review <subject>`). A verdict counts a round on the row it names (record and row), else on the row whose label names the pull request. In place of the verdict, plan sets the proofs the pull request owes.',
+        description: 'Records the review round\'s verdict at a pull request\'s head for the github ready gate: pass, fail, or accepted with each point set aside and its reason. From a clean checkout at the head; in an orchestrator session, or a pass or a fail in a review session (`Work: review <subject>`). A verdict counts a round on the row it names (record and row), else on the row whose label names the pull request. In place of the verdict, plan sets the proofs the pull request owes.',
         inputSchema: {
           type: 'object',
           properties: {

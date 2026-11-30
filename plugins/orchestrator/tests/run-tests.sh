@@ -2746,7 +2746,7 @@ check "the dry run says which name it passes" "1" "$(shaped --title 'Agent: anch
 check "a title typed in the former shape, « Agent : x », names the session the current way" "1|1" \
   "$(shaped --title 'Agent : x' | sed -n 's/^launch=//p' | grep -c -- "--name 'Agent: x'")|$(shaped --title 'Agent : x' | grep -c '^name=Agent: x$')"
 check "a title without the shape is refused, and the reason names the shape and the cap" "1|1" \
-  "$(shaped --title foo >/dev/null 2>&1; echo $?)|$(shaped --title foo | grep -c 'a title reads "Orch: <subject>" or "Agent: <subject>", the subject at most 25 characters and neither starting nor ending with a space, got .foo.')"
+  "$(shaped --title foo >/dev/null 2>&1; echo $?)|$(shaped --title foo | grep -c 'a title reads "Orch: <subject>" or "Work: <subject>", the subject at most 25 characters and neither starting nor ending with a space, got .foo.')"
 # The older roles are the ones the operator could not read, so they are refused like any
 # other unshaped title: the spelled-out role words are gone from the launcher, not merely
 # from the documents.
@@ -6896,7 +6896,7 @@ print("\n".join(moved))' 2>&1
 # The pid the merge case finds in its row runs nowhere: the stand-in lists another one.
 printf 'ttys002 5151 sh\n' > "$WORK/ps-row-none.txt"
 tmpshape() { case "${1#"$2".tmp-}" in "$1") echo "no temp" ;; *) printf '%s' "${1#"$2".tmp-}" | grep -qE '^[0-9]{13}-[0-9a-z]{1,6}$' && echo ok || echo "bad: $1" ;; esac; }
-GPATCH='{"role":"agent","name":"Agent: \u00e9 \u2713 \ud83d\ude00 \"q\"\t\\ \u0001","pid":"4242","tty":"/dev/ttys001","context_percent":12.5,"context_tokens":3.0,"busy":false,"updated_at":"2026-11-04T10:00:00.000Z"}'
+GPATCH='{"role":"worker","name":"Agent: \u00e9 \u2713 \ud83d\ude00 \"q\"\t\\ \u0001","pid":"4242","tty":"/dev/ttys001","context_percent":12.5,"context_tokens":3.0,"busy":false,"updated_at":"2026-11-04T10:00:00.000Z"}'
 ts_tmp=$(rowts write s-golden "$GPATCH"); py_out=$(rowpy s-golden "$GPATCH")
 check "the launcher writes a new row byte for byte as the module does: unicode, escapes, an integral float" "True|same" \
   "$(printf '%s\n' "$py_out" | head -1)|$(cmp -s "$RTS/store/sessions/s-golden" "$RPY/store/sessions/s-golden" && echo same || echo differ)"
@@ -15123,20 +15123,20 @@ BASHCHARS=$("$py" -c "import json; print(len(json.dumps({'name': 'Bash', 'descri
 ARTCHARS=$("$py" -c "import json; print(len(json.dumps({'name': 'Artifact', 'description': 'x' * 200, 'schema': {}})))")
 check "a loaded tool is one row: kind, name, characters, tokens at 0.2215 each, and the roles that lose it" "loaded | Bash | $BASHCHARS | $("$py" -c "print(int(round($BASHCHARS * 0.2215)))") | -" \
   "$(printf '%s\n' "$TOOLSOUT" | grep '^loaded | Bash ')"
-check "the heaviest loaded tool comes first, with every role that loses it" "loaded | Artifact | $ARTCHARS | $("$py" -c "print(int(round($ARTCHARS * 0.2215)))") | Orch,Coord,Audit,Agent" \
+check "the heaviest loaded tool comes first, with every role that loses it" "loaded | Artifact | $ARTCHARS | $("$py" -c "print(int(round($ARTCHARS * 0.2215)))") | Orch,Coord,Audit,Work" \
   "$(printf '%s\n' "$TOOLSOUT" | grep '^loaded' | head -1)"
 check "a tool only an orchestrator calls names the one role whose default removes it" "1" \
-  "$(printf '%s\n' "$TOOLSOUT" | grep -c '^loaded | mcp__orchestrator__declare_wait | [0-9?]* | [0-9?]* | Agent$')"
-check "a removed name the transcript lacks is listed with ? for what it cannot say" "loaded | SendFeedback | ? | ? | Orch,Coord,Audit,Agent" \
+  "$(printf '%s\n' "$TOOLSOUT" | grep -c '^loaded | mcp__orchestrator__declare_wait | [0-9?]* | [0-9?]* | Work$')"
+check "a removed name the transcript lacks is listed with ? for what it cannot say" "loaded | SendFeedback | ? | ? | Orch,Coord,Audit,Work" \
   "$(printf '%s\n' "$TOOLSOUT" | grep '^loaded | SendFeedback ')"
-check "a removed name that is deferred stays a deferred row, with its roles, and is not listed twice" "deferred | Workflow | 8 | 2 | Orch,Coord,Audit,Agent|0" \
+check "a removed name that is deferred stays a deferred row, with its roles, and is not listed twice" "deferred | Workflow | 8 | 2 | Orch,Coord,Audit,Work|0" \
   "$(printf '%s\n' "$TOOLSOUT" | grep '^deferred | Workflow ')|$(printf '%s\n' "$TOOLSOUT" | grep -c '^loaded | Workflow ')"
 check "a deferred name that is not removed shows no role" "deferred | CronCreate | 10 | 2 | -" \
   "$(printf '%s\n' "$TOOLSOUT" | grep '^deferred | CronCreate ')"
 check "a skill is one row whatever its prefix, with the lines of its description" "1|1" \
   "$(printf '%s\n' "$TOOLSOUT" | grep -c '^skills | plug:beta | 42 | 9 | -$')|$(printf '%s\n' "$TOOLSOUT" | grep -c '^skills | alpha | 21 | 5 | -$')"
 check "a synced skill names every role: the launch removes them all" "1" \
-  "$(printf '%s\n' "$TOOLSOUT" | grep -c '^skills | anthropic-skills:pdf | [0-9]* | [0-9]* | Orch,Coord,Audit,Agent$')"
+  "$(printf '%s\n' "$TOOLSOUT" | grep -c '^skills | anthropic-skills:pdf | [0-9]* | [0-9]* | Orch,Coord,Audit,Work$')"
 check "an agent type is one row" "1" "$(printf '%s\n' "$TOOLSOUT" | grep -c '^agent-types | Explore | 33 | 7 | -$')"
 check "the catalogue's servers are listed, the default first; the size is the transcript's or ?" "mcp | a | 27 | 6 | -|mcp | b | ? | ? | -" \
   "$(printf '%s\n' "$TOOLSOUT" | grep '^mcp | a ')|$(printf '%s\n' "$TOOLSOUT" | grep '^mcp | b ')"

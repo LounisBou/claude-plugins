@@ -81,7 +81,7 @@ process.stdout.write(`a hook waits on the deck: ${cold} ms cold, ${warm} ms warm
 const rows = await readSessions($)
 let largest = { bytes: 0, id: '' }
 for (const [key, row] of Object.entries(rows)) {
-  if (!['coordinator', 'orchestrator', 'agent'].includes(String(row.role))) continue
+  if (!['coordinator', 'orchestrator', 'worker'].includes(String(row.role))) continue
   sessionId = key.slice('sessions/'.length)
   bytesRead = 0
   await refreshUsage($)

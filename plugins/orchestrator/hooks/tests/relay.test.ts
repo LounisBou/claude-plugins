@@ -399,7 +399,7 @@ test('no coordinator registered: the row is written, nothing is sent', async () 
   expect(fx.row()!.waiting).toBe('operator')
 })
 
-for (const [name, role] of [['Agent: belt-p3', 'agent']] as const) {
+for (const [name, role] of [['Agent: belt-p3', 'worker']] as const) {
   test(`a session that is no orchestrator, coordinator or auditor (${role}) writes nothing and sends nothing`, async () => {
     const chains = mounted()
     const fx = fake({ name, role })
@@ -877,7 +877,7 @@ test('a later « takeover confirmed » replaces the successor learnt before it',
 
 test('a session that is no orchestrator learns no successor', async () => {
   const chains = mounted()
-  const agent = fake({ name: 'Agent: belt-p3', role: 'agent' })
+  const agent = fake({ name: 'Agent: belt-p3', role: 'worker' })
   await drive(chains, 'session.receive', agent.dollar, confirmed('Orch: belt-2'))
   expect([...agent.files.keys()].some(p => p.includes('/store/successors/'))).toBe(false)
 })
@@ -1381,7 +1381,7 @@ for (const [name, role] of [['Coord: ops [abc]', 'coordinator'], ['Audit: method
 }
 
 test('a tool call from a session that is no orchestrator, coordinator or auditor settles nothing', async () => {
-  const fx = fake({ name: 'Agent: belt-p3', role: 'agent' })
+  const fx = fake({ name: 'Agent: belt-p3', role: 'worker' })
   const asked = { ...roundEntry('s-one', 'Orch: belt', parseWait(answerOf(QUESTION, QUESTION_LINE))!, 'T', 'T') }
   fx.files.set(`${ROUND}/${asked.id}.json`, JSON.stringify(asked) + '\n')
   expect((await toolHandler()(fx.dollar, byMessage(asked.id, 'x'))).isError).toBe(true)

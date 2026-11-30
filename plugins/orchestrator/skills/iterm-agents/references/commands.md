@@ -15,7 +15,7 @@ SCRIPT=${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh
 
 $SCRIPT list
     # w1/t3 | /dev/ttys000 | ✳ chaining the PRs | Orch: plugin family | self
-    # w1/t4 | /dev/ttys004 | ◐ reading the brief | Agent: phase 2
+    # w1/t4 | /dev/ttys004 | ◐ reading the brief | Work: phase 2
     # w1/t5 | /dev/ttys007 | ◐ Chat | (host default) | hidden   ← behind a maximized sibling pane
     # w1/t6 | /dev/ttys011 | tmux client | tmux client of home (orch-…) — displays its windows
     # tab title, then the session's NAME (the host registry's, else its --name; `(host
@@ -24,7 +24,7 @@ $SCRIPT list
     # each listed as a session of its own, and is no session.
 
 $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --effort <low|medium|high|xhigh|max> | --inherit-model) [--permission-mode auto] \
-    --title "Agent: <subject>" --brief <brief-path> --orchestrator "<name [ref]>" [--right-of self | --successor] [--mcp <name>] [--gate-tokens <N>] \
+    --title "Work: <subject>" --brief <brief-path> --orchestrator "<name [ref]>" [--right-of self | --successor] [--mcp <name>] [--gate-tokens <N>] \
     [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
     # --brief lints the brief (skills/orchestrator/scripts/brief-lint.sh) before any tab
     # exists; a finding no longer refuses the spawn — it is printed on stderr as a warning
@@ -38,7 +38,7 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # three is refused before any tab exists (the host writes no transcript before a first
     # prompt, so the session's mode could never be read, §29) — --no-verify does not lift
     # this, a promptless session stays refused whether or not the mode is checked.
-    # --title is `Orch: <subject>` for an orchestrator and its successor, `Agent: <subject>`
+    # --title is `Orch: <subject>` for an orchestrator and its successor, `Work: <subject>`
     # for anything you spawn, the subject at most 25 characters; any other title, or none, is
     # refused unless `--title-free`, under which no title means `agent`.
     # The session's servers are CHOSEN. The launch is strict by default, and carries a file
@@ -68,7 +68,7 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # the predecessor's gate: it carries one only if the option is given. `rotate` forwards it.
     # --keep-tool <name> / --drop-tool <name>: the session's tools are CHOSEN too (§65). Every
     # launched session is started with `--disallowedTools` naming the tools no session has
-    # called: Artifact, SendFeedback, Workflow, ScheduleWakeup and ReportFindings; an `Agent:` title also loses the four
+    # called: Artifact, SendFeedback, Workflow, ScheduleWakeup and ReportFindings; a `Work:` title also loses the four
     # only an orchestrator calls (mcp__orchestrator__review, supervision, settle,
     # declare_wait) and what an implementer never calls (AskUserQuestion, mcp__cloudflare,
     # mcp__bugs-bot, mcp__pr-review); an `Orch:` title also loses the
@@ -82,9 +82,9 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # other special spawns, and `rotate`, which forwards them. Refused before a tab exists:
     # an empty name, and one name given to both options. A kept name the default never removed
     # is harmless. `tools` lists what exists. The dry run prints `tools_removed=` with the set.
-    # The same launch carries the host's cuts in its one --settings: an `Agent:` session
+    # The same launch carries the host's cuts in its one --settings: a `Work:` session
     # loses the away recap and the silent-turn reminder, and its `enabledPlugins` turn off the
-    # plugins an `Agent:` or an `Orch:` never uses (--keep-tool mcp__pr-review keeps pr-review's).
+    # plugins a `Work:` or an `Orch:` never uses (--keep-tool mcp__pr-review keeps pr-review's).
     # Every launched session loses the
     # token countdown, and the account's synced skills (`anthropic-skills:*`) are hidden
     # for it through `syncClaudeAiSkills: false` in that same --settings, which moves nothing
@@ -161,7 +161,7 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     #   without its effort is refused. Lands immediately right of you, joins no chain (chain=none) and
     #   comes up under remote control under its name. Refuses --successor, --auditor, an
     #   anchor, --title-free, --tier, --inherit-model, --resident and --no-remote-control.
-    # --resume <session>: a closed agent resumed in its checkout (`--dir`, `--title "Agent: <subject>"`, a startup
+    # --resume <session>: a closed agent resumed in its checkout (`--dir`, `--title "Work: <subject>"`, a startup
     #   prompt, its next work): the same conversation, on the model, effort and plan its transcript
     #   names (--tier, --model, --effort, --inherit-model not read; --plan wins, its cache
     #   lost). Refused past the hour its cache lives (`ORCHESTRATOR_RESUME_WITHIN`, in seconds), with no transcript or pair, an account of neither plan or no
@@ -191,7 +191,7 @@ $SCRIPT close --tty /dev/ttysNNN --expect-title <substring> [--keep-checkout] [-
     # waits for the host CLI to leave the tty, and fails loudly naming what survived.
     # Once the close is proved, the checkout (or pin) it worked in under the workspaces root
     # is deleted: `workspace.sh delete`, never --discard, its host temporary directory
-    # with it; an agent's clone (`--expect-title Agent: …`) stays, unmarked. The outcome
+    # with it; an agent's clone (`--expect-title Work: …`) stays, unmarked. The outcome
     # is on stderr (`close: deleted checkout <path>`, `close: left checkout <path>` or `close: kept
     # checkout <path>: <reason>`); a refused delete never fails the close. --keep-checkout marks it kept:
     # with its owner gone only a `delete` ends it.

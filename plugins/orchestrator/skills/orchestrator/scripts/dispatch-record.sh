@@ -14,7 +14,7 @@
 #   dispatch-record.sh undefer <record> <id>
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
-#   dispatch-record.sh agent   <record> <id> "Agent: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
+#   dispatch-record.sh agent   <record> <id> "Work: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
 #   dispatch-record.sh summary <record> [--open [--ids | --label <id>[,<id>...]]]

@@ -989,7 +989,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `agent: row ${id} is not open`)
     if (truthy(rowOf(ctx, id)['deferred'])) die(ctx, `agent: row ${id} is deferred: undefer it first`)
     const name = args[0] ?? ''
-    if (args.length !== 1 || parseSessionName(name)?.role !== 'agent') die(ctx, `agent: give the session's name, one argument, \`Agent: <subject>\`, got: ${args.join(' ')}`)
+    if (args.length !== 1 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
     return rewrite(ctx, id, row => { row['agent'] = name })
   }
   // defer: the operator ruled « later » on an open row: it stays open, with his words and a revisit date.

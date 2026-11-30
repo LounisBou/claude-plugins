@@ -287,7 +287,7 @@ check "agent session on a 1M window shows the 300k gate" "$CTX_ONLY" \
   "$(ctx_payload 'Agent: phase 2' 1000000 4000 2603 290000 30)" \
 "ctx: 30% · 296k/300k"
 
-check "a Work: session shows the gate, the second prefix core reads for an agent" "$CTX_ONLY" \
+check "a Work: session shows the gate, the prefix core writes for a worker" "$CTX_ONLY" \
   "$(ctx_payload 'Work: phase 2' 1000000 4000 2603 290000 30)" \
 "ctx: 30% · 296k/300k"
 

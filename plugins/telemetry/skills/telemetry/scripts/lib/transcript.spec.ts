@@ -23,7 +23,7 @@ test('summary: last title and role, last effort, models, token totals once per m
 
 test('summary: an empty transcript, and an untitled spawned session', () => {
   assert.deepEqual(summarize(''), { role: 'other', models: [], totals: { in: 0, out: 0, cache_read: 0, cache_write: 0 }, tools: {}, errors: 0, refusals: {} })
-  assert.equal(summarize('{"type":"user","timestamp":"2026-11-13T19:30:00.000Z"}', true).role, 'agent')
+  assert.equal(summarize('{"type":"user","timestamp":"2026-11-13T19:30:00.000Z"}', true).role, 'worker')
 })
 
 test('transcriptOf: found under any project, absent elsewhere', () => {

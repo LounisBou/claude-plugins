@@ -36,7 +36,7 @@ function row(over: {
   updated_at?: string
 } = {}): SessionRow {
   return {
-    role: 'role' in over ? over.role : 'agent',
+    role: 'role' in over ? over.role : 'worker',
     name: 'name' in over ? over.name : null,
     repo: null,
     context_percent: over.context_percent ?? 30,
@@ -88,7 +88,7 @@ test('agents shares the columns of status, its unmeasured agents kept', () => {
 
 test('agents keeps the implementer agents alone and says so when none runs', () => {
   const text = agentsText({
-    'sessions/agent': row({ role: 'agent', name: 'Agent: belt-p3' }),
+    'sessions/agent': row({ role: 'worker', name: 'Agent: belt-p3' }),
     'sessions/coord': row({ role: 'coordinator', name: 'Coord: main' }),
     'sessions/none': row({ role: null }),
   })
@@ -442,7 +442,7 @@ test('agents answers the agent rows alone', async () => {
   const { registrations } = mounted()
   const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-agents')!
   const fx = fakeDollar()
-  fx.files.set(`${SESSIONS}/agent`, JSON.stringify(row({ role: 'agent', name: 'Agent: belt-p3' })) + '\n')
+  fx.files.set(`${SESSIONS}/agent`, JSON.stringify(row({ role: 'worker', name: 'Agent: belt-p3' })) + '\n')
   fx.files.set(`${SESSIONS}/coord`, JSON.stringify(row({ role: 'coordinator', name: 'Coord: main' })) + '\n')
   const answer = await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })
   expect(answer).toEqual({ text: [
@@ -459,7 +459,7 @@ test('agents lists a live agent no measure has written yet, beside the measured 
   const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-agents')!
   const fx = fakeDollar()
   const HOSTS = `${HOME}/.claude/sessions`
-  fx.files.set(`${SESSIONS}/s-measured`, JSON.stringify(row({ role: 'agent', name: 'Agent: belt-p3' })) + '\n')
+  fx.files.set(`${SESSIONS}/s-measured`, JSON.stringify(row({ role: 'worker', name: 'Agent: belt-p3' })) + '\n')
   // The measured agent's own record: its row already lists it, never twice.
   fx.files.set(`${HOSTS}/101.json`, JSON.stringify({ sessionId: 's-measured', name: 'Agent: belt-p3', status: 'idle' }))
   // In its first turn: no row yet, the host's record names it.

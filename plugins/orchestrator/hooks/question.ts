@@ -16,6 +16,7 @@
 // the asker. The pane, the words typed in the asker's tab and its session's end close through the
 // same function (closeRound).
 import { updateOver } from '../core/store-io.ts'
+import { currentRole } from '../core/names.ts'
 import { ROUND_ARCHIVE_DIR, ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { answerEvent, answerGiven, subjectOf } from '../core/learning.ts'
 import { write, type Memory } from './observe.ts'
@@ -246,7 +247,7 @@ export function parseAsked(text: string): Asked | null {
   const movedFrom = o['movedFrom']
   if (origin === null || delivery === null || replica === null || claimed === null || (movedFrom !== undefined && !isText(movedFrom))) return null
   return {
-    v: ASK_VERSION, id, sender: { session, name, role, machine }, subject, context, ask, choices, recommended, why, blocks,
+    v: ASK_VERSION, id, sender: { session, name, role: currentRole(role), machine }, subject, context, ask, choices, recommended, why, blocks,
     status, at, answer, seq,
     ...(o['urgent'] === true ? { urgent: true as const } : {}),
     ...(o['multi'] === true ? { multi: true as const } : {}),
@@ -851,7 +852,7 @@ async function deliverSettled($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
 // Whether the session is an agent at its start; a role that cannot be told keeps the tool.
 async function agentAtStart($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>): Promise<boolean> {
   try {
-    return await sessionRole($, await $.session.id()) === 'agent'
+    return await sessionRole($, await $.session.id()) === 'worker'
   } catch (err) {
     await logLine($, 'question', `role at start not read: ${messageOf(err)}`)
     return false

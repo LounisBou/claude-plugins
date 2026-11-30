@@ -67,7 +67,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isTextOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string'
 const isFigure = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
-const ROLES: Record<NonNullable<SessionRow['role']>, true> = { orchestrator: true, agent: true, auditor: true, coordinator: true }
+const ROLES: Record<NonNullable<SessionRow['role']>, true> = { orchestrator: true, worker: true, auditor: true, coordinator: true }
 const isRole = (value: unknown): value is NonNullable<SessionRow['role']> => typeof value === 'string' && Object.hasOwn(ROLES, value)
 // Every kind a session's wait takes (relay.ts), the type holding the list whole.
 const WAITS: Record<WaitKind, true> = { operator: true, done: true, delivered: true, blocked: true, question: true, waiting: true }
@@ -93,7 +93,7 @@ function isPrice(value: unknown): value is Price {
 // One row per live session, the store's whole schema. `pid` is the session's host
 // process — the row lives while it does.
 export type SessionRow = {
-  role: 'orchestrator' | 'agent' | 'auditor' | 'coordinator' | null
+  role: 'orchestrator' | 'worker' | 'auditor' | 'coordinator' | null
   name: string | null
   pid?: string | null
   // The session's tty, the walk's: an agent's orchestrator is the chain naming it.
@@ -1127,7 +1127,7 @@ async function tellAgentsSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   const told = new Set<string>([sessionId, ...(successor.session ? [successor.session] : [])])
   for (const tty of ttys) {
     for (const agent of await chainAgents($, tty, null)) {
-      if (told.has(agent.sessionId) || roleOf(agent.name) !== 'agent') continue
+      if (told.has(agent.sessionId) || roleOf(agent.name) !== 'worker') continue
       told.add(agent.sessionId)
       if (successor.session !== null && (await toldOf($, agent.sessionId))?.session === successor.session) continue
       await tellAgent($, agent, successor)
@@ -1173,7 +1173,7 @@ async function tellInheritedAgents($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     }
     let pending = false
     for (const agent of await chainAgents($, tty, owner)) {
-      if (agent.sessionId === sessionId || roleOf(agent.name) !== 'agent' || agent.startedAt === null || agent.startedAt >= started) continue
+      if (agent.sessionId === sessionId || roleOf(agent.name) !== 'worker' || agent.startedAt === null || agent.startedAt >= started) continue
       const told = await toldOf($, agent.sessionId)
       if (told !== null && (told.session === sessionId || (told.session === '' && told.at >= started))) continue
       if (!(await tellAgent($, agent, { name, session: sessionId }))) pending = true
@@ -2264,7 +2264,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           if (isDegradedPass(done)) await logLine($, 'supervision', `successor: agents not told within ${RELAY_BOUND_MS} ms`)
         }
         // An agent's measure past its gate: its orchestrator told once per crossing.
-        if (walked.known && walked.tty && roleOf(walked.name) === 'agent') {
+        if (walked.known && walked.tty && roleOf(walked.name) === 'worker') {
           const done = await withDeadline(reportGate($, sessionId, walked.name!, walked.tty, reading), RELAY_BOUND_MS)
           if (isDegradedPass(done)) await logLine($, 'supervision', `gate: did not finish within ${RELAY_BOUND_MS} ms`)
         }
@@ -2618,7 +2618,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const local = store.rows
         const merged = withRemote(local, await readRemoteRows($), Date.now(), REMOTE_STALE_AFTER_MS)
         // Every session of a role but the implementer agents, the pane's own marked as itself.
-        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && row.role !== 'agent')
+        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && row.role !== 'worker')
         const ownKey = sessionKey(await $.session.id())
         blocks = paneRows(Object.fromEntries(supervised)).map(row => (row.key === ownKey ? { ...row, head: `${row.head} (${WORDS.self})` } : row))
         const home = (await $.env.get('HOME') ?? '').replace(/\/+$/, '')
@@ -3092,7 +3092,7 @@ export function entersRound(role: string | null): boolean {
 // out of its bound.
 export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<{ row: SessionRow | null; name: string | null; pid: string | null; tty: string | null; late: boolean }> {
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
-  if (row?.role && (row.role !== 'agent' || row.tty)) return { row, name: row.name, pid: row.pid ?? null, tty: row.tty ?? null, late: false }
+  if (row?.role && (row.role !== 'worker' || row.tty)) return { row, name: row.name, pid: row.pid ?? null, tty: row.tty ?? null, late: false }
   const walked = await walkWithinBound($, sessionId)
   return walked.known
     ? { row, name: walked.name, pid: walked.pid ?? row?.pid ?? null, tty: walked.tty ?? row?.tty ?? null, late: false }
@@ -3138,22 +3138,22 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (!name && late) return `session ${sessionId}'s own name was not read in time`
   const role = roleOf(name)
   const orchestrating = entersRound(role)
-  if (!name || (!orchestrating && role !== 'agent')) {
+  if (!name || (!orchestrating && role !== 'worker')) {
     await logLine($, 'supervision', `relay: ${name ?? `session ${sessionId}`} sends nothing: not an agent`)
     return null
   }
   const nothing = async (why: string) => {
-    if (role === 'agent') await logLine($, 'supervision', `relay: ${name} sends nothing: ${why}`)
+    if (role === 'worker') await logLine($, 'supervision', `relay: ${name} sends nothing: ${why}`)
     return null
   }
-  if (role === 'agent') {
+  if (role === 'worker') {
     const stop = hostStopOf(answer) ?? (tailed ? held.stop ?? null : null)
     if (stop) return relayStop($, sessionId, name, pid, tty, stop, turnId, held)
   }
   if (reason !== 'answer') return nothing(`its turn ended on ${reason}, and no stop was read`)
   // An agent's text goes up held to the verdict limit; an orchestrator's to the coordinator is never cut here.
   const whole = answer
-  if (role === 'agent') answer = heldReport(answer)
+  if (role === 'worker') answer = heldReport(answer)
   const wait = orchestrating ? declaredWait(declared.wait, answer) : parseStatus(answer)
   const before = await readWait($, sessionId)
   const relayed = before?.relayed ?? null
@@ -3176,7 +3176,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
   const key = wait ? fingerprint(wait) : noStatusKey(turnId, answer)
   let coordinator: Awaited<ReturnType<typeof coordinatorAddress>> = null
-  if (role === 'agent' && movedOn(held) && relayMemory.sent.has(key)) return nothing('this state was relayed already')
+  if (role === 'worker' && movedOn(held) && relayMemory.sent.has(key)) return nothing('this state was relayed already')
   if (relayed === key) {
     // The fingerprint of a question whose entry the coordinator closed (its answer comes by a
     // message, which forgets nothing) or archived blocks nothing: only an entry still open does.
@@ -4257,7 +4257,7 @@ const USAGE_READ_MS = 60 * 1000
 // A transcript not found is looked for again after this long, never on every read: a session's
 // first hook can run before the host has written its transcript.
 export const TRANSCRIPT_RETRY_MS = 60 * 1000
-const USAGE_ROLES: ReadonlySet<string> = new Set(['coordinator', 'orchestrator', 'agent'])
+const USAGE_ROLES: ReadonlySet<string> = new Set(['coordinator', 'orchestrator', 'worker'])
 
 // Starts the read when none runs, and answers the running one: its promise never rejects. A
 // hook never awaits it; a test does, with its own clock.

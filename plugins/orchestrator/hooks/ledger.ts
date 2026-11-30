@@ -86,7 +86,7 @@ function htmlUrlOf(answer: string): string | null {
 // an agent's orchestrator found as the relay finds it; null for any other session.
 async function orchestrationOfSession($: Held, sessionId: string, row: { role: string | null; name: string | null; tty?: string | null }): Promise<{ id: string; name: string | null } | null> {
   if (row.role === 'orchestrator') return { id: sessionId, name: row.name }
-  if (row.role !== 'agent' || !row.name) return null
+  if (row.role !== 'worker' || !row.name) return null
   const to = await orchestratorOn($, row.tty ?? null, row.name, 'ledger')
   if (to === null) return null
   const store = await storeOf($)
@@ -138,7 +138,7 @@ export async function writeLine($: Held, pr: { repo: string; pr: number }, now: 
   const belongs = await orchestrationOfSession($, sessionId, row)
   if (belongs === null) {
     const launched = String((await $.env.get('ORCHESTRATOR_REPORTS_TO')) ?? '').trim()
-    if (row.role === 'agent' && launched !== '') await logLine($, 'ledger', `no line for ${key}: ${row.name ?? sessionId} was launched for ${launched}, and no orchestrator answers for it`)
+    if (row.role === 'worker' && launched !== '') await logLine($, 'ledger', `no line for ${key}: ${row.name ?? sessionId} was launched for ${launched}, and no orchestrator answers for it`)
     return
   }
   const records = await ownRecords($, await dataDir($), belongs.id, belongs.name)
@@ -545,7 +545,7 @@ async function sessionOf($: Held, agent: string, tty?: string): Promise<string |
   for (const entry of await $.fs.list(`${store}/sessions`).catch((): FsEntry[] => [])) {
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
     const held = parseSessionRow(await readOr($, `${store}/sessions/${entry.name}`))
-    if (held?.role !== 'agent' || (held.name ?? '').replace(REFERENCED, '').trim() !== agent) continue
+    if (held?.role !== 'worker' || (held.name ?? '').replace(REFERENCED, '').trim() !== agent) continue
     if (tty !== undefined && bareTty(held.tty ?? '') !== bareTty(tty)) continue
     if (found === undefined || held.updated_at > found.at) found = { id: entry.name, at: held.updated_at }
   }

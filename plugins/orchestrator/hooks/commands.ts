@@ -144,11 +144,11 @@ export type UnmeasuredAgent = { name: string; status: 'idle' | 'busy' | null }
 export function agentsText(rows: Record<string, SessionRow>, unmeasured: readonly UnmeasuredAgent[] = []): string {
   const agents: Record<string, SessionRow> = {}
   for (const [key, row] of Object.entries(rows)) {
-    if (row.role === 'agent') agents[key] = row
+    if (row.role === 'worker') agents[key] = row
   }
   const lines = [
     ...paneRows(agents).map(row => lineOfRow(row)),
-    ...unmeasured.map(agent => ({ name: agent.name, role: 'agent', context: agent.status ?? 'status unknown', measured: 'not measured yet', note: '' })),
+    ...unmeasured.map(agent => ({ name: agent.name, role: 'worker', context: agent.status ?? 'status unknown', measured: 'not measured yet', note: '' })),
   ]
   if (lines.length === 0) return 'Implementer agents: none running.'
   return [`Implementer agents (${lines.length}), most urgent first:`, ...sessionTable(lines)].join('\n')
@@ -178,7 +178,7 @@ async function unmeasuredAgents($: Held, rows: Record<string, SessionRow>): Prom
   const alive: ProcessTable | null = argv ? livePids(ps) : new Map()
   const agents: UnmeasuredAgent[] = []
   for (const [pid, record] of records) {
-    if (!record || !record.sessionId || record.name === null || (alive !== null && !runsLive(alive, pid)) || roleOf(record.name) !== 'agent') continue
+    if (!record || !record.sessionId || record.name === null || (alive !== null && !runsLive(alive, pid)) || roleOf(record.name) !== 'worker') continue
     if (sessionKey(record.sessionId) in rows) continue
     agents.push({ name: record.name, status: record.status })
   }

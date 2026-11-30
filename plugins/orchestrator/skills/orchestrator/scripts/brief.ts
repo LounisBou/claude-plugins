@@ -6,7 +6,7 @@
 //   brief.sh audit --subject <s> --repository <dir> --briefs <dir> --kind <kind> --words "<his words>"
 //     --question "<text>" [--established "<text>"] [--since <date>] [--reading "<text>"] [--records "<text>"]
 //   brief.sh rotation --record <dispatch record> --row <id> --phase-brief <path> --worktree <dir> --orchestrator "<name [ref]>"
-//     --tty <old agent's tty> --title "<Agent: x>" --out <path> [--base <ref>] [--plan <path> [--phase "<heading>"]]
+//     --tty <old agent's tty> --title "<Work: x>" --out <path> [--base <ref>] [--plan <path> [--phase "<heading>"]]
 //     [--report <the old agent's report>] [--new-report <path>] [--in-flight "<line>"] [--decisions "<line>"] [--repo <owner/name>]
 //   brief.sh auditor-takeover --name "<Audit: x>" --tty <tty> --report <path> --repository <dir>
 //   brief.sh coordinator-takeover --name "<Coord: x>" --tty <tty>

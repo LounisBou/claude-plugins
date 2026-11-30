@@ -50,8 +50,8 @@ function input(over: Partial<DeckInput> = {}): DeckInput {
     local: {
       'sessions/s-coord': row({ role: 'coordinator', name: 'Coord: all', tty: '/dev/ttys001', repo: null }),
       'sessions/s-orch': row({ waiting: 'operator', blocks: 'the schema', waiting_since: AT }),
-      'sessions/s-agent': row({ role: 'agent', name: 'Agent: one', tty: '/dev/ttys005', context_tokens: 320000, context_percent: 32 }),
-      'sessions/s-loose': row({ role: 'agent', name: 'Agent: loose', tty: '/dev/ttys009' }),
+      'sessions/s-agent': row({ role: 'worker', name: 'Agent: one', tty: '/dev/ttys005', context_tokens: 320000, context_percent: 32 }),
+      'sessions/s-loose': row({ role: 'worker', name: 'Agent: loose', tty: '/dev/ttys009' }),
     },
     remote: [remote()],
     round: [entry({ urgent: true }), entry({ id: 'y', status: 'answered' }), entry({ id: 'z', kind: 'done' })],
@@ -77,7 +77,7 @@ test("a session names its window in a home session, null outside one", () => {
   const deck = deckOf(input({
     local: {
       ...input().local,
-      'sessions/s-agent': row({ role: 'agent', name: 'Agent: one', tty: '/dev/ttys005', tmux: 'home:@3.%7' }),
+      'sessions/s-agent': row({ role: 'worker', name: 'Agent: one', tty: '/dev/ttys005', tmux: 'home:@3.%7' }),
     },
   }))
   expect(deck.orchestrators[0]!.agents[0]!.tmux).toBe('home:@3.%7')
@@ -290,7 +290,7 @@ function fake(id = 's-orch') {
   let hold = false
   const fresh = new Date().toISOString()
   files.set(`${STORE}/sessions/s-orch`, JSON.stringify(row({ updated_at: fresh })) + '\n')
-  files.set(`${STORE}/sessions/s-agent`, JSON.stringify(row({ role: 'agent', name: 'Agent: one', pid: '502', tty: '/dev/ttys005', updated_at: fresh })) + '\n')
+  files.set(`${STORE}/sessions/s-agent`, JSON.stringify(row({ role: 'worker', name: 'Agent: one', pid: '502', tty: '/dev/ttys005', updated_at: fresh })) + '\n')
   files.set(`${STORE}/remote-rows/Orch_far`, JSON.stringify(remote({ updated_at: fresh })) + '\n')
   files.set(`${STATE}/chains/ttys003.jsonl`, chain('/dev/ttys005'))
   files.set(`${STATE}/round/x.json`, JSON.stringify(entry({ session: 's-orch' })) + '\n')
@@ -486,7 +486,7 @@ test('writeDeck reads no transcript: the usage is each row\'s', async () => {
 // across a session's turns, and a session books its own transcripts alone.
 function solo(name: string) {
   const fx = fake(name)
-  fx.files.set(`${STORE}/sessions/${name}`, JSON.stringify(row({ role: 'agent', name: `Agent: ${name}`, pid: '502', tty: null, updated_at: new Date().toISOString() })) + '\n')
+  fx.files.set(`${STORE}/sessions/${name}`, JSON.stringify(row({ role: 'worker', name: `Agent: ${name}`, pid: '502', tty: null, updated_at: new Date().toISOString() })) + '\n')
   fx.files.set(`${STATE}/routing/prices.json`, PRICES)
   const mine = () => JSON.parse(fx.files.get(DECK)!).unattached_agents.find((a: { key: string }) => a.key === `sessions/${name}`)
   const ownRow = () => JSON.parse(fx.files.get(`${STORE}/sessions/${name}`)!)

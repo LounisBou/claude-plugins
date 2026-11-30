@@ -145,7 +145,7 @@ export interface OpenRow {
   readonly ruling?: string
   /** The row's note of judgment. */
   readonly note?: string
-  /** The session working the row, as `dispatch-record.sh agent` wrote it (`Agent: <subject>`). */
+  /** The session working the row, as `dispatch-record.sh agent` wrote it (`Work: <subject>`). */
   readonly agent?: string
   /** What the row waits on; undefined when none was recorded. */
   readonly blocker?: string
@@ -1178,7 +1178,7 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
   const text = fill(template, {
     PROJECT: project,
     PREDECESSOR_NAME_PATTERN: name,
-    AGENT_NAME_PATTERN: 'Agent: <subject>',
+    AGENT_NAME_PATTERN: 'Work: <subject>',
     STATE_DIR: protectedRoot(env),
     DATA_DIR: stateRoot(env),
     SCRIPTS: here,

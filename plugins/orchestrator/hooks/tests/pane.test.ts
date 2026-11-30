@@ -36,8 +36,8 @@ const PROJECTS = `${HOME}/.claude/projects`
 
 test('rows sort by rotation urgency', () => {
   const rows = paneRows({
-    'sessions/a': { role: 'agent', name: 'Agent: low', context_percent: 30, context_tokens: 30000, window: 100000, model: 'a-model', busy: false, updated_at: 't', repo: 'r' },
-    'sessions/b': { role: 'agent', name: 'Agent: hot', context_percent: 85, context_tokens: 85000, window: 100000, model: 'a-model', busy: true, updated_at: 't', repo: 'r' },
+    'sessions/a': { role: 'worker', name: 'Agent: low', context_percent: 30, context_tokens: 30000, window: 100000, model: 'a-model', busy: false, updated_at: 't', repo: 'r' },
+    'sessions/b': { role: 'worker', name: 'Agent: hot', context_percent: 85, context_tokens: 85000, window: 100000, model: 'a-model', busy: true, updated_at: 't', repo: 'r' },
   })
   expect(rows[0]!.label).toContain('Agent: hot')
   expect(rows[0]!.label).toContain('85%')
@@ -57,7 +57,7 @@ function row(over: {
   return {
     // `in`, not `??`: a row may carry an explicit null role, and `??` would
     // read it back as the default agent.
-    role: 'role' in over ? over.role : 'agent',
+    role: 'role' in over ? over.role : 'worker',
     name: 'name' in over ? over.name : null,
     repo: over.repo ?? null,
     context_percent: over.context_percent ?? 0,
@@ -526,7 +526,7 @@ test('a coordinator\'s pane lists the live orchestrators alone, the urgent first
   const fx = fakeDollar({ launchName: 'Coord: main' })
   fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
   fx.files.set(`${SESSIONS}/hot`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: hot', context_percent: 85 })) + '\n')
-  fx.files.set(`${SESSIONS}/agent`, JSON.stringify(row({ role: 'agent', name: 'Agent: belt', context_percent: 50 })) + '\n')
+  fx.files.set(`${SESSIONS}/agent`, JSON.stringify(row({ role: 'worker', name: 'Agent: belt', context_percent: 50 })) + '\n')
   await handlers['command.run'](fx.dollar, supervisionRun)
   const text = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
   expect(text.indexOf('Orch: hot')).toBeLessThan(text.indexOf('Orch: low'))
@@ -553,7 +553,7 @@ test('an orchestrator\'s pane lists the agents its own tab spawned, read from th
   ].join('\n') + '\n')
   // The fake's ps answers pid 777 on an agent's tty: its host record and store row.
   fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-agent', name: 'Agent: belt-p3', status: 'busy' }))
-  fx.files.set(`${SESSIONS}/s-agent`, JSON.stringify(row({ role: 'agent', name: 'Agent: belt-p3', context_percent: 40 })) + '\n')
+  fx.files.set(`${SESSIONS}/s-agent`, JSON.stringify(row({ role: 'worker', name: 'Agent: belt-p3', context_percent: 40 })) + '\n')
   await handlers['command.run'](fx.dollar, supervisionRun)
   // The row is the name (bold) and the rest in two pieces: read as the text they draw together.
   const tree = drawnTree(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
@@ -1294,8 +1294,8 @@ test('an orchestrator\'s own pane draws an agent past the gate in warning and th
     argv[0] === 'ps' && argv[2] === 'ttys010' ? { exitCode: 0, stdout: '  778 hostcli\n', stderr: '' } : run(argv)
   fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-past', name: 'Agent: past', status: 'busy' }))
   fx.files.set(`${HOME}/.claude/sessions/778.json`, JSON.stringify({ sessionId: 's-under', name: 'Agent: under', status: 'busy' }))
-  fx.files.set(`${SESSIONS}/s-past`, JSON.stringify(row({ role: 'agent', name: 'Agent: past', context_percent: 35, context_tokens: 350000, window: 1000000 })) + '\n')
-  fx.files.set(`${SESSIONS}/s-under`, JSON.stringify(row({ role: 'agent', name: 'Agent: under', context_percent: 20 })) + '\n')
+  fx.files.set(`${SESSIONS}/s-past`, JSON.stringify(row({ role: 'worker', name: 'Agent: past', context_percent: 35, context_tokens: 350000, window: 1000000 })) + '\n')
+  fx.files.set(`${SESSIONS}/s-under`, JSON.stringify(row({ role: 'worker', name: 'Agent: under', context_percent: 20 })) + '\n')
   const tree = await coordinatorRender(fx)
   const [past, under] = [pieces(elAt(tree, 0)), pieces(elAt(tree, 1))]
   expect(past.map(p => p.text).join('')).toMatch(/^Agent: past · busy · 35% past the gate · /)
@@ -2044,7 +2044,7 @@ test('a session told nothing at its start arms one reading, which reads no round
   mounted(registerSupervision)
   await mounted(registerWake).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
   expect(wakes().length).toBe(1)
-  fx.files.set(`${SESSIONS}/s-one`, JSON.stringify(row({ role: 'agent', name: 'Agent: x' })) + '\n')
+  fx.files.set(`${SESSIONS}/s-one`, JSON.stringify(row({ role: 'worker', name: 'Agent: x' })) + '\n')
   await wakes()[0]!.fn()
   expect([wakes().length, fx.submitted.length]).toEqual([1, 0])
   expect(fx.files.has(WOKEN_FILE)).toBe(false)
@@ -2077,7 +2077,7 @@ test('a session end forgets that the session was told: a start after it, not tol
   over.launchName = 'Agent: x'
   over.hangWalk = true
   await start(fx.dollar, startEvent, (x: unknown) => x)
-  fx.files.set(`${SESSIONS}/s-one`, JSON.stringify(row({ role: 'agent', name: 'Agent: x' })) + '\n')
+  fx.files.set(`${SESSIONS}/s-one`, JSON.stringify(row({ role: 'worker', name: 'Agent: x' })) + '\n')
   const live = wakes().filter(t => !t.cancelled)
   expect(live.length).toBe(1)
   await live[0]!.fn()
@@ -2743,7 +2743,7 @@ test('an orchestrator\'s pane in tmux lists the agents its own pane spawned, not
     Object.assign(fx.env, { ITERM_SESSION_ID: 'w0t1p0:OWNER-1', TMUX: '/private/tmp/tmux-501/orch,4242,0', TMUX_PANE: pane })
     fx.files.set(`${HOME}/.claude/claude-orchestrator/chains/ttys001.jsonl`, owned)
     fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-agent', name: 'Agent: belt-p3', status: 'busy' }))
-    fx.files.set(`${SESSIONS}/s-agent`, JSON.stringify(row({ role: 'agent', name: 'Agent: belt-p3', context_percent: 40 })) + '\n')
+    fx.files.set(`${SESSIONS}/s-agent`, JSON.stringify(row({ role: 'worker', name: 'Agent: belt-p3', context_percent: 40 })) + '\n')
     const { handlers } = mounted(registerSupervision)
     await handlers['command.run'](fx.dollar, supervisionRun)
     return JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
@@ -3529,7 +3529,7 @@ test('an auditor and a coordinator are listed beside the orchestrators, each wit
 test('another coordinator is listed without the mark, and an implementer agent or a row of no role is not listed', async () => {
   const pane = fleet({
     other: coordRow({ name: 'Coord: other', pid: '900', tty: '/dev/ttys002' }),
-    g: fleetRow('Agent: belt', { role: 'agent' }),
+    g: fleetRow('Agent: belt', { role: 'worker' }),
     n: fleetRow('somebody', { role: null }),
   }, {})
   await pane.open()

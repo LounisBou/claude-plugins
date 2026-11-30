@@ -7,7 +7,7 @@ import { withoutPrefix } from '../core/names.ts'
 import { isLedgerMarked } from '../core/pr-ledger.ts'
 
 /** An agent's name without its role prefix. */
-export const bareName = (name: string): string => withoutPrefix(name, 'agent').trim()
+export const bareName = (name: string): string => withoutPrefix(name, 'worker').trim()
 
 /** Whether the name a row carries in its `agent` field is that agent's: the same name, its reference and its case apart. */
 export function isAgent(named: unknown, agent: string): boolean {
