@@ -71,9 +71,12 @@ export function parseStatus(answer: string): Wait | null {
   return { kind: STATUS_KIND[status.status], blocks: status.reason, question: lines.slice(0, -1).join('\n').trim() }
 }
 
+// The defects an agent sends to be dispatched: `to dispatch: <…>`, to the next « — » or the line's end.
+const TO_DISPATCH = /\bto dispatch:.*?(?= — |$)/gm
+
 // An agent's turn text held to the verdict limit before it is relayed: whole under it, else its
 // status line kept whole and the text above it cut, the cut naming the report the text names, or
-// saying it names none.
+// saying it names none. A list to dispatch the cut does not leave whole follows it.
 export function heldReport(answer: string): string {
   const text = answer.trim()
   const short = shorten(text)
@@ -82,7 +85,8 @@ export function heldReport(answer: string): string {
   const status = lines.length > 1 && parseStatus(text) ? lines[lines.length - 1] : ''
   const body = status ? lines.slice(0, -1).join('\n') : text
   const cut = cutAt(body, status ? Math.max(0, VERDICT_LIMIT - status.length - 1) : VERDICT_LIMIT, short.kind === 'cut' ? short.path : null)
-  return status ? `${cut}\n${status}` : cut
+  const lost = (body.match(TO_DISPATCH) ?? []).filter(list => !cut.includes(list))
+  return [cut, ...lost, ...(status ? [status] : [])].join('\n')
 }
 
 // ── The facts of a delivery, read on the repository ──────────────────────────

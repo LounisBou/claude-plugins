@@ -18,7 +18,7 @@ import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 import { goalsFileOf, ownerFileOf } from './lib/record-paths.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
-import { archiveOf, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
+import { archiveOf, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
 
 export const USAGE =
   'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|summary|goals|pr|pr-archive} <record> [...] (see header)'
@@ -37,6 +37,9 @@ export const BLOCKER = /^(none|PR [A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+ merged
 const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time>` or `measure <what>`'
 // The blocker as the record takes it: a form of BLOCKER, and for `until` a time that exists.
 const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ') ? BLOCKER.test(blocker) && untilOf(blocker) !== undefined : BLOCKER.test(blocker))
+// A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
+const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && isDefectClass(klass) && (typeof agent !== 'string' || agent === '')
+const PARKED_DEFECT = 'a defect row with no agent takes no `measure` blocker: put an agent on it in this turn, the measure its first phase (its blocker `none`), or, the machine too loaded or the measure one in service, give it its date, `until <ISO UTC time>`'
 // The writes of the pull request ledger (core's pr-ledger.ts): lines of the record that are no rows.
 const LEDGER_WRITES = new Set(['pr', 'pr-archive'])
 const GOAL_WRITES = new Set(['init', 'plan', 'met', 'rule-out', 'defer', 'reopen'])
@@ -489,6 +492,7 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   if (effort !== '' && model === '') die(ctx, 'open: --effort needs --model')
   if (explore && model === '') die(ctx, 'open: --explore needs --model')
   if (blocker !== undefined && !blockerValid(blocker)) die(ctx, `open: --blocker takes ${BLOCKER_FORMS}, got: ${blocker}`)
+  if (blocker !== undefined && isParkedDefect(blocker, klass, undefined)) die(ctx, `open: ${PARKED_DEFECT}, got: ${blocker}`)
   // The spec's goals are written before the first dispatch, or done is measured against the plan alone.
   if (!isFile(ctx.goalsFile)) die(ctx, `open: no goals.md beside ${ctx.record}: write the spec's goals first, dispatch-record.sh goals ${ctx.record} init --spec <path>|none`)
   const unplanned = (await ctx.deps.run([...ctx.deps.goals, 'unplanned', ctx.goalsFile])).stdout.split('\n').filter(g => g !== '')
@@ -967,6 +971,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     // One line: the note is printed on its row's line of `summary --open` and of the takeover.
     const value = (args[0] ?? '').replace(/\s+/g, ' ').trim()
     if (cmd === 'blocker' && !blockerValid(value)) die(ctx, `blocker: ${BLOCKER_FORMS}, got: ${value}`)
+    if (cmd === 'blocker' && isParkedDefect(value, rowOf(ctx, id)['class'], rowOf(ctx, id)['agent'])) die(ctx, `blocker: row ${id}: ${PARKED_DEFECT}, got: ${value}`)
     if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> (undefer it to give it another blocker), got: ${value}`)
     return rewrite(ctx, id, row => {
       if (cmd === 'note' && value === '') delete row['note']

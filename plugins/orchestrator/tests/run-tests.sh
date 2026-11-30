@@ -14324,6 +14324,8 @@ DEF="$WORK/defaults"; mkdir -p "$DEF"
 rpick() { ORCHESTRATOR_STATE_DIR="$PS" ORCHESTRATOR_ROUTING_DEFAULTS="$DEF" python3 "$ROUTING" pick --repo "$T/laravel" "$@"; }
 check "nothing measured: the tier table through the map" $'pair=b-model/medium source=tier-table\ncorrective=b-model/high' "$(rpick --class behaviour-phase)"
 check "nothing measured, a tier bound to a model alone" "pair=c-model source=tier-table" "$(rpick --class search)"
+# The dispatch record's guards of a defect row read its class: the routing takes `defect`, so a defect's row can carry it.
+check "a defect is a class pick takes, at the standard tier" $'pair=b-model/medium source=tier-table\ncorrective=b-model/high' "$(rpick --class defect 2>&1)"
 mv "$PS/models.json" "$PS/models.json.off"
 check "nothing measured and nothing bound: the host's default" "pair=host-default source=tier-table" "$(rpick --class search)"
 mv "$PS/models.json.off" "$PS/models.json"

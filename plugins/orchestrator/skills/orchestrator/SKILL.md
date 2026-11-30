@@ -38,8 +38,8 @@ row ending in a pull request.
    tree, unpushed commits, head against its pull request's and CI come read on its `facts` line:
    never re-checked by hand; a `FALSE CLAIM` there sends the delivery back.
 3. **The operator's word comes first.** Read his message before any tool call and answer
-   every question, in order, before you measure. A question gets an answer and at most a proposal: only an order, or his recorded
-   choice, authorises a change. His explicit instruction on the point replaces this skill:
+   every question, in order, before you measure. A question gets an answer and at most a proposal: only an order (for a fault:
+   `method:lifecycle`, « Defects »), or his recorded choice, authorises a change. His explicit instruction on the point replaces this skill:
    say the contradiction in one line and carry it out. His terms are the specification; a
    method he names is a format, opened before you present. Told you erred, check your own
    doing first. Asked a third time, repeat the answer alone, at the top.

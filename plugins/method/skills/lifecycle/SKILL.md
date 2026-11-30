@@ -1,6 +1,6 @@
 ---
 name: lifecycle
-description: The development method every role follows - the lifecycle, definition of done, consent, report and question formats. Load it once per session before planning, implementing or reviewing work ending in a PR.
+description: The method every role follows - lifecycle, definition of done, defects, consent, report and question formats. Load once per session before planning, implementing or reviewing work ending in a PR.
 ---
 
 # The method
@@ -8,7 +8,7 @@ description: The development method every role follows - the lifecycle, definiti
 ## The lifecycle
 
 1. **Spec.** What and why, with its `## Goals`, settled with the operator first.
-2. **Plan.** One file per phase (`references/plan.md`).
+2. **Plan** (`references/plan.md`).
 3. **Implementation.** Per step: a failing test first, the code, the gate and its exit code read,
    one commit.
 4. **Review on evidence.** By a session that did not write the code; a result without the
@@ -17,13 +17,20 @@ description: The development method every role follows - the lifecycle, definiti
 
 ## Self-review
 
-Once the gate is green, before opening the pull request, the implementer reads its own diff against
-`origin/<base>` once, alone, and fixes what it finds. It launches no reader: the separate review is the only one.
+Gate green, before the pull request opens, the implementer reads its diff against
+`origin/<base>` once and fixes what it finds, launching no reader.
 
 ## Done means ready
 
 A pull request is done once the github ready gate puts `Ready` at its head; `pr-readiness` says
 what is missing.
+
+## Defects
+
+In every role, a defect found or reported within the request or its objective is fixed or
+scheduled, never only listed: who dispatches nothing sends it to the orchestrator to dispatch.
+The operator saying the work in hand is wrong orders the fix. Outside that scope, ask him,
+proposing the fix.
 
 ## Consent
 
