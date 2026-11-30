@@ -13,6 +13,7 @@ import {
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
 } from '../stop-gate.ts'
 import { register as registerGuards } from '../guards.ts'
+import { deleteSession } from '../supervision.ts'
 import { oweRound, owedOf, settleOwed } from '../review-close.ts'
 import { register as registerWait, ASK_FIRST, Declarations, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -993,6 +994,32 @@ test('an open pull request entering the anomaly wakes the orchestrator once; not
   await w.timers.shift()!.fire()
   expect(w.submitted.length).toBe(1)
   expect(w.timers.map(t => t.ms)).toEqual([60_000])
+})
+
+// Seen 2026-11-30 (row 592): the same failing heads told to one session twice, a `/reload-plugins` between the
+// two. A reload runs `register` again (a new module memory) and ends no session.
+test('what the tick told stays told through a reload of the module, a dropped wake after it included, and goes with the session', async () => {
+  const w = prWorld([9], 0)
+  const tickAfterReload = async (dollar: World) => {
+    w.timers.length = 0
+    await stop(mounted().handlers['classic.Stop'], dollar, stopEvent({}))
+    await w.timers.shift()!.fire()
+  }
+  await tickAfterReload(w.dollar)
+  expect(w.submitted.length).toBe(1)
+  await tickAfterReload(w.dollar)
+  expect(w.submitted.length).toBe(1)
+  // A line still owed to the session: the wake that says it is dropped, then taken, and the anomaly is not told with it.
+  const path = Object.keys(w.wrote).find(p => p.endsWith('/store/woken/a1b2c3')) ?? ''
+  w.wrote[path] = JSON.stringify([...JSON.parse(w.wrote[path] ?? '[]') as string[], 'owed [module] a close owed'])
+  let drops = 1
+  const dropping = { ...w.dollar, prompt: { ...w.dollar.prompt, submit: async (said: { text: string }) =>
+    drops-- > 0 ? { drop: 'the session is busy' } : (w.dollar.prompt.submit as (p: { text: string }) => Promise<unknown>)(said) } } as unknown as World
+  await tickAfterReload(dropping)
+  await w.timers.shift()!.fire()
+  expect(w.submitted.slice(1)).toEqual(['[module] a close owed'])
+  await deleteSession(w.dollar, 'a1b2c3')
+  expect(w.ran.some(line => line.startsWith('rm -f ') && line.includes('/store/woken/a1b2c3'))).toBe(true)
 })
 
 test('the tick that finds the pull requests of the record moved puts them on the session\'s row and in the deck, with no turn ended', async () => {

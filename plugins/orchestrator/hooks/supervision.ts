@@ -490,6 +490,13 @@ export function inheritKey(id: string): string {
   return `inherit/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// What the module's tick already told the session of its pull requests (`woken/<session>`, a JSON list of
+// prWake's keys): kept so a reload of the module, which empties its memory, tells none again. It goes with the
+// session's row.
+export function wokenKey(id: string): string {
+  return `woken/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 export function parseWaitRecord(text: string): WaitRecord | null {
   try {
     return waitRecordOf(JSON.parse(text))
@@ -747,7 +754,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -1536,7 +1543,7 @@ async function readWoken($: Host<'env' | 'fs'>): Promise<string[]> {
   return readIds($, await wokenPath($))
 }
 
-async function readIds($: Host<'fs'>, path: string): Promise<string[]> {
+export async function readIds($: Host<'fs'>, path: string): Promise<string[]> {
   try {
     const ids: unknown = JSON.parse(String(await $.fs.read(path)))
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
@@ -2010,7 +2017,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', REMOTE_ROWS_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
