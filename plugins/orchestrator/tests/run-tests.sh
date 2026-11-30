@@ -331,7 +331,9 @@ echo "== repository policy =="
 policy_hits() {
   ( cd "$ROOT" && grep -rniI 'claude' . --exclude-dir=.git --exclude-dir=__pycache__ --exclude-dir=.claude --exclude-dir=.superpowers --exclude-dir=plans --exclude-dir=types --exclude-dir=core \
       --exclude=plan.md --exclude=CLAUDE.md --exclude=run-tests.sh --exclude=tsconfig.json \
-    | grep -viE '~/\.claude/|\$HOME/\.claude|CLAUDE_CONFIG_DIR|CLAUDE_GITHUB_ROOT|CLAUDE_PLUGIN_ROOT|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_CHILD_SESSION|CLAUDE_CODE_CHILD_NOTES_DIR|CLAUDE_CODE_BRIDGE_SESSION_ID|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_CODE_MESSAGING_TOKEN|CLAUDE_CODE_SESSION_ATTENDED|CLAUDE_PID|CLAUDECODE|ORCHESTRATOR_HOST_CLI|claude-orchestrator|\.claude-plugin|\.claude-[a-z0-9]+|/\.claude/|'"'"'(\.claude|claude-code)'"'"'|\.claude\.json|claude-code/|LounisBou/claude-statusbar|LounisBou/claude-plugins-marketplace|/tmp/claude-|CLAUDE_CODE_TOTAL_TOKENS_REMINDER|CLAUDE_CODE_SILENT_TURN_REMINDER|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_SESSION_KIND|CLAUDE_JOB_DIR|'"'"'claudeInChromeDefaultEnabled'"'"'|syncClaudeAiSkills' || true )
+    | grep -viE '~/\.claude/|\$HOME/\.claude|CLAUDE_CONFIG_DIR|CLAUDE_GITHUB_ROOT|CLAUDE_PLUGIN_ROOT|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_CHILD_SESSION|CLAUDE_CODE_CHILD_NOTES_DIR|CLAUDE_CODE_BRIDGE_SESSION_ID|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_CODE_MESSAGING_TOKEN|CLAUDE_CODE_SESSION_ATTENDED|CLAUDE_PID|CLAUDECODE|ORCHESTRATOR_HOST_CLI|claude-orchestrator|\.claude-plugin|/\.claude/|'"'"'(\.claude|claude-code)'"'"'|\.claude\.json|claude-code/|LounisBou/claude-statusbar|LounisBou/claude-plugins-marketplace|/tmp/claude-|CLAUDE_CODE_TOTAL_TOKENS_REMINDER|CLAUDE_CODE_SILENT_TURN_REMINDER|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_SESSION_KIND|CLAUDE_JOB_DIR|'"'"'claudeInChromeDefaultEnabled'"'"'|syncClaudeAiSkills' \
+    | sed -E "s#(:[0-9]+:|[/'\"[:space:]])\.claude-[a-z0-9]+#\1#g" \
+    | grep -iE '^[^:]*:[0-9]+:.*claude' || true )
 }
 check "no vendor or product name in prose" "" "$(policy_hits)"
 
@@ -344,15 +346,25 @@ seen=$(policy_hits | grep -c 'policy-probe' || true)
 rm -f "$PROBE"
 check "the policy guard can see a violation" "1" "$seen"
 
-# The config-directory exemption is a path shape only: a product name in prose is seen even
-# beside it, and a name with no leading dot (claude-plugins) is seen too. Two prose lines and
-# one `.claude-<suffix>` path: two hits.
+# The config-directory exemption takes a `.claude-<suffix>` path segment out of its line, never
+# the line: a segment opening the line's text, or after a slash, a quote or a blank. Seen: a name
+# in prose beside such a path (lines 1 and 2), a name after a dot inside a word (a model id,
+# line 3; a domain, line 4), a name alone (line 5) or with no leading dot (line 6). Not seen: a
+# line whose only name is that segment, after a blank or opening the line (lines 7 and 8).
 PROBE2="$ROOT/.policy-probe2-$$.md"
 trap 'suite_exit; rm -f "$PROBE" "$PROBE2"' EXIT
-printf 'a prose line naming the product: Claude\na product name with no dot: claude-plugins\na config directory path: .claude-bis\n' > "$PROBE2"
-seen=$(policy_hits | grep -c 'policy-probe2' || true)
+printf '%s\n' \
+  'Claude reads its settings from .claude-bis' \
+  'a prose line naming the product: Claude (see .claude-perso)' \
+  'the model id eu.anthropic.claude-opus is used' \
+  'see docs.claude-ai for Claude' \
+  'control: Claude alone' \
+  'a product name with no dot: claude-plugins' \
+  'a config directory path: .claude-bis' \
+  '.claude-bis' > "$PROBE2"
+seen=$(policy_hits | grep 'policy-probe2' | cut -d: -f2 | sort -n | tr '\n' ' ' || true)
 rm -f "$PROBE2"
-check "the policy guard sees prose names and not a config-directory path" "2" "$seen"
+check "the policy guard sees prose names and not a config-directory path" "1 2 3 4 5 6 " "$seen"
 
 # The tiers exist so no model family name has to appear here.
 hits=$(grep -rniIE '\b(opus|sonnet|haiku)\b' "$ROOT" --exclude-dir=.git --exclude-dir=__pycache__ --exclude-dir=.claude --exclude-dir=.superpowers --exclude-dir=plans --exclude-dir=types \
