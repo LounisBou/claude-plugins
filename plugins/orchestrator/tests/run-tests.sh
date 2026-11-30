@@ -11620,6 +11620,7 @@ PY
     gcut; gstop; : > "$GGOT"
     gsrv -f "$1" new-session -d -s home -n one -x 80 -y 24 "$2" >/dev/null 2>&1
     gsrv new-window -d -t home: -n two 'sleep 120' 2>/dev/null
+    GIDLE=$(gsrv show-options -gv @view_idle 2>/dev/null)
     gsrv set-option -g @view_idle 1 2>/dev/null
     local i=0; while [ -z "$(gsrv capture-pane -p -t home:one 2>/dev/null | tr -d '[:space:]')" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
     gattach
@@ -11649,6 +11650,7 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   GPLAIN="seq 1 100; echo marker words here; exec cat > '$GGOT'"
 
   gstart "$HOMECONF" "$GPLAIN"
+  check "a view's watch waits 5 s as the conf sets it, before the suite brings it down" "5" "$GIDLE"
   gwheelup 10 5
   check "the wheel scrolls back a pane whose program asks for no mouse" "10" "$(gwait 10 gf '#{scroll_position}')"
   gwheeldown 10 5
@@ -11831,6 +11833,73 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   gapart; gclick 9 24
   check "a click selects the pane clicked, and a click on a tab block its window, from a view too" \
     "1|two" "$gpane|$(gwait two gwindow)"
+  # The gestures below land on a pane, a border or a tab whose pane is in a view: tmux reads them
+  # in the view's own table, where each one needs a binding of its own.
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gsrv select-window -t home:two; gwait two gwindow >/dev/null
+  gapart; gclick 3 24
+  check "a click on the tab of a window whose pane is in a view selects that window" "one" "$(gwait one gwindow)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gapart; gclick 3 24 2
+  check "a right click on the tab bar ends a view" "0|one" "$(gwait 0 gmode)|$(gwindow)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  greport 65 3 24
+  gdown=$(gwait two gwindow)
+  gsrv select-window -t home:one; gwait one gwindow >/dev/null
+  greport 64 3 24
+  check "the wheel on the tab bar moves to the next and the previous window from a view" "two|two" "$gdown|$(gwait two gwindow)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv set-buffer 'middle pasted'
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gclick 10 5 1; gtype '\r'
+  check "a middle click in a view ends it and pastes tmux's buffer to the program" "middle pasted|0" \
+    "$(gwait 'middle pasted' gread)|$(gmode)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gnotch; gwait 1 gmode >/dev/null
+  gclick 2 22; gclick 2 22; gclick 2 22
+  check "a triple click in a view copies the line, and ends the view" "marker words here|marker words here|0" \
+    "$(gwait 'marker words here|marker words here' gcopied)|$(gwait 0 gmode)"
+  # Two panes side by side, the left one in a view, the right one active.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'seq 1 100; exec cat' 2>/dev/null; sleep 0.5
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' home:one.0 >/dev/null
+  gsrv select-pane -t home:one.1
+  greport 0 41 10
+  gselected=$(gwait 0 gf '#{pane_index}')
+  greport 32 30 10; greport 32 25 10; greport 0 25 10 m
+  check "a press on the border beside a view selects its pane, and a drag of it resizes the panes" "0|24" \
+    "$gselected|$(gwait 24 gf '#{pane_width}' home:one.0)"
+  # A drag released on the tab of its own window, whose pane is the view's: the view's table.
+  gstart "$HOMECONF" "$GPLAIN"
+  gdrag 1 5 3 24
+  check "a drag released on the tab of its own window copies and ends its view" "0|84,85|84,85" \
+    "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode)|$(gcopied)"
+  # The bar's empty end and a border are read in the table of the pane they stand for: the active
+  # one for the bar, another client may have changed it during the drag, and the left one for a
+  # border, which a drag from the right pane leaves out of the view.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'sleep 120' 2>/dev/null; sleep 0.3
+  ghold 1 5 30 8; gwait 1 gmode home:one.0 >/dev/null
+  gsrv select-pane -t home:one.1
+  greport 0 70 24 m
+  check "a drag released on the tab bar once another pane is active copies and ends its view" "0|84,85|84,85" \
+    "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode home:one.0)|$(gcopied)"
+  gstart "$HOMECONF" "sleep 120"
+  gsrv split-window -h -d -t home:one "$GPLAIN" 2>/dev/null; sleep 0.5
+  greport 0 42 5; greport 32 44 8; greport 32 41 10; greport 0 41 10 m
+  check "a drag from the right pane released on the border copies and ends its view" "0|84,85|84,85" \
+    "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode home:one.1)|$(gcopied)"
+  # A program on the alternate screen that asks for no mouse, as a pager does, and one that asks
+  # for the mouse on the normal screen: the wheel is theirs, no view opens.
+  gstart "$HOMECONF" "printf '\033[?1049h'; $GPLAIN"
+  gwheelup 10 5; sleep 1
+  galt=$(gmode)
+  gstart "$HOMECONF" "printf '\033[?1000h\033[?1006h'; $GPLAIN"
+  gwheelup 10 5; sleep 1
+  check "the wheel opens no view on the alternate screen, nor for a program that asks for the mouse" "0|0" "$galt|$(gmode)"
   gstart "$HOMECONF" "$GPLAIN"
   gclick 2 22; gclick 2 22
   gdouble=$(gwait 'marker|marker' gcopied)
