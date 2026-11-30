@@ -59,20 +59,31 @@ const SETTLED: readonly unknown[] = ['closed', 'answered', 'withdrawn']
 
 /**
  * When a settled entry was settled, as epoch milliseconds, or null for an entry still to keep: one
- * open, of a shape neither the relay's nor `ask`'s (hooks/question.ts, `v` 2), or whose answer is
- * still to reach its asker (a delivery pending, sent or failed: the pane shows a failure).
+ * open, of a shape neither the relay's nor `ask`'s (hooks/question.ts, `v` 2), whose answer is
+ * still to reach its asker (a delivery pending, sent or failed: the pane shows a failure), or an
+ * `ask` question owned here whose close is still to reach the coordinator on another machine (its
+ * push sent and not acknowledged, failed having reached nobody, or older than the question): the
+ * module pushes it again from the round alone (hooks/remote-asked.ts).
  */
 export function settledAt(text: string): number | null {
   const entry = object(text)
   if (entry === undefined || !SETTLED.includes(entry['status'])) return null
   const asked = entry['v'] === 2 && typeof entry['id'] === 'string'
   if (!asked && parseEntry(text) === undefined) return null
+  if (asked && entry['origin'] === undefined && pushOwed(entry['replica'], entry['seq'])) return null
   const delivery = entry['delivery'] as Fields | undefined | null
   if (isSet(delivery) && (delivery as Fields)['state'] !== 'delivered') return null
   const answered = entry['answer'] as Fields | undefined | null
   const at = isSet(answered) && typeof (answered as Fields)['at'] === 'string' ? (answered as Fields)['at'] : asked ? entry['at'] : entry['since']
   const ms = typeof at === 'string' ? Date.parse(at) : NaN
   return Number.isFinite(ms) ? ms : null
+}
+
+// A push of an `ask` question its coordinator has not acknowledged and the module still sends.
+function pushOwed(replica: unknown, seq: unknown): boolean {
+  if (!isSet(replica) || typeof replica !== 'object') return false
+  const push = replica as Fields
+  return push['seq'] !== seq || push['state'] === 'sent' || (push['state'] === 'failed' && push['unreached'] === true)
 }
 
 /**
