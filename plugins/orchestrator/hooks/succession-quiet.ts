@@ -1,21 +1,26 @@
 // hooks/succession-quiet.ts
 // No successor starts while a delivery of this orchestrator's agents waits for its verdict. The state
-// is read where it already is: an agent's wait file says `delivered` from its turn ending on done,
-// while the line is still on its way too, until its next turn starts, which a reply does
-// (close-agent.ts reads the same); a verdict is the one dated on the agent's row
-// (dispatch-record.sh verdict). So the refusal ends with a verdict, a reply or the agent's close.
-// It stops no turn: the gate's reminder goes on, and the hard limit stays the host's. A state that
-// cannot be read lets the successor start, said in the log: a succession is never held on it.
-import { chainAgents, parseWaitRecord, selfOf, storeOf, waitKey } from './supervision.ts'
+// is read where it is: an agent's wait file holds `unanswered` from its turn ending on done, while
+// the line is still on its way too, through its later turns, until its orchestrator's message
+// (supervision.ts answerDelivery); a wait file without that field says `delivered` until the next
+// turn. A verdict is the one dated on the agent's row, or, for a review session, which stands on no
+// row, on the head its brief reads (dispatch-record.sh verdict). So the refusal ends with a verdict,
+// a message or the agent's close. An agent still in the turn that will deliver is not read: only
+// that turn's last text says it delivers, and until then the host's record says `busy`, as for any
+// work. It stops no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
+// that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
+import { chainAgents, answerDelivery, parseWaitRecord, readNoted, REFERENCED, selfOf, storeOf, waitKey, type Unread } from './supervision.ts'
 import { chainOwner, isDegradedPass, isOwnRecord, isSuccessorSpawn, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
 import { projectRecords } from './unattended.ts'
+import { readingOfAgent } from './review-close.ts'
 import { isAgent } from './row-owner.ts'
+import { recordsRegistryPath } from '../core/orchestration.ts'
 import { isLedgerMarked } from '../core/pr-ledger.ts'
 import { roleOf } from '../core/names.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
-import { dataDir, logLine } from './module-io.ts'
+import { dataDir, logLine, stateDir } from './module-io.ts'
 
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session'>
+type Held = Host<'clock' | 'plugin' | 'env' | 'fs' | 'process' | 'session'>
 
 // The bound on the reads, inside the hook's own: past it the successor starts.
 const READ_BOUND_MS = 5000
@@ -24,13 +29,19 @@ const REFUSED = 'succession refused: '
 
 /** The refusal's line: whose deliveries wait, and what ends the wait. */
 export const refusalText = (agents: readonly string[]): string =>
-  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict on the agent's row (\`review\` with record and row), answer it with SendMessage or close it, then spawn again.`
+  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the agent's row, for a review session the row it reviewed), answer it with SendMessage or close it, then spawn again.`
 
 /** Whether a deny is this guard's. */
 export const isQuietRefusal = (deny: string): boolean => deny.startsWith(REFUSED)
 
-/** Whether a record's text dates a verdict on a row of `agent` at `since` (ms) or after, to the second the record stamps. */
-export function judgedSince(text: string, agent: string, since: number): boolean {
+/** A delivery waiting: whose, since when (ms), and the head it reviewed when it is a review session's. */
+type Delivery = { agent: string; since: number; head?: string | undefined }
+
+// One commit named twice, in full or short.
+const sameCommit = (a: string, b: string): boolean => a !== '' && (a.startsWith(b) || b.startsWith(a))
+
+/** Whether a record's text dates a verdict for the delivery at its instant or after, to the second the record stamps. */
+export function judgedSince(text: string, { agent, since, head }: Delivery): boolean {
   return text.split('\n').some(line => {
     let row: Record<string, unknown> | undefined
     try {
@@ -38,51 +49,107 @@ export function judgedSince(text: string, agent: string, since: number): boolean
     } catch {
       return false
     }
-    if (row === undefined || isLedgerMarked(row) || !isAgent(row['agent'], agent)) return false
-    const at = fieldsOf(fieldsOf(row['review'])?.['verdict'])?.['at']
-    return typeof at === 'string' && Date.parse(at) >= since - (since % 1000)
+    if (row === undefined || isLedgerMarked(row)) return false
+    const verdict = fieldsOf(fieldsOf(row['review'])?.['verdict'])
+    const at = verdict?.['at']
+    if (typeof at !== 'string' || !(Date.parse(at) >= since - (since % 1000))) return false
+    return isAgent(row['agent'], agent) || (head !== undefined && sameCommit(String(verdict?.['head'] ?? '').toLowerCase(), head))
   })
 }
 
-// The texts of the records the orchestration `own` holds.
-async function recordTexts($: Held, sessionId: string, own: string | null): Promise<string[]> {
-  const texts: string[] = []
-  for (const path of await projectRecords($, await dataDir($), sessionId, own)) {
-    if (!isOwnRecord(ownerOf(String(await $.fs.read(`${path}.owner`).catch(() => ''))), own)) continue
-    texts.push(String(await $.fs.read(path).catch(() => '')))
+// The text of `path`, null when it is not there; one that is there and unread throws.
+async function readIfThere($: Held, path: string): Promise<string | null> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err) {
+    if (await $.fs.exists(path)) throw new Error(`${path}: ${messageOf(err)}`)
+    return null
   }
+}
+
+// The texts of the records the orchestration `own` holds. Verdicts that cannot all be read are
+// unknown, never absent: it throws, as it does when there is no record to read.
+async function recordTexts($: Held, sessionId: string, own: string | null): Promise<string[]> {
+  const state = await dataDir($)
+  await readIfThere($, recordsRegistryPath(state, sessionId))
+  const texts: string[] = []
+  for (const path of await projectRecords($, state, sessionId, own)) {
+    if (!isOwnRecord(ownerOf(await readIfThere($, `${path}.owner`) ?? ''), own)) continue
+    const text = await readIfThere($, path)
+    if (text !== null) texts.push(text)
+  }
+  if (texts.length === 0) throw new Error('no dispatch record could be read')
   return texts
+}
+
+// The delivery of one agent that waits, or null; what it cannot read is told to `unread`.
+async function deliveryWaiting($: Held, sessionId: string, agent: string, unread: Unread): Promise<Delivery | null> {
+  const path = `${await storeOf($)}/${waitKey(sessionId)}`
+  const text = await readNoted($, path, unread)
+  const wait = parseWaitRecord(text)
+  if (wait === null) {
+    if (text !== '') unread(`${path}: no wait record`)
+    return null
+  }
+  if (typeof wait.unanswered === 'string') return { agent, since: Date.parse(wait.unanswered) }
+  if (wait.unanswered === null || wait.waiting !== 'delivered') return null
+  // A wait file without the field was last written by the delivery's turn end.
+  return { agent, since: (await $.fs.stat(path)).mtimeMs ?? Infinity }
+}
+
+// The head `agent` reviewed, when its launch brief is a review brief.
+async function reviewedHead($: Held, agent: string, unread: Unread): Promise<string | undefined> {
+  const prompts = `${await stateDir($)}/prompts`
+  const files = (await $.fs.list(prompts).catch(async (err: unknown) => {
+    if (await $.fs.exists(prompts)) unread(`${prompts}: ${messageOf(err)}`)
+    return []
+  })).map(entry => entry.name)
+  return (await readingOfAgent(agent.replace(REFERENCED, '').trim(), prompts, files, path => readNoted($, path, unread)))?.head
 }
 
 // The agents of the orchestrator `sessionId` whose delivery has no verdict and no reply; none for
 // any other session.
-async function unjudged($: Held, sessionId: string): Promise<string[]> {
-  const { name, tty } = await selfOf($, sessionId)
+async function unjudged($: Held, sessionId: string, unread: Unread): Promise<string[]> {
+  const { name, tty, late } = await selfOf($, sessionId)
+  if (name === null && late) throw new Error('this session\'s name was not read in time')
   if (name === null || roleOf(name) !== 'orchestrator') return []
   const owner = await chainOwner($)
   if (!tty || !owner) throw new Error(`the agents of ${name} cannot be listed: no ${tty ? 'chain owner' : 'tty'}`)
-  const delivered: { name: string; since: number }[] = []
-  for (const agent of await chainAgents($, tty, owner)) {
-    const path = `${await storeOf($)}/${waitKey(agent.sessionId)}`
-    if (parseWaitRecord(String(await $.fs.read(path).catch(() => '')))?.waiting !== 'delivered') continue
-    // The wait file was last written by the delivery's turn end: a verdict dated before it answers another one.
-    delivered.push({ name: agent.name ?? agent.sessionId, since: (await $.fs.stat(path)).mtimeMs ?? Infinity })
+  const delivered: Delivery[] = []
+  for (const agent of await chainAgents($, tty, owner, null, unread)) {
+    const found = await deliveryWaiting($, agent.sessionId, agent.name ?? agent.sessionId, unread)
+    if (found !== null) delivered.push({ ...found, head: await reviewedHead($, found.agent, unread) })
   }
   if (delivered.length === 0) return []
   const records = await recordTexts($, sessionId, orchestrationOf(name))
-  return delivered.filter(one => !records.some(text => judgedSince(text, one.name, one.since))).map(one => one.name)
+  return delivered.filter(one => !records.some(text => judgedSince(text, one))).map(one => one.agent)
 }
 
 // Mounted after the guards: their hook on the spawn reads this refusal, and takes no hand-over from it.
-export function register(on: On<Held>): void {
+export function register(on: On<Held>, boundMs: number = READ_BOUND_MS): void {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (e.agentId || !isSuccessorSpawn(String(e['command'] ?? ''))) return next(e)
+    const unread: string[] = []
     try {
-      const waiting = await withDeadline(unjudged($, await $.session.id()), READ_BOUND_MS)
-      if (isDegradedPass(waiting)) await logLine($, 'succession', `quiet check: not read within ${READ_BOUND_MS} ms: the successor starts`)
+      const waiting = await withDeadline(unjudged($, await $.session.id(), what => { unread.push(what) }), boundMs)
+      for (const what of unread) await logLine($, 'succession', `quiet check: unread, it holds nothing: ${what}`)
+      if (isDegradedPass(waiting)) await logLine($, 'succession', `quiet check: not read within ${boundMs} ms: the successor starts`)
       else if (waiting.length > 0) return { deny: refusalText(waiting) }
     } catch (err) {
       await logLine($, 'succession', `quiet check: ${messageOf(err)}: the successor starts`)
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'succession', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+
+  // An agent's side: its orchestrator's message answers its delivery.
+  on('session.receive', {}, async ($, e, next) => {
+    try {
+      await answerDelivery($, e)
+    } catch (err) {
+      await logLine($, 'succession', `delivery not marked answered: ${messageOf(err)}`)
     }
     return next(e)
   }).catch(async ($, e, next) => {

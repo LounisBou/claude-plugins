@@ -450,7 +450,9 @@ export function parseSessionRow(text: string): SessionRow | null {
 // yet, with the fingerprint its acknowledgment keeps (`pending_key`): an outbox, never drawn or
 // answered from here (remote-round.ts). `relayed_id` is the id of the entry that acknowledgment
 // kept, so the answer to it forgets `relayed` as forgetRelayed does on the coordinator's machine.
-export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null }
+// `unanswered` is the instant of an agent's delivery its orchestrator has not answered, null once it has:
+// no later turn takes it away (succession-quiet.ts reads it).
+export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null; unanswered?: string | null }
 
 export function waitKey(id: string): string {
   return `waits/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
@@ -528,6 +530,7 @@ function waitRecordOf(read: unknown): WaitRecord | null {
     ...kept('pending', isTextOrNull),
     ...kept('pending_key', isTextOrNull),
     ...kept('relayed_id', isTextOrNull),
+    ...kept('unanswered', isTextOrNull),
   }
 }
 
@@ -896,11 +899,28 @@ async function agentViews($: Host<'env' | 'fs' | 'process'>, tty: string): Promi
 // The pids on an agent's tty.
 type PidsOn = (tty: string) => Promise<readonly string[]>
 
-// Asked of ps, one listing a tty.
-function pidsAsked($: Host<'process'>): PidsOn {
+// What a read that must say its failures is told them by: a file there and unread, a listing refused.
+export type Unread = (what: string) => void
+
+/** The text of `path`, '' when it cannot be read; one that is there all the same is told to `unread`. */
+export async function readNoted($: Host<'fs'>, path: string, unread?: Unread): Promise<string> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err) {
+    if (unread && await $.fs.exists(path).catch(() => true)) unread(`${path}: ${messageOf(err)}`)
+    return ''
+  }
+}
+
+// Asked of ps, one listing a tty. A tty with no process exits non-zero and says nothing; a tty gone says so.
+function pidsAsked($: Host<'process'>, unread?: Unread): PidsOn {
   return async tty => {
     const ps = await $.process.run(['ps', '-t', tty, '-o', 'pid='])
-    if (ps.exitCode !== 0) return []
+    if (ps.exitCode !== 0) {
+      const said = String(ps.stderr ?? '').trim()
+      if (said !== '' && !said.includes('No such file or directory')) unread?.(`ps -t ${tty}: ${said}`)
+      return []
+    }
     return String(ps.stdout ?? '').split('\n').map((line: string) => line.trim().split(/\s+/)[0] ?? '').filter((pid: string) => /^\d+$/.test(pid))
   }
 }
@@ -912,15 +932,15 @@ const pidsListed = (table: ProcessTable): PidsOn => async tty =>
 // The live agents of the chain kept under `tty` (those `owner` launched, or every one when null),
 // each by the record of the session on its tty that the host keeps in `config`.
 export async function chainAgents($: Host<'env' | 'fs' | 'process'>, tty: string, owner: string | null,
-  host: { config: string; pidsOn: PidsOn } | null = null): Promise<(AgentView & { sessionId: string; startedAt: number | null })[]> {
-  const { config, pidsOn } = host ?? { config: await configDir($), pidsOn: pidsAsked($) }
+  host: { config: string; pidsOn: PidsOn } | null = null, unread?: Unread): Promise<(AgentView & { sessionId: string; startedAt: number | null })[]> {
+  const { config, pidsOn } = host ?? { config: await configDir($), pidsOn: pidsAsked($, unread) }
   const state = await dataDir($)
-  const chain = String(await $.fs.read(`${state}/chains/${tty.split('/').pop()}.jsonl`).catch(() => ''))
+  const chain = await readNoted($, `${state}/chains/${tty.split('/').pop()}.jsonl`, unread)
   const views: (AgentView & { sessionId: string; startedAt: number | null })[] = []
   for (const entry of chainEntries(chain)) {
     if (owner !== null && entry.owner !== owner) continue
     for (const pid of await pidsOn(entry.tty.replace(/^\/dev\//, ''))) {
-      const record = hostRecordOf(String(await $.fs.read(`${config}/sessions/${pid}.json`).catch(() => '')))
+      const record = hostRecordOf(await readNoted($, `${config}/sessions/${pid}.json`, unread))
       if (!record || !record.sessionId) continue
       const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(record.sessionId)}`).catch(() => '')))
       // The host's record says the agent lives: its row is shown whatever its age.
@@ -3006,7 +3026,7 @@ const UNFINISHED = `did not finish within ${RELAY_BOUND_MS} ms: it goes on, and 
 
 // The turn end a relay holds: the turn it ended (relayMemory.turns then) and the host's stop its
 // first read found, kept so a later try never reads a transcript a newer turn has moved on.
-type HeldTurnEnd = { turn: number; stop?: HostStop | null }
+type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string }
 
 type RelayArgs = { answer: string; turnId: unknown; inFlight: readonly string[] | null; reason: string; declared: { wait: DeclaredWait | null; handedOver: boolean }; held: HeldTurnEnd }
 
@@ -3144,8 +3164,10 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     if (before?.waiting) await writeWait($, sessionId, { ...clearedWait(before), relayed, relayed_id: relayedId, name, pid })
     return null
   }
+  // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there.
+  const unanswered = role === 'agent' && wait?.kind === 'delivered' ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
   const patch = wait
-    ? waitPatch(before, wait, new Date().toISOString())
+    ? { ...waitPatch(before, wait, new Date().toISOString()), ...(unanswered === undefined ? {} : { unanswered }) }
     : before?.waiting ? clearedWait(before) : null
   if (patch && !movedOn(held)) await writeWait($, sessionId, { ...patch, relayed, relayed_id: relayedId, name, pid })
   if (orchestrating && wait?.kind === 'operator') return null
@@ -3273,6 +3295,16 @@ async function relayStop($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
 // Whether a turn has started since the held turn end: its wait is no longer the session's.
 function movedOn(held: HeldTurnEnd): boolean {
   return relayMemory.turns !== held.turn
+}
+
+// A message of its orchestrator answers an agent's delivery: no other turn does, and the module's own lines answer nothing.
+export async function answerDelivery($: Host<'clock' | 'env' | 'fs' | 'process' | 'session'>, e: Events['session.receive']): Promise<void> {
+  if (e.agentId || !isPeerOrigin(e.origin) || typeof e.text !== 'string') return
+  const { fromName, body } = deliveryOf(e.text)
+  if (fromName === null || roleOf(fromName) !== 'orchestrator' || body.trimStart().startsWith('[module]')) return
+  const sessionId = await $.session.id()
+  const wait = await readWait($, sessionId)
+  if (wait?.unanswered) await writeWait($, sessionId, { ...wait, unanswered: null })
 }
 
 // A turn end delivered: its key kept in memory, and written to the wait over `own` (the turn's
