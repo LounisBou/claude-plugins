@@ -25,7 +25,7 @@ function openPane(f: Fixture): Fixture {
   mkdirSync(f.state, { recursive: true })
   writeFileSync(join(f.state, 'pane.json'), JSON.stringify({ session: 's-coord', pid: 5100, tty: '/dev/ttys101' }))
   const table = join(f.root, 'ps')
-  writeFileSync(table, '5100 claude\n')
+  writeFileSync(table, '5100 host\n')
   return { ...f, ctx: { ...f.ctx, env: { ...f.ctx.env, COORDINATOR_PS_TABLE: table } } }
 }
 

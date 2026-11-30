@@ -53,8 +53,8 @@
 #                            written whole in the question and its letter typed in « Other »; several
 #                            are picked only on a question asked with multi. --mine:
 #                            the calling session's own, none recorded as listed; --if-closed: none
-#                            while the supervision pane is open. The session is read from
-#                            CLAUDE_CODE_SESSION_ID
+#                            while the supervision pane is open. The session is read from the
+#                            host's session-id variable
 #   coordinator.sh round-archive   moves every entry settled over a day ago into round/archive/; prints
 #                            "archived <n>"
 #
