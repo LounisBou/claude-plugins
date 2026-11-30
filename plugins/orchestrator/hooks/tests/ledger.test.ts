@@ -10,7 +10,7 @@ import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
 import { prWantedPath } from '../pr-file-format.ts'
 import { OWED_MS, oweRound, owedOf, settleOwed } from '../review-close.ts'
 import { capture, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
-import type { CatchHook, Events, Hook, Host, Noun } from '../../core/host.ts'
+import type { CatchHook, Events, Hook, Host, Noun, ProcessRunInit } from '../../core/host.ts'
 
 const HOME = '/tmp/ledger-home'
 const STATE = `${HOME}/.claude/claude-orchestrator`
@@ -1660,6 +1660,28 @@ test('a pull request merged by another session, the forge alone or a Bash route 
   await call(handlers, bash.dollar, prMerge({ args: { pr: 18 } }), MERGED_ANSWER)
   await call(handlers, bash.dollar, prMerge({ repo: 'acme/lib' }), MERGED_ANSWER)
   expect((await prWake(bash.dollar, new Set())).lines).toEqual([BARE_17])
+})
+
+// Seen after the first silencing of the bare line (row 584): an own pr-merge naming no `repo` kept it.
+test("a pr-merge naming no repository, or naming it in its arguments, is this session's own merge: no bare line", async () => {
+  const bare = { tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 17, method: 'merge' } }
+  // The origin of the session's directory names it, as the github engine reads it.
+  const origin = (url: string): World => {
+    const { dollar } = mergedOnForge()
+    const run = dollar.process.run
+    return { ...dollar, process: { ...dollar.process, run: async (argv: readonly string[], init?: ProcessRunInit) =>
+      argv.join(' ') === 'git remote get-url origin' ? { exitCode: 0, stdout: `${url}\n`, stderr: '' } : run(argv, init) } } as unknown as World
+  }
+  const own = origin('git@github.com:acme/app.git')
+  await call(mounted(), own, bare, MERGED_ANSWER)
+  expect((await prWake(own, new Set())).lines).toEqual([])
+  const argued = mergedOnForge()
+  await call(mounted(), argued.dollar, { ...bare, args: { pr: 17, repo: 'acme/app' } }, MERGED_ANSWER)
+  expect((await prWake(argued.dollar, new Set())).lines).toEqual([])
+  // Another repository's merge of the same number is not this one's.
+  const other = origin('https://github.com/acme/lib.git')
+  await call(mounted(), other, bare, MERGED_ANSWER)
+  expect((await prWake(other, new Set())).lines).toEqual([BARE_17])
 })
 
 test('a pr-merge that failed or merged nothing, then a merge elsewhere, still sends the bare line', async () => {
