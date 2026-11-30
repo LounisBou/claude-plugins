@@ -192,6 +192,29 @@ test('blocker and note: set at open or later on an open row, checked against the
   assert.equal(await cli(['note', r, '2', 'x']), '1||ERROR: note: row 2 is not open\n')
 })
 
+test('a defect row with no agent takes no measure blocker, at open or later; with an agent or a date it is taken', async () => {
+  await withGoals()
+  const r = rec()
+  const refusal = /a defect row with no agent takes no `measure` blocker.*until <ISO UTC time>.*got: measure p95/
+  for (const klass of ['defect', 'fix', 'bugfix']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'measure p95']), refusal, klass)
+  // A refused open writes no row.
+  assert.equal(existsSync(r), false)
+  assert.equal(await cli(['open', r, '--class', 'feature', '--tier', 'deep', '--blocker', 'measure p95']), '0|1\n|')
+  assert.equal(await cli(['open', r, '--class', 'defect', '--tier', 'deep', '--blocker', 'none']), '0|2\n|')
+  assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'deep', '--blocker', 'until 2026-12-05T08:00:00Z']), '0|3\n|')
+  assert.equal(await cli(['blocker', r, '1', 'measure p99']), '0||')
+  for (const id of ['2', '3']) assert.match(await cli(['blocker', r, id, 'measure p95']), refusal, id)
+  assert.deepEqual(rows().map(row => row['blocker']), ['measure p99', 'none', 'until 2026-12-05T08:00:00Z'])
+  assert.equal(await cli(['blocker', r, '2', 'row 1 closed']), '0||')
+  await cli(['agent', r, '2', 'Agent: p95'])
+  assert.equal(await cli(['blocker', r, '2', 'measure p95']), '0||')
+  assert.equal(rows()[1]?.['blocker'], 'measure p95')
+  // A row parked before the rule keeps its blocker: its other writes go through.
+  writeFileSync(r, `${JSON.stringify({ id: 9, class: 'defect', state: 'open', label: 'parked', blocker: 'measure old' })}\n`)
+  assert.equal(await cli(['note', r, '9', 'kept']), '0||')
+  assert.equal(rows()[0]?.['blocker'], 'measure old')
+})
+
 test('agent: puts a session on an open row, replaces it at a rotation, and is printed on the open line', async () => {
   await withGoals()
   const r = rec()

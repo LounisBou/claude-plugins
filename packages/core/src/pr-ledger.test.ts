@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   agentsOf, archiveOf, endedLines, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
-  blockerFallen, isFreshWait, readyRows, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
+  blockerFallen, defectRowsLine, isDefectClass, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
 } from './pr-ledger.ts'
 
 const AT = '2026-11-14T10:00:00Z'
@@ -510,5 +510,50 @@ describe('what waits on the operator, and what is in anomaly', () => {
     assert.deepEqual(unattendedPaneLines(list.slice(0, 1), []).map(l => l.label), ['Ready'])
     assert.deepEqual(unattendedPaneLines([], ['acme/lib']).map(l => l.label), ['Inconnues'])
     assert.deepEqual(unattendedPaneLines([], []), [])
+  })
+})
+
+describe('an open defect row nobody is on', () => {
+  // A defect's row, open and parked on a measure unless changed; a field changed to undefined is left out.
+  const rowText = (change: Record<string, unknown> = {}): string => {
+    const all: Record<string, unknown> = { id: 12, class: 'defect', state: 'open', label: 'ORPHANTEST: a test run survives', blocker: 'measure whether close kills it', ...change }
+    for (const key of Object.keys(all)) if (all[key] === undefined) delete all[key]
+    return `${JSON.stringify(all)}\n`
+  }
+  const named = (text: string, over: { lines?: LedgerLine[]; live?: string[] } = {}) =>
+    unstaffedDefects({ texts: [text], lines: over.lines ?? [], live: new Set(over.live ?? []), now: NOW }).map(r => r.id)
+
+  it('is a row of class defect, fix or bugfix, and of no other', () => {
+    for (const klass of ['defect', 'fix', 'bugfix']) assert.equal(isDefectClass(klass), true, klass)
+    for (const klass of ['feature', 'corrective', 'investigation', 'Defect', '', undefined, null, 1]) assert.equal(isDefectClass(klass), false, String(klass))
+    assert.deepEqual(named(rowText({ id: 1 }) + rowText({ id: 2, class: 'fix' }) + rowText({ id: 3, class: 'bugfix' }) + rowText({ id: 4, class: 'feature' }) + rowText({ id: 5, class: undefined })), [1, 2, 3])
+  })
+
+  it('is named whatever its blocker holds, but a date still to come', () => {
+    for (const blocker of ['measure p95', 'none', 'row 4 closed', 'PR acme/app#9 merged', 'release installed', undefined]) {
+      assert.deepEqual(named(rowText({ blocker })), [12], String(blocker))
+    }
+    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z' })), [])
+    // A date that has come is no date it waits on.
+    assert.deepEqual(named(rowText({ blocker: 'until 2026-11-14T11:00:00Z' })), [12])
+  })
+
+  it('is left out once a live agent or an open pull request holds it, the operator ruled it later, or it is closed', () => {
+    assert.deepEqual(named(rowText({ agent: 'Agent: orphan test' }), { live: ['Agent: orphan test'] }), [])
+    // The agent its field names has ended: nobody is on it.
+    assert.deepEqual(named(rowText({ agent: 'Agent: orphan test' }), { live: ['Agent: another'] }), [12])
+    assert.deepEqual(named(rowText({ agent: 'Agent: seven' }), { lines: [line()] }), [])
+    assert.deepEqual(named(rowText({ note: 'delivered by app#7' }), { lines: [line()] }), [])
+    assert.deepEqual(named(rowText({ deferred: 'later, 2026-11-14', blocker: 'until 2026-11-14T10:00:00Z' })), [])
+    assert.deepEqual(named(rowText({ state: 'closed' })), [])
+    assert.deepEqual(named(`${JSON.stringify(line())}\nnot json\n[]\n${rowText({ id: 'r-1' })}`), [])
+  })
+
+  it('is said in one line, each row by its keyword and id, absent when there is none', () => {
+    assert.equal(defectRowsLine([]), null)
+    const rows = unstaffedDefects({ texts: [rowText() + rowText({ id: 13, label: 'E2EBG: a run refused' })], lines: [], live: new Set(), now: NOW })
+    const said = defectRowsLine(rows) ?? ''
+    assert.equal(said.split('\n').length, 1)
+    assert.ok(said.startsWith('Défauts sans agent ni date : ORPHANTEST (ligne 12) ; E2EBG (ligne 13) — '), said)
   })
 })
