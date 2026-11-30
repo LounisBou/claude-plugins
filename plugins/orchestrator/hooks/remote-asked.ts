@@ -28,6 +28,7 @@ import { remoteKey, UNREACHED_RETRY_MS } from './remote-row.ts'
 import { ASKED_LINE_CAP, parseQ, parseQAck, qAckLine, qAskedLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
 import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS } from './remote-pull.ts'
 import { settledMessage } from './settle.ts'
+import { parseTodoLine, takeTodoLine, whoAmI } from './todo.ts'
 
 type Replica = NonNullable<Asked['replica']>
 
@@ -132,6 +133,7 @@ export async function rearmResend($: Pushing, session: string): Promise<void> {
   if (coordinator?.local) return
   const asked = await readAsked($)
   if (asked.some(entry => entry.sender.session === session && awaitsInbox(entry))) armInbox($ as Inboxing)
+  if (await pollsRequests($ as Inboxing)) armRequests($ as Inboxing)
   if (coordinator && asked.some(entry => entry.sender.session === session && awaitsResend(entry))) armResend($)
 }
 
@@ -160,9 +162,40 @@ function armInbox($: Inboxing): void {
   }
 }
 
-/** The inbox's timer forgotten, as at a module load. */
+/** The inbox's timers forgotten, as at a module load. */
 export function forgetInboxTimer(): void {
   inboxArmed = false
+  requestsArmed = false
+}
+
+// How often a session that keeps a list, its coordinator not on this machine, reads the inbox for the
+// requests carried to it (todo.ts carryOverSsh), however idle: an orchestrator waiting ends no turn.
+export const TODO_INBOX_EVERY_MS = 60_000
+
+let requestsArmed = false
+function armRequests($: Inboxing): void {
+  if (requestsArmed) return
+  try {
+    $.clock.after(TODO_INBOX_EVERY_MS, () => requestsTick($))
+    requestsArmed = true
+  } catch {
+    // A host with no timer: the turns' ends read the inbox.
+  }
+}
+
+async function pollsRequests($: Inboxing): Promise<boolean> {
+  const coordinator = await coordinatorAddress($)
+  return !coordinator?.local && (await whoAmI($)) !== null
+}
+
+async function requestsTick($: Inboxing): Promise<void> {
+  requestsArmed = false
+  try {
+    await readInbox($)
+    if (await pollsRequests($)) armRequests($)
+  } catch (err) {
+    await logLine($, 'todo', `inbox: ${messageOf(err)}`)
+  }
 }
 
 async function inboxTick($: Inboxing): Promise<void> {
@@ -177,7 +210,8 @@ async function inboxTick($: Inboxing): Promise<void> {
 }
 
 /**
- * The lines the coordinator's machine wrote in this machine's inbox: the acknowledgment of a push,
+ * The lines the coordinator's machine wrote in this machine's inbox: a request recorded with `todo`
+ * (todo.ts takeTodoLine), the acknowledgment of a push,
  * taken as one from the coordinator, and an answer given on a replica, applied as its reply. An
  * answer to a question another live session here asked is left for that session, which alone can
  * submit it to its own model; one to this session's question is submitted to it. Never throws.
@@ -187,6 +221,8 @@ export async function readInbox($: Inboxing): Promise<void> {
     const own = await $.session.id()
     const live = await readSessions($)
     await readInboxLines($, async line => {
+      const request = parseTodoLine(line)
+      if (request !== null) return takeTodoLine($, request, live)
       const acked = parseQAck(line)
       if (acked !== null) {
         if (acked.of === 'asked') await receiveAskedAck($, INBOX_FROM, acked)

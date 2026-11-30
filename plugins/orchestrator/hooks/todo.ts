@@ -6,22 +6,26 @@
 // The model judges that a request is one and records it; code keeps the list, under the store's lock, and
 // holds the session's « done » while an item is open (the declared wait and the
 // coordinator's end). A request for another session is written into that session's list first, then
-// sent, in one call: no relay goes out unrecorded. A session on another machine is only sent the
-// message, and told so.
+// sent, in one call: no relay goes out unrecorded. A session on another machine is written the
+// request into its machine's inbox over ssh when its row came from a mapped machine, its module
+// recording it there (carryOverSsh); else it is only sent the message, and told so.
 import { updateOver } from '../core/store-io.ts'
 import {
   addTodo, closeTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
-  isImageList, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, type DueTodo, type TodoItem,
+  isImageList, parseTodoItem, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
 import { coordinatorAddress, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
-import { parseRemoteRow, REMOTE_ROWS_DIR, ROW_MARKER } from './remote-row.ts'
+import { parseRemoteRow, REMOTE_ROWS_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
+import { inboxFilesDir, rootOver, ROW_ROOT, writeOver, type InboxFile } from './remote-pull.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
 import { messageOf, type Host, type On, type Timer } from './host.ts'
 
-type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock'>
+// What a list's reader and writer hold: a session's own name, and the store's lock.
+type Listing = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock'>
+type Held = Listing & Host<'tool'>
 type Surfacing = Held & Host<'prompt'>
 
 export const TODO_TOOL = 'todo'
@@ -45,7 +49,7 @@ const unnamed = new Map<string, number>()
 // carries no name: the name the host already holds for the session (its record, its launch title)
 // answers then. A row that names a role other than a keeper's is an agent's: no walk. Null when the
 // name is not known or the session keeps no list.
-export async function whoAmI($: Held): Promise<{ name: string; role: string } | null> {
+export async function whoAmI($: Listing): Promise<{ name: string; role: string } | null> {
   const sessionId = await $.session.id()
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
   if (row?.name && row.role) return KEEPERS.includes(row.role) ? { name: row.name, role: row.role } : null
@@ -83,7 +87,7 @@ export async function readTodos($: Held, name: string): Promise<TodoItem[]> {
 // absent list (ENOENT) starts empty; a list that cannot be read for any other reason is changed in
 // nothing, since the write that follows would replace what the operator's requests were recorded in.
 // The store's own read answers undefined for both, so the read is made here, beside it.
-async function writeTodos($: Held, name: string, change: (text: string) => { text: string; item: TodoItem } | { error: string }): Promise<{ item: TodoItem } | { error: string }> {
+async function writeTodos($: Listing, name: string, change: (text: string) => { text: string; item: TodoItem } | { error: string }): Promise<{ item: TodoItem } | { error: string }> {
   let made: { item: TodoItem } | { error: string } = { error: 'nothing was written' }
   let unreadable: string | null = null
   const io = {
@@ -167,6 +171,8 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     return 'error' in made ? refuse(made.error) : { result: `Recorded as to-do ${made.item.id} in your list.` }
   }
   if (await onAnotherMachine($, to)) {
+    const carried = await carryOverSsh($, to, set)
+    if (carried !== null) return carried
     const sent = await $.session.send({ to, text: messageOfRequest(null, set, now) })
     return sent.isDelivered ? { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
       : refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
@@ -184,6 +190,97 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   }
   if (sent.isDelivered) return { result: `Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, and sent.` }
   return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: ${sent.reason}. The next session of that name reads the list; send it the words again if it must know now.`)
+}
+
+// --- a request carried to a session on another machine over ssh (remote-pull.ts) ------------------
+
+// The line a request travels as into the inbox of its holder's machine: who it is for, and the item's
+// own fields but its number, its state and its dates, which the holder's list gives it.
+export const TODO_LINE = '[module-todo] '
+
+type Carried = { to: string; set: TodoAdd }
+
+export function todoLine(to: string, set: TodoAdd): string {
+  const { owner, ...fields } = set
+  return TODO_LINE + JSON.stringify({ to, ...fields, ...(owner ?? {}) })
+}
+
+/** A request read from the inbox, checked as an item of a list is (parseTodoItem); null for any other line. */
+export function parseTodoLine(line: string): Carried | null {
+  if (!line.startsWith(TODO_LINE)) return null
+  let raw: unknown
+  try {
+    raw = JSON.parse(line.slice(TODO_LINE.length))
+  } catch {
+    return null
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { to, ...fields } = raw as Record<string, unknown>
+  if (typeof to !== 'string' || to.trim() === '' || (fields['label'] !== undefined && typeof fields['label'] !== 'string')) return null
+  const item = parseTodoItem({ ...fields, label: fields['label'] ?? '', v: TODO_VERSION, id: 1, state: 'open', verdict: '', opened: 'carried' })
+  if (item === undefined) return null
+  const owner = { ...(item.rows ? { rows: item.rows } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.waits ? { waits: item.waits } : {}) }
+  return {
+    to: to.trim(),
+    set: { words: item.words, said_at: item.said_at, from: item.from, ...(item.label ? { label: item.label } : {}), ...(item.images ? { images: item.images } : {}), owner },
+  }
+}
+
+// The remote row of the session a request is for: the machine it was measured on.
+async function remoteRowOfHolder($: Held, holder: string): Promise<RemoteRow | null> {
+  const dir = `${await storeOf($)}/${REMOTE_ROWS_DIR}`
+  for (const entry of await $.fs.list(dir).catch(() => [])) {
+    if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
+    const row = parseRemoteRow(`${ROW_MARKER}${String(await $.fs.read(`${dir}/${entry.name}`).catch(() => ''))}`)
+    if (row && holderOf(row.name) === holder) return row
+  }
+  return null
+}
+
+// A request for a session whose row was read over ssh from a mapped machine is written into the inbox
+// of the root that row was read under, its images copied beside it first: its module records it in
+// that session's list and tells it. Null when no such route is known: the caller sends it as a message.
+async function carryOverSsh($: Held, to: string, set: TodoAdd): Promise<Answer | null> {
+  const row = await remoteRowOfHolder($, holderOf(to))
+  if (row === null) return null
+  const machine = row.machine.toLowerCase()
+  const at = await rootOver($, machine, `${ROW_ROOT}${row.name}`)
+  if ('refused' in at) {
+    await logLine($, 'todo', `a request for ${holderOf(to)} is not carried over ssh: ${at.refused}`)
+    return null
+  }
+  const files: InboxFile[] = []
+  const stamp = Date.now()
+  for (const [i, image] of (set.images ?? []).entries()) {
+    const read = await $.process.run(['base64', '-i', image], { timeoutMs: 20_000 }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
+    const base64 = String(read.stdout ?? '').replace(/\s/g, '')
+    if (read.exitCode !== 0 || base64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return refuse(`Not sent to ${to}: the image ${image} could not be read.`)
+    files.push({ path: `${inboxFilesDir(at.root)}/${stamp}-${i}-${image.slice(image.lastIndexOf('/') + 1).replace(/[^A-Za-z0-9._-]/g, '_')}`, base64 })
+  }
+  const carried: TodoAdd = { ...set, ...(files.length > 0 ? { images: files.map(file => file.path) } : {}) }
+  const refused = await writeOver($, machine, at, todoLine(to, carried), files)
+  if (refused !== null) return refuse(`Not sent to ${to} on ${row.machine} (${refused}); not recorded there.`)
+  return { result: `Sent to ${to} on ${row.machine} through its inbox: its module records it in its list there and tells it.` }
+}
+
+/**
+ * A request read from this machine's inbox (remote-asked.ts readInbox): recorded in its holder's list,
+ * and submitted to this session when it is that holder. One another live session here holds is left
+ * for that session (false); one whose holder runs nowhere here is recorded for the next session of that name.
+ */
+export async function takeTodoLine($: Listing & Host<'prompt'>, carried: Carried, live: Readonly<Record<string, { name?: string | null }>>, now: Date = new Date()): Promise<boolean> {
+  const holder = holderOf(carried.to)
+  const me = await whoAmI($)
+  const mine = me !== null && holderOf(me.name) === holder
+  if (!mine && Object.values(live).some(row => row.name && holderOf(row.name) === holder)) return false
+  const made = await writeTodos($, carried.to, text => addTodo(text, carried.set, now))
+  if ('error' in made) {
+    await logLine($, 'todo', `a request for ${holder} read from the inbox is not recorded: ${made.error}`)
+    return false
+  }
+  await logLine($, 'todo', `to-do ${made.item.id} from ${carried.set.from}, read from the inbox, recorded in the list of ${holder}`)
+  if (mine) await $.prompt.submit({ text: messageOfRequest(made.item, carried.set, now) })
+  return true
 }
 
 async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | 'done' | 'drop' | 'defer', e: Record<string, unknown>, now: Date): Promise<Answer> {

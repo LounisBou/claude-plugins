@@ -10,7 +10,8 @@ import { roundEntry, type RoundEntry } from '../round.ts'
 import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, sendRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle, withdrawAsked } from '../question.ts'
-import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
+import { callTodo } from '../todo.ts'
+import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
 import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, UNREACHED_RETRY_MS } from '../remote-row.ts'
@@ -2430,6 +2431,12 @@ function inboxLineOf(script: string): { root: string; name: string; line: string
   return found ? { root: found[2]!, name: found[3]!, line: found[1]!.slice(1, -1).replace(/'\\''/g, "'") } : null
 }
 
+// The files a write over ssh decodes before its line (an image a to-do carries), at the path each is moved to.
+function filesOf(script: string): { path: string; text: string }[] {
+  return [...script.matchAll(/base64 -d > '([^']*)' <<'B64'\n([\s\S]*?)\nB64\nmv -f '\1' '([^']*)'/g)]
+    .map(found => ({ path: found[3]!, text: atob(found[2]!.replace(/\n/g, '')) }))
+}
+
 // The owner's machine as the coordinator's ssh reaches it: `izno`, its round read from the sender's
 // files under ORCH_ROOT and from any other root's, an inbox line written under the root it names.
 // `fail` makes the next reads fail as ssh would, `stdout` replaces what a read prints.
@@ -2463,6 +2470,7 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
     remote.calls.push(inbox.root === ORCH_ROOT ? 'inbox' : `inbox ${inbox.root}`)
     if (remote.inboxFail !== null) return { ...remote.inboxFail, stdout: '' }
     const files = inbox.root === ORCH_ROOT ? sender.files : remote.roots.get(inbox.root)
+    for (const file of filesOf(script)) files?.set(file.path, file.text)
     files?.set(`${inbox.root}/round/inbox/${inbox.name}`, `${inbox.line}\n`)
     return { exitCode: 0, stdout: '', stderr: '' }
   }
@@ -2691,12 +2699,22 @@ test('item 6: a read with no module root, or with lines that are no question, sa
 // pull stores it as a row received.
 const PULLED_ROW = `${HOME}/.claude/claude-orchestrator/store/remote-rows/Orch__belt`
 
+// What a session's module submitted to its own model.
+function promptsOf(fx: ReturnType<typeof fake>): string[] {
+  const prompted: string[] = []
+  fx.dollar.prompt.submit = async (input: { text: string }) => { prompted.push(input.text); return undefined }
+  return prompted
+}
+
 test('an orchestrator on another account, every send to its coordinator refused, shows in the coordinator\'s store through the pull', async () => {
   const { sender, coordinator, ssh } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
   await sendRow(sender.dollar, 's-one')
   expect(sender.sent).toEqual([])
   await pullRemoteAsked(coordinator.dollar)
   expect(ssh).toEqual(['pull'])
+  // The module alone carried it: the coordinator's model was handed nothing.
+  expect([coordinator.sent, prompted]).toEqual([[], []])
   expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt', role: 'orchestrator' })
 })
 
@@ -2714,6 +2732,57 @@ test('a row read over ssh replaces no newer row held, and one past the stale bou
   sender.files.set(left, JSON.stringify({ ...row, updated_at: new Date(Date.now() - REMOTE_STALE_AFTER_MS - 1000).toISOString() }) + '\n')
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
   expect(coordinator.files.has(PULLED_ROW)).toBe(false)
+})
+
+// --- a to-do for an orchestrator on another account (row 619, 2026-11-30) -----------------------
+// The coordinator writes it, its images with it, into the inbox of the root the orchestrator's row
+// was read under; the orchestrator, idle, reads it on its own timer, records it in its list and is told.
+test('a to-do for an orchestrator on another account lands in its list and reaches its model through the inbox, its image with it', async () => {
+  const { chains, sender, coordinator, ssh, submitted } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
+  const image = '/tmp/uploads/bug.jpg'
+  const run = coordinator.dollar.process.run
+  coordinator.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'base64' && argv[2] === image
+    ? { exitCode: 0, stdout: `${btoa('the image')}\n`, stderr: '' }
+    : run(argv, init)
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'Plex scans the dispatch temp folders', images: [image] })
+  expect(added).toEqual({ result: 'Sent to Orch: belt on IznoServer through its inbox: its module records it in its list there and tells it.' })
+  expect(ssh).toEqual(['pull', 'inbox'])
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const poll = sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS && !t.cancelled)
+  expect(poll.length).toBe(1)
+  await poll[0]!.fn()
+  const list = (sender.files.get(`${ORCH_ROOT}/todo/Orch: belt.jsonl`) ?? '').trim().split('\n').map(line => JSON.parse(line))
+  expect(list).toMatchObject([{ id: 1, state: 'open', words: 'Plex scans the dispatch temp folders', from: 'Coord: ops' }])
+  const [copied] = list[0].images as string[]
+  expect(copied!.startsWith(`${ORCH_ROOT}/round/inbox/images/`)).toBe(true)
+  expect(sender.files.get(copied!)).toBe('the image')
+  expect(submitted.length).toBe(1)
+  expect(submitted[0]).toContain('Plex scans the dispatch temp folders')
+  expect(submitted[0]).toContain(copied!)
+  // Idle still, it polls again; the coordinator's model was handed nothing past its own call.
+  expect(sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS && !t.cancelled).length).toBe(2)
+  expect([coordinator.sent, prompted]).toEqual([[], []])
+})
+
+test('a request read from the inbox by another session of that machine is left for its live holder, and taken by none other', async () => {
+  const { sender, coordinator, submitted } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  const agent = { ...sender.dollar, session: { ...sender.dollar.session, id: async () => 's-agent' } }
+  await readInbox(agent as typeof sender.dollar)
+  expect(sender.files.has(`${ORCH_ROOT}/todo/Orch: belt.jsonl`)).toBe(false)
+  expect(submitted).toEqual([])
+  await readInbox(sender.dollar)
+  expect(sender.files.get(`${ORCH_ROOT}/todo/Orch: belt.jsonl`)).toContain('check the scanner')
+  expect(submitted.length).toBe(1)
 })
 
 test('item 7: an inbox line that cannot be read is left in place and said; a claim whose reader is gone is put back and read', async () => {

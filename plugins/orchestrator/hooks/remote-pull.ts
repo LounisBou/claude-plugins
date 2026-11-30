@@ -184,10 +184,13 @@ async function readRound($: Host<'process'>, dest: string): Promise<{ stdout: st
   return { stdout: String(run.stdout ?? '') }
 }
 
-// The roots each question of a machine was read under.
+// The roots each question of a machine was read under, by its id, and each row left there, by its
+// name after ROW_ROOT.
+export const ROW_ROOT = 'row:'
 function rememberRoots(machine: string, pulled: Pulled): void {
   const roots = new Map<string, string>()
   for (const { root, object } of pulled.objects) if (askedId(object['id'])) roots.set(String(object['id']), root)
+  for (const { root, object } of pulled.rows) if (typeof object['name'] === 'string') roots.set(`${ROW_ROOT}${object['name']}`, root)
   pulls.roots.set(machine, roots)
 }
 
@@ -297,21 +300,52 @@ async function sayOnce($: Host<'plugin' | 'env' | 'process'>, key: string, text:
 export async function sendOverSsh($: Host<'env' | 'fs' | 'process'>, to: string, line: string, id: string): Promise<string | null> {
   const machine = SSH_ADDRESS.exec(to)?.[1]
   if (machine === undefined) return `${to} is no machine's address`
+  const at = await rootOver($, machine, id)
+  return 'refused' in at ? at.refused : writeOver($, machine, at, line)
+}
+
+/**
+ * Where a question (its id) or a row (ROW_ROOT and its name) was last read on `machine`: the ssh
+ * destination and the module root, or why there is none. Not read by this module yet (a module
+ * loaded again, a session other than the coordinator's): the machine's round is read once for it.
+ */
+export async function rootOver($: Host<'env' | 'fs' | 'process'>, machine: string, key: string): Promise<{ dest: string; root: string } | { refused: string }> {
   const dest = (await machinesOf($)).get(machine)
-  if (dest === undefined) return `${machine} is not in ${MACHINES_FILE}`
-  // A module loaded again since the last read, or a question not read yet: the machine's round is
-  // read once for its roots.
-  if (pulls.roots.get(machine)?.has(id) !== true) {
+  if (dest === undefined) return { refused: `${machine} is not in ${MACHINES_FILE}` }
+  if (pulls.roots.get(machine)?.has(key) !== true) {
     const read = await readRound($, dest)
-    if ('cause' in read) return `the round of ${machine} could not be read for its inbox (${read.cause})`
+    if ('cause' in read) return { refused: `the round of ${machine} could not be read for its inbox (${read.cause})` }
     rememberRoots(machine, pulledObjects(read.stdout))
   }
-  const root = pulls.roots.get(machine)?.get(id)
-  if (root === undefined) return `${id} is in no round of ${machine}`
+  const root = pulls.roots.get(machine)?.get(key)
+  return root === undefined ? { refused: `${key} is in no round of ${machine}` } : { dest, root }
+}
+
+// A file a line carries, written on the owner's machine before the line, decoded from its base64.
+export type InboxFile = { path: string; base64: string }
+
+// The directory under a root where the files a line carries are written.
+export const INBOX_FILES_DIR = 'images'
+export function inboxFilesDir(root: string): string {
+  return `${root}/${ROUND_DIR}/${INBOX_DIR}/${INBOX_FILES_DIR}`
+}
+
+/** One line written into the inbox under `root` on `machine`, the files it carries first: null once written, else why not. */
+export async function writeOver($: Host<'process'>, machine: string, at: { dest: string; root: string }, line: string, files: readonly InboxFile[] = []): Promise<string | null> {
   const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${INBOX_SUFFIX}`
-  const run = await $.process.run(sshArgv(dest), { stdin: inboxScript(root, name, line), timeoutMs: SSH_TIMEOUT_MS })
+  const script = files.length === 0 ? inboxScript(at.root, name, line) : `set -e\n${files.map(fileScript).join('')}${inboxScript(at.root, name, line)}`
+  const run = await $.process.run(sshArgv(at.dest), { stdin: script, timeoutMs: SSH_TIMEOUT_MS })
     .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
   return run.exitCode === 0 ? null : `the inbox of ${machine} could not be written (exit ${run.exitCode}${String(run.stderr ?? '').trim() ? `: ${String(run.stderr).trim().split('\n')[0]!.slice(0, 200)}` : ''})`
+}
+
+// The write of one file on the owner's machine: its base64 decoded into a temporary file renamed into
+// place, so that no reader sees half of it.
+function fileScript(file: InboxFile): string {
+  const dir = file.path.slice(0, file.path.lastIndexOf('/'))
+  const tmp = `${dir}/.tmp-${file.path.slice(dir.length + 1)}`
+  const body = file.base64.replace(/\s/g, '').replace(/(.{76})/g, '$1\n').replace(/\n$/, '')
+  return `mkdir -p ${quoted(dir)} && base64 -d > ${quoted(tmp)} <<'B64'\n${body}\nB64\nmv -f ${quoted(tmp)} ${quoted(file.path)}\n`
 }
 
 /**
