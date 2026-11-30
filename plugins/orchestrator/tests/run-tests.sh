@@ -290,6 +290,16 @@ else
   check "claude is on PATH, to run the module's tests" "found" "absent"
 fi
 
+# The coordinator's reads and writes over ssh (hooks/remote-pull.ts), run by the shells an ssh server
+# hands them to: the hooks' specs fake ssh, these run the real commands (tests/pull-shell.ts).
+for sh_path in /bin/zsh /bin/bash /bin/sh; do
+  if [ -x "$sh_path" ]; then
+    check_status "the pull and the inbox over ssh work under $sh_path as the login shell" 0 node --no-warnings "$ROOT/tests/pull-shell.ts" "$sh_path"
+  else
+    skip_case "the pull and the inbox over ssh work under $sh_path as the login shell" "no $sh_path here"
+  fi
+done
+
 echo "== suite environment =="
 
 # The suite started from inside a role reads the same as one started outside it: every role

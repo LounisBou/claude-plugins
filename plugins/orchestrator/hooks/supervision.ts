@@ -33,7 +33,7 @@ import {
   confirmsTakeover,
 } from './relay.ts'
 import { receiveAsked, receiveAskedAck, receiveReply, receiveReplyAck, rearmResend, resendReplies } from './remote-asked.ts'
-import { pullRemoteAsked } from './remote-pull.ts'
+import { PULL_BOUND_MS, pullRemoteAsked } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
 import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
@@ -1694,9 +1694,11 @@ async function wakeTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
   } catch (err) {
     await logLine($, 'supervision', `round resend: ${messageOf(err)}`)
   }
-  // The questions of the orchestrators on another machine, read over ssh whatever account they run on.
+  // The questions of the orchestrators on another machine, read over ssh whatever account they run on,
+  // bounded as the hellos are: an unreachable machine holds no wake.
   try {
-    await pullRemoteAsked($)
+    const pulled = await withDeadline(signal => pullRemoteAsked($, Date.now(), signal), PULL_BOUND_MS)
+    if (isDegradedPass(pulled)) await logLine($, 'supervision', `round pull: did not finish within ${PULL_BOUND_MS} ms`)
   } catch (err) {
     await logLine($, 'supervision', `round pull: ${messageOf(err)}`)
   }

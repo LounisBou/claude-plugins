@@ -232,7 +232,8 @@ export function parseQAck(body: string): QAck | null {
   return { id: o['id'] as string, seq: o['seq'] as number, of: o['of'] as QAck['of'], ...(already ? { already: true as const } : {}) }
 }
 
-function askedId(v: unknown): boolean {
+/** An id `ask` gives: a read from another machine names no other file. */
+export function askedId(v: unknown): boolean {
   return typeof v === 'string' && ASKED_ID_SHAPE.test(v)
 }
 

@@ -7,16 +7,18 @@
 // each reading of its round it reads there the owner's objects whose push it has not acknowledged,
 // and takes each as a push from `ssh:<machine>` (receiveAsked). Its lines to the owner — the
 // acknowledgment of a push, the answer given on a replica — are written as files in the owner's
-// inbox (`round/inbox/` under the owner's data root), which the owner's module reads at its turn
-// ends and on a timer while one of its questions is open (readInbox). The coordinator learns that an
-// answer it sent there was applied from the owner's next object, closed with that answer.
+// inbox (`round/inbox/` under the data root the question was read under), which the owner's module
+// reads at its turn ends and on a timer while one of its questions is open (readInbox). The
+// coordinator learns that an answer it sent there was applied from the owner's next object, closed
+// with that answer.
 // The handlers' `$` is the supervision's.
 import { ROUND_DIR } from '../core/orchestration.ts'
 import { dataDir, logLine, stateDir } from './module-io.ts'
-import { messageOf, type Host } from './host.ts'
+import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { parseAsked, type Asked } from './question.ts'
 import { receiveAsked } from './remote-asked.ts'
+import { askedId } from './remote-round.ts'
 
 // The address of an owner's machine reached over ssh: its label in the machine file.
 export const SSH_ADDRESS = /^ssh:([a-z0-9_-]{1,64})$/
@@ -29,20 +31,30 @@ export const INBOX_FROM = 'inbox:'
 // The directory of the inbox under the round, and the suffix of its files.
 export const INBOX_DIR = 'inbox'
 const INBOX_SUFFIX = '.line'
+// A file a reader claimed (renamed to `.taken-<ms>-<tag>-<name>`) and never put back nor removed
+// past this age: its reader is gone, the line is put back for the next one.
+export const TAKEN_BOUND_MS = 60_000
+const TAKEN = /^\.taken-(\d+)-[0-9a-z]*-(.+)$/
 
 // How often a machine's round is read, and how long a read or a write may take; a machine that did
-// not answer is read again after a wait doubled at each failure, up to the cap.
+// not answer is read again after a wait doubled at each failure, up to the cap. The whole pull of a
+// wake is bounded (PULL_BOUND_MS): past it the wake goes on, and no other pull starts meanwhile.
 export const PULL_EVERY_MS = 30_000
-const PULL_CAP_MS = 10 * 60 * 1000
+export const PULL_CAP_MS = 10 * 60 * 1000
 const SSH_TIMEOUT_MS = 20_000
+export const PULL_BOUND_MS = 25_000
 
 const SSH = '/usr/bin/ssh'
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ConnectTimeout=10'] as const
+// The remote command: a POSIX shell reading its script on its standard input. The user's login
+// shell only starts it, so its own rules never apply to the script: zsh aborts a command list on a
+// glob that matches nothing (measured on IznoServer, review of claude-plugins#689).
+export const REMOTE_SHELL = '/bin/sh -s'
 
 /*
- * The read run on the owner's machine, by its user's shell: each module root of the user's config
- * directories once (two config directories may share one through a link), its data root where its
- * data-root file names one, then a line `@root <path>` and each round object on a line of its own.
+ * The read run on the owner's machine: each module root of the user's config directories once (two
+ * config directories may share one through a link), its data root where its data-root file names
+ * one, then a line `@root <path>` and each round object on a line of its own.
  */
 export const PULL_COMMAND = [
   'seen=;',
@@ -58,8 +70,9 @@ export const PULL_COMMAND = [
   'done; true',
 ].join(' ')
 
-export function pullArgv(dest: string): string[] {
-  return [SSH, ...SSH_OPTIONS, dest, PULL_COMMAND]
+/** The ssh of a read or a write on `dest`: its script goes on the standard input. */
+export function sshArgv(dest: string): string[] {
+  return [SSH, ...SSH_OPTIONS, dest, REMOTE_SHELL]
 }
 
 // A word quoted for a POSIX shell.
@@ -69,28 +82,33 @@ function quoted(word: string): string {
 
 // The write of one line into the inbox under `root` on the owner's machine: a temporary file renamed
 // into place, so that its reader never reads half of it.
-export function inboxArgv(dest: string, root: string, name: string, line: string): string[] {
+export function inboxScript(root: string, name: string, line: string): string {
   const dir = `${root}/${ROUND_DIR}/${INBOX_DIR}`
-  const command = `mkdir -p ${quoted(dir)} && printf '%s\\n' ${quoted(line)} > ${quoted(`${dir}/.tmp-${name}`)} && mv ${quoted(`${dir}/.tmp-${name}`)} ${quoted(`${dir}/${name}`)}`
-  return [SSH, ...SSH_OPTIONS, dest, command]
+  return `mkdir -p ${quoted(dir)} && printf '%s\\n' ${quoted(line)} > ${quoted(`${dir}/.tmp-${name}`)} && mv ${quoted(`${dir}/.tmp-${name}`)} ${quoted(`${dir}/${name}`)}\n`
 }
 
-// What a read of a machine gives: each object with the root it was read under.
-export function pulledObjects(stdout: string): { root: string; object: Record<string, unknown> }[] {
-  const found: { root: string; object: Record<string, unknown> }[] = []
+// What a read of a machine gives: its roots, each object with the root it was read under, and how
+// many lines under a root were no object (a file being written, or no JSON).
+export type Pulled = { roots: string[]; objects: { root: string; object: Record<string, unknown> }[]; unreadable: number }
+export function pulledObjects(stdout: string): Pulled {
+  const pulled: Pulled = { roots: [], objects: [], unreadable: 0 }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (line.startsWith('@root /')) {
       root = line.slice('@root '.length).trim()
+      pulled.roots.push(root)
       continue
     }
-    if (root === null || !line.trim().startsWith('{')) continue
+    if (root === null || line.trim() === '') continue
     try {
       const object: unknown = JSON.parse(line)
-      if (object !== null && typeof object === 'object' && !Array.isArray(object)) found.push({ root, object: object as Record<string, unknown> })
-    } catch { /* a file being written, or no object: not one */ }
+      if (object !== null && typeof object === 'object' && !Array.isArray(object)) pulled.objects.push({ root, object: object as Record<string, unknown> })
+      else pulled.unreadable++
+    } catch {
+      pulled.unreadable++
+    }
   }
-  return found
+  return pulled
 }
 
 // An owner's object whose push this coordinator has not acknowledged: never pushed and open, or its
@@ -101,16 +119,27 @@ export function owedHere(asked: Asked): boolean {
   return push === undefined ? asked.status === 'open' : push.seq !== asked.seq || push.state !== 'acked'
 }
 
-// The module's memory of the reads: the root each machine's round was last read under, when each
-// machine is read next, and its wait after a failure.
-type Pulls = { roots: Map<string, string>; next: Map<string, number>; wait: Map<string, number> }
-const pulls: Pulls = { roots: new Map(), next: new Map(), wait: new Map() }
+// The module's memory of the reads: the root each question of each machine was last read under,
+// when each machine is read next, its wait after a failure, the cause last said for it, what was
+// said once already, and whether a pull is running.
+type Pulls = {
+  roots: Map<string, Map<string, string>>
+  next: Map<string, number>
+  wait: Map<string, number>
+  cause: Map<string, string>
+  said: Set<string>
+  running: boolean
+}
+const pulls: Pulls = { roots: new Map(), next: new Map(), wait: new Map(), cause: new Map(), said: new Set(), running: false }
 
 /** The memory forgotten, as at a module load. */
 export function forgetPulls(): void {
   pulls.roots.clear()
   pulls.next.clear()
   pulls.wait.clear()
+  pulls.cause.clear()
+  pulls.said.clear()
+  pulls.running = false
 }
 
 type Pulling = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui'>
@@ -121,83 +150,168 @@ async function machinesOf($: Host<'env' | 'fs'>): Promise<ReadonlyMap<string, st
   return typeof machines === 'string' ? new Map() : machines
 }
 
-/**
- * The coordinator's reading of every remote machine's round, each machine once per PULL_EVERY_MS:
- * each object owned there and not acknowledged here is taken as its push. A machine that does not
- * answer is one log line, and read again after its wait. Never throws.
- */
-export async function pullRemoteAsked($: Pulling, now: number = Date.now()): Promise<void> {
-  for (const [machine, dest] of await machinesOf($)) {
-    if (now < (pulls.next.get(machine) ?? 0)) continue
-    try {
-      const run = await $.process.run(pullArgv(dest), { timeoutMs: SSH_TIMEOUT_MS }).catch(() => null)
-      if (!run || run.exitCode !== 0) {
-        const wait = Math.min((pulls.wait.get(machine) ?? PULL_EVERY_MS / 2) * 2, PULL_CAP_MS)
-        if (!pulls.wait.has(machine)) await logLine($, 'question', `the round of ${machine} could not be read over ssh (${run ? `exit ${run.exitCode}` : 'no answer'}): read again later`)
-        pulls.wait.set(machine, wait)
-        pulls.next.set(machine, now + wait)
-        continue
-      }
-      pulls.wait.delete(machine)
-      pulls.next.set(machine, now + PULL_EVERY_MS)
-      const stdout = String(run.stdout ?? '')
-      const [first] = stdout.split('\n').filter(line => line.startsWith('@root /'))
-      if (first !== undefined) pulls.roots.set(machine, first.slice('@root '.length).trim())
-      for (const { root, object } of pulledObjects(stdout)) {
-        const asked = parseAsked(JSON.stringify(object))
-        if (asked === null || !owedHere(asked)) continue
-        pulls.roots.set(machine, root)
-        // The object as its owner pushes it (remote-asked.ts replicate): no push state, no delivery.
-        const { replica: _replica, delivery: _delivery, ...pushed } = object
-        await receiveAsked($, sshAddress(machine), pushed)
-      }
-    } catch (err) {
-      await logLine($, 'question', `the round of ${machine}: ${messageOf(err)}`)
-    }
+// One read of a machine's round over ssh: its output, or why there is none (the first line ssh or
+// the shell said).
+async function readRound($: Host<'process'>, dest: string): Promise<{ stdout: string } | { cause: string }> {
+  const run: ProcessRunResult | { thrown: string } = await $.process.run(sshArgv(dest), { stdin: PULL_COMMAND, timeoutMs: SSH_TIMEOUT_MS })
+    .catch((err: unknown) => ({ thrown: messageOf(err) }))
+  if ('thrown' in run) return { cause: `no answer: ${run.thrown}` }
+  if (run.exitCode !== 0) {
+    const said = String(run.stderr ?? '').trim().split('\n')[0]?.slice(0, 200)
+    return { cause: `exit ${run.exitCode}${said ? `: ${said}` : ''}` }
   }
+  return { stdout: String(run.stdout ?? '') }
+}
+
+// The roots each question of a machine was read under.
+function rememberRoots(machine: string, pulled: Pulled): void {
+  const roots = new Map<string, string>()
+  for (const { root, object } of pulled.objects) if (askedId(object['id'])) roots.set(String(object['id']), root)
+  pulls.roots.set(machine, roots)
+}
+
+// A line said once per change of what it says for that key: the same failure at every read is no news.
+async function sayOnChange($: Host<'plugin' | 'env' | 'process'>, key: string, cause: string | null, text: string): Promise<void> {
+  const was = pulls.cause.get(key) ?? null
+  if (was === cause) return
+  if (cause === null) pulls.cause.delete(key)
+  else pulls.cause.set(key, cause)
+  await logLine($, 'question', text)
 }
 
 /**
- * One line written into the inbox of the owner's machine an `ssh:` address names, under the root its
- * round was last read under: the host's refusal, or null once written.
+ * The coordinator's reading of every remote machine's round, each machine once per PULL_EVERY_MS:
+ * each object owned there and not acknowledged here is taken as its push. A machine that does not
+ * answer is read again after its wait, its cause said once per change. One pull at a time; `signal`
+ * aborted stops it before the next machine and before any write. Never throws.
  */
-export async function sendOverSsh($: Host<'env' | 'fs' | 'process'>, to: string, line: string): Promise<string | null> {
+export async function pullRemoteAsked($: Pulling, now: number = Date.now(), signal?: AbortSignal): Promise<void> {
+  if (pulls.running) return
+  pulls.running = true
+  try {
+    for (const [machine, dest] of await machinesOf($)) {
+      if (signal?.aborted) return
+      if (now < (pulls.next.get(machine) ?? 0)) continue
+      try {
+        await pullMachine($, machine, dest, now, signal)
+      } catch (err) {
+        await logLine($, 'question', `the round of ${machine}: ${messageOf(err)}`)
+      }
+    }
+  } finally {
+    pulls.running = false
+  }
+}
+
+async function pullMachine($: Pulling, machine: string, dest: string, now: number, signal?: AbortSignal): Promise<void> {
+  const read = await readRound($, dest)
+  if ('cause' in read) {
+    const wait = Math.min((pulls.wait.get(machine) ?? PULL_EVERY_MS / 2) * 2, PULL_CAP_MS)
+    pulls.wait.set(machine, wait)
+    pulls.next.set(machine, now + wait)
+    await sayOnChange($, machine, read.cause, `the round of ${machine} could not be read over ssh (${read.cause}): read again later`)
+    return
+  }
+  pulls.wait.delete(machine)
+  pulls.next.set(machine, now + PULL_EVERY_MS)
+  const pulled = pulledObjects(read.stdout)
+  if (pulled.roots.length === 0) {
+    await sayOnChange($, machine, 'no root', `the round of ${machine} was read over ssh, but no module root is there (no ~/.claude*/claude-orchestrator)`)
+    return
+  }
+  await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
+  rememberRoots(machine, pulled)
+  if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
+  else pulls.cause.delete(`${machine}:unreadable`)
+  for (const { object } of pulled.objects) {
+    if (signal?.aborted) return
+    const id = object['id']
+    if (!askedId(id)) {
+      await sayOnce($, `${machine}:id:${String(id)}`, `an object of the round of ${machine} has an id ask never gives (${JSON.stringify(id)?.slice(0, 80)}): refused`)
+      continue
+    }
+    const asked = parseAsked(JSON.stringify(object))
+    if (asked === null) {
+      await sayOnce($, `${machine}:object:${String(id)}`, `the object ${String(id)} of the round of ${machine} is no question this module reads: left out`)
+      continue
+    }
+    if (!owedHere(asked)) continue
+    // The object as its owner pushes it (remote-asked.ts replicate): no push state, no delivery.
+    const { replica: _replica, delivery: _delivery, ...pushed } = object
+    await receiveAsked($, sshAddress(machine), pushed)
+  }
+}
+
+// A line said once in the module's life.
+async function sayOnce($: Host<'plugin' | 'env' | 'process'>, key: string, text: string): Promise<void> {
+  if (pulls.said.has(key)) return
+  pulls.said.add(key)
+  await logLine($, 'question', text)
+}
+
+/**
+ * One line about the question `id`, written into the inbox of the owner's machine an `ssh:` address
+ * names, under the root that question was last read under: the host's refusal, or null once written.
+ */
+export async function sendOverSsh($: Host<'env' | 'fs' | 'process'>, to: string, line: string, id: string): Promise<string | null> {
   const machine = SSH_ADDRESS.exec(to)?.[1]
   if (machine === undefined) return `${to} is no machine's address`
   const dest = (await machinesOf($)).get(machine)
   if (dest === undefined) return `${machine} is not in ${MACHINES_FILE}`
-  // A module loaded again since the last read: the machine's round is read once for its root.
-  if (!pulls.roots.has(machine)) {
-    const run = await $.process.run(pullArgv(dest), { timeoutMs: SSH_TIMEOUT_MS }).catch(() => null)
-    const [first] = run?.exitCode === 0 ? String(run.stdout ?? '').split('\n').filter(l => l.startsWith('@root /')) : []
-    if (first !== undefined) pulls.roots.set(machine, first.slice('@root '.length).trim())
+  // A module loaded again since the last read, or a question not read yet: the machine's round is
+  // read once for its roots.
+  if (pulls.roots.get(machine)?.has(id) !== true) {
+    const read = await readRound($, dest)
+    if ('cause' in read) return `the round of ${machine} could not be read for its inbox (${read.cause})`
+    rememberRoots(machine, pulledObjects(read.stdout))
   }
-  const root = pulls.roots.get(machine)
-  if (root === undefined) return `the round of ${machine} could not be read for its inbox`
+  const root = pulls.roots.get(machine)?.get(id)
+  if (root === undefined) return `${id} is in no round of ${machine}`
   const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${INBOX_SUFFIX}`
-  const run = await $.process.run(inboxArgv(dest, root, name, line), { timeoutMs: SSH_TIMEOUT_MS }).catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
+  const run = await $.process.run(sshArgv(dest), { stdin: inboxScript(root, name, line), timeoutMs: SSH_TIMEOUT_MS })
+    .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
   return run.exitCode === 0 ? null : `the inbox of ${machine} could not be written (exit ${run.exitCode}${String(run.stderr ?? '').trim() ? `: ${String(run.stderr).trim().split('\n')[0]!.slice(0, 200)}` : ''})`
 }
 
 /**
  * The lines of this machine's inbox, each taken by one reader alone (renamed to a name of its own
- * first), read and removed: what `take` makes of each, a line it leaves (false) put back.
+ * first), read and removed: what `take` makes of each, a line it leaves (false) put back. A line
+ * that cannot be read is put back and said; a claim older than TAKEN_BOUND_MS, its reader gone, is
+ * put back first.
  */
-export async function readInboxLines($: Host<'env' | 'fs' | 'process' | 'clock'>, take: (line: string) => Promise<boolean>): Promise<void> {
+export async function readInboxLines($: Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>, take: (line: string) => Promise<boolean>, now: number = Date.now()): Promise<void> {
   const dir = `${await dataDir($)}/${ROUND_DIR}/${INBOX_DIR}`
+  const mv = (from: string, to: string) => $.process.run(['mv', '-f', from, to], { timeoutMs: 5000 }).then(run => run.exitCode === 0, () => false)
   const files = await $.fs.list(dir).catch(() => [])
+  const names: string[] = []
   for (const file of files) {
-    if (!file || file.kind !== 'file' || !file.name.endsWith(INBOX_SUFFIX) || file.name.startsWith('.')) continue
-    const path = `${dir}/${file.name}`
-    const mine = `${dir}/.taken-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${file.name}`
-    const moved = await $.process.run(['mv', '-f', path, mine], { timeoutMs: 5000 }).catch(() => null)
-    if (!moved || moved.exitCode !== 0) continue
-    const line = String(await $.fs.read(mine).catch(() => '')).trim()
-    let taken = true
+    if (!file || file.kind !== 'file') continue
+    const claim = TAKEN.exec(file.name)
+    if (claim === null) {
+      if (file.name.endsWith(INBOX_SUFFIX) && !file.name.startsWith('.')) names.push(file.name)
+      continue
+    }
+    if (now - Number(claim[1]) < TAKEN_BOUND_MS) continue
+    if (await mv(`${dir}/${file.name}`, `${dir}/${claim[2]}`)) {
+      await logLine($, 'question', `inbox: ${claim[2]} claimed by a reader gone, put back`)
+      names.push(claim[2]!)
+    } else await logLine($, 'question', `inbox: ${claim[2]} claimed by a reader gone could not be put back`)
+  }
+  for (const name of names) {
+    const path = `${dir}/${name}`
+    const mine = `${dir}/.taken-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${name}`
+    if (!await mv(path, mine)) continue
+    const read = await $.fs.read(mine).then(text => ({ text: String(text).trim() }), (err: unknown) => ({ error: messageOf(err) }))
+    let taken = false
     try {
-      taken = line === '' || await take(line)
+      if ('error' in read) await logLine($, 'question', `inbox: ${name} could not be read (${read.error}): left for the next reading`)
+      else if (read.text === '') {
+        await logLine($, 'question', `inbox: ${name} is empty: removed`)
+        taken = true
+      } else taken = await take(read.text)
     } finally {
-      await $.process.run(taken ? ['rm', '-f', mine] : ['mv', '-f', mine, path], { timeoutMs: 5000 }).catch(() => null)
+      const done = taken ? await $.process.run(['rm', '-f', mine], { timeoutMs: 5000 }).then(run => run.exitCode === 0, () => false) : await mv(mine, path)
+      if (!done) await logLine($, 'question', `inbox: ${name} could not be ${taken ? 'removed' : 'put back'}`)
     }
   }
 }

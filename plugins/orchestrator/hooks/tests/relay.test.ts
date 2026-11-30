@@ -7,17 +7,17 @@
 import { expect, test } from 'claude-code/testing'
 import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, withdrawalText, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle } from '../question.ts'
-import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, resendReplicas, resendReplies } from '../remote-asked.ts'
-import { forgetPulls, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked } from '../remote-pull.ts'
+import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
+import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
 import { remoteKey, UNREACHED_RETRY_MS } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
-import { fieldsOf, type Events, type Host, type Noun, type SessionSendResult } from '../../core/host.ts'
+import { fieldsOf, type Events, type Host, type Noun, type ProcessRunInit, type SessionSendResult } from '../../core/host.ts'
 import { Q_MARKER, qAskLine, qAckLine, qReplyLine, parseQ, parseQAck, seqOf, splitLines } from '../remote-round.ts'
 
 // The lines written between machines: the event line (remote-round.ts) and its acknowledgment.
@@ -2332,49 +2332,71 @@ test('a reply reaching a session of another name, the asker gone, goes to the as
 const ORCH_ROOT = `${HOME}/.claude/claude-orchestrator`
 const OTHER_ACCOUNT = "No agent named 'Coord: ops [abc]' is reachable."
 
-// The line an inbox write carries, its shell quoting undone.
-function inboxLineOf(command: string): { name: string; line: string } | null {
-  const found = /printf '%s\\n' ('(?:[^']|'\\'')*') > '[^']*\/\.tmp-([^']+)'/.exec(command)
-  return found ? { name: found[2]!, line: found[1]!.slice(1, -1).replace(/'\\''/g, "'") } : null
+// The line an inbox write carries, its shell quoting undone, and the root it is written under.
+function inboxLineOf(script: string): { root: string; name: string; line: string } | null {
+  const found = /printf '%s\\n' ('(?:[^']|'\\'')*') > '([^']*)\/round\/inbox\/\.tmp-([^']+)'/.exec(script)
+  return found ? { root: found[2]!, name: found[3]!, line: found[1]!.slice(1, -1).replace(/'\\''/g, "'") } : null
 }
 
-function acrossAccounts() {
+// The owner's machine as the coordinator's ssh reaches it: `izno`, its round read from the sender's
+// files under ORCH_ROOT and from any other root's, an inbox line written under the root it names.
+// `fail` makes the next reads fail as ssh would, `stdout` replaces what a read prints.
+type Remote = {
+  calls: string[]
+  roots: Map<string, Map<string, string>>
+  fail: { exitCode: number; stderr: string } | 'throw' | null
+  inboxFail: { exitCode: number; stderr: string } | null
+  stdout: string | null
+}
+function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof fake>): Remote {
+  const remote: Remote = { calls: [], roots: new Map(), fail: null, inboxFail: null, stdout: null }
+  coordinator.files.set(`${ORCH_ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
+  const run = coordinator.dollar.process.run
+  coordinator.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
+    if (argv[0] !== '/usr/bin/ssh') return (run as (a: readonly string[], o?: unknown) => Promise<never>)(argv, init)
+    expect(argv.slice(-2)).toEqual(['izno', REMOTE_SHELL])
+    const script = init?.stdin ?? ''
+    if (script === PULL_COMMAND) {
+      remote.calls.push('pull')
+      if (remote.fail === 'throw') throw new Error('ssh: timed out')
+      if (remote.fail !== null) return { ...remote.fail, stdout: '' }
+      if (remote.stdout !== null) return { exitCode: 0, stdout: remote.stdout, stderr: '' }
+      const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
+      const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.values()].map(text => text.trim())])
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...others, ''].join('\n'), stderr: '' }
+    }
+    const inbox = inboxLineOf(script)
+    if (inbox === null) return { exitCode: 1, stdout: '', stderr: 'unknown command' }
+    remote.calls.push(inbox.root === ORCH_ROOT ? 'inbox' : `inbox ${inbox.root}`)
+    if (remote.inboxFail !== null) return { ...remote.inboxFail, stdout: '' }
+    const files = inbox.root === ORCH_ROOT ? sender.files : remote.roots.get(inbox.root)
+    files?.set(`${inbox.root}/round/inbox/${inbox.name}`, `${inbox.line}\n`)
+    return { exitCode: 0, stdout: '', stderr: '' }
+  }
+  return remote
+}
+
+function acrossAccounts(over: Parameters<typeof fake>[0] = {}) {
   forgetResendTimer()
   forgetInboxTimer()
   forgetPulls()
   const chains = mounted()
-  const sender = fake({ remote: true })
+  const sender = fake({ remote: true, ...over })
   sender.dollar.ui.log = () => undefined
   sender.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
   const submitted: string[] = []
   sender.dollar.prompt.submit = async (input: { text: string }) => { submitted.push(input.text); return undefined }
   const coordinator = coordinatorMachine()
-  coordinator.files.set(`${ORCH_ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
-  const ssh: string[] = []
-  const run = coordinator.dollar.process.run
-  coordinator.dollar.process.run = async (argv: readonly string[], init?: unknown) => {
-    if (argv[0] !== '/usr/bin/ssh' || argv.at(-2) !== 'izno') return (run as (a: readonly string[], o?: unknown) => Promise<never>)(argv, init)
-    const command = argv.at(-1)!
-    if (command === PULL_COMMAND) {
-      ssh.push('pull')
-      const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ''].join('\n'), stderr: '' }
-    }
-    const inbox = inboxLineOf(command)
-    if (inbox === null) return { exitCode: 1, stdout: '', stderr: 'unknown command' }
-    ssh.push('inbox')
-    sender.files.set(`${ROUND}/inbox/${inbox.name}`, `${inbox.line}\n`)
-    return { exitCode: 0, stdout: '', stderr: '' }
-  }
-  return { chains, sender, coordinator, ssh, submitted }
+  const remote = sshTo(coordinator, sender)
+  return { chains, sender, coordinator, remote, ssh: remote.calls, submitted }
 }
 
-async function askedAcross() {
-  const world = acrossAccounts()
+async function askedAcross(over: Parameters<typeof fake>[0] = {}) {
+  const world = acrossAccounts(over)
   askTurnStarted()
   const asked = await callAsk(world.sender.dollar, { tool: 'mcp__orchestrator__ask', ...ASKED_FIELDS })
   const id = /Asked as (q-\S+?):/.exec(asked.result)![1]!
-  expect(objectAt(world.sender, id).replica).toMatchObject({ seq: 1, unreached: true, reason: OTHER_ACCOUNT })
+  if (over.coordinator !== null) expect(objectAt(world.sender, id).replica).toMatchObject({ seq: 1, unreached: true, reason: OTHER_ACCOUNT })
   return { ...world, id }
 }
 
@@ -2448,4 +2470,302 @@ test('a turn end reads the inbox', async () => {
   await pullRemoteAsked(coordinator.dollar)
   await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
   expect(objectAt(sender, id).replica.state).toBe('acked')
+})
+
+// --- the review of claude-plugins#689, round 1 ----------------------------------------------------
+
+const inboxFiles = (fx: ReturnType<typeof fake>, root = ORCH_ROOT) => [...fx.files.keys()].filter(p => p.startsWith(`${root}/round/inbox/`))
+// The answer's last send made ANSWER_RESEND_MS ago, as the next wake finds it.
+function ageDelivery(fx: ReturnType<typeof fake>, id: string): void {
+  const now = objectAt(fx, id)
+  fx.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...now, delivery: { ...now.delivery, at: new Date(Date.now() - ANSWER_RESEND_MS - 1000).toISOString() } })}\n`)
+}
+// An open question owned on the far machine under another module root, never pushed.
+function ownedElsewhere(id: string): string {
+  return `${JSON.stringify({
+    v: 2, id, sender: { session: 's-perso', name: 'Orch: perso', role: 'orchestrator', machine: 'IznoServer' }, subject: 'torrent order',
+    context: 'Two downloads compete.', ask: 'Which first?', choices: [{ letter: 'A', text: 'one' }, { letter: 'B', text: 'two' }],
+    recommended: 'A', why: 'smaller', blocks: 'tm#1', status: 'open', at: new Date().toISOString(), answer: null, seq: 1,
+  })}\n`
+}
+const PERSO_ROOT = '/Users/izno/.claude-perso/claude-orchestrator'
+
+test('item 3: on a machine with two module roots, the answer to a question goes to the inbox of the root it was read under', async () => {
+  const { sender, coordinator, remote, ssh, id } = await askedAcross()
+  const other = 'q-perso-mx000000-0000'
+  remote.roots.set(PERSO_ROOT, new Map([[`${PERSO_ROOT}/round/${other}.json`, ownedElsewhere(other)]]))
+  await pullRemoteAsked(coordinator.dollar)
+  expect(objectAt(coordinator, other)).toMatchObject({ origin: { address: 'ssh:iznoserver' } })
+  // Each push acknowledged under its own root.
+  expect(ssh).toEqual(['pull', 'inbox', `inbox ${PERSO_ROOT}`])
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  expect(ssh.at(-1)).toBe('inbox')
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', answer: { text: 'B : acme/app#2 first' } })
+})
+
+test('item 3: a module loaded again reads the machine once to find the root of the question it writes about', async () => {
+  const { sender, coordinator, remote, ssh, id } = await askedAcross()
+  const other = 'q-perso-mx000000-0000'
+  remote.roots.set(PERSO_ROOT, new Map([[`${PERSO_ROOT}/round/${other}.json`, ownedElsewhere(other)]]))
+  await pullRemoteAsked(coordinator.dollar)
+  forgetPulls()
+  await answerAskedFromPane(coordinator.dollar, other, 'A : one')
+  expect(ssh.slice(-2)).toEqual(['pull', `inbox ${PERSO_ROOT}`])
+  expect(inboxFiles(sender).length).toBe(1)
+  expect(objectAt(coordinator, id).delivery).toBeUndefined()
+})
+
+test('item 4: a pulled object whose id is no id ask gives writes no file, and is said once', async () => {
+  const { coordinator, remote } = acrossAccounts()
+  const evil = JSON.parse(ownedElsewhere('q-x-mx000000-0000'))
+  remote.stdout = `@root ${ORCH_ROOT}\n${JSON.stringify({ ...evil, id: '../../../evil' })}\n`
+  const before = new Set(coordinator.files.keys())
+  await pullRemoteAsked(coordinator.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect([...coordinator.files.keys()].filter(p => !before.has(p) && !p.endsWith('.log'))).toEqual([])
+  expect(coordinator.logged.filter(l => l.includes('has an id ask never gives')).length).toBe(1)
+  expect(remote.calls).toEqual(['pull', 'pull'])
+})
+
+test('item 5: an owner that learnt no coordinator is read over ssh, takes the acknowledgment and the answer from its inbox, and its close delivers the answer', async () => {
+  const { sender, coordinator, ssh, submitted, id } = await askedAcross({ coordinator: null })
+  expect(objectAt(sender, id).replica).toBeUndefined()
+  // No coordinator learnt: the inbox is still read on a timer while the question is open.
+  const timers = () => sender.later.filter(t => t.ms === INBOX_EVERY_MS && !t.cancelled)
+  expect(timers().length).toBe(1)
+  await pullRemoteAsked(coordinator.dollar)
+  await timers().at(-1)!.fn()
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'acked' })
+  // Acknowledged: the next pull writes nothing.
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(ssh).toEqual(['pull', 'inbox', 'pull'])
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  await timers().at(-1)!.fn()
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'A : acme/app#1 first', by: 'pane' } })
+  expect(submitted.length).toBe(1)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
+})
+
+test('item 5: an answer reaching the inbox of an owner that learnt no coordinator before the acknowledgment is applied all the same', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross({ coordinator: null })
+  await pullRemoteAsked(coordinator.dollar)
+  for (const p of inboxFiles(sender)) sender.files.delete(p)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2, replica: { seq: 1, state: 'acked' } })
+  expect(submitted.length).toBe(1)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
+test('item 6: a read that fails says its cause with ssh\'s words, once while it stays the same, again when it changes', async () => {
+  const { coordinator, remote } = acrossAccounts()
+  remote.fail = { exitCode: 255, stderr: 'Host key verification failed.\nmore' }
+  const t0 = Date.now()
+  await pullRemoteAsked(coordinator.dollar, t0)
+  await pullRemoteAsked(coordinator.dollar, t0 + 30_000)
+  const failures = () => coordinator.logged.filter(l => l.includes('could not be read over ssh'))
+  expect(failures().length).toBe(1)
+  expect(failures()[0]).toContain('(exit 255: Host key verification failed.)')
+  remote.fail = 'throw'
+  await pullRemoteAsked(coordinator.dollar, t0 + 90_000)
+  expect(failures().length).toBe(2)
+  expect(failures()[1]).toContain('no answer: ssh: timed out')
+  remote.fail = null
+  await pullRemoteAsked(coordinator.dollar, t0 + 210_000)
+  expect(coordinator.logged.filter(l => l.includes('the round of iznoserver is read over ssh')).length).toBe(1)
+})
+
+test('item 6: a read with no module root, or with lines that are no question, says so; a question it cannot read is said once', async () => {
+  const { coordinator, remote } = acrossAccounts()
+  remote.stdout = ''
+  await pullRemoteAsked(coordinator.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(coordinator.logged.filter(l => l.includes('no module root is there')).length).toBe(1)
+  const bad = JSON.stringify({ ...JSON.parse(ownedElsewhere('q-bad-mx000000-0000')), status: 'pondering' })
+  remote.stdout = `@root ${ORCH_ROOT}\n{"id":"q-half-mx000000-0000","sub\n${bad}\n`
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 3 * PULL_EVERY_MS)
+  expect(coordinator.logged.filter(l => l.includes('1 line(s) of the round of iznoserver are no object')).length).toBe(1)
+  expect(coordinator.logged.filter(l => l.includes('the object q-bad-mx000000-0000 of the round of iznoserver is no question')).length).toBe(1)
+  expect(coordinator.files.has(`${ROUND}/q-bad-mx000000-0000.json`)).toBe(false)
+})
+
+test('item 7: an inbox line that cannot be read is left in place and said; a claim whose reader is gone is put back and read', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  const [ack] = inboxFiles(sender)
+  const read = sender.dollar.fs.read
+  sender.dollar.fs.read = async (p: string) => (p.includes('/.taken-') ? Promise.reject(new Error('EIO: i/o error')) : read(p))
+  await readInbox(sender.dollar)
+  expect(inboxFiles(sender)).toEqual([ack])
+  expect(objectAt(sender, id).replica.state).not.toBe('acked')
+  expect(sender.logged.some(l => l.includes('could not be read (EIO: i/o error): left for the next reading'))).toBe(true)
+  sender.dollar.fs.read = read
+  // A claim left by a reader killed between its rename and its removal.
+  const name = ack!.slice(`${ROUND}/inbox/`.length)
+  const stale = `${ROUND}/inbox/.taken-${Date.now() - TAKEN_BOUND_MS - 1}-abc123-${name}`
+  sender.files.set(stale, sender.files.get(ack!)!)
+  sender.files.delete(ack!)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).replica.state).toBe('acked')
+  expect(inboxFiles(sender)).toEqual([])
+  expect(sender.logged.some(l => l.includes(`inbox: ${name} claimed by a reader gone, put back`))).toBe(true)
+})
+
+test('item 7: a young claim is left to its reader; a line neither acknowledgment nor reply is said as it is dropped', async () => {
+  const { sender } = acrossAccounts()
+  const young = `${ROUND}/inbox/.taken-${Date.now()}-abc123-1-x.line`
+  sender.files.set(young, '[module-q-ack] {"id":"q-a-mx000000-0000","seq":1,"of":"asked"}\n')
+  sender.files.set(`${ROUND}/inbox/2-y.line`, 'hello there\n')
+  await readInbox(sender.dollar)
+  expect(sender.files.has(young)).toBe(true)
+  expect(sender.files.has(`${ROUND}/inbox/2-y.line`)).toBe(false)
+  expect(sender.logged.some(l => l.includes('inbox: a line that is neither an acknowledgment of a push nor a reply, dropped (hello there)'))).toBe(true)
+})
+
+test('item 8: a machine that does not answer is read again after 30 s, 60 s, 120 s…, never past the cap, and not before', async () => {
+  const { coordinator, remote } = acrossAccounts()
+  remote.fail = { exitCode: 255, stderr: 'ssh: connect to host izno port 22: Connection refused' }
+  let at = Date.now()
+  await pullRemoteAsked(coordinator.dollar, at)
+  for (const wait of [30_000, 60_000, 120_000, 240_000, 480_000, PULL_CAP_MS, PULL_CAP_MS]) {
+    const before = remote.calls.length
+    await pullRemoteAsked(coordinator.dollar, at + wait - 1)
+    expect(remote.calls.length).toBe(before)
+    at += wait
+    await pullRemoteAsked(coordinator.dollar, at)
+    expect(remote.calls.length).toBe(before + 1)
+  }
+  expect(coordinator.logged.filter(l => l.includes('could not be read over ssh')).length).toBe(1)
+  // Answering again: read every PULL_EVERY_MS, not before.
+  remote.fail = null
+  at += PULL_CAP_MS
+  await pullRemoteAsked(coordinator.dollar, at)
+  const calls = remote.calls.length
+  await pullRemoteAsked(coordinator.dollar, at + 1000)
+  expect(remote.calls.length).toBe(calls)
+  await pullRemoteAsked(coordinator.dollar, at + PULL_EVERY_MS)
+  expect(remote.calls.length).toBe(calls + 1)
+})
+
+test('item 8: a pull still running when the next wake comes starts no second one', async () => {
+  const { coordinator, remote } = acrossAccounts()
+  const run = coordinator.dollar.process.run
+  let release: () => void = () => undefined
+  coordinator.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
+    if (argv[0] === '/usr/bin/ssh') await new Promise<void>(resolve => { release = resolve })
+    return run(argv, init)
+  }
+  const first = pullRemoteAsked(coordinator.dollar)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  release()
+  await first
+  expect(remote.calls).toEqual(['pull'])
+})
+
+test('item 8: an answer whose inbox cannot be written is sent again, then failed; a machine gone from the file, or a round unread after a reload, is refused', async () => {
+  const { coordinator, remote, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  remote.inboxFail = { exitCode: 1, stderr: 'mkdir: Permission denied' }
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 1, reason: 'the inbox of iznoserver could not be written (exit 1: mkdir: Permission denied)' })
+  for (const attempts of [2, 3]) {
+    ageDelivery(coordinator, id)
+    await resendReplies(coordinator.dollar)
+    expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts })
+  }
+  ageDelivery(coordinator, id)
+  await resendReplies(coordinator.dollar)
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', reason: 'no acknowledgment after 3 sends' })
+  // A reload with the machine unreachable: no root to write under.
+  const second = await askedAcross()
+  await pullRemoteAsked(second.coordinator.dollar)
+  forgetPulls()
+  second.remote.fail = { exitCode: 255, stderr: 'Connection timed out' }
+  await answerAskedFromPane(second.coordinator.dollar, second.id, 'A : acme/app#1 first')
+  expect(objectAt(second.coordinator, second.id).delivery.reason).toBe('the round of iznoserver could not be read for its inbox (exit 255: Connection timed out)')
+  // The machine taken out of the file.
+  const third = await askedAcross()
+  await pullRemoteAsked(third.coordinator.dollar)
+  third.coordinator.files.set(`${ORCH_ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { other: 'elsewhere' } }))
+  await answerAskedFromPane(third.coordinator.dollar, third.id, 'A : acme/app#1 first')
+  expect(objectAt(third.coordinator, third.id).delivery.reason).toBe('iznoserver is not in remote-machines.json')
+})
+
+test('item 8: a module loaded again with a question open arms the inbox timer at its start', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  forgetInboxTimer()
+  sender.later.splice(0)
+  await rearmResend(sender.dollar, 's-one')
+  const timers = sender.later.filter(t => t.ms === INBOX_EVERY_MS && !t.cancelled)
+  expect(timers.length).toBe(1)
+  await pullRemoteAsked(coordinator.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  await timers[0]!.fn()
+  expect(objectAt(sender, id).status).toBe('answered')
+  expect(submitted.length).toBe(1)
+})
+
+test('item 8: on a machine of the same account, the push and the pull both carry the question, and its answer is applied and told once', async () => {
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  const remote = sshTo(coordinator, sender)
+  forgetPulls()
+  const submitted: string[] = []
+  sender.dollar.prompt.submit = async (input: { text: string }) => { submitted.push(input.text); return undefined }
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  await pullRemoteAsked(coordinator.dollar)
+  // The pull of an object the push already brought changes nothing but acknowledges it.
+  expect(objectAt(coordinator, id).origin.address).toBe(SENDER_AT)
+  expect(remote.calls).toEqual(['pull', 'inbox'])
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  const told = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  expect(told.text).toContain('B : acme/app#2 first')
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2 })
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
+  expect(submitted).toEqual([])
+  expect(replies(coordinator).length).toBe(1)
+})
+
+test('item 8: an owner\'s close with another answer read over ssh fails the answer sent from here as already answered', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  for (const p of inboxFiles(sender)) sender.files.delete(p)
+  await settle(sender.dollar, { id, outcome: 'answered-here', text: 'A', author: null, work: null })
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
+})
+
+test('item 8: a close pushed by a session is no acknowledgment of the answer: only the owner\'s ack or a close read over ssh is', async () => {
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'sent' } })
+})
+
+test('item 9: an answer failed after its three sends is delivered when the owner\'s close carrying it is pulled later', async () => {
+  const { sender, coordinator, remote, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  // The owner's machine stops answering: its inbox is not read and the pulls fail.
+  remote.fail = { exitCode: 255, stderr: 'Connection timed out' }
+  for (let i = 0; i < 3; i++) {
+    ageDelivery(coordinator, id)
+    await resendReplies(coordinator.dollar)
+  }
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', reason: 'no acknowledgment after 3 sends' })
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).status).toBe('answered')
+  remote.fail = null
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_CAP_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
 })

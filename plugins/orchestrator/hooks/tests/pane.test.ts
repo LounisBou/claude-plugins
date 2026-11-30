@@ -3799,7 +3799,7 @@ test('the coordinator\'s wake reads a mapped machine\'s round over ssh: a questi
   }
   const run = fx.dollar.process.run
   Object.assign(fx.dollar.process, {
-    run: (argv: readonly string[], options?: unknown) => argv[0] === '/usr/bin/ssh' && argv.at(-2) === 'izno' && argv.at(-1) === PULL_COMMAND
+    run: (argv: readonly string[], options?: { stdin?: string }) => argv[0] === '/usr/bin/ssh' && argv.at(-2) === 'izno' && options?.stdin === PULL_COMMAND
       ? Promise.resolve({ exitCode: 0, stdout: `@root /Users/izno/.claude/claude-orchestrator\n${JSON.stringify(owned)}\n`, stderr: '' })
       : (run as (a: readonly string[], o?: unknown) => Promise<unknown>)(argv, options),
   })
