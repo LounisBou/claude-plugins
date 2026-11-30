@@ -38,6 +38,23 @@
 #                            open question — … »; exit 0 in each; a record naming no pid counts as a coordinator
 #                            live (as the hooks module reads it); no coordinator live, a question open and a session not an
 #                            orchestrator, or a liveness check that cannot run, is a refusal, exit 1
+#   coordinator.sh round --box (--as "<name>" | --mine) [--if-closed]   the open questions to the
+#                            operator for the host's question box (AskUserQuestion; box.ts holds its
+#                            limits), those alone that settle would take an answered-here on from the
+#                            session named (hooks/settle.ts's own plan), in the round's order, as one
+#                            JSON object: « pane » (open or closed), « how » (what
+#                            the session does with the rest), « waiting » (a line per question: its
+#                            place, sender, subject and blocks), « screens » (« call », the box's input
+#                            ready to pass, four questions at most, and « ids », theirs in its order) and
+#                            « chat » (« id », « question »: what the box cannot hold, a question with no
+#                            choice or an entry no ask stored). A box's options are the choices,
+#                            « <letter> — <text> », the recommended one first and marked, then in letter
+#                            order; of five choices the fifth in that order is no option: it is
+#                            written whole in the question and its letter typed in « Other »; several
+#                            are picked only on a question asked with multi. --mine:
+#                            the calling session's own, none recorded as listed; --if-closed: none
+#                            while the supervision pane is open, nor with --mine while a coordinator
+#                            is live. The session is read from the host's session-id variable
 #   coordinator.sh round-archive   moves every entry settled over a day ago into round/archive/; prints
 #                            "archived <n>"
 #

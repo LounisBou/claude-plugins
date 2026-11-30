@@ -59,6 +59,8 @@ export type AskFields = {
   why: string | null
   blocks: string
   urgent?: true
+  /** Several of the choices may be picked together: its box takes more than one (the coordinator's box.ts). */
+  multi?: true
 }
 
 /** How a question asked here was settled (settle.ts): the answer or the reason, who settled it, when, and the message's author. */
@@ -124,10 +126,13 @@ export function parseAsk(e: Record<string, unknown>): { fields: AskFields } | { 
   if (blocks === '') return { error: 'blocks names what waits on his answer.' }
   if (blocks.length > ASK_BLOCKS_MAX) return { error: `blocks holds at most ${ASK_BLOCKS_MAX} characters.` }
   if (e['urgent'] !== undefined && typeof e['urgent'] !== 'boolean') return { error: 'urgent is true or false.' }
+  if (e['multi'] !== undefined && typeof e['multi'] !== 'boolean') return { error: 'multi is true or false.' }
+  if (e['multi'] === true && count === 0) return { error: 'multi goes with choices: a question without choices has none to pick together.' }
   return {
     fields: {
       subject, context, ask, choices, recommended: letter, why, blocks,
       ...(e['urgent'] === true ? { urgent: true as const } : {}),
+      ...(e['multi'] === true ? { multi: true as const } : {}),
     },
   }
 }
@@ -244,6 +249,7 @@ export function parseAsked(text: string): Asked | null {
     v: ASK_VERSION, id, sender: { session, name, role, machine }, subject, context, ask, choices, recommended, why, blocks,
     status, at, answer, seq,
     ...(o['urgent'] === true ? { urgent: true as const } : {}),
+    ...(o['multi'] === true ? { multi: true as const } : {}),
     ...(origin !== undefined ? { origin } : {}),
     ...(delivery !== undefined ? { delivery } : {}),
     ...(replica !== undefined ? { replica } : {}),
@@ -854,7 +860,7 @@ export function register(on: On<Held>): void {
           + 'One question per turn: a second call in the same turn is refused, ask it after his answer. '
           + 'subject (a few words), context (two to six sentences: the stake, what is known), question (one sentence ending in « ? »), '
           + 'choice_a to choice_e (none, or two to five, each a different piece of work with its cost and gain), recommended (the letter) and why (its argument against the others), '
-          + 'blocks (what waits on the answer), urgent (true to have it presented at once). '
+          + 'blocks (what waits on the answer), urgent (true to have it presented at once), multi (true when several choices may be picked together). '
           + 'For an orchestrator, a coordinator or an auditor.',
         inputSchema: {
           type: 'object',
@@ -867,6 +873,7 @@ export function register(on: On<Held>): void {
             why: { type: 'string' },
             blocks: { type: 'string', maxLength: ASK_BLOCKS_MAX },
             urgent: { type: 'boolean' },
+            multi: { type: 'boolean' },
           },
           required: ['subject', 'context', 'question', 'blocks'],
         },

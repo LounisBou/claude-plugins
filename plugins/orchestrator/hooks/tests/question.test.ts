@@ -144,6 +144,28 @@ for (const [name, input, refusal] of [
   expect('error' in parsed && parsed.error).toMatch(refusal)
 })
 
+test('a question asked with multi admits several of its choices, and one without it carries no such mark', () => {
+  const several = parseAsk({ ...FULL, multi: true })
+  expect('fields' in several && several.fields.multi).toBe(true)
+  const one = parseAsk({ ...FULL, multi: false })
+  expect('fields' in one && Object.keys(one.fields)).not.toContain('multi')
+})
+
+test('multi is refused when it is not true or false, and on a question with no choice', () => {
+  const word = parseAsk({ ...FULL, multi: 'yes' })
+  expect('error' in word && word.error).toMatch(/multi is true or false/)
+  const free = parseAsk({ subject: 's', context: 'c', question: 'q?', blocks: 'b', multi: true })
+  expect('error' in free && free.error).toMatch(/multi goes with choices/)
+})
+
+test('the multi mark is stored in the round and read back, as a coordinator on another machine reads it', async () => {
+  const { dollar, files } = world()
+  await ask(dollar, { ...FULL, multi: true })
+  const entry = stored(files)[0]!
+  expect(entry.multi).toBe(true)
+  expect(parseAsked(JSON.stringify(entry))?.multi).toBe(true)
+})
+
 test('a question carries no consent subject: consent rests on his quoted, dated words', () => {
   const parsed = parseAsk({ ...FULL, choice_c: undefined, choice_a: 'Accorder', choice_b: 'Refuser', consent_kind: 'e2e-waiver', consent_repo: 'acme/app', consent_pr: 7 })
   expect('fields' in parsed && Object.keys(parsed.fields)).not.toContain('consent')
@@ -671,7 +693,7 @@ test('the tool is registered with flat fields only, and answers its calls', asyn
   expect(registered.map(spec => spec.name)).toEqual([ASK_TOOL])
   const properties = fieldsOf(registered[0]?.inputSchema?.['properties']) ?? {}
   expect(Object.values(properties).every(p => fieldsOf(p)?.['type'] !== 'object' && fieldsOf(p)?.['type'] !== 'array')).toBe(true)
-  expect(Object.keys(properties).sort()).toEqual(['blocks', 'choice_a', 'choice_b', 'choice_c', 'choice_d', 'choice_e', 'context', 'question', 'recommended', 'subject', 'urgent', 'why'])
+  expect(Object.keys(properties).sort()).toEqual(['blocks', 'choice_a', 'choice_b', 'choice_c', 'choice_d', 'choice_e', 'context', 'multi', 'question', 'recommended', 'subject', 'urgent', 'why'])
   await handlers[`tool.call:mcp__orchestrator__${ASK_TOOL}`](dollar, FULL)
   expect(stored(files).length).toBe(1)
 })
