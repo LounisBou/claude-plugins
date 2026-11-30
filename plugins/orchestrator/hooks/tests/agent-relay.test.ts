@@ -997,13 +997,13 @@ test('the defects a cut message sends to be dispatched are said again after the 
   const list = 'to dispatch: plugins/orchestrator/hooks/relay.ts:76, packages/core/src/pr-ledger.ts:539'
   const blocking = Array.from({ length: 8 }, (_, i) => `plugins/orchestrator/hooks/supervision.ts:${3000 + i}`).join(', ')
   const status = 'status: done — review delivered'
-  const verdict = `claude-plugins#702 66bf4aa — 6 findings — blocking: ${blocking}, ${list} — E2E: none — report: ${REPORT_FILE}`
+  const verdict = `belt#702 66bf4aa — 6 findings — blocking: ${blocking}, ${list} — E2E: none — report: ${REPORT_FILE}`
   expect(verdict.indexOf(list)).toBeGreaterThan(VERDICT_LIMIT - status.length)
   const held = heldReport(`${verdict}\n${status}`).split('\n')
   expect(held.slice(1)).toEqual([list, status])
   expect(held[0]!.endsWith(` … (cut: full report at ${REPORT_FILE})`)).toBe(true)
   // A list the cut leaves whole is not said twice; one that ends the message is kept to its end.
-  const early = heldReport(`claude-plugins#702 66bf4aa — blocking: ${list} — ${'e'.repeat(VERDICT_LIMIT)}\n${status}`)
+  const early = heldReport(`belt#702 66bf4aa — blocking: ${list} — ${'e'.repeat(VERDICT_LIMIT)}\n${status}`)
   expect(early.split(list).length).toBe(2)
   expect(heldReport(`${'n'.repeat(VERDICT_LIMIT)} ${list}`).endsWith(`characters: no report file named)\n${list}`)).toBe(true)
 })
