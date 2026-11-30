@@ -3389,6 +3389,90 @@ with open('$WORK/aih.out', 'w') as out, contextlib.redirect_stdout(out), context
     except SystemExit as exc:
         code = exc.code or 0
 print('%s|%d' % (code, any('aud-model' in a and 'max' in a and ('--resume', 's-aud-old') in a for a in seen)))")|$(aih_bar)|$(aih_env ORCHESTRATOR_PROJECTS_DIR="$AUDCFG/projects" ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" spawn --dir "$WORK" --prompt p --trust --auditor --of "$AIH0" --title 'Audit: tm' --resume s-aud-old 2>/dev/null | grep -cx 'pair_source=transcript .*s-aud-old.jsonl')"
+  # His hold on a succession (« Pas de succession avant la fin de nos tests ! », 2026-11-30), end to
+  # end on this server: the real spawn records the succession in flight, `succession.sh hold` ends a
+  # takeover wherever it waits, and the predecessor keeps its window, closes its successor and has
+  # its chain back. A state of its own: a chain change prunes the others.
+  HOLDKEPT_STATE="$AUDSTATE"; HOLDKEPT_BOX="$AIHBOX"
+  AUDSTATE="$WORK/hold-state"; mkdir -p "$AUDSTATE/chains"
+  HOLDTYPED="$WORK/hold-typed-box.py"
+  "$py" -c "
+import pathlib, re
+p = pathlib.Path('$AIHBOX')
+pathlib.Path('$HOLDTYPED').write_text(re.sub(r'(\u276f.)\\\\n', r'\1not sent yet\\\\n', p.read_text(), count=1))"
+  AIHBOX="$HOLDTYPED"; aih_reset; AIHBOX="$HOLDKEPT_BOX"
+  HOLDOWN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 pane_id)"
+  printf '{"tab_id":"agent-tab","tty":"/dev/ttys999","owner":"%s"}\n' "$HOLDOWN" > "$AUDSTATE/chains/${AIH0##*/}.jsonl"
+  HOLDSPAWN=$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)
+  HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
+  HOLDFLIGHT="$AUDSTATE/succession/Orch: x.flight.json"
+  check "an orchestrator's successor spawn records the succession in flight, and hands it the chain" \
+    "0|no-app|$AIH0 $HOLDS s-aud false|1" \
+    "$HOLDSPAWN|$(jq -r '"\(.from) \(.to) \(.session) \(.landed)"' "$HOLDFLIGHT")|$(grep -c ttys999 "$AUDSTATE/chains/${HOLDS##*/}.jsonl")"
+  hold_succ() { aih_env ORCHESTRATOR_SELF_TTY="$HOLDS" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$HOLDSP" "$@"; }
+  hold_pred() { aih_env ORCHESTRATOR_SELF_TTY="$AIH0" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$(pane_of 0 pane_id)" "$@"; }
+  hold_say() { aih_env bash "$ROOT/skills/orchestrator/scripts/succession.sh" "$@" --name 'Orch: x'; }
+  HOLDBAR="Orch: x⏎Agent: one⏎Agent: two⏎Orch: x"
+  # The successor's takeover waits on the text in the predecessor's box; the hold is said meanwhile.
+  hold_succ env ORCHESTRATOR_INPUT_WAIT=90 bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1 &
+  HOLDPID=$!
+  HOLDN=0; while [ "$HOLDN" -lt 150 ] && ! grep -q 'holds text' "$WORK/hold-takeover.out"; do sleep 0.2; HOLDN=$((HOLDN + 1)); done
+  hold_say hold 'no succession before the tests end' > /dev/null
+  wait "$HOLDPID"; HOLDRC=$?
+  check "a hold said while a takeover waits ends it, window 0 and every window kept" "1|3|1|0|$HOLDBAR" \
+    "$(grep -c 'holds text' "$WORK/hold-takeover.out")|$HOLDRC|$(grep -c '^ERROR: takeover: refused: his hold on this succession: « no succession before the tests end »' "$WORK/hold-takeover.out")|$(grep -c '^took window 0' "$WORK/hold-takeover.out")|$(aih_bar)"
+  hold_succ bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1; HOLDRC=$?
+  check "a takeover started under the hold waits on nothing" "3|0|$HOLDBAR" \
+    "$HOLDRC|$(grep -c 'holds text' "$WORK/hold-takeover.out")|$(aih_bar)"
+  hold_succ bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-close.out" 2>&1; HOLDRC=$?
+  check "and a close of the predecessor is refused the same, from a tab's successor as from a window's" "3|1|$HOLDBAR" \
+    "$HOLDRC|$(grep -c '^ERROR: close: refused: his hold on this succession' "$WORK/hold-close.out")|$(aih_bar)"
+  HOLDSPAWN=$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)
+  check "no successor is spawned under the hold" "1|no-app|1|$HOLDBAR" \
+    "$HOLDSPAWN|$(grep -c '^ERROR: spawn: refused: his hold on this succession' "$WORK/aih.err")|$(aih_bar)"
+  check "the predecessor's own hold names the successor to close" "1" \
+    "$(aih_env bash "$ROOT/skills/orchestrator/scripts/succession.sh" hold 'again' --name 'Orch: x' | grep -c "close --tty $HOLDS --expect-title")"
+  # Its checkout may be the predecessor's own: what a close does to a checkout is recorded, not run.
+  HOLDCLOSE=$(hold_pred "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+touched = []
+m.host_cli_cwd = lambda tty: '$WORK'
+m.checkout_of = lambda cwd: cwd
+m.delete_checkout = lambda path: touched.append('deleted')
+m.mark_kept = lambda path: touched.append('marked')
+m.cmd_close(m.args_from_line('close', ['--tty', '$HOLDS', '--expect-title', 'Orch: x']))
+print('checkout %s' % (','.join(touched) or 'untouched'))" 2>/dev/null)
+  check "the predecessor closes its successor: its chain back under its own key, the succession over, no checkout touched" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|$HOLDOWN|true" \
+    "$(printf '%s\n' "$HOLDCLOSE" | grep -cx "closed 1 session on $HOLDS")|$(printf '%s\n' "$HOLDCLOSE" | grep -cx 'checkout untouched')|$(aih_bar)|$(jq -r 'select(.tty == "/dev/ttys999") | .owner' "$AUDSTATE/chains/${AIH0##*/}.jsonl")|$(jq -r .landed "$HOLDFLIGHT")"
+  # Released, a succession runs to its end; a hold said at the last moment, once every wait is over,
+  # still keeps the window.
+  hold_say release 'the tests are over' > /dev/null
+  aih_reset
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto > /dev/null
+  HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
+  HOLDLAST=$(hold_succ "$py" -c "
+import subprocess, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+def late(tty):
+    subprocess.run(['bash', '$ROOT/skills/orchestrator/scripts/succession.sh', 'hold', 'stop', '--name', 'Orch: x'], capture_output=True, check=True)
+    return ''
+m.conversation_of = late
+try:
+    m.cmd_takeover(m.args_from_line('takeover', ['--tty', '$AIH0', '--expect-title', 'Orch: x']))
+except SystemExit as exc:
+    print('exit %s' % exc.code)" 2>/dev/null)
+  check "a hold said once the takeover's waits are over still keeps window 0" "1|0|Orch: x⏎Agent: one⏎Agent: two⏎Orch: x" \
+    "$(printf '%s\n' "$HOLDLAST" | grep -cx 'exit 3')|$(printf '%s\n' "$HOLDLAST" | grep -c '^took window 0')|$(aih_bar)"
+  hold_say release 'go' > /dev/null
+  hold_succ bash "$AGENT" takeover --tty "$AIH0" --expect-title 'Orch: x' > "$WORK/hold-takeover.out" 2>&1
+  check "released, the takeover takes window 0 and the succession is recorded as over" "1|true" \
+    "$(grep -c '^took window 0' "$WORK/hold-takeover.out")|$(jq -r .landed "$HOLDFLIGHT")"
+  AUDSTATE="$HOLDKEPT_STATE"
+  pkill -f "$HOLDTYPED" 2>/dev/null
   aihsrv2 kill-server 2>/dev/null
   aihsrv kill-server 2>/dev/null
   pkill -fx "sleep $AIHMARK" 2>/dev/null
@@ -6829,6 +6913,27 @@ ia.tmux_out = lambda args, what: ('─' * 40 + '\n❯\u00a0\n' + '─' * 40) if 
 ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))" 2>&1)
 check "a successor's takeover ends its predecessor's host before it takes window 0" "1|1|gone" \
   "$(printf '%s' "$out" | grep -c "SIGKILL sent to $st")|$(printf '%s' "$out" | grep -c '^took window 0')|$(alive "$st")"
+# His hold said while a takeover waits for the predecessor's « handed over » ends that wait too.
+HOLDHO="$WORK/hold-handover"; mkdir -p "$HOLDHO"; printf '{"type":"user","message":{"content":"x"}}\n' > "$HOLDHO/transcript.jsonl"
+res=$(ORCHESTRATOR_STATE_DIR="$HOLDHO" ipy "
+ia.transcript_on = lambda tty: '$HOLDHO/transcript.jsonl'
+path = ia.read_succession('takeover', 'read', 'Orch: x')['holdPath']
+ia.watch_hold('takeover', 'Orch: x', path)
+polls = []
+def said(seconds):
+    polls.append(1)
+    if len(polls) > 3:
+        raise RuntimeError('still waiting')
+    import os
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, 'w').write('{\"v\":1,\"words\":\"hold it\",\"at\":\"T\"}')
+try:
+    print(ia.await_handover('/dev/ttys966', idle=10**9, sleep=said))
+except SystemExit as exc:
+    print('exit %s after %d poll(s)' % (exc.code, len(polls)))
+" 2>/dev/null)
+check "a hold ends a takeover's wait for the predecessor's handed over" "exit 3 after 1 poll(s)" "$res"
+
 # A takeover kills its predecessor only on its « handed over », read on its transcript after the
 # « takeover confirmed » it answers, or on a transcript left idle; it never claims a hand-over it
 # did not read, and it waits while the predecessor still writes.

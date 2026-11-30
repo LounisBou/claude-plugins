@@ -12,7 +12,7 @@ import {
   NOTICE_TTL_MS, busyWake, parseGoalsCheck, goalsPaths, NOTHING_WAKES, type DeclaredWait,
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
 } from '../stop-gate.ts'
-import { register as registerGuards } from '../guards.ts'
+import { gateAnnouncement, register as registerGuards } from '../guards.ts'
 import { oweRound, owedOf, settleOwed } from '../review-close.ts'
 import { register as registerWait, ASK_FIRST, Declarations, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -2007,4 +2007,33 @@ test('declare_wait takes no tool wait: what the module reads in flight passes wi
   expect(out.observed).toBeUndefined()
   }
   expect(fx.written.some(l => l.includes('| stop gate: warn') || l.includes('| stop gate: check1'))).toBe(false)
+})
+
+// --- his hold on a succession -----------------------------------------------------------------
+
+test('the successor of a held succession ends its turn unrefused, nothing running and no wait declared', async () => {
+  const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+  const dir = '/succession'
+  const files: Record<string, string> = {
+    'Orch: belt.hold.json': JSON.stringify({ v: 1, words: 'hold it', at: 'T' }),
+    'Orch: belt.flight.json': JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }),
+  }
+  const { read, list } = dollar.fs
+  const held: World = {
+    ...dollar,
+    fs: {
+      ...dollar.fs,
+      read: async (path: string) => (path.includes(`${dir}/`) ? files[path.slice(path.lastIndexOf('/') + 1)]! : read(path)),
+      list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+    },
+  }
+  expect((await endTurn(mounted().handlers, held)).block).toBeUndefined()
+})
+
+test('past the gate under his hold, an orchestrator is told not to succeed', () => {
+  const tripped = { tripped: true, words: '315k/300k' }
+  expect(gateAnnouncement(tripped, 'orchestrator')).toContain('/orchestrator:succeed')
+  const held = gateAnnouncement(tripped, 'orchestrator', '', [], { v: 1, words: 'hold it', at: 'T' })
+  expect(held).not.toContain('/orchestrator:succeed')
+  expect(held).toContain('hold it')
 })

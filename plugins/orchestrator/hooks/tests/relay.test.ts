@@ -7,7 +7,7 @@
 import { expect, test } from 'claude-code/testing'
 import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, withdrawalText, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle, withdrawAsked } from '../question.ts'
 import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
@@ -2988,4 +2988,79 @@ test('finding 2: a question closed on its owner that this coordinator never held
   await pullRemoteAsked(coordinator.dollar)
   expect(coordinator.files.has(`${ROUND}/q-old-mx000000-0000.json`)).toBe(false)
   expect(remote.calls).toEqual(['pull'])
+})
+
+// --- his hold on a succession (succession-hold.ts) -----------------------------------------
+
+const SUCCESSION = `${HOME}/.claude/claude-orchestrator/succession`
+const FLIGHT = `${SUCCESSION}/Orch: belt.flight.json`
+// The session under test spawned the successor whose tty is ttys009.
+function flying(fx: ReturnType<typeof fake>, held: boolean) {
+  fx.files.set(FLIGHT, JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-one', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }) + '\n')
+  if (held) fx.files.set(`${SUCCESSION}/Orch: belt.hold.json`, JSON.stringify({ v: 1, words: 'no succession before the tests end', at: '2026-11-30T16:49:00Z' }) + '\n')
+}
+// One agent on the chain the launcher handed the successor, live on its tty.
+function handedAgent(fx: ReturnType<typeof fake>) {
+  const row = `${HOME}/.claude/claude-orchestrator/store/sessions/s-two`
+  fx.files.set(row, JSON.stringify({ ...JSON.parse(fx.files.get(row)!), tty: '/dev/ttys009' }) + '\n')
+  fx.files.set(`${HOME}/.claude/claude-orchestrator/chains/ttys009.jsonl`, JSON.stringify({ tab_id: 'tab-p4', tty: '/dev/ttys011', owner: 'w9' }) + '\n')
+  fx.files.set(`${HOME}/.claude/sessions/9011.json`, JSON.stringify({ pid: 9011, sessionId: 's-agent', name: 'Agent: belt-p4', status: 'idle' }))
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = async (argv: readonly string[], init?: Parameters<typeof run>[1]) =>
+    argv[0] === 'ps' && argv[2] === 'ttys011' ? { exitCode: 0, stdout: '9011\n', stderr: '' } : run(argv, init)
+}
+const toAgent = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => fieldsOf(s.to)?.['sessionId'] === 's-agent').map(s => s.text)
+const learnt = (fx: ReturnType<typeof fake>) => [...fx.files.keys()].some(p => p.includes('/store/successors/'))
+
+test('under his hold, a « takeover confirmed » hands nothing over: no successor learnt, no entry moved, no agent told', async () => {
+  const { chains, fx, asked } = await senderWithEntries()
+  successorRunning(fx)
+  handedAgent(fx)
+  flying(fx, true)
+  DECLARATIONS.handOver('s-one')
+  try {
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Orch: belt-2'))
+    expect(learnt(fx)).toBe(false)
+    expect(entries(fx).find(e => e.id === asked.id)).toEqual(asked)
+    expect(toAgent(fx)).toEqual([])
+  } finally {
+    DECLARATIONS.handOver('')
+  }
+})
+
+test('a hold said after the hand-over: the predecessor takes back the successor learnt, the questions moved and the agents told, once', async () => {
+  const { chains, fx, asked, other } = await senderWithEntries()
+  const mine = askedObject('q-mine', 's-one')
+  fx.files.set(`${ROUND}/${mine.id}.json`, JSON.stringify(mine) + '\n')
+  successorRunning(fx)
+  handedAgent(fx)
+  flying(fx, false)
+  DECLARATIONS.handOver('s-one')
+  try {
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Orch: belt-2'))
+    expect(entries(fx).find(e => e.id === asked.id)!.session).toBe('s-two')
+    expect(toAgent(fx)).toHaveLength(1)
+    flying(fx, true)
+    await drive(chains, 'turn.complete', fx.dollar, turnEnd('The succession is held.'))
+    expect(DECLARATIONS.handedOver('s-one')).toBe(false)
+    expect(learnt(fx)).toBe(false)
+    const back = entries(fx).find(e => e.id === asked.id)!
+    expect([back.session, back.from, back.movedFrom, back.status]).toEqual(['s-one', 'Orch: belt', undefined, 'open'])
+    expect(entries(fx).find(e => e.id === other.id)).toEqual(other)
+    const question = JSON.parse(fx.files.get(`${ROUND}/${mine.id}.json`)!)
+    expect([question.sender.session, question.sender.name, question.movedFrom, question.status]).toEqual(['s-one', 'Orch: belt', undefined, 'open'])
+    expect(toAgent(fx)).toEqual([successorText({ name: 'Orch: belt-2', session: 's-two' }), keptText('Orch: belt', 's-one')])
+    await drive(chains, 'turn.complete', fx.dollar, turnEnd('Still held.'))
+    expect(toAgent(fx)).toHaveLength(2)
+  } finally {
+    DECLARATIONS.handOver('')
+  }
+})
+
+test('the end of the session that spawned a successor lands the succession: nothing is left to cancel', async () => {
+  const chains = mounted()
+  const fx = fake()
+  flying(fx, false)
+  await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+  expect(JSON.parse(fx.files.get(FLIGHT)!).landed).toBe(true)
 })

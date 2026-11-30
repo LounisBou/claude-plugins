@@ -20,7 +20,8 @@ import { recordedInstallPaths } from '../core/install-record.ts'
 import { RETROSPECTIVE_CONTRACT, retrospectiveStartArgv } from '../core/learning.ts'
 import { boundedReading, holdsDone, projectRecords, readyRefusal, waitingOnMerge } from './unattended.ts'
 import { prKey, unattendedLine, type Unattended } from '../core/pr-ledger.ts'
-import { holdsTodos, openFor, whoAmI } from './todo.ts'
+import { holdsTodos, openFor, ownOrchestrator, whoAmI } from './todo.ts'
+import { standingDown } from './succession-standing.ts'
 import { todoName } from './todo-format.ts'
 import { isAskedAgainInTurn, isAskedInTurn, readAsked } from './question.ts'
 import { PLUGIN } from './audit-events.ts'
@@ -135,6 +136,11 @@ export class Declarations {
   // fact, it holds for the session's later turns.
   handOver(sessionId: string): void {
     this.handed = sessionId
+  }
+
+  // The succession it started was cancelled: the session holds the work again.
+  takeBack(sessionId: string): void {
+    if (this.handed === sessionId) this.handed = null
   }
 
   handedOver(sessionId: string): boolean {
@@ -333,26 +339,29 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     // A subagent's turn is not the session's: its end wakes the session, not a wait of its own.
     if (e.agentId) return { result: `${WAIT_TOOL} is the main session's: a subagent ends its turn by answering.`, isError: true }
     const asked = await openAsked($)
-    const handedOver = declarations.handedOver(await $.session.id())
+    const sessionId = await $.session.id()
+    // The successor of a succession he holds stands down: like a session that handed over, it is held on no work, and on no to-do.
+    const down = await standingDown($, sessionId, () => ownOrchestrator($))
+    const away = down || declarations.handedOver(sessionId)
     // An operator wait reads the record once: the pull requests that wait on his merge, which it may wait on with no question of
     // its own open, and the rows ready with nobody on them, which it never parks.
-    const reading = e['kind'] === 'operator' ? await boundedReading($, await $.session.id()) : null
+    const reading = e['kind'] === 'operator' ? await boundedReading($, sessionId) : null
     const merging = asked.length === 0 ? waitingOnMerge(reading?.list ?? []) : []
     // The rows are the successor's once the session handed over, as the pull requests are. Said before the declaration's own
     // faults: the work to start is what the wait is refused for first.
-    const ready = handedOver ? null : readyRefusal(reading)
+    const ready = away ? null : readyRefusal(reading)
     if (ready !== null) return { result: ready, isError: true }
     const parsed = parseDeclaration(e, asked, merging)
     if ('error' in parsed) return { result: parsed.error, isError: true }
     // A done or a deferred wait is held while a pull request is unattended (unattended.ts).
     // The pull requests are the successor's once the session handed over: it is not held on them.
-    const held = handedOver ? null : await holdsDone($, parsed.wait)
+    const held = away ? null : await holdsDone($, parsed.wait)
     if (held !== null) return { result: held, isError: true }
     // So is one while a to-do of the session's own list is open (todo.ts).
-    const owed = await holdsTodos($, parsed.wait)
+    const owed = down ? null : await holdsTodos($, parsed.wait)
     if (owed !== null) return { result: owed, isError: true }
     // And one the dispatch record contradicts: an open row or goal, or a deferral he never made.
-    const left = handedOver ? null : await holdsRecord($, parsed.wait)
+    const left = away ? null : await holdsRecord($, parsed.wait)
     if (left !== null) return { result: left, isError: true }
     declarations.declare(parsed.wait)
     return { result: `Wait declared: ${waitLine(parsed.wait)}. ${afterDeclaring(parsed.wait)}` }

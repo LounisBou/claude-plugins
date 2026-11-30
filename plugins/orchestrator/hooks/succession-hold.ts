@@ -76,5 +76,9 @@ export const standsDown = (hold: Hold | undefined, flight: Flight | undefined, s
 export const keepsOn = (hold: Hold | undefined, flight: Flight | undefined, session: string): boolean =>
   hold !== undefined && flight !== undefined && !flight.landed && flight.session === session
 
+const HOLD_COMMAND = /\bsuccession\.(?:sh|ts)["']?[ \t]+hold(?=\s|$)/
+/** Whether a Bash command records his hold (`succession.sh hold`). */
+export const runsHold = (command: string): boolean => HOLD_COMMAND.test(command)
+
 /** The hold as a line names it. */
 export const heldBy = (hold: Hold): string => `his hold on this succession: « ${hold.words} » (recorded ${hold.at})`

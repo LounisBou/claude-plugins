@@ -1488,3 +1488,13 @@ test('a try of a state another try delivered while it read its facts sends nothi
   while (await fx.fire()) { /* every try left */ }
   expect(delivered(fx)).toBe(1)
 })
+
+// --- his hold on a succession ----------------------------------------------------------------
+
+test('the successor of a held succession tells no agent it inherited', async () => {
+  const fx = successorWorld(1000)
+  fx.files.set(`${STATE}/succession/Orch: belt-2.hold.json`, JSON.stringify({ v: 1, words: 'hold it', at: 'T' }) + '\n')
+  fx.files.set(`${STATE}/succession/Orch: belt-2.flight.json`, JSON.stringify({ v: 1, name: 'Orch: belt-2', from: '/dev/ttys001', to: '/dev/ttys005', session: 's-pred', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }) + '\n')
+  await drive(mounted(), 'session.send', fx.dollar, CONFIRM)
+  expect(fx.sent).toEqual([])
+})

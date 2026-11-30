@@ -612,3 +612,31 @@ test('the reading is armed at a keeper\'s turn end, once per session, read at on
   await hooksOn(capture<World>(registerSurface), 'turn.complete').at(-1)!.handler(agent, {}, async () => undefined)
   expect(armed).toEqual([])
 })
+
+// --- his hold on a succession -----------------------------------------------------------------
+
+const SUCCESSION = `${MODULE}/succession`
+// His hold on this orchestration, this session the successor of the one in flight.
+const stoodDown = {
+  [`${SUCCESSION}/Orch: billing.hold.json`]: JSON.stringify({ v: 1, words: 'hold it', at: 'T' }),
+  [`${SUCCESSION}/Orch: billing.flight.json`]: JSON.stringify({ v: 1, name: 'Orch: billing', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }),
+}
+
+test('the successor of a held succession closes no to-do of the shared list, and declares done with one open', async () => {
+  const { declare } = declarer()
+  const { dollar, files } = world({ files: stoodDown })
+  await call(dollar, { action: 'add', words: 'no succession before the tests end' })
+  for (const [action, input] of [['done', { outcome: 'x' }], ['drop', { words: 'x' }], ['defer', { words: 'x' }]] as const) {
+    expect((await call(dollar, { action, id: 1, ...input })).isError, action).toBe(true)
+  }
+  expect(listOf(files, 'Orch: billing').map(item => item.state)).toEqual(['open'])
+  expect((await declare(dollar, { kind: 'done' })).isError).toBe(undefined)
+})
+
+test('the successor of a held succession is told of no to-do that falls due', async () => {
+  const { dollar, files, prompts } = surfacing()
+  for (const [path, text] of Object.entries(stoodDown)) files.set(path, text)
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT })
+  expect(await surfaceDue(dollar, 'Orch: billing [ref-1]', Date.parse('2026-11-15T09:00:00Z'))).toEqual([])
+  expect(prompts).toEqual([])
+})
