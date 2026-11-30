@@ -34,7 +34,7 @@ type Replica = NonNullable<Asked['replica']>
 const LISTING_BOUND_MS = 5000
 
 // The nouns the pushes and the replies hold: the supervision's.
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui'>
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui' | 'prompt'>
 // What a reply's send holds: the host's listing finds its asker's address again. Optional in the
 // type, for the closes that never reach another machine; a host without it gives no listing.
 type Replying = Held & Partial<Host<'tool'>>
