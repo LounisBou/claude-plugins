@@ -3677,7 +3677,7 @@ async function moveToSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proc
 
 // The host name, read once per module load: the machine label a row carries.
 let machine: string | null = null
-async function machineOf($: Host<'process'>): Promise<string> {
+export async function machineOf($: Host<'process'>): Promise<string> {
   if (machine === null) {
     const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000 }).catch(() => null)
     machine = machineLabel(run?.exitCode === 0 ? String(run.stdout ?? '') : '')

@@ -312,8 +312,8 @@ async function keepRows($: Pulling, machine: string, rows: readonly Read[], now:
 /*
  * The lines sessions of a machine left for this one (leaveLine), each taken as a line of the request
  * directory is (todo.ts takeTodoLine): recorded once by its id, told to its holder here. Those taken,
- * and those that are no request, are removed there in one write; one this session does not hold stays
- * for its holder, and one read again before its removal is recorded no second time.
+ * and those that are no request, are removed there in one write; one this session does not take stays
+ * for its holder, said once, and one read again before its removal is recorded no second time.
  */
 async function takeLines($: Pulling, machine: string, dest: string, lines: readonly Left[], signal?: AbortSignal): Promise<void> {
   const taken: string[] = []
@@ -321,7 +321,10 @@ async function takeLines($: Pulling, machine: string, dest: string, lines: reado
     if (signal?.aborted) return
     const request = parseTodoLine(text)
     if (request === null) await sayOnce($, `${machine}:line:${name}`, `a line left on ${machine} is no request (${text.slice(0, 80)}): removed`)
-    else if (!await takeTodoLine($, request)) continue
+    else if (!await takeTodoLine($, request)) {
+      await sayOnce($, `${machine}:left:${root}/${name}`, `a line left on ${machine} for ${request.to} (${name}) is not taken by this session: left there`)
+      continue
+    }
     taken.push(`${root}/${LINES_LEFT_DIR}/${name}`)
   }
   if (taken.length === 0) return

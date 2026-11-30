@@ -2446,6 +2446,8 @@ type Remote = {
   fail: { exitCode: number; stderr: string } | 'throw' | null
   inboxFail: { exitCode: number; stderr: string } | null
   stdout: string | null
+  // A removal of the lines taken that throws, as an ssh cut would.
+  removeFail?: 'throw'
 }
 // Where a session leaves its lines for the coordinator's machine (remote-pull.ts leaveLine).
 const LEFT_LINES = `${ORCH_ROOT}/left-lines/`
@@ -2465,13 +2467,15 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
       const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
       const lines = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_LINES) && p.endsWith('.line')).map(([p, text]) => `@line ${p.slice(LEFT_LINES.length)} ${text.trim()}`)
-      const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.values()].map(text => text.trim())])
+      const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.entries()]
+        .map(([p, text]) => (p.startsWith(`${root}/left-lines/`) ? `@line ${p.slice(root.length + '/left-lines/'.length)} ${text.trim()}` : text.trim()))])
       return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...lines, ...others, ''].join('\n'), stderr: '' }
     }
     // The removal of the lines the pull took there: `rm -f` and their quoted paths.
     if (script.startsWith('rm -f ')) {
       remote.calls.push('remove')
-      for (const found of script.matchAll(/'([^']*)'/g)) sender.files.delete(found[1]!)
+      if (remote.removeFail === 'throw') throw new Error('ssh: connection reset')
+      for (const found of script.matchAll(/'([^']*)'/g)) for (const files of [sender.files, ...remote.roots.values()]) files.delete(found[1]!)
       return { exitCode: 0, stdout: '', stderr: '' }
     }
     const inbox = inboxLineOf(script)
@@ -3039,7 +3043,7 @@ test('a to-do from an orchestrator on another account to its coordinator, every 
   const { sender, coordinator, ssh } = acrossAccounts()
   const prompted = promptsOf(coordinator)
   const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
-  expect(added).toEqual({ result: expect.stringContaining('left for the pull of its machine') })
+  expect(added).toEqual({ result: expect.stringContaining('Left under this machine\'s data root for the pull of its coordinator\'s machine') })
   expect(leftLines(sender).length).toBe(1)
   await pullRemoteAsked(coordinator.dollar)
   expect(coordListOf(coordinator)).toMatchObject([{ id: 1, state: 'open', words: 'row 621 is ready for review', from: 'Orch: belt' }])
@@ -3051,15 +3055,54 @@ test('a to-do from an orchestrator on another account to its coordinator, every 
   expect(leftLines(sender)).toEqual([])
 })
 
-test('a to-do left for a coordinator this machine never learnt is left for the pull, not recorded in a list here', async () => {
+test('a to-do for a coordinator this machine never learnt is recorded in the list here, and left for the pull, which records it there', async () => {
   const { sender, coordinator } = acrossAccounts({ coordinator: null })
   const prompted = promptsOf(coordinator)
   const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
-  expect(added).toEqual({ result: expect.stringContaining('left for the pull of its machine') })
-  expect(sender.files.has(COORD_LIST)).toBe(false)
+  expect(added).toEqual({ result: expect.stringContaining('Recorded as to-do 1 in the list of Coord: ops, but not sent'), isError: true })
+  expect(added.result).toContain('nothing here confirms it')
+  // A coordinator that starts on this machine reads its list here.
+  expect(coordListOf(sender).map(item => item.words)).toEqual(['row 621 is ready for review'])
   await pullRemoteAsked(coordinator.dollar)
   expect(coordListOf(coordinator).map(item => item.words)).toEqual(['row 621 is ready for review'])
   expect(prompted.length).toBe(1)
+  expect(leftLines(sender)).toEqual([])
+})
+
+test('a to-do for a coordinator never learnt here whose send is delivered is recorded in the list here, and left for no pull', async () => {
+  const { sender } = acrossAccounts({ coordinator: null })
+  sender.dollar.session.send = async () => ({ isDelivered: true })
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  expect(added).toEqual({ result: 'Recorded as to-do 1 in the list of Coord: ops, and sent.' })
+  expect(coordListOf(sender).map(item => item.words)).toEqual(['row 621 is ready for review'])
+  expect(leftLines(sender)).toEqual([])
+})
+
+test('a to-do for the coordinator registered on this machine, its send refused, is recorded here and left for no pull', async () => {
+  const fx = fake({ send: 'refuse' })
+  const added = await callTodo(fx.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  expect(added.isError).toBe(true)
+  expect(added.result).not.toContain('pull')
+  expect(coordListOf(fx).map(item => item.words)).toEqual(['row 621 is ready for review'])
+  expect(leftLines(fx)).toEqual([])
+})
+
+test('a to-do with images for a coordinator no send reaches is not left, and the answer says the images stay here', async () => {
+  const { sender } = acrossAccounts()
+  sender.dollar.process.run = (run => async (argv: readonly string[], init?: ProcessRunInit) => (argv[0] === 'hostname' ? { exitCode: 0, stdout: 'izno\n', stderr: '' } : run(argv, init)))(sender.dollar.process.run)
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'see this', images: ['/Users/izno/shots/a.png'] })
+  expect(added).toEqual({ result: expect.stringContaining('a line left there carries no image, and his images stay on'), isError: true })
+  expect(leftLines(sender)).toEqual([])
+})
+
+test('a line that cannot be left is refused, and nothing is said left', async () => {
+  const { sender } = acrossAccounts()
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => (argv[0] === 'mv' && String(argv[3]).startsWith(LEFT_LINES) ? { exitCode: 1, stdout: '', stderr: 'Permission denied' } : run(argv, init))
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  expect(added).toEqual({ result: expect.stringContaining('could not be left'), isError: true })
+  expect(added.result).not.toContain('nothing here confirms it')
+  expect(leftLines(sender)).toEqual([])
 })
 
 test('a line left for the coordinator and pulled twice is recorded and told once', async () => {
@@ -3075,6 +3118,41 @@ test('a line left for the coordinator and pulled twice is recorded and told once
   expect(coordListOf(coordinator).length).toBe(1)
   expect(prompted.length).toBe(1)
   expect(leftLines(sender)).toEqual([])
+})
+
+test('a line left for another session than the coordinator is said once, and left there', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  sender.files.set(`${LEFT_LINES}1-x.line`, `[module-todo] ${JSON.stringify({ to: 'Coord: other', words: 'not yours', said_at: '2026-11-30', from: 'Orch: belt', ref: '1-x' })}\n`)
+  await pullRemoteAsked(coordinator.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(coordinator.logged.filter(line => line.includes('for Coord: other (1-x.line) is not taken by this session')).length).toBe(1)
+  expect(leftLines(sender).length).toBe(1)
+})
+
+test('lines under two roots: one for another session first, one for the coordinator, one no request; each taken is removed from its own root', async () => {
+  const { sender, coordinator, remote } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  const other = '/home/izno/.claude-perso/claude-orchestrator'
+  const line = (to: string, ref: string) => `[module-todo] ${JSON.stringify({ to, words: `for ${to}`, said_at: '2026-11-30', from: 'Orch: belt', ref })}\n`
+  sender.files.set(`${LEFT_LINES}0-a.line`, line('Orch: other', '0-a'))
+  sender.files.set(`${LEFT_LINES}1-junk.line`, 'no request at all\n')
+  remote.roots.set(other, new Map([[`${other}/left-lines/2-b.line`, line('Coord: ops [abc]', '2-b')]]))
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordListOf(coordinator).map(item => item.words)).toEqual(['for Coord: ops [abc]'])
+  expect(prompted.length).toBe(1)
+  expect([...remote.roots.get(other)!.keys()]).toEqual([])
+  expect(leftLines(sender)).toEqual([`${LEFT_LINES}0-a.line`])
+  expect(coordinator.logged.filter(text => text.includes('is no request')).length).toBe(1)
+})
+
+test('a removal that throws leaves the pull going: the question owed is taken, and the line not removed is said', async () => {
+  const { sender, coordinator, remote, id } = await askedAcross()
+  remote.removeFail = 'throw'
+  await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  await pullRemoteAsked(coordinator.dollar)
+  expect(objectAt(coordinator, id)).toMatchObject({ id, origin: { address: 'ssh:iznoserver' } })
+  expect(coordListOf(coordinator).length).toBe(1)
+  expect(coordinator.logged.some(text => text.includes('not removed there'))).toBe(true)
 })
 
 test('a line left for another session than the coordinator stays there for it', async () => {

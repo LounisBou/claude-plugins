@@ -73,6 +73,9 @@ put(join(coordHome, '.claude', 'claude-orchestrator', 'remote-machines.json'), J
 // and the coordinator's own row, which makes it the request's holder here.
 const LEFT_LINE = join(shared, 'left-lines', '1-abc.line')
 put(LEFT_LINE, `[module-todo] ${JSON.stringify({ to: 'Coord: ops', words: "row 621's \"review\" $HOME", said_at: '2026-11-30', from: 'Orch: far', ref: '1-abc' })}\n`)
+// A second one under the data root elsewhere: one removal takes both paths.
+const MOVED_LINE = join(moved, 'left-lines', '2-def.line')
+put(MOVED_LINE, `[module-todo] ${JSON.stringify({ to: 'Coord: ops', words: 'the second line', said_at: '2026-11-30', from: 'Orch: far', ref: '2-def' })}\n`)
 put(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'sessions', 's-coord'), `${JSON.stringify({
   role: 'coordinator', name: 'Coord: ops', pid: '501', repo: null, context_percent: 20, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: new Date().toISOString(),
 })}\n`)
@@ -165,8 +168,8 @@ try {
       return ''
     }
   })()
-  check(`${shell}: the pull records the line left for the coordinator, and tells it once`, list.includes("row 621's") && told.length === 1, { list, told, logged })
-  check(`${shell}: the line taken is removed there`, !existsSync(LEFT_LINE), readdirSync(dirname(LEFT_LINE)))
+  check(`${shell}: the pull records each line left for the coordinator, and tells it once`, list.includes("row 621's") && list.includes('the second line') && told.length === 2, { list, told, logged })
+  check(`${shell}: the lines taken are removed under each root`, !existsSync(LEFT_LINE) && !existsSync(MOVED_LINE), [readdirSync(dirname(LEFT_LINE)), readdirSync(dirname(MOVED_LINE))])
   check(`${shell}: the pull stores the row an orchestrator left there`, row?.['name'] === 'Orch: far' && row['machine'] === 'Far', { row, logged })
   // Each push's acknowledgment lands in the inbox of the root its question was read under.
   const sharedInbox = inboxOf(shared)
