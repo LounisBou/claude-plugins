@@ -10401,6 +10401,11 @@ PY
     "$([ -n "$(tmux -L "$CONFSRV" show -gv window-status-separator)" ] && echo yes || echo no)"
   check "the bar, inactive, current and state colours are the chosen ones" "1|1|1|1" \
     "$(tmux -L "$CONFSRV" show -gv status-style | grep -ci 'fg=#ffffff.*bg=#1c1c1c\|bg=#1c1c1c.*fg=#ffffff')|$(tmux -L "$CONFSRV" show -gv window-status-format | grep -ci 'fg=#e4e4e4.*bg=#303030\|bg=#303030.*fg=#e4e4e4')|$(tmux -L "$CONFSRV" show -gv window-status-current-format | grep -ci 'fg=#000000.*bg=#ffd75f\|bg=#ffd75f.*fg=#000000')|$(tmux -L "$CONFSRV" show -gv window-status-format | grep -ci 'fg=#87d7ff')"
+  # home-reload reads the conf again on a live server: a window sizes to the latest client again.
+  tmux -L "$CONFSRV" set -g window-size manual 2>/dev/null
+  tmux -L "$CONFSRV" source-file "$HOMECONF" 2>/dev/null
+  check "a window takes the size of the client used last, so a client a lost link leaves never sets it" "latest" \
+    "$(tmux -L "$CONFSRV" show -gwv window-size 2>/dev/null)"
   # An option the running tmux does not know (extended-keys-format before tmux 3.5, extended-keys
   # and terminal-features before 3.2) must load without an error: the conf is sourced, last so no
   # check above reads the state it leaves, with those options renamed to ones no tmux has, which

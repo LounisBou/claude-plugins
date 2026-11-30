@@ -1,14 +1,16 @@
 // hooks/remote-view.ts
-// A view on this Mac of each remote orchestrator the coordinator knows: one iTerm2 window per
-// remote home server, `ssh <destination> 'zsh -lc "tmux -L <socket> -CC attach -t home"'`, which
-// iTerm2 draws as native tabs. A view is a tmux client and nothing else: it attaches, never
-// starts a server or a session, and closing it only detaches. The coordinator's reading
+// A view on this Mac of each remote orchestrator the coordinator knows: one iTerm2 tab per remote
+// home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home"'`, in the window
+// that holds this Mac's home tabs, never in a window of its own. A view is a plain tmux client and
+// nothing else: it attaches, never starts a server or a session, closing it only detaches, and its
+// tab closes when its ssh ends. A client a lost link leaves on the remote holds nothing back: a
+// home window takes the size of the latest client (home.conf). The coordinator's reading
 // (supervision.ts wakeTick) syncs the views on each tick: a row with no live view opens one, a live
 // view is reused, a view that dropped is opened again while its server runs, with a fresh row or
 // none, a second view of one server is closed. A
 // view is live when this Mac's process table holds its ssh; that same table is what keeps one view
-// per home server, and no view opens while the server lists a control-mode client. The machines
-// are mapped to an ssh destination by one file of the protected root (stateDir), beside the launch
+// per home server. The machines are
+// mapped to an ssh destination by one file of the protected root (stateDir), beside the launch
 // files it decides, written by code only: a machine the rows name and the file does not is looked
 // for among this Mac's ssh aliases and the logins of ~/.env whose name is the machine's, each kept
 // only once ssh to it answers with that machine's host name (a destination given at run time is
@@ -57,19 +59,17 @@ export function destShaped(dest: unknown): dest is string {
 // path holds no character a word break or a quote could change.
 const PATH_SHAPE = /^[A-Za-z0-9._/-]+$/
 
-// How long the check that a home server still runs may take, its client list, and the window's
-// opening.
+// How long the check that a home server still runs may take, and the tab's opening.
 const CHECK_TIMEOUT_MS = 15000
-const CLIENTS_TIMEOUT_MS = 10000
 const OPEN_TIMEOUT_MS = 20000
 const PS_TIMEOUT_MS = 5000
-// A view's lock is held across one table read, one check, one client list and one opening: past
+// A view's lock is held across one table read, one check, one file written and one opening: past
 // their bounds together, its holder was killed.
 const LOCK_STALE_MS = 60000
 
 // After an opening, or a check that did not lead to one, the next try waits this long, doubled
 // at each try that shows no live view, up to the cap: a machine down or a view that dies at once
-// costs one ssh per bound, never a window per tick.
+// costs one ssh per bound, never a tab per tick.
 export const VIEW_RETRY_MS = 30000
 export const VIEW_RETRY_CAP_MS = 10 * 60 * 1000
 
@@ -101,7 +101,7 @@ export function parseMachines(text: string): Machines | string {
 // The remote command of a view: the socket and the session named always, an attach and nothing
 // else, through a login shell, where tmux is on the PATH.
 export function viewCommand(socket: string): string {
-  return `zsh -lc "tmux -L ${socket} -CC attach -t ${VIEW_SESSION}"`
+  return `zsh -lc "tmux -L ${socket} attach -t ${VIEW_SESSION}"`
 }
 
 export function viewArgv(dest: string, socket: string): string[] {
@@ -116,11 +116,6 @@ function readArgv(dest: string, command: string): string[] {
 // Whether the home server still runs: has-session starts nothing on the remote.
 export function checkArgv(dest: string, socket: string): string[] {
   return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION}`)
-}
-
-// The home server's clients, each by its flags: list-clients starts nothing on the remote either.
-export function clientsArgv(dest: string, socket: string): string[] {
-  return readArgv(dest, `tmux -L ${socket} list-clients -F '#{client_flags}'`)
 }
 
 // The home servers a machine runs, each socket name on a line: every `orch-*` tmux server of the
@@ -198,39 +193,76 @@ export function machinesText(machines: Machines): string {
   return JSON.stringify({ version: 1, machines: Object.fromEntries([...machines].sort(([a], [b]) => a.localeCompare(b))) }, null, 2) + '\n'
 }
 
-// A client's flags as the server prints them: words, some with a value, joined by commas.
-const FLAGS_SHAPE = /^[A-Za-z0-9=_-]+(?:,[A-Za-z0-9=_-]+)*$/
-
-// Whether the client list holds a control-mode client: one line of flags per client, nothing when
-// none is attached; null when a line is not a client's flags.
-function controlAttached(stdout: string): boolean | null {
-  if (stdout === '') return false
-  const lines = stdout.replace(/\n$/, '').split('\n')
-  if (!lines.every(line => FLAGS_SHAPE.test(line))) return null
-  return lines.some(line => line.split(',').includes('control-mode'))
+// A word of a shell line, quoted.
+function quoted(word: string): string {
+  return `'${word.replace(/'/g, `'\\''`)}'`
 }
 
-// The launch file iTerm2 runs: the view's ssh in place of the shell, each word quoted.
-export function launchScript(dest: string, socket: string): string {
-  return `#!/bin/sh\nexec ${viewArgv(dest, socket).map(word => `'${word.replace(/'/g, `'\\''`)}'`).join(' ')}\n`
+// The launch file iTerm2 runs: the tab titled with the orchestrator's name, which the remote's own
+// title replaces once attached, then the view's ssh in place of the shell, each word quoted. A name
+// comes from a remote row: no control character of it reaches the terminal.
+export function launchScript(dest: string, socket: string, title: string): string {
+  const shown = title.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+  return `#!/bin/sh\nprintf '\\033]0;%s\\007' ${quoted(shown)}\nexec ${viewArgv(dest, socket).map(quoted).join(' ')}\n`
 }
 
-// The AppleScript that opens the window: iTerm2 runs the launch file, and the application that
-// was in front is put back, so a view never takes the focus.
-export function openScript(path: string): string {
+// The AppleScript that opens the tab, last of the window that holds the most of `homeTtys` (this
+// Mac's home tabs), else of the current window; with no window it fails, and none is made. The tab
+// shown in that window is selected again, and the application that was in front is put back, so a
+// view never takes the focus.
+export function openScript(path: string, homeTtys: readonly string[]): string {
   return [
     'set frontPath to ""',
     'try',
     '  set frontPath to path to frontmost application as text',
     'end try',
-    `tell application "iTerm2" to create window with default profile command "/bin/sh ${path}"`,
+    `set homeTtys to {${homeTtys.map(tty => `"${tty}"`).join(', ')}}`,
+    'tell application "iTerm2"',
+    '  set homeWindow to missing value',
+    '  set mostHeld to 0',
+    '  repeat with w in windows',
+    '    set held to 0',
+    '    repeat with t in tabs of w',
+    '      repeat with s in sessions of t',
+    '        if homeTtys contains ((tty of s) as text) then set held to held + 1',
+    '      end repeat',
+    '    end repeat',
+    '    if held > mostHeld then',
+    '      set mostHeld to held',
+    '      set homeWindow to id of w',
+    '    end if',
+    '  end repeat',
+    '  if homeWindow is missing value then set homeWindow to id of current window',
+    '  tell window id homeWindow',
+    '    set shownTab to current tab',
+    `    create tab with default profile command "/bin/sh ${path}"`,
+    '    try',
+    '      select shownTab',
+    '    end try',
+    '  end tell',
+    'end tell',
     'if frontPath is not "" and frontPath is not (path to application id "com.googlecode.iterm2" as text) then',
     '  tell application frontPath to activate',
     'end if',
   ].join('\n')
 }
 
-export const PS_ARGV = ['ps', '-axww', '-o', 'pid=,command='] as const
+export const PS_ARGV = ['ps', '-axww', '-o', 'pid=,tty=,command='] as const
+
+// A process table line: its pid, its terminal, its command.
+const PS_LINE = /^\s*(\d+)\s+(\S+)\s+(.*)$/
+
+// The terminals of this Mac's home tabs: each tmux client of a home server's home session
+// (iterm_agent.py attach_program) that has one.
+export function localHomeTtys(stdout: string): string[] {
+  const ttys: string[] = []
+  for (const line of stdout.split('\n')) {
+    const m = PS_LINE.exec(line)
+    const client = /^(?:\S*\/)?tmux (?:-u )?-L (\S+) attach -t (\S+)\s*$/.exec(m?.[3] ?? '')
+    if (m && /^ttys\d+$/.test(m[2]!) && client && client[2] === VIEW_SESSION && HOME_SHAPE.test(client[1]!)) ttys.push(`/dev/${m[2]!}`)
+  }
+  return ttys
+}
 
 export type LiveView = { pid: string; dest: string; socket: string }
 
@@ -240,9 +272,9 @@ export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE): Liv
   const head = `${SSH} -t ${SSH_OPTIONS.join(' ')} `
   const views: LiveView[] = []
   for (const line of stdout.split('\n')) {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(line)
-    if (!m || !m[2]!.startsWith(head)) continue
-    const rest = /^(\S+) zsh -lc "tmux -L (\S+) -CC attach -t (\S+)"\s*$/.exec(m[2]!.slice(head.length))
+    const m = PS_LINE.exec(line)
+    if (!m || !m[3]!.startsWith(head)) continue
+    const rest = /^(\S+) zsh -lc "tmux -L (\S+) attach -t (\S+)"\s*$/.exec(m[3]!.slice(head.length))
     if (!rest || rest[3] !== VIEW_SESSION || !DEST_SHAPE.test(rest[1]!) || !socketShape.test(rest[2]!)) continue
     views.push({ pid: m[1]!, dest: rest[1]!, socket: rest[2]! })
   }
@@ -508,15 +540,16 @@ async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: Vie
     taken = true
     const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
     if (!ps || ps.exitCode !== 0) throw new Error('the process table could not be read again')
-    if (liveViews(String(ps.stdout ?? ''), shape).some(live => viewKey(live) === viewKey(view))) return
-    await openChecked($, path, view, memory)
+    const table = String(ps.stdout ?? '')
+    if (liveViews(table, shape).some(live => viewKey(live) === viewKey(view))) return
+    await openChecked($, path, view, localHomeTtys(table), memory)
   }, { tries: 0, staleMs: LOCK_STALE_MS }).catch((err: unknown) => {
     if (taken) throw err
   })
   if (!taken) await logLine($, 'views', `the view of ${view.socket} on ${view.dest} is being opened by another session`)
 }
 
-async function openChecked($: ViewHost, path: string, view: Wanted, memory: ViewsMemory): Promise<void> {
+async function openChecked($: ViewHost, path: string, view: Wanted, homeTtys: readonly string[], memory: ViewsMemory): Promise<void> {
   const ended = `the home server ${view.socket} of ${view.name} runs no more on ${view.dest}: no view is opened`
   const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
   if (checked?.exitCode === 1) {
@@ -529,27 +562,12 @@ async function openChecked($: ViewHost, path: string, view: Wanted, memory: View
     return
   }
   memory.said.delete(ended)
-  if (await heldBack($, view)) return
-  await writeAtomic($, path, launchScript(view.dest, view.socket))
+  await writeAtomic($, path, launchScript(view.dest, view.socket, view.name))
   // ORCHESTRATOR_OSASCRIPT, the launcher's own stand-in (iterm_agent.py OSASCRIPT): a run that must
   // never move the operator's screen names one that opens nothing.
   const osascript = (await $.env.get('ORCHESTRATOR_OSASCRIPT')) || 'osascript'
-  const opened = await $.process.run([osascript, '-e', openScript(path)], { timeoutMs: OPEN_TIMEOUT_MS }).catch(() => null)
+  const opened = await $.process.run([osascript, '-e', openScript(path, homeTtys)], { timeoutMs: OPEN_TIMEOUT_MS }).catch(() => null)
   await logLine($, 'views', opened?.exitCode === 0
     ? `opened a view of ${view.socket} (${view.name}) on ${view.dest}`
     : `iTerm2 did not open the view of ${view.socket} on ${view.dest}${opened?.stderr ? `: ${String(opened.stderr).trim().slice(0, 200)}` : ''}`)
-}
-
-// iTerm2 refuses a second control-mode attach to a server it holds, with a modal that waits for a
-// hand. The process table does not show every view that holds one, so the server is asked for its
-// clients before an opening; a list that cannot be read opens nothing either.
-async function heldBack($: ViewHost, view: Wanted): Promise<boolean> {
-  const listed = await $.process.run(clientsArgv(view.dest, view.socket), { timeoutMs: CLIENTS_TIMEOUT_MS }).catch(() => null)
-  const control = listed?.exitCode === 0 ? controlAttached(String(listed.stdout ?? '')) : null
-  if (control === false) return false
-  const why = !listed ? 'no answer' : listed.exitCode !== 0 ? `exit ${listed.exitCode}` : 'a line is not a client\'s flags'
-  await logLine($, 'views', control
-    ? `a control-mode client is attached to ${view.socket} on ${view.dest}: no second view is opened, tried again later`
-    : `the clients of ${view.socket} on ${view.dest} could not be read (${why}): no view is opened, tried again later`)
-  return true
 }

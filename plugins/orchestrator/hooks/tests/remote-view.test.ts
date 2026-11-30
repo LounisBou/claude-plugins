@@ -9,7 +9,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   PROVEN_FILE,
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
-  MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, clientsArgv, launchScript, liveViews, newViewsMemory, parseMachines, planViews,
+  MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
 } from '../remote-view.ts'
 import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowIsNews, rowSent, rowText, type RemoteRow } from '../remote-row.ts'
@@ -35,18 +35,17 @@ function row(over: Partial<RemoteRow> = {}): RemoteRow {
 
 const machines = (map: Record<string, string> = { iznoserver: 'izno', Minitech: 'me@minitech' }) => JSON.stringify({ version: 1, machines: map })
 
-// A process table line of a view as ps prints it: the argv joined by spaces.
-const psLine = (pid: number, dest: string, socket: string) => `${pid} ${viewArgv(dest, socket).join(' ')}`
+// A process table line of a view as ps prints it: its pid, its terminal, the argv joined by spaces.
+const psLine = (pid: number, dest: string, socket: string) => `${pid} ttys050 ${viewArgv(dest, socket).join(' ')}`
+// A local home tab's tmux client, as the launcher starts it (iterm_agent.py attach_program).
+const homeLine = (pid: number, tty: string, socket: string) => `${pid} ${tty}  /opt/homebrew/bin/tmux -u -L ${socket} attach -t home`
 
 // `opensShow`: an opening puts its view's ssh in the table, as iTerm2 does once it runs the file.
 // `hold`: the check of that socket waits until `release` is called. `rejects`: the check of that
 // socket rejects (a run that timed out). `failWrite`: the launch file of that socket is not renamed.
-// `clients`: what the server's client list prints, nobody attached by default. `clientsRead`: that
-// list's run exits as a dead link does, or rejects.
 type World = {
   live: string[]; servers: Set<string>; unreachable: Set<string>; psFails?: boolean; osaFails?: boolean
   opensShow?: boolean; hold?: string; rejects?: string; failWrite?: string
-  clients?: string; clientsRead?: 'fails' | 'rejects'
   // What `hostname -s` prints through each destination (none: out of reach), and what the listing
   // of each destination's home servers prints (none: out of reach).
   hosts?: Record<string, string>; homes?: Record<string, string>
@@ -101,7 +100,7 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
           for (const p of argv.slice(2)) files.delete(p)
           return ok
         }
-        if (argv[0] === 'ps') return w.psFails ? { exitCode: 1, stdout: '', stderr: 'no' } : { exitCode: 0, stdout: ['1 /sbin/launchd', '77 ssh izno', ...w.live].join('\n') + '\n', stderr: '' }
+        if (argv[0] === 'ps') return w.psFails ? { exitCode: 1, stdout: '', stderr: 'no' } : { exitCode: 0, stdout: ['1 ??       /sbin/launchd', '77 ttys002  ssh izno', ...w.live].join('\n') + '\n', stderr: '' }
         if (argv[0] === '/usr/bin/ssh') {
           const dest = argv[argv.length - 2]!
           const remote = argv[argv.length - 1]!
@@ -115,10 +114,7 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
           if (w.rejects === socket) throw new Error('timed out')
           if (w.unreachable.has(dest)) return { exitCode: 255, stdout: '', stderr: 'timeout' }
           if (!w.servers.has(`${dest}|${socket}`)) return { exitCode: 1, stdout: '', stderr: 'no server running' }
-          if (!argv[argv.length - 1]!.includes(' list-clients ')) return ok
-          if (w.clientsRead === 'rejects') throw new Error('timed out')
-          if (w.clientsRead === 'fails') return { exitCode: 255, stdout: '', stderr: 'timeout' }
-          return { ...ok, stdout: w.clients ?? '' }
+          return ok
         }
         if (argv[0] === 'mv') {
           if (w.failWrite && argv[3]!.includes(w.failWrite)) return { exitCode: 1, stdout: '', stderr: 'denied' }
@@ -143,37 +139,26 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
 
 const opens = (runs: string[][]) => runs.filter(argv => argv[0] === 'osascript')
 const kills = (runs: string[][]) => runs.filter(argv => argv[0] === 'kill')
-// Whether an ssh run is the client list asked right after the check of the same server.
-const listsWhatWasChecked = (argv: string[], before: string[] | undefined) => {
-  const socket = /-L (\S+)/.exec(before?.[before.length - 1] ?? '')?.[1]
-  if (before === undefined || socket === undefined) return false
-  const dest = before[before.length - 2]!
-  return before.join(' ') === checkArgv(dest, socket).join(' ') && argv.join(' ') === clientsArgv(dest, socket).join(' ')
-}
-// Every ssh run, so that none goes unseen. An opening asks its server twice: the client list that
-// directly follows its server's check counts with it, any other one counts of its own.
-const checks = (runs: string[][]) => {
-  const ssh = runs.filter(argv => argv[0] === '/usr/bin/ssh')
-  return ssh.filter((argv, i) => !listsWhatWasChecked(argv, ssh[i - 1]))
-}
+// Every ssh run, so that none goes unseen.
+const checks = (runs: string[][]) => runs.filter(argv => argv[0] === '/usr/bin/ssh')
 
 // --- the command -------------------------------------------------------------------------
 
 test('a view names its socket and its session, attaches and nothing else, and lends the remote nothing', () => {
   const argv = viewArgv('izno', SOCKET)
   expect(argv[0]).toBe('/usr/bin/ssh')
-  expect(argv[argv.length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} -CC attach -t home"`)
+  expect(argv[argv.length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} attach -t home"`)
   expect(argv[argv.length - 2]).toBe('izno')
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
   expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home"`)
-  expect(launchScript('me@minitech', SOCKET)).toBe(`#!/bin/sh\nexec ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}\n`)
+  expect(launchScript('me@minitech', SOCKET, 'Orch: far')).toBe(`#!/bin/sh\nprintf '\\033]0;%s\\007' 'Orch: far'\nexec ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}\n`)
   expect(viewCommand(SOCKET)).not.toMatch(/tmux (?!-L)/)
 })
 
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
-  expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} -CC attach -t home"`])
+  expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home"`])
   expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home"`])
 })
 
@@ -191,7 +176,8 @@ test('the machine file maps labels to destinations, and refuses what is no desti
 })
 
 test('the process table shows the views alone, and no other ssh', () => {
-  const table = [psLine(10, 'izno', SOCKET), '11 ssh -t izno zsh -lc "tmux -L orch-cdc52505 -CC attach -t home"', '12 /usr/bin/ssh izno', psLine(13, 'izno', 'nothome')].join('\n')
+  const table = [psLine(10, 'izno', SOCKET), '11 ttys001 ssh -t izno zsh -lc "tmux -L orch-cdc52505 attach -t home"', '12 ?? /usr/bin/ssh izno', psLine(13, 'izno', 'nothome'),
+    psLine(14, 'izno', OTHER).replace(' attach ', ' -CC attach ')].join('\n')
   expect(liveViews(table)).toEqual([{ pid: '10', dest: 'izno', socket: SOCKET }])
 })
 
@@ -233,9 +219,10 @@ test('a row with no live view opens one, its launch file the view and the front 
   expect(opens(fx.runs).length).toBe(1)
   const script = opens(fx.runs)[0]![2]!
   const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
-  expect(script).toContain(`create window with default profile command "/bin/sh ${path}"`)
+  expect(script).toContain(`create tab with default profile command "/bin/sh ${path}"`)
+  expect(script).not.toContain('create window')
   expect(script).toContain('tell application frontPath to activate')
-  expect(fx.files.get(path)).toBe(launchScript('izno', SOCKET))
+  expect(fx.files.get(path)).toBe(launchScript('izno', SOCKET, 'Orch: far'))
   expect(fx.logged.some(line => line.includes(`opened a view of ${SOCKET}`))).toBe(true)
 })
 
@@ -294,7 +281,7 @@ test('a view that dropped is opened again with no fresh row, while its server ru
   fx.world.live = []
   await syncViews(fx.dollar, [], memory, { now: NOW + 25 * 60 * 60 * 1000 })
   expect(opens(fx.runs).length).toBe(1)
-  expect(fx.files.get(`${STATE}/views/IznoServer-${SOCKET}.sh`)).toBe(launchScript('izno', SOCKET))
+  expect(fx.files.get(`${STATE}/views/IznoServer-${SOCKET}.sh`)).toBe(launchScript('izno', SOCKET, 'Orch: far'))
 })
 
 test('with no row, a server out of reach is tried again, and one that answers it runs no more is forgotten', async () => {
@@ -324,8 +311,8 @@ test('each live orchestrator gets its view: two rows on two servers open two', a
   const fx = fake()
   await syncViews(fx.dollar, [row(), row({ name: 'Orch: mini', machine: 'Minitech', home: OTHER })], newViewsMemory(), { now: NOW })
   expect(opens(fx.runs).length).toBe(2)
-  expect(fx.files.get(`${STATE}/views/IznoServer-${SOCKET}.sh`)).toBe(launchScript('izno', SOCKET))
-  expect(fx.files.get(`${STATE}/views/Minitech-${OTHER}.sh`)).toBe(launchScript('me@minitech', OTHER))
+  expect(fx.files.get(`${STATE}/views/IznoServer-${SOCKET}.sh`)).toBe(launchScript('izno', SOCKET, 'Orch: far'))
+  expect(fx.files.get(`${STATE}/views/Minitech-${OTHER}.sh`)).toBe(launchScript('me@minitech', OTHER, 'Orch: mini'))
 })
 
 test('a tick that comes while a sync runs opens no second view: one opening per server', async () => {
@@ -393,8 +380,8 @@ function lockedFor(age: number) {
   return fx
 }
 
-// 45 s: past core's own 30 s, within the holder's bounds summed (a table read, a check, a client
-// list, an opening).
+// 45 s: past core's own 30 s, within the holder's bounds summed (a table read, a check, the
+// launch file's write, an opening).
 test('a lock its holder may still hold is left to it: nothing is opened', async () => {
   const fx = lockedFor(45000)
   await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
@@ -416,7 +403,7 @@ test('every run under the lock is bounded, and a lock aged by the bounds through
   })
   await syncViews(holder.dollar, [row()], newViewsMemory(), { now: NOW })
   const opening = under.slice(0, under.findIndex(u => u.program === 'osascript') + 1)
-  expect(opening.map(u => u.program)).toEqual(['ps', '/usr/bin/ssh', '/usr/bin/ssh', 'mv', 'osascript'])
+  expect(opening.map(u => u.program)).toEqual(['ps', '/usr/bin/ssh', 'mv', 'osascript'])
   expect(under.filter(u => !(u.timeoutMs! > 0))).toEqual([])
   const fx = lockedFor(opening.reduce((sum, u) => sum + u.timeoutMs!, 0))
   await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
@@ -563,51 +550,43 @@ test('the retry bound doubles at each try and stops at its cap', () => {
   expect(VIEW_RETRY_CAP_MS).toBe(10 * 60 * 1000)
 })
 
-// --- a view already attached --------------------------------------------------------------
+// --- where the view opens, and what never holds it back -------------------------------------
 
-// A client's flags as the server lists them: a control-mode client's, and a plain terminal's.
-const CONTROL = 'attached,focused,control-mode,UTF-8\n'
-const PLAIN = 'attached,focused,UTF-8\n'
-const launched = (files: Map<string, string>) => [...files.keys()].some(p => p.endsWith('.sh'))
-
-test('the client list is read with the options of the check, each client\'s flags and nothing else', () => {
-  expect(clientsArgv('izno', SOCKET)).toEqual([...checkArgv('izno', SOCKET).slice(0, -1), `zsh -lc "tmux -L ${SOCKET} list-clients -F '#{client_flags}'"`])
+test('the local home tabs are the tmux clients of home servers on a terminal, never a view, a server or another session', () => {
+  const table = [
+    homeLine(1, 'ttys001', SOCKET), homeLine(2, 'ttys005', OTHER),
+    `3 ??       tmux -u -L ${SOCKET} -f /p/home.conf new-session -d -s home -n Orch: x`,
+    `4 ??       /opt/homebrew/bin/tmux -u -L ${SOCKET} attach -t home`,
+    '5 ttys007  /opt/homebrew/bin/tmux -u -L default attach -t home',
+    `6 ttys008  /opt/homebrew/bin/tmux -u -L ${SOCKET} attach -t other`,
+    psLine(7, 'izno', SOCKET),
+  ].join('\n')
+  expect(localHomeTtys(table)).toEqual(['/dev/ttys001', '/dev/ttys005'])
 })
 
-test('a server with a control-mode client gets no open though the table shows no view, until that client leaves', async () => {
-  const fx = fake({ clients: PLAIN + CONTROL })
-  const memory = newViewsMemory()
-  await syncViews(fx.dollar, [row()], memory, { now: NOW })
-  expect(opens(fx.runs)).toEqual([])
-  expect(launched(fx.files)).toBe(false)
-  expect(fx.logged.filter(line => line.includes('a control-mode client is attached')).length).toBe(1)
-  fx.world.clients = ''
-  await syncViews(fx.dollar, [row()], memory, { now: NOW + VIEW_RETRY_MS })
-  expect(opens(fx.runs).length).toBe(1)
-})
-
-test('a client that is not in control mode holds no open back, and the list is read last before it', async () => {
-  const fx = fake({ clients: PLAIN })
+test('the view opens as a tab of the window holding the local home tabs, the shown tab selected again', async () => {
+  const fx = fake({ live: [homeLine(80, 'ttys001', 'orch-00000001'), homeLine(81, 'ttys005', 'orch-00000002')] })
   await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
-  const asked = fx.runs.filter(argv => argv[0] === '/usr/bin/ssh' || argv[0] === 'osascript')
-  expect(asked.slice(0, 2)).toEqual([checkArgv('izno', SOCKET), clientsArgv('izno', SOCKET)])
-  expect(asked.map(argv => argv[0])).toEqual(['/usr/bin/ssh', '/usr/bin/ssh', 'osascript'])
+  const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
+  expect(opens(fx.runs)[0]![2]).toBe(openScript(path, ['/dev/ttys001', '/dev/ttys005']))
+  const script = openScript(path, ['/dev/ttys001', '/dev/ttys005'])
+  expect(script).toContain('set homeTtys to {"/dev/ttys001", "/dev/ttys005"}')
+  expect(script).toContain('select shownTab')
+  expect(script).not.toContain('create window')
 })
 
-test('a client list that fails, gets no answer or is not one opens nothing, and says why', async () => {
-  const cases: [Partial<World>, string][] = [
-    [{ clientsRead: 'fails' }, 'exit 255'],
-    [{ clientsRead: 'rejects' }, 'no answer'],
-    [{ clients: 'a login banner\n' }, 'a line is not a client\'s flags'],
-    [{ clients: PLAIN + '\n' }, 'a line is not a client\'s flags'],
-  ]
-  for (const [world, why] of cases) {
-    const fx = fake(world)
-    await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
-    expect(opens(fx.runs)).toEqual([])
-    expect(launched(fx.files)).toBe(false)
-    expect(fx.logged.filter(line => line.includes(`the clients of ${SOCKET} on izno could not be read (${why})`)).length).toBe(1)
-  }
+test('the tab\'s title is the orchestrator\'s name, quoted for the shell and holding no control character', () => {
+  const script = launchScript('izno', SOCKET, 'Orch: l\'été\u0007\u001b]0;x\n')
+  expect(script.split('\n')[1]).toBe(`printf '\\033]0;%s\\007' 'Orch: l'\\''été]0;x'`)
+})
+
+// The server's clients are the remote's own affair: a control-mode client a dead ssh left holds
+// nothing back, and no list of clients is read.
+test('an opening asks its server whether it runs and nothing else, whatever clients it holds', async () => {
+  const fx = fake()
+  await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
+  expect(checks(fx.runs)).toEqual([checkArgv('izno', SOCKET)])
+  expect(opens(fx.runs).length).toBe(1)
 })
 
 // --- the row's home ----------------------------------------------------------------------
