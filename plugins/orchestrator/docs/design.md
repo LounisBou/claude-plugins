@@ -780,7 +780,7 @@ Closed without a change, with the reason:
 - Two transcripts born in the same instant tie on their path: the launcher launches one session at a time and waits seconds for the host on its tty, so two births inside the filesystem's timestamp resolution are not a case it makes.
 - An empty `permissionMode` string is read as absent: the host writes a mode name, and a value that says nothing is judged as unread, which refuses the launch the same way (section 29).
 - The dry run's stdout does not tell « no catalogue » from « empty default »: the stderr line is that reading, and the suite reads both streams.
-- `ORCHESTRATOR_PS_TABLE` is honoured on a live run: every `ORCHESTRATOR_*` override is read the same way and is the suite's door and the operator's alike, and a guard on one of them would be a false comfort about the rest.
+- `ORCHESTRATOR_PS_TABLE` is honoured on a live run, read like every `ORCHESTRATOR_*` override, with no guard on the reading. It is also one of `TEST_SIGNS` (`iterm_agent.py`): to the tmux guard a run carrying it is a test run, which that guard keeps out of the user's tmux directory (`refuse_socket_outside_test`, `refuse_server_outside_test`).
 - `list` spends up to ten seconds on a tty whose process table does not answer: the bound is on `ps`, a tty that does not exist answers at once with nothing, and the wait has not been observed.
 
 ## 46. An app that stops answering is named, not waited on

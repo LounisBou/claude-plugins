@@ -3490,6 +3490,11 @@ class TmuxError(Exception):
     """A tmux call that never finished: the cause, in words."""
 
 
+class GuardRefusal(BaseException):
+    """The test guard's refusal of a tmux server, its message the reason. Neither a SystemExit
+    nor an Exception, which the best-effort readers catch: a refused command exits non-zero."""
+
+
 def tmux_call(args, env=None):
     """One tmux call, in UTF-8 whatever the caller's locale says: under a C locale tmux
     hands back every byte past ASCII as `_`, the host's activity glyph included, and stores
@@ -3498,6 +3503,8 @@ def tmux_call(args, env=None):
     runnable. `env` replaces the caller's environment, for a call that starts a server."""
     if list(args[:1]) == ["-L"]:
         refuse_server_outside_test(args[1])
+    else:
+        refuse_callers_server_outside_test()
     try:
         return subprocess.run([TMUX_BIN, "-u"] + list(args), capture_output=True, text=True,
                               timeout=PROBE_TIMEOUT, env=env, start_new_session=CHILDREN_APART)
@@ -4206,22 +4213,29 @@ def in_test_run():
     return any(os.environ.get(name) for name in (TEST_TMUX_ROOT,) + TEST_SIGNS)
 
 
-def home_socket_path(socket):
-    """The file tmux listens on for the server `socket`, where tmux itself puts it. In a test
-    run a file is refused outside the marked directory (TEST_TMUX_ROOT), and, with no marker,
-    in tmux's default directory, the user's."""
-    tmpdir = os.environ.get("TMUX_TMPDIR")
-    path = os.path.join(tmpdir or "/tmp", "tmux-%d" % os.getuid(), socket)
+def refuse_socket_outside_test(path, placed, source):
+    """In a test run, refuse the socket file `path` outside the marked directory (TEST_TMUX_ROOT)
+    and, with no marker, in tmux's default directory, the user's. `placed` is false for a path no
+    variable led to, refused whatever it reads; `source` says which variable did, and its value."""
     root = os.environ.get(TEST_TMUX_ROOT)
     if root:
-        if not (tmpdir and under(os.path.realpath(root), os.path.realpath(path))):
-            die("tmux: refused: this test run's sockets live under %s=%s, and %s is outside it "
-                "(TMUX_TMPDIR=%s)" % (TEST_TMUX_ROOT, root, path, tmpdir or "unset"))
-    elif in_test_run() and (not tmpdir or under(
+        if not (placed and under(os.path.realpath(root), os.path.realpath(path))):
+            why = ("tmux: refused: this test run's sockets live under %s=%s, and %s is outside "
+                   "it (%s)" % (TEST_TMUX_ROOT, root, path, source))
+            raise GuardRefusal(why)
+    elif in_test_run() and (not placed or under(
             os.path.realpath("/tmp/tmux-%d" % os.getuid()), os.path.realpath(path))):
-        die("tmux: refused: this test run took no tmux directory of its own (own_tmux_root, "
-            "tests/e2e-host.sh), and %s is in the user's (TMUX_TMPDIR=%s)"
-            % (path, tmpdir or "unset"))
+        why = ("tmux: refused: this test run took no tmux directory of its own (own_tmux_root, "
+               "tests/e2e-host.sh), and %s is in the user's (%s)" % (path, source))
+        raise GuardRefusal(why)
+
+
+def home_socket_path(socket):
+    """The file tmux listens on for the server `socket`, where tmux itself puts it; refused in a
+    test run where refuse_socket_outside_test says."""
+    tmpdir = os.environ.get("TMUX_TMPDIR")
+    path = os.path.join(tmpdir or "/tmp", "tmux-%d" % os.getuid(), socket)
+    refuse_socket_outside_test(path, bool(tmpdir), "TMUX_TMPDIR=%s" % (tmpdir or "unset"))
     return path
 
 
@@ -4232,8 +4246,20 @@ def refuse_server_outside_test(socket):
         return
     path = home_socket_path(socket)
     if not os.path.isdir(os.environ.get("TMUX_TMPDIR", "")):
-        die("tmux: refused: this test run's TMUX_TMPDIR is no directory, and tmux would look "
-            "for %s under /tmp instead of %s" % (socket, path))
+        why = ("tmux: refused: this test run's TMUX_TMPDIR is no directory, and tmux would look "
+               "for %s under /tmp instead of %s" % (socket, path))
+        raise GuardRefusal(why)
+
+
+def refuse_callers_server_outside_test():
+    """The same refusal for a call that names no server: tmux takes it to the file TMUX names,
+    and, when TMUX names none, to the server `default`, looked for as -L would. Like the two
+    it calls, it refuses nothing outside a test run."""
+    named = os.environ.get("TMUX", "").split(",")[0]
+    if named:
+        refuse_socket_outside_test(named, True, "TMUX=%s" % os.environ["TMUX"])
+    else:
+        refuse_server_outside_test("default")
 
 
 def home_answers(socket):
@@ -9233,4 +9259,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except GuardRefusal as refusal:
+        # Said here, where no reader holds stderr back.
+        die(str(refusal))
