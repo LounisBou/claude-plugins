@@ -3464,12 +3464,18 @@ pathlib.Path('$HOLDTYPED').write_text(re.sub(r'(\u276f.)\\\\n', r'\1not sent yet
   AIHBOX="$HOLDTYPED"; aih_reset; AIHBOX="$HOLDKEPT_BOX"
   HOLDOWN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 pane_id)"
   printf '{"tab_id":"agent-tab","tty":"/dev/ttys999","owner":"%s"}\n' "$HOLDOWN" > "$AUDSTATE/chains/${AIH0##*/}.jsonl"
+  HOLDWIN="tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 0 window_id)"
+  printf '/dev/ttys950 claude --name Orch: parent\n' >> "$WORK/ps-aih.txt"
+  printf '{"tab_id":"%s","tty":"%s","owner":"S-PARENT","resident":true}\n' "$HOLDWIN" "$AIH0" > "$AUDSTATE/chains/ttys950.jsonl"
+  parent_entry() { jq -r '"\(.tty) \(.tab_id) \(.owner) \(.resident)"' "$AUDSTATE/chains/ttys950.jsonl"; }
   HOLDSPAWN=$(aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto)
   HOLDS=$(pane_of 3 pane_tty); HOLDSP=$(pane_of 3 pane_id)
   HOLDFLIGHT="$AUDSTATE/succession/Orch: x.flight.json"
   check "an orchestrator's successor spawn records the succession in flight, and hands it the chain" \
     "0|no-app|$AIH0 $HOLDS s-aud false|1" \
     "$HOLDSPAWN|$(jq -r '"\(.from) \(.to) \(.session) \(.landed)"' "$HOLDFLIGHT")|$(grep -c ttys999 "$AUDSTATE/chains/${HOLDS##*/}.jsonl")"
+  check "the entry naming its tab in its own orchestrator's chain follows the successor" \
+    "$HOLDS tmux:$AIHDIR/tmux-$(id -u)/$AIHSRV:$(pane_of 3 window_id) S-PARENT true" "$(parent_entry)"
   hold_succ() { aih_env ORCHESTRATOR_SELF_TTY="$HOLDS" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$HOLDSP" "$@"; }
   hold_pred() { aih_env ORCHESTRATOR_SELF_TTY="$AIH0" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$(pane_of 0 pane_id)" "$@"; }
   hold_say() { aih_env bash "$ROOT/skills/orchestrator/scripts/succession.sh" "$@" --name 'Orch: x'; }
@@ -3508,6 +3514,7 @@ print('checkout %s' % (','.join(touched) or 'untouched'))" 2>/dev/null)
   check "the predecessor closes its successor: its chain back under its own key, the succession over, no checkout touched" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two|$HOLDOWN|true" \
     "$(printf '%s\n' "$HOLDCLOSE" | grep -cx "closed 1 session on $HOLDS")|$(printf '%s\n' "$HOLDCLOSE" | grep -cx 'checkout untouched')|$(aih_bar)|$(jq -r 'select(.tty == "/dev/ttys999") | .owner' "$AUDSTATE/chains/${AIH0##*/}.jsonl")|$(jq -r .landed "$HOLDFLIGHT")"
+  check "and comes back to the predecessor once its cancelled successor is closed" "$AIH0 $HOLDWIN S-PARENT true" "$(parent_entry)"
   # Released, a succession runs to its end; a hold said at the last moment, once every wait is over,
   # still keeps the window.
   hold_say release 'the tests are over' > /dev/null
@@ -6995,6 +7002,48 @@ except SystemExit as exc:
 " 2>/dev/null)
 check "a hold ends a takeover's wait for the predecessor's handed over" "exit 3 after 1 poll(s)" "$res"
 
+# A close of a succession's predecessor, a tab's successor closing it: his hold, said while the
+# close waits on the text in the box or once that wait is over, keeps the tab. And the close of a tab
+# that shows a home server records the succession as over.
+HOLDCL="$WORK/hold-close-unit"
+hold_close_sim() { ORCHESTRATOR_STATE_DIR="$HOLDCL/$1" ORCHESTRATOR_INPUT_WAIT=4 ipy "
+import subprocess
+ia.node_answer(ia.SUCCESSION_STATE, ('fly', 'Orch: x', '/dev/ttys966', '/dev/ttys967', 's-pred', '', '', '', ''))
+def say():
+    subprocess.run(['bash', '$ROOT/skills/orchestrator/scripts/succession.sh', 'hold', 'stop', '--name', 'Orch: x'], capture_output=True, check=True)
+reads, closed = [], []
+class Tab:
+    def prompt_lines(self, tty):
+        reads.append(1)
+        if len(reads) == 1:
+            say()
+        return ['─' * 40, '❯\u00a0not sent yet', '─' * 40]
+ia.INPUT_POLL = 0.2
+ia.pane_tab_tty = lambda tty: tty
+ia.close_host_tty = lambda tty: ('orch-h' if '$1' == 'home' else None, [], tty)
+ia.terminal_for = lambda tty: Tab()
+ia.take_predecessors_place = lambda *a: None
+ia.read_order = lambda: None
+ia.host_cli_on = lambda tty: None
+ia.host_cli_cwd = lambda tty: None
+ia.host_clis_on = lambda tty, strict=False: [] if '$1' == 'home' else ['1']
+ia.conversation_of = lambda tty: ''
+ia.close_tab = lambda tty, expect: closed.append(tty)
+ia.close_home_tab = lambda tty, *a: closed.append(tty)
+if '$1' == 'after':
+    ia.await_unsent = lambda *a, **k: say() or False
+code = 0
+try:
+    ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))
+except SystemExit as exc:
+    code = exc.code
+print('exit=%s closed=%d early=%d' % (code, len(closed), len(reads) < 3))" 2>&1; }
+hold_closed() { res=$(hold_close_sim "$1"); printf '%s|%s' "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his hold on this succession: « stop »')" "$(printf '%s\n' "$res" | grep '^exit=')"; }
+check "a hold said while the close of a predecessor waits on his box ends that wait at once, the tab kept" \
+  "1|exit=3 closed=0 early=1" "$(hold_closed during)"
+check "and one said once that wait is over still keeps the tab" "1|exit=3 closed=0 early=1" "$(hold_closed after)"
+check "the close of a predecessor's tab that shows a home server records the succession as over" "0|exit=0 closed=1 early=1|true" \
+  "$(hold_closed home)|$(jq -r .landed "$HOLDCL/home/succession/Orch: x.flight.json")"
 # A takeover kills its predecessor only on its « handed over », read on its transcript after the
 # « takeover confirmed » it answers, or on a transcript left idle; it never claims a hand-over it
 # did not read, and it waits while the predecessor still writes.
