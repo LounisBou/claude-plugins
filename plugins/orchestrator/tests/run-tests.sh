@@ -10965,14 +10965,19 @@ if command -v tmux >/dev/null 2>&1; then
   check "three quick clicks on a marker move three tabs" "4" "$(tabwait 4)"
 
   # The gap between two tabs is outside every range, as a marker is. One is clicked on each side of
-  # the current tab, then the tab beside the second, which shows the clicks do arrive.
+  # the current tab, then the tab beside the second, which shows the clicks do arrive. tmux 3.4 ends
+  # each range one column late (format-draw.c, `cx + 1`), on the separator's first column, which is
+  # that tab's there: the gap is widened to two columns, and the second one is clicked.
   tabgap() { tabbar | awk -v name="$1" '{ print index($0, name) - 3 }'; }  # the column left of that tab's block
+  tabsep=$(tabsrv show -gwv window-status-separator)
+  tabsrv set -gw window-status-separator '  '
   tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
   gapleft=$(tabgap Tab-07); gapright=$(tabgap Tab-08)
   tabclick "$gapleft"; sleep 0.5; w1=$(tabcur); sleep 0.2
   tabclick "$gapright"; sleep 0.5; w2=$(tabcur); sleep 0.2
   tabclick $((gapright + 2)); w3=$(tabwait 8)
   check "a click on a gap between two tabs moves nothing, one on the tab beside it selects it" "7|7|8" "$w1|$w2|$w3"
+  tabsrv set -gw window-status-separator "$tabsep"
 
   tabselect 7 '^<.*Tab-07.*>$'
   tabmouse 64 0; w1=$(tabwait 6); tabmouse 65 79; w2=$(tabwait 7)
