@@ -1961,6 +1961,12 @@ def chain_path(tty):
     return os.path.join(CHAINS_DIR, os.path.basename(tty) + ".jsonl")
 
 
+def chain_tty(name):
+    """The tty the chain file `name` stands for: /dev/<name>, a number being a Linux pty's."""
+    stem = name[:-len(".jsonl")]
+    return ("/dev/pts/" if stem.isdigit() else "/dev/") + stem
+
+
 def chain_read(tty):
     """The chain as a list of {"tab_id", "tty"}; empty when absent or unreadable. A chain
     that cannot be read anchors on the orchestrator itself, which is where the first agent
@@ -2051,7 +2057,7 @@ def chain_prune(keep):
     for name in os.listdir(CHAINS_DIR):
         if not name.endswith(".jsonl"):
             continue
-        tty = "/dev/" + name[:-len(".jsonl")]
+        tty = chain_tty(name)
         if tty in keep:
             continue
         if not chain_owner_lives(tty, live):
@@ -4987,9 +4993,10 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False):
 SUCCESSION_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "succession-state.ts")
 SUCCESSION_SCRIPT = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "orchestrator", "scripts", "succession.sh"))
-# What the takeover, or the close of a predecessor, in progress watches: (command, orchestration,
-# the hold's file), or None.
+# What the takeover, or the close of a predecessor, in progress watches, or None: the hold and the
+# flight of an orchestration (watch_hold), and what he types in this session's own tab (watch_own_tab).
 HOLD_WATCH = None
+OWN_WATCH = None
 
 
 def read_succession(what, *argv):
@@ -5005,26 +5012,122 @@ def held_words(hold):
     return "his hold on this succession: « %s » (recorded %s)" % (hold["words"], hold["at"])
 
 
-def watch_hold(what, name, path):
-    """Watch the hold of `name` at `path` from here on, and refuse at once where it stands; an
-    empty path watches nothing."""
-    global HOLD_WATCH
-    HOLD_WATCH = (what, name, path) if path else None
+def file_stamp(path):
+    """What tells that the file at `path` changed, or None when there is none."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+
+def cancelled_in_air(flight):
+    """Whether `flight` is still in the air and his hold cancelled it."""
+    return bool(flight and not flight["landed"] and flight.get("cancelled"))
+
+
+def watch_hold(what, name, path=None):
+    """Watch the hold of the orchestration `name`, at `path` when already read, and its flight from
+    here on, and refuse at once where one stands against this session; no name watches nothing."""
+    global HOLD_WATCH, OWN_WATCH
+    HOLD_WATCH = OWN_WATCH = None
+    if name:
+        HOLD_WATCH = {"what": what, "name": name, "tty": self_tty() or "", "seen": None,
+                      "hold": path or read_succession(what, "read", name)["holdPath"],
+                      "flight": read_succession(what, "flight", name)["flightPath"]}
     check_hold()
 
 
-def check_hold():
-    """Refuses, nothing closed (UNSENT_EXIT), once the watched hold stands."""
-    if HOLD_WATCH is None or not os.path.lexists(HOLD_WATCH[2]):
-        return
-    what, name, _ = HOLD_WATCH
-    hold = read_succession(what, "read", name)["hold"]
-    if hold is None:
-        return
-    print("ERROR: %s: refused: %s. The predecessor's tab is kept, nothing was closed: run `bash %s "
-          "hold \"<those words>\"` and do what it prints" % (what, held_words(hold), SUCCESSION_SCRIPT),
-          file=sys.stderr)
+def refuse_watched(what, why):
+    """The refusal of the watched command, nothing closed (UNSENT_EXIT)."""
+    print("ERROR: %s: refused: %s" % (what, why), file=sys.stderr)
     sys.exit(UNSENT_EXIT)
+
+
+def check_hold():
+    """Refuses, nothing closed, once the watched hold stands, once this session is the cancelled
+    successor of the watched flight, or once he typed in its own tab (check_own_tab)."""
+    watch = HOLD_WATCH
+    if watch is not None:
+        what, name = watch["what"], watch["name"]
+        hold = read_succession(what, "read", name)["hold"] if os.path.lexists(watch["hold"]) else None
+        if hold is not None:
+            refuse_watched(what, "%s. The predecessor's tab is kept, nothing was closed: run `bash "
+                           "%s hold \"<those words>\"` and do what it prints (`release` alone "
+                           "lifts it)" % (held_words(hold), SUCCESSION_SCRIPT))
+        # The cancel outlives the release: the flight is read again only when its file changed.
+        stamp = file_stamp(watch["flight"])
+        if stamp != watch["seen"]:
+            flight = read_succession(what, "flight", name)["flight"]
+            if cancelled_in_air(flight) and watch["tty"] \
+                    and os.path.basename(flight["to"]) == os.path.basename(watch["tty"]):
+                refuse_watched(what, "this successor was cancelled by %s, and its release does not "
+                               "resume it. The predecessor's tab is kept, nothing was closed: your "
+                               "predecessor closes this one" % held_words(flight["cancelled"]))
+            watch["seen"] = stamp
+    check_own_tab()
+
+
+def read_up_to(path):
+    """The time up to which the session of the transcript `path` has read: its last tool result
+    written before this command started, else the command's start. What he queued since is unread."""
+    try:
+        lines, _ = conversation_tail.read_tail(path)
+    except OSError:
+        return LAUNCHED
+    read = []
+    for line in lines:
+        if '"tool_result"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+            content = entry["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if entry.get("type") == "user" and not entry.get("isSidechain") and isinstance(content, list) \
+                and any(isinstance(part, dict) and part.get("type") == "tool_result" for part in content):
+            moment = conversation_tail.stamp(entry)
+            if moment is not None and moment.timestamp() <= LAUNCHED:
+                read.append(moment.timestamp())
+    return max(read) if read else LAUNCHED
+
+
+def watch_own_tab(what):
+    """Watch what he types in this session's own tab from here on: the session runs this command in
+    the foreground and reads none of it before the command returns."""
+    global OWN_WATCH
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    path = transcript_of_session(session) if session else None
+    if not path:
+        print("%s: no transcript of this session was found: what he types in this tab while the "
+              "command runs is not read" % what, file=sys.stderr)
+        return
+    OWN_WATCH = {"what": what, "path": path, "since": read_up_to(path), "seen": None}
+    check_own_tab()
+
+
+def check_own_tab():
+    """Refuses, nothing closed, once his input in this session's own tab waits unread: the command
+    returns, so the session reads it, a stop included."""
+    watch = OWN_WATCH
+    if watch is None:
+        return
+    stamp = file_stamp(watch["path"])
+    if stamp is not None and stamp == watch["seen"]:
+        return
+    what = watch["what"]
+    inputs = operator_inputs(watch["path"])
+    if inputs is None:
+        refuse_watched(what, "this session's transcript cannot be read, so whether he typed in this "
+                       "tab is not known: nothing was closed")
+    unread = [text for at, text in inputs if at > watch["since"]]
+    if unread:
+        refuse_watched(what, "he typed in this tab and this session has not read it: «%s». Nothing "
+                       "was closed. Read it: if it stops, holds or cancels the succession, run `bash "
+                       "%s hold \"<those words>\"` and do what it prints; else run this command again"
+                       % (" ⏎ ".join(UNPRINTABLE.sub("?", part)
+                                     for part in "\n".join(unread).split("\n")), SUCCESSION_SCRIPT))
+    watch["seen"] = stamp
 
 
 def watched(lines_of):
@@ -5035,11 +5138,30 @@ def watched(lines_of):
     return read
 
 
+def await_own_box(what, tty, lines_of):
+    """Wait, before a successor's kill, until its own prompt on `tty` holds nothing he typed and
+    has not sent; a screen that cannot be read, or shows no prompt box, holds the kill on nothing."""
+    def read():
+        check_hold()
+        try:
+            return prompt_text(lines_of) or ""
+        except Exception:
+            return ""
+    await_unsent(what, tty, read)
+
+
 def refuse_held_spawn(name):
+    """No successor starts under his hold, nor beside one his hold cancelled that still runs."""
     hold = read_succession("spawn", "read", name)["hold"]
     if hold is not None:
         die("spawn: refused: %s: no successor starts until he releases it (`bash %s release "
             "\"<his words>\"`)" % (held_words(hold), SUCCESSION_SCRIPT))
+    flight = read_succession("spawn", "flight", name)["flight"]
+    if cancelled_in_air(flight) and host_cli_on(flight["to"]) \
+            and live_name_on(flight["to"]) in ("", name):
+        die("spawn: refused: the successor on %s, cancelled by %s, still runs: close it first with "
+            "close --tty %s --expect-title \"%s\"" % (flight["to"], held_words(flight["cancelled"]),
+                                                      flight["to"], name))
 
 
 def record_flight(term, own, new, tab_id, name):
@@ -5047,16 +5169,19 @@ def record_flight(term, own, new, tab_id, name):
     session, and the chain's keys and tab ids a cancel hands back. A failure is said, the spawn
     stands: his hold still refuses the takeover."""
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    unflown = ("his hold still refuses the takeover and a close of the orchestrator, a cancel hands "
+               "nothing back by itself, and no hook rests the successor")
     if not own or not session:
+        print("spawn: the succession in flight was not recorded (this session's %s is not known): %s"
+              % ("tty" if not own else "id", unflown), file=sys.stderr)
         return
     try:
         node_answer(SUCCESSION_STATE, ("fly", name, own, new, session, term.owner(own) or "",
                                        term.identity(new, fresh=True)[0] or "",
                                        term.identity(own)[1] or "", tab_id or ""))
     except Exception as exc:
-        print("spawn: the succession in flight was not recorded (%s): his hold still refuses the "
-              "takeover, and a cancel hands nothing back by itself" % (str(exc) or type(exc).__name__),
-              file=sys.stderr)
+        print("spawn: the succession in flight was not recorded (%s): %s"
+              % (str(exc) or type(exc).__name__, unflown), file=sys.stderr)
 
 
 def land_succession(name):
@@ -5207,7 +5332,9 @@ def cmd_takeover(args):
     # His hold, read now, at every poll of the waits below and just before the kill: said in
     # either tab, it ends the takeover wherever it is. `hold` writes under the session's name.
     holder = live or stable_title(pred.name)
-    watch_hold("takeover", holder, read_succession("takeover", "read", holder)["holdPath"])
+    watch_hold("takeover", holder)
+    # What he types in this tab meanwhile reaches the session only once this command returns.
+    watch_own_tab("takeover")
     # The predecessor may still be writing its last turn: its « handed over », or a transcript
     # left idle, comes before the kill, and the line says which was seen.
     print(await_handover(args.tty))
@@ -5266,6 +5393,7 @@ def cmd_takeover(args):
     own_owner = tmux_owner()
     pred_owner = ("tmux:%s:%s" % (os.environ.get("TMUX", "").split(",")[0], pred.pane)
                   if own_owner else "")
+    await_own_box("takeover", own, lambda: captured(mine.pane))
     check_hold()
     term.kill(pred.window, "takeover")
     if host:
@@ -5613,7 +5741,7 @@ def chain_holders():
         return held
     for name in sorted(os.listdir(CHAINS_DIR)):
         if name.endswith(".jsonl"):
-            tty = "/dev/" + name[:-len(".jsonl")]
+            tty = chain_tty(name)
             for e in chain_read(tty):
                 held.setdefault(e["tab_id"], tty)
     return held
@@ -8119,14 +8247,24 @@ def cmd_close(args):
     args.tty = pane_tab_tty(args.tty)
     socket, listed, host_tty = close_host_tty(args.tty)
     # A side of a succession in flight: under his hold its predecessor is kept, and the close of
-    # its successor takes back what it was handed. Read for an orchestrator's close alone.
-    flying = {"side": None}
-    watch_hold("close", "", "")
-    if not args.expect or stable_title(args.expect).startswith(ORCH_ROLE):
-        flying = read_succession("close", "closing", host_tty)
+    # its successor takes back what it was handed. Read whatever title the line gives.
+    flying = read_succession("close", "closing", host_tty)
     if flying["side"] == "predecessor":
-        watch_hold("close", flying["flight"]["name"], flying["holdPath"])
-    cancelled = flying["side"] == "successor" and flying["hold"] is not None
+        watched_name = flying["flight"]["name"]
+    elif flying["side"] is None:
+        # No flight in the air names this tty: his hold is found by the orchestrator it runs.
+        named = live_name_on(host_tty) or stable_title(args.expect)
+        watched_name = named if named.startswith(ORCH_ROLE) else ""
+    else:
+        watched_name = ""
+    watch_hold("close", watched_name)
+    own = self_tty() or ""
+    # A successor closing its predecessor's tab: what he types in its own tab ends it too.
+    succeeding = (flying["side"] == "predecessor" and bool(own)
+                  and os.path.basename(flying["flight"]["to"]) == os.path.basename(own))
+    if succeeding:
+        watch_own_tab("close")
+    cancelled = flying["side"] == "successor" and bool(flying["hold"] or flying["flight"].get("cancelled"))
     if socket or terminal_for(args.tty) is ITERM:
         take_predecessors_place(args.tty, "close")
         # Once the tab is gone nothing says where it was.
@@ -8158,6 +8296,8 @@ def cmd_close(args):
     if guarded and not socket and isinstance(terminal_for(host_tty), TmuxTerminal):
         terminal_for(host_tty).close_refusals("close", args.tty, args.expect)
     typed = guarded and await_unsent("close", args.tty, watched(lines_of))
+    if succeeding:
+        await_own_box("close", own, lambda: terminal_for(own).prompt_lines(own))
     check_hold()
     # An orchestrator's conversation is read before the kill and printed after the contract
     # line, and any session's where the operator typed during the close: what he sent is in it.
