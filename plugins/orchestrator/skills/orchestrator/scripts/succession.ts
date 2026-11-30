@@ -1,6 +1,11 @@
 // succession — the takeover, read from the state alone (decision 0007).
 //
 //   succession.sh takeover <dispatch record> [--tty <predecessor's tty>] [--name "<Orch: x>"] [--session <id>] [--worktree <dir>]
+//   succession.sh hold|release "<his words>" [--name "<Orch: x>"]
+//
+// `hold` records his word to stop, cancel or hold a succession and prints what the session that ran it
+// does; `release`, with his words, alone lifts it (hooks/succession-hold.ts). While it stands, a takeover
+// from a predecessor still there takes nothing over and exits 3.
 //
 // One owner per fact: the dispatch record's rows hold the work (state, blocker, note, verdict line),
 // the to-do list holds the operator's words and the rows each item turned into, the round his
@@ -48,8 +53,9 @@ import { fileURLToPath } from 'node:url'
 import { chainPath, parseChain } from '../../../core/chain-entries.ts'
 import { DECK_FILE, parseDeck } from '../../../core/deck.ts'
 import { ROUND_ARCHIVE_DIR, ROUND_DIR } from '../../../core/orchestration.ts'
-import { readText, update, writeAtomic } from '../../../core/store.ts'
+import { readText, update, withLock, writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo } from '../../../hooks/pr-file-format.ts'
+import { flightPath, heldBy, holdPath, keepsOn, parseFlight, parseHold, standsDown, type Flight, type Hold } from '../../../hooks/succession-hold.ts'
 import { configDir, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
 import { setting } from '../../../core/env.ts'
@@ -1031,7 +1037,69 @@ export function carryTodos(state: string, before: string, successor: string): st
   return `takeover: ${open.length} open to-do of ${before} appended to the list of ${successor}, numbered after its own`
 }
 
+export const HOLD_USAGE = 'usage: succession.sh hold|release "<his words>" [--name "<Orch: x>"]'
+
+/** The launcher beside this script. */
+const LAUNCHER = join(here, '..', '..', 'iterm-agents', 'scripts', 'iterm-agent.sh')
+
+// His words inside a double-quoted argument of a line a session is to run: nothing the shell reads there.
+const quotable = (words: string): string => words.replace(/["`$\\]/g, "'")
+
+/** What the successor of a held succession does. */
+export const standDownText = (hold: Hold): string =>
+  `You stand down: take over, close and dispatch nothing, and close no to-do of his. Send your predecessor one message: « succession held: run \`succession.sh hold "${quotable(hold.words)}"\` from your skill's scripts and do what it prints ». Tell him in one line and end the turn: your predecessor closes this tab.`
+
+/** What the session that ran `hold` does, by its place in the succession in flight. */
+export function holdText(name: string, hold: Hold, flight: Flight | undefined, session: string): string {
+  const stands = `succession held for ${name}: ${heldBy(hold)}. Kept apart from the to-do list, it stands until \`${join(here, 'succession.sh')} release "<his words>"\`; meanwhile no session spawns a successor or closes its predecessor.`
+  if (keepsOn(hold, flight, session)) {
+    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with \`bash ${LAUNCHER} close --tty ${flight?.to} --expect-title "${name}"\`; your agents come back to you. Tell him in one line.`
+  }
+  if (standsDown(hold, flight, session)) return `${stands}\n${standDownText(hold)}`
+  return `${stands}\nNo successor is in flight: whoever orchestrates now goes on, and spawns no successor. Tell him in one line.`
+}
+
+const holdOf = (state: string, name: string): Hold | undefined => parseHold(readText(holdPath(state, name)))
+const flightOf = (state: string, name: string): Flight | undefined => parseFlight(readText(flightPath(state, name)))
+
+/** `hold` and `release`: the one writer of his hold. A hold already there keeps its words. */
+function holdCommand(command: 'hold' | 'release', rest: readonly string[], env: Env, io: Io, now: Date): number {
+  const [words = '', flag, value, ...more] = rest
+  const named = flag === '--name' && value !== undefined && more.length === 0
+  if (words.trim() === '' || words.startsWith('--') || (flag !== undefined && !named)) {
+    io.err(`succession: ${command} records his words, as he said them (${HOLD_USAGE})\n`)
+    return 2
+  }
+  const name = named ? orchForm(value) : sessionOrchestration(env)
+  if (name === '') {
+    io.err('succession: this session is no orchestration: pass --name "<Orch: x>"\n')
+    return 2
+  }
+  const state = stateRoot(env)
+  const path = holdPath(state, name)
+  if (command === 'release') {
+    if (holdOf(state, name) === undefined) {
+      io.out(`no hold on the succession of ${name}.\n`)
+      return 0
+    }
+    withLock(path, () => rmSync(path, { force: true }))
+    io.out(`succession of ${name} released by his word: « ${words.trim()} ». A succession may start again; a successor cancelled meanwhile is not resumed.\n`)
+    return 0
+  }
+  const made: Hold = { v: 1, words: words.trim(), at: `${now.toISOString().slice(0, 19)}Z` }
+  const hold = withLock(path, () => {
+    const standing = holdOf(state, name)
+    if (standing !== undefined) return standing
+    writeAtomic(path, `${JSON.stringify(made)}\n`)
+    return made
+  })
+  io.out(`${holdText(name, hold, flightOf(state, name), setting(env, 'CLAUDE_CODE_SESSION_ID') ?? '')}\n`)
+  return 0
+}
+
 export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { cwd: process.cwd(), now: () => new Date() }): number {
+  const [first] = argv
+  if (first === 'hold' || first === 'release') return holdCommand(first, argv.slice(1), env, io, deps.now())
   const parsed = parseArgs(argv, deps.cwd)
   if ('error' in parsed) {
     io.err(`succession: ${parsed.error}\n`)
@@ -1057,14 +1125,21 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
     io.err(`succession: the plugin's template ${TEMPLATE} cannot be read\n`)
     return 2
   }
+  // A takeover from a predecessor still there, under his hold, takes nothing over. A wake names no
+  // predecessor, and one whose tab is closed (a landed flight on that tty) leaves this session the only orchestrator.
+  const hold = parsed.tty === 'none' ? undefined : holdOf(stateRoot(env), name)
+  const flight = hold === undefined ? undefined : flightOf(stateRoot(env), name)
+  if (hold !== undefined && !(flight?.landed === true && ttyName(flight.from) === ttyName(parsed.tty))) {
+    io.err(`succession: takeover refused: ${heldBy(hold)}.\n${standDownText(hold)}\n`)
+    return 3
+  }
   const now = deps.now()
   const all = parseRecord(recordText)
   const round = archiveRound(stateRoot(env), now, io)
   const request: Request = { ...parsed, name }
-  const launcher = join(here, '..', '..', 'iterm-agents', 'scripts', 'iterm-agent.sh')
   const prs = filePrs(env, now.getTime())
   const prState = deps.prState ?? prs.state
-  const open = readOpen(request, env, deps.openPrs ?? prs.open, (deps.list ?? (() => launcherList(launcher, env)))(), prState, deps.readyHead ?? prs.ready, (deps.homes ?? (() => homePanes(env, undefined, line => io.err(`${line}\n`))))() ?? [])
+  const open = readOpen(request, env, deps.openPrs ?? prs.open, (deps.list ?? (() => launcherList(LAUNCHER, env)))(), prState, deps.readyHead ?? prs.ready, (deps.homes ?? (() => homePanes(env, undefined, line => io.err(`${line}\n`))))() ?? [])
   if ((open.disagree ?? 0) > 0) {
     const journal = deps.journal ?? scriptJournal(env, deps.now, line => io.err(`${line}\n`))
     writeAudit(journal, auditRun(env, now), 'failure', 'orchestrator.succession.agents', { failure: 'succession-lost-state', count: open.disagree ?? 0, prs: [] })
@@ -1085,7 +1160,7 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
     DATA_DIR: stateRoot(env),
     SCRIPTS: here,
     DISPATCH_RECORD: parsed.record,
-    LAUNCHER: launcher,
+    LAUNCHER: LAUNCHER,
     PREDECESSOR_TTY: parsed.tty,
     CLOSE_VERB: close.verb,
     CLOSE_WHERE: close.where,

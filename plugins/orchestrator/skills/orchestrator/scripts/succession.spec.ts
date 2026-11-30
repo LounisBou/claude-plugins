@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { main as recordMain } from './dispatch-record.ts'
+import { flightPath, holdPath, parseHold } from '../../../hooks/succession-hold.ts'
 import { agentLine, answerMeaning, briefOf, closeVerb, filePrs, HOME_STEP, STAY_TURN, movesHome, deckOpen, fallOf, carryTodos, fill, homePanes, homeAgentsOf, liveAgents, main, notInstalled, objectiveOf, oneLine, openRows, ownersOf, parseArgs, parseList, projectOf, projectSheet, readyNote, roundOpen, roundSettled, rowLines, rowOfBrief, takeOwnership, TEMPLATE, todoStray, toApply, withHomeAgents, type Artifacts, type HomePane, type ListedRow, type LiveAgent } from './succession.ts'
 
 let dir = ''
@@ -1241,3 +1242,89 @@ test('no list moves for the same title, no previous owner, or no open item', () 
 })
 
 const todoLines = (path: string): string[] => readFileSync(path, 'utf8').split('\n').filter(line => line !== '')
+
+// The operator's hold on a succession (row 604): recorded apart from the to-do list, read by both sessions and the launcher.
+const FLIGHT = { v: 1, name: NAME, from: '/dev/ttys009', to: '/dev/ttys010', session: 's-predecessor', fromOwner: 'S-A', toOwner: 'S-B', fromTab: 'T-A', toTab: 'T-B', landed: false }
+function held(w: ReturnType<typeof world>, flight: object | null = FLIGHT) {
+  const env = (session: string) => ({ ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config'), CLAUDE_CODE_SESSION_ID: session })
+  if (flight !== null) {
+    mkdirSync(join(w.state, 'succession'), { recursive: true })
+    writeFileSync(flightPath(w.state, NAME), JSON.stringify(flight))
+  }
+  const say = (session: string, ...argv: string[]) => {
+    const out: string[] = []
+    const err: string[] = []
+    const code = main([...argv, '--name', NAME], env(session), { out: t => { out.push(t) }, err: t => { err.push(t) } }, { cwd: dir, now: () => NOW })
+    return { code, out: out.join(''), err: err.join('') }
+  }
+  const hold = () => parseHold(existsSync(holdPath(w.state, NAME)) ? readFileSync(holdPath(w.state, NAME), 'utf8') : undefined)
+  return { say, hold }
+}
+
+test('hold records his words apart from the to-do list, and a second hold keeps the first', () => {
+  const w = world()
+  const h = held(w, null)
+  const todos = readFileSync(join(w.state, 'todo', `${NAME}.jsonl`), 'utf8')
+  assert.equal(h.say('s-a', 'hold', 'Pas de succession avant la fin de nos tests !').code, 0)
+  assert.deepEqual(h.hold(), { v: 1, words: 'Pas de succession avant la fin de nos tests !', at: '2026-11-15T10:00:00Z' })
+  assert.equal(h.say('s-b', 'hold', 'patiente').code, 0)
+  assert.equal(h.hold()?.words, 'Pas de succession avant la fin de nos tests !')
+  assert.equal(readFileSync(join(w.state, 'todo', `${NAME}.jsonl`), 'utf8'), todos)
+})
+
+test('hold tells the predecessor of a flight to close its successor and stay, and the successor to stand down and tell it', () => {
+  const h = held(world())
+  const keeps = h.say('s-predecessor', 'hold', 'annulé').out
+  assert.match(keeps, /iterm-agent\.sh close --tty \/dev\/ttys010 --expect-title "Orch: belt"/)
+  assert.ok(!keeps.includes('stand down'))
+  const stands = h.say('s-successor', 'hold', 'annulé').out
+  assert.ok(stands.includes('stand down'))
+  assert.ok(!stands.includes('close --tty'))
+  assert.match(stands, /succession\.sh hold "annulé"/)
+})
+
+test('hold with no succession in flight, or one that landed, closes and stands down no one', () => {
+  for (const flight of [null, { ...FLIGHT, landed: true }]) {
+    const out = held(world(), flight).say('s-successor', 'hold', 'stop').out
+    assert.ok(!out.includes('close --tty') && !out.includes('stand down'), out)
+  }
+})
+
+test('only release with his words lifts a hold', () => {
+  const h = held(world(), null)
+  assert.equal(h.say('s-a', 'hold').code, 2)
+  assert.equal(h.say('s-a', 'hold', '   ').code, 2)
+  assert.equal(h.hold(), undefined)
+  h.say('s-a', 'hold', 'attends')
+  assert.equal(h.say('s-a', 'release').code, 2)
+  assert.equal(h.say('s-a', 'release', ' ').code, 2)
+  assert.equal(h.hold()?.words, 'attends')
+  assert.equal(h.say('s-a', 'release', 'vas-y, succède').code, 0)
+  assert.equal(h.hold(), undefined)
+})
+
+test('a hold file that cannot be understood still holds', () => {
+  assert.equal(parseHold('{ torn')?.words, '(unreadable record)')
+  assert.equal(parseHold(''), undefined)
+  assert.equal(parseHold(undefined), undefined)
+})
+
+test('a takeover from a predecessor under a hold takes nothing over: nothing printed, the reason and the stand-down said', () => {
+  for (const flight of [null, FLIGHT]) {
+    const w = world()
+    const h = held(w, flight)
+    h.say('s-predecessor', 'hold', 'pas de succession')
+    assert.equal(w.run('--tty', '/dev/ttys009'), 3)
+    assert.equal(w.text(), '')
+    assert.ok(w.err.join('').includes('pas de succession') && w.err.join('').includes('stand down'))
+  }
+})
+
+test('a hold leaves a wake from a pause and a takeover after the predecessor is gone to go on', () => {
+  const woken = world()
+  held(woken, null).say('s-a', 'hold', 'stop')
+  assert.equal(woken.run(), 0)
+  const after = world()
+  held(after, { ...FLIGHT, landed: true }).say('s-a', 'hold', 'stop')
+  assert.equal(after.run('--tty', '/dev/ttys009'), 0)
+})
