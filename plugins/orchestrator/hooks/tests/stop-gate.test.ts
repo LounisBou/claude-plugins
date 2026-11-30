@@ -1022,6 +1022,55 @@ test('what the tick told stays told through a reload of the module, a dropped wa
   expect(w.ran.some(line => line.startsWith('rm -f ') && line.includes('/store/woken/a1b2c3'))).toBe(true)
 })
 
+// The module armed anew, as a reload leaves it: its first tick fires.
+async function tickAfterReload(w: ReturnType<typeof prWorld>, dollar: World = w.dollar) {
+  w.timers.length = 0
+  await stop(mounted().handlers['classic.Stop'], dollar, stopEvent({}))
+  await w.timers.shift()!.fire()
+}
+
+test('a wake dropped before a reload is not kept as told: the reloaded module tells it', async () => {
+  const w = prWorld([9], 1)
+  await tickAfterReload(w)
+  expect(w.submitted).toEqual([])
+  await tickAfterReload(w)
+  expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans agent depuis 2026-11-15T07:00Z) — reattach an agent, refresh its wait, or ask'])
+})
+
+test('a close that fails after the wake is kept with what was told: a module reloaded then still says it', async () => {
+  const w = prWorld([], 0, {
+    records: [`${JSON.stringify({ id: 9, state: 'closed', label: 'row 9', agent: 'Agent: idle-p3' })}\n`],
+    listing: IDLE_ROW, chain: IDLE_OWNED,
+    sessions: {
+      a1b2c3: JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', tty: '/dev/ttys001', updated_at: new Date().toISOString() }),
+      's-idle': JSON.stringify({ role: 'agent', name: 'Agent: idle-p3 [a1b2c3]', tty: '/dev/ttys003', updated_at: new Date().toISOString() }),
+    },
+    hostRecord: JSON.stringify({ pid: 77, sessionId: 's-idle', cwd: '/tmp/h/work/belt', status: 'idle', name: 'Agent: idle-p3' }),
+    files: { [`${STATE}/store/waits/s-idle`]: JSON.stringify({ waiting: 'delivered', blocks: 'row 9', waiting_since: '2026-11-15T07:00:00Z', name: 'Agent: idle-p3', pid: '77' }) },
+  })
+  const run = w.dollar.process.run
+  const failing = { ...w.dollar, process: { ...w.dollar.process, run: async (argv: readonly string[], init?: ProcessRunInit) =>
+    argv[1] === LAUNCHER && argv[2] === 'close' ? { exitCode: 1, stdout: '', stderr: 'ERROR: close: refused: another window' } : run(argv, init) } } as unknown as World
+  await tickAfterReload(w, failing)
+  expect(w.submitted.length).toBe(1)
+  await tickAfterReload(w, failing)
+  expect(w.submitted[1]).toContain("the launcher's close failed: ERROR: close: refused: another window")
+})
+
+// A /clear gives the session a new id under the same module, with no session start.
+test('after a change of session id what was told is kept under the new id, and a reload under it tells nothing again', async () => {
+  const row = JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', repo: 'acme/app', context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })
+  const w = prWorld([9], 0, { sessions: { a1b2c3: row, d4e5f6: row } })
+  let session = 'a1b2c3'
+  const cleared = { ...w.dollar, session: { ...w.dollar.session, id: async () => session } } as unknown as World
+  await tickAfterReload(w, cleared)
+  session = 'd4e5f6'
+  await w.timers.shift()!.fire()
+  expect(Object.keys(w.wrote).some(path => path.endsWith('/store/woken/d4e5f6'))).toBe(true)
+  await tickAfterReload(w, cleared)
+  expect(w.submitted.length).toBe(1)
+})
+
 test('the tick that finds the pull requests of the record moved puts them on the session\'s row and in the deck, with no turn ended', async () => {
   const { handlers } = mounted()
   const w = prWorld([9])
