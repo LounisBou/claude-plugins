@@ -1107,7 +1107,7 @@ export async function takeBack($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proc
   const seen = new Set<string>([sessionId])
   for (const tty of held.flatMap(one => [one.flight.from, one.flight.to])) {
     for (const agent of await chainAgents($, tty, null)) {
-      if (seen.has(agent.sessionId) || roleOf(agent.name) !== 'agent') continue
+      if (seen.has(agent.sessionId) || roleOf(agent.name) !== 'worker') continue
       seen.add(agent.sessionId)
       const told = await toldOf($, agent.sessionId)
       if (told !== null && told.session !== sessionId) await tellAgent($, agent, { name, session: sessionId }, keptText(name, sessionId))
