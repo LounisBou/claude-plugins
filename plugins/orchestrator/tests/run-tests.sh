@@ -57,11 +57,14 @@ export ORCHESTRATOR_SUCCESSION_QUIET=0 ORCHESTRATOR_SUCCESSION_NOTICE=0
 # may a run from inside tmux change the chain owner the launcher reads (TMUX, TMUX_PANE).
 unset CLAUDE_CODE_SESSION_ID TMUX TMUX_PANE
 
-# The role a launched session carries is read by the hooks and the launcher from its
-# environment: the launcher exports it in every launch, and a session started from one inherits
-# it. A suite run from inside an auditor, an agent or a spawned orchestrator must read none of
-# it; a case that needs a role sets it on its own command. `--role-probe` prints the names of
-# the role variables the suite still sees at its start, none when it cleared them all.
+# The role a session carries is read by the hooks and the launcher from its environment, and a
+# session started from one inherits it. A launch's export lines carry these variables, each
+# where the launch has it, apart from those the last line of this comment names: the hooks'
+# context gate in percent, and two stand-ins a case hands the launcher. A suite run from inside
+# an auditor, an agent or a spawned orchestrator must read none of them; a case that needs one
+# sets it on its own command. `--role-probe` prints the names of the role variables the suite
+# still sees at its start, none when it cleared them all.
+# No export line of the launcher carries: ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID
 ROLE_VARS='ORCHESTRATOR_SPAWNED ORCHESTRATOR_AUDITOR ORCHESTRATOR_REPORTS_TO ORCHESTRATOR_BRIEF ORCHESTRATOR_TIER ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_CONTEXT_GATE_TOKENS ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID'
 # shellcheck disable=SC2086
 unset $ROLE_VARS
@@ -75,6 +78,9 @@ fi
 # shellcheck source=e2e-host.sh
 . "$ROOT/tests/e2e-host.sh"
 own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
+# Where a case's TMUX leads when it names a server that is not running: under that directory,
+# where the launcher's guard allows a call, and apart from the ones tmux itself makes there.
+NAMED_SOCKS="$OWN_TMUX_ROOT/named"
 
 # A launch reads a session's model and effort on its transcript. Every transcript the suite
 # reads is its own: the host's projects directory is never read. `pair_transcript <session>
@@ -317,6 +323,9 @@ check "a suite started with every role variable exported sees none of them" "" \
 launcher_exports=$(grep -oE 'export ORCHESTRATOR_[A-Z_]+=' "$ROOT/skills/iterm-agents/scripts/iterm_agent.py" | sed -E 's/^export //; s/=$//' | sort -u)
 check "every role variable the launcher exports in a launch is cleared by the suite" "" \
   "$(for v in $launcher_exports; do printf '%s\n' $ROLE_VARS | grep -qx "$v" || echo "$v"; done)"
+check "the suite's comment names the role variables no export line of the launcher carries, and no other" \
+  "$(for v in $ROLE_VARS; do printf '%s\n' $launcher_exports | grep -qx "$v" || echo "$v"; done | sort)" \
+  "$(sed -n 's/^# No export line of the launcher carries: //p' "$ROOT/tests/run-tests.sh" | tr ' ' '\n' | sort)"
 
 # The suite's tmux sockets live in a directory of its own: the launcher and tmux itself resolve
 # there, never in the user's directory, where the live home servers listen.
@@ -407,6 +416,58 @@ check "every test script that takes a tmux directory names a stand-in apart from
   "$(grep -lE '^own_tmux_root \|\|' "$ROOT"/tests/*.sh "$ROOT"/tests/fixtures/*.sh | while read -r script; do
      grep -qE '^export ([^#]* )?ORCHESTRATOR_(TEST_RUN|TRUST_FILE)=' "$script" || echo "${script#"$ROOT/"}"
    done)"
+# A call that names no server goes where TMUX leads, and with none to `default` where -L looks.
+UNNAMED="ia.tmux_call(['list-clients'])"
+LEADS_OUT="TMUX=$GOUT/$GSOCK/orch-probe,1,0"
+check "a call naming no server is refused before tmux runs when TMUX leads outside its own directory" "1|1|0" \
+  "$(guarded "$UNNAMED" "$LEADS_OUT" TMUX_TMPDIR="$GIN")"
+check "and when TMUX leads out through a directory link" "1|1|0" \
+  "$(guarded "$UNNAMED" TMUX="$GIN/link-out/$GSOCK/orch-probe,1,0" TMUX_TMPDIR="$GIN")"
+check "inside its own directory, such a call reaches tmux" "0|0|1" \
+  "$(guarded "$UNNAMED" TMUX="$GIN/$GSOCK/named,1,0" TMUX_TMPDIR="$GIN")"
+check "with TMUX unset, it is refused where tmux's default server would be outside" "1|1|0" \
+  "$(guarded "$UNNAMED" -u TMUX TMUX_TMPDIR="$GOUT")"
+check "and with a TMUX that names no socket, which tmux takes for that default" "1|1|0" \
+  "$(guarded "$UNNAMED" TMUX=,1,0 TMUX_TMPDIR="$GOUT")"
+check "and, its default server inside its own directory, such a TMUX lets the call reach tmux" "0|0|1" \
+  "$(guarded "$UNNAMED" TMUX=,1,0 TMUX_TMPDIR="$GIN")"
+check "and in a directory that does not exist" "1|1|0" "$(guarded "$UNNAMED" -u TMUX TMUX_TMPDIR="$GIN/absent")"
+check "with TMUX unset inside its own directory, it reaches tmux" "0|0|1" "$(guarded "$UNNAMED" -u TMUX TMUX_TMPDIR="$GIN")"
+check "the home session's mark is not read outside it either" "1|1|0" \
+  "$(guarded "ia.in_home_session()" "$LEADS_OUT" TMUX_PANE=%0 TMUX_TMPDIR="$GIN")"
+# The user's own directory, named to the recorder only: no case here reaches a server in it.
+USERSOCK="/tmp/tmux-$(id -u)/orch-probe"
+check "an entry point that took no tmux directory is refused a TMUX in the user's directory" "1|1|0" \
+  "$(guarded "$UNNAMED" "${FORGOT[@]}" TMUX="$USERSOCK,1,0")"
+check "and keeps a TMUX that leads elsewhere" "0|0|1" "$(guarded "$UNNAMED" "${FORGOT[@]}" TMUX="$GIN/$GSOCK/named,1,0")"
+check "and, with TMUX unset, it is refused the default server, which is the user's" "1|1|0" \
+  "$(guarded "$UNNAMED" "${FORGOT[@]}")"
+check "outside a test run, a call naming no server reaches the server TMUX names" "0|0|1" \
+  "$(guarded "$UNNAMED" "${REAL_ENV[@]}" TMUX="$USERSOCK,1,0")"
+# The refusal is no SystemExit: each best-effort reader that takes one for « could not be read »
+# lets it through, and the process exits non-zero instead of carrying on.
+refused_through() {  # <python>: as `guarded`, from a pane of a server outside, the code then going on
+  guarded "$1
+print('carried on')" "$LEADS_OUT" TMUX_PANE=%0 TMUX_TMPDIR="$GOUT"
+}
+check "a refused kill of a spawn's window is not taken for a window left running" "1|1|0" \
+  "$(refused_through "ia.TmuxTerminal().close_made({'window': '@1'})")"
+check "a refused read of the tab order does not leave an auditor's place unverified" "1|1|0" \
+  "$(refused_through "ia.repair_auditor_place('/dev/ttys901', '/dev/ttys900', ia.TmuxTerminal())")"
+check "nor does a refused move of the auditor" "1|1|0" "$(refused_through "
+class Misplaced:
+    def rows(self): return ['w1/t1 | /dev/ttys900 | a | a', 'w1/t2 | /dev/ttys901 | b | b']
+    def move_beside(self, tty, anchor, right): ia.tmux_call(['move-window'])
+ia.repair_auditor_place('/dev/ttys901', '/dev/ttys900', Misplaced())")"
+check "a refusal is not said as a home that cannot be read" "1|1|0" \
+  "$(refused_through "ia.audited_home('/dev/ttys900', '/dev/ttys900')")"
+printf '/dev/ttys900 tmux -u -L orch-abcdef12 attach -t home\n' > "$WORK/guard-ps"
+check "nor dropped by a reading that drops every failure" "1|1|0" \
+  "$(ORCHESTRATOR_PS_TABLE="$WORK/guard-ps" refused_through "ia.seen_session({'tty': '/dev/ttys900'})")"
+# So no case of the suite names a socket file of a default directory of tmux in TMUX, or in what
+# it hands TMUX from: a path of its own is under its tmux directory.
+check "no case of the suite points TMUX into a default directory of tmux" "" \
+  "$(grep -nE '(H?TMUX|TSOCK|TMUX_SOCK)=["'\'']?(/private)?/tmp/tmux-' "$ROOT/tests/run-tests.sh")"
 
 echo "== repository policy =="
 
@@ -648,7 +709,7 @@ check "an entry with no owner is skipped once an owner is known" "1" "$(printf '
 
 # Inside tmux the owner is the pane, qualified by its server's socket: every window of a
 # server inherits one ITERM_SESSION_ID, so the app's id cannot name a session there.
-TMUX_SOCK=/private/tmp/tmux-501/orch
+TMUX_SOCK="$NAMED_SOCKS/orch"
 printf '{"tab_id":"7","tty":"/dev/ttys907","owner":"S-ME"}\n{"tab_id":"8","tty":"/dev/ttys908","owner":"tmux:%s:%%3"}\n' "$TMUX_SOCK" > "$CHAINS/ttys900.jsonl"
 out=$(TMUX="$TMUX_SOCK,4242,0" TMUX_PANE=%3 ORCHESTRATOR_SELF_ID=S-ME chain_spawn --right-of self)
 check "from a tmux pane the dry run prints the chain owner it would write, and the pane's own entry anchors" "1|1" \
@@ -6090,7 +6151,7 @@ check "list shows the auditor in window 0 of the home server behind a client tab
   "${AUDCLIENT}⏎w1/t1 | /dev/ttys950 | ✳ Audit: x | Audit: x" "$(audhome "$WORK/ps-audhome.txt" 'print(rows())')"
 check "and adds no row for a server whose window 0 runs an orchestrator, nor for the caller's own server, whose windows it lists" \
   "$AUDCLIENT|$AUDCLIENT" \
-  "$(audhome "$WORK/ps-orchhome.txt" 'print(rows())')|$(TMUX=/tmp/tmux-1/orch-abcdef12,1,0 audhome "$WORK/ps-audhome.txt" 'print(rows())')"
+  "$(audhome "$WORK/ps-orchhome.txt" 'print(rows())')|$(TMUX="$NAMED_SOCKS/orch-abcdef12,1,0" audhome "$WORK/ps-audhome.txt" 'print(rows())')"
 AUDSCREEN='
 import types
 ia.DRY_RUN = False
@@ -9118,10 +9179,10 @@ TSTUB="$MSTUB
 T.current_session = property(lambda s: s.sessions[0])
 app.windows.append(W([T('5', S('S-AG5', '/dev/ttys805'))]))
 "
-paneowned() { ORCHESTRATOR_STATE_DIR="$WORK/paneowner" TMUX=/private/tmp/tmux-501/home,1,0 TMUX_PANE=%0 "$py" -c "$TSTUB
+paneowned() { ORCHESTRATOR_STATE_DIR="$WORK/paneowner" TMUX="$NAMED_SOCKS/home,1,0" TMUX_PANE=%0 "$py" -c "$TSTUB
 print(asyncio.run($1))" "$ROOT/skills/iterm-agents/scripts"; }
 mkdir -p "$WORK/paneowner/chains"
-printf '{"tab_id":"5","tty":"/dev/ttys805","owner":"tmux:/private/tmp/tmux-501/home:%%0"}\n{"tab_id":"2","tty":"/dev/ttys802","owner":"tmux:/private/tmp/tmux-501/home:%%7"}\n' > "$WORK/paneowner/chains/ttys950.jsonl"
+printf '{"tab_id":"5","tty":"/dev/ttys805","owner":"tmux:%s:%%0"}\n{"tab_id":"2","tty":"/dev/ttys802","owner":"tmux:%s:%%7"}\n' "$NAMED_SOCKS/home" "$NAMED_SOCKS/home" > "$WORK/paneowner/chains/ttys950.jsonl"
 check "from a tmux pane, a tab its chain holds is the caller's to move, a sibling pane's is not" "True|False" \
   "$(paneowned "ia.move_is_owned(app, '/dev/ttys805', '/dev/ttys950')")|$(paneowned "ia.move_is_owned(app, '/dev/ttys802', '/dev/ttys950')")"
 check "and its last agent anchors the next one, wherever the app put it" "/dev/ttys805" \
@@ -9457,7 +9518,7 @@ chmod +x "$TR/tmux"
 # An osascript that records it was asked: the iTerm path reached is the only thing it says.
 printf '#!/bin/bash\ncat >/dev/null\necho asked >> "%s"\nexit 1\n' "$TR/iterm-asked" > "$TR/osascript"
 chmod +x "$TR/osascript"
-TSOCK=/private/tmp/tmux-501/home
+TSOCK="$NAMED_SOCKS/home"
 TSTATE="$WORK/tmuxstate"
 reset_home() { # the home session: the orchestrator in window 0, two agents, a stranger's session
   rm -rf "$TSTATE" "$TR/projects" "$TR/calls" "$TR/panes.moved" "$TR/screen.next"
@@ -9712,7 +9773,7 @@ check "a stranger on the old window's tty after the spawn is never closed, and n
 # The tab that shows the caller's own home server: the replacement would be a window of that
 # server, and the close of the tab ends the server, the replacement and the caller with it.
 # Refused before anything is spawned.
-TSOCK_KEPT=$TSOCK; TSOCK=/private/tmp/tmux-501/orch-abcdef12
+TSOCK_KEPT=$TSOCK; TSOCK="$NAMED_SOCKS/orch-abcdef12"
 reset_home
 printf '/dev/ttys960 tmux -L orch-abcdef12 attach\n' >> "$TR/ps"
 out=$(home rotate --old-tty /dev/ttys960 --dir "$WORK" --title "Agent: rotated" --prompt p 2>&1)
@@ -11639,12 +11700,12 @@ check "an auditor launched from a tab starts in its own home server, left of its
   "$(sfield "$res" calls)|$(hcalls | grep -cF '[new-session][-d][-s][home][-n][Audit: tm]')|$(hcalls | grep -cF '[set-option][-s][@home-owners][ /dev/ttys970 ]')|$(hcalls | grep -cF '[set-option][-s][exit-unattached][on]')"
 cp "$WORK/role-probe-panes.kept" "$TR/panes"; reset_homerec
 reset_homerec; printf '1\n' > "$HR/mark"
-res=$(HTMUX=/private/tmp/tmux-501/orch-x,1,0 hprobe ok)
+res=$(HTMUX="$NAMED_SOCKS/orch-x,1,0" hprobe ok)
 check "an orchestrator already in a home session stays, asking only for the mark" \
   "0|stay: this session already runs in a home session|[-u][show][-qv][-t][%0][@orchestrator-home]" \
   "$(sfield "$res" exit)|$(sfield "$res" OUT)|$(hcalls)"
 reset_homerec; printf '0\n' > "$HR/mark"
-res=$(HTMUX=/private/tmp/tmux-501/mine,1,0 hprobe ok)
+res=$(HTMUX="$NAMED_SOCKS/mine,1,0" hprobe ok)
 check "an orchestrator in a tmux session the operator made by hand moves" "1" \
   "$(hcalls | grep -c '\[new-session\]')"
 
@@ -11679,7 +11740,7 @@ print("OUT:" + " ".join(out.getvalue().split()))
 PYEOF
 printf '/dev/ttys900 999991 /opt/x/host --resume x --name Orch: conv\n' > "$WORK/redeploy-ps"
 reset_homerec; printf '1\n' > "$HR/mark"
-res=$(HTMUX=/private/tmp/tmux-501/orch-oldserv,1,0 homecmd env ORCHESTRATOR_PS_TABLE="$WORK/redeploy-ps" \
+res=$(HTMUX="$NAMED_SOCKS/orch-oldserv,1,0" homecmd env ORCHESTRATOR_PS_TABLE="$WORK/redeploy-ps" \
   "$py" "$WORK/redeploy_probe.py" "$ROOT/skills/iterm-agents/scripts" "$HSID" 2>&1)
 check "an orchestrator in a home server of another deploy stays in it: no server, no tab, no follower" \
   "0|stay: this session already runs in a home session||0" \
