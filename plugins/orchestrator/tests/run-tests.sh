@@ -7266,7 +7266,8 @@ check "a poll under a second from the wait's end shows no sign: a delay of 0 is 
 # On a real tmux, the home server's own configuration: the second line keeps the tabs' line, and
 # once taken away the session holds no status option of its own.
 if command -v tmux >/dev/null 2>&1; then
-  NLSRV="orch-nl$$"
+  # Never an orch- name: a server answering under that prefix is taken for a home.
+  NLSRV="suite-heldline-$$"
   nlsrv() { tmux -L "$NLSRV" "$@"; }
   nlsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home 'sleep 60' >/dev/null 2>&1
   res=$(TMUX="$(nlsrv display-message -p '#{socket_path}'),0,0" ORCHESTRATOR_TMUX="$(command -v tmux)" ipy "
