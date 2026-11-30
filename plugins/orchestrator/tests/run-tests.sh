@@ -11232,7 +11232,7 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   check "a drag in a view scrolled back copies what it shows, and ends the view" \
     "0|79,80|79,80" "$(gwait '79,80|79,80' gcopied >/dev/null; gmode)|$(gcopied)"
   # Released off the pane it began in: tmux names the key after the place of the release.
-  for gplace in "a tab block:9:24" "the empty end of the tab bar:70:24" "the border between two panes:40:10" "another pane:70:10"; do
+  for gplace in "a tab block:9:24" "the empty end of the tab bar:70:24" "the border between two panes:41:10" "another pane:70:10"; do
     gstart "$HOMECONF" "$GPLAIN"
     case "$gplace" in
       *border*|*another*) gsrv split-window -h -d -t home:one 'sleep 120' 2>/dev/null; sleep 0.3 ;;
