@@ -85,9 +85,8 @@ const OTHER_ASKS: readonly (string | undefined)[] = [
 ]
 
 // A machine where this session is `name` with `role` in its row, spawned by the launcher or not.
-function fake(over: { name?: string; role?: string; spawned?: string | null; env?: (name: string) => Promise<string | undefined> } = {}): { parts: HostParts; logged: string[]; read: string[] } {
+function fake(over: { name?: string; role?: string; spawned?: string | null; env?: (name: string) => Promise<string | undefined> } = {}): { parts: HostParts; logged: string[] } {
   const logged: string[] = []
-  const read: string[] = []
   const row = JSON.stringify({ role: over.role ?? 'agent', name: over.name ?? 'Agent: belt-p3', pid: '501', tty: '/dev/ttys005', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: true, updated_at: 'T' })
   const spawned = over.spawned === undefined ? '1' : over.spawned
   const parts: HostParts = {
@@ -96,7 +95,6 @@ function fake(over: { name?: string; role?: string; spawned?: string | null; env
     session: { id: async () => 's-one' },
     fs: {
       read: async (p: string) => {
-        read.push(p)
         if (p === `${STATE}/store/sessions/s-one`) return row
         throw new Error(`ENOENT: ${p}`)
       },
@@ -109,7 +107,7 @@ function fake(over: { name?: string; role?: string; spawned?: string | null; env
       },
     },
   }
-  return { parts, logged, read }
+  return { parts, logged }
 }
 
 const CHECK: Events['tool.check'] = { tool: 'Bash', input: { command: 'for f in a b; do bash "$f"; done' }, tool_use_id: 'toolu_1' }

@@ -9,7 +9,7 @@
 import { selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
-import { fieldsOf, messageOf, type Events, type Host } from './host.ts'
+import { fieldsOf, messageOf, type Events, type Host, type ToolCheckResult } from './host.ts'
 
 /*
  * How the host's removal check starts each reason it asks with. Anchored at the start: an ask of
@@ -67,7 +67,7 @@ export async function refuseRemoval($: Reader, e: Events['tool.check'], verdict:
     const agent = await spawnedAgent($)
     if (agent === null) return verdict
     await logLine($, 'guards', `removal refusal: ${agent}: ${firstSentence(reason)}`)
-    return { decision: 'deny', reason: refusalOf(reason) }
+    return { decision: 'deny', reason: refusalOf(reason) } satisfies ToolCheckResult
   } catch (err) {
     // Nothing to protect here: the host's ask stands, and its dialog with it.
     await logLine($, 'guards', `removal refusal: ${messageOf(err)}`)
