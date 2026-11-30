@@ -229,7 +229,9 @@ type for it: the module moves the orchestrator's own tab into the home session
 by itself, at the end of the turn that names it or of the first turn of one resumed
 outside a home session. A prompt typed in the old tab after the move is refused,
 naming the new tab; an old session that does not end is said in its tab and the
-module log, and its server and new tab are closed. Click a block, or press `C-b n` / `C-b p`, to switch; `C-b C-b`
+module log, and its server and new tab are closed. Click a block, or press `C-b n` / `C-b p`, to switch; a bar too
+narrow for every tab shows those around the current one, and the wheel anywhere on it, or a click on its `<` or `>`
+marker, selects the tab before or after. `C-b C-b`
 sends a Ctrl-B to the program in the pane. Closing the tab ends the server,
 the orchestrator and every agent, once the tab's client is attached; a successor a
 takeover moved into window 0 ends the same way. The

@@ -11221,6 +11221,133 @@ check "nothing but blanks reads as nothing" '[]' \
 check "the dry run skips the reading and says so" "1" \
   "$(shaped --title 'Agent: x' | grep -c '^mode_check=skipped$')"
 
+echo "== iterm-agents: a home server's tab bar reaches every tab =="
+# Fifteen windows on an 80-column bar, which shows six. The mouse reaches a server through its
+# client's terminal alone: a second throwaway tmux holds that terminal, is sent the reports a
+# terminal sends, and its capture is the bar as drawn.
+if command -v tmux >/dev/null 2>&1; then
+  TABSRV="suite-tabs-$$-home"; TABTERM="suite-tabs-$$-term"
+  tabsrv() { env -u TMUX -u TMUX_PANE tmux -u -L "$TABSRV" "$@"; }
+  tabterm() { env -u TMUX -u TMUX_PANE tmux -u -L "$TABTERM" "$@"; }
+  tabbar() { tabterm capture-pane -p -t term | tail -1; }
+  tabcur() { tabsrv display -p -t home '#{window_index}'; }
+  # <button> <column> [M|m]: one SGR report on the status line, the last of the 12 rows. 0 is the
+  # left button (M pressed, m released), 64 and 65 the wheel up and down.
+  tabmouse() { tabterm send-keys -t term -l "$(printf '\033[<%s;%s;12%s' "$1" "$(($2 + 1))" "${3:-M}")"; }
+  tabclick() { tabmouse 0 "$1" M; tabmouse 0 "$1" m; }
+  tabwait() {  # <window>: the selected window once it is that one, or what it still is after 3 s
+    local i=0
+    while [ "$(tabcur)" != "$1" ] && [ $i -lt 60 ]; do sleep 0.05; i=$((i+1)); done
+    tabcur
+  }
+  tabdrawn() {  # <pattern>: the bar once it matches, or as it is after 3 s
+    local i=0
+    while ! tabbar | grep -q -- "$1" && [ $i -lt 60 ]; do sleep 0.05; i=$((i+1)); done
+    tabbar
+  }
+  tabselect() { tabsrv select-window -t "home:$1"; tabdrawn "$2" >/dev/null; }
+  tabsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Tab-00' -x 80 -y 12 'sleep 600'
+  for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do tabsrv new-window -d -t home: -n "Tab-$i" 'sleep 600'; done
+  tabterm -f /dev/null new-session -d -s term -x 80 -y 12 "env -u TMUX TERM=xterm-256color tmux -u -L $TABSRV attach -t home"
+  tabterm set -g status off
+  tabdrawn 'Tab-00' >/dev/null
+
+  tabselect 7 '^<.*Tab-07.*>$'
+  tabclick 0; tableft=$(tabwait 6)
+  sleep 0.7; tabclick 79; tabright=$(tabwait 7)
+  check "a click on the < marker selects the tab before, one on the > marker the tab after" "6|7" "$tableft|$tabright"
+
+  # From the first tab, the > marker is clicked while it is drawn, then back with the < one: each
+  # name the bar showed on the way is kept.
+  tabwalk() {  # <column> <marker at that end of the bar>
+    local i=0 at
+    while at=$(tabcur); tabbar | grep -q -- "$2" && [ $i -lt 20 ]; do
+      tabclick "$1"; [ "$(tabwait $((at + $3)))" != "$at" ] || break
+      sleep 0.1; tabbar >> "$WORK/tabs-seen.txt"; i=$((i+1))
+    done
+  }
+  : > "$WORK/tabs-seen.txt"
+  tabselect 0 'Tab-00.*>$'
+  tabwalk 79 '>$' 1; tabend=$(tabbar)
+  check "by the > marker every tab is shown, up to the last one, where the marker goes" "15|1|0" \
+    "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c 'Tab-14 *$')|$(printf '%s' "$tabend" | grep -c '>$')"
+  : > "$WORK/tabs-seen.txt"
+  tabselect 14 '^<.*Tab-14'
+  tabwalk 0 '^<' -1; tabend=$(tabbar)
+  check "and back by the < marker, down to the first one" "15|1" \
+    "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c '^ Tab-00')"
+
+  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  tabclick 0; tabclick 0; tabclick 0
+  check "three quick clicks on a marker move three tabs" "4" "$(tabwait 4)"
+
+  # The gap between two tabs is outside every range, as a marker is. One is clicked on each side of
+  # the current tab, then the tab beside the second, which shows the clicks do arrive. tmux 3.4 ends
+  # each range one column late (format-draw.c, `cx + 1`), on the separator's first column, which is
+  # that tab's there: the gap is widened to two columns, and the second one is clicked.
+  tabgap() { tabbar | awk -v name="$1" '{ print index($0, name) - 3 }'; }  # the column left of that tab's block
+  tabsep=$(tabsrv show -gwv window-status-separator)
+  tabsrv set -gw window-status-separator '  '
+  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  gapleft=$(tabgap Tab-07); gapright=$(tabgap Tab-08)
+  tabclick "$gapleft"; sleep 0.5; w1=$(tabcur); sleep 0.2
+  tabclick "$gapright"; sleep 0.5; w2=$(tabcur); sleep 0.2
+  tabclick $((gapright + 2)); w3=$(tabwait 8)
+  check "a click on a gap between two tabs moves nothing, one on the tab beside it selects it" "7|7|8" "$w1|$w2|$w3"
+  tabsrv set -gw window-status-separator "$tabsep"
+
+  tabselect 7 '^<.*Tab-07.*>$'
+  tabmouse 64 0; w1=$(tabwait 6); tabmouse 65 79; w2=$(tabwait 7)
+  tabmouse 65 0; w3=$(tabwait 8); tabmouse 64 79; w4=$(tabwait 7)
+  check "the wheel over either marker moves one tab, up to the left and down to the right" "6|7|8|7" "$w1|$w2|$w3|$w4"
+
+  # A pane in copy mode with vi keys reads that table first: a catch-all there takes every mouse
+  # key the table does not name, which tmux would otherwise look up in the root table.
+  tabsrv bind -T copy-mode-vi Any display-message -d 1 taken
+  tabsrv set -w -t home:7 mode-keys vi
+  tabinview() { tabselect 7 '^<.*Tab-07.*>$'; tabsrv copy-mode -t home:7; sleep 0.7; }
+  tabinview; tabclick 0; w1=$(tabwait 6)
+  tabinview; tabmouse 65 79; w2=$(tabwait 8)
+  check "from a copy mode whose table takes every other key, a click and the wheel down still move" "6|8" "$w1|$w2"
+  tabinview; tabmouse 64 0
+  check "and so does the wheel up" "6" "$(tabwait 6)"
+  # A quick second and third click are read in the table of the tab the click before them selected:
+  # the three tabs they are made from are all in copy mode.
+  for i in 5 6; do tabsrv set -w -t "home:$i" mode-keys vi; tabsrv copy-mode -t "home:$i"; done
+  tabinview; tabclick 0; tabclick 0; tabclick 0
+  check "and three quick clicks move three tabs, across tabs each in such a copy mode" "4" "$(tabwait 4)"
+  for i in 5 6 7; do tabsrv send-keys -t "home:$i" -X cancel; done
+  tabsrv unbind -T copy-mode-vi Any
+
+  # @tabs_width is held to what tmux draws: on a client that wide every tab is on the bar, and on
+  # one a column narrower the list is cut and the > marker moves. Three tabs carry a state, one of
+  # them an icon two columns wide.
+  tabsrv set -w -t home:2 @state busy; tabsrv set -w -t home:9 @state asks; tabsrv set -w -t home:14 @state over
+  tablist=$(tabsrv display -p -t home:0 '#{E:@tabs_width}')
+  case "$tablist" in ''|*[!0-9]*) tablist=0 ;; esac
+  tabterm resize-window -t term -x "$tablist" -y 12 2>/dev/null
+  tabselect 0 'Tab-00.*Tab-14'
+  w1=$(tabbar | grep -c 'Tab-14'); w2=$(tabbar | grep -c '> *$')
+  tabterm resize-window -t term -x $((tablist - 1)) -y 12 2>/dev/null
+  w3=$(tabdrawn '>$' | grep -c '>$'); sleep 0.7
+  tabclick $((tablist - 2)); w4=$(tabwait 1)
+  check "@tabs_width is the width of the list as drawn: every tab on a client that wide, and one column narrower the > marker, which moves" \
+    "1|0|1|1" "$w1|$w2|$w3|$w4"
+  for i in 2 9 14; do tabsrv set -wu -t "home:$i" @state; done
+
+  # 220 columns hold the fifteen tabs: no marker, and the last column is empty bar.
+  tabterm resize-window -t term -x 220 -y 12
+  tabselect 7 '^ Tab-00.*Tab-14 *$'; sleep 0.7
+  tabclick 219; sleep 0.5; w1=$(tabcur)
+  tabmouse 65 219; w2=$(tabwait 8)
+  check "on a bar that shows every tab, a click on its empty end moves nothing, the wheel there does" "7|8" "$w1|$w2"
+
+  tabterm kill-server 2>/dev/null
+  tabsrv kill-server 2>/dev/null
+else
+  echo "  skip the tab bar is not driven: no tmux"
+fi
+
 echo "== iterm-agents: the home server's configuration =="
 # Read by home servers alone, through `-f`: the keys the host needs (Shift-Enter as a newline
 # needs the extended keys, asked of the terminal), the names the launcher gives, the default
