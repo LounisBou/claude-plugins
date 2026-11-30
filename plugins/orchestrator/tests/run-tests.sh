@@ -5835,6 +5835,46 @@ ia.home_of_tab = lambda tty, strict=False: 'orch-abcdef12'
 calls = []
 ia.home_client_of_pane = lambda tty: calls.append(tty) or ('', '', [])
 print('%s|%d' % (close(tty='/dev/ttys811'), len(calls)))" "$ROOT/skills/iterm-agents/scripts" 2>/dev/null)"
+# An auditor in window 0 of a home server of its own, taken over from another home: its takeover
+# reads its screen (step 3) and closes it once `list` shows it (step 4), both by its pane's tty,
+# which no session of the app carries.
+printf '/dev/ttys811 tmux -u -L orch-abcdef12 attach -t home\n/dev/ttys950 claude --name Audit: x\n' > "$WORK/ps-audhome.txt"
+printf '/dev/ttys811 tmux -u -L orch-abcdef12 attach -t home\n/dev/ttys950 claude --name Orch: x\n' > "$WORK/ps-orchhome.txt"
+AUDHOME='
+ia.home_panes = lambda socket: ([["0", "/dev/ttys950"], ["1", "/dev/ttys951"]], "")
+app = App([W([T("1", [S("C", "/dev/ttys811", "✳ Audit: x")])])])
+def rows(): return "⏎".join(asyncio.run(ia.list_rows(app)))
+'
+audhome() { ORCHESTRATOR_PS_TABLE="$1" CLAUDE_CONFIG_DIR="$WORK/no-config" "$py" -c "$NOTTY
+$AUDHOME
+$2" "$ROOT/skills/iterm-agents/scripts" 2>&1; }
+AUDCLIENT="w1/t1 | /dev/ttys811 | tmux client | tmux client of home (orch-abcdef12) — displays its windows"
+check "list shows the auditor in window 0 of the home server behind a client tab, on its pane's tty" \
+  "${AUDCLIENT}⏎w1/t1 | /dev/ttys950 | ✳ Audit: x | Audit: x" "$(audhome "$WORK/ps-audhome.txt" 'print(rows())')"
+check "and adds no row for a server whose window 0 runs an orchestrator, nor for the caller's own server, whose windows it lists" \
+  "$AUDCLIENT|$AUDCLIENT" \
+  "$(audhome "$WORK/ps-orchhome.txt" 'print(rows())')|$(TMUX=/tmp/tmux-1/orch-abcdef12,1,0 audhome "$WORK/ps-audhome.txt" 'print(rows())')"
+AUDSCREEN='
+import types
+ia.DRY_RUN = False
+ia.home_sockets = lambda: ["orch-abcdef12"]
+ia.terminal_for = lambda tty: ia.ITERM
+ia.ITERM.screen = lambda tty, lines: ["the app: " + tty]
+pane = "\t".join(["$1", "0", "@0", "%0", "/dev/ttys950", "Audit: x", "x"])
+def tmux(args, env=None):
+    said = "$1\n" if "display-message" in args else pane + "\n" if "list-panes" in args else "its prompt, on %s\n" % args[args.index("-L") + 1]
+    return types.SimpleNamespace(returncode=0, stdout=said, stderr="")
+ia.tmux_call = tmux
+def screen(tty): ia.cmd_screen(types.SimpleNamespace(tty=tty, lines=5))
+'
+check "screen reads the pane of an auditor in window 0 of another home server, from that server" \
+  "its prompt, on orch-abcdef12" "$(audhome "$WORK/ps-audhome.txt" "$AUDSCREEN
+screen('/dev/ttys950')")"
+check "and leaves to the app an auditor's own tab, and window 0 of a home server that runs no auditor" \
+  "the app: /dev/ttys801|the app: /dev/ttys950" \
+  "$(audhome "$WORK/ps-audhome.txt" "$AUDSCREEN
+screen('/dev/ttys801')")|$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
+screen('/dev/ttys950')")"
 # The caller is not always IN the app. A session running in another terminal — a multiplexer,
 # a plain shell, a remote one — still has a tty, `self_tty` still resolves it, and the app has
 # no session on it. The chain is the app's and cannot be kept for a caller the app does not
