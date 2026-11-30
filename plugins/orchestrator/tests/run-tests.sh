@@ -3290,6 +3290,105 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "a move of an auditor's window from another home reorders that home's windows, never the caller's" \
     "1|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two|Orch: b⏎Agent: b1⏎Agent: b2⏎Agent: b3" \
     "$(grep -c '^moved ' "$WORK/aih-move.out")|$(aih_bar)|$(aihsrv2 list-windows -t home -F '#{window_name}' | nl_join)"
+  # A pause closes the orchestrator's home tab, which ends the server with its auditors: the close
+  # names each auditor, in the order of the bar, with the session and directory the wake resumes it
+  # on (the operator's order of 2026-11-30, to-do 130). One whose session cannot be read refuses,
+  # the server kept. The host's registry is the suite's: window 0 and the auditors' windows.
+  aih_reset
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' >/dev/null
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: un' >/dev/null
+  # The agents' windows have rows too, so that what is read of each window is its role, not its row.
+  # Written on each server's own ttys: a new server may not get the ttys of the last one.
+  aih_pause_table() {
+    printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Audit: un [a1b2c3]\n%s /opt/x/host --name Audit neutre : tm\n%s /opt/x/host --name Agent: one\n%s /opt/x/host --name Agent: two\n' \
+      "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" "$(pane_of 3 pane_tty)" "$(pane_of 4 pane_tty)" > "$WORK/ps-aih-pause.txt"
+  }
+  aih_pause_table
+  aih_pause() { # <ttys whose session is unread, comma-separated>: the exit code, then the close's stdout
+    # AIHPAUSEPS: another process table; AIHENDAGENTS: the close's --end-agents; AIHENDDIES: an end
+    # of the server that dies once it has killed it.
+    aih_env ORCHESTRATOR_PS_TABLE="${AIHPAUSEPS:-$WORK/ps-aih-pause.txt}" AIHENDAGENTS="${AIHENDAGENTS:-}" AIHENDDIES="${AIHENDDIES:-}" "$py" -c "
+import contextlib, io, os, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+ttys = {'$AIH0': '10', '$(pane_of 1 pane_tty)': '11', '$(pane_of 2 pane_tty)': '12'}
+unread = set(sys.argv[1].split(','))
+m.cli_pid_on_tty = lambda tty: ttys.get(tty)
+m.host_registry = lambda pid: next(({'sessionId': 's-%s' % pid, 'cwd': '/w/%s' % pid} for t, p in ttys.items() if p == pid and t not in unread), None)
+m.refuse_home_title = lambda *a: None
+m.wait_gone = lambda *a, **k: None
+class Tab:
+    def find(self, tty): return False
+    def close(self, tty, expect): return ''
+m.ITERM = Tab()
+if os.environ['AIHENDDIES']:
+    def end_home(socket, *a, **k):
+        m.kill_home(socket)
+        m.die('close: the home server %s was asked to end, and a host still runs on /dev/ttys964' % socket)
+    m.end_home = end_home
+out, code = io.StringIO(), 0
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    try:
+        m.close_home_tab('/dev/ttys963', '$AIHSRV', '', end_agents=bool(os.environ['AIHENDAGENTS']))
+    except SystemExit as exc:
+        code = exc.code or 0
+print(code)
+print(out.getvalue().strip())" "$1" 2>&1; }
+  check "an orchestrator's home whose auditor's session cannot be read is not ended, and says why" \
+    "1|1|Orch: x⏎Audit: un⏎Audit: tm⏎Agent: one⏎Agent: two" \
+    "$(aih_pause "$(pane_of 2 pane_tty)" | head -1)|$(aih_pause "$(pane_of 2 pane_tty)" | grep -c "the session of the auditor Audit neutre : tm on $(pane_of 2 pane_tty) cannot be read: the server $AIHSRV was NOT ended")|$(aih_bar)"
+  check "the close of an orchestrator's home tab names each auditor it ended, in the bar's order, its reference dropped, with its session and directory" \
+    "0|auditor: Audit: un | session s-11 | dir /w/11⏎auditor: Audit neutre : tm | session s-12 | dir /w/12|1" \
+    "$(aih_pause none > "$WORK/aih-pause.out"; head -1 "$WORK/aih-pause.out")|$(grep '^auditor: ' "$WORK/aih-pause.out" | nl_join)|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
+  # What cannot say whether a window is an auditor's refuses, the server kept: a process table that
+  # cannot be read (under --end-agents, where no agent is read first), a name it cannot give back.
+  aih_reset
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' >/dev/null
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: un' >/dev/null
+  aih_pause_table
+  check "a pause whose process table cannot be read refuses, the server kept and no auditor line printed" \
+    "1|1|0|Orch: x⏎Audit: un⏎Audit: tm⏎Agent: one⏎Agent: two" \
+    "$(AIHPAUSEPS="$WORK/no-such-ps-table.txt" AIHENDAGENTS=1 aih_pause none > "$WORK/aih-pause.out"; head -1 "$WORK/aih-pause.out")|$(grep -c "the process table cannot be read for $(pane_of 1 pane_tty) .*so whether an auditor runs there is not known: the server $AIHSRV was NOT ended" "$WORK/aih-pause.out")|$(grep -c '^auditor: ' "$WORK/aih-pause.out")|$(aih_bar)"
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Audit: un with a name far too long to be read back\n' \
+    "$AIH0" "$(pane_of 1 pane_tty)" > "$WORK/ps-aih-longname.txt"
+  check "a pause that cannot read a window's name refuses, the server kept" \
+    "1|1|Orch: x⏎Audit: un⏎Audit: tm⏎Agent: one⏎Agent: two" \
+    "$(AIHPAUSEPS="$WORK/ps-aih-longname.txt" aih_pause none > "$WORK/aih-pause.out"; head -1 "$WORK/aih-pause.out")|$(grep -c "the name of the session on $(pane_of 1 pane_tty) cannot be read, so whether it is an auditor is not known: the server $AIHSRV was NOT ended" "$WORK/aih-pause.out")|$(aih_bar)"
+  # The auditor lines are printed before the server is ended: an end that dies once the server is
+  # gone leaves them, the only record of what the wake resumes.
+  check "an end of the server that dies after the kill leaves each auditor's line" \
+    "1|auditor: Audit: un | session s-11 | dir /w/11⏎auditor: Audit neutre : tm | session s-12 | dir /w/12|1" \
+    "$(AIHENDDIES=1 aih_pause none > "$WORK/aih-pause.out"; head -1 "$WORK/aih-pause.out")|$(grep '^auditor: ' "$WORK/aih-pause.out" | nl_join)|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
+  # A home with no auditor, its agents ended with it, names none: a live agent is not one.
+  aih_reset
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/claude --name Agent: one\n%s /opt/x/claude --name Agent: two\n' \
+    "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" > "$WORK/ps-aih-noaud.txt"
+  check "the close of a home with no auditor, its live agents ended, names no auditor and ends the server" "0|1|0|1" \
+    "$(AIHPAUSEPS="$WORK/ps-aih-noaud.txt" AIHENDAGENTS=1 aih_pause none > "$WORK/aih-pause.out"; head -1 "$WORK/aih-pause.out")|$(grep -c "^home: ended the server $AIHSRV" "$WORK/aih-pause.out")|$(grep -c '^auditor: ' "$WORK/aih-pause.out")|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
+  # The wake resumes each auditor right of window 0 of its woken orchestrator's home, on its
+  # session's own pair, past the hour of its cache.
+  aih_reset
+  mkdir -p "$AUDCFG/projects/w"
+  printf '{"type":"api-request","querySource":"repl_main_thread","params":{"model":"aud-model","output_config":{"effort":"max"}}}\n' > "$AUDCFG/projects/w/s-aud-old.jsonl"
+  touch -t 202601010000 "$AUDCFG/projects/w/s-aud-old.jsonl"
+  check "an auditor woken with its orchestrator resumes its session right of window 0, on that session's pair, an old one too" \
+    "0|1|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two|1" \
+    "$(aih_env ORCHESTRATOR_PROJECTS_DIR="$AUDCFG/projects" ORCHESTRATOR_SELF_TTY=/dev/ttys900 "$py" -c "
+import contextlib, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+m.run = lambda fn: None
+seen = []
+m.build_command = lambda *a, **k: seen.append(a) or 'sleep $AIHMARK'
+m.repair_auditor_place = lambda *a, **k: ('', 0)
+m.remember_auditor = lambda *a, **k: None
+code = 0
+with open('$WORK/aih.out', 'w') as out, contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    try:
+        m.cmd_spawn(m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify', '--auditor', '--of', '$AIH0', '--title', 'Audit: tm', '--resume', 's-aud-old']))
+    except SystemExit as exc:
+        code = exc.code or 0
+print('%s|%d' % (code, any('aud-model' in a and 'max' in a and ('--resume', 's-aud-old') in a for a in seen)))")|$(aih_bar)|$(aih_env ORCHESTRATOR_PROJECTS_DIR="$AUDCFG/projects" ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" spawn --dir "$WORK" --prompt p --trust --auditor --of "$AIH0" --title 'Audit: tm' --resume s-aud-old 2>/dev/null | grep -cx 'pair_source=transcript .*s-aud-old.jsonl')"
   aihsrv2 kill-server 2>/dev/null
   aihsrv kill-server 2>/dev/null
   pkill -fx "sleep $AIHMARK" 2>/dev/null
@@ -4716,6 +4815,16 @@ check "an explicit --plan of the other plan runs the resume there on the transcr
   "$(rspl '' --resume s-rs-sep-two --plan 1 | grep -cF 'export CLAUDE_CONFIG_DIR')|$(rspl '' --resume s-rs-sep-two --plan 1 | grep -c -- '--model r-model --effort high')|$(rsp '' --resume s-rs-sep-two --plan 1 | grep -c 'spawn: --plan 1 is not the plan session s-rs-sep-two lived on (2): its cache is lost')|$(rsp '' --resume s-rs-sep-two --plan 1 | grep -c 'no transcript')"
 check "a session whose transcript is in neither plan's folder is still refused" "1|1" \
   "$(rsp "$BIS" --resume s-rs-sep-none >/dev/null 2>&1; echo $?)|$(rsp "$BIS" --resume s-rs-sep-none | grep -c 'no transcript for session s-rs-sep-none')"
+# An auditor woken with its orchestrator resumes on the account its session lived on, as an agent
+# does, whatever plan its caller runs on; a session with no transcript, or a transcript whose pair
+# cannot be read, is refused and nothing is launched: never a wake on another model than its own.
+rsa() { rsm "$@" --auditor --of /dev/ttys900 --title 'Audit: x'; }
+check "an auditor that lived on plan 2 is woken on plan 2 from a caller on plan 1, the move said" "1|1|1" \
+  "$(rsa '' --resume s-rs-two | sed -n 's/^launch=//p' | grep -cF "export CLAUDE_CONFIG_DIR=$BIS &&")|$(rsa '' --resume s-rs-two | grep -c 'spawn: the resume runs on plan 2, the one session s-rs-two lived on')|$(rsa '' --resume s-rs-two | sed -n 's/^launch=//p' | grep -c -- '--model r-model --effort high')"
+check "an auditor whose session has no transcript is refused, nothing launched" "1|1|0" \
+  "$(rsa '' --resume s-rs-absent >/dev/null 2>&1; echo $?)|$(rsa '' --resume s-rs-absent | grep -c "spawn: refused: no transcript for the auditor's session s-rs-absent")|$(rsa '' --resume s-rs-absent | grep -c '^launch=')"
+check "an auditor whose transcript holds no pair is refused, nothing launched" "1|1|0" \
+  "$(rsa '' --resume s-rs-nopair >/dev/null 2>&1; echo $?)|$(rsa '' --resume s-rs-nopair | grep -c "spawn: refused: the pair of the auditor's session s-rs-nopair cannot be read")|$(rsa '' --resume s-rs-nopair | grep -c '^launch=')"
 # An agent's pair is its orchestrator's: a tier, or a model with its effort. The plugin ships
 # the tier efforts the map does not bind (deep medium, standard high, light medium), never the
 # calling orchestrator's own effort; an effort the map binds wins over them.
@@ -12031,7 +12140,7 @@ ia.CLOSE_TIMEOUT = 0
 real_client_on = ia.client_on
 ia.client_on = lambda socket, tty: (setattr(ia, "SPAWN_TIMEOUT", 0), real_client_on(socket, tty), setattr(ia, "SPAWN_TIMEOUT", 1))[1]
 ia.self_tty = lambda: "/dev/ttys900"
-ia.session_name_on = lambda tty: "Coord: c" if tty == "/dev/ttys900" else None
+ia.session_name_on = lambda tty, rows=None: "Coord: c" if tty == "/dev/ttys900" else None
 def iterm_title(tty):
     # No session on 999, nor behind the home tab on 971; the API cannot serve 997.
     if tty == "/dev/ttys997": raise ia.Unreachable("the API is not enabled")

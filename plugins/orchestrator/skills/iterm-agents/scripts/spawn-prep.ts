@@ -145,7 +145,8 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     const auditSuccessor = successor && !title && deps.env['ORCHESTRATOR_AUDITOR'] === '1'
     if (!(open || wake || auditor || coordinator || auditSuccessor || (resume && title.startsWith('Agent:')))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed agent's resume, an auditor, or the successor of an auditor or of the coordinator: an orchestrator's agents and its successor run on the plan of the session that spawns them")
   }
-  if (resume && !wake && (!title.startsWith('Agent:') || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or an agent's: it names the session a paused orchestrator or a closed agent of the same checkout resumes")
+  // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of.
+  if (resume && !wake && !(auditor && of) && (!title.startsWith('Agent:') || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or an agent's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed agent of the same checkout resumes")
   if (resume && !/^[0-9A-Za-z-]+$/.test(resume)) refuse(`spawn: refused: --resume needs a session id, letters, digits and hyphens, got '${resume}'`)
   if ((open || wake) && !deps.env['ORCHESTRATOR_DRY_RUN'] && (deps.env['ORCHESTRATOR_SELF_TTY'] || deps.env['ORCHESTRATOR_PS_TABLE'])) {
     refuse(`spawn: refused: ${open ? '--open' : '--wake'} reads its caller from the real process table, and ORCHESTRATOR_SELF_TTY or ORCHESTRATOR_PS_TABLE would stand in for it: both are for tests and dry runs`)
@@ -166,8 +167,10 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     flag => `spawn: refused: ${flag} is not an auditor's: an auditor lands immediately left of the orchestrator it audits (its caller, or the one --of names), reads "Audit: <subject>", runs on the pair given with --model and --effort, else on its caller's, and comes up under remote control`)
     if (of && of !== 'self' && !of.startsWith('/dev/')) refuse(`spawn: refused: --of names the audited orchestrator's tty (/dev/ttysNNN) or self, got '${of}'`)
     if (!!model !== !!effort) refuse("spawn: refused: an auditor takes --model and --effort together, or neither (the caller's pair): half a pair is a guess at the other half")
+    if (resume && model) refuse("spawn: refused: an auditor resumed at its orchestrator's wake runs on its session's own model and effort: drop --model and --effort")
     if (!title) refuse('spawn: refused: --auditor needs --title "Audit: <subject>"')
-    if (!AUDIT_TITLE_SHAPE.test(title)) {
+    // A resumed auditor keeps the name it had, the qualified form (« Audit neutre : <subject> ») too.
+    if (!(resume ? AUDIT_NAME_SHAPE : AUDIT_TITLE_SHAPE).test(title)) {
       refuse(`spawn: refused: an auditor's title reads "Audit: <subject>", the subject at most 25 characters and neither starting nor ending with a space, got '${title}'`)
     }
   } else if (of) {

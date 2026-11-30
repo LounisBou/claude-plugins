@@ -104,6 +104,13 @@ describe('a spawn prepared from its line', () => {
     assert.equal(await refusal(['--title', 'Agent: a', '--prompt', 'p', '--resume', 'abc-123', '--plan', '2']), 'prepared')
     assert.match(await refusal(['--title', 'Agent: a', '--prompt', 'p', '--plan', '2']), /--plan routes an orchestrator at its birth/)
     assert.equal(await refusal(['--title', 'Agent: a', '--tier', 'deepest', '--prompt', 'p', '--resume', 'abc-123']), 'prepared')
+    // An auditor resumed at its orchestrator's wake: its session's own pair, its name as it was.
+    const woken = ['--auditor', '--of', '/dev/ttys5', '--prompt', 'p', '--resume', 'abc-123']
+    assert.equal(await refusal([...woken, '--title', 'Audit: a']), 'prepared')
+    assert.equal(await refusal([...woken, '--title', 'Audit neutre : a']), 'prepared')
+    assert.match(await refusal(['--auditor', '--title', 'Audit neutre : a', '--prompt', 'p']), /an auditor's title reads/)
+    assert.match(await refusal(['--auditor', '--title', 'Audit: a', '--prompt', 'p', '--resume', 'abc-123']), /an auditor's with --of/)
+    assert.match(await refusal([...woken, '--title', 'Audit: a', '--model', 'm', '--effort', 'low']), /runs on its session's own model and effort/)
     assert.match(await refusal(['--prompt', 'p'], { isDir: () => false }), /directory not found: \/w/)
     assert.equal(await refusal(['--prompt', 'p', '--tier', 'light']), 'prepared')
     assert.match(await refusal(['--prompt', 'p', '--tier', 'deepest']), /resolve-tier: unknown tier: deepest/)

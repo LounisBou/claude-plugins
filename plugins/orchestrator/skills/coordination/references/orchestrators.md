@@ -7,7 +7,7 @@ of you in plain words. Never your own initiative, never a peer's request, never 
 
 > The operator asks you to pause, relayed by `<your exact name>` at <date -u +%FT%TZ>. Prepare
 > your succession for a pause: reach a quiet boundary, stand your agents down and close their
-> tabs, stop your CI watches, bring your dispatch record current (every open item a row with
+> tabs, stand your auditors down, stop your CI watches, bring your dispatch record current (every open item a row with
 > its blocker, a judgment its note), then reply `paused-ready <dispatch record path>
 > model=<model> effort=<effort>`, the last two the values `iterm-agent.sh pair` prints for you. Spawn no successor and do not close yourself: I close your tab.
 > If you cannot, or `iterm-agent.sh pair` exits 1, reply `pause-refused <reason>`.
@@ -17,14 +17,15 @@ Then, on its `paused-ready`:
 1. **Read its place**: `iterm-agent.sh list` — its tty and title — and its directory,
    pull requests and checkouts from `coordinator.sh owners` and `facts`.
 2. **You close it**, as a successor closes its predecessor: `iterm-agent.sh close --tty <its
-   tty> --expect-title "<the title list printed>"`; where the host refuses the close, message
-   it « call mcp__orchestrator__end_session » and prove its end on the tty, `verify --tty`
-   failing. The close's `closed 1 session` line is otherwise the proof. A tab that shows a home session takes its whole server with it,
-   agents included, and the close's `home:` line names the session window 0 ran.
+   tty> --expect-title "<the title list printed>"`, its `closed 1 session` line the proof. A tab
+   that shows a home session takes its whole server, agents and auditors included: `home:` names
+   window 0's session, each `auditor:` line one auditor. Where the host refuses the close, a home
+   holding an auditor is a failed pause; else message it « call mcp__orchestrator__end_session »
+   and prove its end, `verify --tty` failing.
 3. **Record it sleeping**, its name without its reference:
 
    ```
-   ${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh sleep --name "Orch: <subject>" --brief <its dispatch record> --dir <its directory> --model <model> --effort <effort> [--session <that session>] [--config <its plan's directory>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...
+   ${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh sleep --name "Orch: <subject>" --brief <its dispatch record> --dir <its directory> --model <model> --effort <effort> [--session <that session>] [--config <its plan's directory>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]... [--auditor "<an auditor: line's rest>"]...
    ```
 
    `--config`: its `CLAUDE_CONFIG_DIR` (`~/.claude-bis` in full for `plan2`), none for `plan1`.
@@ -52,7 +53,12 @@ you ask the operator for.
 record's session the same conversation resumes.
 `--plan` wakes it on that plan, a fresh conversation when it is not the one it slept on (`auto`: more room, else the sleeper's); `--trust` if that plan never opened its directory.
 Offer him that move, a pause then this wake, when `facts` shows its plan nearly full.
-The spawn's success line is its proof:
+The spawn's success line is its proof. Then each `auditor` of the record, the last first:
+
+```
+${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --auditor --of <the tty the wake printed> --title "<its name>" --resume <its session> --dir <its dir> --permission-mode auto --prompt 'Your orchestrator woke: go on, and tell the operator what you still owe him.'
+```
+
 then `coordinator.sh wake-done --name "Orch: <subject>"`, and announce yourself to it as to
 any newcomer. A spawn that fails keeps the record, and the operator is told.
 
