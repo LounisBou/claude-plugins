@@ -6742,6 +6742,8 @@ if os.environ.get('GATE_SIM'):
     say = said(os.environ.get('GATE_SAY', ''))
     path = os.path.join(os.environ['ORCHESTRATOR_STATE_DIR'], 'sim.jsonl')
     def transcript_on(tty):
+        if now[0] - t0 >= float(os.environ.get('GATE_TR_GONE') or 'inf'):
+            return None
         write_transcript(path, say, now[0], t0)
         return path
     ia.transcript_on = transcript_on
@@ -6761,7 +6763,7 @@ if os.environ.get('GATE_SIM'):
         now[0] += 1
         return os.environ[next((var for start, stop, var in spans if float(start) <= at < float(stop)), 'SCREEN')]
     ia.tmux_out = tmux_out
-    # A notice held on the status line (tmux before 3.6), its calls answered where tmux_call
+    # A notice held on a second status line, its calls answered where tmux_call
     # runs tmux, as tmux answers them: each printed at once (a signal's death runs no finally),
     # its moment and the windows killed by then, a newline of an argument shown as \n.
     # GATE_HOLD_OWN the session's own options, GATE_HOLD_STALE the notice a killed run left
@@ -6774,8 +6776,8 @@ if os.environ.get('GATE_SIM'):
     own = dict(w.split('=', 1) for w in os.environ.get('GATE_HOLD_OWN', '').split(',') if w)
     if os.environ.get('GATE_HOLD_STALE'):
         left_there = ia.HELD_STATUS if os.environ['GATE_HOLD_STALE'] == 'held' else ia.NOTICE_STATUS
-        own = {'status-right': left_there, 'status-right-length': '80'}
-    glob = {'status-right': 'global-right', 'status-right-length': '40'}
+        own = {'status': '2', 'status-format[0]': 'tabs-line', 'status-format[1]': left_there}
+    glob = {'status': 'on', 'status-format[0]': 'tabs-line'}
     real_call = ia.tmux_call
     def tmux_call(args, env=None):
         if args[0] not in ('display-message', 'show-options', 'set-option'):
@@ -6799,8 +6801,13 @@ if os.environ.get('GATE_SIM'):
             if os.environ.get('GATE_HOLD_READ') == 'refuse':
                 return done(code=1)
             option = args[-1]
-            # Without -g, an option the session does not set itself prints nothing.
-            value = glob[option] if '-g' in args else own.get(option)
+            if '-gv' in args:
+                return done(glob[option] + '\n')
+            # Without -g, an option the session does not set itself prints nothing; an array
+            # named without an index lists the entries it set.
+            if option == 'status-format':
+                return done(''.join('%s %s\n' % (k, v) for k, v in sorted(own.items()) if k.startswith('status-format[')))
+            value = own.get(option)
             if value is None:
                 return done()
             return done(value + '\n' if '-v' in args else '%s %s\n' % (option, value))
@@ -7047,10 +7054,22 @@ PNOBOX='$ ls'
 # Each capture takes a second of that clock: the minute is read a second late.
 WENT='^takeover: no answer 6[01]s after « succession engagée »$'
 NOTICE_ARGS="display-message -C -d 60000 -t @1 succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
+# The notice's calls: the tab line copied to the second status line's array, the notice on its
+# own line, two lines; both options unset after, the session having set neither.
+HOLD_TABS='set-option -t $1 status-format[0] tabs-line'
+HOLD_SET="set-option -t \$1 status-format[1] #[fg=#000000,bg=#ffaf5f,bold] ${NOTICE_ARGS#* @1 } #[default]"
+HOLD_ON='set-option -t $1 status 2'
+UNSET_STATUS='set-option -u -t $1 status'
+UNSET_FORMAT='set-option -u -t $1 status-format'
+# hold_lines <output> <from> <to> <line>: how many times <line> was called from <from> s to
+# <to> s, with no window killed by then.
+hold_lines() { printf '%s\n' "$1" | awk -v from="$2" -v to="$3" -v line="$4" '{ if (match($0, /^hold@[0-9]+\(killed=0\): /)) { at = substr($0, 6) + 0; if (at >= from && at <= to && substr($0, RLENGTH + 1) == line) n++ } } END { print n + 0 }'; }
 res=$(GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
-check "a takeover after three quiet minutes shows « succession engagée » on every client of the home server, then lets the predecessor go on his silence" \
-  "1|1|1|1|killed=@1" \
-  "$(printf '%s\n' "$res" | grep -cxF "notice@2: ${NOTICE_ARGS/display-message/display-message -c c1}")|$(printf '%s\n' "$res" | grep -cxF "notice@2: ${NOTICE_ARGS/display-message/display-message -c c2}")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+check "a takeover after three quiet minutes shows « succession engagée » on a second status line, for every client, the tabs' line kept on the first, then lets the predecessor go on his silence" \
+  "1|1|1|0|1|1|killed=@1" \
+  "$(hold_lines "$res" 2 2 "$HOLD_TABS")|$(hold_lines "$res" 2 2 "$HOLD_SET")|$(hold_lines "$res" 2 2 "$HOLD_ON")|$(printf '%s\n' "$res" | grep -c 'display-message -c ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+# Where tmux refuses the second line, from 3.6 the notice is the -C message it was.
+res=$(GATE_SIM=1 GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "and shows it again on every client through the minute, each time with what is left of it, never past its end" \
   "yes|yes|yes" \
   "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 -C -d [0-9]*000 -t @1 ' | awk '{print ($1 > 10 ? "yes" : "no")}')|$(printf '%s\n' "$res" | grep -c '^notice@.* -c c2 -C -d [0-9]*000 -t @1 ' | awk '{print ($1 > 10 ? "yes" : "no")}')|$(printf '%s\n' "$res" | grep '^notice@' | sed -n 's/.* -d \([0-9]*\) .*/\1/p' | awk 'NR > 2 && ($1 >= 60000 || $1 < 1000) {bad=1} END {print (bad ? "no" : "yes")}')"
@@ -7075,56 +7094,54 @@ for client in ('c1', 'c2'):
 print('|'.join(out))"; }
 check "on the takeover's path each re-show is the notice whole, with -C, the minute's time left at its moment, poll after poll to its end, on every client" \
   "c1: left at each poll to the end|c2: left at each poll to the end" "$(reshows "$res")"
-# Before 3.6 the notice is held on the status line; only where tmux refuses that is it shown once
-# without -C, as before.
-HOLD_SET="set-option -t \$1 status-right #[fg=#000000,bg=#ffaf5f,bold] ${NOTICE_ARGS#* @1 } #[default]"
+# The same second line on every tmux; only where it is refused does the version choose the message.
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
-check "a tmux before 3.6 holds the notice on the status line for the whole minute, no message to freeze his pane, then puts it back before the kill" \
+check "a tmux before 3.6 holds the notice on the second status line for the whole minute, no message to freeze his pane, then takes the line away before the kill" \
   "0|1|1|1|1|1|killed=@1" \
-  "$(printf '%s\n' "$res" | grep -c '^notice@')|$(printf '%s\n' "$res" | grep -cxF "hold@2(killed=0): $HOLD_SET")|$(printf '%s\n' "$res" | grep -cxF "hold@2(killed=0): set-option -t \$1 status-right-length 80")|$(printf '%s\n' "$res" | grep '^hold@' | grep -F 'set-option -u -t $1 status-right' | grep -v length | awk -F'[@(]' '$2 >= 60' | grep -c 'killed=0')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
-check "and puts back what the session set itself, its length too" "1|1" \
-  "$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_OWN='status-right=mine,status-right-length=33' unsent_takeover "$PEMPTY" | grep '^hold@' | grep -cxE 'hold@(6[0-9])\(killed=0\): set-option -t \$1 status-right mine')|$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_OWN='status-right=mine,status-right-length=33' unsent_takeover "$PEMPTY" | grep -cxE 'hold@(6[0-9])\(killed=0\): set-option -t \$1 status-right-length 33')"
-# hold_lines <output> <from> <to> <line>: how many times <line> was called from <from> s to
-# <to> s, with no window killed by then.
-hold_lines() { printf '%s\n' "$1" | awk -v from="$2" -v to="$3" -v line="$4" '{ if (match($0, /^hold@[0-9]+\(killed=0\): /)) { at = substr($0, 6) + 0; if (at >= from && at <= to && substr($0, RLENGTH + 1) == line) n++ } } END { print n + 0 }'; }
-UNSET_RIGHT='set-option -u -t $1 status-right'
-UNSET_LENGTH='set-option -u -t $1 status-right-length'
-check "it reads the session of the window, then each option without -g, as the session set it itself" \
+  "$(printf '%s\n' "$res" | grep -c '^notice@')|$(hold_lines "$res" 2 2 "$HOLD_SET")|$(hold_lines "$res" 2 2 "$HOLD_ON")|$(printf '%s\n' "$res" | grep '^hold@' | grep -xE 'hold@[0-9]+\(killed=0\): set-option -u -t \$1 status' | awk -F'[@(]' '$2 >= 60' | grep -c .)|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+ownres=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_OWN='status=3,status-format[0]=my tabs,status-format[1]=mine' unsent_takeover "$PEMPTY")
+check "and puts back what the session set itself, its line count and second line, its own tabs' line never written nor its array unset" "1|1|0|0" \
+  "$(hold_lines "$ownres" 60 70 'set-option -t $1 status 3')|$(hold_lines "$ownres" 60 70 'set-option -t $1 status-format[1] mine')|$(printf '%s\n' "$ownres" | grep -c 'set-option .*status-format\[0\]')|$(printf '%s\n' "$ownres" | grep -c 'set-option -u')"
+check "it reads the session of the window, the global tabs' line, then each option as the session set it itself, without -g" \
   "1|1|1|1|1|5" \
-  "$(hold_lines "$res" 2 2 'display-message -p -t @1 #{session_id}')|$(hold_lines "$res" 2 2 'show-options -t $1 status-right')|$(hold_lines "$res" 2 2 'show-options -v -t $1 status-right')|$(hold_lines "$res" 2 2 'show-options -t $1 status-right-length')|$(hold_lines "$res" 2 2 'show-options -v -t $1 status-right-length')|$(printf '%s\n' "$res" | grep -c '^hold@2(killed=0): \(display-message\|show-options\) ')"
-check "and unsets both options the session did not set, the length too, before the kill" "1|1" \
-  "$(hold_lines "$res" 60 70 "$UNSET_RIGHT")|$(hold_lines "$res" 60 70 "$UNSET_LENGTH")"
-check "a notice a killed run left on the status line is never kept as the session's own: both unset" "1|1|0" \
-  "$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_STALE=1 unsent_takeover "$PEMPTY" > "$WORK/stale.out"; hold_lines "$(cat "$WORK/stale.out")" 60 70 "$UNSET_RIGHT")|$(hold_lines "$(cat "$WORK/stale.out")" 60 70 "$UNSET_LENGTH")|$(grep -c '^hold@6[0-9](killed=0): set-option -t \$1 status-right' "$WORK/stale.out")"
+  "$(hold_lines "$res" 2 2 'display-message -p -t @1 #{session_id}')|$(hold_lines "$res" 2 2 'show-options -gv status-format[0]')|$(hold_lines "$res" 2 2 'show-options -t $1 status')|$(hold_lines "$res" 2 2 'show-options -v -t $1 status')|$(hold_lines "$res" 2 2 'show-options -t $1 status-format')|$(printf '%s\n' "$res" | grep -c '^hold@2(killed=0): \(display-message\|show-options\) ')"
+check "and unsets both options the session did not set, the whole array, before the kill" "1|1" \
+  "$(hold_lines "$res" 60 70 "$UNSET_STATUS")|$(hold_lines "$res" 60 70 "$UNSET_FORMAT")"
+check "a notice a killed run left on the second line is never kept as the session's own: both unset" "1|1|0" \
+  "$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_STALE=1 unsent_takeover "$PEMPTY" > "$WORK/stale.out"; hold_lines "$(cat "$WORK/stale.out")" 60 70 "$UNSET_STATUS")|$(hold_lines "$(cat "$WORK/stale.out")" 60 70 "$UNSET_FORMAT")|$(grep -c '^hold@6[0-9](killed=0): set-option -t \$1 status' "$WORK/stale.out")"
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x,20@human@patiente' unsent_takeover "$PEMPTY")
 check "his « patiente » takes the held notice down at once, before the three minutes that follow" "1|1|1" \
-  "$(hold_lines "$res" 20 25 "$UNSET_RIGHT")|$(hold_lines "$res" 20 25 "$UNSET_LENGTH")|$(hold_lines "$res" 200 202 "$HOLD_SET")"
+  "$(hold_lines "$res" 20 25 "$UNSET_STATUS")|$(hold_lines "$res" 20 25 "$UNSET_FORMAT")|$(hold_lines "$res" 200 202 "$HOLD_SET")"
 res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='63@70@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
 check "text he types once the schedule let it go takes the held notice down once his box empties" "1|1|1" \
-  "$(hold_lines "$res" 70 75 "$UNSET_RIGHT")|$(hold_lines "$res" 70 75 "$UNSET_LENGTH")|$(hold_lines "$res" 250 256 "$HOLD_SET")"
+  "$(hold_lines "$res" 70 75 "$UNSET_STATUS")|$(hold_lines "$res" 70 75 "$UNSET_FORMAT")|$(hold_lines "$res" 250 256 "$HOLD_SET")"
 res=$(TWAIT=6 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='30@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-check "a refusal with the notice held puts the status line back at its exit, window 0 kept" "1|killed=|$UNSET_RIGHT|$UNSET_LENGTH" \
-  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text')|$(printf '%s\n' "$res" | sed -n '/^killed=/,$p' | sed 's/^hold@[0-9]*(killed=0): //' | paste -sd '|' -)"
+check "a refusal with the notice held takes the second line away at once, window 0 kept" "1|1|1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text')|$(hold_lines "$res" 31 45 "$UNSET_STATUS")|$(hold_lines "$res" 31 45 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | tail -1)"
+# GATE_TR_GONE: the transcript gone from that moment, a refusal his schedule raises by itself.
+res=$(GATE_SIM=1 GATE_TR_GONE=30 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+check "and any other refusal with it held takes it away at its exit" "1|killed=|$UNSET_STATUS|$UNSET_FORMAT" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: .*no transcript of it was found')|$(printf '%s\n' "$res" | sed -n '/^killed=/,$p' | sed 's/^hold@[0-9]*(killed=0): //' | paste -sd '|' -)"
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGTERM@30 unsent_takeover "$PEMPTY"; echo "exit=$?")
 check "a SIGTERM during the minute takes the held notice down, then ends the takeover as it would have, window 0 kept" \
   "1|1|0|exit=143" \
-  "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 30 34 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+  "$(hold_lines "$res" 30 34 "$UNSET_STATUS")|$(hold_lines "$res" 30 34 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGHUP@30 unsent_takeover "$PEMPTY"; echo "exit=$?")
 check "and a SIGHUP the same" "1|1|exit=129" \
-  "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 30 34 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
+  "$(hold_lines "$res" 30 34 "$UNSET_STATUS")|$(hold_lines "$res" 30 34 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | tail -1)"
 for sig in SIGTERM:143 SIGHUP:129; do
   res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=${sig%:*}@30 GATE_SIGNAL_AGAIN=1 unsent_takeover "$PEMPTY"; echo "exit=$?")
   check "a ${sig%:*} sent to the process group, forwarded again by the launcher into the restore, still restores both options before it ends the takeover" \
     "1|1|1|exit=${sig#*:}" \
-    "$(printf '%s\n' "$res" | grep -c '^signal again@')|$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 30 34 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
+    "$(printf '%s\n' "$res" | grep -c '^signal again@')|$(hold_lines "$res" 30 34 "$UNSET_STATUS")|$(hold_lines "$res" 30 34 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | tail -1)"
 done
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL_RESTORE=SIGTERM unsent_takeover "$PEMPTY"; echo "exit=$?")
 check "a SIGTERM that lands in the restore before the kill waits for it, then ends the takeover: both options back, window 0 kept" \
   "1|1|1|0|exit=143" \
-  "$(printf '%s\n' "$res" | grep -c '^signal in restore@6')|$(hold_lines "$res" 60 70 "$UNSET_RIGHT")|$(hold_lines "$res" 60 70 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+  "$(printf '%s\n' "$res" | grep -c '^signal in restore@6')|$(hold_lines "$res" 60 70 "$UNSET_STATUS")|$(hold_lines "$res" 60 70 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SIGNAL=SIGHUP@30 GATE_SIGNAL_IGN=1 unsent_takeover "$PEMPTY")
 check "a SIGHUP the takeover ignores (under nohup) stays ignored: the minute runs out, then the kill" "0|1|killed=@1" \
-  "$(hold_lines "$res" 30 34 "$UNSET_RIGHT")|$(hold_lines "$res" 60 70 "$UNSET_RIGHT")|$(printf '%s\n' "$res" | tail -1)"
+  "$(hold_lines "$res" 30 34 "$UNSET_STATUS")|$(hold_lines "$res" 60 70 "$UNSET_STATUS")|$(printf '%s\n' "$res" | tail -1)"
 for read in refuse hang; do
   res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_HOLD_READ=$read GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
   check "a read of the session's options that tmux $([ $read = refuse ] && echo refuses || echo never finishes) is never fatal: the notice shown once without -C, nothing set" \
@@ -7132,7 +7149,7 @@ for read in refuse hang; do
     "$(printf '%s\n' "$res" | grep -cxF "notice@2: display-message -c c1 -d 60000 -t @1 ${NOTICE_ARGS#* @1 }")|$(printf '%s\n' "$res" | grep -c '^hold@.* set-option ')|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 done
 res=$(GATE_SIM=1 GATE_TMUX='tmux master' GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
-check "a version that cannot be read holds the notice on the status line, as before 3.6" "0|1|killed=@1" \
+check "a version that cannot be read holds the notice on the second status line, as every version" "0|1|killed=@1" \
   "$(printf '%s\n' "$res" | grep -c '^notice@')|$(hold_lines "$res" 2 2 "$HOLD_SET")|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "a tmux before 3.6, which refuses -C, shows the notice once without it, waits its minute and takes window 0" \
@@ -7146,85 +7163,113 @@ res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_CLIENTS='' unsent_takeover "$PEMPT
 check "and with no client to show it to, refuses: window 0 kept" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: .*reached no client of the home server')|$(printf '%s\n' "$res" | tail -1)"
 res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@40@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-check "his three minutes run from when his box emptied, not from when it was seen busy" "notice@22" \
-  "$(printf '%s\n' "$res" | grep '^notice@' | head -1 | cut -c1-9)"
+check "his three minutes run from when his box emptied, not from when it was seen busy" "hold@22" \
+  "$(printf '%s\n' "$res" | grep -F "): $HOLD_SET" | head -1 | cut -c1-7)"
 res=$(GATE_SIM=1 GATE_SAY='-500@human@x,10@human@vas-y' GATE_SCREENS='10@9999@PNOBOX' PNOBOX="$PNOBOX" unsent_takeover "$PEMPTY")
 check "after his « vas-y » a predecessor that draws no box goes: window 0 taken" "1|killed=@1" \
   "$(printf '%s\n' "$res" | grep -cxF 'takeover: he said « vas-y » to « succession engagée »')|$(printf '%s\n' "$res" | tail -1)"
 res=$(TWAIT=6 GATE_SIM=1 GATE_SAY='-500@human@x,10@human@vas-y' GATE_SCREENS='10@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
 check "and one whose box holds text he typed after it is kept: refused, his text shown" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text .*His text: «je réponds')|$(printf '%s\n' "$res" | tail -1)"
+SHOWN="takeover: « succession engagée » shown on 2 client(s) of window 0: a minute for his answer"
 res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x,10@human@vas-y' GATE_SCREENS='10@20@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
 check "and text he types and sends after it starts his three minutes again: a second notice before the kill" \
-  "2|1|killed=@1" \
-  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 -C -d 60000 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | tail -1)"
+  "2|1|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -cxF "$SHOWN")|$(hold_lines "$res" 195 215 "$HOLD_SET")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | tail -1)"
 # Its polls read the box at 2, 5, … 62 s: the minute is over at 62, and the next read, at 63, is
 # the takeover's own wait on his box.
 res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='63@70@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
 check "text he types once the schedule let it go sends it back to his schedule: three minutes, a second notice, then the kill" \
-  "2|2|1|killed=@1" \
-  "$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 -C -d 60000 ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+  "2|1|2|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -cxF "$SHOWN")|$(hold_lines "$res" 250 262 "$HOLD_SET")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 
 # « succession retenue » in his tab while the takeover waits on text in his box (his answer of
-# 2026-11-30): from 3.6 the notice's -C message, shown again on each poll and taken down by one
-# of 1 ms; before, the status line's hold. sign_ats <output> <client>: the moments the sign went
-# to that client, whole, with -C; down_ats: the moments it was taken down there.
+# 2026-11-30): on the notice's second status line.
+HELD_SET="set-option -t \$1 status-format[1] #[fg=#000000,bg=#ffaf5f,bold] succession retenue #[default]"
+signs() { printf '%s\n' "$1" | grep -c 'succession retenue'; }
+for v in '3.8' '3.4'; do
+  res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX="tmux $v" GATE_SAY='-500@human@x' GATE_SCREENS='0@12@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+  # The wait's reads of the box, a second each, 3 s apart: from 0, 3, 6 and 9, then 12 empty.
+  check "on $v, text waiting in his box shows « succession retenue » on the second status line, set once for the whole wait, the tabs' line kept, no message" \
+    "1|1|1|1|0" \
+    "$(hold_lines "$res" 1 1 "$HOLD_TABS")|$(hold_lines "$res" 1 1 "$HELD_SET")|$(hold_lines "$res" 1 1 "$HOLD_ON")|$(signs "$res")|$(printf '%s\n' "$res" | grep -c 'display-message -c ')"
+  check "on $v, his box empty again takes the line away, and the takeover goes on to its notice and the kill" "1|1|killed=@1" \
+    "$(hold_lines "$res" 13 13 "$UNSET_STATUS")|$(hold_lines "$res" 13 13 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | tail -1)"
+done
+check "a predecessor whose box stays empty shows no « succession retenue »" "0" \
+  "$(signs "$(GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")")"
+res=$(TWAIT=6 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PNOBOX' PNOBOX="$PNOBOX" unsent_takeover "$PEMPTY")
+check "nor one that draws no prompt box, whose text is not known" "0|killed=" \
+  "$(signs "$res")|$(printf '%s\n' "$res" | grep '^killed=')"
+# The notice opens at 2; he types from 10 to 20, inside its minute.
+res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='10@20@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+back() { printf '%s\n' "$1" | awk -v sign="$HELD_SET" -v notice="$HOLD_SET" '{ if (match($0, /^hold@[0-9]+\(killed=0\): /)) { at = substr($0, 6) + 0; l = substr($0, RLENGTH + 1); if (l == sign) up = at; else if (up && l == notice && at <= 30) { print "back"; exit } else if (up && index(l, "set-option -u") == 1 && at <= 30) { print "unset"; exit } } }'; }
+check "over the notice the sign replaces it, and the box emptied inside the minute puts the notice back" "1|back" \
+  "$(signs "$res")|$(back "$res")"
+check "and the minute he typed in then starts his three minutes again, the line taken away, a second notice before the kill" \
+  "1|1|killed=@1" \
+  "$(hold_lines "$res" 62 70 "$UNSET_STATUS")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | tail -1)"
+res=$(TWAIT=6 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "the wait expired takes the line away at the refusal, window 0 kept" "1|1|1|killed=" \
+  "$(signs "$res")|$(hold_lines "$res" 7 7 "$UNSET_STATUS")|$(hold_lines "$res" 7 7 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | tail -1)"
+for sig in SIGTERM:143 SIGHUP:129; do
+  res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" GATE_SIGNAL=${sig%:*}@8 unsent_takeover "$PEMPTY"; echo "exit=$?")
+  check "a ${sig%:*} while it is up takes the line away before it ends the takeover as it would have, window 0 kept" "1|1|1|0|exit=${sig#*:}" \
+    "$(signs "$res")|$(hold_lines "$res" 8 12 "$UNSET_STATUS")|$(hold_lines "$res" 8 12 "$UNSET_FORMAT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+done
+res=$(TWAIT=60 GATE_SIM=1 GATE_HOLD_STALE=held GATE_SAY='-500@human@x' GATE_SCREENS='0@12@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "a « succession retenue » a killed run left on the second line is never kept as the session's own: both unset" "1|1" \
+  "$(hold_lines "$res" 13 13 "$UNSET_STATUS")|$(hold_lines "$res" 13 13 "$UNSET_FORMAT")"
+# Where tmux refuses the second line. From 3.6 the sign is the notice's -C message, shown again on
+# each poll and taken down by one of 1 ms. sign_ats <output> <client>: the moments it went to that
+# client, whole, with -C; down_ats: the moments it was taken down there.
 sign_ats() { printf '%s\n' "$1" | sed -n "s/^hold@\([0-9]*\)(killed=0): display-message -c $2 -C -d [0-9]*000 -t @1 succession retenue\$/\1/p" | paste -sd, -; }
 down_ats() { printf '%s\n' "$1" | sed -n "s/^hold@\([0-9]*\)(killed=0): display-message -c $2 -C -d 1 -t @1 \$/\1/p" | paste -sd, -; }
-res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@12@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-# The wait's reads of the box, a second each, 3 s apart: from 0, 3, 6 and 9, then 12 empty.
-check "on 3.8, text waiting in his box shows « succession retenue » with -C on every client, again on each poll while it waits" \
+res=$(TWAIT=60 GATE_SIM=1 GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@12@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "a refused line on 3.8 shows « succession retenue » with -C on every client, again on each poll while the text waits" \
   "1,4,7,10|1,4,7,10" "$(sign_ats "$res" c1)|$(sign_ats "$res" c2)"
 check "each time for what is left of the wait, never past it" "59000,56000,53000,50000" \
   "$(printf '%s\n' "$res" | sed -n 's/^hold@.* -c c1 -C -d \([0-9]*\) -t @1 succession retenue$/\1/p' | paste -sd, -)"
-check "his box empty again takes it down at once on every client, once, and the takeover goes on to its notice and the kill" \
+check "his box empty again takes that message down at once on every client, once, and the takeover goes on" \
   "13|13|killed=@1" "$(down_ats "$res" c1)|$(down_ats "$res" c2)|$(printf '%s\n' "$res" | tail -1)"
-check "a predecessor whose box stays empty shows no « succession retenue »" "0" \
-  "$(GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY" | grep -c 'succession retenue')"
-res=$(TWAIT=6 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PNOBOX' PNOBOX="$PNOBOX" unsent_takeover "$PEMPTY")
-check "nor one that draws no prompt box, whose text is not known" "0|killed=" \
-  "$(printf '%s\n' "$res" | grep -c 'succession retenue')|$(printf '%s\n' "$res" | grep '^killed=')"
-res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@6@PTYPED,6@12@PNOBOX' PTYPED="$PTYPED" PNOBOX="$PNOBOX" unsent_takeover "$PEMPTY")
+res=$(TWAIT=60 GATE_SIM=1 GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@6@PTYPED,6@12@PNOBOX' PTYPED="$PTYPED" PNOBOX="$PNOBOX" unsent_takeover "$PEMPTY")
 check "once his text is seen, a screen with no box keeps it up: the text is not known sent" "1,4,7,10|13" \
   "$(sign_ats "$res" c1)|$(down_ats "$res" c1)"
-res=$(TWAIT=6 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-check "the wait expired, the refusal takes it down on every client, window 0 kept" "1|1,4|7|7|killed=" \
+res=$(TWAIT=6 GATE_SIM=1 GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
+check "the wait expired, the refusal takes that message down on every client, window 0 kept" "1|1,4|7|7|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: the prompt on /dev/ttys966 still holds text')|$(sign_ats "$res" c1)|$(down_ats "$res" c1)|$(down_ats "$res" c2)|$(printf '%s\n' "$res" | tail -1)"
 for sig in SIGTERM:143 SIGHUP:129; do
-  res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" GATE_SIGNAL=${sig%:*}@8 unsent_takeover "$PEMPTY"; echo "exit=$?")
-  check "a ${sig%:*} while it is up takes it down on every client, then ends the takeover as it would have, window 0 kept" \
+  res=$(TWAIT=60 GATE_SIM=1 GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" GATE_SIGNAL=${sig%:*}@8 unsent_takeover "$PEMPTY"; echo "exit=$?")
+  check "a ${sig%:*} while that message is up takes it down on every client, then ends the takeover as it would have, window 0 kept" \
     "1|1|0|exit=${sig#*:}" \
     "$(down_ats "$res" c1 | grep -c .)|$(down_ats "$res" c2 | grep -c .)|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 done
-# Before 3.6.
-HELD_SET="set-option -t \$1 status-right #[fg=#000000,bg=#ffaf5f,bold] succession retenue #[default]"
-res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='0@12@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-check "on 3.4 the sign is held on the status line, set once for the whole wait, its length with it, no message to freeze his pane" \
-  "1|1|1|0" \
-  "$(hold_lines "$res" 1 1 "$HELD_SET")|$(hold_lines "$res" 1 1 'set-option -t $1 status-right-length 20')|$(printf '%s\n' "$res" | grep -c 'succession retenue')|$(printf '%s\n' "$res" | grep -c -- 'display-message -c ')"
-check "and his box empty again unsets both options" "1|1|killed=@1" \
-  "$(hold_lines "$res" 13 13 "$UNSET_RIGHT")|$(hold_lines "$res" 13 13 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
-# The notice opens at 2; he types from 10 to 20, inside its minute.
-res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='10@20@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-back() { printf '%s\n' "$1" | awk -v sign="$HELD_SET" -v notice="$HOLD_SET" '{ if (match($0, /^hold@[0-9]+\(killed=0\): /)) { at = substr($0, 6) + 0; l = substr($0, RLENGTH + 1); if (l == sign) up = at; else if (up && l == notice && at <= 30) { print "back"; exit } else if (up && index(l, "set-option -u") == 1 && at <= 30) { print "unset"; exit } } }'; }
-check "on 3.4, over the notice it replaces it, and the box emptied inside the minute puts the notice back" "1|back" \
-  "$(printf '%s\n' "$res" | grep -c 'succession retenue')|$(back "$res")"
-check "and the minute he typed in then starts his three minutes again, the status line unset, a second notice before the kill" \
-  "1|1|killed=@1" \
-  "$(hold_lines "$res" 62 70 "$UNSET_RIGHT")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | tail -1)"
-res=$(TWAIT=6 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-check "on 3.4 the wait expired unsets both at the refusal, window 0 kept" "1|1|1|killed=" \
-  "$(printf '%s\n' "$res" | grep -c 'succession retenue')|$(hold_lines "$res" 7 7 "$UNSET_RIGHT")|$(hold_lines "$res" 7 7 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
-res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_SCREENS='0@9999@PTYPED' PTYPED="$PTYPED" GATE_SIGNAL=SIGTERM@8 unsent_takeover "$PEMPTY"; echo "exit=$?")
-check "and a SIGTERM while it is held there unsets both before it ends the takeover" "1|1|1|exit=143" \
-  "$(printf '%s\n' "$res" | grep -c 'succession retenue')|$(hold_lines "$res" 8 12 "$UNSET_RIGHT")|$(hold_lines "$res" 8 12 "$UNSET_LENGTH")|$(printf '%s\n' "$res" | tail -1)"
-res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_HOLD_STALE=held GATE_SAY='-500@human@x' GATE_SCREENS='0@12@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-check "a « succession retenue » a killed run left on the status line is never kept as the session's own: both unset" "1|1" \
-  "$(hold_lines "$res" 13 13 "$UNSET_RIGHT")|$(hold_lines "$res" 13 13 "$UNSET_LENGTH")"
 res=$(TWAIT=60 GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@12@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
-check "on 3.4 a status line tmux refuses shows no sign, never a message without -C over what he types, and the takeover goes on" \
+check "a refused line before 3.6 shows no sign, never a message without -C over what he types, and the takeover goes on" \
   "0|killed=@1" \
   "$(printf '%s\n' "$res" | grep 'succession retenue' | grep -c 'display-message')|$(printf '%s\n' "$res" | tail -1)"
+
+# On a real tmux, the home server's own configuration: the second line keeps the tabs' line, and
+# once taken away the session holds no status option of its own.
+if command -v tmux >/dev/null 2>&1; then
+  NLSRV="orch-nl$$"
+  nlsrv() { tmux -L "$NLSRV" "$@"; }
+  nlsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home 'sleep 60' >/dev/null 2>&1
+  res=$(TMUX="$(nlsrv display-message -p '#{socket_path}'),0,0" ORCHESTRATOR_TMUX="$(command -v tmux)" ipy "
+sid = ia.tmux_out(['display-message', '-p', '-t', 'home:0', '#{session_id}'], 'suite').strip()
+shown = lambda *a: ia.tmux_out(['show-options'] + list(a), 'suite').rstrip(chr(10))
+held = ia.hold_notice('home:0')
+print(int(held), shown('-v', '-t', sid, 'status'), int(shown('-v', '-t', sid, 'status-format[0]') == shown('-gv', 'status-format[0]')), int(shown('-v', '-t', sid, 'status-format[1]') == ia.NOTICE_STATUS), sep='|')
+ia.hold_notice('home:0', ia.HELD_TEXT)
+print(int(shown('-v', '-t', sid, 'status-format[1]') == ia.HELD_STATUS))
+ia.clear_notice()
+print('[%s][%s]' % (shown('-t', sid, 'status'), shown('-t', sid, 'status-format')))" 2>&1)
+  check "on a real tmux, the second line is held with the tabs' line copied whole, its text replaced in place, and nothing of the session's own is left after" \
+    "1|2|1|1 1 [][]" "$(printf '%s\n' "$res" | paste -sd ' ' -)"
+  nlsrv kill-server >/dev/null 2>&1
+else
+  skip_case "the second status line on a real tmux" "no tmux here"
+fi
 
 # The close of a home tab, an orchestrator's or a coordinator's, reads window 0 of its server,
 # where the host runs: text there keeps the server and every window, nothing ended.
