@@ -5148,6 +5148,15 @@ def await_handover(tty, idle=None, sleep=time.sleep, clock=time.time):
         sleep(min(5, max(1, idle - quiet)))
 
 
+def live_name_on(tty):
+    """The name the session on `tty` runs under now, its registry read under that process's own
+    plan, or "" when none can be read."""
+    pid = host_cli_on(tty)
+    with on_plan(process_config(pid) if str(pid).isdigit() else None):
+        name = session_name_on(tty)
+    return "" if name in (None, UNREADABLE_NAME) else stable_title(name)
+
+
 def conversation_of(tty):
     """The end of the conversation of the session on `tty`, as its transcript holds it now
     (conversation_tail.section), or "" when it has none (the takeover line already says so) or
@@ -5165,7 +5174,7 @@ def conversation_of(tty):
 def cmd_takeover(args):
     """A successor's close of its predecessor inside their home session: the predecessor's
     « handed over » waited for on its transcript (or an idle transcript), then its window 0
-    killed, guarded by its name and proved on the process table and the server, then
+    killed, guarded by its name or its session's and proved on the process table and the server, then
     the successor's own window moved to index 0 without taking the operator's view; window 0
     is selected only if the operator was on it."""
     if not args.tty:
@@ -5185,12 +5194,15 @@ def cmd_takeover(args):
     if not args.expect:
         die("takeover: --expect-title is required: the predecessor's window is killed only "
             "when its name holds the title `list` printed")
-    if stable_title(args.expect) not in stable_title(pred.name):
+    # A rename changes the session's name, never its window's: the title may be either one.
+    live = live_name_on(args.tty)
+    wanted = stable_title(args.expect)
+    if wanted not in stable_title(pred.name) and wanted not in live:
         die("takeover: refused: the window on %s is named '%s', which does not contain '%s'"
             % (args.tty, pred.name, args.expect))
     # His hold, read now, at every poll of the waits below and just before the kill: said in
-    # either tab, it ends the takeover wherever it is.
-    holder = stable_title(pred.name)
+    # either tab, it ends the takeover wherever it is. `hold` writes under the session's name.
+    holder = live or stable_title(pred.name)
     watch_hold("takeover", holder, read_succession("takeover", "read", holder)["holdPath"])
     # The predecessor may still be writing its last turn: its « handed over », or a transcript
     # left idle, comes before the kill, and the line says which was seen.

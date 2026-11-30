@@ -7129,6 +7129,38 @@ check "a takeover whose conversation cannot be read still kills and takes window
 res=$(conv_takeover ok "$CVS" 2>&1)
 check "a takeover whose transcript holds a lone surrogate prints its conversation and takes window 0" "1|1" \
   "$(printf '%s\n' "$res" | grep -c 'SURR-ANSWER')|$(printf '%s\n' "$res" | grep -c '^took window 0')"
+# A rename changes the session's name, never its window's: a takeover takes the title of either,
+# and reads his hold under the session's name, where `succession.sh hold` writes it.
+RENAMED="$WORK/renamed-takeover"; mkdir -p "$RENAMED/cfg/sessions" "$RENAMED/state"
+printf '/dev/ttys966 999999966 a-host --name Orch: old\n' > "$RENAMED/ps.txt"
+printf '{"sessionId":"s-pred","name":"Orch: new"}\n' > "$RENAMED/cfg/sessions/999999966.json"
+renamed_takeover() { ORCHESTRATOR_PS_TABLE="$RENAMED/ps.txt" CLAUDE_CONFIG_DIR="$RENAMED/cfg" ORCHESTRATOR_STATE_DIR="$RENAMED/state" ipy "
+P = ia.Pane
+class Home:
+    def window_of(self, tty, what):
+        return P('home', '0', '@1', '%1', tty, 'Orch: old', '') if tty == '/dev/ttys966' \\
+            else P('home', '2', '@3', '%3', tty, 'Orch: new', '')
+    def kill(self, window, what): pass
+    def survives(self, stable_id): return False
+    def stable_id(self, window): return 'tmux:s:' + window
+    def session(self): return 'home'
+ia.TmuxTerminal = Home
+ia.in_home_session = lambda: True
+ia.self_tty = lambda: '/dev/ttys967'
+ia.tmux_out = lambda args, what: ('─' * 40 + '\\n❯\\u00a0\\n' + '─' * 40) if 'capture-pane' in args else '0'
+ia.host_identity = lambda tty: None
+ia.wait_gone = lambda *a, **k: None
+ia.await_handover = lambda tty: 'takeover: « handed over » read'
+ia.conversation_of = lambda tty: ''
+ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', '$1']))" 2>&1; }
+renamed_took() { res=$(renamed_takeover "$1"); rc=$?; printf '%s|%s|%s' "$rc" "$(printf '%s\n' "$res" | grep -c '^took window 0')" "$(printf '%s\n' "$res" | grep -c "$2")"; }
+check "a takeover after the predecessor's rename takes the session's name, and still its window's" "0|1|0 0|1|0" \
+  "$(renamed_took 'Orch: new' '^ERROR') $(renamed_took 'Orch: old' '^ERROR')"
+check "and refuses a title neither of them holds" "1|0|1" \
+  "$(renamed_took 'Orch: other' "^ERROR: takeover: refused: the window on /dev/ttys966 is named 'Orch: old'")"
+ORCHESTRATOR_STATE_DIR="$RENAMED/state" bash "$ROOT/skills/orchestrator/scripts/succession.sh" hold 'not now' --name 'Orch: new' > /dev/null
+check "and his hold, written under the new name, still keeps window 0" "3|0|1 3|0|1" \
+  "$(renamed_took 'Orch: new' '^ERROR: takeover: refused: his hold on this succession: « not now »') $(renamed_took 'Orch: old' '^ERROR: takeover: refused: his hold on this succession: « not now »')"
 # The takeover text tells its reader to show the operator what the conversation leaves pending.
 check "step 1 of the succession brief has its reader show the operator, verbatim, what a conversation section leaves pending" "1" \
   "$(awk '/^1\. /{f=1} /^2\. /{f=0} f' "$SUCC" | tr '\n' ' ' | tr -s ' ' | grep -oF -- 'Show him verbatim what any `conversation:` section leaves pending' | wc -l | tr -d ' ')"
