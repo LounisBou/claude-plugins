@@ -11092,8 +11092,9 @@ fi
 
 echo "== iterm-agents: no gesture leaves a home server's pane frozen in copy-mode =="
 # The mouse stays on, so the wheel and a drag open tmux's copy mode on a pane whose program asks
-# for no mouse, and there the display stops while the program runs on: every view the mouse opened
-# has to end. A client in a pty of its own is typed the reports a terminal sends, one at a time,
+# for no mouse, and there the display stops while the program runs on: a view the mouse opened ends
+# on the user's gesture, and by itself when it is left at the bottom, where it reads as the live
+# screen. One scrolled back stays as long as someone is attached to read it. A client in a pty of its own is typed the reports a terminal sends, one at a time,
 # each effect waited for. Real throwaway servers under the suite's own tmux directory; a view's
 # watch reads @view_idle, brought down to a second once the conf is loaded.
 case "$(command -v tmux >/dev/null 2>&1 && tmux -V)" in
@@ -11241,33 +11242,43 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   check "a drag whose release never arrives stays while it hides nothing, and ends once the program writes" \
     "1|0|drawn" "$gquiet|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
   gstart "$HOMECONF" "$GPLAIN"
-  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gwrite LATE-QUESTION
+  sleep 4
+  gstayed="$(gmode)|$(gf '#{scroll_position}')|$(gdrawn LATE-QUESTION)"
+  gtype 'x'
+  check "a view scrolled back in a pane that writes stays where it is, until the user's own gesture" \
+    "1|10|not drawn|0|drawn" "$gstayed|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
+  # One notch of the wheel opens a view without leaving the bottom.
+  gnotch() { greport 64 10 5; }
+  gstart "$HOMECONF" "$GPLAIN"
+  gnotch; gwait 1 gmode >/dev/null
   sleep 3
-  gquiet=$(gmode)
+  gquiet="$(gmode)|$(gf '#{scroll_position}')"
   gwrite LATE-QUESTION
-  check "a view left scrolled back stays while it hides nothing, and ends once the program writes" \
-    "1|0|drawn" "$gquiet|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
+  check "a view the wheel left at the bottom stays while it hides nothing, and ends once the program writes" \
+    "1|0|0|drawn" "$gquiet|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
   gstart "$HOMECONF" "$GPLAIN"
-  gwheelup 10 5; gwait 1 gmode >/dev/null
+  ghold 1 5 2 8; gwait 1 gmode >/dev/null
   gwrite LATE-QUESTION
-  for gn in 1 2 3 4 5 6 7 8 9 10; do sleep 0.35; greport 64 10 5; done
-  check "a view the wheel is moving stays, though the program writes" "1" "$(gmode)"
+  for gn in 9 10 11 12 13 14 15 16 17 18; do sleep 0.35; greport 32 2 "$gn"; done
+  check "a drag still moving at the bottom stays, though the program writes" "1" "$(gmode)"
   # A second view, opened before the first one's watch has run again: that watch must end nothing.
-  # Four seconds a step: the first one's would note the place 2 s before the second's first step,
-  # which would then end the view on what another noted.
+  # A view's watch first runs @view_idle after it opens, here 6 s: the first view's would end the
+  # second one 3 s before its time.
   gstart "$HOMECONF" "$GPLAIN"
-  gsrv set-option -g @view_idle 4
-  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gsrv set-option -g @view_idle 6
+  gnotch; gwait 1 gmode >/dev/null
   gtype 'x'; gwait 0 gmode >/dev/null
-  sleep 1.5
-  gwheelup 10 5; gwait 1 gmode >/dev/null
+  sleep 3
+  gnotch; gwait 1 gmode >/dev/null
   gwrite LATE-QUESTION
-  sleep 6
+  sleep 4.5
   check "the watch of an earlier view does not end the next one before its own time" "1|0" "$(gmode)|$(gwait 0 gmode)"
   # Nor the keyboard's copy mode entered before that watch has run again: two of its steps would.
   gstart "$HOMECONF" "$GPLAIN"
   gsrv set-option -g @view_idle 3
-  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gnotch; gwait 1 gmode >/dev/null
   gtype 'x'; gwait 0 gmode >/dev/null
   gtype '\x02['
   gopened=$(gwait 1 gmode)
@@ -11281,6 +11292,42 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   gcut
   check "a client that goes in the middle of a gesture, as a cut remote view, leaves no view open" \
     "1|0" "$gopened|$(gwait 0 gmode)"
+  # A second client, as a remote view beside the local one.
+  gother() {
+    rm -f "$WORK/gesture.other"; mkfifo "$WORK/gesture.other"
+    env -u TMUX -u TMUX_PANE python3 -I "$WORK/gclient.py" "$GSRV" "$WORK/gesture.other.bytes" < "$WORK/gesture.other" >/dev/null 2>&1 &
+    GOTHER=$!
+    exec 9> "$WORK/gesture.other"
+    gwait 2 gclients >/dev/null; sleep 0.5
+  }
+  gotherleaves() { printf 'cut\n' >&9; exec 9>&-; wait "$GOTHER" 2>/dev/null; gwait 1 gclients >/dev/null; sleep 1; }
+  gclients() { gsrv list-clients 2>/dev/null | grep -c .; }
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gother; gotherleaves
+  gkept="$(gmode)|$(gf '#{scroll_position}')"
+  gcut
+  check "a client that leaves while another stays ends no view scrolled back, and the last one to leave does" \
+    "1|10|0" "$gkept|$(gwait 0 gmode)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gother
+  printf '%s\n' '\x1b[<0;1;5M' '\x1b[<32;15;6M' '\x1b[<32;30;8M' >&9
+  gopened=$(gwait 1 gmode)
+  gotherleaves
+  check "a client cut in the middle of a gesture, another one staying, leaves no view open at the bottom" \
+    "1|0" "$gopened|$(gwait 0 gmode)"
+  # The terminal losing the focus and getting it back is no gesture on the view. The program here
+  # asks for focus events, as the host does, and is still told of both.
+  gstart "$HOMECONF" "printf '\033[?1004h'; $GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gtype '\x1b[O'; sleep 1
+  gaway="$(gmode)|$(gf '#{scroll_position}')"
+  gtype '\x1b[I'; sleep 1
+  gback="$(gmode)|$(gf '#{scroll_position}')"
+  gtype 'typed\r'
+  check "the terminal losing and regaining the focus leaves a view scrolled back where it is, and the next key still ends it" \
+    "1|10|1|10|0|typed" "$gaway|$gback|$(i=0; while ! LC_ALL=C grep -qaF typed "$GGOT" && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; gmode)|$(LC_ALL=C grep -aoF typed "$GGOT" | head -n 1)"
+
   # The launcher arms a home server with hooks of its own on the same two events.
   gattach
   ghooks() { gsrv show-hooks -g 2>/dev/null | grep -oE '^client-(attached|detached)\[[0-9]+\]' | paste -sd' ' -; }
@@ -11365,7 +11412,7 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   gsrv set-option -g @view_idle 1
   gdrag 1 5 9 24
   gdragged=$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode)
-  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gnotch; gwait 1 gmode >/dev/null
   gwrite LATE-QUESTION
   check "a running server that reads the conf again ends its views from then on" "0|0" "$gdragged|$(gwait 0 gmode)"
   gcut
