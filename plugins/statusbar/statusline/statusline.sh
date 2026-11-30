@@ -257,9 +257,9 @@ plan_name() {
 
 # The number of the account a session runs on, from its configuration directory: 1 for the home's
 # .claude, 2 for its .claude-bis, nothing for any other, trailing slashes aside. The plugin reads no
-# file of another one, so the rule is written here too; its two other copies are
-# packages/core/src/quota.ts:80 (planOfConfig) and
-# plugins/orchestrator/skills/iterm-agents/scripts/iterm_agent.py:5807 (plan_of_config).
+# file of another one, so the rule is written here too; its two other copies are planOfConfig
+# (packages/core/src/quota.ts) and plan_of_config
+# (plugins/orchestrator/skills/iterm-agents/scripts/iterm_agent.py).
 account_number() {
   local path=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
   while [[ $path == */ ]]; do path=${path%/}; done
@@ -342,7 +342,7 @@ if [ "$show_sname" = "1" ] && [ -n "$session_name" ]; then
     plan=$(plan_name)
     if [ -n "$plan" ]; then
       account=$(account_number)
-      line1=$(join_sep "$line1" "${CYAN}${plan}${account:+ $account}${RESET}")
+      line1=$(join_sep "$line1" "${CYAN}${plan}${account:+ - Compte $account}${RESET}")
     fi
   fi
 fi

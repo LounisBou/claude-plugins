@@ -932,7 +932,7 @@ printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$DP_HOME/.claude.json"
 printf '{"oauthAccount":{"planDisplayName":"Pro"}}' > "$DP_HOME/.claude/.claude.json"
 MP_PAYLOAD="{\"session_name\":\"Orch: build\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}"
 DP_LINE=$(printf '%s' "$MP_PAYLOAD" | env -u CLAUDE_CONFIG_DIR HOME="$DP_HOME" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p)
-mp_check "with no CLAUDE_CONFIG_DIR the plan is read from the home's .claude.json" "Orch: build │ $MP_MACHINE │ Ultra 1" "$DP_LINE"
+mp_check "with no CLAUDE_CONFIG_DIR the plan is read from the home's .claude.json" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" "$DP_LINE"
 
 # The two switches are on by default in the script: a settings file that names neither shows both.
 MP_BARE=$(config_with SHOW_DIRECTORY=0 SHOW_BRANCH=0 SHOW_PR=0 SHOW_MODEL=0 SHOW_USAGE=0 SHOW_CONTEXT=0 \
@@ -952,7 +952,7 @@ mp_check "an account with no plan draws no plan" "Orch: build │ $MP_MACHINE" "
 printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$EP_CFG/.claude.json"
 mp_check "a fresh marker holding no plan is not read again at each render" "Orch: build │ $MP_MACHINE" "$(ep_line)"
 
-# The account's number follows the plan: 1 for the home's .claude, 2 for the home's .claude-bis.
+# « <plan> - Compte <n> »: 1 for the home's .claude, 2 for the home's .claude-bis, the plan alone elsewhere.
 AC_HOME="$WORK/ac-home"; mkdir -p "$AC_HOME/.claude" "$AC_HOME/.claude-bis"
 printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$AC_HOME/.claude.json"
 printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$AC_HOME/.claude/.claude.json"
@@ -962,13 +962,23 @@ ac_line() { # <CLAUDE_CONFIG_DIR, "" leaves it unset>: line 1 of a session of th
   [ -n "$1" ] && vars=(HOME="$AC_HOME" CLAUDE_CONFIG_DIR="$1" STATUSBAR_CONFIG="$MP_ONLY")
   printf '%s' "$MP_PAYLOAD" | env "${vars[@]}" bash "$SCRIPT" | strip_ansi | sed -n 1p
 }
-mp_check "account 1: a session with no CLAUDE_CONFIG_DIR" "Orch: build │ $MP_MACHINE │ Ultra 1" "$(ac_line "")"
-mp_check "account 1: a session whose CLAUDE_CONFIG_DIR is the home's .claude" "Orch: build │ $MP_MACHINE │ Ultra 1" \
+mp_check "account 1: a session with no CLAUDE_CONFIG_DIR" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" "$(ac_line "")"
+mp_check "account 1: a session whose CLAUDE_CONFIG_DIR is the home's .claude" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" \
   "$(ac_line "$AC_HOME/.claude")"
-mp_check "account 2: a session on the home's .claude-bis" "Orch: build │ $MP_MACHINE │ Ultra 2" \
+mp_check "account 2: a session on the home's .claude-bis" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
   "$(ac_line "$AC_HOME/.claude-bis")"
-mp_check "account 2: a trailing slash on the directory changes nothing" "Orch: build │ $MP_MACHINE │ Ultra 2" \
+mp_check "account 2: a trailing slash on the directory changes nothing" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
   "$(ac_line "$AC_HOME/.claude-bis/")"
+# A third configuration directory, and one that only shares an account's name outside the home.
+for ac_dir in "$AC_HOME/.claude-perso" "$WORK/ac-elsewhere/.claude"; do
+  mkdir -p "$ac_dir"; printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$ac_dir/.claude.json"
+done
+mp_check "a third configuration directory shows the plan alone" "Orch: build │ $MP_MACHINE │ Ultra" \
+  "$(ac_line "$AC_HOME/.claude-perso")"
+mp_check "a .claude outside the home is no account" "Orch: build │ $MP_MACHINE │ Ultra" \
+  "$(ac_line "$WORK/ac-elsewhere/.claude")"
+printf '{"oauthAccount":{"organizationType":"claude_max"}}' > "$AC_HOME/.claude-bis/.claude.json"
+mp_check "another plan takes the same form" "Orch: build │ $MP_MACHINE │ Max - Compte 2" "$(ac_line "$AC_HOME/.claude-bis")"
 printf '{"oauthAccount":{"organizationType":"team"}}' > "$AC_HOME/.claude-bis/.claude.json"
 mp_check "an account with no plan draws no bare number" "Orch: build │ $MP_MACHINE" "$(ac_line "$AC_HOME/.claude-bis")"
 
