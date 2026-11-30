@@ -290,20 +290,27 @@ describe('session names: core owns the shape, the launcher reads it', () => {
   it('takes every decision on a Work: title as on an Agent: one', () => {
     const clone = mkdtempSync(join(tmpdir(), 'names-clone-'))
     mkdirSync(join(clone, '.git'))
+    // An install record of the test's own: with none, no role has a plugin to turn off.
+    const config = mkdtempSync(join(tmpdir(), 'names-config-'))
+    mkdirSync(join(config, 'plugins'))
+    writeFileSync(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'pr-review@x': [] } }))
     const titles = ['Agent: x', 'Work: x', 'Work : x', 'Orch: x', 'Worker: x']
     const [agent, work, former, orchestrator, other] = JSON.parse(execFileSync('python3',
-      ['-I', '-c', DECIDED, LAUNCHER.replace(/\/[^/]+$/, ''), clone, JSON.stringify(titles)], { encoding: 'utf8' })) as Record<string, unknown>[]
+      ['-I', '-c', DECIDED, LAUNCHER.replace(/\/[^/]+$/, ''), clone, JSON.stringify(titles)], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config } })) as Record<string, unknown>[]
     assert.deepEqual([agent?.['role'], agent?.['launched'], agent?.['keeps_clone'], agent?.['hosts_chain']], ['Agent', true, true, false])
     assert.match(String(agent?.['command']), /ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000/)
+    assert.match(String(agent?.['command']), /"pr-review@x":false/)
     assert.deepEqual(work, { ...agent, current: 'Work: x' })
     assert.deepEqual([former?.['role'], former?.['current'], former?.['keeps_clone'], former?.['hosts_chain']], ['Agent', 'Work: x', true, false])
     assert.deepEqual([orchestrator?.['keeps_clone'], orchestrator?.['hosts_chain']], [false, true])
     assert.deepEqual([other?.['role'], other?.['launched'], other?.['keeps_clone'], other?.['hosts_chain']], ['', false, false, true])
     assert.deepEqual(titles.map(title => roleOf(title) === 'agent'), [true, true, true, false, false])
     rmSync(clone, { recursive: true, force: true })
+    rmSync(config, { recursive: true, force: true })
   })
 
-  it('takes the roles and the subject from core\'s data, not from a copy of its own', () => {
+  // The launcher in a plugin tree of its own, reading the `names.json` given.
+  function launcherTree(names: unknown): { plugin: string; scripts: string } {
     const plugin = mkdtempSync(join(tmpdir(), 'names-'))
     const scripts = join(plugin, 'skills', 'iterm-agents', 'scripts')
     mkdirSync(scripts, { recursive: true })
@@ -317,9 +324,28 @@ describe('session names: core owns the shape, the launcher reads it', () => {
     const lib = join(plugin, 'skills', 'orchestrator', 'scripts', 'lib')
     mkdirSync(lib, { recursive: true })
     copyFileSync('plugins/orchestrator/skills/orchestrator/scripts/lib/resume-window.json', join(lib, 'resume-window.json'))
+    writeFileSync(join(plugin, 'core', 'names.json'), JSON.stringify(names))
+    return { plugin, scripts }
+  }
+
+  it('reads the second prefixes from core\'s data, not from a word of its own', () => {
+    const { plugin, scripts } = launcherTree({ ...NAMES_CONTRACT, also: { Temp: 'agent' } })
+    const script = [
+      'import json, sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'import iterm_agent as ia',
+      'print(json.dumps([[ia.title_role(t) == ia.AGENT, ia.title_role(t), ia.TITLE_SHAPE.match(t) is not None, ia.current_name(t)] for t in json.loads(sys.argv[2])]))',
+    ].join('\n')
+    assert.deepEqual(JSON.parse(execFileSync('python3', ['-I', '-c', script, scripts, JSON.stringify(['Temp: ab', 'Temp : ab', 'Work: ab'])], { encoding: 'utf8' })), [
+      [true, 'Agent', true, 'Temp: ab'], [true, 'Agent', false, 'Temp: ab'], [false, '', false, 'Work: ab'],
+    ])
+    rmSync(plugin, { recursive: true, force: true })
+  })
+
+  it('takes the roles and the subject from core\'s data, not from a copy of its own', () => {
     const roles = { Lead: 'orchestrator', Desk: 'coordinator', Check: 'auditor', Hand: 'agent' }
     assert.deepEqual(Object.values(roles).sort(), Object.values(NAMES_CONTRACT.roles).sort())
-    writeFileSync(join(plugin, 'core', 'names.json'), JSON.stringify({ ...NAMES_CONTRACT, roles, subject: '\\S{1,3}' }))
+    const { plugin, scripts } = launcherTree({ ...NAMES_CONTRACT, roles, subject: '\\S{1,3}' })
     assert.deepEqual(launcher(scripts, ['Lead: abc', 'Hand : ab', 'Desk: abcd', 'Orch: abc']), [
       ['orchestrator', true, 'Lead: abc'], ['agent', true, 'Hand: ab'], ['coordinator', false, 'Desk: abcd'], [null, false, 'Orch: abc'],
     ])
