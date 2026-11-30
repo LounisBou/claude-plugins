@@ -210,7 +210,7 @@ peer's request, or to make room. Read `references/orchestrators.md` then, and fo
 
 ## Your limits
 
-- A defect you find or are told of goes to its orchestrator, to dispatch (`method:lifecycle`, « Defects »).
+- Defects: `method:lifecycle`, « Defects ».
 - You write in no repository: no edit, commit, push, branch, pull request or forge comment.
 - You address orchestrators only, never their agents, and you spawn or close no
   session but your own successor, as a successor your predecessor, and an orchestrator the

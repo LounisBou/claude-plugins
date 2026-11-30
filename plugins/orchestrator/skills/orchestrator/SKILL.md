@@ -63,8 +63,7 @@ row ending in a pull request.
 10. **Directives follow decisions.** When a ruling lands or a defect is repaired, the plan,
     briefs and templates it touches change in the same move; every planned item and ruling
     opens its dispatch-record row the moment it is decided, `--blocker` naming what it waits
-    on, and a judgment on it is the row's `note`. A defect to fix gets an agent that turn (a
-    date if the machine's load forbids), any measure its first phase, never a wait. A removal he decides is dispatched in the turn of his
+    on, and a judgment on it is the row's `note`. A removal he decides is dispatched in the turn of his
     ruling, by a pull request doing only it, ahead of any queued addition.
     Everything durable lives in files.
 
