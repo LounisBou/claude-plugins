@@ -3029,6 +3029,92 @@ for AUDSUCCFLAG in "--tier standard" "--model a-model" "--no-remote-control"; do
     "$(audsucc --successor $AUDSUCCFLAG >/dev/null 2>&1; echo $?)|$(audsucc --successor $AUDSUCCFLAG | grep -c -- "spawn: refused: ${AUDSUCCFLAG%% *} is not an auditor's successor's")"
 done
 
+# An orchestrator's auditor is a window of that orchestrator's home server, directly right of
+# window 0: the bar reads the orchestrator, the auditor, then the agents, those already open
+# shifting right, and no tab is asked of the app (the operator's order of 2026-11-30). Its
+# successor opens right of it. A real tmux server of the suite's own, in a tmux directory of its
+# own, the sessions standing in for hosts being `sleep`s; the app is a recorder that must stay empty.
+if command -v tmux >/dev/null 2>&1; then
+  AIHDIR=$(mktemp -d /tmp/aih.XXXXXX); AIHSRV="orch-aih$$"; AIHMARK=$((5600 + $$ % 1000))
+  aihsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV" "$@"; }
+  aih_reset() { # a home server: window 0 the orchestrator, then two agents already open
+    aihsrv kill-server 2>/dev/null
+    aihsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: x' "sleep $AIHMARK"
+    aihsrv new-window -d -a -t 'home:{end}' -n 'Agent: one' "sleep $AIHMARK"
+    aihsrv new-window -d -a -t 'home:{end}' -n 'Agent: two' "sleep $AIHMARK"
+    AIH0=$(aihsrv display-message -p -t home:0 '#{pane_tty}')
+    printf '%s /opt/x/host --name Orch: x\n/dev/ttys900 /opt/x/host --name Coord: c\n' "$AIH0" > "$WORK/ps-aih.txt"
+  }
+  aih_bar() { aihsrv list-windows -t home -F '#{window_name}' | nl_join; }
+  aih_spawn() { # <caller's tty> <caller's pane, or none> <spawn's words...>: the exit code, the app's calls
+    local self="$1" pane="$2"; shift 2
+    env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" ${pane:+TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$pane"} \
+      ORCHESTRATOR_TMUX="$(command -v tmux)" ORCHESTRATOR_STATE_DIR="$AUDSTATE" CLAUDE_CONFIG_DIR="$AUDCFG" \
+      ORCHESTRATOR_SELF_TTY="$self" ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-aud ORCHESTRATOR_PS_TABLE="${AIHPS:-$WORK/ps-aih.txt}" \
+      ORCHESTRATOR_TRUST_FILE="$AUDTRUST" ORCHESTRATOR_OSASCRIPT=/usr/bin/false ORCHESTRATOR_LOGIN_SHELL=/bin/sh \
+      "$py" -c "
+import contextlib, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+asked = []
+m.run = lambda fn: asked.append(fn.__name__)
+m.build_command = lambda *a, **k: 'sleep $AIHMARK'
+code = 0
+with open('$WORK/aih.out', 'w') as out, open('$WORK/aih.err', 'w') as err, \
+     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        m.cmd_spawn(m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify'] + sys.argv[1:]))
+    except SystemExit as exc:
+        code = exc.code or 0
+print('%s|%s' % (code, ','.join(asked) or 'no-app'))
+" "$@"; }
+  printf '{"projects":{}}\n' > "$AUDTRUST"
+  aih_reset
+  check "an orchestrator's auditor opens right of its window 0, the agents already open shifted right, no tab asked of the app" \
+    "0|no-app|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two|1" \
+    "$(aih_spawn "$AIH0" "$(aihsrv display-message -p -t home:0 '#{pane_id}')" --auditor --title 'Audit: tm')|$(aih_bar)|$(grep -cx "$(aihsrv display-message -p -t home:1 '#{pane_tty}')" "$WORK/aih.out")"
+  AIH1=$(aihsrv display-message -p -t home:1 '#{pane_tty}'); AIH1P=$(aihsrv display-message -p -t home:1 '#{pane_id}')
+  printf '%s /opt/x/host --name Audit: tm --permission-mode auto\n' "$AIH1" >> "$WORK/ps-aih.txt"
+  check "its successor opens right of it, before the agents, no tab asked of the app" \
+    "0|no-app|Orch: x⏎Audit: tm⏎Audit: tm⏎Agent: one⏎Agent: two|1" \
+    "$(aih_spawn "$AIH1" "$AIH1P" --successor --permission-mode auto)|$(aih_bar)|$(grep -cx "$(aihsrv display-message -p -t home:2 '#{pane_tty}')" "$WORK/aih.out")"
+  aih_reset
+  check "a coordinator's auditor of that orchestrator, named by its window 0, opens there too" \
+    "0|no-app|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih.txt" aih_spawn /dev/ttys900 '' --auditor --of "$AIH0" --title 'Audit: tm')|$(aih_bar)"
+  aih_reset
+  printf '%s /opt/x/host --name Agent: x\n' "$AIH0" > "$WORK/ps-aih-agent.txt"
+  check "a window 0 that runs no orchestrator takes no auditor: the server is left as it was" \
+    "Orch: x⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-agent.txt" aih_spawn /dev/ttys900 '' --auditor --of "$AIH0" --title 'Audit: tm' >/dev/null; aih_bar)"
+  aihsrv kill-server 2>/dev/null
+  pkill -fx "sleep $AIHMARK" 2>/dev/null
+  rm -rf "$AIHDIR"
+else
+  echo "  skip an auditor in its orchestrator's home is not checked: no tmux"
+fi
+
+# An auditor still in a home server of its own (the place before 2026-11-30, its tab directly left
+# of its orchestrator's) moves by its succession: its successor opens right of window 0 of the
+# home that tab shows, when window 0 there runs an orchestrator; else it stays where it was.
+aih_moved() { # <tab right of the auditor's tab> <whether that home runs an orchestrator>
+  ORCHESTRATOR_STATE_DIR="$AUDSTATE" "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+class Pane: index = '0'; window = '@0'
+m.TmuxTerminal.lookup = lambda self, tty: Pane()
+m.home_tab_tty = lambda term: '/dev/ttys950'
+m.ITERM.rows = lambda: [m.row_for(1, i, t, 't', None, False, False)
+                        for i, t in enumerate(['/dev/ttys800', '/dev/ttys950', sys.argv[1]], 1)]
+m.home_of_tab = lambda tty: {'/dev/ttys004': 'orch-o', '/dev/ttys005': 'orch-p'}.get(tty, '')
+m.orchestrator_home = lambda socket: socket if sys.argv[2] == 'yes' else ''
+print('%s|%s' % m.successor_home('/dev/ttys960'))
+" "$@" 2>&1; }
+check "an auditor's successor from a home of its own opens right of window 0 of the orchestrator's home right of its tab" \
+  "orch-o|home:0|orch-p|home:0" "$(aih_moved /dev/ttys004 yes)|$(aih_moved /dev/ttys005 yes)"
+check "and stays in its own home when that tab shows no orchestrator's home" "|" "$(aih_moved /dev/ttys004 no)"
+
 # An auditor lands where it was told only if the terminal's API answered; the API-less rung
 # places nothing, and any other cause leaves the tab elsewhere with the launch reported as
 # done. So the launcher READS the order the listing prints, repairs once with its own move,

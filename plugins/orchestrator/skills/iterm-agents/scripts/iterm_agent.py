@@ -2925,6 +2925,129 @@ def repair_auditor_place(auditor, audited, term=None):
         return unverified_line(auditor), 1
 
 
+# --- an auditor in its orchestrator's home ---------------------------------------------
+#
+# The operator's order of 2026-11-30: an orchestrator's auditor is a window of that
+# orchestrator's home server, directly right of window 0, so its bar reads the orchestrator,
+# the auditor, then the agents; it has no tab of its own. An auditor whose orchestrator runs in
+# no home server keeps a home server of its own, shown by a tab left of the one it audits.
+
+def orchestrator_home(socket):
+    """`socket` when window 0 of that home server runs an orchestrator, read by its name; ""
+    otherwise."""
+    panes = home_panes(socket)[0] if socket else None
+    tty = next((t for index, t in panes or [] if index == "0"), "")
+    name = session_name_on(tty) if tty else ""
+    return socket if name and name != UNREADABLE_NAME and title_role(name) == ORCH else ""
+
+
+def home_of_window0(tty):
+    """The home server whose window 0 runs on `tty`, or "": a dry run asks no server."""
+    if DRY_RUN:
+        return ""
+    folder = os.path.dirname(home_socket_path(HOME_SOCKET_PREFIX))
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.startswith(HOME_SOCKET_PREFIX))
+    except OSError:
+        return ""
+    for socket in names:
+        panes = home_panes(socket)[0] if home_answers(socket) else None
+        if any(index == "0" and pane == tty for index, pane in panes or []):
+            return socket
+    return ""
+
+
+def audited_home(anchor, own):
+    """The home server of the orchestrator an auditor audits, "" when it runs in none: the
+    caller's own when the caller is its window 0, else the server whose tab or window 0 is
+    `anchor`."""
+    if anchor == own:
+        try:
+            pane = TmuxTerminal().lookup(own) if own and in_home_session() else None
+        except SystemExit:
+            print("spawn: this session's home cannot be read: the auditor gets a tab",
+                  file=sys.stderr)
+            pane = None
+        if pane is None or pane.index != "0":
+            return ""
+        socket = os.path.basename(os.environ.get("TMUX", "").split(",")[0])
+    else:
+        socket = home_of_tab(anchor) or home_of_window0(anchor)
+    return orchestrator_home(socket)
+
+
+def successor_home(own):
+    """`(home server, window)` an auditor's successor opens right of: its predecessor's own
+    window when that is a window of its orchestrator's home; window 0 of the orchestrator's
+    home when the predecessor still runs in a home server of its own, left of its orchestrator's
+    tab, so the succession moves it there; `("", "")` when neither is read."""
+    pane = TmuxTerminal().lookup(own) if own else None
+    if pane is not None and pane.index != "0":
+        return os.path.basename(os.environ.get("TMUX", "").split(",")[0]), pane.window
+    if DRY_RUN:
+        return "", ""
+    try:
+        tab = home_tab_tty(ITERM)
+        rows = ITERM.rows() if tab else []
+        mine = tab_of_row(rows, tab)
+        ttys = [f[1] for f in ([x.strip() for x in r.split("|")] for r in rows) if len(f) >= 2]
+        right = next((t for t in ttys if mine and tab_of_row(rows, t)
+                      == (mine[0], mine[1] + 1)), "")
+        socket = orchestrator_home(home_of_tab(right)) if right else ""
+    except Exception as exc:
+        print("spawn: the orchestrator right of this auditor's tab could not be read (%s)"
+              % (" ".join(str(exc).split()) or type(exc).__name__), file=sys.stderr)
+        socket = ""
+    return (socket, HOME_SESSION + ":0") if socket else ("", "")
+
+
+class AuditWindow:
+    """The window an auditor runs in inside its orchestrator's home server: a refusal kills it
+    by its id, on that server."""
+
+    def __init__(self, socket):
+        self.socket = socket
+
+    def close_made(self, made):
+        window = made.get("window") or ""
+        try:
+            return bool(window) and tmux_call(["-L", self.socket, KILL_WINDOW, "-t",
+                                               window]).returncode == 0
+        except TmuxError:
+            return False
+
+
+def audit_window_ids(socket):
+    """The ids of the windows of the home session of `socket`, in their order on the bar."""
+    return tmux_on(socket, ["list-windows", "-t", HOME_SESSION, "-F", "#{window_id}"],
+                   "spawn").split()
+
+
+def open_audit_window(socket, after, title, cwd, command, made):
+    """Open the auditor's window in the home server `socket`, directly right of the window
+    `after` (window 0, or its predecessor's): tmux moves every window after it one index right,
+    the agents already open included. `-d` keeps the operator's view. `(tty, line)`: the line
+    says, on stdout, a window read back anywhere else."""
+    after = tmux_on(socket, ["display-message", "-p", "-t", after, "#{window_id}"],
+                    "spawn").strip()
+    made.update(terminal=AuditWindow(socket))
+    out = tmux_on(socket, ["new-window", "-d", "-a", "-t", after, "-n", title, "-c", cwd,
+                           "-P", "-F", "#{window_id} #{pane_tty}", command], "spawn").split()
+    if len(out) != 2 or not out[0].startswith("@"):
+        if out and out[0].startswith("@"):
+            made.update(window=out[0])
+            AuditWindow(socket).close_made(made)
+        die("spawn: tmux made a window in %s and answered '%s', not its id and tty"
+            % (socket, " ".join(out)))
+    window, tty = out
+    made.update(window=window, tty=tty)
+    ids = audit_window_ids(socket)
+    if after in ids and window in ids and ids.index(window) == ids.index(after) + 1:
+        return tty, ""
+    return tty, ("spawn: the auditor's window %s is not directly right of %s in the home server "
+                 "%s; see iterm-agent.sh list" % (window, after, socket))
+
+
 # --- the terminal seam ---------------------------------------------------------------
 #
 # Everything the launcher asks of the terminal goes through ONE object: find a session by its
@@ -3652,8 +3775,8 @@ def terminal(agent=True):
 
     A caller in a home session gets its windows; any other gets iTerm2. Only an agent's
     spawn and a successor are windows (`agent` True): the successor takes the predecessor's
-    window 0 in the same session, where its agents are. The auditor and a woken or opened
-    orchestrator start in a home session of their own, shown by a tab (`agent` False). The
+    window 0 in the same session, where its agents are. A woken or opened orchestrator, and an
+    auditor of no home, start in a home session of their own, shown by a tab (`agent` False). The
     mark is read once per run."""
     if not agent:
         return ITERM
@@ -6118,9 +6241,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         # ignored, and it takes the chain with it once its session can be read (§34).
         side, anchor = "right", "self"
     elif args.auditor:
-        # An auditor is placed immediately LEFT of the orchestrator it audits, the chain
-        # ignored, and takes nothing with it (§52) — the operator's layout: the auditor
-        # directly beside its orchestrator, on its left. That orchestrator is the caller, or
+        # An auditor sits directly right of window 0 of the home of the orchestrator it audits,
+        # or, that orchestrator in no home, its tab left of the orchestrator's; the chain
+        # ignored, and it takes nothing with it (§52). That orchestrator is the caller, or
         # the one --of names: a coordinator launching an audit an orchestrator proposed is no
         # orchestrator, and its own tab is not where the auditor belongs.
         side, anchor = "left", args.of or "self"
@@ -6142,11 +6265,21 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # tab, window 0 of a home server of its own, shown by a tab where the successor would sit.
     role_successor = bool(args.coordinator_successor or auditor_successor)
     caller_home = role_successor and in_home_session()
-    # A woken or opened orchestrator, an auditor, and a coordinator's or an auditor's successor
-    # spawned from a tab start in window 0 of a home session of their own, shown by a tab where
-    # the session would sit: its server is named after its session, the one it resumes or the
-    # id it is given.
-    home = args.wake or args.open_ or args.auditor or (role_successor and not caller_home)
+    # An orchestrator's auditor is a window of that orchestrator's home, right of window 0, and
+    # its successor opens right of it, or right of window 0 when it moves there from a home
+    # server of its own (the operator's order of 2026-11-30).
+    inside, after = "", ""
+    if args.auditor:
+        inside, after = audited_home(own if anchor == "self" else anchor, own), HOME_SESSION + ":0"
+    elif auditor_successor and caller_home:
+        inside, after = successor_home(own)
+    caller_home = caller_home and not inside
+    # A woken or opened orchestrator, an auditor of none, and a coordinator's or an auditor's
+    # successor spawned from a tab start in window 0 of a home session of their own, shown by a
+    # tab where the session would sit: its server is named after its session, the one it
+    # resumes or the id it is given.
+    home = (args.wake or args.open_ or (args.auditor and not inside)
+            or (role_successor and not caller_home and not inside))
     defaulted = effect == "append" and not anchor
     if defaulted:
         # An agent given no place sits in its orchestrator's group, to its right: unanchored,
@@ -6265,7 +6398,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     if home and home_no_tab():
         # No tab shows the server: there is no place to probe, and the app is never asked.
         anchor = ""
-    if anchor and anchor not in ("self", "leftmost") and not DRY_RUN:
+    if anchor and anchor not in ("self", "leftmost") and not DRY_RUN and not inside:
         anchor = anchor_after_probe(term.can_place(anchor, side), anchor, own)
     # BEFORE the tab exists, and BEFORE the prompt file is written: a refusal on the trust
     # question must leave nothing behind — a prompt file written ahead of it survived every
@@ -6357,6 +6490,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         elif caller_home:
             print("home_window=a window of the caller's home session, which takes window 0 "
                   "by the takeover")
+        elif inside:
+            print("home_window=right of %s in the home server %s" % (after, inside))
         return
 
     script = write_launch_script(launch, title)
@@ -6386,7 +6521,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # The order on screen before the tab is made: where a session replaced or reopened goes. A
     # successor and an auditor have a place of their own, and so does a line that names one.
     reopened = None
-    if term is ITERM and not (home and home_no_tab()):
+    if term is ITERM and not (home and home_no_tab()) and not inside:
         order = read_order()
         if home or (args.resume and not (args.right_of or args.left_of)):
             reopened = reopened_place(order, title, socket if home else args.resume, bool(home))
@@ -6417,6 +6552,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                 print("spawn: home server %s, window 0 on %s, shown in the tab on %s"
                       % (socket, pane_tty, tab_tty), file=sys.stderr)
             new_tty, tab_id = pane_tty, ""
+        elif inside:
+            new_tty, inside_line = open_audit_window(inside, after, title, args.dir, command, made)
+            tab_id = ""
         else:
             # The stable id is written into the chain only once the session is verified running:
             # a spawn that dies unverified must leave the chain as it found it, and a successor
@@ -6445,6 +6583,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # Before the verification below, which may wait or die: an auditor's place is settled as
     # soon as its tab exists, and said on stdout, where the orchestrator reads the launch.
     misplaced = 0
+    if inside and inside_line:
+        print(inside_line)
+        misplaced = 1
     if args.auditor and made.get("tab_tty"):
         # The auditor runs in window 0 of its home server: the tab that shows it is what sits
         # beside its orchestrator, and what the operator moves.
