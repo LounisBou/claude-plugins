@@ -3167,7 +3167,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     return null
   }
   // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there.
-  const unanswered = role === 'agent' && wait?.kind === 'delivered' ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
+  const unanswered = role === 'worker' && wait?.kind === 'delivered' ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
   const patch = wait
     ? { ...waitPatch(before, wait, new Date().toISOString()), ...(unanswered === undefined ? {} : { unanswered }) }
     : before?.waiting ? clearedWait(before) : null
