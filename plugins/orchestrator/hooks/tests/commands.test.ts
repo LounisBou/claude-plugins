@@ -67,7 +67,7 @@ test('status aligns its columns under one header, the context right-aligned, a l
   expect(text.split('\n')).toEqual([
     'Live sessions (2), most urgent first:',
     '  name                        role          context  last measured',
-    '  Agent: a-long-session-name  agent             85%  now            past the gate',
+    '  Agent: a-long-session-name  worker            85%  now            past the gate',
     '  Orch: x                     orchestrator       5%  now',
   ])
 })
@@ -79,10 +79,10 @@ test('agents shares the columns of status, its unmeasured agents kept', () => {
   }
   expect(agentsText(rows, [{ name: 'Agent: waiting', status: null }]).split('\n')).toEqual([
     'Implementer agents (3), most urgent first:',
-    '  name                        role          context  last measured',
-    '  Agent: a-long-session-name  agent             85%  now               past the gate',
-    '  Agent: x                    agent              5%  now',
-    '  Agent: waiting              agent  status unknown  not measured yet',
+    '  name                        role           context  last measured',
+    '  Agent: a-long-session-name  worker             85%  now               past the gate',
+    '  Agent: x                    worker              5%  now',
+    '  Agent: waiting              worker  status unknown  not measured yet',
   ])
 })
 
@@ -394,8 +394,8 @@ test('status answers the store read through its own fs calls, dropping the stale
   const answer = await status.handler(fx.dollar, { command: 'orchestrator:orchestrator-status', args: '' })
   expect(answer).toEqual({ text: [
     'Live sessions (1), most urgent first:',
-    '  name        role   context  last measured',
-    '  Agent: hot  agent      85%  now            past the gate',
+    '  name        role    context  last measured',
+    '  Agent: hot  worker      85%  now            past the gate',
   ].join('\n') })
   // An absent store is no failure: nothing was ever written.
   const bare = fakeDollar()
@@ -433,8 +433,8 @@ test('status reads no temporary file as a row: a write in flight is no second se
   fx.alive = ['501']
   expect(await status.handler(fx.dollar, { command: 'orchestrator:orchestrator-status', args: '' })).toEqual({ text: [
     'Live sessions (1), most urgent first:',
-    '  name         role   context  last measured',
-    '  Agent: live  agent      30%  now',
+    '  name         role    context  last measured',
+    '  Agent: live  worker      30%  now',
   ].join('\n') })
 })
 
@@ -447,8 +447,8 @@ test('agents answers the agent rows alone', async () => {
   const answer = await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })
   expect(answer).toEqual({ text: [
     'Implementer agents (1), most urgent first:',
-    '  name            role   context  last measured',
-    '  Agent: belt-p3  agent      30%  now',
+    '  name            role    context  last measured',
+    '  Agent: belt-p3  worker      30%  now',
   ].join('\n') })
   const bare = fakeDollar()
   expect(await agents.handler(bare.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })).toEqual({ text: 'Implementer agents: none running.' })
@@ -473,17 +473,17 @@ test('agents lists a live agent no measure has written yet, beside the measured 
   const answer = await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })
   expect(answer).toEqual({ text: [
     'Implementer agents (2), most urgent first:',
-    '  name                role   context  last measured',
-    '  Agent: belt-p3      agent      30%  now',
-    '  Agent: alert lists  agent     busy  not measured yet',
+    '  name                role    context  last measured',
+    '  Agent: belt-p3      worker      30%  now',
+    '  Agent: alert lists  worker     busy  not measured yet',
   ].join('\n') })
   // The same agent alone, before its first measure: never « none running ».
   fx.files.delete(`${SESSIONS}/s-measured`)
   fx.alive = ['102']
   expect(await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })).toEqual({ text: [
     'Implementer agents (1), most urgent first:',
-    '  name                role   context  last measured',
-    '  Agent: alert lists  agent     busy  not measured yet',
+    '  name                role    context  last measured',
+    '  Agent: alert lists  worker     busy  not measured yet',
   ].join('\n') })
 })
 
@@ -496,16 +496,16 @@ test('status keeps the live rows beside a dead pid, and every row when ps fails'
   fx.alive = ['501']
   expect(await status.handler(fx.dollar, { command: 'orchestrator:orchestrator-status', args: '' })).toEqual({ text: [
     'Live sessions (1), most urgent first:',
-    '  name         role   context  last measured',
-    '  Agent: live  agent      30%  now',
+    '  name         role    context  last measured',
+    '  Agent: live  worker      30%  now',
   ].join('\n') })
   // A ps that fails knows of no death: both rows stay listed, neither hidden.
   fx.psFails = true
   expect(await status.handler(fx.dollar, { command: 'orchestrator:orchestrator-status', args: '' })).toEqual({ text: [
     'Live sessions (2), most urgent first:',
-    '  name         role   context  last measured',
-    '  Agent: live  agent      30%  now',
-    '  Agent: dead  agent      30%  now',
+    '  name         role    context  last measured',
+    '  Agent: live  worker      30%  now',
+    '  Agent: dead  worker      30%  now',
   ].join('\n') })
 })
 
@@ -518,8 +518,8 @@ test('agents still lists an agent in its first turn when ps fails', async () => 
   fx.psFails = true
   expect(await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })).toEqual({ text: [
     'Implementer agents (1), most urgent first:',
-    '  name               role   context  last measured',
-    '  Agent: first turn  agent     busy  not measured yet',
+    '  name               role    context  last measured',
+    '  Agent: first turn  worker     busy  not measured yet',
   ].join('\n') })
 })
 
