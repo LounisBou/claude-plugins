@@ -83,9 +83,8 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # an empty name, and one name given to both options. A kept name the default never removed
     # is harmless. `tools` lists what exists. The dry run prints `tools_removed=` with the set.
     # The same launch carries the host's cuts in its one --settings: an `Agent:` session
-    # loses the away recap and the silent-turn reminder, and its `enabledPlugins` turn off
-    # pr-review and pr-review-toolkit for an `Agent:` (kept with --keep-tool mcp__pr-review),
-    # those and superpowers and norms for an `Orch:`.
+    # loses the away recap and the silent-turn reminder, and its `enabledPlugins` turn off the
+    # plugins an `Agent:` or an `Orch:` never uses (--keep-tool mcp__pr-review keeps pr-review's).
     # Every launched session loses the
     # token countdown, and the account's synced skills (`anthropic-skills:*`) are hidden
     # for it through `syncClaudeAiSkills: false` in that same --settings, which moves nothing

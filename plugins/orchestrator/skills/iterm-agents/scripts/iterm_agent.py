@@ -317,9 +317,12 @@ AGENT_UNUSED = ("AskUserQuestion", "mcp__cloudflare", "mcp__bugs-bot", PR_REVIEW
 # `enabledPlugins` under each key the host's install record holds for that name: their skills,
 # commands, agent types and hooks leave that session, and the operator's settings are not touched
 # (probed on host 2.1.325: pr-review and pr-review-toolkit off took 2,995 tokens off the first
-# call). A spawn that keeps `mcp__pr-review` keeps both pr-review plugins too.
+# call). A spawn that keeps `mcp__pr-review` keeps both pr-review plugins too. A plugin goes off
+# with the one it depends on (implement with superpowers): left on, the host does not load it and
+# counts an error.
 PR_REVIEW_PLUGINS = ("pr-review", "pr-review-toolkit")
-ROLE_PLUGINS_OFF = {AGENT: PR_REVIEW_PLUGINS, ORCH: PR_REVIEW_PLUGINS + ("superpowers", "norms")}
+ROLE_PLUGINS_OFF = {AGENT: PR_REVIEW_PLUGINS,
+                    ORCH: PR_REVIEW_PLUGINS + ("superpowers", "implement", "norms")}
 # The host's own switches for what it adds to a session's context on its own. The first is
 # internal and undocumented, the second too: a probe proves each on the host version that
 # ships with a change to this list, and a launcher test keeps the keys passed.
