@@ -20,12 +20,13 @@ import { peersOf, roundEntryPath } from '../core/orchestration.ts'
 import { updateOver } from '../core/store-io.ts'
 import { currentSessionName, orchForm } from '../core/names.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
-import { fieldsOf, messageOf, type Host } from './host.ts'
+import { fieldsOf, messageOf, type Host, type SessionSendResult } from './host.ts'
 import { isDegradedPass, withDeadline } from './stop-gate.ts'
 import { askedAsEntry, parseAsked, readAsked, type Asked } from './question.ts'
 import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readRemoteRows, readSessions, selfOf, sendToCoordinator, sessionKey, tellSettled } from './supervision.ts'
 import { remoteKey, UNREACHED_RETRY_MS } from './remote-row.ts'
-import { ASKED_LINE_CAP, qAckLine, qAskedLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
+import { ASKED_LINE_CAP, parseQ, parseQAck, qAckLine, qAskedLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
+import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS } from './remote-pull.ts'
 import { settledMessage } from './settle.ts'
 
 type Replica = NonNullable<Asked['replica']>
@@ -84,6 +85,7 @@ export async function replicate($: Pushing, entry: Asked): Promise<void> {
       return same ? `${JSON.stringify({ ...now, replica })}\n` : undefined
     })
     if (awaitsResend({ ...entry, replica })) armResend($)
+    if (awaitsInbox(entry)) armInbox($ as Inboxing)
   } catch (err) {
     await logLine($, 'question', `${entry.id} not pushed: ${messageOf(err)}`)
   }
@@ -125,7 +127,79 @@ function awaitsResend(entry: Asked): boolean {
 export async function rearmResend($: Pushing, session: string): Promise<void> {
   const coordinator = await coordinatorAddress($)
   if (!coordinator || coordinator.local) return
-  if ((await readAsked($)).some(entry => entry.sender.session === session && awaitsResend(entry))) armResend($)
+  const asked = await readAsked($)
+  if (asked.some(entry => entry.sender.session === session && awaitsResend(entry))) armResend($)
+  if (asked.some(entry => entry.sender.session === session && awaitsInbox(entry))) armInbox($ as Inboxing)
+}
+
+// --- the inbox the coordinator's machine writes over ssh (remote-pull.ts) -------------------------
+
+// How often this machine's inbox is read while one of its questions is open: an asker waiting on the
+// operator ends no turn that would read it.
+export const INBOX_EVERY_MS = 15_000
+
+// The nouns the inbox's reader holds: an answer to this session's own question is submitted to it.
+type Inboxing = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui' | 'prompt'>
+
+// A question owned here, open: an answer to it may come through the inbox.
+function awaitsInbox(entry: Asked): boolean {
+  return entry.origin === undefined && entry.status === 'open'
+}
+
+let inboxArmed = false
+function armInbox($: Inboxing): void {
+  if (inboxArmed) return
+  try {
+    $.clock.after(INBOX_EVERY_MS, () => inboxTick($))
+    inboxArmed = true
+  } catch {
+    // A host with no timer: the turns' ends read the inbox.
+  }
+}
+
+/** The inbox's timer forgotten, as at a module load. */
+export function forgetInboxTimer(): void {
+  inboxArmed = false
+}
+
+async function inboxTick($: Inboxing): Promise<void> {
+  inboxArmed = false
+  try {
+    await readInbox($)
+    const coordinator = await coordinatorAddress($)
+    if (coordinator !== null && !coordinator.local && (await readAsked($)).some(awaitsInbox)) armInbox($)
+  } catch (err) {
+    await logLine($, 'question', `inbox: ${messageOf(err)}`)
+  }
+}
+
+/**
+ * The lines the coordinator's machine wrote in this machine's inbox: the acknowledgment of a push,
+ * taken as one from the coordinator, and an answer given on a replica, applied as its reply. An
+ * answer to a question another live session here asked is left for that session, which alone can
+ * submit it to its own model; one to this session's question is submitted to it. Never throws.
+ */
+export async function readInbox($: Inboxing): Promise<void> {
+  try {
+    const own = await $.session.id()
+    const live = await readSessions($)
+    await readInboxLines($, async line => {
+      const acked = parseQAck(line)
+      if (acked !== null) {
+        if (acked.of === 'asked') await receiveAskedAck($, INBOX_FROM, acked)
+        return true
+      }
+      const q = parseQ(line)
+      if (q?.event.kind !== 'reply') return true
+      const asker = (await readAsked($)).find(entry => entry.id === q.id)?.sender.session ?? ''
+      if (asker !== own && asker !== '' && sessionKey(asker) in live) return false
+      const received = await receiveReply($, INBOX_FROM, q.id, q.seq, q.event.reply)
+      if ('readable' in received) await $.prompt.submit({ text: received.readable })
+      return true
+    })
+  } catch (err) {
+    await logLine($, 'question', `inbox: ${messageOf(err)}`)
+  }
 }
 
 // A push sent after the timer was armed is younger than ANSWER_RESEND_MS at its tick: armed again
@@ -210,7 +284,11 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       const keeps = asked.status === 'open' && pending
       // Closed by its owner with another answer while the one given here was on its way: that one lost.
       const lost = pending && asked.status !== 'open' && !(asked.answer?.at === held!.answer?.at && asked.answer?.text === held!.answer?.text)
-      const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED } : held?.delivery
+      // Read over ssh, the owner's close with the answer sent from here is its acknowledgment: none
+      // other comes back from an inbox.
+      const applied = pending && !lost && asked.status !== 'open' && SSH_ADDRESS.test(from)
+      const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
+        : applied ? delivered(held!.delivery!) : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked
       const next: Asked = {
         ...(keeps ? { ...unclaimed, status: held!.status, answer: held!.answer } : asked),
@@ -452,7 +530,7 @@ export async function sendReply($: Replying, id: string, at?: string): Promise<s
   const refusalAt = async (to: string): Promise<string | null> => {
     tried.add(to)
     try {
-      const sent = await $.session.send({ to, text: line })
+      const sent = await sendLine($, to, line)
       return sent?.isDelivered ? null : sent?.reason ?? 'no answer'
     } catch (err) {
       return messageOf(err)
@@ -555,15 +633,33 @@ async function sendAgain($: Replying, entry: Asked): Promise<void> {
   $.ui.invalidate('ui.render')
 }
 
-// The sender is the coordinator on another machine this one pushes to: the address it learnt.
+// A line sent to a session, or written into the inbox of an owner's machine reached over ssh.
+async function sendLine($: Host<'env' | 'fs' | 'process' | 'session'>, to: string, text: string): Promise<SessionSendResult> {
+  if (!SSH_ADDRESS.test(to)) return $.session.send({ to, text })
+  const reason = await sendOverSsh($, to, text)
+  return reason === null ? { isDelivered: true } : { isDelivered: false, reason }
+}
+
+// A delivery written delivered, the refusal it kept dropped, as an acknowledgment writes it.
+function delivered(was: NonNullable<Asked['delivery']>): NonNullable<Asked['delivery']> {
+  const { reason: _reason, refused: _refused, ...kept } = was
+  return { ...kept, state: 'delivered', at: new Date().toISOString() }
+}
+
+// The sender is the coordinator on another machine this one pushes to: the address it learnt, or
+// this machine's inbox, which only the coordinator's machine writes.
 async function fromCoordinator($: Held, from: string | null): Promise<boolean> {
+  if (from === INBOX_FROM) return true
   const coordinator = await coordinatorAddress($)
   return from !== null && coordinator !== null && !coordinator.local && coordinator.to === from
 }
 
 async function ack($: Held, to: string, ack: QAck): Promise<void> {
+  // A line read from this machine's inbox has no address to answer: the coordinator reads the
+  // owner's state at its next pull instead (remote-pull.ts).
+  if (to === INBOX_FROM) return
   try {
-    const sent = await $.session.send({ to, text: qAckLine(ack) })
+    const sent = await sendLine($, to, qAckLine(ack))
     if (!sent?.isDelivered) await logLine($, 'question', `the acknowledgment of the ${ack.of} of ${ack.id} was not delivered to ${to}: ${sent?.reason ?? 'no answer'}`)
   } catch (err) {
     await logLine($, 'question', `the acknowledgment of the ${ack.of} of ${ack.id} was not sent: ${messageOf(err)}`)

@@ -33,6 +33,7 @@ import {
   confirmsTakeover,
 } from './relay.ts'
 import { receiveAsked, receiveAskedAck, receiveReply, receiveReplyAck, rearmResend, resendReplies } from './remote-asked.ts'
+import { pullRemoteAsked } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
 import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
@@ -1658,7 +1659,8 @@ function stopWake(wake: WakeMemory): void {
   wake.told = false
 }
 
-// One reading: the questions just due, the answers to send again to another machine, the hellos
+// One reading: the questions just due, the answers to send again to another machine, the remote
+// rounds read over ssh (remote-pull.ts), the hellos
 // not delivered yet (announceCoordinator), then the remote views. A failure of any is one log line,
 // and the next reading still comes. A timer no longer the one armed reads nothing. A session not
 // told yet is asked first, bounded as a start asks it: one told no coordinator ends the chain, one
@@ -1691,6 +1693,12 @@ async function wakeTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
     await resendReplies($)
   } catch (err) {
     await logLine($, 'supervision', `round resend: ${messageOf(err)}`)
+  }
+  // The questions of the orchestrators on another machine, read over ssh whatever account they run on.
+  try {
+    await pullRemoteAsked($)
+  } catch (err) {
+    await logLine($, 'supervision', `round pull: ${messageOf(err)}`)
   }
   try {
     const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)

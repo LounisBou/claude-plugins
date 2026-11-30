@@ -16,6 +16,7 @@ import { HELLO_LINE, rowText, type RemoteRow } from '../remote-row.ts'
 import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
 import { readAsked, settle } from '../question.ts'
 import { receiveReplyAck, resendReplies } from '../remote-asked.ts'
+import { forgetPulls, PULL_COMMAND } from '../remote-pull.ts'
 import { type RoundEntry } from '../round.ts'
 import { hostRecordOf } from '../session-name.ts'
 import { register as registerAll } from '../register.ts'
@@ -3777,4 +3778,37 @@ test('the coordinator\'s wake opens a remote orchestrator\'s view once, and a sy
   await tick()
   expect(fx.written.some(line => line.includes('the disk is gone'))).toBe(true)
   expect(fx.later.filter(t => t.ms === 30000 && !t.cancelled && !fired.has(t)).length).toBe(1)
+})
+
+// Row 582: an orchestrator on another Claude account reaches no session here; the coordinator's wake
+// reads its machine's round over the ssh of the views, and its open question enters the round here.
+test('the coordinator\'s wake reads a mapped machine\'s round over ssh: a question asked there enters the round here', async () => {
+  forgetViews()
+  forgetPulls()
+  mounted(registerSupervision)
+  const waking = mounted(registerWake).handlers
+  const fx = coordinatorSession()
+  const state = `${HOME}/.claude/claude-orchestrator`
+  fx.files.set(`${state}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
+  const id = 'q-far-aaa-mx000000-0000'
+  const owned = {
+    v: 2, id, sender: { session: 's-far', name: 'Orch: far', role: 'orchestrator', machine: 'IznoServer' }, subject: 'merge order',
+    context: 'Two pull requests touch one file.', ask: 'Which merges first?', choices: [{ letter: 'A', text: 'one' }, { letter: 'B', text: 'two' }],
+    recommended: 'A', why: 'no rebase', blocks: 'acme/app#1', status: 'open', at: new Date().toISOString(), answer: null, seq: 1,
+    replica: { seq: 1, state: 'failed', attempts: 3, at: new Date().toISOString(), reason: 'No agent named', unreached: true },
+  }
+  const run = fx.dollar.process.run
+  Object.assign(fx.dollar.process, {
+    run: (argv: readonly string[], options?: unknown) => argv[0] === '/usr/bin/ssh' && argv.at(-2) === 'izno' && argv.at(-1) === PULL_COMMAND
+      ? Promise.resolve({ exitCode: 0, stdout: `@root /Users/izno/.claude/claude-orchestrator\n${JSON.stringify(owned)}\n`, stderr: '' })
+      : (run as (a: readonly string[], o?: unknown) => Promise<unknown>)(argv, options),
+  })
+  await waking['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  const timer = fx.later.filter(t => t.ms === 30000 && !t.cancelled).at(-1)
+  await timer!.fn()
+  const replica = JSON.parse(fx.files.get(`${state}/round/${id}.json`) ?? 'null')
+  expect(replica).toMatchObject({ id, status: 'open', seq: 1, origin: { machine: 'IznoServer', address: 'ssh:iznoserver' } })
+  expect(replica.replica).toBeUndefined()
+  forgetViews()
+  forgetPulls()
 })

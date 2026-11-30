@@ -10,7 +10,8 @@ import { roundEntry, type RoundEntry } from '../round.ts'
 import { settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle } from '../question.ts'
-import { forgetResendTimer, resendReplicas, resendReplies } from '../remote-asked.ts'
+import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, resendReplicas, resendReplies } from '../remote-asked.ts'
+import { forgetPulls, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
 import { remoteKey, UNREACHED_RETRY_MS } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
@@ -2321,4 +2322,130 @@ test('a reply reaching a session of another name, the asker gone, goes to the as
   const received = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
   expect(typeof received.consumed).toBe('string')
   expect(sender.sent.slice(before).filter(s => s.text.startsWith('[module] ')).map(s => s.to)).toEqual(['Orch: belt'])
+})
+
+// --- a sender on one Claude account, its coordinator on another (row 582, 2026-11-30) -------------
+
+// The host reaches no session of another account, by name or by Remote Control address: every send
+// from the sender's machine to the coordinator is refused. The coordinator's machine reaches the
+// sender's over ssh (remote-machines.json): the pull reads its round, the inbox takes its lines.
+const ORCH_ROOT = `${HOME}/.claude/claude-orchestrator`
+const OTHER_ACCOUNT = "No agent named 'Coord: ops [abc]' is reachable."
+
+// The line an inbox write carries, its shell quoting undone.
+function inboxLineOf(command: string): { name: string; line: string } | null {
+  const found = /printf '%s\\n' ('(?:[^']|'\\'')*') > '[^']*\/\.tmp-([^']+)'/.exec(command)
+  return found ? { name: found[2]!, line: found[1]!.slice(1, -1).replace(/'\\''/g, "'") } : null
+}
+
+function acrossAccounts() {
+  forgetResendTimer()
+  forgetInboxTimer()
+  forgetPulls()
+  const chains = mounted()
+  const sender = fake({ remote: true })
+  sender.dollar.ui.log = () => undefined
+  sender.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
+  const submitted: string[] = []
+  sender.dollar.prompt.submit = async (input: { text: string }) => { submitted.push(input.text); return undefined }
+  const coordinator = coordinatorMachine()
+  coordinator.files.set(`${ORCH_ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
+  const ssh: string[] = []
+  const run = coordinator.dollar.process.run
+  coordinator.dollar.process.run = async (argv: readonly string[], init?: unknown) => {
+    if (argv[0] !== '/usr/bin/ssh' || argv.at(-2) !== 'izno') return (run as (a: readonly string[], o?: unknown) => Promise<never>)(argv, init)
+    const command = argv.at(-1)!
+    if (command === PULL_COMMAND) {
+      ssh.push('pull')
+      const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ''].join('\n'), stderr: '' }
+    }
+    const inbox = inboxLineOf(command)
+    if (inbox === null) return { exitCode: 1, stdout: '', stderr: 'unknown command' }
+    ssh.push('inbox')
+    sender.files.set(`${ROUND}/inbox/${inbox.name}`, `${inbox.line}\n`)
+    return { exitCode: 0, stdout: '', stderr: '' }
+  }
+  return { chains, sender, coordinator, ssh, submitted }
+}
+
+async function askedAcross() {
+  const world = acrossAccounts()
+  askTurnStarted()
+  const asked = await callAsk(world.sender.dollar, { tool: 'mcp__orchestrator__ask', ...ASKED_FIELDS })
+  const id = /Asked as (q-\S+?):/.exec(asked.result)![1]!
+  expect(objectAt(world.sender, id).replica).toMatchObject({ seq: 1, unreached: true, reason: OTHER_ACCOUNT })
+  return { ...world, id }
+}
+
+test('a question asked on another account reaches the coordinator\'s round over ssh, and the push is acknowledged through the inbox', async () => {
+  const { sender, coordinator, ssh, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'open', seq: 1, origin: { address: 'ssh:iznoserver' } })
+  expect(ssh).toEqual(['pull', 'inbox'])
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).replica.state).toBe('acked')
+  expect([...sender.files.keys()].filter(p => p.startsWith(`${ROUND}/inbox/`))).toEqual([])
+  // Acknowledged: the next pull takes nothing again and writes nothing.
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(ssh).toEqual(['pull', 'inbox', 'pull'])
+})
+
+test('the pane\'s answer on another account\'s question goes through the inbox to its asker\'s model, and the owner\'s close delivers it', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 1 })
+  expect(objectAt(coordinator, id).delivery.reason).toBeUndefined()
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'B : acme/app#2 first', by: 'pane' } })
+  expect(submitted.length).toBe(1)
+  expect(submitted[0]).toContain('B : acme/app#2 first')
+  // The owner's close, read at the next pull, is the answer's acknowledgment.
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'acked' })
+})
+
+test('a question withdrawn on another account while the coordinator never reached it closes its replica at the next pull', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, unreached: true })
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'withdrawn', seq: 2 })
+})
+
+test('an asker waiting on the operator reads its inbox on a timer, with no turn ending', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  const timers = () => sender.later.filter(t => t.ms === INBOX_EVERY_MS && !t.cancelled)
+  expect(timers().length).toBe(1)
+  await pullRemoteAsked(coordinator.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  await timers().at(-1)!.fn()
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', answer: { by: 'pane' } })
+  expect(submitted.length).toBe(1)
+  // Answered: no question of its own is open, the timer is not armed again.
+  expect(timers().length).toBe(1)
+})
+
+test('an answer to a question another live session here asked is left in the inbox for that session', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  const other = { ...sender.dollar, session: { ...sender.dollar.session, id: async () => 's-other' } }
+  await readInbox(other as typeof sender.dollar)
+  expect(objectAt(sender, id).status).toBe('open')
+  expect(submitted).toEqual([])
+  expect([...sender.files.keys()].filter(p => p.startsWith(`${ROUND}/inbox/`) && !p.slice(`${ROUND}/inbox/`.length).startsWith('.')).length).toBe(1)
+})
+
+test('a turn end reads the inbox', async () => {
+  const { chains, sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
+  expect(objectAt(sender, id).replica.state).toBe('acked')
 })
