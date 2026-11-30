@@ -1853,14 +1853,15 @@ NAME_READABLE_MAX = 40
 NAME_QUOTES = "\"'\u201c\u201d\u2018\u2019"
 
 
-def registry_name_on(tty):
-    """The name the host registry holds for the session on a tty, or None.
+def registry_name_on(tty, rows=None):
+    """The name the host registry holds for the session on a tty, or None. `rows` is the tty's
+    process table when the caller has read it already.
 
     A rename — the host's own command, or the module's tool — changes the registry and never
     the process line: read from argv alone, an orchestrator renamed by hand listed as
     « (host default) », its successor was refused for having no name, and a coordinator that
     named itself was not one to `rotate`."""
-    for pid, _ in ps_rows(tty):
+    for pid, _ in ps_rows(tty) if rows is None else rows:
         entry = host_registry(pid)
         if entry is None:
             continue
@@ -1872,9 +1873,10 @@ def registry_name_on(tty):
     return None
 
 
-def session_name_on(tty):
+def session_name_on(tty, rows=None):
     """The name of the host session on a tty: the one the host registry holds, else the one
-    it was launched with (`--name`).
+    it was launched with (`--name`). `rows` is the tty's process table when the caller has read
+    it already, so that a name and what was proved of the table come from one reading.
 
     None when neither gives one, `UNREADABLE_NAME` when a launch name was given and the
     table cannot give it back, the name itself otherwise.
@@ -1902,10 +1904,11 @@ def session_name_on(tty):
     whole brief path and the sentence naming another orchestrator (§48). A name invented by
     wherever the words happened to stop would be worse than saying it cannot be read: it is
     a name an orchestrator would then address."""
-    registered = registry_name_on(tty)
+    rows = ps_rows(tty) if rows is None else rows
+    registered = registry_name_on(tty, rows)
     if registered:
         return current_name(registered)
-    for _, command in ps_rows(tty):
+    for _, command in rows:
         words = command.split()
         if "--name" not in words:
             continue
@@ -4693,11 +4696,30 @@ def home_auditors(what, socket, panes):
     reference, session id, directory)]` of every window past 0 whose host is an auditor's. A
     pause records them for the wake, which resumes each right of window 0 (the operator's order
     of 2026-11-30, to-do 130). One whose session or directory cannot be read refuses, saying the
-    server was NOT ended: its conversation would be lost. `panes` is `home_panes`' answer."""
+    server was NOT ended: its conversation would be lost. So does what cannot say whether a
+    window is an auditor's: panes tmux could not list, a process table that cannot be read, a
+    name the table cannot give back; each window's name is read from the one table proved
+    readable. `panes` is `home_panes`' answer."""
+    if panes is None:
+        die("%s: refused: the panes of the home server %s cannot be listed, so whether an auditor "
+            "runs beside window 0 is not known: the server was NOT ended and nothing was killed"
+            % (what, socket))
     found = []
-    for index, tty in sorted(panes or [], key=lambda pane: int(pane[0])):
-        name = audit_name_on(tty) if index != "0" else None
-        if not name:
+    for index, tty in sorted(panes, key=lambda pane: int(pane[0])):
+        if index == "0":
+            continue
+        try:
+            rows = ps_rows(tty, strict=True)
+        except Exception as exc:
+            die("%s: refused: the process table cannot be read for %s (%s), so whether an auditor "
+                "runs there is not known: the server %s was NOT ended and nothing was killed"
+                % (what, tty, str(exc) or type(exc).__name__, socket))
+        name = session_name_on(tty, rows)
+        if name == UNREADABLE_NAME:
+            die("%s: refused: the name of the session on %s cannot be read, so whether it is an "
+                "auditor is not known: the server %s was NOT ended and nothing was killed"
+                % (what, tty, socket))
+        if not name or title_role(name) != AUDIT:
             continue
         pid = cli_pid_on_tty(tty)
         record = host_registry(pid) if pid else None
@@ -4840,17 +4862,22 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False):
     window than window 0 runs a host, the server kept for them (`keep_home`, which prints each
     agent with its attach line), never ended with them unless `--end-agents` says so; else the
     server ended, every window of it proved gone, then the tab if it outlived its client. A pane
-    list or a process table that cannot be read refuses. Prints the close's contract line, then
-    the server and the session window 0 ran, which a pause records for the wake."""
+    list or a process table that cannot be read refuses. Prints each auditor before the server
+    is ended, then the close's contract line, then the server and the session window 0 ran, all
+    of which a pause records for the wake."""
     refuse_home_title("close", tty, expect)
-    if not end_agents:
-        # Listed once and handed on, so what is read for the agents is what the end or the keep
-        # works on; a server that cannot be listed refuses, saying it was NOT ended.
-        listed = listed if listed is not None else home_panes(socket)
-        window0_session("close", socket, listed)
-        if home_agents("close", socket, listed[0]):
-            return keep_home(tty, socket, listed)
-    auditors = home_auditors("close", socket, (listed or home_panes(socket))[0])
+    # Listed once and handed on, so what is read for the agents and the auditors is what the end
+    # or the keep works on; a server that cannot be listed refuses, saying it was NOT ended.
+    listed = listed if listed is not None else home_panes(socket)
+    window0_session("close", socket, listed)
+    if not end_agents and home_agents("close", socket, listed[0]):
+        return keep_home(tty, socket, listed)
+    auditors = home_auditors("close", socket, listed[0])
+    # Printed before the server is ended: once it is, nothing can list them again, and an end
+    # that dies after the kill must not take the lines the wake resumes them from.
+    for auditor in auditors:
+        print(auditor_line(auditor))
+    sys.stdout.flush()
     session_id, ttys = end_home(socket, "close", listed, tty)
     trace_home(socket, "server", "close", tty)
     deadline = time.time() + CLOSE_TIMEOUT
@@ -4863,8 +4890,6 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False):
     print("closed 1 session on %s" % tty)
     print("home: ended the server %s and its %d window(s)%s"
           % (socket, len(ttys), ", session %s" % session_id if session_id else ""))
-    for auditor in auditors:
-        print(auditor_line(auditor))
     sys.stdout.flush()
 
 
