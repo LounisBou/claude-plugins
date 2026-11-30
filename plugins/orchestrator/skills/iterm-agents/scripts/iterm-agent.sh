@@ -168,6 +168,8 @@
 #   ORCHESTRATOR_HOST_ARGV       a JSON list standing in for a process's own words (tests)
 #   ORCHESTRATOR_HOME_NO_TAB     `home`, a wake and an open make the server and no tab (the live tests, which have none);
 #                                honoured only beside ORCHESTRATOR_TEST_RUN, which the test scripts set and no launch does
+#   ORCHESTRATOR_TEST_TMUX_ROOT  the one directory a test run's tmux sockets live in (tests): a socket
+#                                outside it is refused; the test scripts set it, no launch does
 #
 # When iTerm2 does not answer:
 #   - no AppleScript here is ever unbounded, the library's own cookie request included: the

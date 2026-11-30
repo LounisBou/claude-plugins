@@ -41,7 +41,11 @@ git -C "$W" init -q -b main && git -C "$W" -c user.name=e2e -c user.email=e2e@ex
 export HOME="$E" CLAUDE_CONFIG_DIR="$C" ORCHESTRATOR_STATE_DIR="$P" CLAUDE_CODE_SESSION_ID=s-e2e
 export ORCHESTRATOR_HOST_CLI="$E/bin/host-cli" ORCHESTRATOR_TRUST_FILE="$E/trust.json" ORCHESTRATOR_PROJECTS_DIR="$E/projects"
 export ORCHESTRATOR_LOGIN_SHELL=/bin/sh ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_SELF_ID=S-ME
-unset TMUX TMUX_PANE ORCHESTRATOR_PYTHON ORCHESTRATOR_MCP_CATALOGUE ORCHESTRATOR_MODELS_MAP ORCHESTRATOR_MODULE_DIR
+unset ORCHESTRATOR_PYTHON ORCHESTRATOR_MCP_CATALOGUE ORCHESTRATOR_MODELS_MAP ORCHESTRATOR_MODULE_DIR
+# shellcheck source=e2e-host.sh
+. "$ROOT/tests/e2e-host.sh"
+own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
+trap 'rm -rf "$OWN_TMUX_ROOT"' EXIT
 
 S="$ROOT/skills"
 REC="$D/briefs/e2e/dispatch-record.jsonl"

@@ -21,7 +21,7 @@ function bench(): { work: string; protectedRoot: string; data: string; env: Node
   const protectedRoot = join(work, 'protected')
   const data = join(work, 'data')
   const config = join(work, 'config')
-  for (const dir of [join(protectedRoot, 'venv', 'bin'), join(data, 'chains'), join(config, 'claude-orchestrator'), join(work, 'bin'), join(work, 'projects')]) mkdirSync(dir, { recursive: true })
+  for (const dir of [join(protectedRoot, 'venv', 'bin'), join(data, 'chains'), join(config, 'claude-orchestrator'), join(work, 'bin'), join(work, 'projects'), join(work, 'tmux')]) mkdirSync(dir, { recursive: true })
   writeFileSync(join(protectedRoot, DATA_ROOT_FILE), rootFile(data))
   writeFileSync(join(config, 'claude-orchestrator', DATA_ROOT_FILE), rootFile(join(work, 'module')))
   writeFileSync(join(work, 'bin', 'host-cli'), '#!/bin/sh\n')
@@ -31,6 +31,7 @@ function bench(): { work: string; protectedRoot: string; data: string; env: Node
     PATH: process.env['PATH'], HOME: work, CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_SESSION_ID: 's-dry',
     ORCHESTRATOR_STATE_DIR: protectedRoot, ORCHESTRATOR_HOST_CLI: join(work, 'bin', 'host-cli'),
     ORCHESTRATOR_TRUST_FILE: join(work, 'trust.json'), ORCHESTRATOR_PROJECTS_DIR: join(work, 'projects'),
+    TMUX_TMPDIR: join(work, 'tmux'), ORCHESTRATOR_TEST_TMUX_ROOT: work,
     ORCHESTRATOR_LOGIN_SHELL: '/bin/sh', ORCHESTRATOR_DRY_RUN: '1', ORCHESTRATOR_SELF_TTY: '/dev/ttys900', ORCHESTRATOR_SELF_ID: 'S-ME',
   }
   return { work, protectedRoot, data, env }

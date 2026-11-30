@@ -84,6 +84,11 @@ BASE=${ORCHESTRATOR_E2E_DIR:-/tmp}
 # Resolved to its real path: the host keys its projects on the real path.
 SANDBOX=$(mktemp -d "$BASE/tmux-e2e-XXXXXX") && SANDBOX=$(cd "$SANDBOX" && pwd -P)
 [ -d "${SANDBOX}" ] || { echo "cannot create a working directory under $BASE" >&2; exit 1; }
+# Every server of the run, the home servers its launcher makes among them, lives in a tmux
+# directory of the run's own: the run lists, reads and closes none of the user's.
+# shellcheck source=e2e-host.sh
+. "$ROOT/tests/e2e-host.sh"
+own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
 WORKDIR="$SANDBOX/work"
 STATE="$SANDBOX/state"
 mkdir -p "$WORKDIR" "$STATE" "$SANDBOX/module" "$SANDBOX/bin" "$SANDBOX/run" "$SANDBOX/old-deploy"
@@ -96,7 +101,6 @@ cleanup() {
   local h
   for h in ${HOMES[@]+"${HOMES[@]}"}; do
     tmux -L "$h" kill-server 2>/dev/null
-    rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$h" "/private/tmp/tmux-$(id -u)/$h"
   done
   # The host writes until it is gone: removed sooner, part of it comes back.
   sleep 2
@@ -105,8 +109,7 @@ cleanup() {
   # A kept run keeps what its hosts wrote too, copied into the sandbox before it is removed.
   [ "$KEEP" = 1 ] && [ -d "$HOSTDIR/projects/$transcripts" ] && cp -R "$HOSTDIR/projects/$transcripts" "$SANDBOX/transcripts"
   case "$transcripts" in *-tmux-e2e-*-work) rm -rf "${HOSTDIR:?}/projects/$transcripts" ;; esac
-  rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SERVER" "/private/tmp/tmux-$(id -u)/$SERVER"
-  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX"
+  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX" "$OWN_TMUX_ROOT"
   [ "$KEEP" = 1 ] && echo "sandbox kept: $SANDBOX"
   local named
   named=$(grep -cF -- "$SANDBOX" "$HISTORY" 2>/dev/null)
@@ -160,6 +163,7 @@ passthrough=()
 [ -n "${CLAUDE_CONFIG_DIR:-}" ] && passthrough+=("CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR")
 [ -n "${ORCHESTRATOR_PROJECTS_DIR:-}" ] && passthrough+=("ORCHESTRATOR_PROJECTS_DIR=$ORCHESTRATOR_PROJECTS_DIR")
 env -i HOME="$HOME" USER="$USER" PATH="$EPATH" TERM=xterm-256color \
+  TMUX_TMPDIR="$TMUX_TMPDIR" ORCHESTRATOR_TEST_TMUX_ROOT="$ORCHESTRATOR_TEST_TMUX_ROOT" \
   ORCHESTRATOR_STATE_DIR="$STATE" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" \
   ORCHESTRATOR_HOST_CLI="$WRAPPER" ORCHESTRATOR_TRUST_FILE="$SANDBOX/trust.json" \
   ORCHESTRATOR_TIER_LIGHT="$MODEL" ORCHESTRATOR_WORKSPACES="$SANDBOX" ${passthrough[@]+"${passthrough[@]}"} \
@@ -379,7 +383,7 @@ owhome
 KWIN=$(kwindow_of)
 KTTY=$(owsrv display -p -t "$KWIN" '#{pane_tty}')
 KSHELL=$(owsrv new-window -d -P -F '#{pane_id}' -t home: -n caller -c "$WORKDIR" \
-  "exec env -i HOME=\"\$HOME\" USER=\"$USER\" PATH=$EPATH TERM=xterm-256color TMUX=\"\$TMUX\" TMUX_PANE=\"\$TMUX_PANE\" /bin/bash --noprofile --norc")
+  "exec env -i HOME=\"\$HOME\" USER=\"$USER\" PATH=$EPATH TERM=xterm-256color TMUX=\"\$TMUX\" TMUX_PANE=\"\$TMUX_PANE\" TMUX_TMPDIR=\"$TMUX_TMPDIR\" ORCHESTRATOR_TEST_TMUX_ROOT=\"$ORCHESTRATOR_TEST_TMUX_ROOT\" /bin/bash --noprofile --norc")
 KHELD="$(viewkill "$KWIN")|$(kwindows "$KWIN")"
 LT="$OWSRV::$KSHELL"
 LENV=(ORCHESTRATOR_STATE_DIR="$STATE" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" ORCHESTRATOR_OSASCRIPT=/usr/bin/false)

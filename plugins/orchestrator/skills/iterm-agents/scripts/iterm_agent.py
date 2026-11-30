@@ -3461,6 +3461,9 @@ NO_TAB = NoTab()
 
 # The tmux to run, overridable so the suite can stand a recorder in for it.
 TMUX_BIN = os.environ.get("ORCHESTRATOR_TMUX") or "tmux"
+# Set by the test scripts (tests/e2e-host.sh) to the one directory their tmux sockets live in,
+# never by a launch.
+TEST_TMUX_ROOT = "ORCHESTRATOR_TEST_TMUX_ROOT"
 # The word the launcher kills a window with, tmux's own short name: a home server aliases
 # kill-window, the name a client sends, to a refusal (home.conf), and no alias covers this one.
 # Every tmux reads it, so a server made before the refusal is ended by it too.
@@ -3483,6 +3486,8 @@ def tmux_call(args, env=None):
     a window name given with one the same way (measured). The finished call, or a TmuxError
     saying why tmux could not be run: it timed out, or its binary is absent or not
     runnable. `env` replaces the caller's environment, for a call that starts a server."""
+    if list(args[:1]) == ["-L"]:
+        refuse_server_outside_test(args[1])
     try:
         return subprocess.run([TMUX_BIN, "-u"] + list(args), capture_output=True, text=True,
                               timeout=PROBE_TIMEOUT, env=env, start_new_session=CHILDREN_APART)
@@ -4187,8 +4192,26 @@ def trace_home_unproved(socket, cause, why, tty):
 
 
 def home_socket_path(socket):
-    """The file tmux listens on for the server `socket`, where tmux itself puts it."""
-    return os.path.join(os.environ.get("TMUX_TMPDIR") or "/tmp", "tmux-%d" % os.getuid(), socket)
+    """The file tmux listens on for the server `socket`, where tmux itself puts it. In a test
+    run (TEST_TMUX_ROOT set), a file outside that directory is refused."""
+    tmpdir = os.environ.get("TMUX_TMPDIR")
+    path = os.path.join(tmpdir or "/tmp", "tmux-%d" % os.getuid(), socket)
+    root = os.environ.get(TEST_TMUX_ROOT)
+    if root and not (tmpdir and under(os.path.realpath(root), os.path.realpath(path))):
+        die("tmux: refused: this test run's sockets live under %s=%s, and %s is outside it "
+            "(TMUX_TMPDIR=%s)" % (TEST_TMUX_ROOT, root, path, tmpdir or "unset"))
+    return path
+
+
+def refuse_server_outside_test(socket):
+    """In a test run, refuse a server named to tmux that would not be looked for inside the
+    test's directory: tmux falls back to /tmp when TMUX_TMPDIR names no directory."""
+    if not os.environ.get(TEST_TMUX_ROOT):
+        return
+    path = home_socket_path(socket)
+    if not os.path.isdir(os.environ["TMUX_TMPDIR"]):
+        die("tmux: refused: this test run's TMUX_TMPDIR is no directory, and tmux would look "
+            "for %s under /tmp instead of %s" % (socket, path))
 
 
 def home_answers(socket):
