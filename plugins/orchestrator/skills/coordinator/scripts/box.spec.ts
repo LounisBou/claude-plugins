@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { BOX_HOW } from './box.ts'
 import { main } from './coordinator.ts'
 import { fixture, type Fixture } from './fixture.ts'
 
@@ -66,6 +67,8 @@ describe('round --box', () => {
       multiSelect: false,
     }] } }])
     assert.deepEqual(printed.chat, [])
+    assert.equal(printed.how, BOX_HOW)
+    assert.notEqual(BOX_HOW, '', 'what the session does with the boxes travels with them')
   })
 
   it('lists what waits on his answer before the first box: each question\'s sender, subject and blocks, whole', () => {
@@ -202,6 +205,9 @@ describe('round --box', () => {
     const held = boxes(open, '--if-closed')
     assert.deepEqual([held.pane, held.waiting, held.screens, held.chat], ['open', [], [], []])
     assert.deepEqual(idsOf(boxes(open)), ['one'], 'a called decide asks in the box whatever the pane')
+    writeFileSync(join(open.root, 'ps'), '5200 host\n')
+    const left = boxes(open, '--if-closed')
+    assert.deepEqual([left.pane, idsOf(left)], ['closed', ['one']], 'a pane that died leaving its record is closed')
   })
 
   it('records the questions it gave as listed, as round does, never on --mine and none it held back', () => {
