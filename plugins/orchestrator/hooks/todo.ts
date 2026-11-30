@@ -8,7 +8,8 @@
 // coordinator's end). A request for another session is written into that session's list first, then
 // sent, in one call: no relay goes out unrecorded. A session on another machine is written the
 // request into its machine's inbox over ssh when its row came from a mapped machine, its module
-// recording it there (carryOverSsh); else it is only sent the message, and told so.
+// recording it there (carryOverSsh); the coordinator on another machine, the send refused, is left
+// it under this machine's data root, where its machine's pull reads it (remote-pull.ts leaveLine).
 import { updateOver } from '../core/store-io.ts'
 import {
   addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
@@ -18,7 +19,7 @@ import { todoOpen, type DeclaredWait } from './stop-gate.ts'
 import { coordinatorAddress, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { parseRemoteRow, parseSender, REMOTE_ROWS_DIR, REMOTE_SENDERS_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
-import { inboxFilesDir, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
+import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
 import { messageOf, type Host, type On, type Timer } from './host.ts'
@@ -143,6 +144,8 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordi
   if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return 'row'
   const coordinator = await coordinatorAddress($)
   if (coordinator !== null && !coordinator.local && holderOf(coordinator.name) === holder) return 'coordinator'
+  // A coordinator neither registered nor learnt here runs on another machine, none of whose sends may reach this one.
+  if (coordinator === null && roleOf(to) === 'coordinator') return 'coordinator'
   for (const entry of await $.fs.list(`${store}/${REMOTE_SENDERS_DIR}`).catch(() => [])) {
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
     const sender = parseSender(String(await $.fs.read(`${store}/${REMOTE_SENDERS_DIR}/${entry.name}`).catch(() => '')))
@@ -191,7 +194,10 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
       .catch((err: unknown) => ({ isDelivered: false as const, reason: `the send threw: ${messageOf(err)}` }))
     if (sent.isDelivered) return { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
     if (remote !== 'coordinator') return keepWaiting($, to, write, carried, now)
-    return refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
+    // The coordinator's machine reads it here at its pull, whatever account each runs on.
+    const left = await leaveLine($, to, todoLine(to, write), write.ref)
+    if (left === null) return { result: `Not sent to ${to} (${sent.reason}): left for the pull of its machine, whose module records it in its list there and tells it.` }
+    return refuse(`Not sent to ${to} (${sent.reason}), nor left for its pull (${left}): not recorded there.`)
   }
   // The list first, the message after: a send that fails leaves the item written.
   const made = await writeTodos($, to, text => addTodo(text, set, now))

@@ -2447,6 +2447,8 @@ type Remote = {
   inboxFail: { exitCode: number; stderr: string } | null
   stdout: string | null
 }
+// Where a session leaves its lines for the coordinator's machine (remote-pull.ts leaveLine).
+const LEFT_LINES = `${ORCH_ROOT}/left-lines/`
 function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof fake>): Remote {
   const remote: Remote = { calls: [], roots: new Map(), fail: null, inboxFail: null, stdout: null }
   coordinator.files.set(`${ORCH_ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
@@ -2462,8 +2464,15 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       if (remote.stdout !== null) return { exitCode: 0, stdout: remote.stdout, stderr: '' }
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
       const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
+      const lines = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_LINES) && p.endsWith('.line')).map(([p, text]) => `@line ${p.slice(LEFT_LINES.length)} ${text.trim()}`)
       const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.values()].map(text => text.trim())])
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...others, ''].join('\n'), stderr: '' }
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...lines, ...others, ''].join('\n'), stderr: '' }
+    }
+    // The removal of the lines the pull took there: `rm -f` and their quoted paths.
+    if (script.startsWith('rm -f ')) {
+      remote.calls.push('remove')
+      for (const found of script.matchAll(/'([^']*)'/g)) sender.files.delete(found[1]!)
+      return { exitCode: 0, stdout: '', stderr: '' }
     }
     const inbox = inboxLineOf(script)
     if (inbox === null) return { exitCode: 1, stdout: '', stderr: 'unknown command' }
@@ -3017,6 +3026,65 @@ test('a send that throws for a holder on another machine keeps the request waiti
   expect(added).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (no row of Orch: belt is read here)') })
   expect(waitingWords(coordinator)).toEqual(['check the scanner'])
   expect(coordinator.files.has(LIST)).toBe(false)
+})
+
+// --- a to-do from an orchestrator on another account to its coordinator (row 621, 2026-11-30) -------
+// No send crosses accounts: the orchestrator leaves the request under its data root, and the
+// coordinator's pull hands it to the coordinator's module, which records it once and tells its model.
+const COORD_LIST = `${ORCH_ROOT}/todo/Coord: ops.jsonl`
+const coordListOf = (fx: ReturnType<typeof fake>) => (fx.files.get(COORD_LIST) ?? '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+const leftLines = (fx: ReturnType<typeof fake>) => [...fx.files.keys()].filter(p => p.startsWith(LEFT_LINES))
+
+test('a to-do from an orchestrator on another account to its coordinator, every send refused, lands in the coordinator\'s list at the next pull', async () => {
+  const { sender, coordinator, ssh } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  expect(added).toEqual({ result: expect.stringContaining('left for the pull of its machine') })
+  expect(leftLines(sender).length).toBe(1)
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordListOf(coordinator)).toMatchObject([{ id: 1, state: 'open', words: 'row 621 is ready for review', from: 'Orch: belt' }])
+  // The coordinator's model is handed the to-do alone, once; the line is removed there.
+  expect(prompted.length).toBe(1)
+  expect(prompted[0]).toContain('row 621 is ready for review')
+  expect(coordinator.sent).toEqual([])
+  expect(ssh).toEqual(['pull', 'remove'])
+  expect(leftLines(sender)).toEqual([])
+})
+
+test('a to-do left for a coordinator this machine never learnt is left for the pull, not recorded in a list here', async () => {
+  const { sender, coordinator } = acrossAccounts({ coordinator: null })
+  const prompted = promptsOf(coordinator)
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  expect(added).toEqual({ result: expect.stringContaining('left for the pull of its machine') })
+  expect(sender.files.has(COORD_LIST)).toBe(false)
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordListOf(coordinator).map(item => item.words)).toEqual(['row 621 is ready for review'])
+  expect(prompted.length).toBe(1)
+})
+
+test('a line left for the coordinator and pulled twice is recorded and told once', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  const [path] = leftLines(sender)
+  const text = sender.files.get(path!)!
+  await pullRemoteAsked(coordinator.dollar)
+  // Its removal did not reach the remote: the next pull reads it again.
+  sender.files.set(path!, text)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(coordListOf(coordinator).length).toBe(1)
+  expect(prompted.length).toBe(1)
+  expect(leftLines(sender)).toEqual([])
+})
+
+test('a line left for another session than the coordinator stays there for it', async () => {
+  const { sender, coordinator, ssh } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  sender.files.set(`${LEFT_LINES}1-x.line`, `[module-todo] ${JSON.stringify({ to: 'Orch: other', words: 'not yours', said_at: '2026-11-30', from: 'Orch: belt', ref: '1-x' })}\n`)
+  await pullRemoteAsked(coordinator.dollar)
+  expect(prompted).toEqual([])
+  expect(ssh).toEqual(['pull'])
+  expect(leftLines(sender).length).toBe(1)
 })
 
 test('under his hold, the successor leaves a carried request for its predecessor, who takes it', async () => {

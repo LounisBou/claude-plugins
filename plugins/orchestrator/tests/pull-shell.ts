@@ -69,6 +69,14 @@ put(join(shared, 'left-rows', 'Orch__far.json'), `${JSON.stringify({
   updated_at: new Date().toISOString(), machine: 'Far', repo: null, prs: [], held: null, account: null, agents: null,
 })}\n`)
 put(join(coordHome, '.claude', 'claude-orchestrator', 'remote-machines.json'), JSON.stringify({ version: 1, machines: { far: DEST } }))
+// A request an orchestrator of the far machine left for the coordinator (remote-pull.ts leaveLine),
+// and the coordinator's own row, which makes it the request's holder here.
+const LEFT_LINE = join(shared, 'left-lines', '1-abc.line')
+put(LEFT_LINE, `[module-todo] ${JSON.stringify({ to: 'Coord: ops', words: "row 621's \"review\" $HOME", said_at: '2026-11-30', from: 'Orch: far', ref: '1-abc' })}\n`)
+put(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'sessions', 's-coord'), `${JSON.stringify({
+  role: 'coordinator', name: 'Coord: ops', pid: '501', repo: null, context_percent: 20, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: new Date().toISOString(),
+})}\n`)
+const told: string[] = []
 
 // ssh to `far-dest` as its server runs it: the words after the destination joined by spaces, handed
 // to the user's shell with `-c`, the standard input forwarded.
@@ -114,6 +122,7 @@ function hostAt(home: string) {
     session: { id: async () => 's-coord', send: async () => ({ isDelivered: false, reason: 'no session send in this spec' }) },
     clock: { sleep: async (ms: number) => { await new Promise(r => setTimeout(r, ms)) }, after: () => ({ cancel: () => undefined }), now: async () => Date.now() },
     ui: { invalidate: () => undefined },
+    prompt: { submit: async (input: { text: string }) => { told.push(input.text) } },
   })
 }
 
@@ -149,6 +158,15 @@ try {
       return null
     }
   })()
+  const list = (() => {
+    try {
+      return readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'todo', 'Coord: ops.jsonl'), 'utf8')
+    } catch {
+      return ''
+    }
+  })()
+  check(`${shell}: the pull records the line left for the coordinator, and tells it once`, list.includes("row 621's") && told.length === 1, { list, told, logged })
+  check(`${shell}: the line taken is removed there`, !existsSync(LEFT_LINE), readdirSync(dirname(LEFT_LINE)))
   check(`${shell}: the pull stores the row an orchestrator left there`, row?.['name'] === 'Orch: far' && row['machine'] === 'Far', { row, logged })
   // Each push's acknowledgment lands in the inbox of the root its question was read under.
   const sharedInbox = inboxOf(shared)

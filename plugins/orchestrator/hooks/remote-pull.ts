@@ -11,10 +11,11 @@
 // question was read under), which the owner's module reads at its turn ends and on a timer while
 // one of its questions is open (readInbox). The coordinator learns that an answer it sent there
 // was applied from the owner's next object, closed with that answer. The same read takes the rows
-// its orchestrators left under that root (`left-rows/`), stored as rows received (keepRows).
+// its orchestrators left under that root (`left-rows/`), stored as rows received (keepRows), and the
+// lines its sessions left for this machine (`left-lines/`, leaveLine), taken by their holder here.
 // The handlers' `$` is the supervision's.
 import { ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
-import { dataDir, logLine, stateDir } from './module-io.ts'
+import { dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { parseAsked, type Asked } from './question.ts'
@@ -22,7 +23,7 @@ import { receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR } from './remote-row.ts'
 import { keepRemoteRow } from './supervision.ts'
 import { askedId } from './remote-round.ts'
-import { carryWaiting } from './todo.ts'
+import { carryWaiting, parseTodoLine, takeTodoLine } from './todo.ts'
 
 // The address of an owner's machine reached over ssh: its label in the machine file.
 export const SSH_ADDRESS = /^ssh:([a-z0-9_-]{1,64})$/
@@ -60,12 +61,17 @@ export const REMOTE_SHELL = '/bin/sh -s'
 
 // The head of a line holding a row an orchestrator left under its data root (supervision.ts leaveRow).
 const ROW_LINE = '@row '
+// Where a session leaves a line for the coordinator's machine, under its data root, one file per
+// line (leaveLine); the head of its line in a read, followed by its file's name.
+export const LINES_LEFT_DIR = 'left-lines'
+const LINE_LINE = '@line '
+const LEFT_NAME = /^[A-Za-z0-9._-]+\.line$/
 
 /*
  * The read run on the owner's machine: each module root of the user's config directories once (two
  * config directories may share one through a link), its data root where its data-root file names
  * one, then a line `@root <path>`, each round object on a line of its own, and each row left there
- * on a line headed ROW_LINE.
+ * on a line headed ROW_LINE, and each line left there headed LINE_LINE and its file's name.
  */
 export const PULL_COMMAND = [
   'seen=;',
@@ -79,6 +85,7 @@ export const PULL_COMMAND = [
   'echo "@root $p";',
   `for f in "$p"/${ROUND_DIR}/q-*.json; do [ -f "$f" ] && { cat "$f"; echo; }; done;`,
   `for f in "$p"/${ROWS_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ROW_LINE}'; cat "$f"; echo; }; done;`,
+  `for f in "$p"/${LINES_LEFT_DIR}/*${INBOX_SUFFIX}; do [ -f "$f" ] && { printf '${LINE_LINE}%s ' "\${f##*/}"; cat "$f"; echo; }; done;`,
   'done; true',
 ].join(' ')
 
@@ -99,12 +106,13 @@ export function inboxScript(root: string, name: string, line: string, sub = INBO
   return `mkdir -p ${quoted(dir)} && printf '%s\\n' ${quoted(line)} > ${quoted(`${dir}/.tmp-${name}`)} && mv ${quoted(`${dir}/.tmp-${name}`)} ${quoted(`${dir}/${name}`)}\n`
 }
 
-// What a read of a machine gives: its roots, each object and each row with the root it was read
-// under, and how many lines under a root were no object (a file being written, or no JSON).
+// What a read of a machine gives: its roots, each object, each row and each line left with the root
+// it was read under, and how many lines under a root were no object (a file being written, or no JSON).
 type Read = { root: string; object: Record<string, unknown> }
-export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; unreadable: number }
+type Left = { root: string; name: string; text: string }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; lines: Left[]; unreadable: number }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], rows: [], unreadable: 0 }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], lines: [], unreadable: 0 }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (line.startsWith('@root /')) {
@@ -113,6 +121,12 @@ export function pulledObjects(stdout: string): Pulled {
       continue
     }
     if (root === null || line.trim() === '') continue
+    if (line.startsWith(LINE_LINE)) {
+      const [name = '', ...text] = line.slice(LINE_LINE.length).split(' ')
+      if (LEFT_NAME.test(name) && text.join(' ').trim() !== '') pulled.lines.push({ root, name, text: text.join(' ').trim() })
+      else pulled.unreadable++
+      continue
+    }
     const row = line.startsWith(ROW_LINE)
     try {
       const object: unknown = JSON.parse(row ? line.slice(ROW_LINE.length) : line)
@@ -250,6 +264,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
   rememberRoots(machine, pulled)
   await keepRows($, machine, pulled.rows, now)
+  await takeLines($, machine, dest, pulled.lines, signal)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
   else pulls.cause.delete(`${machine}:unreadable`)
   for (const { object } of pulled.objects) {
@@ -292,6 +307,37 @@ async function keepRows($: Pulling, machine: string, rows: readonly Read[], now:
     await keepRemoteRow($, row, true).catch((err: unknown) => logLine($, 'supervision', `the row of ${row.name} read on ${machine} was not stored: ${messageOf(err)}`))
   }
   await carryWaiting($, machine, fresh).catch((err: unknown) => logLine($, 'todo', `the requests waiting on ${machine}: ${messageOf(err)}`))
+}
+
+/*
+ * The lines sessions of a machine left for this one (leaveLine), each taken as a line of the request
+ * directory is (todo.ts takeTodoLine): recorded once by its id, told to its holder here. Those taken,
+ * and those that are no request, are removed there in one write; one this session does not hold stays
+ * for its holder, and one read again before its removal is recorded no second time.
+ */
+async function takeLines($: Pulling, machine: string, dest: string, lines: readonly Left[], signal?: AbortSignal): Promise<void> {
+  const taken: string[] = []
+  for (const { root, name, text } of lines) {
+    if (signal?.aborted) return
+    const request = parseTodoLine(text)
+    if (request === null) await sayOnce($, `${machine}:line:${name}`, `a line left on ${machine} is no request (${text.slice(0, 80)}): removed`)
+    else if (!await takeTodoLine($, request)) continue
+    taken.push(`${root}/${LINES_LEFT_DIR}/${name}`)
+  }
+  if (taken.length === 0) return
+  const run = await $.process.run(sshArgv(dest), { stdin: `rm -f ${taken.map(quoted).join(' ')}\n`, timeoutMs: SSH_TIMEOUT_MS })
+    .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
+  if (run.exitCode !== 0) await logLine($, 'todo', `${taken.length} line(s) taken from ${machine} not removed there (exit ${run.exitCode}): read again, recorded once`)
+}
+
+/**
+ * A line left under this machine's data root for the coordinator's machine, whose pull reads it and
+ * hands it to its holder there (takeLines), whatever account each runs on: null once written, else why
+ * not. `id` names its file: a write retried is one line.
+ */
+export async function leaveLine($: Host<'env' | 'fs' | 'process' | 'clock'>, to: string, text: string, id: string): Promise<string | null> {
+  const path = `${await dataDir($)}/${LINES_LEFT_DIR}/${id.replace(/[^A-Za-z0-9._-]/g, '_')}${INBOX_SUFFIX}`
+  return writeAtomic($, path, `${text}\n`).then(() => null, (err: unknown) => `the line for ${to} could not be left: ${messageOf(err)}`)
 }
 
 // A line said once in the module's life.
