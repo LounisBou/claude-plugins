@@ -810,12 +810,13 @@ test('a session with no chain owner closes nothing and says why once; a chain th
 })
 
 // The orchestrator s-orch whose chain file `spawn --successor` removed; `successor` adds the successor's row on ttys009 and its chain
-// (owner tmux:home:%9, the agent on ttys000), `learnt` its « takeover confirmed » learnt that many ms ago.
-function handedOver(over: { successor?: boolean; learnt?: number } = {}) {
+// (owner tmux:home:%9, the agent on ttys000), `learnt` its « takeover confirmed » learnt that many ms ago. `name` renames that row,
+// `entryOwner` is who wrote the chain's entry.
+function handedOver(over: { successor?: boolean; learnt?: number; name?: string; entryOwner?: string } = {}) {
   const rows: Record<string, string> = { [RECORD]: `${P17_LINE}\n`, ...P17_DONE }
   if (over.successor) {
-    rows[`${STATE}/store/sessions/s-next`] = JSON.stringify({ ...JSON.parse(row('orchestrator', `${ORCH} [a1b2c3]`, '/dev/ttys009')), chain_owner: 'tmux:home:%9' })
-    rows[`${STATE}/chains/ttys009.jsonl`] = `${JSON.stringify({ tab_id: 'tab-0', tty: '/dev/ttys000', owner: 'tmux:home:%9' })}\n`
+    rows[`${STATE}/store/sessions/s-next`] = JSON.stringify({ ...JSON.parse(row('orchestrator', `${over.name ?? ORCH} [a1b2c3]`, '/dev/ttys009')), chain_owner: 'tmux:home:%9' })
+    rows[`${STATE}/chains/ttys009.jsonl`] = `${JSON.stringify({ tab_id: 'tab-0', tty: '/dev/ttys000', owner: over.entryOwner ?? 'tmux:home:%9' })}\n`
   }
   if (over.learnt !== undefined) rows[`${STATE}/store/successors/s-orch`] = JSON.stringify({ name: ORCH, from: null, session: 's-next', at: new Date(Date.now() - over.learnt).toISOString() })
   const world = fake({ session: 's-orch', reportsTo: null, rows, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17') })
@@ -836,6 +837,20 @@ test('with no chain file and no successor the close is refused as before, the re
   await woke.settle()
   expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
   expect(world.logged.some(line => line.includes('no chain file and no successor'))).toBe(true)
+})
+
+test('the chain of another orchestration\'s orchestrator closes nothing, whatever tty of ours it names', async () => {
+  const world = handedOver({ successor: true, name: 'Orch: other' })
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
+})
+
+test('an entry of the successor\'s chain that another session wrote closes nothing', async () => {
+  const world = handedOver({ successor: true, entryOwner: 'tmux:home:%7' })
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
 })
 
 test('a successor learnt whose chain is not read yet waits a later tick, then past HANDED_MS the close is refused, logged', async () => {
