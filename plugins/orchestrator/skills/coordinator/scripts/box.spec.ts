@@ -179,6 +179,19 @@ describe('round --box', () => {
     assert.deepEqual([...f.out, ...unnamed.out], [])
   })
 
+  it('with --mine --if-closed, gives no box while a coordinator is live: its tab asks the same question', () => {
+    const f = fixture()
+    put(f, mineOf('mine', 1))
+    const check = join(f.root, 'verify')
+    writeFileSync(check, '#!/bin/sh\n')
+    chmodSync(check, 0o755)
+    writeFileSync(join(f.state, 'coordinator.json'), JSON.stringify({ name: COORD, tty: '/dev/ttys101' }))
+    Object.assign(f.ctx.env, { COORDINATOR_VERIFY: check })
+    const held = boxes(f, '--mine', '--if-closed')
+    assert.deepEqual([held.pane, held.waiting, held.screens, held.chat], ['closed', [], [], []])
+    assert.deepEqual(idsOf(boxes(f, '--mine')), ['mine'], 'a called decide asks in the box whatever the coordinator')
+  })
+
   it('with --if-closed, gives no box while the supervision pane is open, and every one while it is closed', () => {
     const closed = fixture()
     put(closed, asked('one', 1, ['yes', 'no']))

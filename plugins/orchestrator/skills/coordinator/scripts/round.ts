@@ -381,9 +381,9 @@ function settles(entry: Entry, me: Me, coordinatorLive: boolean): boolean {
 /**
  * `round --box (--as <name> | --mine) [--if-closed]`, the open questions to the operator for the
  * host's question box (box.ts), in the round's order: those the session named by --as can settle, or
- * with --mine its own; with --if-closed, none while the supervision pane is open. What it gives is
- * recorded as listed, as round records what it prints, never on --mine: a session's own questions
- * were shown to no coordinator.
+ * with --mine its own; with --if-closed, none while the supervision pane is open, and none of its
+ * own while a coordinator is live, whose tab asks them. What it gives is recorded as listed, as round
+ * records what it prints, never on --mine: a session's own questions were shown to no coordinator.
  */
 function boxRound(ctx: Context, name: string, mine: boolean, ifClosed: boolean): number {
   const session = setting(ctx.env, 'CLAUDE_CODE_SESSION_ID')
@@ -396,7 +396,8 @@ function boxRound(ctx: Context, name: string, mine: boolean, ifClosed: boolean):
   const pane = paneOpen(ctx, state)
   const entries = roundEntries(dir)
   const open = entries.filter(e => e['status'] === 'open' && e['kind'] === 'operator' && (!mine || e['session'] === session))
-  const asked = ifClosed && pane ? [] : ordered(open.filter(e => settles(e, me, coordinatorLive)))
+  const elsewhere = ifClosed && (pane || (mine && liveCoordinator(ctx) !== undefined))
+  const asked = elsewhere ? [] : ordered(open.filter(e => settles(e, me, coordinatorLive)))
   ctx.out(JSON.stringify({ pane: pane ? 'open' : 'closed', how: BOX_HOW, ...boxesOf(asked) }, null, 2))
   if (!mine && isDir(dir)) {
     const view = { pane, text: true, live: new Set<string>(), remote: new Map<string, string>() }
