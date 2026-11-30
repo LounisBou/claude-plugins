@@ -582,6 +582,16 @@ if wait_reply "$OHOME::home:0" E2E-OPEN-READY 90; then OREPLIED=1; else OREPLIED
 audit_rc
 check "the opened orchestrator replied within 90s" "1" "$OREPLIED"
 OLINES=$(lines_of "$OSID")
+# A home with no auditor names none, read on its live processes as the close reads them before the
+# end: beside window 0, a window whose process carries another role's name is no auditor.
+tmux -L "$OHOME" new-window -d -t home:1 -n 'Agent: e2e' "python3 -c 'import time; time.sleep(600)' --name Agent: e2e"
+NOAUD=$(ORCHESTRATOR_STATE_DIR="$STATE" python3 -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import iterm_agent as ia
+print(len(ia.home_auditors('pause', sys.argv[2], ia.home_panes(sys.argv[2])[0])))" "$ROOT/skills/iterm-agents/scripts" "$OHOME" 2>&1)
+check "the pause of a home with no auditor names none, a named window beside window 0 read" "Orch: e2e open|Agent: e2e|0" \
+  "$(tmux -L "$OHOME" list-windows -t home -F '#{window_name}' 2>/dev/null | paste -sd'|' -)|$NOAUD"
+tmux -L "$OHOME" kill-window -t home:1
 # The pause ends the whole server; the tab's close around it is the suite's, over a recorder.
 PAUSED=$(ORCHESTRATOR_STATE_DIR="$STATE" python3 -c "
 import sys; sys.path.insert(0, sys.argv[1])
