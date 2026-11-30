@@ -30,6 +30,8 @@ Every setting is `1` (shown) or `0` (hidden):
 | `SHOW_RESET_TIME` | quota reset deadline |
 | `RESET_COUNTDOWN` | `1` = time left (`2h13`), `0` = absolute time/date |
 | `SHOW_LINES_CHANGED` | `+added/-removed` counter |
+| `SHOW_MACHINE` | machine name (`hostname -s`), after the session name |
+| `SHOW_PLAN` | Claude plan of the account (Pro, Max, Ultra…), after the session name |
 
 3. Show the result by replaying a sample payload:
 

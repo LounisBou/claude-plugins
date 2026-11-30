@@ -26,6 +26,11 @@ fail=0
 # the suite runs on. The cases of the question count name their own state directory.
 export ORCHESTRATOR_STATE_DIR="$WORK/no-orchestrator"
 
+# The machine and the plan are off by default in the fixtures: a case that draws them names them in its
+# settings file, with a fixture configuration directory and a stub hostname. So no case reads the file or
+# the host name of the machine the suite runs on.
+export SHOW_MACHINE=0 SHOW_PLAN=0
+
 strip_ansi() { sed $'s/\033\\[[0-9;]*m//g'; }
 
 # config_with FLAG=VAL ... -> path to a settings file
@@ -103,17 +108,30 @@ ALL_ON=$(config_with SHOW_DIRECTORY=1 SHOW_BRANCH=1 SHOW_PR=1 SHOW_MODEL=1 \
   SHOW_CONTEXT=1 SHOW_GIT_STATUS=1 SHOW_SESSION_NAME=1 SHOW_LINES_CHANGED=1 \
   RESET_COUNTDOWN=1)
 
+# Every switch on, the machine and the plan included. Their stub and fixture: a hostname that names
+# nothing real, and a configuration directory holding the plan.
+FULL_ON=$(config_with SHOW_DIRECTORY=1 SHOW_BRANCH=1 SHOW_PR=1 SHOW_MODEL=1 \
+  SHOW_USAGE=1 SHOW_SEVEN_DAY=1 SHOW_PROGRESS_BAR=1 SHOW_RESET_TIME=1 \
+  SHOW_CONTEXT=1 SHOW_GIT_STATUS=1 SHOW_SESSION_NAME=1 SHOW_LINES_CHANGED=1 \
+  SHOW_MACHINE=1 SHOW_PLAN=1 RESET_COUNTDOWN=1)
+FULL_STUB="$WORK/full-stub"; mkdir -p "$FULL_STUB"
+printf '#!/bin/bash\necho fixture-host\n' > "$FULL_STUB/hostname"; chmod +x "$FULL_STUB/hostname"
+FULL_CFG="$WORK/full-config"; mkdir -p "$FULL_CFG"
+printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$FULL_CFG/.claude.json"
+
 echo "== nominal render =="
 
-check "full payload" "$ALL_ON" \
+export PATH="$FULL_STUB:$PATH" CLAUDE_CONFIG_DIR="$FULL_CFG"
+check "full payload" "$FULL_ON" \
   "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"model\":{\"display_name\":\"a-model\"},
     \"session_name\":\"my session\",\"context_window\":{\"used_percentage\":26.4},
     \"cost\":{\"total_lines_added\":649,\"total_lines_removed\":167},
     \"pr\":{\"number\":1424,\"review_state\":\"pending\"},
     \"rate_limits\":{\"five_hour\":{\"used_percentage\":47.2,\"resets_at\":$IN_2H},
                      \"seven_day\":{\"used_percentage\":50.9,\"resets_at\":$IN_3D}}}" \
-"plain │ PR #1424 ⋯ │ a-model │ my session
+"plain │ PR #1424 ⋯ │ a-model │ my session │ fixture-host │ Ultra
 ctx: 26% │ 5h: 47% ▓▓▓▓▓░░░░░ → 2h13 │ 7d: 50% ▓▓▓▓▓░░░░░ → 3d │ +649/-167"
+PATH=${PATH#"$FULL_STUB:"}; unset CLAUDE_CONFIG_DIR
 
 echo "== missing quotas =="
 
@@ -825,6 +843,85 @@ mkdir -p "$QK_CONFIG_TWO/claude-orchestrator"
 printf '%s' "${QK_BOTH/47.2/21}" | env -u ORCHESTRATOR_STATE_DIR CLAUDE_CONFIG_DIR="$QK_CONFIG_TWO" STATUSBAR_CONFIG="$ALL_ON" bash "$SCRIPT" >/dev/null
 qk_check "without ORCHESTRATOR_STATE_DIR the quota lies in the configuration directory's state" "21" \
   "$(jq -r '.five_hour.used_percentage' "$QK_CONFIG_TWO/claude-orchestrator/quota/$QK_TWO.json" 2>&1)"
+
+echo "== the machine and the plan =="
+
+# The name line of a named session, with only the machine and the plan drawn; the plan is read from the
+# config directory's own file, so each case names its own.
+MP_ONLY=$(config_with SHOW_DIRECTORY=0 SHOW_BRANCH=0 SHOW_PR=0 SHOW_MODEL=0 SHOW_USAGE=0 SHOW_CONTEXT=0 \
+  SHOW_LINES_CHANGED=0 SHOW_SESSION_NAME=1 SHOW_MACHINE=1 SHOW_PLAN=1)
+MP_MACHINE=$(hostname -s)
+mp_line() { # <settings file> <config directory> [payload]: line 1, ANSI stripped
+  local payload=${3-}
+  [ -n "$payload" ] || payload="{\"session_name\":\"Orch: build\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}"
+  printf '%s' "$payload" | CLAUDE_CONFIG_DIR="$2" STATUSBAR_CONFIG="$1" bash "$SCRIPT" | strip_ansi | sed -n 1p
+}
+mp_home() { # <name> <.claude.json content>: a configuration directory holding that file
+  local dir="$WORK/mp-$1"; mkdir -p "$dir"; printf '%s' "$2" > "$dir/.claude.json"; printf '%s' "$dir"
+}
+MP_ULTRA=$(mp_home ultra '{"oauthAccount":{"planDisplayName":"Ultra","organizationType":"claude_max"}}')
+MP_PRO=$(mp_home pro '{"oauthAccount":{"organizationType":"claude_pro"}}')
+MP_MAX=$(mp_home max '{"oauthAccount":{"organizationType":"claude_max"}}')
+MP_BLANK=$(mp_home blank '{"oauthAccount":{"planDisplayName":"","organizationType":"claude_max"}}')
+MP_OTHER=$(mp_home other '{"oauthAccount":{"organizationType":"team"}}')
+MP_UNSAFE=$(mp_home unsafe '{"oauthAccount":{"planDisplayName":"Ul<tra>"}}')
+MP_ABSENT="$WORK/mp-absent"; mkdir -p "$MP_ABSENT"
+
+mp_check() { # <name> <expected> <actual>
+  if [ "$2" = "$3" ]; then printf '  ok   %s\n' "$1"; pass=$((pass + 1))
+  else printf '  FAIL %s\n       expected: %s\n       actual:   %s\n' "$1" "$2" "$3"; fail=$((fail + 1)); fi
+}
+
+mp_check "the machine follows the session name, the plan of planDisplayName after it" \
+  "Orch: build │ $MP_MACHINE │ Ultra" "$(mp_line "$MP_ONLY" "$MP_ULTRA")"
+mp_check "a plan with no planDisplayName: claude_pro is Pro" "Orch: build │ $MP_MACHINE │ Pro" "$(mp_line "$MP_ONLY" "$MP_PRO")"
+mp_check "a plan with no planDisplayName: claude_max is Max" "Orch: build │ $MP_MACHINE │ Max" "$(mp_line "$MP_ONLY" "$MP_MAX")"
+mp_check "an empty planDisplayName falls back to the organization type" "Orch: build │ $MP_MACHINE │ Max" \
+  "$(mp_line "$MP_ONLY" "$MP_BLANK")"
+mp_check "an unknown organization type shows no plan" "Orch: build │ $MP_MACHINE" "$(mp_line "$MP_ONLY" "$MP_OTHER")"
+mp_check "a missing file shows no plan" "Orch: build │ $MP_MACHINE" "$(mp_line "$MP_ONLY" "$MP_ABSENT")"
+mp_check "a planDisplayName with characters outside a plain name shows no plan" "Orch: build │ $MP_MACHINE" \
+  "$(mp_line "$MP_ONLY" "$MP_UNSAFE")"
+MP_NOPLAN=$(config_with SHOW_DIRECTORY=0 SHOW_BRANCH=0 SHOW_PR=0 SHOW_MODEL=0 SHOW_USAGE=0 SHOW_CONTEXT=0 \
+  SHOW_LINES_CHANGED=0 SHOW_SESSION_NAME=1 SHOW_MACHINE=1 SHOW_PLAN=0)
+mp_check "SHOW_PLAN=0 hides the plan alone" "Orch: build │ $MP_MACHINE" "$(mp_line "$MP_NOPLAN" "$MP_ULTRA")"
+MP_NOMACHINE=$(config_with SHOW_DIRECTORY=0 SHOW_BRANCH=0 SHOW_PR=0 SHOW_MODEL=0 SHOW_USAGE=0 SHOW_CONTEXT=0 \
+  SHOW_LINES_CHANGED=0 SHOW_SESSION_NAME=1 SHOW_MACHINE=0 SHOW_PLAN=1)
+mp_check "SHOW_MACHINE=0 hides the machine alone" "Orch: build │ Ultra" "$(mp_line "$MP_NOMACHINE" "$MP_ULTRA")"
+MP_HIDDEN_NAME=$(config_with SHOW_DIRECTORY=0 SHOW_BRANCH=0 SHOW_PR=0 SHOW_MODEL=0 SHOW_USAGE=0 SHOW_CONTEXT=0 \
+  SHOW_LINES_CHANGED=0 SHOW_SESSION_NAME=0 SHOW_MACHINE=1 SHOW_PLAN=1)
+mp_check "a hidden session name takes the machine and the plan with it" "" "$(mp_line "$MP_HIDDEN_NAME" "$MP_ULTRA")"
+mp_check "an unnamed session shows neither" "" \
+  "$(mp_line "$MP_ONLY" "$MP_ULTRA" "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}")"
+
+# The plan is kept in its own marker, `.plan-<directory>`, beside the quota's: « <read-at> <plan> ».
+# A fresh marker answers each render without reading the file; an old or future one is read again.
+MP_STATE="$WORK/mp-state"; mkdir -p "$MP_STATE"
+MP_CFG="$WORK/mp-cfg"; mkdir -p "$MP_CFG"
+printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$MP_CFG/.claude.json"
+MP_MARK="$MP_STATE/quota/.plan-${MP_CFG//[!A-Za-z0-9._-]/_}"
+mp_state_line() { # <payload-less render against the state directory>
+  printf '%s' "{\"session_name\":\"Orch: build\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}" \
+    | ORCHESTRATOR_STATE_DIR="$MP_STATE" CLAUDE_CONFIG_DIR="$MP_CFG" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p
+}
+mp_check "the first render names the plan" "Orch: build │ $MP_MACHINE │ Ultra" "$(mp_state_line)"
+mp_check "the plan marker holds the read time and the plan" "Ultra" "$(awk '{print $2}' "$MP_MARK" 2>&1)"
+mp_check "no quota marker is written by the plan" "" "$(ls -A "$MP_STATE/quota" | grep -v '^\.plan-' | tr '\n' ' ')"
+printf '{"oauthAccount":{"organizationType":"claude_pro"}}' > "$MP_CFG/.claude.json"
+mp_check "a fresh plan marker is not read again at each render" "Orch: build │ $MP_MACHINE │ Ultra" "$(mp_state_line)"
+printf '%s Ultra\n' "$((NOW - 400))" > "$MP_MARK"
+mp_check "a plan marker a refresh old is read again" "Orch: build │ $MP_MACHINE │ Pro" "$(mp_state_line)"
+mp_check "and rewritten with the new plan" "Pro" "$(awk '{print $2}' "$MP_MARK" 2>&1)"
+printf '%s Max\n' "$((NOW + 3600))" > "$MP_MARK"
+mp_check "a plan marker dated in the future is read again" "Orch: build │ $MP_MACHINE │ Pro" "$(mp_state_line)"
+rm -f "$MP_MARK"
+mp_check "a missing plan marker is read and written" "Orch: build │ $MP_MACHINE │ Pro" "$(mp_state_line)"
+mp_check "the plan marker is written in the quota directory" "Pro" "$(awk '{print $2}' "$MP_MARK" 2>&1)"
+qk_check_none=""
+mp_nostate=$(printf '%s' "{\"session_name\":\"Orch: build\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}" \
+  | ORCHESTRATOR_STATE_DIR="$WORK/mp-no-state" CLAUDE_CONFIG_DIR="$MP_CFG" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p)
+mp_check "with no orchestrator state the file is read at each render, and no state is created" \
+  "Orch: build │ $MP_MACHINE │ Pro|no" "$mp_nostate|$([ -e "$WORK/mp-no-state" ] && echo yes || echo no)"
 
 echo "== settings are data, dates are portable, git takes no lock =="
 

@@ -14,7 +14,7 @@ import type { Host, Named, On } from '../core/host.ts'
 // What the module reads of the host.
 export type StatusbarHost = Host<'env' | 'fs' | 'process' | 'plugin' | 'settings'> & Named
 
-// The fourteen settings, in the order the file and the config menu list them.
+// The sixteen settings, in the order the file and the config menu list them.
 export const KEYS = [
   'SHOW_DIRECTORY',
   'SHOW_BRANCH',
@@ -30,6 +30,8 @@ export const KEYS = [
   'SHOW_RESET_TIME',
   'RESET_COUNTDOWN',
   'SHOW_LINES_CHANGED',
+  'SHOW_MACHINE',
+  'SHOW_PLAN',
 ] as const
 
 export type Stored = Record<string, boolean>
@@ -63,7 +65,7 @@ export function mergeConfig(existing: string, stored: Stored): string {
   return lines.length === 0 ? '' : `${lines.join('\n')}\n`
 }
 
-// Whether a config menu row is one of this plugin's fourteen: its key reads
+// Whether a config menu row is one of this plugin's sixteen: its key reads
 // `<plugin>.<field>`, the plugin spelled as the host spells it.
 export function isOwnRow(key: string, plugin: string): boolean {
   return key.startsWith(plugin) && KEYS.some(k => key.endsWith(`.${k}`))

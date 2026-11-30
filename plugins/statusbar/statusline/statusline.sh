@@ -1,6 +1,6 @@
 #!/bin/bash
 # Status line:
-#   1. directory │ branch[*↑↓{n}] │ open PR │ model │ session name
+#   1. directory │ branch[*↑↓{n}] │ open PR │ model │ session name │ machine │ plan
 #   2. context │ 5-hour quota │ 7-day quota │ lines +/-
 #   3. only while a quota window, at its pace so far, runs out before it resets
 #
@@ -24,7 +24,7 @@ if [ -f "$config_file" ]; then
     value=${value%$'\r'}
     case "$key" in
       SHOW_DIRECTORY|SHOW_BRANCH|SHOW_USAGE|SHOW_PROGRESS_BAR|SHOW_RESET_TIME|SHOW_SEVEN_DAY|SHOW_PR|SHOW_MODEL|\
-      SHOW_CONTEXT|SHOW_CONTEXT_TOKENS|SHOW_GIT_STATUS|SHOW_SESSION_NAME|SHOW_LINES_CHANGED|RESET_COUNTDOWN)
+      SHOW_CONTEXT|SHOW_CONTEXT_TOKENS|SHOW_GIT_STATUS|SHOW_SESSION_NAME|SHOW_LINES_CHANGED|SHOW_MACHINE|SHOW_PLAN|RESET_COUNTDOWN)
         case "$value" in 0|1) printf -v "$key" '%s' "$value" ;; esac ;;
     esac
   done < "$config_file"
@@ -44,6 +44,8 @@ show_ctx_tokens=${SHOW_CONTEXT_TOKENS:-1}
 show_gitst=${SHOW_GIT_STATUS:-1}
 show_sname=${SHOW_SESSION_NAME:-1}
 show_lines=${SHOW_LINES_CHANGED:-1}
+show_machine=${SHOW_MACHINE:-1}
+show_plan=${SHOW_PLAN:-1}
 countdown=${RESET_COUNTDOWN:-1}
 
 input=$(cat)
@@ -211,6 +213,48 @@ join_sep() {
   if [ -n "$1" ]; then printf '%s%s%s' "$1" "$separator" "$2"; else printf '%s' "$2"; fi
 }
 
+# Core's contracts as data: where the measure files lie (orchestration.ts) and the prefixes of
+# the session names (names.ts). Read before the first line: the plan is named on line 1.
+case ${BASH_SOURCE[0]} in */*) here=${BASH_SOURCE[0]%/*} ;; *) here=. ;; esac
+contract="$here/../core/orchestration.json"
+
+# The plan of the account: the host's `oauthAccount.planDisplayName`, else the plan its
+# `organizationType` names (claude_pro: Pro, claude_max: Max), else nothing. Only a plain name of
+# letters, digits and a few signs, 32 characters at most, is shown. The file is megabytes, so its
+# answer is kept in a marker of its own beside the quota's, `.plan-<directory>`, holding « <read-at>
+# <plan> »: read again only when the marker is missing, a refresh old, or dated in the future, as the
+# account is. Without an orchestrator state directory there is no marker, and the file is read at
+# each render. That happens only on a machine with no orchestrator state, and is accepted. Prints the name.
+plan_name() {
+  local config=${CLAUDE_CONFIG_DIR:-$HOME/.claude} host=$HOME/.claude.json
+  local state dir refresh qdir marker now m_at='' m_plan='' plan='' tmp fresh=0 re='^[A-Za-z0-9][A-Za-z0-9 .+_()-]{0,31}$'
+  [ -n "${CLAUDE_CONFIG_DIR:-}" ] && host=$CLAUDE_CONFIG_DIR/.claude.json
+  now=$(date +%s)
+  IFS=' ' read -r dir refresh state <<<"$(jq -r --slurpfile o "$contract" \
+    '"\(.dir) \(.refresh_seconds) \($o[0].measure.module_dir)"' "$here/../core/quota.json" 2>/dev/null)"
+  is_number "$refresh" || return 0
+  state=${ORCHESTRATOR_STATE_DIR:-$config/$state}
+  if [ -d "$state" ]; then
+    qdir="$state/$dir"
+    marker="$qdir/.plan-${config//[!A-Za-z0-9._-]/_}"
+    [ -f "$marker" ] && read -r m_at m_plan < "$marker"
+    if is_number "$m_at" && [ "$now" -ge "$m_at" ] && [ $(( now - m_at )) -lt "$refresh" ]; then fresh=1; fi
+  fi
+  if [ "$fresh" = "1" ]; then
+    plan=$m_plan
+  else
+    plan=$(jq -r '(.oauthAccount // {}) | ((.planDisplayName | select(type == "string" and length > 0))
+      // (if .organizationType == "claude_pro" then "Pro" elif .organizationType == "claude_max" then "Max" else empty end))' \
+      "$host" 2>/dev/null)
+    if [ -d "$state" ] && mkdir -p "$qdir" 2>/dev/null; then
+      tmp="$marker.tmp-$$"
+      printf '%s %s\n' "$now" "$plan" > "$tmp" && mv -f "$tmp" "$marker" || rm -f "$tmp"
+    fi
+  fi
+  [[ $plan =~ $re ]] && printf '%s' "$plan"
+  return 0
+}
+
 # --- line 1: context --------------------------------------------------------
 
 line1=""
@@ -273,6 +317,19 @@ if [ "$show_sname" = "1" ] && [ -n "$session_name" ]; then
   line1=$(join_sep "$line1" "${ITALIC}${sname}${RESET}")
 fi
 
+# The machine and the plan follow the session name, on every named session (every role), and go with it
+# when it is hidden. Each has its own switch.
+if [ "$show_sname" = "1" ] && [ -n "$session_name" ]; then
+  if [ "$show_machine" = "1" ]; then
+    machine=$(hostname -s 2>/dev/null)
+    [ -n "$machine" ] && line1=$(join_sep "$line1" "$machine")
+  fi
+  if [ "$show_plan" = "1" ]; then
+    plan=$(plan_name)
+    [ -n "$plan" ] && line1=$(join_sep "$line1" "${CYAN}${plan}${RESET}")
+  fi
+fi
+
 # --- line 2: metrics --------------------------------------------------------
 
 line2=""
@@ -281,11 +338,6 @@ line2=""
 fmt_tokens() {
   if [ "$1" -ge 1000 ]; then printf '%dk' $(( $1 / 1000 )); else printf '%d' "$1"; fi
 }
-
-# Core's contracts as data: where the measure files lie (orchestration.ts) and the prefixes of
-# the session names (names.ts).
-case ${BASH_SOURCE[0]} in */*) here=${BASH_SOURCE[0]%/*} ;; *) here=. ;; esac
-contract="$here/../core/orchestration.json"
 
 # The orchestrator's data root under its protected root $1: the first group of the `dir` the
 # protected root's data-root file names, matched in full by roots.json's `dir_pattern`, once the
