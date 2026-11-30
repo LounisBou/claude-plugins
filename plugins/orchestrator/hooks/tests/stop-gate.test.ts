@@ -2037,3 +2037,28 @@ test('past the gate under his hold, an orchestrator is told not to succeed', () 
   expect(held).not.toContain('/orchestrator:succeed')
   expect(held).toContain('hold it')
 })
+
+test('right after a predecessor records his hold, it holds its work again; a hold command that failed changes nothing', async () => {
+  const dir = '/succession'
+  const files: Record<string, string> = {
+    'Orch: belt.hold.json': JSON.stringify({ v: 1, words: 'hold it', at: 'T' }),
+    'Orch: belt.flight.json': JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 'a1b2c3', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }),
+  }
+  for (const [outcome, kept] of [[{ result: 'refused', isError: true }, true], [{ result: 'held' }, false]] as const) {
+    const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+    const { read, list } = dollar.fs
+    const held: World = {
+      ...dollar,
+      fs: {
+        ...dollar.fs,
+        read: async (path: string) => (path.includes(`${dir}/`) ? files[path.slice(path.lastIndexOf('/') + 1)]! : read(path)),
+        list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+      },
+    }
+    const declarations = new Declarations()
+    declarations.handOver('a1b2c3')
+    await mounted(declarations).handlers['tool.call'](held, { tool: 'Bash', command: 'bash /p/scripts/succession.sh hold "hold it"' }, async () => outcome)
+    expect(declarations.handedOver('a1b2c3')).toBe(kept)
+  }
+})
+

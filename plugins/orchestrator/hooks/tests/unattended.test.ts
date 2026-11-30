@@ -737,3 +737,29 @@ test('the open pull requests of a repository are the file\'s, whoever opened the
   expect(openOf(file, 'acme/lib', NOW)).toBe(undefined)
   expect(openOf({ ...file, error: 'HTTP 502' }, 'acme/app', NOW)).toBe(undefined)
 })
+
+// His hold on `Orch: app`, the session under test the successor of the succession in flight.
+const standDown = (files: Map<string, string>) => {
+  files.set(`${MODULE}/succession/Orch: app.hold.json`, JSON.stringify({ v: 1, words: 'hold it', at: 'T' }))
+  files.set(`${MODULE}/succession/Orch: app.flight.json`, JSON.stringify({ v: 1, name: 'Orch: app', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }))
+}
+
+test('declare_wait holds the successor of a held succession on none of its predecessor\'s work: pull requests, ready rows, open rows', async () => {
+  const declare = declaring(new Declarations())
+  const taken = async (made: ReturnType<typeof world>, input: Readonly<Record<string, unknown>>) => {
+    expect((await declare(made.dollar, input)).isError).toBe(true)
+    standDown(made.files)
+    expect((await declare(made.dollar, input)).isError).toBe(undefined)
+  }
+  // Unattended pull requests alone hold a done: every row is closed.
+  const pulls = world()
+  closedRows(pulls.files)
+  await taken(pulls, { kind: 'done' })
+  // A row ready with nobody on it holds an operator wait.
+  const ready = world()
+  ready.files.set(RECORD, readyRecord([ROW(6, 'SIX: nobody on it')]))
+  ready.files.set(`${MODULE}/round/q-s-orch-1.json`, QUESTION)
+  await taken(ready, { kind: 'operator', blocks: 'the merge' })
+  // An open row of the record alone holds a done: the forge lists no pull request.
+  await taken(world({ forge: { 'acme/app': '[]' } }), { kind: 'done' })
+})
