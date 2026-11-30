@@ -3866,11 +3866,13 @@ def terminal_for(tty):
     one goes to the app, as before. A tty that is a pane of the caller's own server is a
     window, and so is an auditor's window of any home server; any other tty is a tab."""
     chosen = terminal()
-    if isinstance(chosen, TmuxTerminal) and any(p.tty == tty for p in chosen.panes(every=True)):
-        return chosen
+    if isinstance(chosen, TmuxTerminal):
+        if any(p.tty == tty for p in chosen.panes(every=True)):
+            return chosen
+        chosen = ITERM
     # An auditor's window in another home server than the caller's: that server's windows.
     server = audit_window_home(tty)
-    return TmuxTerminal(server) if server else ITERM
+    return TmuxTerminal(server) if server else chosen
 
 
 def orchestrator_outside_home(own, named):
