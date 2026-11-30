@@ -381,7 +381,7 @@ ctx_gate_tokens() {
   local name=${session_name#\"} module dir file
   case "$session_id" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
   [ -f "$contract" ] || return 0
-  IFS=' ' read -r module dir <<<"$(jq -r --arg name "$name" --slurpfile names "$here/../core/names.json" 'select($names[0].roles | keys
+  IFS=' ' read -r module dir <<<"$(jq -r --arg name "$name" --slurpfile names "$here/../core/names.json" 'select(($names[0].roles + $names[0].also) | keys
     | any(. as $w | $name | startswith($w + ":") or startswith($w + " :"))) | .measure | "\(.module_dir) \(.dir)"' "$contract" 2>/dev/null)"
   [ -n "$dir" ] || return 0
   # The module's directory is the data root of the config dir's, as the module writes it.

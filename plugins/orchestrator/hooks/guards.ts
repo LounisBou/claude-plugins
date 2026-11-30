@@ -34,7 +34,7 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { refreshRowAndDeck, showPrStates, takeBack } from './supervision.ts'
+import { readIds, refreshRowAndDeck, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -302,7 +302,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   let lastTyped: { sessionId: string; text: string; at: string } | null = null
   // The module's tick (moduleTick): armed by a stop a busy agent released or that leaves a pull
   // request of the orchestration open, it stands across the turns until a later stop arms it again.
-  const tick: TickMemory = { timer: null, told: new Map(), own: null, busy: [], busyAt: null, watch: false, anomalies: new Set() }
+  const tick: TickMemory = { timer: null, told: new Map(), own: null, busy: [], busyAt: null, watch: false, anomalies: new Set(), kept: null }
   // The session whose turn end this module refused, until the host fires its stop again: one refusal a turn.
   let refused: string | null = null
   on('prompt.submit', async ($, e, next) => {
@@ -681,11 +681,13 @@ async function inTime<T>($: Held, work: () => Promise<T>, until: number): Promis
  * whose record says whether it is between turns; `busy` and `busyAt`: the busy agents and the instant
  * their next bound falls (busyWake), null when none is; `told`, the bounds told per agent turn;
  * `watch`, whether its pull requests are read at each tick (prWake, every PR_FILE_INTERVAL_MS);
- * `anomalies`, those told in anomaly.
+ * `anomalies`, what prWake told, kept in the session's store (wokenKey); `kept`, the session whose store was
+ * read and the list it holds, null before the first tick that watches.
  */
 type TickMemory = {
   timer: { cancel(): void } | null; told: Map<string, number>; own: string | null
   busy: readonly OwnAgent[]; busyAt: number | null; watch: boolean; anomalies: Set<string>
+  kept: { session: string; text: string } | null
 }
 
 // The tick armed `delay` ms from now, any timer before it cancelled; a timer no longer the one armed
@@ -734,6 +736,7 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
     }
     let settle = async (): Promise<void> => undefined
     if (memory.watch) {
+      await recallTold($, memory, was.anomalies)
       const prs = await prWake($, memory.anomalies, now)
       lines.push(...prs.lines)
       memory.watch = prs.watching
@@ -747,6 +750,7 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
       if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
     }
     await settle()
+    await keepTold($, memory)
     const next = Math.min(memory.busyAt ?? Infinity, memory.watch ? now + PR_FILE_INTERVAL_MS : Infinity)
     if (next !== Infinity && memory.timer === null) armTick($, memory, next - now)
   } catch (err) {
@@ -756,6 +760,33 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
     memory.anomalies = was.anomalies
     await logLine($, 'guards', `module tick: ${reasonOf(err)}`)
     if (memory.timer === null) armTick($, memory, TICK_RETRY_MS)
+  }
+}
+
+// What the store holds of what this session was told, added to the memory and to what a failed tick restores:
+// read once for each session id, which a /clear changes.
+async function recallTold($: Held, memory: TickMemory, restored: Set<string>): Promise<void> {
+  const session = await $.session.id()
+  if (memory.kept?.session === session) return
+  const ids = await readIds($, `${await storeOf($)}/${wokenKey(session)}`)
+  for (const key of ids) {
+    memory.anomalies.add(key)
+    restored.add(key)
+  }
+  memory.kept = { session, text: JSON.stringify(ids) }
+}
+
+// What was told, written once its wake is delivered and only when it changed. A write that fails is logged and
+// tried again at the next tick: the wake it follows was delivered.
+async function keepTold($: Held, memory: TickMemory): Promise<void> {
+  const kept = memory.kept
+  const text = JSON.stringify([...memory.anomalies])
+  if (kept === null || kept.text === text) return
+  try {
+    await writeAtomic($, `${await storeOf($)}/${wokenKey(kept.session)}`, `${text}\n`)
+    kept.text = text
+  } catch (err) {
+    await logLine($, 'guards', `module tick: what was told not kept: ${reasonOf(err)}`)
   }
 }
 

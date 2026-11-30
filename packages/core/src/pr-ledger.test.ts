@@ -223,6 +223,13 @@ describe('an unattended pull request', () => {
       assert.deepEqual(ready(held, { live: ['Agent: gatefix', 'Orch: row knows its agent'] }).length, 1)
     })
 
+    it('is held by a live agent of its subject under either prefix of the role', () => {
+      assert.deepEqual(ready(rowText({ agent: 'Agent: row knows its agent' }), { live: ['Work: row knows its agent'] }), [])
+      assert.deepEqual(ready(rowText({ agent: 'Work: row knows its agent' }), { live: ['Agent: row knows its agent [a1b2c3]'] }), [])
+      assert.deepEqual(ready(rowText({ agent: 'Work: row knows its agent' }), { live: ['Orch: row knows its agent'] }).length, 1)
+      assert.deepEqual(ready(rowText({ agent: 'Agent: seven' }), { lines: [line({ agent: 'Work: seven' })] }), [])
+    })
+
     it('is named once its agent has ended: the live set frees the row', () => {
       assert.deepEqual(ready(rowText({ agent: 'Agent: row knows its agent' }), { live: [] }).map(r => r.id), [12])
     })

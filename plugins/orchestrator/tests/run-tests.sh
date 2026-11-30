@@ -9509,6 +9509,10 @@ printf '/dev/ttys900 claude --name Audit neutre : f\n' > "$NEUTRALPS"
 printf '/dev/ttys900 claude --name Agent: f\n' > "$AGENTPS"
 check "a wake from a session named otherwise is refused before any tab exists, the orchestrator's still goes" "1|0|1|0" \
   "$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")|$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c '^launch=')|$(orchp "$AGENTPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an agent never wakes an orchestrator")|$(orchp "$ORCHPS" --title 'Orch: x' --wake --model a-model --effort high >/dev/null 2>&1; echo $?)"
+WORKPS="$WORK/ps-workcaller.txt"
+printf '/dev/ttys900 claude --name Work: f\n' > "$WORKPS"
+check "a Work: caller's wake is an agent's, never read as an auditor's" "1|0" \
+  "$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an agent never wakes an orchestrator")|$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")"
 # A coordinator opened by hand and renamed carries a readable name that is not `Coord: `;
 # only its own record places it on the tty. The auditor guard reads that record too.
 RENSTATE="$WORK/orchstate-renamed"; mkdir -p "$RENSTATE/chains"

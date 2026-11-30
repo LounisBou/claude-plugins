@@ -24,7 +24,7 @@ const ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-one`
 const WRITTEN = '/cfg/records/x/review.json\ngithub: Ready'
 
 // `more` adds environment variables and files: a launch's record of the orchestrator its session reports to.
-function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string } = {}) {
+function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string; refusedPs?: boolean } = {}) {
   const calls: Record<string, unknown>[] = []
   const logged: string[] = []
   const files: Record<string, string> = {
@@ -43,6 +43,7 @@ function fake(name: string, answer: unknown = { result: 'written' }, more: { env
       run: async (argv: readonly string[]) => {
         const line = logLineOf([...argv])
         if (line !== null) logged.push(line)
+        if (argv.join(' ').includes('ppid=') && more.refusedPs) throw new Error('ps: timed out')
         if (argv.join(' ') === 'git rev-parse HEAD' && more.head !== undefined) return { exitCode: 0, stdout: `${more.head}\n`, stderr: '' }
         if (argv.join(' ') === 'git remote get-url origin' && more.origin !== undefined) return { exitCode: 0, stdout: `${more.origin}\n`, stderr: '' }
         return { exitCode: 0, stdout: '', stderr: '' }
@@ -81,6 +82,22 @@ test('an orchestrator\'s acceptance is written through github\'s record tool, ea
   }])
   // The verdict is a review round: the answer also says that no dispatch-record row named the pull request.
   expect(out).toEqual({ result: `${WRITTEN}\nrounds: no dispatch-record row names acme/thing#128, none raised: open its row with a label naming acme/thing#128` })
+})
+
+// Seen 2026-11-30 (row 588): on a loaded machine a successor's walk did not finish and its row named nobody for
+// 14 minutes, so its verdicts were refused. The host's record of the session names it, read from files alone.
+test("a successor whose walk did not finish and whose row names nobody is read by the host's record of its session", async () => {
+  const unnamed = JSON.stringify({ role: null, name: null, updated_at: '2026-11-30T10:37:30.000Z' }) + '\n'
+  const recorded = (sessionId: string) => ({ [ROW]: unnamed, [`${HOME}/.claude/sessions/501.json`]: JSON.stringify({ sessionId, name: 'Orch: belt' }) })
+  const fx = fake('', { result: WRITTEN }, { files: recorded('s-one'), refusedPs: true })
+  await handler()(fx.dollar, ACCEPTED)
+  expect(fx.calls.map(call => call['tool'])).toEqual(['mcp__github__record'])
+  // Another session's record names nobody here.
+  const other = fake('', { result: WRITTEN }, { files: recorded('s-other'), refusedPs: true })
+  expect(await handler()(other.dollar, ACCEPTED)).toEqual({ result: NOT_ORCHESTRATOR, isError: true })
+  // A walk that answered (a headless run, a foreign tty) is an answer: no record is read in its place.
+  const answered = fake('', { result: WRITTEN }, { files: recorded('s-one') })
+  expect(await handler()(answered.dollar, ACCEPTED)).toEqual({ result: NOT_ORCHESTRATOR, isError: true })
 })
 
 // github's gate line repeats what the orchestrator just wrote: the tool's answer says the verdict

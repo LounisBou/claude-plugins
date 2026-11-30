@@ -679,3 +679,8 @@ test('a measure writes the session\'s configuration directory and the owner its 
   expect(row?.config).toBe(['/tmp/h', '.claude'].join('/') + '-bis')
   expect(row?.chain_owner).toBe('tmux:/tmp/tmux-501/orch-a:%0')
 })
+
+test('a session row stored with the role worker reads as an agent\'s, an unknown role as none', () => {
+  const read = (role: unknown) => parseSessionRow(JSON.stringify({ role, updated_at: '2026-11-14T10:00:00Z' }))?.role
+  expect([read('worker'), read('agent'), read('boss'), read(7)]).toEqual(['agent', 'agent', null, null])
+})

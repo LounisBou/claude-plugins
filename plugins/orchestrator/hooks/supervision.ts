@@ -54,9 +54,9 @@ import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
 import { isDeckUsage, parseDeck } from '../core/deck.ts'
 import { ciGatePath, ROUND_DIR } from '../core/orchestration.ts'
-import { orchForm } from '../core/names.ts'
+import { currentRole, orchForm } from '../core/names.ts'
 import { planOfConfig } from '../core/quota.ts'
-import { fieldsOf, messageOf, type Events, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
+import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import type { DeclaredWait } from './stop-gate.ts'
 
@@ -415,8 +415,10 @@ export function parseSessionRow(text: string): SessionRow | null {
       && (pr['waits'] === undefined || (isRecord(pr['waits']) && ['ready', 'hold', 'record'].includes(String(pr['waits']['why'])) && (pr['waits']['on'] === undefined || isText(pr['waits']['on'])))))
     && Array.isArray(value['unread']) && value['unread'].every(isText)
     && (value['open'] === undefined || (Array.isArray(value['open']) && value['open'].every(isText))))
+  // A role stored under its other value reads as the role it means.
+  const role = isText(read['role']) ? currentRole(read['role']) : null
   return {
-    role: field('role', isRole, null),
+    role: isRole(role) ? role : null,
     name: field('name', isText, null),
     repo: field('repo', isText, null),
     context_percent: field('context_percent', isFigure, 0),
@@ -489,6 +491,13 @@ export function toldKey(id: string): string {
 // session that never took a predecessor's place. It goes with the session's row.
 export function inheritKey(id: string): string {
   return `inherit/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+// What the module's tick already told the session of its pull requests (`woken/<session>`, a JSON list of
+// prWake's keys): kept so a reload of the module, which empties its memory, tells none again. It goes with the
+// session's row.
+export function wokenKey(id: string): string {
+  return `woken/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
 export function parseWaitRecord(text: string): WaitRecord | null {
@@ -748,7 +757,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -1217,8 +1226,23 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
   return isDegradedPass(walked) ? { tty: null, name: null, pid: null, known: false, late: true } : { ...walked, late: !walked.known && (refused || Date.now() >= until) }
 }
 
+/*
+ * The name the host's record of the session carries (`<config>/sessions/<pid>.json`, found by its id), read from files
+ * alone, no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not
+ * written yet. Null when no record names it.
+ */
+export async function recordedName($: Host<'env' | 'fs'>, sessionId: string): Promise<string | null> {
+  const dir = `${await configDir($)}/sessions`
+  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
+    const record = hostRecordOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
+    if (record?.sessionId === sessionId && record.name !== null) return record.name
+  }
+  return null
+}
+
 // The session's own row: its identity, read by a walk (a walk that did not finish leaves the name,
-// role, pid and tty as they were), its window, configuration directory, chain owner and repository,
+// role, pid and tty as they were, a row holding no name taking the host record's), its window, configuration directory, chain owner and repository,
 // and, when a reading is given, its figures. Written at each measure, and at the first turn's start
 // of a session with no row yet (turnStartRow), so a session shows in the pane from its first turn.
 // Returns the walk, which the measure reads on.
@@ -1226,8 +1250,10 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // The side reads run bounded: a walk that cannot answer in time is quietly no new name — the
   // figures still land, and the next measure names the row.
   const walked = await walkWithinBound($, sessionId)
+  const held = !walked.late ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? null
+  const recorded = !walked.late || held !== null ? null : await recordedName($, sessionId)
   await writeSession($, sessionId, {
-    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : {}),
+    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : recorded !== null ? { role: roleOf(recorded), name: recorded } : {}),
     ...(walked.pid ? { pid: walked.pid } : {}),
     ...(walked.tty ? { tty: walked.tty } : {}),
     tmux: await windowAddress($),
@@ -1569,7 +1595,7 @@ async function readWoken($: Host<'env' | 'fs'>): Promise<string[]> {
   return readIds($, await wokenPath($))
 }
 
-async function readIds($: Host<'fs'>, path: string): Promise<string[]> {
+export async function readIds($: Host<'fs'>, path: string): Promise<string[]> {
   try {
     const ids: unknown = JSON.parse(String(await $.fs.read(path)))
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
@@ -2043,7 +2069,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', REMOTE_ROWS_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -3342,10 +3368,12 @@ export async function reportsToOrchestrator($: Host<'env' | 'fs' | 'plugin' | 'p
   return (await orchestratorOn($, tty, name, 'review session')) !== null
 }
 
-// The session's name: the one its row holds, else the one its walk reads.
+// The session's name: the one its row holds, else the one its walk reads, else, from a walk that did not finish, the host record's.
 export async function sessionNameOf($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<string | null> {
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
-  return row?.name ?? (await walkWithinBound($, sessionId)).name ?? null
+  if (row?.name != null) return row.name
+  const walked = await walkWithinBound($, sessionId)
+  return walked.name ?? (walked.late ? await recordedName($, sessionId) : null)
 }
 
 // Whether the session is an orchestrator.

@@ -189,6 +189,11 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "
 ROLE_WORDS = tuple(NAMES["roles"])
 _WORD = {role: word for word, role in NAMES["roles"].items()}
 ORCH, COORD, AUDIT, AGENT = (_WORD[role] for role in ("orchestrator", "coordinator", "auditor", "agent"))
+# The words read beside those, each standing for the written word of its role: a title carrying
+# one is decided on as that word's, so no decision reads which word it was.
+_ALSO = {word: _WORD[role] for word, role in NAMES["also"].items()}
+READ_WORDS = ROLE_WORDS + tuple(_ALSO)
+AGENT_WORDS = (AGENT,) + tuple(word for word, written in _ALSO.items() if written == AGENT)
 # The resume window and the plans' directories, data the checkouts' sweep (workspace.ts) reads too.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "orchestrator",
                        "scripts", "lib", "resume-window.json")) as _fh:
@@ -256,7 +261,7 @@ def name_shape(*words):
 # in its own process line, measured live at 366 characters. The title travels through a launch
 # file and back out of the process table, where a second line is not part of a name; a name
 # that reads as empty, or as its trimmed twin, never reaches a listing (§45).
-TITLE_SHAPE = name_shape(ORCH, AGENT)
+TITLE_SHAPE = name_shape(ORCH, *AGENT_WORDS)
 # An auditor's title, and ONLY an auditor's (§52). An auditor reads an orchestrator's method
 # and results; it is neither that orchestrator's successor nor one of its agents, and the
 # operator tells the three apart in his window by the role word. So `Audit:` is accepted
@@ -279,12 +284,12 @@ COORD_ROLE = COORD + ":"
 ORCH_ROLE = ORCH + ":"
 # A title that reads none of the role words (a probe's, a hand-named tab) has no role and gets
 # the narrowest tool set.
-ROLE_PREFIX = re.compile(r"^(%s) ?:" % "|".join(ROLE_WORDS))
+ROLE_PREFIX = re.compile(r"^(%s) ?:" % "|".join(READ_WORDS))
 # A name of the former shape, `Orch : x`, a blank before the colon: sessions started, and
 # briefs and records written, before the change carry it until they are replaced. Every name
 # that comes in, typed or read, is taken the current way, `Orch: x`, so a title is always
 # written the current way and two spellings of one name are one name.
-FORMER_ROLE = re.compile(r"^(%s) : " % "|".join(ROLE_WORDS))
+FORMER_ROLE = re.compile(r"^(%s) : " % "|".join(READ_WORDS))
 
 
 def current_name(name):
@@ -1487,7 +1492,7 @@ def keeps_clone(path, expect):
     sweep ends it as it ends any. The title is read as the close's guard reads it, its leading
     activity glyph stripped. A review's pin (a worktree: `.git` is a file) and the checkout
     of any other session are deleted at the close."""
-    return stable_title(expect).startswith(AGENT + ":") and os.path.isdir(os.path.join(path, ".git"))
+    return title_role(stable_title(expect)) == AGENT and os.path.isdir(os.path.join(path, ".git"))
 
 
 def delete_checkout(path):
@@ -2012,8 +2017,7 @@ def chain_host_on(tty, live):
     costs a chain."""
     if tty not in live:
         return False
-    role = ROLE_PREFIX.match(session_name_on(tty) or "")
-    return role is None or role.group(1) != AGENT
+    return title_role(session_name_on(tty) or "") != AGENT
 
 
 def chain_owner_lives(tty, live):
@@ -5710,11 +5714,11 @@ def write_prompt_file(prompt, title):
 
 
 def title_role(title):
-    """`Orch`, `Coord`, `Audit` or `Agent` when the title names one, else empty. A qualified
-    auditor's name (« Audit neutre : <subject> ») is an auditor's too."""
+    """`Orch`, `Coord`, `Audit` or `Agent`, the written word of the role the title names, else
+    empty. A qualified auditor's name (« Audit neutre : <subject> ») is an auditor's too."""
     found = ROLE_PREFIX.match(title)
     if found:
-        return found.group(1)
+        return _ALSO.get(found.group(1), found.group(1))
     return AUDIT if AUDIT_NAME_SHAPE.match(title) else ""
 
 
