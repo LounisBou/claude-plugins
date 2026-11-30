@@ -357,9 +357,9 @@ export function busyWake(agents: readonly BusyAgent[], told: Map<string, number>
 
 // The successor's spawn, as the session ran it through Bash: the launcher's spawn
 // with --successor (its script or the python beneath it). Run without error, it is
-// the hand-over the turn's end reads (supervision.ts).
+// the hand-over the turn's end reads (supervision.ts). A backslash's continuation is joined first.
 export function isSuccessorSpawn(command: string): boolean {
-  return /\biterm[-_]agent\.(?:sh|py)\b[^\n]*\bspawn\b[^\n]*(?:^|\s)--successor(?:\s|=|$)/m.test(command)
+  return /\biterm[-_]agent\.(?:sh|py)\b[^\n]*\bspawn\b[^\n]*(?:^|\s)--successor(?:\s|=|$)/m.test(command.replace(/\\\r?\n/g, ''))
 }
 
 // A declared done or deferred wait, over the facts wait.ts read: the rows still open. None

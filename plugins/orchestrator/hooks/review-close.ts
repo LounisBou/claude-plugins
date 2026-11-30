@@ -53,6 +53,13 @@ async function listOf($: Held, dir: string): Promise<FsEntry[]> {
   }
 }
 
+/** What the newest launch of `agent` among `files` (the launcher's prompts directory) reads, when its brief is a review brief; null otherwise. */
+export async function readingOfAgent(agent: string, prompts: string, files: readonly string[], read: (path: string) => Promise<string>): Promise<Reading | null> {
+  const launch = newestLaunch(files, agent)
+  const brief = launch === undefined ? undefined : briefOfLaunch(await read(`${prompts}/${launch}`))
+  return brief === undefined ? null : readingOf(await read(brief))
+}
+
 /** The agents (names without their reference) whose launch brief is a review brief of the pull request, each with what it reads. */
 export async function reviewersOf($: Held, pr: number): Promise<{ agent: string; read: Reading }[]> {
   const store = await storeOf($)
@@ -64,9 +71,7 @@ export async function reviewersOf($: Held, pr: number): Promise<{ agent: string;
     const held = parseSessionRow(await readOf($, `${store}/sessions/${entry.name}`))
     const agent = (held?.name ?? '').replace(REFERENCED, '').trim()
     if (held?.role !== 'agent' || agent === '' || found.has(agent)) continue
-    const launch = newestLaunch(files, agent)
-    const brief = launch === undefined ? undefined : briefOfLaunch(await readOf($, `${prompts}/${launch}`))
-    const read = brief === undefined ? null : readingOf(await readOf($, brief))
+    const read = await readingOfAgent(agent, prompts, files, path => readOf($, path))
     if (read !== null && read.pr === pr) found.set(agent, read)
   }
   return [...found].map(([agent, read]) => ({ agent, read }))

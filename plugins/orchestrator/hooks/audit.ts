@@ -15,6 +15,7 @@ import { configDir, logLine } from './module-io.ts'
 import { write, type Held, type Memory } from './observe.ts'
 import { githubRepoOf } from './review-rounds.ts'
 import { findingsOf, NOT_ORCHESTRATOR, REVIEW_TOOL, withIndexIds } from './review.ts'
+import { isQuietRefusal } from './succession-quiet.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 
 // What precedes the words of the command a kill refusal quotes, read off the guard's own builders.
@@ -26,6 +27,7 @@ const REFUSALS: readonly (readonly [string, (deny: string) => boolean])[] = [
   ['orchestrator.kill.pattern', deny => KILL_PREFIX !== '' && deny.startsWith(KILL_PREFIX)],
   ['orchestrator.kill.unread-mark', deny => UNREAD_MARK_PREFIX !== '' && deny.startsWith(UNREAD_MARK_PREFIX)],
   ['orchestrator.models.map-write', deny => deny === MODELS_DENY],
+  ['orchestrator.succession.unjudged', isQuietRefusal],
 ]
 
 /** The stable code of a refusal this module's guards answered with, or null for one they did not. */

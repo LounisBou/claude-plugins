@@ -1566,3 +1566,38 @@ test('the successor of a held succession tells no agent it inherited', async () 
   await drive(mounted(), 'session.send', fx.dollar, CONFIRM)
   expect(fx.sent).toEqual([])
 })
+
+// The delivery an orchestrator has not answered, kept in the agent's own wait file for the succession guard
+// (succession-quiet.ts): the agent's later turns, whatever opens them, leave it.
+const unanswered = (fx: ReturnType<typeof fake>) => (JSON.parse(fx.files.get(WAIT)!) as { unanswered?: string | null }).unanswered
+const peer = (from: string, body: string) => ({ origin: { kind: 'peer' }, text: `<cross-session-message from="uds:/tmp/s.sock" from-name="${from}">\n${body}\n</cross-session-message>` })
+
+test("a delivery is kept unanswered through the agent's later turns, until its orchestrator's message", async () => {
+  const chains = mounted()
+  const fx = fake()
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd(QUESTION, 't0'))
+  expect(unanswered(fx)).toBeUndefined()
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('PR #12, head abc.\nstatus: done — PR #12', 't1'))
+  const since = unanswered(fx)
+  expect(Number.isFinite(Date.parse(since ?? ''))).toBe(true)
+  // A background notice's turn: its end with no status line, then one waiting on its own work.
+  await drive(chains, 'turn.start', fx.dollar, {})
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('The monitor fired; nothing to do.', 't2'))
+  expect(unanswered(fx)).toBe(since!)
+  await drive(chains, 'turn.start', fx.dollar, {})
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('CI runs.\nstatus: waiting — CI', 't3'))
+  expect(unanswered(fx)).toBe(since!)
+  // Another agent's word, the module's own line and the operator's prompt answer nothing.
+  await drive(chains, 'session.receive', fx.dollar, peer('Agent: other', 'done here'))
+  await drive(chains, 'session.receive', fx.dollar, peer(ORCH, '[module] Your orchestrator is still Orch: belt'))
+  await drive(chains, 'session.receive', fx.dollar, { origin: { kind: 'typed' }, text: 'hello' })
+  expect(unanswered(fx)).toBe(since!)
+  await drive(chains, 'session.receive', fx.dollar, peer(`${ORCH} [a1b2c3]`, 'Fix the second finding.'))
+  expect(unanswered(fx)).toBeNull()
+  // Answered stays answered through the next turns, and a new delivery waits again.
+  await drive(chains, 'turn.start', fx.dollar, {})
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('CI runs.\nstatus: waiting — CI again', 't4'))
+  expect(unanswered(fx)).toBeNull()
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('PR #12, head def.\nstatus: done — PR #12', 't5'))
+  expect(typeof unanswered(fx)).toBe('string')
+})
