@@ -98,7 +98,7 @@ never run: a line with an unknown key or another value is ignored and the key ke
 | `RESET_COUNTDOWN` | 1 | `1` = `2h13`, `0` = absolute time/date |
 | `SHOW_LINES_CHANGED` | 1 | `+added/-removed` |
 | `SHOW_MACHINE` | 1 | machine name (`hostname -s`), after the session name |
-| `SHOW_PLAN` | 1 | Claude plan of the account (`planDisplayName`, else Pro / Max from `organizationType`), after the session name |
+| `SHOW_PLAN` | 1 | Claude plan of the account (`planDisplayName`, else Pro / Max from `organizationType`), after the session name, as `<plan> - Compte 1` for `~/.claude`, `<plan> - Compte 2` for `~/.claude-bis`, the plan alone for another configuration directory |
 
 Or in session: `/statusbar:config hide the session name`.
 `/statusbar:config` alone lists the current values.
