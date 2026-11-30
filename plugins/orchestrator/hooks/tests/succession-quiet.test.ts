@@ -90,8 +90,11 @@ function world(setup: Setup = {}) {
         if (!files.has(p)) throw new Error('ENOENT')
         return { kind: 'file' as const, size: files.get(p)!.length, mtimeMs: DELIVERED_AT }
       },
-      list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
-        .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+      list: async (dir: string) => {
+        if (setup.unreadable?.includes(dir)) throw new Error('EACCES: permission denied')
+        return [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
+          .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }))
+      },
       exists: async (p: string) => files.has(p) || (setup.unreadable?.includes(p) ?? false),
     },
     process: {
@@ -225,6 +228,34 @@ test('a review session stands on no row: the verdict on the head it reviewed jud
   expect(await held([])).toContain('the row it reviewed')
   // An agent with no review brief is judged on its own row alone.
   expect(await held([verdictAt(REVIEWED, '2026-11-30T17:00:00Z')], {})).toContain('Agent: review 699 r1')
+})
+
+test('a review session whose brief, launch script or prompts listing is unread, or whose brief is gone, holds nothing, said in the log', async () => {
+  const cases: [string, Setup][] = [
+    ['/briefs/review.md: EACCES', { files: REVIEW_FILES, unreadable: ['/briefs/review.md'] }],
+    [`${LAUNCH}: EACCES`, { files: REVIEW_FILES, unreadable: [LAUNCH] }],
+    [`${DATA}/prompts: EACCES`, { files: REVIEW_FILES, unreadable: [`${DATA}/prompts`] }],
+    ['/briefs/review.md: not there', { files: { [LAUNCH]: REVIEW_FILES[LAUNCH] } }],
+  ]
+  for (const [said, setup] of cases) {
+    const w = world({ agents: [REVIEWER], rows: [verdictAt(REVIEWED, '2026-11-30T17:00:00Z')], ...setup })
+    const { ran, deny } = await call(w.dollar)
+    expect({ said, ran, deny }).toEqual({ said, ran: true, deny: undefined })
+    expect(w.logged.join('\n')).toContain(`it holds nothing: ${said}`)
+  }
+})
+
+test('an implementer with no verdict whose launch script is unread holds nothing: it may be a review session', async () => {
+  const launch = `${DATA}/prompts/launch-Agent--belt-1795386718957.sh`
+  const w = world({ files: { [launch]: REVIEW_FILES[LAUNCH] }, unreadable: [launch] })
+  expect((await call(w.dollar)).ran).toBe(true)
+  expect(w.logged.join('\n')).toContain(`it holds nothing: ${launch}`)
+})
+
+test('a brief unread frees its own delivery alone: the others stay held', async () => {
+  const { deny } = await call(world({ agents: [REVIEWER, AGENT], files: REVIEW_FILES, unreadable: ['/briefs/review.md'] }).dollar)
+  expect(deny).toContain('Agent: belt')
+  expect(deny).not.toContain('Agent: review 699 r1')
 })
 
 const JUDGED = [row('Agent: belt', '2026-11-30T17:00:00Z')]

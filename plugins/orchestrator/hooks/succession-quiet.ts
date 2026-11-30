@@ -9,6 +9,7 @@
 // that turn's last text says it delivers, and until then the host's record says `busy`, as for any
 // work. It stops no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
 // that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
+// Nor does a delivery whose launch script or brief is unread or gone: it may be a review session's.
 import { chainAgents, answerDelivery, parseWaitRecord, readNoted, REFERENCED, selfOf, storeOf, waitKey, type Unread } from './supervision.ts'
 import { chainOwner, isDegradedPass, isOwnRecord, isSuccessorSpawn, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
 import { projectRecords } from './unattended.ts'
@@ -97,14 +98,19 @@ async function deliveryWaiting($: Held, sessionId: string, agent: string, unread
   return { agent, since: (await $.fs.stat(path)).mtimeMs ?? Infinity }
 }
 
-// The head `agent` reviewed, when its launch brief is a review brief.
+// The head `agent` reviewed, when its launch brief is a review brief; a file it names that is unread
+// or not there is told to `unread`.
 async function reviewedHead($: Held, agent: string, unread: Unread): Promise<string | undefined> {
   const prompts = `${await stateDir($)}/prompts`
   const files = (await $.fs.list(prompts).catch(async (err: unknown) => {
     if (await $.fs.exists(prompts)) unread(`${prompts}: ${messageOf(err)}`)
     return []
   })).map(entry => entry.name)
-  return (await readingOfAgent(agent.replace(REFERENCED, '').trim(), prompts, files, path => readNoted($, path, unread)))?.head
+  return (await readingOfAgent(agent.replace(REFERENCED, '').trim(), prompts, files, async path => {
+    const text = await readNoted($, path, unread)
+    if (text === '' && !(await $.fs.exists(path).catch(() => true))) unread(`${path}: not there`)
+    return text
+  }))?.head
 }
 
 // The agents of the orchestrator `sessionId` whose delivery has no verdict and no reply; none for
@@ -118,7 +124,11 @@ async function unjudged($: Held, sessionId: string, unread: Unread): Promise<str
   const delivered: Delivery[] = []
   for (const agent of await chainAgents($, tty, owner, null, unread)) {
     const found = await deliveryWaiting($, agent.sessionId, agent.name ?? agent.sessionId, unread)
-    if (found !== null) delivered.push({ ...found, head: await reviewedHead($, found.agent, unread) })
+    if (found === null) continue
+    let blind = false
+    const head = await reviewedHead($, found.agent, what => { blind = true; unread(what) })
+    // Whether it reviewed is not known: nothing is held on it.
+    if (!blind) delivered.push({ ...found, head })
   }
   if (delivered.length === 0) return []
   const records = await recordTexts($, sessionId, orchestrationOf(name))
