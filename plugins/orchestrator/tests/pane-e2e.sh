@@ -70,8 +70,6 @@ done
 for need in tmux jq "$HOST"; do
   command -v "$need" >/dev/null 2>&1 || { echo "skipped: $need is not installed"; exit 0; }
 done
-# shellcheck source=e2e-host.sh
-. "$ROOT/tests/e2e-host.sh"
 
 pass=0; fail=0; known=0; ALIVE=""
 check() {
@@ -107,6 +105,13 @@ BASE=${ORCHESTRATOR_E2E_DIR:-/tmp}
 # Resolved to its real path: the host keys its projects on the real path.
 SANDBOX=$(mktemp -d "$BASE/orchestrator-XXXXXX") && SANDBOX=$(cd "$SANDBOX" && pwd -P)
 [ -d "${SANDBOX}" ] || { echo "cannot create a working directory under $BASE" >&2; exit 1; }
+# A stand-in of the launcher's, apart from own_tmux_root: should that call be lost, the launcher
+# still refuses the user's tmux directory.
+export ORCHESTRATOR_TEST_RUN=1
+# The run's server, and any its hosts' modules look for, live in a tmux directory of its own.
+# shellcheck source=e2e-host.sh
+. "$ROOT/tests/e2e-host.sh"
+own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
 tm() { tmux -L "$SESSION" "$@"; }
 cleanup() {
   tm kill-server 2>/dev/null
@@ -118,7 +123,7 @@ cleanup() {
   local transcripts
   transcripts=$(printf '%s' "$SANDBOX/work" | sed 's/[^A-Za-z0-9]/-/g')
   case "$transcripts" in *-orchestrator-*-work) rm -rf "${HOSTDIR:?}/projects/$transcripts" ;; esac
-  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX"
+  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX" "$OWN_TMUX_ROOT"
   [ "$KEEP" = 1 ] && echo "sandbox kept: $SANDBOX"
   local named
   named=$(grep -cF -- "$SANDBOX" "$HISTORY" 2>/dev/null)
@@ -195,6 +200,7 @@ start() {
   esac
   tm new-session -d -s "$SESSION" -x "${COLS:-160}" -y "$rows" -c "$SANDBOX/work" \
     env -i HOME="$HOME" USER="$USER" PATH="$PATH" TERM=xterm-256color FORCE_HYPERLINK=1 \
+    TMUX_TMPDIR="$TMUX_TMPDIR" ORCHESTRATOR_TEST_TMUX_ROOT="$ORCHESTRATOR_TEST_TMUX_ROOT" ORCHESTRATOR_TEST_RUN=1 \
     ORCHESTRATOR_STATE_DIR="$SANDBOX/state" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" ORCHESTRATOR_COMMANDS_DIR="$COMMANDS" \
     ORCHESTRATOR_WORKSPACES="$SANDBOX/workspaces" \
     "$HOST" --setting-sources project --strict-mcp-config --settings "$SANDBOX/settings.json" \
@@ -746,6 +752,7 @@ orch_screen() { tm capture-pane -p -t "$SESSION:$ORCH"; }
 start_orch() {
   tm new-window -d -t "$SESSION" -n "$ORCH" -c "$SANDBOX/work" \
     env -i HOME="$HOME" USER="$USER" PATH="$PATH" TERM=xterm-256color FORCE_HYPERLINK=1 \
+    TMUX_TMPDIR="$TMUX_TMPDIR" ORCHESTRATOR_TEST_TMUX_ROOT="$ORCHESTRATOR_TEST_TMUX_ROOT" ORCHESTRATOR_TEST_RUN=1 \
     ORCHESTRATOR_STATE_DIR="$SANDBOX/state" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" ORCHESTRATOR_COMMANDS_DIR="$COMMANDS" \
     ORCHESTRATOR_WORKSPACES="$SANDBOX/workspaces" \
     "$HOST" --setting-sources project --strict-mcp-config --settings "$SANDBOX/settings.json" \

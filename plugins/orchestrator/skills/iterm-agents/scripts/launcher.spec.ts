@@ -106,6 +106,7 @@ describe('resume-line', () => {
     const work = realpathSync(mkdtempSync(join(tmpdir(), 'resume-line-')))
     const config = join(work, 'config')
     mkdirSync(join(config, 'sessions'), { recursive: true })
+    mkdirSync(join(work, 'tmux'))
     writeFileSync(join(config, 'sessions', '4242.json'), JSON.stringify({ pid: 4242, sessionId: 'sid-9', cwd: cwd ?? work, name: 'Orch: b' }))
     const words = ['/bin/hostcli', '--model', 'm', '--effort', 'low', '--disallowedTools', 'A', 'B', '--strict-mcp-config',
       '--mcp-config', '/m.json', '--permission-mode', 'auto', '--session-id', 'old-id', '--settings', '{"a":1}',
@@ -114,6 +115,7 @@ describe('resume-line', () => {
       work,
       env: {
         PATH: process.env['PATH'], HOME: work, ORCHESTRATOR_STATE_DIR: join(work, 'state'), ORCHESTRATOR_HOST_CLI: 'hostcli',
+        TMUX_TMPDIR: join(work, 'tmux'), ORCHESTRATOR_TEST_TMUX_ROOT: work,
         ORCHESTRATOR_HOST_ARGV: JSON.stringify(words),
         ORCHESTRATOR_HOST_ENV: JSON.stringify([`CLAUDE_CONFIG_DIR=${config}`, 'ORCHESTRATOR_SPAWNED=1', 'SECRET=x']),
       },

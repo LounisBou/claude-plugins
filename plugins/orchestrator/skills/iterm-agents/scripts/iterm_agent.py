@@ -3001,6 +3001,16 @@ def home_sockets():
     return [n for n in names if home_answers(n)]
 
 
+def home_auditor(socket):
+    """`(tty, name)` of the auditor in window 0 of the home server `socket`, whose tty no session
+    of the app carries (its tab is the server's tmux client), or None when window 0 runs no
+    auditor or cannot be read."""
+    panes, _ = home_panes(socket)
+    tty = next((t for index, t in panes or [] if index == "0"), "")
+    name = (session_name_on(tty) if tty else "") or ""
+    return (tty, name) if title_role(name) == AUDIT else None
+
+
 def audited_home(anchor, own):
     """`(home server, why)` of the orchestrator an auditor audits: the caller's own when the
     caller is its window 0, else the server whose tab or window 0 is `anchor`. No server when
@@ -3454,6 +3464,16 @@ NO_TAB = NoTab()
 
 # The tmux to run, overridable so the suite can stand a recorder in for it.
 TMUX_BIN = os.environ.get("ORCHESTRATOR_TMUX") or "tmux"
+# Set by the test scripts (tests/e2e-host.sh) to the one directory their tmux sockets live in,
+# never by a launch.
+TEST_TMUX_ROOT = "ORCHESTRATOR_TEST_TMUX_ROOT"
+# What a test hands the launcher and no launch does: its stand-ins, and the mark node's test
+# runner sets. Any one says a test drives this process, whether or not it took a tmux directory.
+# ORCHESTRATOR_DRY_RUN is not one: a launch is dry-run by hand too.
+TEST_SIGNS = ("ORCHESTRATOR_SELF_TTY", "ORCHESTRATOR_SELF_ID", "ORCHESTRATOR_PS_TABLE",
+              "ORCHESTRATOR_CWD_TABLE", "ORCHESTRATOR_HOST_ARGV", "ORCHESTRATOR_HOST_ENV",
+              "ORCHESTRATOR_NEW_SESSION_ID", "ORCHESTRATOR_TEST_RUN", "ORCHESTRATOR_TRUST_FILE",
+              "NODE_TEST_CONTEXT")
 # The word the launcher kills a window with, tmux's own short name: a home server aliases
 # kill-window, the name a client sends, to a refusal (home.conf), and no alias covers this one.
 # Every tmux reads it, so a server made before the refusal is ended by it too.
@@ -3476,6 +3496,8 @@ def tmux_call(args, env=None):
     a window name given with one the same way (measured). The finished call, or a TmuxError
     saying why tmux could not be run: it timed out, or its binary is absent or not
     runnable. `env` replaces the caller's environment, for a call that starts a server."""
+    if list(args[:1]) == ["-L"]:
+        refuse_server_outside_test(args[1])
     try:
         return subprocess.run([TMUX_BIN, "-u"] + list(args), capture_output=True, text=True,
                               timeout=PROBE_TIMEOUT, env=env, start_new_session=CHILDREN_APART)
@@ -4179,9 +4201,39 @@ def trace_home_unproved(socket, cause, why, tty):
               % (socket, cause, tty or "-", why), echo=False)
 
 
+def in_test_run():
+    """Whether a test drives this process: its tmux directory's marker, or one of TEST_SIGNS."""
+    return any(os.environ.get(name) for name in (TEST_TMUX_ROOT,) + TEST_SIGNS)
+
+
 def home_socket_path(socket):
-    """The file tmux listens on for the server `socket`, where tmux itself puts it."""
-    return os.path.join(os.environ.get("TMUX_TMPDIR") or "/tmp", "tmux-%d" % os.getuid(), socket)
+    """The file tmux listens on for the server `socket`, where tmux itself puts it. In a test
+    run a file is refused outside the marked directory (TEST_TMUX_ROOT), and, with no marker,
+    in tmux's default directory, the user's."""
+    tmpdir = os.environ.get("TMUX_TMPDIR")
+    path = os.path.join(tmpdir or "/tmp", "tmux-%d" % os.getuid(), socket)
+    root = os.environ.get(TEST_TMUX_ROOT)
+    if root:
+        if not (tmpdir and under(os.path.realpath(root), os.path.realpath(path))):
+            die("tmux: refused: this test run's sockets live under %s=%s, and %s is outside it "
+                "(TMUX_TMPDIR=%s)" % (TEST_TMUX_ROOT, root, path, tmpdir or "unset"))
+    elif in_test_run() and (not tmpdir or under(
+            os.path.realpath("/tmp/tmux-%d" % os.getuid()), os.path.realpath(path))):
+        die("tmux: refused: this test run took no tmux directory of its own (own_tmux_root, "
+            "tests/e2e-host.sh), and %s is in the user's (TMUX_TMPDIR=%s)"
+            % (path, tmpdir or "unset"))
+    return path
+
+
+def refuse_server_outside_test(socket):
+    """In a test run, refuse a server named to tmux that would not be looked for where its
+    socket is resolved: tmux falls back to /tmp when TMUX_TMPDIR names no directory."""
+    if not in_test_run():
+        return
+    path = home_socket_path(socket)
+    if not os.path.isdir(os.environ.get("TMUX_TMPDIR", "")):
+        die("tmux: refused: this test run's TMUX_TMPDIR is no directory, and tmux would look "
+            "for %s under /tmp instead of %s" % (socket, path))
 
 
 def home_answers(socket):
@@ -5432,6 +5484,7 @@ async def list_rows(app):
     orchestrator knows which tab is its own BEFORE it anchors, moves or closes anything —
     the reading a layout repair once went without (§38)."""
     own = self_tty() or ""
+    own_server = os.path.basename(os.environ.get("TMUX", "").split(",")[0])
     lines, listed = [], []
     for wi, w in enumerate(app.windows, 1):
         for ti, t in enumerate(w.tabs, 1):
@@ -5446,6 +5499,12 @@ async def list_rows(app):
                 socket = tmux_client_socket(tty)
                 if socket:
                     lines.append(client_row(wi, ti, shown, socket, is_self, hidden))
+                    # An auditor behind this tab is listed too, on its own tty; the caller's own
+                    # server is left out, its windows being listed already.
+                    auditor = None if socket == own_server else home_auditor(socket)
+                    if auditor:
+                        lines.append(row_for(wi, ti, auditor[0], title, auditor[1],
+                                             bool(own) and auditor[0] == own, hidden))
                 else:
                     name = session_name_on(tty) if tty else UNREADABLE_NAME
                     lines.append(row_for(wi, ti, shown, title, name, is_self, hidden))
@@ -6955,7 +7014,13 @@ def cmd_screen(args):
     if not args.tty:
         die("screen: --tty is required")
 
-    for line in terminal_for(args.tty).screen(args.tty, args.lines) or []:
+    term = terminal_for(args.tty)
+    if term is ITERM:
+        # The pane itself, from its server: its tab shows whichever window of it is viewed.
+        server = home_of_window0(args.tty)[0]
+        if server and home_auditor(server):
+            term = TmuxTerminal(server)
+    for line in term.screen(args.tty, args.lines) or []:
         print(line)
 
 

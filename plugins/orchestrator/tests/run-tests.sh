@@ -28,10 +28,10 @@ export TMPDIR="${TMPDIR%/}"
 # it has a directory.
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/orchestrator-XXXXXX")
 [ -d "${WORK}" ] || { echo "cannot create a working directory under ${TMPDIR:-/tmp}" >&2; exit 1; }
-# The suite's own tmux servers are killed where they are used; their socket files are not,
-# and one pair a run piled up in the operator's tmux directory.
-SUITE_SOCKETS="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
-suite_exit() { rm -rf "$WORK" ${SHORTTMP:+"$SHORTTMP"}; rm -f "$SUITE_SOCKETS/suite-home-$$" "$SUITE_SOCKETS/suite-conf-$$"; }
+# The suite's own tmux servers are killed where they are used; their socket files go with the
+# suite's tmux directory.
+OWN_TMUX_ROOT=''
+suite_exit() { rm -rf "$WORK" ${OWN_TMUX_ROOT:+"$OWN_TMUX_ROOT"}; }
 trap suite_exit EXIT
 
 pass=0
@@ -69,6 +69,12 @@ if [ "${1:-}" = --role-probe ]; then
   for v in $ROLE_VARS; do [ -z "${!v+x}" ] || echo "$v"; done
   exit 0
 fi
+
+# No launcher call of the suite may list, read or act on a tmux server of the user's: the suite
+# runs under a tmux directory of its own, and stops where it cannot make one.
+# shellcheck source=e2e-host.sh
+. "$ROOT/tests/e2e-host.sh"
+own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
 
 # A launch reads a session's model and effort on its transcript. Every transcript the suite
 # reads is its own: the host's projects directory is never read. `pair_transcript <session>
@@ -301,6 +307,96 @@ check "a suite started with every role variable exported sees none of them" "" \
 launcher_exports=$(grep -oE 'export ORCHESTRATOR_[A-Z_]+=' "$ROOT/skills/iterm-agents/scripts/iterm_agent.py" | sed -E 's/^export //; s/=$//' | sort -u)
 check "every role variable the launcher exports in a launch is cleared by the suite" "" \
   "$(for v in $launcher_exports; do printf '%s\n' $ROLE_VARS | grep -qx "$v" || echo "$v"; done)"
+
+# The suite's tmux sockets live in a directory of its own: the launcher and tmux itself resolve
+# there, never in the user's directory, where the live home servers listen.
+OWNDIR="${OWN_TMUX_ROOT:-$WORK/no-own-tmux-directory}"
+tmx() {  # <python>: run with the launcher's module imported
+  "$py" -c "
+import os, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as ia
+$1" 2>&1; }
+check "the launcher resolves a home socket inside the suite's own tmux directory, never the user's" "inside=yes|users=no" \
+  "$(tmx "
+path = os.path.realpath(ia.home_socket_path('orch-probe'))
+print('inside=%s|users=%s' % ('yes' if ia.under(os.path.realpath('$OWNDIR'), path) else 'no',
+      'yes' if os.path.dirname(path) == os.path.realpath('/tmp/tmux-%d' % os.getuid()) else 'no'))")"
+if command -v tmux >/dev/null 2>&1; then
+  # tmux silently falls back to /tmp when the directory TMUX_TMPDIR names does not exist.
+  check "and tmux itself looks for a server there" "1" \
+    "$(tmux -L "suite-resolve-$$" list-sessions 2>&1 | grep -cF "$(cd "$OWNDIR" 2>/dev/null && pwd -P || echo "$OWNDIR")/tmux-$(id -u)/suite-resolve-$$")"
+else
+  skip_case "and tmux itself looks for a server there" "no tmux"
+fi
+# The guard: in a test run the launcher refuses a socket outside the marked directory, whatever a
+# block did to TMUX_TMPDIR. Every directory « outside » here is the suite's own, and tmux is a
+# recorder: with the guard gone, no case reaches a live server.
+GIN="$OWNDIR/guard"; GOUT="$WORK/guard-outside"; GSOCK="tmux-$(id -u)"
+mkdir -p "$GIN/$GSOCK" "$GIN/linked/$GSOCK" "$GOUT/$GSOCK"
+ln -s "$GOUT" "$GIN/link-out"
+ln -s "$GOUT/$GSOCK/orch-probe" "$GIN/linked/$GSOCK/orch-probe"
+printf '#!/bin/sh\necho "$@" >> "%s/calls"\n' "$GOUT" > "$GOUT/tmux"; chmod +x "$GOUT/tmux"
+guarded() {  # <python> <env words...>: "<exit>|<refusals said>|<tmux calls made>"
+  local code="$1" out status; shift
+  : > "$GOUT/calls"
+  out=$(env "$@" ORCHESTRATOR_TMUX="$GOUT/tmux" "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as ia
+$code" 2>&1); status=$?
+  printf '%s|%s|%s' "$status" "$(printf '%s' "$out" | grep -c 'refused: this test run')" "$(grep -c . "$GOUT/calls")"
+}
+RESOLVE="ia.home_socket_path('orch-probe')"
+check "a test run's launcher resolves a socket inside its own tmux directory" "0|0|0" "$(guarded "$RESOLVE" TMUX_TMPDIR="$GIN")"
+check "it refuses to resolve one with TMUX_TMPDIR unset, which is the user's directory" "1|1|0" "$(guarded "$RESOLVE" -u TMUX_TMPDIR)"
+check "and one in a directory outside its own" "1|1|0" "$(guarded "$RESOLVE" TMUX_TMPDIR="$GOUT")"
+check "and one reached through a directory link leading out" "1|1|0" "$(guarded "$RESOLVE" TMUX_TMPDIR="$GIN/link-out")"
+check "and a socket file that is a link leading out" "1|1|0" "$(guarded "$RESOLVE" TMUX_TMPDIR="$GIN/linked")"
+check "the home servers outside it are not even listed" "1|1|0" "$(guarded "ia.home_sockets()" TMUX_TMPDIR="$GOUT")"
+check "a server named to tmux is refused outside it before tmux runs" "1|1|0" "$(guarded "ia.kill_home('orch-probe')" TMUX_TMPDIR="$GOUT")"
+check "and in a directory that does not exist, from which tmux would fall back to the user's" "1|1|0" \
+  "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" TMUX_TMPDIR="$GIN/absent")"
+check "inside it, the call reaches tmux" "0|0|1" "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" TMUX_TMPDIR="$GIN")"
+# A real launch's environment: nothing a test run exports, TMUX_TMPDIR among it. Resolving a path
+# and calling the recorder reach no server.
+REAL_ENV=(-i "PATH=$PATH" "HOME=$WORK")
+check "outside a test run, a server named to tmux reaches it with TMUX_TMPDIR unset" "0|0|1" \
+  "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${REAL_ENV[@]}")"
+: > "$GOUT/calls"
+out=$(env ORCHESTRATOR_TMUX="$GOUT/tmux" ORCHESTRATOR_STATE_DIR="$WORK/guardstate" TMUX_TMPDIR="$GOUT" bash "$ROOT/skills/iterm-agents/scripts/iterm-agent.sh" home-reload 2>&1); status=$?
+check "a launcher command then exits non-zero and says why" "1|1" "$status|$(printf '%s' "$out" | grep -c '^ERROR: tmux: refused: this test run')"
+check "outside a test run, the launcher resolves where it always did" "/tmp/$GSOCK/orch-probe" \
+  "$(env "${REAL_ENV[@]}" "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as ia
+print(ia.home_socket_path('orch-probe'))")"
+# An entry point that forgets own_tmux_root has no marker and no tmux directory of its own: any
+# one of the launcher's test stand-ins it carries still makes it a test run.
+check "an entry point that took no tmux directory is refused before tmux runs, on any one test stand-in" "" \
+  "$(for sign in ORCHESTRATOR_SELF_TTY ORCHESTRATOR_SELF_ID ORCHESTRATOR_PS_TABLE ORCHESTRATOR_CWD_TABLE \
+       ORCHESTRATOR_HOST_ARGV ORCHESTRATOR_HOST_ENV ORCHESTRATOR_NEW_SESSION_ID ORCHESTRATOR_TEST_RUN \
+       ORCHESTRATOR_TRUST_FILE NODE_TEST_CONTEXT; do
+     got=$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${REAL_ENV[@]}" "$sign=x")
+     [ "$got" = "1|1|0" ] || echo "$sign $got"
+   done)"
+FORGOT=("${REAL_ENV[@]}" ORCHESTRATOR_TRUST_FILE="$WORK/suite-trust.json")
+check "such an entry point cannot even resolve a socket in the user's directory" "1|1|0" "$(guarded "$RESOLVE" "${FORGOT[@]}")"
+check "nor by naming tmux's default directory" "1|1|0" "$(guarded "$RESOLVE" "${FORGOT[@]}" TMUX_TMPDIR=/tmp)"
+ln -s /tmp "$GIN/link-default"
+check "nor through a link leading there" "1|1|0" "$(guarded "$RESOLVE" "${FORGOT[@]}" TMUX_TMPDIR="$GIN/link-default")"
+check "nor by naming a directory that does not exist" "1|1|0" \
+  "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${FORGOT[@]}" TMUX_TMPDIR="$GIN/absent")"
+check "with a tmux directory of its own, its call reaches tmux" "0|0|1" \
+  "$(guarded "ia.tmux_call(['-L', 'orch-probe', 'list-sessions'])" "${FORGOT[@]}" TMUX_TMPDIR="$GIN")"
+check "a dry run by hand is no test run: it resolves where a launch does" "0|0|0" \
+  "$(guarded "$RESOLVE" "${REAL_ENV[@]}" ORCHESTRATOR_DRY_RUN=1)"
+# So each script that runs the launcher exports a stand-in itself, apart from the helper.
+check "every test script that takes a tmux directory names a stand-in apart from taking it" "" \
+  "$(grep -lE '^own_tmux_root \|\|' "$ROOT"/tests/*.sh "$ROOT"/tests/fixtures/*.sh | while read -r script; do
+     grep -qE '^export ([^#]* )?ORCHESTRATOR_(TEST_RUN|TRUST_FILE)=' "$script" || echo "${script#"$ROOT/"}"
+   done)"
 
 echo "== repository policy =="
 
@@ -3037,7 +3133,7 @@ done
 # empty, and the tab path's home and tab are recorders too.
 AUDTRUST="$WORK/aud-trust.json"
 if command -v tmux >/dev/null 2>&1; then
-  AIHDIR=$(mktemp -d /tmp/aih.XXXXXX); AIHSRV="orch-aih$$"; AIHMARK=$((5600 + $$ % 1000)); AIHUNREAD=
+  AIHDIR=$(mktemp -d "$OWN_TMUX_ROOT/aih.XXXXXX"); AIHSRV="orch-aih$$"; AIHMARK=$((5600 + $$ % 1000)); AIHUNREAD=
   AIHBOX="$WORK/aih-box.py"
   printf '%s\n' "import time" "print('─' * 40 + '\n❯ \n' + '─' * 40, flush=True)" "time.sleep($AIHMARK)" > "$AIHBOX"
   aihsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV" "$@"; }
@@ -5865,7 +5961,7 @@ class W:
     def __init__(s, tabs): s.window_id="w"; s.tabs=tabs
 class App:
     def __init__(s, wins): s.windows=wins
-tmp = tempfile.mkdtemp()
+tmp = tempfile.mkdtemp(dir=os.environ["TMUX_TMPDIR"])
 os.makedirs(os.path.join(tmp, "tmux-%d" % os.getuid()))
 open(os.path.join(tmp, "tmux-%d" % os.getuid(), "orch-abcdef12"), "w").close()
 os.environ["TMUX_TMPDIR"] = tmp
@@ -5944,6 +6040,46 @@ ia.home_of_tab = lambda tty, strict=False: 'orch-abcdef12'
 calls = []
 ia.home_client_of_pane = lambda tty: calls.append(tty) or ('', '', [])
 print('%s|%d' % (close(tty='/dev/ttys811'), len(calls)))" "$ROOT/skills/iterm-agents/scripts" 2>/dev/null)"
+# An auditor in window 0 of a home server of its own, taken over from another home: its takeover
+# reads its screen (step 3) and closes it once `list` shows it (step 4), both by its pane's tty,
+# which no session of the app carries.
+printf '/dev/ttys811 tmux -u -L orch-abcdef12 attach -t home\n/dev/ttys950 claude --name Audit: x\n' > "$WORK/ps-audhome.txt"
+printf '/dev/ttys811 tmux -u -L orch-abcdef12 attach -t home\n/dev/ttys950 claude --name Orch: x\n' > "$WORK/ps-orchhome.txt"
+AUDHOME='
+ia.home_panes = lambda socket: ([["0", "/dev/ttys950"], ["1", "/dev/ttys951"]], "")
+app = App([W([T("1", [S("C", "/dev/ttys811", "✳ Audit: x")])])])
+def rows(): return "⏎".join(asyncio.run(ia.list_rows(app)))
+'
+audhome() { ORCHESTRATOR_PS_TABLE="$1" CLAUDE_CONFIG_DIR="$WORK/no-config" "$py" -c "$NOTTY
+$AUDHOME
+$2" "$ROOT/skills/iterm-agents/scripts" 2>&1; }
+AUDCLIENT="w1/t1 | /dev/ttys811 | tmux client | tmux client of home (orch-abcdef12) — displays its windows"
+check "list shows the auditor in window 0 of the home server behind a client tab, on its pane's tty" \
+  "${AUDCLIENT}⏎w1/t1 | /dev/ttys950 | ✳ Audit: x | Audit: x" "$(audhome "$WORK/ps-audhome.txt" 'print(rows())')"
+check "and adds no row for a server whose window 0 runs an orchestrator, nor for the caller's own server, whose windows it lists" \
+  "$AUDCLIENT|$AUDCLIENT" \
+  "$(audhome "$WORK/ps-orchhome.txt" 'print(rows())')|$(TMUX=/tmp/tmux-1/orch-abcdef12,1,0 audhome "$WORK/ps-audhome.txt" 'print(rows())')"
+AUDSCREEN='
+import types
+ia.DRY_RUN = False
+ia.home_sockets = lambda: ["orch-abcdef12"]
+ia.terminal_for = lambda tty: ia.ITERM
+ia.ITERM.screen = lambda tty, lines: ["the app: " + tty]
+pane = "\t".join(["$1", "0", "@0", "%0", "/dev/ttys950", "Audit: x", "x"])
+def tmux(args, env=None):
+    said = "$1\n" if "display-message" in args else pane + "\n" if "list-panes" in args else "its prompt, on %s\n" % args[args.index("-L") + 1]
+    return types.SimpleNamespace(returncode=0, stdout=said, stderr="")
+ia.tmux_call = tmux
+def screen(tty): ia.cmd_screen(types.SimpleNamespace(tty=tty, lines=5))
+'
+check "screen reads the pane of an auditor in window 0 of another home server, from that server" \
+  "its prompt, on orch-abcdef12" "$(audhome "$WORK/ps-audhome.txt" "$AUDSCREEN
+screen('/dev/ttys950')")"
+check "and leaves to the app an auditor's own tab, and window 0 of a home server that runs no auditor" \
+  "the app: /dev/ttys801|the app: /dev/ttys950" \
+  "$(audhome "$WORK/ps-audhome.txt" "$AUDSCREEN
+screen('/dev/ttys801')")|$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
+screen('/dev/ttys950')")"
 # The caller is not always IN the app. A session running in another terminal — a multiplexer,
 # a plain shell, a remote one — still has a tty, `self_tty` still resolves it, and the app has
 # no session on it. The chain is the app's and cannot be kept for a caller the app does not
@@ -7534,7 +7670,7 @@ check "a poll under a second from the wait's end shows no sign: a delay of 0 is 
 # On a real tmux, the home server's own configuration: the second line keeps the tabs' line, and
 # once taken away the session holds no status option of its own. The server runs under a tmux
 # directory of the spec's own (TMUX_TMPDIR), never the operator's, removed with its socket.
-if command -v tmux >/dev/null 2>&1 && NLDIR=$(mktemp -d /tmp/on.XXXXXX 2>/dev/null); then
+if command -v tmux >/dev/null 2>&1 && NLDIR=$(mktemp -d "$OWN_TMUX_ROOT/on.XXXXXX" 2>/dev/null); then
   # Never an orch- name: a server answering under that prefix is taken for a home.
   NLSRV="suite-heldline-$$"
   nlsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$NLDIR" tmux -L "$NLSRV" "$@"; }
@@ -8198,7 +8334,7 @@ print('%s|%d' % (asyncio.run(ia.tty_of(T(), None, 3)) or None, reads.count('tty'
 # tmux leaves its socket file behind when its server is killed (measured: tmux 3.8, every
 # kill-server). A home server the launcher ended takes its file with it; one tmux did not end
 # keeps it, since the server may still listen there.
-SOCKDIR="$WORK/tmux-sockets"; mkdir -p "$SOCKDIR/tmux-$(id -u)"
+SOCKDIR="$OWN_TMUX_ROOT/sockets"; mkdir -p "$SOCKDIR/tmux-$(id -u)"
 kill_sock() { : > "$SOCKDIR/tmux-$(id -u)/$1"
   ( export TMUX_TMPDIR="$SOCKDIR" ORCHESTRATOR_TMUX="$2"; ipy "print(ia.kill_home('$1'))" )
   [ -e "$SOCKDIR/tmux-$(id -u)/$1" ] && echo kept || echo removed; }
@@ -10684,7 +10820,7 @@ check "the conf sets each option the home server needs" "1|1|1|1|1|1|1|1|1" \
       grep -c -- "$l" "$HOMECONF"; done | paste -sd'|' -)"
 if command -v tmux >/dev/null 2>&1; then
   CONFSRV="suite-conf-$$"
-  env -i HOME="$HOME" PATH="$PATH" tmux -L "$CONFSRV" -f "$HOMECONF" new-session -d -s home 'sleep 20' 2>/dev/null
+  env -i HOME="$HOME" PATH="$PATH" TMUX_TMPDIR="$TMUX_TMPDIR" tmux -L "$CONFSRV" -f "$HOMECONF" new-session -d -s home 'sleep 20' 2>/dev/null
   confpane=$(tmux -L "$CONFSRV" display -p -t home:0 '#{pane_id}' 2>/dev/null)
   check "a server started on it marks its session, read the way the launcher reads it, and keeps its keys" \
     "1|always|off|1" \
@@ -11519,7 +11655,7 @@ check "an orchestrator in a home server of another deploy stays in it: no server
 
 echo "== iterm-agents: after a deploy, the home servers read its conf =="
 # Real servers under a tmux directory of the suite's own (TMUX_TMPDIR), never the operator's.
-if command -v tmux >/dev/null 2>&1 && FT=$(mktemp -d /tmp/of.XXXXXX 2>/dev/null); then
+if command -v tmux >/dev/null 2>&1 && FT=$(mktemp -d "$OWN_TMUX_ROOT/of.XXXXXX" 2>/dev/null); then
   FREL="orch-frel$$"; FOTHER="other-$$"
   FMARK=$((6600 + $$ % 1000))
   ft() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$FT" tmux "$@"; }
@@ -11798,7 +11934,7 @@ check "the app's pid is read from the process table, its own ancestors included"
 
 # The same on real servers, under a tmux directory of the suite's own: an outer server stands for
 # the terminal, its window running the client of the home server.
-if command -v tmux >/dev/null 2>&1 && RT=$(mktemp -d /tmp/or.XXXXXX 2>/dev/null); then
+if command -v tmux >/dev/null 2>&1 && RT=$(mktemp -d "$OWN_TMUX_ROOT/or.XXXXXX" 2>/dev/null); then
   rt() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$RT" tmux "$@"; }
   rhome() { # the home server orch-rs shown by a window of the outer one
     rt -L orch-rs -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home 'sleep 60'
@@ -12324,7 +12460,7 @@ echo "== iterm-agents: a bench opening, a detached orchestrator for a harness ==
 # The recorder stands in for tmux; nothing here reaches the app.
 # A socket's address holds about a hundred bytes, and the platform's temporary directory can use
 # most of them: the bench is made under a short one, and the cases are skipped where none is.
-SHORTTMP=$(mktemp -d /tmp/ob.XXXXXX 2>/dev/null) || SHORTTMP=''
+SHORTTMP=$(mktemp -d "$OWN_TMUX_ROOT/ob.XXXXXX" 2>/dev/null) || SHORTTMP=''
 if [ -z "$SHORTTMP" ]; then skip_case "a bench opening and its close" "no short temporary directory under /tmp"; else
 BENCH="$SHORTTMP/bench"; mkdir -p "$BENCH/clone" "$WORK/benchplug/a/.claude-plugin" "$WORK/benchplug/b/.claude-plugin"
 printf '{}\n' > "$WORK/benchplug/a/.claude-plugin/plugin.json"
@@ -12411,7 +12547,8 @@ refused "and a link that leads out of it" "must be inside the bench" --bench "$B
 refused "a bench that is not an absolute path" "must be an absolute path" --bench "bench" --dir "$BENCH/clone" "${COMMON[@]}"
 refused "a bench that is not a directory" "is not a directory" --bench "$WORK/nowhere" --dir "$WORK/nowhere/clone" "${COMMON[@]}"
 refused "the root as a bench" "is not a bench" --bench / --dir "$BENCH/clone" "${COMMON[@]}"
-mkdir -p "$SHORTTMP/benchlink/clone"; ln -sfn "$WORK/outside" "$SHORTTMP/benchlink/tmux"
+# Out of the bench, yet in the suite's tmux directory: the refusal read is the bench's own.
+mkdir -p "$SHORTTMP/benchlink/clone" "$OWN_TMUX_ROOT/out-of-bench"; ln -sfn "$OWN_TMUX_ROOT/out-of-bench" "$SHORTTMP/benchlink/tmux"
 refused "a tmux directory that is a link out of the bench" "leads out of the bench" --bench "$SHORTTMP/benchlink" --dir "$SHORTTMP/benchlink/clone" "${COMMON[@]}"
 DEEP="$SHORTTMP/bench-$(printf 'x%.0s' $(seq 1 80))"; mkdir -p "$DEEP/clone"
 refused "a socket path longer than a socket's address" "too long" --bench "$DEEP" --dir "$DEEP/clone" "${COMMON[@]}"

@@ -1,9 +1,13 @@
 #!/bin/bash
 # e2e-host.sh - what the live-host scripts (pane-e2e.sh) decide before they drive a host, kept
-# apart so run-tests.sh can hold it without a host. Sourced, never run.
+# apart so run-tests.sh can hold it without a host, and the tmux directory every script that runs
+# the launcher takes first. Sourced, never run.
 #
 #   e2e_plugin_args <plugin root> <copies dir>   fills E2E_PLUGIN_ARGS: the host's `--plugin-dir` flags
 #   e2e_banner_ok <brand> <plan> <screen>   0 when the banner reads a subscription
+#   own_tmux_root   makes a tmux directory, sets OWN_TMUX_ROOT to it, exports TMUX_TMPDIR and
+#                   ORCHESTRATOR_TEST_TMUX_ROOT to it and unsets TMUX and TMUX_PANE; returns 1
+#                   when none can be made, and the caller then stops
 #
 # The host runs with the user's settings left out (`--setting-sources project`), and those
 # settings are where `enabledPlugins` lives: a plugin the module's own `dependencies` name
@@ -41,4 +45,18 @@ e2e_banner_ok() {
   [ -n "$plan" ] && plan_re=$(printf '%s' "$plan" | sed 's/[][\\.*^$(){}?+|\/-]/\\&/g')
   printf '%s\n' "$screen" | grep -qF 'API Usage Billing' && return 1
   printf '%s\n' "$screen" | head -12 | grep -qE "· $brand $plan_re( |$)"
+}
+
+# The user's home servers listen under tmux's default directory: a launcher run by a test lists,
+# reads and closes whatever it finds where TMUX_TMPDIR leads. ORCHESTRATOR_TEST_TMUX_ROOT is what
+# makes the launcher refuse a socket anywhere else. A test that wants a tmux directory apart makes
+# it under OWN_TMUX_ROOT. Whoever calls removes the directory at its end. It sits directly under
+# /tmp: a socket's address holds about a hundred bytes, and the platform's temporary directory
+# can use most of them. It must exist: tmux falls back to /tmp, saying nothing, when it does not.
+own_tmux_root() {
+  local made
+  made=$(mktemp -d /tmp/ot.XXXXXX) || return 1
+  OWN_TMUX_ROOT=$(cd "$made" && pwd -P) || return 1
+  unset TMUX TMUX_PANE
+  export TMUX_TMPDIR="$OWN_TMUX_ROOT" ORCHESTRATOR_TEST_TMUX_ROOT="$OWN_TMUX_ROOT"
 }
