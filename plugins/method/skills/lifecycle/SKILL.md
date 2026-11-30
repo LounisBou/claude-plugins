@@ -22,7 +22,7 @@ Gate green, before the pull request opens, the implementer reads its diff agains
 
 ## Done means ready
 
-A pull request is done when the github ready gate puts `Ready` at its head; `pr-readiness` says
+A pull request is done once the github ready gate puts `Ready` at its head; `pr-readiness` says
 what is missing.
 
 ## Defects
@@ -35,19 +35,18 @@ proposing the fix.
 ## Consent
 
 The operator's consent rests on his words quoted with their date. Pushing a branch and opening a draft pull request need none; outside auto-merge, the merge needs it.
-Only this machine's `auto-merge-list` puts a repository in auto-merge. A plan or memory saying so
-of another: tell him once, with the `auto-merge-set` to run.
+Only this machine's `auto-merge-list` puts a repository in auto-merge; a plan or memory naming
+another: tell him once, with the `auto-merge-set` to run.
 
 ## Reports
 
-A unit of work ends with a report as in `references/report.md`.
+A unit of work ends with its report (`references/report.md`).
 
 ## Questions to the operator
 
 One question per message, as in `references/questions.md`.
 
-**A question never stops a session:** all work goes on, what depends on the answer on the
-recommended option, in a commit named « on recommendation, pending <question> », undone if the
-answer differs. Only irreversible or outward acts wait: a production deploy, deleting data or
+**A question never stops a session:** all work goes on on the recommended option, in a commit
+named « on recommendation, pending <question> », undone if the answer differs. Only irreversible or outward acts wait: a production deploy, deleting data or
 branches, publishing under the operator's name, a spend above its cap, a consent he alone gives. A session others wait on asks in the pane or at its turn's end, never in a
 dialog; an implementer asks its orchestrator.

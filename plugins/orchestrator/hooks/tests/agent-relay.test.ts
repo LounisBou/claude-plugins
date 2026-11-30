@@ -107,6 +107,59 @@ test('the facts are read from git in the checkout, gh on the pull request the ve
   expect((await readDeliveryFacts(async () => ({ exitCode: 0, stdout: 'not json' }), 'status: done', keptOf(null))).pr).toBeNull()
 })
 
+// Seen 2026-11-30 (row 581): a delivery spanning two repositories named its second pull request last; gh read that
+// number in the checkout's repository, another pull request, and the line said a FALSE CLAIM of a true delivery.
+const NAMED_HEAD = '836b64e123456789abcdef0123456789abcdef01'
+const TWO_REPOS = 'Done.\nacme/teltonika#64 abcdef0 — gate green — blocking: none — report: /r.md\nacme/eview#41 836b64e — gate green — blocking: none — report: /r.md\nstatus: done — PRs'
+const prAt = (repo: string, head: string) => JSON.stringify({ number: 41, headRefOid: head, url: `https://github.com/${repo}/pull/41` })
+// The checkout is acme/teltonika's: gh answers a bare number there (`here`), and in acme/eview when asked for it.
+const twoRepos = async (report: string, here: string | null = prAt('acme/teltonika', OTHER)) => {
+  const answers: Record<string, string> = {
+    'git status --porcelain': '',
+    'git rev-parse HEAD': SHA,
+    'git rev-list --count HEAD --not --remotes': '0',
+    'git remote get-url origin': 'git@github.com:acme/teltonika.git',
+    ...(here === null ? {} : { 'gh pr view 41 --json number,headRefOid,url': here }),
+    'gh pr view 41 -R acme/eview --json number,headRefOid,url': prAt('acme/eview', NAMED_HEAD),
+  }
+  const run: FactsRun = async argv => {
+    const out = answers[argv.join(' ')]
+    return out === undefined ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: out }
+  }
+  return readDeliveryFacts(run, report, async (repo, pr) => (repo === 'acme/eview' && pr === 41 ? gateOf(NAMED_HEAD, 'SUCCESS') : null))
+}
+const ELSEWHERE_LINE = 'facts (read by the module): tree clean, 0 unpushed, checkout head abcdef0 (acme/teltonika, not compared), acme/eview#41\'s head 836b64e, CI green at 836b64e'
+
+test("a pull request of another repository than the checkout's is read in its own, the checkout's head not held to it", async () => {
+  expect(factsLine(await twoRepos(TWO_REPOS))).toBe(ELSEWHERE_LINE)
+  // The checkout's repository has no such number: its origin names it, and the named one is read in its own all the same.
+  expect(factsLine(await twoRepos(TWO_REPOS, null))).toBe(ELSEWHERE_LINE)
+  // A verdict line naming the repository by its name alone takes the checkout's owner.
+  expect(factsLine(await twoRepos('eview#41 836b64e — gate green — blocking: none — report: /r.md\nstatus: done'))).toBe(ELSEWHERE_LINE)
+  // A head the verdict line names that is not that pull request's is still a false claim.
+  expect(falseClaims(await twoRepos('acme/eview#41 1111111 — gate green — blocking: none — report: /r.md\nstatus: done'))).toEqual(["named head 1111111 is not #41's head"])
+})
+
+// A repository the verdict line misspells reads like another one, and its pull request is not read: the line says
+// that nothing holds the named head, and never reads as a clean delivery nor, for a true one whose read ran out, as a false one.
+test("a named pull request of another repository that is not read is said not checked", async () => {
+  for (const named of ['acme/teltonik', 'teltonik']) {
+    const facts = await twoRepos(`${named}#41 1111111 — gate green — blocking: none — report: /r.md\nstatus: done`)
+    expect(factsLine(facts)).toBe('facts (read by the module): DELIVERY NOT CHECKED (acme/teltonik#41 not read: named head 1111111 is held to nothing) — tree clean, 0 unpushed, checkout head abcdef0 (acme/teltonika, not compared), acme/teltonik#41 unread, CI unread (the pull request was not read)')
+    expect(falseClaims(facts)).toEqual([])
+  }
+  expect(factsLine(await twoRepos(TWO_REPOS))).not.toContain('NOT CHECKED')
+})
+
+test("the checkout's own repository, named by its name alone, is never another one: the local head stays held", async () => {
+  const own = 'teltonika#41 1111111 — gate green — blocking: none — report: /r.md\nstatus: done'
+  const answered = await twoRepos(own)
+  expect([answered.elsewhere, falseClaims(answered)]).toEqual([undefined, ["local head is not the pull request's", 'named head 1111111 is not the local head']])
+  // gh answers nothing in the checkout: its origin says the repository is the checkout's own all the same.
+  const unanswered = await twoRepos(own, null)
+  expect([unanswered.elsewhere, falseClaims(unanswered)]).toEqual([undefined, ['named head 1111111 is not the local head']])
+})
+
 // The facts line's CI is the github gate's reading (latest run of each check), never a reduction of
 // the head's rollup: geonative-api#1868 at 4a41f0a held four failed `wip-check` runs of a draft
 // guard beside the passing runs of the re-triggered workflow, and read « CI failing » where the
