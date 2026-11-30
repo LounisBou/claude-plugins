@@ -3170,8 +3170,12 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' >/dev/null
   aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: un' >/dev/null
   # The agents' windows have rows too, so that what is read of each window is its role, not its row.
-  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Audit: un [a1b2c3]\n%s /opt/x/host --name Audit neutre : tm\n%s /opt/x/host --name Agent: one\n%s /opt/x/host --name Agent: two\n' \
-    "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" "$(pane_of 3 pane_tty)" "$(pane_of 4 pane_tty)" > "$WORK/ps-aih-pause.txt"
+  # Written on each server's own ttys: a new server may not get the ttys of the last one.
+  aih_pause_table() {
+    printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Audit: un [a1b2c3]\n%s /opt/x/host --name Audit neutre : tm\n%s /opt/x/host --name Agent: one\n%s /opt/x/host --name Agent: two\n' \
+      "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" "$(pane_of 3 pane_tty)" "$(pane_of 4 pane_tty)" > "$WORK/ps-aih-pause.txt"
+  }
+  aih_pause_table
   aih_pause() { # <ttys whose session is unread, comma-separated>: the exit code, then the close's stdout
     # AIHPAUSEPS: another process table; AIHENDAGENTS: the close's --end-agents; AIHENDDIES: an end
     # of the server that dies once it has killed it.
@@ -3213,6 +3217,7 @@ print(out.getvalue().strip())" "$1" 2>&1; }
   aih_reset
   aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' >/dev/null
   aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: un' >/dev/null
+  aih_pause_table
   check "a pause whose process table cannot be read refuses, the server kept and no auditor line printed" \
     "1|1|0|Orch: x⏎Audit: un⏎Audit: tm⏎Agent: one⏎Agent: two" \
     "$(AIHPAUSEPS="$WORK/no-such-ps-table.txt" AIHENDAGENTS=1 aih_pause none > "$WORK/aih-pause.out"; head -1 "$WORK/aih-pause.out")|$(grep -c "the process table cannot be read for $(pane_of 1 pane_tty) .*so whether an auditor runs there is not known: the server $AIHSRV was NOT ended" "$WORK/aih-pause.out")|$(grep -c '^auditor: ' "$WORK/aih-pause.out")|$(aih_bar)"
