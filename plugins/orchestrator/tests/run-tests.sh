@@ -13967,6 +13967,31 @@ check "--keep-tool mcp__pr-review keeps the pr-review plugins too; a coordinator
   "$(leanl --title 'Agent: x' --keep-tool mcp__pr-review | grep -c enabledPlugins)|$(orchv leanl --title 'Orch: x' --successor --no-remote-control --keep-tool mcp__pr-review | grep -c 'pr-review@m')|$(audl --auditor --title 'Audit: tm' | grep -c enabledPlugins)|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c enabledPlugins)"
 check "a missing install record turns no plugin off, and the spawn goes on" "0|1" \
   "$(CLAUDE_CONFIG_DIR="$WORK/leanconf-none" leanl --title 'Agent: x' | grep -c enabledPlugins)|$(CLAUDE_CONFIG_DIR="$WORK/leanconf-none" lean --title 'Agent: x' | grep -c '^launch=')"
+# The host does not load a plugin left on whose manifest depends on one turned off, and counts it
+# as an error of the load. `rolledeps` reads every manifest of this repository: with no argument it
+# prints an install record of those plugins and their dependencies; with a launch's settings, the
+# plugins left on that need one turned off.
+rolledeps() { "$py" - "$ROOT/.." "$@" <<'PYEOF'
+import glob, json, os, sys
+need = {}
+for path in glob.glob(os.path.join(sys.argv[1], "*", ".claude-plugin", "plugin.json")):
+    with open(path, encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    need[manifest["name"] + "@lounisbou"] = [
+        "%s@%s" % (dep["name"], dep.get("marketplace", "lounisbou")) if isinstance(dep, dict)
+        else dep if "@" in dep else dep + "@lounisbou" for dep in manifest.get("dependencies", [])]
+if len(sys.argv) == 2:
+    print(json.dumps({"plugins": {key: [] for key in set(need).union(*need.values())}}))
+else:
+    off = {key for key, on in json.loads(sys.argv[2]).get("enabledPlugins", {}).items() if on is False}
+    broken = sorted("%s needs %s" % (key, dep) for key, deps in need.items() if key not in off for dep in deps if dep in off)
+    print("%s:%s" % ("read" if off and any(need.values()) else "nothing read", ", ".join(broken)))
+PYEOF
+}
+DEPCONF="$WORK/depconf"; mkdir -p "$DEPCONF/plugins"
+rolledeps > "$DEPCONF/plugins/installed_plugins.json"
+check "no role leaves on a plugin whose dependency it turns off: orchestrator, agent" "read:|read:" \
+  "$(rolledeps "$(CLAUDE_CONFIG_DIR="$DEPCONF" orchv leanl --title 'Orch: x' --successor --no-remote-control | leansettings)")|$(rolledeps "$(CLAUDE_CONFIG_DIR="$DEPCONF" leanl --title 'Agent: x' | leansettings)")"
 check "the settings key for the host's own artifact switch is never passed, whatever the role" "0|0|0" \
   "$(leanl --title 'Agent: x' --keep-tool Artifact | grep -c enableArtifact)|$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c enableArtifact)|$(audl --auditor --title 'Audit: tm' | grep -c enableArtifact)"
 check "--account-connectors still merges into the same JSON, before the cuts" '{"remoteControlAtStartup":false,"enableAllProjectMcpServers":true,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0"}}' \
