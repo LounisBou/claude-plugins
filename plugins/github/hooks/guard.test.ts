@@ -1576,15 +1576,65 @@ test('an E2E "ran" rests on a Bash run this session observed in the checkout sin
   expect(background.deny).toContain('a background run is not observed')
 })
 
-// The host moves a foreground command past its timeout to the background: its answer is no error and names the task, and the run has not ended.
-test('an E2E "ran" is not observed from a foreground run the host moved to the background', async ($, on) => {
+// The host moves a foreground command to the background past its timeout, or on the person's word: its answer is no
+// error and names the task, and the run has not ended.
+const BASH_MOVED = { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' }
+const BASH_MOVES: Array<[string, Record<string, unknown>]> = [
+  ['past its timeout', { ...BASH_MOVED, timedOutAfterMs: 600_000 }],
+  ['by the person', { ...BASH_MOVED, backgroundedByUser: true }],
+]
+
+for (const [how, answered] of BASH_MOVES) {
+  test('an E2E "ran" is not observed from a foreground run the host moved to the background ' + how, async ($, on) => {
+    const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+    const seen = await world($, on, { git: { ...CLEAN, ...moved }, bashResult: { result: answered } })
+    await $.tool.call({ tool: 'Bash', command: 'npm run e2e', timeout: 600_000 })
+    const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e' })
+    expect(out.deny).toContain('a background run is not observed')
+    expect(recordRun(seen)).toBeUndefined()
+  })
+}
+
+// The line's last run decides: one that has not ended gives no record, and an earlier run does not stand in for it.
+const RELAUNCHES: Array<[string, Record<string, unknown>, unknown]> = [
+  ['moved there by the host', {}, { result: { ...BASH_MOVED, timedOutAfterMs: 600_000 } }],
+  ['asked in the background', { run_in_background: true }, { result: BASH_MOVED }],
+  ['written with pipefail and moved', { command: 'set -o pipefail; npm run e2e 2>&1 | tail -n 20' }, { result: BASH_MOVED }],
+]
+
+for (const [how, input, answer] of RELAUNCHES) {
+  test('an E2E "ran" is refused when the line ran again after a success and went to the background, ' + how, async ($, on) => {
+    const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+    const w: World = { git: { ...CLEAN, ...moved } }
+    const seen = await world($, on, w)
+    await $.tool.call({ tool: 'Bash', command: 'npm run e2e' })
+    w.bashResult = answer
+    await $.tool.call({ tool: 'Bash', command: 'npm run e2e', ...input })
+    for (const given of [{}, { result: 'pass' }]) {
+      const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e', ...given })
+      expect(out.deny).toContain('a background run is not observed')
+      expect(out.deny).toContain('nor on an earlier run')
+    }
+    expect(recordRun(seen)).toBeUndefined()
+    // Run again to its end, the line is the last run once more.
+    w.bashResult = undefined
+    await $.tool.call({ tool: 'Bash', command: 'npm run e2e' })
+    const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e' })
+    expect(out.deny).toBeUndefined()
+    expect(recordRun(seen)![9]).toBe('pass')
+  })
+}
+
+// A background call the host refused started nothing: the run before it is still the line's last.
+test('a background call that was refused leaves the line\'s earlier run as its last', async ($, on) => {
   const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
-  const bashResult = { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1', timedOutAfterMs: 600_000 } }
-  const seen = await world($, on, { git: { ...CLEAN, ...moved }, bashResult })
-  await $.tool.call({ tool: 'Bash', command: 'npm run e2e', timeout: 600_000 })
-  const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e' })
-  expect(out.deny).toContain('a background run is not observed')
-  expect(recordRun(seen)).toBeUndefined()
+  const w: World = { git: { ...CLEAN, ...moved } }
+  const seen = await world($, on, w)
+  await $.tool.call({ tool: 'Bash', command: 'npm run e2e' })
+  w.bashResult = { result: 'rejected', isError: true }
+  await $.tool.call({ tool: 'Bash', command: 'npm run e2e', run_in_background: true })
+  await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e' })
+  expect(recordRun(seen)![9]).toBe('pass')
 })
 
 test('an E2E "ran" observes a whole `set -o pipefail; <cmd> 2>&1 | tail -n <N>` line as <cmd>, and only that form of pipe', async ($, on) => {
