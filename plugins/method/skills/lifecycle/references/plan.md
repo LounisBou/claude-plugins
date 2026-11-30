@@ -2,7 +2,7 @@
 
 ## The spec
 
-Free prose plus one section the plan and review read, `## Goals`: a numbered list, one measurable
+Free prose plus a `## Goals` section the plan and review read: a numbered list, one measurable
 outcome each.
 
 ## The plan

@@ -14,7 +14,7 @@ _Free answer_ : <or answer in your own words>
 _Recommendation_ : A — <why it beats the others>
 ```
 
-- Two to five choices, A to E, each a different piece of work, not shades of one.
+- Two to five choices, A to E, each a different piece of work.
 - The free answer is always open, never opening on a lone letter.
 - Write for a reader with nothing open: name each thing in plain words, never by a code name, a
   row or a pull request alone, and say what each choice changes for him.

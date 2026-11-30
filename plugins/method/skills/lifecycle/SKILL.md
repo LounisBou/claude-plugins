@@ -8,7 +8,7 @@ description: The development method every role follows - the lifecycle, definiti
 ## The lifecycle
 
 1. **Spec.** What and why, with its `## Goals`, settled with the operator first.
-2. **Plan.** One file per phase (`references/plan.md`).
+2. **Plan** (`references/plan.md`).
 3. **Implementation.** Per step: a failing test first, the code, the gate and its exit code read,
    one commit.
 4. **Review on evidence.** By a session that did not write the code; a result without the
@@ -17,13 +17,18 @@ description: The development method every role follows - the lifecycle, definiti
 
 ## Self-review
 
-Once the gate is green, before the pull request opens, the implementer reads its own diff against
-`origin/<base>` once, alone, and fixes what it finds. It launches no reader: the separate review is the only one.
+Gate green, before the pull request opens, the implementer reads its diff against
+`origin/<base>` once and fixes what it finds, launching no reader.
 
 ## Done means ready
 
 A pull request is done when the github ready gate puts `Ready` at its head; `pr-readiness` says
 what is missing.
+
+## Defects
+
+A defect within the request or its objective is fixed, not just recorded; outside it, ask the
+operator, proposing the fix. His saying the work in hand is wrong orders the fix.
 
 ## Consent
 
