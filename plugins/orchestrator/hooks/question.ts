@@ -33,7 +33,7 @@ import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { replicate, resendReplicas, sendReply } from './remote-asked.ts'
 
-type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'ui'>
+type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'ui' | 'prompt'>
 
 export const ASK_TOOL = 'ask'
 
@@ -333,16 +333,16 @@ async function settleWindow($: Host<'env' | 'fs' | 'plugin' | 'process'>, sessio
 }
 
 /** Its session ended, or handed over with no successor: its open questions are withdrawn by it, with why. Answers the objects withdrawn. */
-export async function withdrawAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, session: string, why: string, now: Date = new Date()): Promise<Asked[]> {
+export async function withdrawAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, session: string, why: string, now: Date = new Date()): Promise<Asked[]> {
   return withdrawWhere($, entry => entry.sender.session === session, why, now)
 }
 
 /** Questions moved to a successor by its name alone that no session of that name runs: withdrawn by their asker, as its end would. */
-export async function withdrawAskedIds($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, ids: readonly string[], why: string, now: Date = new Date()): Promise<Asked[]> {
+export async function withdrawAskedIds($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, ids: readonly string[], why: string, now: Date = new Date()): Promise<Asked[]> {
   return ids.length === 0 ? [] : withdrawWhere($, entry => entry.sender.session === '' && ids.includes(entry.id), why, now)
 }
 
-async function withdrawWhere($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, takes: (entry: Asked) => boolean, why: string, now: Date): Promise<Asked[]> {
+async function withdrawWhere($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, takes: (entry: Asked) => boolean, why: string, now: Date): Promise<Asked[]> {
   const at = now.toISOString()
   const withdrawn: Asked[] = []
   for (const id of await openAskedIds($, takes)) {
@@ -398,7 +398,7 @@ export async function claimAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pr
  * The asker's turn ended: each question claimed in it is answered in its tab with his words,
  * unless the turn's operator wait keeps it (`kept`): then it is open again, drawn again.
  */
-export async function settleClaimed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, kept: readonly string[], now: Date = new Date()): Promise<void> {
+export async function settleClaimed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, kept: readonly string[], now: Date = new Date()): Promise<void> {
   const at = now.toISOString()
   const session = await $.session.id()
   await changeOpenAsked($, session, entry => {
@@ -424,7 +424,7 @@ async function openAskedIds($: Host<'env' | 'fs'>, takes: (entry: Asked) => bool
 // One question asked here closed by the module through `closeRound`, read again under its lock and
 // left as it is unless still open and selected by `takes`. A write that fails is one log line, so
 // the others still close. Answers the object closed, or null.
-async function closeOwnAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, id: string, takes: (entry: Asked) => boolean, at: string, plan: (entry: Asked) => Plan): Promise<Asked | null> {
+async function closeOwnAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, id: string, takes: (entry: Asked) => boolean, at: string, plan: (entry: Asked) => Plan): Promise<Asked | null> {
   try {
     // Its asker closes it: nothing is sent, so the closer's name is never read.
     const me: Me = { session: await $.session.id(), name: '', role: '' }
@@ -741,7 +741,7 @@ async function journalAnswer($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
  * what its steps said, the refusal, or null; a write that fails throws.
  */
 export async function closeRound(
-  $: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, path: string, decide: (current: string | undefined) => Plan | { error: string } | null, me: Me, at: string,
+  $: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, path: string, decide: (current: string | undefined) => Plan | { error: string } | null, me: Me, at: string,
   written?: () => Promise<void>,
 ): Promise<{ plan: Plan; said: string[] } | { error: string } | null> {
   const held: { plan: Plan | { error: string } | null } = { plan: null }
@@ -796,7 +796,7 @@ export async function clearFailed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
 
 // The answer sent to its asker by message — its session while it has a row here (two sessions may
 // share a name), else its name: the host's reason when it is not delivered, else null.
-async function sendSettled($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, done: Plan, me: Me): Promise<string | null> {
+async function sendSettled($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, done: Plan, me: Me): Promise<string | null> {
   const live = done.asker.session !== '' && sessionKey(done.asker.session) in await readSessions($)
   const sent = await $.session.send({ to: live ? { sessionId: done.asker.session } : done.asker.name, text: settledMessage(done.entry, me) })
   return sent?.isDelivered ? null : sent?.reason ?? 'no answer'

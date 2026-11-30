@@ -643,7 +643,7 @@ export async function publishUnattended($: Host<'clock' | 'env' | 'fs' | 'proces
 // files of the dead and the empty ones are removed as they are met — $.fs has
 // no remove, rm does — so the store does not grow with every session the
 // machine ever ran.
-export async function readSessions($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>): Promise<Record<string, SessionRow>> {
+export async function readSessions($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<Record<string, SessionRow>> {
   return (await readStore($)).rows
 }
 
@@ -662,7 +662,7 @@ function droppedReason(text: string, row: SessionRow | null, alive: StoreRead['a
   return listed ? `stale pid ${row.pid}: exiting, or no longer${where}` : `stale pid ${row.pid}: not running${where}`
 }
 
-async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>): Promise<StoreRead> {
+async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<StoreRead> {
   const dir = `${await storeOf($)}/sessions`
   let entries: { name: string; kind: string; mtimeMs?: number }[]
   try {
@@ -722,7 +722,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
 // session not yet measured (a successor an entry was moved to) has no row and is not gone. An
 // entry naming no session, or from another machine, is not judged. A sweep that fails is one log
 // line and the read goes on.
-async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, removed: ReadonlyMap<string, LearntSuccessor | null>): Promise<void> {
+async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, removed: ReadonlyMap<string, LearntSuccessor | null>): Promise<void> {
   try {
     const senders = new Set<string>()
     for (const { entry } of await readRound($)) {
@@ -1594,24 +1594,58 @@ export async function closesItself($: Host<'env' | 'fs'>, id: string): Promise<b
   return !!(await coordinatorAddress($))?.local && await shownToCoordinator($, id)
 }
 
+// Whether the coordinator on this machine is the session the module runs in: the address is its
+// session id, else the process its record names is, in the host's registry, this session.
+async function coordinatorIsSelf($: Host<'env' | 'fs'>, to: CoordinatorTo, own: string): Promise<boolean> {
+  if (typeof to !== 'string') return to.sessionId === own
+  try {
+    const record: unknown = JSON.parse(String(await $.fs.read(`${await stateDir($)}/coordinator.json`)))
+    const pid = isRecord(record) ? String(record['pid'] ?? '') : ''
+    if (!/^\d+$/.test(pid)) return false
+    return registryRecord(String(await $.fs.read(`${await configDir($)}/sessions/${pid}.json`)))?.sessionId === own
+  } catch {
+    return false
+  }
+}
+
+// A settled notice to this very session, which the host refuses as a message: submitted to it, as
+// the pane's answers are. Not awaited: the host takes a prompt once the session is idle, and this
+// may run in a hook of a turn. A prompt dropped or refused is one log line.
+function submitSettledNotice($: Host<'env' | 'fs' | 'plugin' | 'process' | 'prompt'>, id: string, text: string): void {
+  void (async () => $.prompt.submit({ text }))()
+    .then(taken => taken && typeof taken === 'object' && 'drop' in taken && taken.drop ? `the host dropped it: ${String(taken.drop)}` : null,
+      (err: unknown) => messageOf(err))
+    .then(failed => failed === null ? undefined : logLine($, 'supervision', `round: the settled notice of ${id} was not submitted to this session: ${failed}`))
+    .catch(() => undefined)
+}
+
 // The settled entries told to the coordinator on this machine, one message each, while time is
 // left before `until`: a notice that does not fit, is refused or throws is one log line.
-export async function tellSettled($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>, settled: readonly Settled[], until = Infinity): Promise<void> {
+export async function tellSettled($: Host<'env' | 'fs' | 'plugin' | 'process' | 'prompt' | 'session'>, settled: readonly Settled[], until = Infinity): Promise<void> {
   if (settled.length === 0) return
   let to: CoordinatorTo
   let name: string
+  let own: string
+  let isSelf: boolean
   try {
     const coordinator = await coordinatorAddress($)
     if (!coordinator?.local) return
     to = coordinator.to
     name = coordinator.name
+    own = await $.session.id()
+    isSelf = await coordinatorIsSelf($, to, own)
   } catch (err) {
     await logLine($, 'supervision', `round: ${messageOf(err)}`)
     return
   }
+  const asker = isSelf ? own : typeof to === 'string' ? null : to.sessionId
   for (const { entry, answer } of settled) {
     // A question the coordinator asked itself: its answer reaches it as the asker, never as a notice.
-    if ((typeof to !== 'string' && entry.session === to.sessionId) || entry.from === name) continue
+    if (entry.session === asker || entry.from === name) continue
+    if (isSelf) {
+      submitSettledNotice($, entry.id, settledText(entry, answer))
+      continue
+    }
     try {
       // No bound given, the caller's own deadline holds the sends.
       const left = until - Date.now()
@@ -1725,7 +1759,7 @@ async function clockNow($: Host<'clock'>): Promise<number> {
 // successor's name, other than its predecessor's, stands for it. A process table that could not be
 // read judges no record dead, as the store's read keeps its rows. One moved by name alone that no
 // live record takes is closed (closeUnhosted). The answer is the entries' ids.
-async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, entries: readonly RoundEntry[], rows: Record<string, SessionRow>, alive: StoreRead['alive'], asked: ReadonlySet<string> = new Set()): Promise<Set<string>> {
+async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, entries: readonly RoundEntry[], rows: Record<string, SessionRow>, alive: StoreRead['alive'], asked: ReadonlySet<string> = new Set()): Promise<Set<string>> {
   const wanted = entries.filter(entry => entry.status === 'open' && entry.movedFrom && !entry.origin && !(entry.session !== '' && sessionKey(entry.session) in rows))
   const hosted = new Set<string>()
   if (wanted.length === 0) return hosted
@@ -1771,7 +1805,7 @@ async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 // withdrawn here, by the sender, as a gone sender's are. Judged only on a registry listed: a
 // listing that failed closes nothing, and a process table that could not be read takes every
 // record of that name as live.
-async function closeUnhosted($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, orphans: readonly RoundEntry[], asked: ReadonlySet<string> = new Set()): Promise<void> {
+async function closeUnhosted($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, orphans: readonly RoundEntry[], asked: ReadonlySet<string> = new Set()): Promise<void> {
   if (orphans.length === 0) return
   try {
     const ids = new Set(orphans.map(entry => entry.id))
@@ -1847,7 +1881,7 @@ export function olderQuestionText(id: string, done: 'not entered' | 'withdrawn')
 // this machine by a message, one of another machine by an answer on the line its ask came by,
 // which clears its wait there. Written before it is told, so a notice is never sent twice; a
 // notice not delivered, or a failure, is one log line.
-async function withdrawOlder($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, round: readonly { path: string; entry: RoundEntry }[]): Promise<void> {
+async function withdrawOlder($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, round: readonly { path: string; entry: RoundEntry }[]): Promise<void> {
   for (const { path, entry } of round) {
     if (entry.kind !== 'operator' || entry.status !== 'open') continue
     try {
@@ -2895,7 +2929,7 @@ type RelayArgs = { answer: string; turnId: unknown; inFlight: readonly string[] 
 // started since the held end, a try writes no wait of its own and sends no key this module already
 // delivered (relayMemory). Bounded per try by the caller at the first, by RELAY_BOUND_MS at the
 // next, a try past it going on; the first try's outbox is the caller's to flush, a later one's here.
-async function relayTurnEndTried($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, args: RelayArgs,
+async function relayTurnEndTried($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, args: RelayArgs,
   outbox: Outgoing[], attempt = 1): Promise<void> {
   const sessionId = await $.session.id().catch(() => 'unknown')
   let why: string | null
@@ -2977,7 +3011,7 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
 // Returns why this try sent nothing when a later one may (its own name not read in time, no
 // orchestrator found, the send refused), for relayTurnEndTried; null when nothing is left to send.
 // Each agent branch that sends nothing on purpose says so in one line.
-export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, answer: string, turnId: unknown, inFlight: readonly string[] | null = null, reason: string = 'answer',
+export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, answer: string, turnId: unknown, inFlight: readonly string[] | null = null, reason: string = 'answer',
   declared: { wait: DeclaredWait | null; handedOver: boolean } = { wait: null, handedOver: false }, outbox: Outgoing[] = [], held: HeldTurnEnd = { turn: relayMemory.turns }): Promise<string | null> {
   const sessionId = await $.session.id()
   // The deliveries counted when this try starts: one of its state made since, by another try, is its own.
@@ -3170,7 +3204,7 @@ async function markRelayed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
 }
 
 // The session's open entries moved to the successor that confirmed the takeover, within the bound.
-async function handOver($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, sessionId: string, successor: LearntSuccessor): Promise<void> {
+async function handOver($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, successor: LearntSuccessor): Promise<void> {
   const until = Date.now() + RELAY_BOUND_MS
   const done = await withDeadline(moveToSuccessor($, sessionId, successor), RELAY_BOUND_MS)
   if (isDegradedPass(done)) await logLine($, 'supervision', `round: did not finish within ${RELAY_BOUND_MS} ms`)
@@ -3269,7 +3303,7 @@ export const HANDED_ON = 'its sender handed over: the successor works on'
 // coordinator on this machine was shown is closed instead, its answer « withdrawn: <why> », and returned so the caller tells it once
 // every write is done. Each withdrawal is one log line; one that cannot be written is one too,
 // and the relay goes on.
-async function withdrawStale($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, sessionId: string, current: string | null, why: string, kept?: (entry: RoundEntry) => boolean): Promise<Settled[]> {
+async function withdrawStale($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, current: string | null, why: string, kept?: (entry: RoundEntry) => boolean): Promise<Settled[]> {
   const settled: Settled[] = []
   for (const { path, entry } of await readRound($)) {
     if (entry.session !== sessionId || entry.status !== 'open' || entry.id === current || kept?.(entry)) continue
@@ -3527,7 +3561,7 @@ async function readSuccessor($: Host<'env' | 'fs'>, sessionId: string): Promise<
 // theirs and the status stays open. The successor's own fingerprint is left as it is. Each move
 // is one log line; one that cannot be written is one too, and the others go on. A closing
 // proposal is withdrawn instead (HANDED_ON): the one settlement the coordinator is told of.
-async function moveToSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, sessionId: string, successor: LearntSuccessor): Promise<Settled[]> {
+async function moveToSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, successor: LearntSuccessor): Promise<Settled[]> {
   // A successor the registry did not name alone at its « takeover confirmed » is looked up again:
   // its record may have landed since. One still unnamed is drawn on its name (hostedSuccessors).
   const session = successor.session ?? (await registeredSession($, successor.name, '', { exclude: sessionId, pid: successorPid(successor) }))?.sessionId ?? ''
@@ -3680,7 +3714,7 @@ export async function flushOutbox($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
 // acknowledged to its sender. The same entry sent again, its wait's start unchanged, is never
 // entered twice, whatever became of it since: it is acknowledged again, its first acknowledgment
 // having been lost. Anything else is one log line.
-async function receiveAsk($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, delivery: Delivery, asked: { entry: RoundEntry; machine: string } | null): Promise<{ consumed: string }> {
+async function receiveAsk($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, delivery: Delivery, asked: { entry: RoundEntry; machine: string } | null): Promise<{ consumed: string }> {
   const from = peerAddress(delivery)
   if (!asked || !from) {
     await logLine($, 'supervision', `receive: a remote question was refused (${delivery.body.length} characters${from ? '' : ', no sender address'})`)
@@ -3837,7 +3871,7 @@ async function receiveAnswerAck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 }
 
 // An event line's acknowledgment (remote-round.ts), dispatched by the event it takes.
-async function receiveQAck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, ack: QAck | null, from: string | null, fromName: string | null): Promise<{ consumed: string }> {
+async function receiveQAck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, ack: QAck | null, from: string | null, fromName: string | null): Promise<{ consumed: string }> {
   if (ack?.of === 'asked') return receiveAskedAck($, from, ack)
   if (ack?.of === 'reply') return receiveReplyAck($, from, fromName, ack)
   return ack?.of === 'answer' ? receiveAnswerAck($, ack) : receiveAck($, ack)
@@ -3924,7 +3958,7 @@ async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>
 // changes. Only the peer whose address the entry came from (origin.address) can withdraw it, and
 // the words the message quotes are a peer's, never the operator's consent: they are not passed on.
 // Consumed whatever it holds, the line being the module's own.
-async function receiveWithdrawal($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, withdrawal: NonNullable<ReturnType<typeof parseWithdrawal>>, from: string | null): Promise<{ consumed: string } | null> {
+async function receiveWithdrawal($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, withdrawal: NonNullable<ReturnType<typeof parseWithdrawal>>, from: string | null): Promise<{ consumed: string } | null> {
   if (await ownRole($) !== 'coordinator') return null
   try {
     const blocks = cleanBlocks(withdrawal.blocks)
@@ -4003,7 +4037,7 @@ export async function readOldRemoteRows($: Host<'env' | 'fs' | 'plugin' | 'proce
 // the stamp's refresh (DECK_REFRESH_MS) is the machine's, not each session's. Bounded by its
 // callers and never a failure of theirs: a deck that cannot be written is one log line, and the
 // next change writes it.
-export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>): Promise<void> {
+export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<void> {
   const state = await dataDir($)
   const local = await readSessions($)
   const chainDir = `${state}/chains`
@@ -4057,7 +4091,7 @@ const USAGE_ROLES: ReadonlySet<string> = new Set(['coordinator', 'orchestrator',
 
 // Starts the read when none runs, and answers the running one: its promise never rejects. A
 // hook never awaits it; a test does, with its own clock.
-export function refreshUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, clock: () => number = Date.now): Promise<void> {
+export function refreshUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, clock: () => number = Date.now): Promise<void> {
   if (!usageRead) {
     usageRead = readOwnUsage($, clock)
       .then(async published => { if (published) await writeDeck($) })
@@ -4168,7 +4202,7 @@ async function readAppended($: Host<'fs' | 'process'>, book: UsageBook, path: st
   ingest(book, path, offset, read.text, read.consumed)
 }
 
-async function refreshDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, bound = RELAY_BOUND_MS): Promise<void> {
+async function refreshDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, bound = RELAY_BOUND_MS): Promise<void> {
   // Detached: the hook goes on, and the read writes the row and the deck again when it is done.
   void refreshUsage($)
   try {
@@ -4181,7 +4215,7 @@ async function refreshDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
 
 // The deck and the remote coordinator's row said again, for a change of the session's row that no turn end made
 // (the module's tick, ledger.ts): bounded, and never a failure of the caller's.
-export async function refreshRowAndDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, sessionId: string): Promise<void> {
+export async function refreshRowAndDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string): Promise<void> {
   try {
     const sent = await withDeadline(sendRow($, sessionId), RELAY_BOUND_MS)
     if (isDegradedPass(sent)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)

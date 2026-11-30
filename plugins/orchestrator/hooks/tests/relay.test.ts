@@ -1842,6 +1842,98 @@ test('a close its owner makes reaches an open replica, and the coordinator here 
   expect(only(told).text).toContain(`(entry ${id}) — moot now`)
 })
 
+// The coordinator's own module reads the settle: the host refuses a message to oneself. Its record's
+// pid, in the host's registry, names the session the module runs in.
+function recordedAsSelf(fx: ReturnType<typeof fake>, name = 'Coord: ops [abc]') {
+  fx.files.set(RECORD, JSON.stringify({ name, tty: '/dev/ttys9', pid: 7001 }))
+  fx.files.set(`${HOME}/.claude/sessions/7001.json`, JSON.stringify({ pid: 7001, sessionId: 's-coord', name: 'Coord: ops' }))
+  const submitted: string[] = []
+  fx.dollar.prompt.submit = async (args: { text: string }) => { submitted.push(args.text); return undefined }
+  const send = fx.dollar.session.send
+  fx.dollar.session.send = async (args: Parameters<World['session']['send']>[0]): Promise<SessionSendResult> => {
+    const self = typeof args.to === 'string' ? args.to === name : args.to.sessionId === 's-coord'
+    return self ? { isDelivered: false, reason: `'${name}' is this session itself` } : send(args)
+  }
+  return submitted
+}
+const settleLoop = () => new Promise<void>(resolve => { setTimeout(resolve, 0) })
+
+test("a settle read by another session's module is sent to the coordinator its record's pid names, and submitted nowhere", async () => {
+  const chains = mounted()
+  const fx = fake()
+  fx.files.set(RECORD, JSON.stringify({ name: 'Coord: ops [abc]', tty: '/dev/ttys9', pid: 7001 }))
+  fx.files.set(`${HOME}/.claude/sessions/7001.json`, JSON.stringify({ pid: 7001, sessionId: 's-coord', name: 'Coord: ops' }))
+  const submitted: string[] = []
+  fx.dollar.prompt.submit = async (args: { text: string }) => { submitted.push(args.text); return undefined }
+  withAsked(fx)
+  fx.files.set(LISTED, JSON.stringify(['q-mine']) + '\n')
+  await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+  await settleLoop()
+  expect(fx.sent.filter(s => s.text.startsWith('[module] Settled')).map(s => s.to)).toEqual(['Coord: ops [abc]'])
+  expect(submitted).toEqual([])
+})
+
+for (const [label, name] of [['with its reference', 'Coord: ops [abc]'], ['by its bare name', 'Coord: ops']] as const) {
+  test(`a settle read by the coordinator's own module, recorded ${label}, is submitted to that session and sent to nobody`, async () => {
+    const { chains, sender, coordinator, id } = await askedRemotely()
+    const submitted = recordedAsSelf(coordinator, name)
+    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+    coordinator.files.set(LISTED, JSON.stringify([id]))
+    await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+    await settleLoop()
+    expect(submitted).toEqual([expect.stringContaining(`(entry ${id}) — moot now`)])
+    expect(coordinator.sent.filter(s => s.text.startsWith('[module] Settled'))).toEqual([])
+    expect(coordinator.logged.filter(l => l.includes('settled notice'))).toEqual([])
+  })
+}
+
+for (const [label, submit, said] of [
+  ['dropped', async () => ({ drop: 'the session is ending' }), 'the host dropped it: the session is ending'],
+  ['refused', async () => { throw new Error('no prompt taken') }, 'no prompt taken'],
+] as const) {
+  test(`a settled notice to this session the host ${label} is one log line, the settle read all the same`, async () => {
+    const { chains, sender, coordinator, id } = await askedRemotely()
+    recordedAsSelf(coordinator)
+    coordinator.dollar.prompt.submit = submit
+    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+    coordinator.files.set(LISTED, JSON.stringify([id]))
+    await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+    await settleLoop()
+    expect(coordinator.logged.filter(l => l.endsWith(`| round: the settled notice of ${id} was not submitted to this session: ${said}`)).length).toBe(1)
+    expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn' })
+  })
+}
+
+test('a settled notice does not wait for the turn that takes it: the delivery is consumed while the prompt is queued', async () => {
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  recordedAsSelf(coordinator)
+  coordinator.dollar.prompt.submit = () => new Promise<never>(() => undefined)
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  const consumed = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  expect(typeof consumed.consumed).toBe('string')
+})
+
+test('a question the coordinator asked itself, withdrawn as its session ends, is no settled notice to it', async () => {
+  const chains = mounted()
+  // The asker is named without the reference the coordinator's record carries.
+  const coordinator = coordinatorMachine({ name: 'Coord: ops' })
+  coordinator.dollar.ui.log = () => undefined
+  const submitted = recordedAsSelf(coordinator)
+  askTurnStarted()
+  const asked = await callAsk(coordinator.dollar, { tool: 'mcp__orchestrator__ask', ...ASKED_FIELDS })
+  const id = /Asked as (q-\S+?):/.exec(asked.result)![1]!
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  await drive(chains, 'session.end', coordinator.dollar, { sessionId: 's-coord' })
+  await settleLoop()
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn' })
+  expect(submitted).toEqual([])
+  expect(coordinator.logged.filter(l => l.includes('settled notice'))).toEqual([])
+})
+
 test('a push arms its own resend: the timer sends it again 30 s on, with no turn of the asker\'s ending', async () => {
   forgetResendTimer()
   const { sender, id } = await askedRemotely()
