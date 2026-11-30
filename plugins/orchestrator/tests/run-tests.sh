@@ -11090,30 +11090,25 @@ else
   echo "  skip the conf is not loaded: no tmux"
 fi
 
-echo "== iterm-agents: no gesture leaves a home server's pane in copy-mode =="
-# In copy-mode a pane's display stops while its program runs on. A client in a pty of its own is
-# typed the mouse reports a terminal sends. tmux reads a client's input in order, so each run ends
-# on a gesture whose effect is waited for (another window, shown): what came before it is done.
-if command -v tmux >/dev/null 2>&1; then
-  cat > "$WORK/gesture.py" <<'PY'
-# gesture.py <server> <gesture>... : each typed to a client of its own, attached to the session
-# `home` in 80x24 (the tab bar is row 24). Prints the window shown, once it is `two` or 10 s on.
-import fcntl, os, pty, struct, subprocess, sys, termios, threading, time
+echo "== iterm-agents: no gesture leaves a home server's pane frozen in copy-mode =="
+# The mouse stays on, so the wheel and a drag open tmux's copy mode on a pane whose program asks
+# for no mouse, and there the display stops while the program runs on: every view the mouse opened
+# has to end. A client in a pty of its own is typed the reports a terminal sends, one at a time,
+# each effect waited for. Real throwaway servers under the suite's own tmux directory; a view's
+# watch reads @view_idle, brought down to a second once the conf is loaded.
+case "$(command -v tmux >/dev/null 2>&1 && tmux -V)" in
+  "")
+    skip_case "no gesture leaves a home server's pane frozen in copy-mode" "no tmux" ;;
+  "tmux 2."*|"tmux 3."[0-3]|"tmux 3."[0-3][a-z])
+    skip_case "no gesture leaves a home server's pane frozen in copy-mode" "$(tmux -V): measured from 3.4" ;;
+  *)
+  cat > "$WORK/gclient.py" <<'PY'
+# gclient.py <server> <capture>: a client of its own on the session `home`, in 80x24 (the tab bar
+# is row 24). Each line read is typed to it, escapes decoded, `cut` kills it as a lost link does;
+# what tmux sends its terminal is appended to <capture>.
+import codecs, fcntl, os, pty, struct, sys, termios, threading, time
 
-server = sys.argv[1]
-
-
-def tmux(*args):
-    return subprocess.run(['tmux', '-L', server, *args], capture_output=True, text=True, timeout=10).stdout.strip()
-
-
-def waited(done):
-    for _ in range(100):
-        if done():
-            return
-        time.sleep(0.1)
-
-
+server, capture = sys.argv[1:3]
 pid, fd = pty.fork()
 if pid == 0:
     os.environ['TERM'] = 'xterm-256color'
@@ -11121,99 +11116,261 @@ if pid == 0:
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
 
 
+# Read as it comes, as a terminal does: with output waiting, tmux holds a redraw back, and drops a
+# clipboard it sets meanwhile.
 def drain():
-    while True:
-        try:
-            if not os.read(fd, 65536):
+    with open(capture, 'ab', buffering=0) as out:
+        while True:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
                 return
-        except OSError:
-            return
+            if not data:
+                return
+            out.write(data)
 
 
 threading.Thread(target=drain, daemon=True).start()
-waited(lambda: tmux('list-clients'))
-time.sleep(0.5)
-
-
-def report(button, col, row, end='M'):
-    os.write(fd, ('\x1b[<%d;%d;%d%s' % (button, col, row, end)).encode())
+for line in iter(sys.stdin.buffer.readline, b''):
+    if line == b'cut\n':
+        break
+    os.write(fd, codecs.escape_decode(line[:-1])[0])
     time.sleep(0.05)
-
-
-for gesture in sys.argv[2:]:
-    kind, *at = gesture.split(':')
-    at = [int(n) for n in at]
-    if kind == 'wheelup':
-        for _ in range(3):
-            report(64, *at)
-    elif kind in ('drag', 'hold'):  # hold: a drag whose release never arrives
-        c1, r1, c2, r2 = at
-        report(0, c1, r1)
-        report(32, (c1 + c2) // 2, (r1 + r2) // 2)
-        report(32, c2, r2)
-        if kind == 'drag':
-            report(0, c2, r2, 'm')
-    elif kind in ('click', 'double'):
-        for _ in range(2 if kind == 'double' else 1):
-            report(0, *at)
-            report(0, *at, 'm')
-    elif kind == 'next':  # C-b n, read in copy-mode too
-        os.write(fd, b'\x02n')
-    time.sleep(0.7)  # past tmux's double-click time, and a double click's own delay
-waited(lambda: tmux('display', '-p', '-t', 'home:', '#{window_name}') == 'two')
-print(tmux('display', '-p', '-t', 'home:', '#{window_name}'))
 os.kill(pid, 9)
 os.waitpid(pid, 0)
 PY
-  GSRV="suite-gesture-$$"
-  gsrv() { env -u TMUX -u TMUX_PANE tmux -u -L "$GSRV" "$@"; }
-  # A home server on the conf `$1`, window `one` running `$2`, window `two` beside it.
-  gstart() {
-    gsrv kill-server 2>/dev/null
-    gsrv -f "$1" new-session -d -s home -n one -x 80 -y 24 "$2" 2>/dev/null
-    gsrv new-window -d -t home: -n two 'sleep 60' 2>/dev/null
-    local i=0; while [ -z "$(gsrv capture-pane -p -t home:one 2>/dev/null | tr -d '[:space:]')" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  GSRV="suite-gesture-$$"; GCAP="$WORK/gesture.bytes"; GGOT="$WORK/gesture.read"; GPID=''
+  # EDITOR names vi, as an operator's may: tmux then starts with the vi keys, and the conf decides.
+  gsrv() { env -u TMUX -u TMUX_PANE EDITOR=vi VISUAL=vi tmux -u -L "$GSRV" "$@"; }
+  gf() { gsrv display -p -t "${2:-home:one}" "$1" 2>/dev/null; }
+  gmode() { gf '#{pane_in_mode}' "${1:-}"; }
+  gwindow() { gf '#{window_name}' home:; }
+  # gwait <value> <command...>: the command's output once it reads <value>, or what it reads 10 s on.
+  gwait() { local want=$1 got i=0; shift; while got=$("$@"); [ "$got" != "$want" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; printf '%s' "$got"; }
+  gtype() { printf '%s\n' "$1" >&8; }
+  gcut() { [ -n "$GPID" ] || return 0; gtype cut; exec 8>&-; wait "$GPID" 2>/dev/null; GPID=''; }
+  gattach() {
+    : > "$GCAP"; rm -f "$WORK/gesture.in"; mkfifo "$WORK/gesture.in"
+    env -u TMUX -u TMUX_PANE python3 -I "$WORK/gclient.py" "$GSRV" "$GCAP" < "$WORK/gesture.in" >/dev/null 2>&1 &
+    GPID=$!
+    exec 8> "$WORK/gesture.in"
+    local i=0; while { [ -z "$(gsrv list-clients 2>/dev/null)" ] || [ ! -s "$GCAP" ]; } && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+    sleep 0.5
   }
-  gesture() { env -u TMUX -u TMUX_PANE python3 -I "$WORK/gesture.py" "$GSRV" "$@"; }
-  gmode() { gsrv display -p -t home:one '#{pane_in_mode}' 2>/dev/null; }
-  # A program that asks for no mouse, with lines above it to scroll back to.
-  GPLAIN='seq 1 100; echo marker words here; exec cat'
+  # A home server on the conf `$1`, window `one` running `$2`, window `two` beside it, one client.
+  gstart() {
+    gcut; gsrv kill-server 2>/dev/null; : > "$GGOT"
+    gsrv -f "$1" new-session -d -s home -n one -x 80 -y 24 "$2" >/dev/null 2>&1
+    gsrv new-window -d -t home: -n two 'sleep 120' 2>/dev/null
+    gsrv set-option -g @view_idle 1 2>/dev/null
+    local i=0; while [ -z "$(gsrv capture-pane -p -t home:one 2>/dev/null | tr -d '[:space:]')" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    gattach
+  }
+  # The reports of a terminal in SGR mode: <button> <column> <row>, M a press or a move, m a release.
+  greport() { gtype "\\x1b[<$1;$2;$3${4:-M}"; }
+  gwheelup() { greport 64 "$1" "$2"; greport 64 "$1" "$2"; greport 64 "$1" "$2"; }
+  gwheeldown() { local n; for n in 1 2 3 4 5 6; do greport 65 "$1" "$2"; done; }
+  ghold() { greport 0 "$1" "$2"; greport 32 "$(( ($1 + $3) / 2 ))" "$(( ($2 + $4) / 2 ))"; greport 32 "$3" "$4"; }
+  gdrag() { ghold "$@"; greport 0 "$3" "$4" m; }
+  gclick() { greport "${3:-0}" "$1" "$2"; greport "${3:-0}" "$1" "$2" m; }
+  # Past tmux's double-click time: within it, tmux 3.4 reads a press elsewhere as a second click.
+  gapart() { sleep 0.5; }
+  # What the program writes with no key of the user's: straight onto its own terminal.
+  gwrite() { printf '\r\n%s\r\n' "$1" > "$(gf '#{pane_tty}')"; }
+  # The last text tmux set the client's clipboard to (OSC 52), its first two lines.
+  gclipboard() {
+    python3 -I -c 'import base64, re, sys
+found = re.findall(rb"\x1b\]52;[^;]*;([A-Za-z0-9+/=]+)(?:\x07|\x1b\\)", open(sys.argv[1], "rb").read())
+sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP" | head -n 2 | paste -sd, -
+  }
+  gcopied() { printf '%s|%s' "$(gsrv show-buffer 2>/dev/null | head -n 2 | paste -sd, -)" "$(gclipboard)"; }
+  gdrawn() { LC_ALL=C grep -qaF -- "$1" "$GCAP" && echo drawn || echo "not drawn"; }
+  gread() { paste -sd'|' - < "$GGOT"; }
+  # A program that asks for no mouse, with lines above it to scroll back to. On screen, row 5 reads
+  # 84 and row 22 the marker words; what it is typed is kept.
+  GPLAIN="seq 1 100; echo marker words here; exec cat > '$GGOT'"
+
   gstart "$HOMECONF" "$GPLAIN"
-  check "a wheel up on a pane whose program asks for no mouse leaves it out of copy-mode" "two|0" \
-    "$(gesture wheelup:10:5 click:9:24)|$(gmode)"
+  gwheelup 10 5
+  check "the wheel scrolls back a pane whose program asks for no mouse" "10" "$(gwait 10 gf '#{scroll_position}')"
+  gwheeldown 10 5
+  check "the wheel brought back to the bottom ends the view" "0" "$(gwait 0 gmode)"
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gtype 'q été\r'
+  check "text typed in a view ends it and reaches the program, a copy-mode key, accents and a space with it" \
+    "0|q été" "$(gwait 'q été' gread >/dev/null; gmode)|$(gread)"
+  case "$(tmux -V)" in
+    "tmux 3.4"*|"tmux 3.5"*)
+      skip_case "a paste in a view ends it and reaches the program" "$(tmux -V) hands a paste over without a key" ;;
+    *)
+      : > "$GGOT"; gwrite "$(printf '\033[?2004h')"
+      gwheelup 10 5; gwait 1 gmode >/dev/null
+      gtype '\x1b[200~pasted\x1b[201~'; gtype '\r'
+      check "a paste in a view ends it and reaches the program" "0|1" \
+        "$(i=0; while ! LC_ALL=C grep -qaF pasted "$GGOT" && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; gmode)|$(LC_ALL=C grep -caF pasted "$GGOT")" ;;
+  esac
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gclick 10 5 2
+  check "a right click ends a view" "0" "$(gwait 0 gmode)"
+
   gstart "$HOMECONF" "$GPLAIN"
-  check "a drag released on the tab bar leaves the pane out of copy-mode" "two|0" "$(gesture drag:1:5:30:24 next)|$(gmode)"
+  gdrag 1 5 30 8
+  check "a drag released in the pane copies, to the clipboard of the client's terminal, and ends its view" \
+    "0|84,85|84,85" "$(gwait '84,85|84,85' gcopied >/dev/null; gmode)|$(gcopied)"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gdrag 1 10 20 12
+  check "a drag in a view scrolled back copies what it shows, and ends the view" \
+    "0|79,80|79,80" "$(gwait '79,80|79,80' gcopied >/dev/null; gmode)|$(gcopied)"
+  # Released off the pane it began in: tmux names the key after the place of the release.
+  for gplace in "a tab block:9:24" "the empty end of the tab bar:70:24" "the border between two panes:40:10" "another pane:70:10"; do
+    gstart "$HOMECONF" "$GPLAIN"
+    case "$gplace" in
+      *border*|*another*) gsrv split-window -h -d -t home:one 'sleep 120' 2>/dev/null; sleep 0.3 ;;
+    esac
+    IFS=: read -r gname gcol grow <<< "$gplace"
+    gdrag 1 5 "$gcol" "$grow"
+    check "a drag released on $gname copies and ends its view" "0|84,85|84,85" \
+      "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode home:one.0)|$(gcopied)"
+  done
+
   gstart "$HOMECONF" "$GPLAIN"
-  check "a drag whose release never arrives leaves the pane out of copy-mode" "two|0" "$(gesture hold:1:5:30:8 next)|$(gmode)"
-  gstart "$HOMECONF" 'echo marker words here; exec cat'
-  check "a double click still copies the word, and leaves the mode by itself" "two|0|marker" \
-    "$(gesture double:2:1 next)|$(gmode)|$(gsrv show-buffer 2>/dev/null)"
-  # A program that asks for the mouse, as the host's fullscreen layout does: what it reads is kept.
+  ghold 1 5 30 8; gwait 1 gmode >/dev/null
+  sleep 3
+  gquiet=$(gmode)
+  gwrite LATE-QUESTION
+  check "a drag whose release never arrives stays while it hides nothing, and ends once the program writes" \
+    "1|0|drawn" "$gquiet|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  sleep 3
+  gquiet=$(gmode)
+  gwrite LATE-QUESTION
+  check "a view left scrolled back stays while it hides nothing, and ends once the program writes" \
+    "1|0|drawn" "$gquiet|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gwrite LATE-QUESTION
+  for gn in 1 2 3 4 5 6 7 8 9 10; do sleep 0.35; greport 64 10 5; done
+  check "a view the wheel is moving stays, though the program writes" "1" "$(gmode)"
+  # A second view, opened before the first one's watch has run again: that watch must end nothing.
+  # Four seconds a step: the first one's would note the place 2 s before the second's first step,
+  # which would then end the view on what another noted.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv set-option -g @view_idle 4
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gtype 'x'; gwait 0 gmode >/dev/null
+  sleep 1.5
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gwrite LATE-QUESTION
+  sleep 6
+  check "the watch of an earlier view does not end the next one before its own time" "1|0" "$(gmode)|$(gwait 0 gmode)"
+  # Nor the keyboard's copy mode entered before that watch has run again: two of its steps would.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv set-option -g @view_idle 3
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gtype 'x'; gwait 0 gmode >/dev/null
+  gtype '\x02['
+  gopened=$(gwait 1 gmode)
+  gwrite LATE-QUESTION
+  sleep 7
+  check "the watch of a view just ended does not end the keyboard's copy mode entered after it" "1|1" "$gopened|$(gmode)"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  ghold 1 5 30 8
+  gopened=$(gwait 1 gmode)
+  gcut
+  check "a client that goes in the middle of a gesture, as a cut remote view, leaves no view open" \
+    "1|0" "$gopened|$(gwait 0 gmode)"
+  # The launcher arms a home server with hooks of its own on the same two events.
+  gattach
+  ghooks() { gsrv show-hooks -g 2>/dev/null | grep -oE '^client-(attached|detached)\[[0-9]+\]' | paste -sd' ' -; }
+  gtmux() { ipy "ia.tmux_call(['-L', '$GSRV'] + $1)" >/dev/null 2>&1; }
+  gtmux "ia.home_arm_words(['/dev/ttys999'])"
+  garmed=$(ghooks)
+  gsrv source-file "$HOMECONF" 2>/dev/null
+  greread=$(ghooks)
+  gtmux "ia.HOME_DISARM"
+  check "the launcher's arm, the conf read again and the disarm keep both client-detached hooks apart" \
+    "client-attached[0] client-detached[0] client-detached[100]|client-attached[0] client-detached[0] client-detached[100]|client-detached[100]" \
+    "$garmed|$greread|$(ghooks)"
+
+  # Two panes of one window, both in a view: the keys of a view are the window's option.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'seq 1 100; exec cat' 2>/dev/null; sleep 0.5
+  gwheelup 10 5; gwheelup 70 5
+  gboth=$(gwait 1 gmode home:one.1; gmode home:one.0)
+  gwheeldown 70 5
+  gended=$(gwait 0 gmode home:one.1)
+  gclick 10 5
+  gtype 'still mine\r'
+  check "once one of two views of a window ends, text typed in the other still ends it and reaches its program" \
+    "11|0|0|still mine" "$gboth|$gended|$(gwait 'still mine' gread >/dev/null; gmode home:one.0)|$(gread)"
+  # The keyboard's own copy mode, after a mouse view of the same window: its keys are tmux's emacs
+  # ones, and no watch ends it.
+  gtype '\x02['
+  gopened=$(gwait 1 gmode home:one.0)
+  gtype 'x'
+  gwrite LATE-QUESTION
+  sleep 3
+  gheld=$(gmode home:one.0)
+  gtype 'q'
+  check "the keyboard's copy mode keeps its own keys, and stays until it is left" "1|1|0" \
+    "$gopened|$gheld|$(gwait 0 gmode home:one.0)"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'sleep 120' 2>/dev/null; sleep 0.3
+  gclick 70 5
+  gpane=$(gwait 1 gf '#{pane_index}')
+  gapart; gclick 10 5
+  gwait 0 gf '#{pane_index}' >/dev/null
+  gwheelup 10 5; gwait 1 gmode home:one.0 >/dev/null
+  gapart; gclick 9 24
+  check "a click selects the pane clicked, and a click on a tab block its window, from a view too" \
+    "1|two" "$gpane|$(gwait two gwindow)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gclick 2 22; gclick 2 22
+  gdouble=$(gwait 'marker|marker' gcopied)
+  gafter=$(gwait 0 gmode)
+  gapart
+  gclick 2 22; gclick 2 22; gclick 2 22
+  check "a double click copies the word and a triple click the line, and neither leaves a view" \
+    "marker|marker|0|marker words here|marker words here|0" \
+    "$gdouble|$gafter|$(gwait 'marker words here|marker words here' gcopied)|$(gwait 0 gmode)"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gclick 1 12; gclick 1 12
+  check "a double click in a view scrolled back copies the word it shows, and ends the view" "81|0" \
+    "$(gwait 81 gsrv show-buffer 2>/dev/null)|$(gwait 0 gmode)"
+
+  # A program that asks for the mouse, as the host's fullscreen layout does, is passed every report,
+  # the release included after an earlier drag whose own never came.
   printf '%s\n' 'import os, sys, tty' 'tty.setraw(0)' \
     'with open(sys.argv[1], "wb", buffering=0) as log:' \
     '    os.write(1, b"\x1b[?1049h\x1b[?1003h\x1b[?1006hready")' \
     '    while True:' '        log.write(os.read(0, 4096))' > "$WORK/mousey.py"
   gstart "$HOMECONF" "exec python3 -I '$WORK/mousey.py' '$WORK/mousey.log'"
+  gsrv set-option -g @drag_pane "$(gf '#{pane_id}')"
+  gwheelup 10 5; gdrag 3 6 30 8; gapart; gclick 9 24
+  gshown=$(gwait two gwindow)
   check "a program that asks for the mouse is still passed the wheel and the whole drag, its pane in no mode" \
     "two|0|wheel|press|motion|release" \
-    "$(gesture wheelup:10:5 drag:3:6:30:8 next)|$(gmode)|$(for seen in 'wheel:<64;10;5M' 'press:<0;3;6M' 'motion:<32;30;8M' 'release:<0;30;8m'; do
+    "$gshown|$(gmode)|$(for seen in 'wheel:<64;10;5M' 'press:<0;3;6M' 'motion:<32;30;8M' 'release:<0;30;8m'; do
       LC_ALL=C grep -qaF -- "${seen#*:}" "$WORK/mousey.log" 2>/dev/null && echo "${seen%%:*}" || echo "no ${seen%%:*}"; done | paste -sd'|' -)"
-  gstart "$HOMECONF" 'echo left; exec cat'
-  gsrv split-window -h -d -t home:one 'exec cat' 2>/dev/null
-  gbefore=$(gsrv display -p -t home:one '#{pane_index}')
-  gshown=$(gesture click:70:5 click:9:24)
-  check "a click selects the pane clicked, and a click on a tab block its window" "two|moved" \
-    "$gshown|$([ "$(gsrv display -p -t home:one '#{pane_index}')" != "$gbefore" ] && echo moved || echo same)"
+
   # home-reload: a server already running, its bindings tmux's own, reads the conf.
   printf 'set -g mouse on\n' > "$WORK/mouse-only.conf"
   gstart "$WORK/mouse-only.conf" "$GPLAIN"
   gsrv source-file "$HOMECONF" 2>/dev/null
-  check "a running server that reads the conf again keeps its pane out of copy-mode on a wheel up and a drag" "two|0" \
-    "$(gesture wheelup:10:5 drag:1:5:30:24 next)|$(gmode)"
-  gsrv kill-server 2>/dev/null
-else
-  skip_case "no gesture leaves a home server's pane in copy-mode" "no tmux"
-fi
+  gsrv set-option -g @view_idle 1
+  gdrag 1 5 9 24
+  gdragged=$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode)
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gwrite LATE-QUESTION
+  check "a running server that reads the conf again ends its views from then on" "0|0" "$gdragged|$(gwait 0 gmode)"
+  gcut
+  gsrv kill-server 2>/dev/null ;;
+esac
 
 echo "== iterm-agents: a home server refuses its clients' kills =="
 # Closing a view's tab, iTerm2 can be answered « Terminate », which sends kill-window, kill-pane or
