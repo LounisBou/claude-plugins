@@ -591,7 +591,7 @@ import iterm_agent as ia
 print(len(ia.home_auditors('pause', sys.argv[2], ia.home_panes(sys.argv[2])[0])))" "$ROOT/skills/iterm-agents/scripts" "$OHOME" 2>&1)
 check "the pause of a home with no auditor names none, a named window beside window 0 read" "Orch: e2e open|Agent: e2e|0" \
   "$(tmux -L "$OHOME" list-windows -t home -F '#{window_name}' 2>/dev/null | paste -sd'|' -)|$NOAUD"
-tmux -L "$OHOME" kill-window -t home:1
+tmux -L "$OHOME" killw -t home:1  # the home conf refuses a client's kill-window: killw is the launcher's own
 # The pause ends the whole server; the tab's close around it is the suite's, over a recorder.
 PAUSED=$(ORCHESTRATOR_STATE_DIR="$STATE" python3 -c "
 import sys; sys.path.insert(0, sys.argv[1])
