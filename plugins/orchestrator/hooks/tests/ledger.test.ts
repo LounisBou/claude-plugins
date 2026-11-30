@@ -511,6 +511,66 @@ test('a merge whose agent is busy closes nothing, its line kept; the first tick 
   expect(idle.files.get(RECORD)).not.toContain('"pr":17')
 })
 
+// acme/app#17 seen merged at ENDED; then its agent given row 558, and the session of that name now running started at `startedAt`.
+// `seen`: the merged pull requests of the record, in its order, each with when the file first saw it; `rows`: other sessions.
+const ENDED = '2026-11-14T10:00:00.000Z'
+const hostStarted = (session: string, pid: number, startedAt: string, status = 'idle') =>
+  ({ [`${HOME}/.claude/sessions/${pid}.json`]: JSON.stringify({ pid, sessionId: session, cwd: `/work/${session}`, status, startedAt: Date.parse(startedAt) }) })
+const endedThenBorn = (startedAt: string, { seen = [[17, ENDED]], launcher = running('Agent: p17'), status = 'idle', rows = {} }: { seen?: [number, string][]; launcher?: string; status?: string; rows?: Record<string, string> } = {}) => fake({
+  session: 's-orch', reportsTo: null, launcher,
+  rows: {
+    [RECORD]: [JSON.stringify({ id: 558, state: 'open', label: 'phase 2', agent: 'Agent: p17' }), ...seen.map(([pr]) => JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr, status: 'working', agent: `Agent: review ${pr} r1`, earlier: ['Agent: p17'], since: AT, updated: AT })), ''].join('\n'),
+    [`${STATE}/prs.json`]: JSON.stringify({ v: 1, at: AT, tried: AT, viewer: 'me', repos: ['acme/app'], unread: [], prs: seen.map(([pr, ended]) => ({ repo: 'acme/app', pr, state: 'MERGED', ended })) }),
+    ...P17_WORKING,
+    ...hostStarted('s-p17', 417, startedAt, status),
+    ...rows,
+  },
+})
+
+test('a merge spares a session of its agent\'s name started after the pull request ended: not closed, said in the log, the line archived', async () => {
+  const world = endedThenBorn('2026-11-14T10:13:00.000Z')
+  const woke = await prWake(world.dollar, new Set(), Date.parse(AT))
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 merged.'], []])
+  expect(world.logged.join('\n')).toContain(`Agent: p17 on /dev/ttys000 (session s-p17) spared: started 2026-11-14T10:13:00.000Z, after acme/app#17 was seen ended (${ENDED})`)
+  expect(world.files.get(RECORD)).not.toContain('"pr":17')
+})
+
+test('a merge still closes the session of its agent started before the pull request ended', async () => {
+  const world = endedThenBorn('2026-11-14T09:00:00.000Z')
+  const woke = await prWake(world.dollar, new Set(), Date.parse(AT))
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([[closedLine('acme/app#17', 'merged')], ['--tty /dev/ttys000 --expect-title Agent: p17']])
+  expect(world.logged.join('\n')).not.toContain('spared')
+})
+
+test('with two idle tabs of its agent\'s name, a merge closes the one started before it, never the spared one listed first', async () => {
+  const older = Object.fromEntries(Object.entries(doneAgent('s-old', 'Agent: p17', 418, '/dev/ttys001')).filter(([path]) => !path.includes('/waits/')))
+  const world = endedThenBorn('2026-11-14T10:13:00.000Z', { launcher: running('Agent: p17', 'Agent: p17'), rows: { ...older, ...hostStarted('s-old', 418, '2026-11-14T09:00:00.000Z') } })
+  const woke = await prWake(world.dollar, new Set(), Date.parse(AT))
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([[closedLine('acme/app#17', 'merged', 'Agent: p17', 's-old')], ['--tty /dev/ttys001 --expect-title Agent: p17']])
+  expect(world.logged.join('\n')).toContain('Agent: p17 on /dev/ttys000 (session s-p17) spared')
+})
+
+test('a session spared one merge is still closed, in the same tick, for a merge seen after it started', async () => {
+  const world = endedThenBorn('2026-11-14T09:30:00.000Z', { seen: [[16, '2026-11-14T09:00:00.000Z'], [17, ENDED]] })
+  const woke = await prWake(world.dollar, new Set(), Date.parse(AT))
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#16 merged.', closedLine('acme/app#17', 'merged')], ['--tty /dev/ttys000 --expect-title Agent: p17']])
+})
+
+test('a merge spares a busy session started after the pull request ended: nothing waits on it, the line archived', async () => {
+  const world = endedThenBorn('2026-11-14T10:13:00.000Z', { launcher: 'w1/t0 | /dev/ttys000 | ⠂ Agent: p17 | Agent: p17', status: 'busy' })
+  const woke = await prWake(world.dollar, new Set(), Date.parse(AT))
+  expect([woke.lines, woke.watching]).toEqual([['[module] acme/app#17 merged.'], false])
+  await woke.settle()
+  expect(closes(world.runs)).toEqual([])
+  expect(world.logged.join('\n')).toContain('Agent: p17 on /dev/ttys000 (session s-p17) spared')
+  expect(world.files.get(RECORD)).not.toContain('"pr":17')
+  expect(world.files.get('/briefs/app/dispatch-record.archive.jsonl')).toContain('"pr":17')
+})
+
 test('a merge whose idle agent has a dirty or unpushed checkout, its last turn on asks, is left open and told once, its line archived', async () => {
   for (const [state, fact] of [[{ dirty: ' M a.ts\n' }, '1 paths changed, 0 commits unpushed'], [{ unpushed: 2 }, '0 paths changed, 2 commits unpushed']] as const) {
     const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n`, ...P17_ASKS }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17'), ...state })

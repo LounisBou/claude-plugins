@@ -45,7 +45,8 @@ export type Reading = {
   ended: Ended[]; kept: LedgerLine[]; atReady: LedgerLine[]; readyHeads: ReadonlyMap<string, string>; records: RecordText[]; live: ReadonlySet<string>; tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]>; listed?: boolean; wanted: boolean
   openKeys: string[]; forge: ReadonlyMap<string, FilePr>
 }
-export type Ended = { line: LedgerLine; state: 'MERGED' | 'CLOSED'; path: string }
+// `seen`: when the file first saw it merged or closed, absent from a file that does not say.
+export type Ended = { line: LedgerLine; state: 'MERGED' | 'CLOSED'; path: string; seen?: string | undefined }
 
 // The open pull requests of a repository as the machine's file holds them, for their labels and their
 // merge state (`Ready`, `On Hold`, `CONFLICTING`): the reading looks its own lines up in them, and lists
@@ -195,13 +196,13 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   // A failed refresh is said once by the file's own log line; a repository not in it yet, here.
   if (unread.length > 0 && file?.error === undefined) await logLine($, 'unattended', `pull requests unread for ${unread.join(', ')}: not in the machine's file yet`)
   // A line whose pull request the file reads merged or closed has ended: told and archived by the module's tick.
-  const states = new Map((file?.prs ?? []).map(pr => [prKey(pr.repo, pr.pr), pr.state]))
+  const states = new Map((file?.prs ?? []).map(pr => [prKey(pr.repo, pr.pr), pr]))
   const ended: Ended[] = []
   const kept: LedgerLine[] = []
   for (const record of own) {
     for (const line of record.lines) {
-      const state = states.get(prKey(line.repo, line.pr))
-      if (state === 'MERGED' || state === 'CLOSED') ended.push({ line, state, path: record.path })
+      const { state, ended: endedAt } = states.get(prKey(line.repo, line.pr)) ?? {}
+      if (state === 'MERGED' || state === 'CLOSED') ended.push({ line, state, path: record.path, seen: endedAt })
       else kept.push(line)
     }
   }

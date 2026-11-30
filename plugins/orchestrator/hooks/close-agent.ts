@@ -30,19 +30,25 @@ export type ToClose = { agent: string; tty: string; session: string; cost?: { re
  */
 export type CloseFacts = { kind: 'close' } | { kind: 'refused'; why: string } | { kind: 'later'; why: string; stuck?: true }
 
-// The host's record of a session (`<config>/sessions/<pid>.json`): its status and the directory it runs in.
-async function hostOf($: Held, session: string): Promise<{ status: unknown; cwd: unknown } | null> {
+// The host's record of a session (`<config>/sessions/<pid>.json`): its status, the directory it runs in and when its process started.
+async function hostOf($: Held, session: string): Promise<{ status: unknown; cwd: unknown; startedAt: unknown } | null> {
   const dir = `${await configDir($)}/sessions`
   for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
     if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
     try {
       const read = JSON.parse(await readOr($, `${dir}/${entry.name}`)) as Record<string, unknown> | null
-      if (read?.['sessionId'] === session) return { status: read['status'], cwd: read['cwd'] }
+      if (read?.['sessionId'] === session) return { status: read['status'], cwd: read['cwd'], startedAt: read['startedAt'] }
     } catch {
       continue
     }
   }
   return null
+}
+
+/** When the host's record says the session started, in milliseconds; undefined when no record of it says. */
+export async function startedOf($: Held, session: string): Promise<number | undefined> {
+  const startedAt = (await hostOf($, session))?.startedAt
+  return typeof startedAt === 'number' ? startedAt : undefined
 }
 
 // The last line a run printed on stderr, else on stdout.
