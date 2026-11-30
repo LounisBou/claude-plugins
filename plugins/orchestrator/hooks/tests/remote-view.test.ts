@@ -578,6 +578,45 @@ test('the view opens as a tab of the window holding the local home tabs, the sho
   expect(script).not.toContain('create window')
 })
 
+// A view and a home tab are read by the column before the command: ps is asked for the terminal.
+test('both readings of the process table ask ps for each process\'s pid, terminal and command', async () => {
+  const fx = fake()
+  await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
+  const read = ['ps', '-axww', '-o', 'pid=,tty=,command=']
+  expect(fx.runs.filter(argv => argv[0] === 'ps')).toEqual([read, read])
+})
+
+// The script runs on iTerm2 alone: the lines that choose the window and put the current one back are
+// read here as written.
+test('the tab is made in the window holding the most home tabs, else the current one, and another current window is put back', () => {
+  const lines = openScript('/tmp/v.sh', ['/dev/ttys001']).split('\n').map(line => line.trim()).join('\n')
+  expect(lines).toContain([
+    'set homeWindow to missing value',
+    'set mostHeld to 0',
+    'repeat with w in windows',
+    'set held to 0',
+    'repeat with t in tabs of w',
+    'repeat with s in sessions of t',
+    'if homeTtys contains ((tty of s) as text) then set held to held + 1',
+    'end repeat',
+    'end repeat',
+    'if held > mostHeld then',
+    'set mostHeld to held',
+    'set homeWindow to id of w',
+    'end if',
+    'end repeat',
+    'if homeWindow is missing value then set homeWindow to id of current window',
+    'tell window id homeWindow',
+    'set shownTab to current tab',
+    'create tab with default profile command "/bin/sh /tmp/v.sh"',
+  ].join('\n'))
+  expect(lines).toContain([
+    'if heldWindow is not missing value and heldWindow is not homeWindow then',
+    'try',
+    'select window id heldWindow',
+  ].join('\n'))
+})
+
 test('the tab\'s title is the orchestrator\'s name, quoted for the shell and holding no control character', () => {
   const script = launchScript('izno', SOCKET, 'Orch: l\'été\u0007\u001b]0;x\n')
   expect(script.split('\n')[1]).toBe(`printf '\\033]0;%s\\007' 'Orch: l'\\''été]0;x'`)

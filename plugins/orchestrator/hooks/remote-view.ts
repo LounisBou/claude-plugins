@@ -40,7 +40,7 @@ const SSH = '/usr/bin/ssh'
 
 // A view lends the remote nothing (no agent, no forwarding) and asks for nothing (no password); a
 // host key known_hosts does not hold is refused whatever the ssh configuration says; a dead link is
-// given up within a minute and a half, so the next tick opens the view again.
+// given up after about two minutes, so the next tick opens the view again.
 const SSH_OPTIONS = [
   '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
   '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
