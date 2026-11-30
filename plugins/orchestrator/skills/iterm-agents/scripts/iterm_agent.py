@@ -3707,15 +3707,16 @@ class TmuxTerminal(Terminal):
         # `{end}` is the session's highest-index window: -a places the new one right after it,
         # so it goes after the orchestrator's and every agent's, whatever index a closed window
         # left free.
-        out = tmux_out(["new-window", "-d", "-a", "-t", self.session() + ":{end}", "-n", title, "-P",
-                        "-F", "#{window_id} #{pane_id} #{pane_tty}", command], "spawn")
+        out = tmux_out(self.on(["new-window", "-d", "-a", "-t", self.session() + ":{end}", "-n",
+                                title, "-P", "-F", "#{window_id} #{pane_id} #{pane_tty}",
+                                command]), "spawn")
         fields = out.split()
         if len(fields) != 3:
             # A window whose id was answered exists, whatever else was: killed before the
             # death, so a refusal leaves no window running a session nobody will start.
             if fields and fields[0].startswith("@"):
                 try:
-                    done = tmux_call([KILL_WINDOW, "-t", fields[0]])
+                    done = tmux_call(self.on([KILL_WINDOW, "-t", fields[0]]))
                     killed = done.returncode == 0
                 except TmuxError:
                     killed = False
@@ -3823,10 +3824,12 @@ class TmuxTerminal(Terminal):
         target = self.window_of(anchor, "move")
         if target.index == "0" and not right:
             die("move: refused: window 0 is the orchestrator's: nothing is placed before it")
-        tmux_out(["move-window", "-d", "-a" if right else "-b", "-s", source.window,
-                  "-t", target.window], "move")
+        # On this terminal's server: window ids are the same in every server, and a move run on
+        # the caller's would reorder its own windows.
+        tmux_out(self.on(["move-window", "-d", "-a" if right else "-b", "-s", source.window,
+                          "-t", target.window]), "move")
         try:
-            tmux_out(["move-window", "-r", "-t", self.session()], "move")
+            tmux_out(self.on(["move-window", "-r", "-t", self.session()]), "move")
         except SystemExit:
             die("move: the window %s was already moved %s %s, but the session's indexes could "
                 "not be closed up after it" % (source.window, "after" if right else "before",

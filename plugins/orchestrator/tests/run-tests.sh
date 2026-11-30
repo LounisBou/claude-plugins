@@ -3137,6 +3137,24 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "an orchestrator's home that cannot be read gives its auditor the tab and says so on stdout, exit 1" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHUNREAD=1 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' | cut -d'|' -f1)|$(grep -cx "spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV cannot be listed (refused)" "$WORK/aih.out")|$(aih_bar)"
+  # A session in another home moves an auditor's window of this one: every call of the move goes
+  # to this home's server, the caller's own windows, whose ids are the same, left as they were.
+  AIHSRV2="orch-aib$$"
+  aihsrv2() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV2" "$@"; }
+  aih_reset
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Audit: tm' "sleep $AIHMARK"
+  aihsrv2 -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: b' "sleep $AIHMARK"
+  for AIHB in b1 b2 b3; do aihsrv2 new-window -d -a -t 'home:{end}' -n "Agent: $AIHB" "sleep $AIHMARK"; done
+  AIHB0=$(aihsrv2 display-message -p -t home:0 '#{pane_tty}')
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Audit: tm\n%s /opt/x/host --name Orch: b\n' \
+    "$AIH0" "$(pane_of 3 pane_tty)" "$AIHB0" > "$WORK/ps-aih-two.txt"
+  aih_env ORCHESTRATOR_PS_TABLE="$WORK/ps-aih-two.txt" ORCHESTRATOR_SELF_TTY="$AIHB0" TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV2,1,0" \
+    TMUX_PANE="$(aihsrv2 display-message -p -t home:0 '#{pane_id}')" \
+    bash "$AGENT" move --tty "$(pane_of 3 pane_tty)" --right-of "$AIH0" --force > "$WORK/aih-move.out" 2>&1
+  check "a move of an auditor's window from another home reorders that home's windows, never the caller's" \
+    "1|Orch: x⏎Audit: tm⏎Agent: one⏎Agent: two|Orch: b⏎Agent: b1⏎Agent: b2⏎Agent: b3" \
+    "$(grep -c '^moved ' "$WORK/aih-move.out")|$(aih_bar)|$(aihsrv2 list-windows -t home -F '#{window_name}' | nl_join)"
+  aihsrv2 kill-server 2>/dev/null
   aihsrv kill-server 2>/dev/null
   pkill -fx "sleep $AIHMARK" 2>/dev/null
   pkill -f "$AIHBOX" 2>/dev/null
