@@ -31,7 +31,7 @@ import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRound
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Fields, type Me, type Plan, type SettleRequest } from './settle.ts'
 import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { readInbox, replicate, resendReplicas, sendReply } from './remote-asked.ts'
+import { armInboxDue, readInbox, replicate, resendReplicas, sendReply } from './remote-asked.ts'
 
 type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'ui' | 'prompt'>
 
@@ -929,8 +929,10 @@ export function register(on: On<Held>): void {
     } catch (err) {
       await logLine($, 'question', `claimed: ${messageOf(err)}`)
     }
-    // The answers the coordinator's machine wrote here over ssh, before the pushes they may answer.
+    // The answers the coordinator's machine wrote here over ssh, before the pushes they may answer;
+    // its timer armed again, for a session whose name or question its start did not know yet.
     await readInbox($)
+    await armInboxDue($).catch(err => logLine($, 'question', `inbox: ${messageOf(err)}`))
     try {
       await resendReplicas($)
     } catch (err) {

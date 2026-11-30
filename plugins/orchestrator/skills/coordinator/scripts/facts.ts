@@ -10,6 +10,7 @@ import { parseQuota, planOfConfig, QUOTA_DIR, quotaLine, type Quota } from '../.
 import { writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, repoOfOrigin } from '../../../hooks/pr-file-format.ts'
 import { OLD_REMOTE_ROWS_DIR, oldRemoteRow, REMOTE_ROWS_DIR } from '../../../hooks/remote-row.ts'
+import { CARRIED_DIR } from '../../../hooks/todo-format.ts'
 import { dataOf, die, moduleOf, Refusal, say, stateOf, type Context } from './context.ts'
 import { lostModuleLines } from './module-lost.ts'
 import { fieldsOf, readSleeping } from './sleeping.ts'
@@ -669,6 +670,21 @@ export function unattendedLines(ctx: Context, table: string): string[] {
   return lines
 }
 
+/** The requests kept waiting for a session on another machine (hooks/todo.ts keepWaiting): per holder, how many, since when, and why. */
+export function carriedLines(ctx: Context): string[] {
+  const held = new Map<string, { count: number; since: string; reason: string }>()
+  for (const waiting of storeObjects(ctx, CARRIED_DIR)) {
+    const to = waiting['to']
+    const at = waiting['at']
+    if (typeof to !== 'string' || typeof at !== 'string') continue
+    const reason = typeof waiting['reason'] === 'string' ? waiting['reason'] : '?'
+    const one = held.get(to)
+    if (one === undefined) held.set(to, { count: 1, since: at, reason })
+    else held.set(to, { count: one.count + 1, ...(at < one.since ? { since: at, reason } : { since: one.since, reason: one.reason }) })
+  }
+  return [...held].map(([to, one]) => `carried ${to} | ${one.count} waiting | since ${one.since} | ${one.reason.replaceAll('\n', ' ')}`)
+}
+
 export function remoteLine(row: Remote): string {
   const since = row.since === '' ? '?' : row.since
   const wait = row.waiting === 'operator' ? `operator since ${since} | blocks: ${row.blocks}` : row.waiting === 'done' ? `done since ${since}` : 'working'
@@ -762,6 +778,7 @@ export function factsCommand(ctx: Context, args: readonly string[]): number {
   for (const line of unattendedLines(ctx, facts.table)) ctx.out(line)
   for (const line of quotaLines(ctx)) ctx.out(line)
   for (const row of facts.remote) ctx.out(remoteLine(row))
+  for (const line of carriedLines(ctx)) ctx.out(line)
   for (const line of lostModuleLines(ctx, facts.sessions, facts.unread)) ctx.out(line)
   const found = collisions(facts)
   for (const line of found) ctx.out(line)

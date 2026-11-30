@@ -40,6 +40,10 @@ export interface TodoItem {
   readonly rows?: readonly number[]
   /** The agent that takes it, by its session name. */
   readonly agent?: string
+  /** The id of the write that carried it from another machine (todo.ts todoLine): a line read again is that item. */
+  readonly ref?: string
+  /** When its holder was told of it, for an item carried from another machine. */
+  readonly told?: string
   /** What it waits on, why, until when, and its deadline: the module surfaces it when each date passes. */
   readonly waits?: TodoWait
   /** The dates of `waits` the module already surfaced it for. */
@@ -74,6 +78,8 @@ export interface TodoAdd {
   readonly images?: readonly string[]
   /** Who takes it or what it waits on; the tool refuses an add without (parseOwner). */
   readonly owner?: TodoOwner
+  /** The id of the write that carries it to another machine. */
+  readonly ref?: string
 }
 
 /** The images one item keeps at most. */
@@ -91,6 +97,10 @@ export function todoImagesLine(item: Pick<TodoItem, 'images'>): string | null {
 
 const REFERENCE = / \[[^\]\s]+\]$/
 const ROLE_COLON = new RegExp(`^(${Object.keys({ ...ROLES, ...ALSO }).join('|')}) ?: *`, 'u')
+
+// The store's directory of the requests kept waiting for a session on another machine, one file per
+// holder (todo.ts keepWaiting), shown in the coordinator's facts.
+export const CARRIED_DIR = 'carried'
 
 /** The name a list belongs to: the session's name without its reference, in the current shape. */
 export function holderOf(name: string): string {
@@ -178,6 +188,8 @@ export function parseTodoItem(raw: unknown): TodoItem | undefined {
   if (o['rows'] !== undefined && !(Array.isArray(o['rows']) && o['rows'].every(isRowId))) return undefined
   if (o['images'] !== undefined && !isImageList(o['images'])) return undefined
   if (o['agent'] !== undefined && !filled(o['agent'])) return undefined
+  if (o['ref'] !== undefined && !filled(o['ref'])) return undefined
+  if (o['told'] !== undefined && !filled(o['told'])) return undefined
   if (o['waits'] !== undefined && !isWait(o['waits'])) return undefined
   if (o['surfaced'] !== undefined && !(Array.isArray(o['surfaced']) && o['surfaced'].every(date => DATES.includes(date)))) return undefined
   return raw as TodoItem
@@ -217,8 +229,18 @@ export function addTodo(text: string, set: TodoAdd, now: Date): { text: string; 
     from: set.from,
     ...(set.images !== undefined && set.images.length > 0 ? { images: [...set.images] } : {}),
     ...(set.owner ?? {}),
+    ...(set.ref !== undefined ? { ref: set.ref } : {}),
   }
   return { text: textOf([...items, item]), item }
+}
+
+/** The list with the item carried by write `ref` marked told; null when no item has that ref. */
+export function toldTodo(text: string, ref: string, now: Date): { text: string; item: TodoItem } | null {
+  const items = todoItems(text)
+  const found = items.find(item => item.ref === ref)
+  if (found === undefined) return null
+  const item = { ...found, told: stamp(now) }
+  return { text: textOf(items.map(one => (one === found ? item : one))), item }
 }
 
 function change(text: string, id: number, apply: (item: TodoItem) => TodoItem | { error: string }): { text: string; item: TodoItem } | { error: string } {

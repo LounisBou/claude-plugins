@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { hostOf } from '../core/capture.ts'
 import type { ProcessRunInit } from '../core/host.ts'
-import { forgetPulls, pullRemoteAsked, readInboxLines, sendOverSsh } from '../hooks/remote-pull.ts'
+import { forgetPulls, inboxFilesDir, pullRemoteAsked, readInboxLines, rootOver, ROW_ROOT, sendOverSsh, TODO_INBOX_DIR, writeOver } from '../hooks/remote-pull.ts'
 
 const shell = process.argv[2] ?? ''
 if (!shell || !existsSync(shell)) {
@@ -63,6 +63,11 @@ symlinkSync(shared, join(farHome, '.claude-bis', 'claude-orchestrator'))
 mkdirSync(join(empty, 'round'), { recursive: true })
 put(join(farHome, '.claude-z', 'claude-orchestrator', 'data-root.json'), `${JSON.stringify({ dir: moved })}\n`)
 put(join(moved, 'round', `${ID_MOVED}.json`), owned(ID_MOVED))
+// The row an orchestrator of the far machine left under the shared root (supervision.ts leaveRow).
+put(join(shared, 'left-rows', 'Orch__far.json'), `${JSON.stringify({
+  name: 'Orch: far', role: 'orchestrator', context_tokens: 1000, context_percent: 10, window: 10000, waiting: null, blocks: null, waiting_since: null,
+  updated_at: new Date().toISOString(), machine: 'Far', repo: null, prs: [], held: null, account: null, agents: null,
+})}\n`)
 put(join(coordHome, '.claude', 'claude-orchestrator', 'remote-machines.json'), JSON.stringify({ version: 1, machines: { far: DEST } }))
 
 // ssh to `far-dest` as its server runs it: the words after the destination joined by spaces, handed
@@ -137,6 +142,14 @@ try {
   const second = replicaAt(ID_MOVED)
   check(`${shell}: the pull reads a question under a root two config directories share`, (first?.['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { first, logged })
   check(`${shell}: the pull reads a question under a data root elsewhere`, (second?.['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { second, logged })
+  const row = (() => {
+    try {
+      return JSON.parse(readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'remote-rows', 'Orch__far'), 'utf8')) as Record<string, unknown>
+    } catch {
+      return null
+    }
+  })()
+  check(`${shell}: the pull stores the row an orchestrator left there`, row?.['name'] === 'Orch: far' && row['machine'] === 'Far', { row, logged })
   // Each push's acknowledgment lands in the inbox of the root its question was read under.
   const sharedInbox = inboxOf(shared)
   const movedInbox = inboxOf(moved)
@@ -155,6 +168,21 @@ try {
   check(`${shell}: the owner reads each inbox line back as written`, read.includes(line) && read.length === 2, read)
   const left = existsSync(join(shared, 'round', 'inbox')) ? readdirSync(join(shared, 'round', 'inbox')) : ['no inbox']
   check(`${shell}: the owner's inbox is empty once read`, left.length === 0, left)
+  // A request carried to the row's root, an image of every byte value written before its line.
+  const at = await rootOver(coord, 'far', `${ROW_ROOT}Orch: far`)
+  check(`${shell}: the root of a row left there is found`, !('refused' in at) && at.root === realpathSync(shared), at)
+  if (!('refused' in at)) {
+    const bytes = Buffer.from(Array.from({ length: 300 }, (_, i) => i % 256))
+    const image = `${inboxFilesDir(at.root, TODO_INBOX_DIR)}/1-0-bug.jpg`
+    const written = await writeOver(coord, 'far', at, '[module-todo] {"to":"Orch: far"}', [{ path: image, base64: bytes.toString('base64') }], TODO_INBOX_DIR)
+    check(`${shell}: a line and the image it carries are written`, written === null, written)
+    check(`${shell}: the image is written byte for byte`, existsSync(image) && Buffer.compare(readFileSync(image), bytes) === 0, existsSync(image) ? readFileSync(image).length : 'absent')
+    // An image that cannot be written (its directory is a file) writes no line, and says so.
+    const requests = () => readdirSync(join(at.root, 'round', TODO_INBOX_DIR)).filter(name => name.endsWith('.line'))
+    writeFileSync(join(at.root, 'round', 'blocker'), 'a file')
+    const blocked = await writeOver(coord, 'far', at, '[module-todo] {"to":"Orch: far","words":"blocked"}', [{ path: `${at.root}/round/blocker/2-0-bug.jpg`, base64: bytes.toString('base64') }], TODO_INBOX_DIR)
+    check(`${shell}: an image that cannot be written writes no line`, blocked !== null && requests().length === 1, { blocked, lines: requests() })
+  }
 } catch (err) {
   failures.push(`threw: ${err instanceof Error ? err.stack ?? err.message : String(err)}`)
 }

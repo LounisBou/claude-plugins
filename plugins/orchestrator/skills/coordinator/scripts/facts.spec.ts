@@ -469,6 +469,20 @@ describe('facts', () => {
     ])
   })
 
+  it('says the requests kept waiting for a session on another machine, per holder, with the oldest and its reason', () => {
+    const { f } = bench()
+    const carried = join(f.ctx.env['ORCHESTRATOR_MODULE_DIR'] ?? '', 'store', 'carried')
+    mkdirSync(carried, { recursive: true })
+    const waiting = (to: string, at: string, reason: string) => `${JSON.stringify({ to, set: { words: 'w', said_at: at, from: 'Coord: ops' }, at, reason })}\n`
+    writeFileSync(join(carried, 'Orch__belt.jsonl'), waiting('Orch: belt', '2026-11-30T21:10:00Z', 'later') + waiting('Orch: belt', '2026-11-30T21:00:00Z', 'row:Orch: belt is in no round of iznoserver') + 'not json\n')
+    writeFileSync(join(carried, 'Orch__done.jsonl'), '')
+    writeFileSync(join(carried, 'Orch__half.jsonl.tmp-1'), waiting('Orch: half', '2026-11-30T21:00:00Z', 'x'))
+    run(f, 'facts')
+    assert.deepEqual(f.out.filter(l => l.startsWith('carried ')), [
+      'carried Orch: belt | 2 waiting | since 2026-11-30T21:00:00Z | row:Orch: belt is in no round of iznoserver',
+    ])
+  })
+
   it('says each line of an orchestrator\'s unattended reading as a fact of its own', () => {
     const { f } = bench()
     const module = f.ctx.env['ORCHESTRATOR_MODULE_DIR'] ?? ''

@@ -380,6 +380,14 @@ export function remoteKey(name: string): string {
   return `${REMOTE_ROWS_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// Where an orchestrator leaves its row, under its data root, one file per name: no send crosses
+// accounts, so the coordinator's machine reads it there over ssh (remote-pull.ts).
+export const ROWS_LEFT_DIR = 'left-rows'
+
+export function rowLeftName(name: string): string {
+  return `${name.replace(/[^A-Za-z0-9._-]/g, '_')}.json`
+}
+
 // Where the coordinator keeps the address each remote row came from, beside the rows, one file per
 // sender: `{ "name", "from", "at" }`. A restarted coordinator says it is there to each (HELLO_LINE).
 export const REMOTE_SENDERS_DIR = 'remote-senders'

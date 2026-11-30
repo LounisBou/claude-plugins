@@ -6,22 +6,26 @@
 // The model judges that a request is one and records it; code keeps the list, under the store's lock, and
 // holds the session's « done » while an item is open (the declared wait and the
 // coordinator's end). A request for another session is written into that session's list first, then
-// sent, in one call: no relay goes out unrecorded. A session on another machine is only sent the
-// message, and told so.
+// sent, in one call: no relay goes out unrecorded. A session on another machine is written the
+// request into its machine's inbox over ssh when its row came from a mapped machine, its module
+// recording it there (carryOverSsh); else it is only sent the message, and told so.
 import { updateOver } from '../core/store-io.ts'
 import {
-  addTodo, closeTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
-  isImageList, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, type DueTodo, type TodoItem,
+  addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
+  isImageList, parseTodoItem, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
 import { coordinatorAddress, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
-import { parseRemoteRow, REMOTE_ROWS_DIR, ROW_MARKER } from './remote-row.ts'
+import { parseRemoteRow, parseSender, REMOTE_ROWS_DIR, REMOTE_SENDERS_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
+import { inboxFilesDir, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
 import { messageOf, type Host, type On, type Timer } from './host.ts'
 
-type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock'>
+// What a list's reader and writer hold: a session's own name, and the store's lock.
+type Listing = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock'>
+type Held = Listing & Host<'tool'>
 type Surfacing = Held & Host<'prompt'>
 
 export const TODO_TOOL = 'todo'
@@ -45,7 +49,7 @@ const unnamed = new Map<string, number>()
 // carries no name: the name the host already holds for the session (its record, its launch title)
 // answers then. A row that names a role other than a keeper's is an agent's: no walk. Null when the
 // name is not known or the session keeps no list.
-export async function whoAmI($: Held): Promise<{ name: string; role: string } | null> {
+export async function whoAmI($: Listing): Promise<{ name: string; role: string } | null> {
   const sessionId = await $.session.id()
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
   if (row?.name && row.role) return KEEPERS.includes(row.role) ? { name: row.name, role: row.role } : null
@@ -75,36 +79,38 @@ export async function ownOrchestrator($: Held): Promise<string | null> {
 }
 
 /** The items a holder's list keeps, open or closed; none when there is no list. */
-export async function readTodos($: Held, name: string): Promise<TodoItem[]> {
+export async function readTodos($: Listing, name: string): Promise<TodoItem[]> {
   return todoItems(String(await $.fs.read(todoPath(await dataDir($), name)).catch(() => '')))
 }
 
-// One change of a holder's list, under the store's lock: the item it made, or why it made none. An
-// absent list (ENOENT) starts empty; a list that cannot be read for any other reason is changed in
-// nothing, since the write that follows would replace what the operator's requests were recorded in.
-// The store's own read answers undefined for both, so the read is made here, beside it.
-async function writeTodos($: Held, name: string, change: (text: string) => { text: string; item: TodoItem } | { error: string }): Promise<{ item: TodoItem } | { error: string }> {
-  let made: { item: TodoItem } | { error: string } = { error: 'nothing was written' }
+// One change of a store file under the store's lock: null once changed or left by `change`
+// (undefined), else why it was not read. An absent file (ENOENT) starts empty; a file that cannot be
+// read for any other reason is changed in nothing, since the write that follows would replace what it
+// holds. The store's own read answers undefined for both, so the read is made here, beside it.
+async function changeFile($: Listing, path: string, change: (text: string) => string | undefined): Promise<string | null> {
   let unreadable: string | null = null
   const io = {
     ...storeIo($),
-    read: (path: string) => $.fs.read(path).then(text => String(text), err => {
+    read: (at: string) => $.fs.read(at).then(text => String(text), err => {
       if (!/ENOENT|no such/i.test(messageOf(err))) unreadable = messageOf(err)
       return undefined
     }),
   }
-  const path = todoPath(await dataDir($), name)
-  await updateOver(io, path, current => {
-    if (unreadable !== null) {
-      made = { error: `the list of ${holderOf(name)} could not be read (${unreadable}); nothing was written, so no request of his is lost.` }
-      return undefined
-    }
-    const next = change(current ?? '')
-    made = 'error' in next ? next : { item: next.item }
-    return 'error' in next ? undefined : next.text
+  await updateOver(io, path, current => (unreadable !== null ? undefined : change(current ?? '')))
+  return unreadable
+}
+
+// One change of a holder's list (changeFile): the item it made, or why it made none.
+async function writeTodos($: Listing, name: string, change: (text: string) => { text: string; item: TodoItem } | { error: string } | null): Promise<{ item: TodoItem } | { error: string }> {
+  let made: { item: TodoItem } | { error: string } = { error: 'nothing was written' }
+  const unreadable = await changeFile($, todoPath(await dataDir($), name), current => {
+    const next = change(current)
+    if (next !== null) made = 'error' in next ? next : { item: next.item }
+    return next === null || 'error' in next ? undefined : next.text
   })
-  if (unreadable !== null) await logLine($, 'todo', `list of ${holderOf(name)} not read, left as it is: ${unreadable}`)
-  return made
+  if (unreadable === null) return made
+  await logLine($, 'todo', `list of ${holderOf(name)} not read, left as it is: ${unreadable}`)
+  return { error: `the list of ${holderOf(name)} could not be read (${unreadable}); nothing was written, so no request of his is lost.` }
 }
 
 const waitLine = (item: TodoItem): string => item.waits === undefined ? ''
@@ -116,9 +122,11 @@ const shown = (item: TodoItem): string => {
     + `${waitLine(item)}${item.deferred ? `, put off: ${item.deferred}` : ''}${images ? `, ${images}` : ''}`
 }
 
-// Whether a session is on another machine: an orchestrator's row sent here, or the coordinator whose
-// address a peer taught this machine. A session with a row on this machine is local whatever else is said.
-async function onAnotherMachine($: Held, to: string): Promise<boolean> {
+// How a session is known to run on another machine: its row read here (`row`, the earlier releases'
+// directory included), its address a remote sender left here (`sender`: its row past the stale bound,
+// or refused across accounts), or the coordinator a peer taught this machine. Null for a session with
+// a row on this machine, whatever else is said, and for one never seen from another machine.
+async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordinator' | null> {
   const holder = holderOf(to)
   const store = await storeOf($)
   let remote: string[] = []
@@ -129,12 +137,18 @@ async function onAnotherMachine($: Held, to: string): Promise<boolean> {
       if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
       const text = String(await $.fs.read(`${store}/${dir}/${entry.name}`).catch(() => ''))
       const name = dir === 'sessions' ? parseSessionRow(text)?.name : parseRemoteRow(`${ROW_MARKER}${text}`)?.name
-      if (name && holderOf(name) === holder) return dir === REMOTE_ROWS_DIR
+      if (name && holderOf(name) === holder) return dir === REMOTE_ROWS_DIR ? 'row' : null
     }
   }
-  if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return true
+  if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return 'row'
   const coordinator = await coordinatorAddress($)
-  return coordinator !== null && !coordinator.local && holderOf(coordinator.name) === holder
+  if (coordinator !== null && !coordinator.local && holderOf(coordinator.name) === holder) return 'coordinator'
+  for (const entry of await $.fs.list(`${store}/${REMOTE_SENDERS_DIR}`).catch(() => [])) {
+    if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
+    const sender = parseSender(String(await $.fs.read(`${store}/${REMOTE_SENDERS_DIR}/${entry.name}`).catch(() => '')))
+    if (sender && holderOf(sender.name) === holder) return 'sender'
+  }
+  return null
 }
 
 // The message a recorded request travels as: his words, when he said them, who carried them, the item's number.
@@ -166,10 +180,18 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     const made = await writeTodos($, me.name, text => addTodo(text, set, now))
     return 'error' in made ? refuse(made.error) : { result: `Recorded as to-do ${made.item.id} in your list.` }
   }
-  if (await onAnotherMachine($, to)) {
+  const remote = await remoteOf($, to)
+  if (remote !== null) {
+    // The write's own id, repeated by every retry of it: its holder records it once (takeTodoLine).
+    const write = { ...set, ref: `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}` }
+    const carried = remote === 'row' ? await carryOverSsh($, to, write) : `no row of ${holderOf(to)} is read here`
+    if (typeof carried !== 'string') return carried
+    // A send that throws is a send refused: the request is kept waiting all the same.
     const sent = await $.session.send({ to, text: messageOfRequest(null, set, now) })
-    return sent.isDelivered ? { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
-      : refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
+      .catch((err: unknown) => ({ isDelivered: false as const, reason: `the send threw: ${messageOf(err)}` }))
+    if (sent.isDelivered) return { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
+    if (remote !== 'coordinator') return keepWaiting($, to, write, carried, now)
+    return refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
   }
   // The list first, the message after: a send that fails leaves the item written.
   const made = await writeTodos($, to, text => addTodo(text, set, now))
@@ -184,6 +206,210 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   }
   if (sent.isDelivered) return { result: `Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, and sent.` }
   return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: ${sent.reason}. The next session of that name reads the list; send it the words again if it must know now.`)
+}
+
+// --- a request carried to a session on another machine over ssh (remote-pull.ts) ------------------
+
+// The line a request travels as into the inbox of its holder's machine: who it is for, and the item's
+// own fields but its number, its state and its dates, which the holder's list gives it.
+export const TODO_LINE = '[module-todo] '
+
+type Carried = { to: string; set: TodoAdd }
+
+export function todoLine(to: string, set: TodoAdd): string {
+  const { owner, ...fields } = set
+  return TODO_LINE + JSON.stringify({ to, ...fields, ...(owner ?? {}) })
+}
+
+/** A request read from the inbox, checked as an item of a list is (parseTodoItem); null for any other line. */
+export function parseTodoLine(line: string): Carried | null {
+  if (!line.startsWith(TODO_LINE)) return null
+  let raw: unknown
+  try {
+    raw = JSON.parse(line.slice(TODO_LINE.length))
+  } catch {
+    return null
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { to, ...fields } = raw as Record<string, unknown>
+  if (typeof to !== 'string' || to.trim() === '' || (fields['label'] !== undefined && typeof fields['label'] !== 'string')) return null
+  const item = parseTodoItem({ ...fields, label: fields['label'] ?? '', v: TODO_VERSION, id: 1, state: 'open', verdict: '', opened: 'carried' })
+  if (item === undefined) return null
+  const owner = { ...(item.rows ? { rows: item.rows } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.waits ? { waits: item.waits } : {}) }
+  return {
+    to: to.trim(),
+    set: { words: item.words, said_at: item.said_at, from: item.from, ...(item.label ? { label: item.label } : {}), ...(item.images ? { images: item.images } : {}), owner, ...(item.ref ? { ref: item.ref } : {}) },
+  }
+}
+
+// The remote row of the session a request is for: the machine it was measured on.
+async function remoteRowOfHolder($: Held, holder: string): Promise<RemoteRow | null> {
+  const dir = `${await storeOf($)}/${REMOTE_ROWS_DIR}`
+  for (const entry of await $.fs.list(dir).catch(() => [])) {
+    if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
+    const row = parseRemoteRow(`${ROW_MARKER}${String(await $.fs.read(`${dir}/${entry.name}`).catch(() => ''))}`)
+    if (row && holderOf(row.name) === holder) return row
+  }
+  return null
+}
+
+// A request for a session whose row was read over ssh from a mapped machine is written into the inbox
+// of the root that row was read under, its images copied beside it first: its module records it in
+// that session's list and tells it. Else why not (no route yet, or the write failed): the caller sends
+// it as a message, and keeps it waiting when that is refused.
+async function carryOverSsh($: Held, to: string, set: TodoAdd): Promise<Answer | string> {
+  const row = await remoteRowOfHolder($, holderOf(to))
+  if (row === null) return `no row of ${holderOf(to)} is read here`
+  const machine = row.machine.toLowerCase()
+  const at = await rootOver($, machine, `${ROW_ROOT}${row.name}`)
+  const refused = 'refused' in at ? at.refused : await carryTo($, machine, at, to, set)
+  if (refused === null) return { result: `Sent to ${to} on ${row.machine} through its inbox: its module records it in its list there and tells it.` }
+  await logLine($, 'todo', `a request for ${holderOf(to)} is not carried over ssh: ${refused}`)
+  return refused
+}
+
+// One request written into the request directory under `at` on `machine`, its images first: null once
+// written, else why not; an image that cannot be read writes nothing.
+async function carryTo($: Host<'process'>, machine: string, at: { dest: string; root: string }, to: string, set: TodoAdd): Promise<string | null> {
+  const files: InboxFile[] = []
+  const stamp = Date.now()
+  for (const [i, image] of (set.images ?? []).entries()) {
+    const read = await $.process.run(['base64', '-i', image], { timeoutMs: 20_000 }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
+    const base64 = String(read.stdout ?? '').replace(/\s/g, '')
+    if (read.exitCode !== 0 || base64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return `the image ${image} could not be read`
+    files.push({ path: `${inboxFilesDir(at.root, TODO_INBOX_DIR)}/${stamp}-${i}-${image.slice(image.lastIndexOf('/') + 1).replace(/[^A-Za-z0-9._-]/g, '_')}`, base64 })
+  }
+  const carried: TodoAdd = { ...set, ...(files.length > 0 ? { images: files.map(file => file.path) } : {}) }
+  return writeOver($, machine, at, todoLine(to, carried), files, TODO_INBOX_DIR)
+}
+
+// --- a request kept waiting for a session whose module leaves no row yet ---------------------------
+// Its module predates the route, or it is not running: the request waits in the store, one file per
+// holder, until the coordinator's pull reads that session's left row and writes it into its inbox
+// (carryWaiting); the facts show it waiting meanwhile (skills/coordinator/scripts/facts.ts).
+type Waiting = { to: string; set: TodoAdd; at: string; reason: string }
+
+const carriedPath = (store: string, holder: string): string => `${store}/${CARRIED_DIR}/${holder.replace(/[^A-Za-z0-9._-]/g, '_')}.jsonl`
+
+function waitingOf(text: string): { line: string; waiting: Waiting }[] {
+  return text.split('\n').flatMap(line => {
+    try {
+      const raw: unknown = JSON.parse(line)
+      const o = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+      const set = o['set'] as TodoAdd | undefined
+      return typeof o['to'] === 'string' && typeof set?.words === 'string' && typeof set.said_at === 'string' && typeof set.from === 'string'
+        ? [{ line, waiting: raw as Waiting }] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+async function keepWaiting($: Held, to: string, set: TodoAdd, reason: string, now: Date): Promise<Answer> {
+  const path = carriedPath(await storeOf($), holderOf(to))
+  const waiting: Waiting = { to, set, at: `${now.toISOString().slice(0, 19)}Z`, reason }
+  let unread: string | null
+  try {
+    unread = await changeFile($, path, current => `${current}${JSON.stringify(waiting)}\n`)
+  } catch (err) {
+    unread = messageOf(err)
+  }
+  if (unread !== null) return refuse(`Not sent to ${to} (${reason}), and not kept waiting: the requests waiting for it could not be read (${unread}).`)
+  return { result: `Kept waiting for ${to} (${reason}): the coordinator's pull writes it into its inbox once its module leaves its row there; the facts show it waiting until then.` }
+}
+
+/**
+ * The requests kept waiting for the sessions whose rows were just read on `machine` (remote-pull.ts
+ * keepRows), written into their inbox there; each written is taken out of its file, one that fails stays.
+ */
+export async function carryWaiting($: Listing, machine: string, names: readonly string[]): Promise<void> {
+  const store = await storeOf($)
+  for (const name of names) {
+    const path = carriedPath(store, holderOf(name))
+    const read = await $.fs.read(path).then(text => String(text), (err: unknown) => (/ENOENT|no such/i.test(messageOf(err)) ? '' : { error: messageOf(err) }))
+    if (typeof read !== 'string') {
+      await logLine($, 'todo', `the requests waiting for ${holderOf(name)} could not be read: ${read.error}`)
+      continue
+    }
+    const waiting = waitingOf(read)
+    if (waiting.length === 0) continue
+    const at = await rootOver($, machine, `${ROW_ROOT}${name}`)
+    if ('refused' in at) {
+      await logLine($, 'todo', `the requests waiting for ${holderOf(name)} are not carried: ${at.refused}`)
+      continue
+    }
+    const written = new Set<string>()
+    for (const { line, waiting: one } of waiting) {
+      const refused = await carryTo($, machine, at, one.to, one.set)
+      if (refused === null) written.add(line)
+      else await logLine($, 'todo', `a request waiting for ${holderOf(name)} is not carried: ${refused}`)
+    }
+    if (written.size === 0) continue
+    const unread = await changeFile($, path, current => current.split('\n').filter(line => line !== '' && !written.has(line)).map(line => `${line}\n`).join(''))
+    if (unread !== null) await logLine($, 'todo', `the requests written for ${holderOf(name)} are still waiting: their file could not be read again (${unread})`)
+    else await logLine($, 'todo', `${written.size} request(s) waiting for ${holderOf(name)} written into its inbox on ${machine}`)
+  }
+}
+
+/**
+ * A request read from this machine's request directory (remote-asked.ts readInbox), taken by its
+ * holder alone: recorded in its list once (by the write's `ref`), submitted to it, and marked told. Any
+ * other session, or the holder before it is told, leaves the line for the next reading (false).
+ */
+export async function takeTodoLine($: Listing & Host<'prompt'>, carried: Carried, now: Date = new Date()): Promise<boolean> {
+  const holder = holderOf(carried.to)
+  try {
+    const me = await whoAmI($)
+    if (me === null || holderOf(me.name) !== holder) return false
+    // The successor of a held succession takes nothing: the request is its predecessor's to be told.
+    if (await standingDown($, await $.session.id(), async () => me.name)) return false
+    const ref = carried.set.ref
+    let item = ref === undefined ? undefined : (await readTodos($, carried.to)).find(one => one.ref === ref)
+    if (item?.told !== undefined) {
+      await logLine($, 'todo', `to-do ${item.id} of ${holder}, read from the inbox again, was told already: the line is removed`)
+      return true
+    }
+    if (item === undefined) {
+      const made = await writeTodos($, carried.to, text => addTodo(text, carried.set, now))
+      if ('error' in made) {
+        await logLine($, 'todo', `a request for ${holder} read from the inbox is not recorded: ${made.error}`)
+        return false
+      }
+      item = made.item
+      await logLine($, 'todo', `to-do ${item.id} from ${carried.set.from}, read from the inbox, recorded in the list of ${holder}`)
+    }
+    const taken: unknown = await $.prompt.submit({ text: messageOfRequest(item, carried.set, now) })
+    if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) {
+      await logLine($, 'todo', `to-do ${item.id} of ${holder} not told (the host dropped it: ${String(taken.drop)}): left for the next reading`)
+      return false
+    }
+    if (ref !== undefined) {
+      const marked = await writeTodos($, carried.to, text => toldTodo(text, ref, now))
+      if ('error' in marked) await logLine($, 'todo', `to-do ${item.id} of ${holder} told, not marked told: ${marked.error}`)
+    }
+    return true
+  } catch (err) {
+    await logLine($, 'todo', `a request for ${holder} read from the inbox is left for the next reading: ${messageOf(err)}`)
+    return false
+  }
+}
+
+/**
+ * The requests kept waiting here for this session's own name (keepWaiting), taken as a line of the
+ * request directory is (takeTodoLine): a name once seen from another machine may run on this one now,
+ * where no pull carries them. Each taken leaves its file; one left stays for the next reading.
+ */
+export async function takeWaiting($: Listing & Host<'prompt'>, now: Date = new Date()): Promise<void> {
+  const me = await whoAmI($)
+  if (me === null) return
+  const path = carriedPath(await storeOf($), holderOf(me.name))
+  const taken = new Set<string>()
+  for (const { line, waiting } of waitingOf(String(await $.fs.read(path).catch(() => '')))) {
+    if (await takeTodoLine($, { to: waiting.to, set: waiting.set }, now)) taken.add(line)
+  }
+  if (taken.size === 0) return
+  const unread = await changeFile($, path, current => current.split('\n').filter(line => line !== '' && !taken.has(line)).map(line => `${line}\n`).join(''))
+  if (unread !== null) await logLine($, 'todo', `the requests taken by ${holderOf(me.name)} here are still waiting: their file could not be read again (${unread})`)
 }
 
 async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | 'done' | 'drop' | 'defer', e: Record<string, unknown>, now: Date): Promise<Answer> {

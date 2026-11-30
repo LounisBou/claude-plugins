@@ -7,13 +7,14 @@
 import { expect, test } from 'claude-code/testing'
 import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, withdrawalText, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, sendRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle, withdrawAsked } from '../question.ts'
-import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
-import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
+import { callTodo } from '../todo.ts'
+import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
+import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { remoteKey, UNREACHED_RETRY_MS } from '../remote-row.ts'
+import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, UNREACHED_RETRY_MS } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
@@ -2425,9 +2426,15 @@ const ORCH_ROOT = `${HOME}/.claude/claude-orchestrator`
 const OTHER_ACCOUNT = "No agent named 'Coord: ops [abc]' is reachable."
 
 // The line an inbox write carries, its shell quoting undone, and the root it is written under.
-function inboxLineOf(script: string): { root: string; name: string; line: string } | null {
-  const found = /printf '%s\\n' ('(?:[^']|'\\'')*') > '([^']*)\/round\/inbox\/\.tmp-([^']+)'/.exec(script)
-  return found ? { root: found[2]!, name: found[3]!, line: found[1]!.slice(1, -1).replace(/'\\''/g, "'") } : null
+function inboxLineOf(script: string): { root: string; sub: string; name: string; line: string } | null {
+  const found = /printf '%s\\n' ('(?:[^']|'\\'')*') > '([^']*)\/round\/(inbox|todo-inbox)\/\.tmp-([^']+)'/.exec(script)
+  return found ? { root: found[2]!, sub: found[3]!, name: found[4]!, line: found[1]!.slice(1, -1).replace(/'\\''/g, "'") } : null
+}
+
+// The files a write over ssh decodes before its line (an image a to-do carries), at the path each is moved to.
+function filesOf(script: string): { path: string; text: string }[] {
+  return [...script.matchAll(/base64 -d > '([^']*)' <<'B64'\n([\s\S]*?)\nB64\nmv -f '\1' '([^']*)'/g)]
+    .map(found => ({ path: found[3]!, text: atob(found[2]!.replace(/\n/g, '')) }))
 }
 
 // The owner's machine as the coordinator's ssh reaches it: `izno`, its round read from the sender's
@@ -2454,15 +2461,17 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       if (remote.fail !== null) return { ...remote.fail, stdout: '' }
       if (remote.stdout !== null) return { exitCode: 0, stdout: remote.stdout, stderr: '' }
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
+      const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
       const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.values()].map(text => text.trim())])
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...others, ''].join('\n'), stderr: '' }
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...others, ''].join('\n'), stderr: '' }
     }
     const inbox = inboxLineOf(script)
     if (inbox === null) return { exitCode: 1, stdout: '', stderr: 'unknown command' }
     remote.calls.push(inbox.root === ORCH_ROOT ? 'inbox' : `inbox ${inbox.root}`)
     if (remote.inboxFail !== null) return { ...remote.inboxFail, stdout: '' }
     const files = inbox.root === ORCH_ROOT ? sender.files : remote.roots.get(inbox.root)
-    files?.set(`${inbox.root}/round/inbox/${inbox.name}`, `${inbox.line}\n`)
+    for (const file of filesOf(script)) files?.set(file.path, file.text)
+    files?.set(`${inbox.root}/round/${inbox.sub}/${inbox.name}`, `${inbox.line}\n`)
     return { exitCode: 0, stdout: '', stderr: '' }
   }
   return remote
@@ -2567,6 +2576,8 @@ test('a turn end reads the inbox', async () => {
 // --- review round 1 ------------------------------------------------------------------------------
 
 const inboxFiles = (fx: ReturnType<typeof fake>, root = ORCH_ROOT) => [...fx.files.keys()].filter(p => p.startsWith(`${root}/round/inbox/`))
+// The request lines carried with `todo`, in their own directory beside the inbox.
+const todoFiles = (fx: ReturnType<typeof fake>) => [...fx.files.keys()].filter(p => p.startsWith(`${ORCH_ROOT}/round/todo-inbox/`) && !p.includes('/images/'))
 // The answer's last send made ANSWER_RESEND_MS ago, as the next wake finds it.
 function ageDelivery(fx: ReturnType<typeof fake>, id: string): void {
   const now = objectAt(fx, id)
@@ -2683,6 +2694,418 @@ test('item 6: a read with no module root, or with lines that are no question, sa
   expect(coordinator.logged.filter(l => l.includes('1 line(s) of the round of iznoserver are no object')).length).toBe(1)
   expect(coordinator.logged.filter(l => l.includes('the object q-bad-mx000000-0000 of the round of iznoserver is no question')).length).toBe(1)
   expect(coordinator.files.has(`${ROUND}/q-bad-mx000000-0000.json`)).toBe(false)
+})
+
+// --- the row of an orchestrator on another account (row 619, 2026-11-30) ------------------------
+// No send crosses accounts: the orchestrator leaves its row under its data root, and the coordinator's
+// pull stores it as a row received.
+const PULLED_ROW = `${HOME}/.claude/claude-orchestrator/store/remote-rows/Orch__belt`
+
+// What a session's module submitted to its own model.
+function promptsOf(fx: ReturnType<typeof fake>): string[] {
+  const prompted: string[] = []
+  fx.dollar.prompt.submit = async (input: { text: string }) => { prompted.push(input.text); return undefined }
+  return prompted
+}
+
+test('an orchestrator on another account, every send to its coordinator refused, shows in the coordinator\'s store through the pull', async () => {
+  const { sender, coordinator, ssh } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  await sendRow(sender.dollar, 's-one')
+  expect(sender.sent).toEqual([])
+  await pullRemoteAsked(coordinator.dollar)
+  expect(ssh).toEqual(['pull'])
+  // The module alone carried it: the coordinator's model was handed nothing.
+  expect([coordinator.sent, prompted]).toEqual([[], []])
+  expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt', role: 'orchestrator' })
+})
+
+test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  const left = `${HOME}/.claude/claude-orchestrator/left-rows/Orch__belt.json`
+  const row = JSON.parse(sender.files.get(left)!)
+  sender.files.set(left, JSON.stringify({ ...row, updated_at: new Date(Date.now() - 60_000).toISOString() }) + '\n')
+  const newer = JSON.stringify({ ...row, context_percent: 33 }) + '\n'
+  coordinator.files.set(PULLED_ROW, newer)
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordinator.files.get(PULLED_ROW)).toBe(newer)
+  coordinator.files.delete(PULLED_ROW)
+  sender.files.set(left, JSON.stringify({ ...row, updated_at: new Date(Date.now() - REMOTE_STALE_AFTER_MS - 1000).toISOString() }) + '\n')
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(coordinator.files.has(PULLED_ROW)).toBe(false)
+})
+
+// --- a to-do for an orchestrator on another account (row 619, 2026-11-30) -----------------------
+// The coordinator writes it, its images with it, into the inbox of the root the orchestrator's row
+// was read under; the orchestrator, idle, reads it on its own timer, records it in its list and is told.
+test('a to-do for an orchestrator on another account lands in its list and reaches its model through the inbox, its image with it', async () => {
+  const { chains, sender, coordinator, ssh, submitted } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
+  const image = '/tmp/uploads/bug.jpg'
+  const run = coordinator.dollar.process.run
+  coordinator.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'base64' && argv[2] === image
+    ? { exitCode: 0, stdout: `${btoa('the image')}\n`, stderr: '' }
+    : run(argv, init)
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'Plex scans the dispatch temp folders', images: [image] })
+  expect(added).toEqual({ result: 'Sent to Orch: belt on IznoServer through its inbox: its module records it in its list there and tells it.' })
+  expect(ssh).toEqual(['pull', 'inbox'])
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const poll = sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS && !t.cancelled)
+  expect(poll.length).toBe(1)
+  await poll[0]!.fn()
+  const list = (sender.files.get(`${ORCH_ROOT}/todo/Orch: belt.jsonl`) ?? '').trim().split('\n').map(line => JSON.parse(line))
+  expect(list).toMatchObject([{ id: 1, state: 'open', words: 'Plex scans the dispatch temp folders', from: 'Coord: ops' }])
+  const [copied] = list[0].images as string[]
+  expect(copied!.startsWith(`${ORCH_ROOT}/round/todo-inbox/images/`)).toBe(true)
+  expect(sender.files.get(copied!)).toBe('the image')
+  expect(submitted.length).toBe(1)
+  expect(submitted[0]).toContain('Plex scans the dispatch temp folders')
+  expect(submitted[0]).toContain(copied!)
+  // Idle still, it polls again; the coordinator's model was handed nothing past its own call.
+  expect(sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS && !t.cancelled).length).toBe(2)
+  expect([coordinator.sent, prompted]).toEqual([[], []])
+})
+
+test('a request read from the inbox by another session of that machine is left for its live holder, and taken by none other', async () => {
+  const { sender, coordinator, submitted } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  const agent = { ...sender.dollar, session: { ...sender.dollar.session, id: async () => 's-agent' } }
+  await readInbox(agent as typeof sender.dollar)
+  expect(sender.files.has(`${ORCH_ROOT}/todo/Orch: belt.jsonl`)).toBe(false)
+  expect(submitted).toEqual([])
+  await readInbox(sender.dollar)
+  expect(sender.files.get(`${ORCH_ROOT}/todo/Orch: belt.jsonl`)).toContain('check the scanner')
+  expect(submitted.length).toBe(1)
+})
+
+// --- a to-do for an orchestrator whose module leaves no row yet (row 619, 2026-11-30) --------------
+// Kept waiting in the coordinator's store, shown in its facts, written into the request directory by
+// the pull that first reads that orchestrator's left row; recorded once by the write's id, told once.
+const STORE = `${HOME}/.claude/claude-orchestrator/store`
+const CARRIED = `${STORE}/carried/Orch__belt.jsonl`
+const LEFT_ROW = `${ORCH_ROOT}/left-rows/Orch__belt.json`
+const LIST = `${ORCH_ROOT}/todo/Orch: belt.jsonl`
+const listOf = (fx: ReturnType<typeof fake>) => (fx.files.get(LIST) ?? '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+const waitingWords = (fx: ReturnType<typeof fake>) => (fx.files.get(CARRIED) ?? '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line).set.words)
+
+// The coordinator holds a row of Orch: belt from IznoServer; the sender leaves its own or not.
+async function routed(left: boolean) {
+  const world = acrossAccounts()
+  world.coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
+  await sendRow(world.sender.dollar, 's-one')
+  world.coordinator.files.set(PULLED_ROW, JSON.stringify({ ...JSON.parse(world.sender.files.get(LEFT_ROW)!), machine: 'IznoServer' }) + '\n')
+  if (!left) world.sender.files.delete(LEFT_ROW)
+  else await pullRemoteAsked(world.coordinator.dollar)
+  return world
+}
+
+// A base64 that fails for one image path, as an image gone would.
+function imageReads(fx: ReturnType<typeof fake>, readable: () => boolean) {
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'base64'
+    ? (readable() ? { exitCode: 0, stdout: `${btoa('the image')}\n`, stderr: '' } : { exitCode: 1, stdout: '', stderr: 'No such file' })
+    : run(argv, init)
+}
+
+test('a to-do for an orchestrator whose module leaves no row yet is kept waiting, then written by the pull that reads its row', async () => {
+  const { sender, coordinator, submitted } = await routed(false)
+  const prompted = promptsOf(coordinator)
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  expect(added.isError).toBeUndefined()
+  expect(added.result).toContain('Kept waiting for Orch: belt')
+  expect(waitingWords(coordinator)).toEqual(['check the scanner'])
+  expect(todoFiles(sender)).toEqual([])
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(coordinator.files.get(CARRIED)).toBe('')
+  await readInbox(sender.dollar)
+  expect(listOf(sender).map(item => item.words)).toEqual(['check the scanner'])
+  expect(submitted.length).toBe(1)
+  expect([coordinator.sent, prompted]).toEqual([[], []])
+})
+
+test('a to-do for an orchestrator known here only by its sender address is kept waiting, never recorded in a list of this machine', async () => {
+  const { sender, coordinator, submitted } = acrossAccounts()
+  coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
+  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-11-29T06:17:18Z' }) + '\n')
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  expect(added).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (no row of Orch: belt is read here)') })
+  expect(coordinator.files.has(`${ORCH_ROOT}/todo/Orch: belt.jsonl`)).toBe(false)
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  expect(listOf(sender).map(item => item.words)).toEqual(['check the scanner'])
+  expect(submitted.length).toBe(1)
+  expect(coordinator.files.get(CARRIED)).toBe('')
+})
+
+test('requests kept waiting are all kept, one the pull cannot write stays, and the next pull carries it', async () => {
+  const { sender, coordinator, submitted } = await routed(false)
+  let readable = false
+  imageReads(coordinator, () => readable)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order', images: ['/tmp/uploads/gone.jpg'] })
+  expect(waitingWords(coordinator)).toEqual(['first order', 'second order'])
+  await sendRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(waitingWords(coordinator)).toEqual(['second order'])
+  expect(todoFiles(sender).length).toBe(1)
+  readable = true
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(waitingWords(coordinator)).toEqual([])
+  await readInbox(sender.dollar)
+  expect(listOf(sender).map(item => item.words)).toEqual(['first order', 'second order'])
+  expect(submitted.length).toBe(2)
+})
+
+test('a request waiting for an orchestrator whose left row is stale is not written', async () => {
+  const { sender, coordinator } = await routed(false)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  await sendRow(sender.dollar, 's-one')
+  const row = JSON.parse(sender.files.get(LEFT_ROW)!)
+  sender.files.set(LEFT_ROW, JSON.stringify({ ...row, updated_at: new Date(Date.now() - REMOTE_STALE_AFTER_MS - 1000).toISOString() }) + '\n')
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(todoFiles(sender)).toEqual([])
+  expect(waitingWords(coordinator)).toEqual(['check the scanner'])
+})
+
+test('a waiting file that cannot be read is replaced by no new request, and the add is refused', async () => {
+  const { coordinator } = await routed(false)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
+  const read = coordinator.dollar.fs.read
+  coordinator.dollar.fs.read = async (p: string) => (p === CARRIED ? Promise.reject(new Error('EIO: i/o error')) : read(p))
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order' })
+  expect(added).toEqual({ result: expect.stringContaining('not kept waiting'), isError: true })
+  coordinator.dollar.fs.read = read
+  expect(waitingWords(coordinator)).toEqual(['first order'])
+})
+
+test('a write refused on a known route tries the send, then keeps the request waiting when the send is refused', async () => {
+  const { sender, coordinator, remote } = await routed(true)
+  remote.inboxFail = { exitCode: 255, stderr: 'ssh: connect to host izno port 22: Connection timed out' }
+  let delivers = true
+  coordinator.dollar.session.send = async () => (delivers ? { isDelivered: true } : { isDelivered: false, reason: OTHER_ACCOUNT })
+  const sent = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
+  expect(sent).toEqual({ result: 'Sent to Orch: belt; not recorded there: it runs on another machine, so no list of its own was written.' })
+  delivers = false
+  const kept = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order' })
+  expect(kept).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (the inbox of iznoserver could not be written (exit 255') })
+  expect(waitingWords(coordinator)).toEqual(['second order'])
+  expect(todoFiles(sender)).toEqual([])
+})
+
+test('an image that cannot be read writes no line', async () => {
+  const { sender, coordinator } = await routed(true)
+  imageReads(coordinator, () => false)
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'see this', images: ['/tmp/uploads/gone.jpg'] })
+  expect(added.result).toContain('Kept waiting for Orch: belt (the image /tmp/uploads/gone.jpg could not be read)')
+  expect(todoFiles(sender)).toEqual([])
+  expect([...sender.files.keys()].filter(p => p.includes('/images/'))).toEqual([])
+})
+
+test('a request line sits where a reader of the earlier release never looks', async () => {
+  const { sender, coordinator } = await routed(true)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  // The earlier release lists the inbox alone, and takes every line there.
+  await readInboxLines(sender.dollar, async () => true)
+  expect(inboxFiles(sender)).toEqual([])
+  expect(todoFiles(sender).length).toBe(1)
+})
+
+test('one write read twice is recorded and told once; two writes of the same words are two to-dos', async () => {
+  const { sender, coordinator, submitted } = await routed(true)
+  const twice = { action: 'add', to: 'Orch: belt', words: 'go', said_at: '2026-11-30' }
+  await callTodo(coordinator.dollar, twice)
+  const [line] = todoFiles(sender)
+  const text = sender.files.get(line!)!
+  await readInbox(sender.dollar)
+  sender.files.set(line!, text)
+  await readInbox(sender.dollar)
+  expect(listOf(sender).length).toBe(1)
+  expect(submitted.length).toBe(1)
+  expect(todoFiles(sender)).toEqual([])
+  await callTodo(coordinator.dollar, twice)
+  await readInbox(sender.dollar)
+  expect(listOf(sender).map(item => [item.words, item.said_at])).toEqual([['go', '2026-11-30'], ['go', '2026-11-30']])
+  expect(submitted.length).toBe(2)
+})
+
+test('a request its holder could not be told of is kept and told at the next reading, recorded once', async () => {
+  const { sender, coordinator } = await routed(true)
+  const told: string[] = []
+  let answer: 'throw' | 'drop' | 'ok' = 'throw'
+  sender.dollar.prompt.submit = async (input: { text: string }) => {
+    if (answer === 'throw') throw new Error('the host is busy')
+    if (answer === 'drop') return { drop: 'queue full' } as never
+    told.push(input.text)
+    return undefined
+  }
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  await readInbox(sender.dollar)
+  expect(todoFiles(sender).length).toBe(1)
+  answer = 'drop'
+  await readInbox(sender.dollar)
+  expect(todoFiles(sender).length).toBe(1)
+  expect(listOf(sender)[0].told).toBeUndefined()
+  answer = 'ok'
+  await readInbox(sender.dollar)
+  expect(todoFiles(sender)).toEqual([])
+  expect(told.length).toBe(1)
+  expect(listOf(sender).length).toBe(1)
+  expect(typeof listOf(sender)[0].told).toBe('string')
+})
+
+test('a request for a holder that runs nowhere here is left for it by every other session, recorded by none', async () => {
+  const { sender, coordinator, submitted } = await routed(true)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  const row = sender.files.get(ROW)!
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(row), name: 'Orch: other' }) + '\n')
+  await readInbox(sender.dollar)
+  expect(sender.files.has(LIST)).toBe(false)
+  expect(submitted).toEqual([])
+  expect(todoFiles(sender).length).toBe(1)
+})
+
+test('a waiting file that cannot be read again after the pull wrote a request removes none of them', async () => {
+  const { sender, coordinator } = await routed(false)
+  let readable = false
+  imageReads(coordinator, () => readable)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order', images: ['/tmp/uploads/gone.jpg'] })
+  await sendRow(sender.dollar, 's-one')
+  const read = coordinator.dollar.fs.read
+  let reads = 0
+  coordinator.dollar.fs.read = async (p: string) => (p === CARRIED && ++reads > 1 ? Promise.reject(new Error('EIO: i/o error')) : read(p))
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  coordinator.dollar.fs.read = read
+  expect(reads).toBeGreaterThan(1)
+  expect(waitingWords(coordinator)).toEqual(['first order', 'second order'])
+})
+
+test('a request kept waiting for a name once seen from another machine is taken by its session running here', async () => {
+  const { coordinator } = acrossAccounts()
+  coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
+  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-01-01T06:17:18Z' }) + '\n')
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'local order' })
+  expect(added.result).toContain('Kept waiting for Orch: belt')
+  coordinator.files.set(`${STORE}/sessions/s-belt`, JSON.stringify({ ...JSON.parse(coordinator.files.get(COORD_ROW)!), role: 'orchestrator', name: 'Orch: belt' }) + '\n')
+  const told = promptsOf(coordinator)
+  const holder = { ...coordinator.dollar, session: { ...coordinator.dollar.session, id: async () => 's-belt' } }
+  await readInbox(holder as typeof coordinator.dollar)
+  expect(listOf(coordinator).map(item => item.words)).toEqual(['local order'])
+  expect(told.length).toBe(1)
+  expect(told[0]).toContain('local order')
+  expect(waitingWords(coordinator)).toEqual([])
+  await readInbox(holder as typeof coordinator.dollar)
+  expect([listOf(coordinator).length, told.length]).toEqual([1, 1])
+})
+
+test('a send that throws for a holder on another machine keeps the request waiting', async () => {
+  const { coordinator } = acrossAccounts()
+  coordinator.dollar.session.send = async () => { throw new Error('send timed out') }
+  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-11-29T06:17:18Z' }) + '\n')
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  expect(added).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (no row of Orch: belt is read here)') })
+  expect(waitingWords(coordinator)).toEqual(['check the scanner'])
+  expect(coordinator.files.has(LIST)).toBe(false)
+})
+
+test('under his hold, the successor leaves a carried request for its predecessor, who takes it', async () => {
+  const { sender, coordinator, submitted } = await routed(true)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  sender.files.set(FLIGHT, JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }) + '\n')
+  sender.files.set(`${SUCCESSION}/Orch: belt.hold.json`, JSON.stringify({ v: 1, words: 'no succession before the tests end', at: '2026-11-30T16:49:00Z' }) + '\n')
+  await readInbox(sender.dollar)
+  expect(submitted).toEqual([])
+  expect(todoFiles(sender).length).toBe(1)
+  expect(sender.files.has(LIST)).toBe(false)
+  sender.files.set(`${STORE}/sessions/s-predecessor`, sender.files.get(ROW)!)
+  const predecessor = { ...sender.dollar, session: { ...sender.dollar.session, id: async () => 's-predecessor' } }
+  await readInbox(predecessor as typeof sender.dollar)
+  expect(submitted.length).toBe(1)
+  expect(todoFiles(sender)).toEqual([])
+})
+
+test('the row an orchestrator left for the pull goes with its session end', async () => {
+  const { chains, sender } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  expect(sender.files.has(LEFT_ROW)).toBe(true)
+  await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
+  expect(sender.files.has(LEFT_ROW)).toBe(false)
+})
+
+test('the left row stays while another live session of that name runs', async () => {
+  const { chains, sender } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  sender.files.set(`${STORE}/sessions/s-two`, sender.files.get(ROW)!.replace('"pid":"501"', '"pid":"502"'))
+  await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
+  expect(sender.files.has(LEFT_ROW)).toBe(true)
+})
+
+test('an orchestrator that learnt no coordinator leaves its row for the pull, and sends nothing', async () => {
+  const { sender } = acrossAccounts({ coordinator: null })
+  await sendRow(sender.dollar, 's-one')
+  expect(parseRemoteRow(`${ROW_MARKER}${sender.files.get(LEFT_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt' })
+  expect(sender.sent).toEqual([])
+})
+
+test('a newer left row replaces the row held', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  const row = JSON.parse(sender.files.get(LEFT_ROW)!)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, updated_at: new Date(Date.now() - 60_000).toISOString(), context_percent: 5 }) + '\n')
+  await pullRemoteAsked(coordinator.dollar)
+  expect(JSON.parse(coordinator.files.get(PULLED_ROW)!)).toEqual(row)
+})
+
+test('an idle orchestrator stamps its left row again on its inbox timer once it is older than the refresh age', async () => {
+  const { chains, sender } = acrossAccounts({ coordinator: null })
+  await sendRow(sender.dollar, 's-one')
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const old = new Date(Date.now() - ROW_REFRESH_MS - 1000).toISOString()
+  sender.files.set(LEFT_ROW, JSON.stringify({ ...JSON.parse(sender.files.get(LEFT_ROW)!), updated_at: old }) + '\n')
+  await sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS).at(-1)!.fn()
+  expect(Date.parse(JSON.parse(sender.files.get(LEFT_ROW)!).updated_at)).toBeGreaterThan(Date.now() - 60_000)
+})
+
+test('the inbox has one timer: a question replaces the 60 s one by a 15 s one, and the one replaced reads nothing', async () => {
+  const { chains, sender, coordinator } = await routed(true)
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const [slow] = sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS)
+  expect(slow).toBeDefined()
+  askTurnStarted()
+  await callAsk(sender.dollar, { tool: 'mcp__orchestrator__ask', ...ASKED_FIELDS })
+  const fast = sender.later.filter(t => t.ms === INBOX_EVERY_MS)
+  expect(fast.length).toBe(1)
+  await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
+  const armed = sender.later.length
+  await slow!.fn()
+  expect(todoFiles(sender).length).toBe(1)
+  expect(sender.later.length).toBe(armed)
+  await fast[0]!.fn()
+  expect(todoFiles(sender)).toEqual([])
+  expect(sender.later.length).toBe(armed + 1)
+})
+
+test('a list keeper whose name its start did not know reads its inbox on a timer from its next turn end', async () => {
+  const { chains, sender } = acrossAccounts()
+  const row = sender.files.get(ROW)!
+  sender.files.delete(ROW)
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const polls = () => sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS)
+  expect(polls().length).toBe(0)
+  sender.files.set(ROW, row)
+  await drive(chains, 'turn.complete', sender.dollar, { answer: 'Done.', reason: 'answer', isAborted: false, turnId: 't' })
+  expect(polls().length).toBe(1)
 })
 
 test('item 7: an inbox line that cannot be read is left in place and said; a claim whose reader is gone is put back and read', async () => {

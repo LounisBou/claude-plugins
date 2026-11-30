@@ -39,8 +39,8 @@ import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, 
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
-  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, UNREACHED_RETRY_MS,
-  senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, type RemoteSender,
+  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, UNREACHED_RETRY_MS,
+  senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, ROWS_LEFT_DIR, rowLeftName, type RemoteSender,
   type RemoteRow, type LearntSuccessor, type Delivery,
 } from './remote-row.ts'
 import { qAskLine, qAnswerLine, qAckLine, parseQ, parseQAck, isQ, isQAck, joinLines, splitLines, seqOf, type QAck, type QEvent } from './remote-round.ts'
@@ -2296,7 +2296,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       stopWake(wake)
       successor = await readSuccessor($, sessionId)
       await landFlightsOf($, sessionId)
+      const ended = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
       await deleteSession($, sessionId)
+      await forgetLeftRow($, ended?.name)
       await recordPaneClosed($)
     } catch (err) {
       // The end is never held on the store's own failure; it is said.
@@ -3716,7 +3718,8 @@ async function pullRequestsOf($: Host<'env' | 'fs'>, sessionId: string, row: Ses
 
 // An orchestrator's row, for a coordinator on another machine when it is news
 // (remote-row.ts): a coordinator on this machine reads the store itself, and none known
-// is nobody to send to. It is sent at a turn's end, with the figures the host has at that
+// is nobody to send to. Each reading is left under its data root first (leaveRow), for a coordinator
+// no send reaches, one learnt or not. It is sent at a turn's end, with the figures the host has at that
 // instant, in the turn's one message (flushOutbox); what was sent is kept only once delivered, a
 // failure is one log line, and the next turn's end, or the retry it arms, sends it again.
 // `refused` is the reason of the send a retry follows: the same one is not said again.
@@ -3725,7 +3728,7 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   const read = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))
   if (read?.role !== 'orchestrator') return
   const to = await coordinatorAddress($)
-  if (!to || to.local) return
+  if (to?.local) return
   const prs = await pullRequestsOf($, sessionId, read)
   const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
   const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
@@ -3736,6 +3739,8 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   // The home server it runs in travels too: the coordinator's machine opens its view (remote-view.ts).
   const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')))
   if (!row) return
+  await leaveRow($, row)
+  if (!to) return
   const now = Date.now()
   const path = `${store}/${rowKey(sessionId)}`
   if (!rowIsNews(row, parseRowSent(String(await $.fs.read(path).catch(() => ''))), now)) return
@@ -3753,6 +3758,50 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   }
   if (outbox) outbox.push(item)
   else await flushOutbox($, [item])
+}
+
+// The row left where the coordinator's machine reads it over ssh (remote-pull.ts). A write that
+// fails is one log line: the push still goes.
+async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, row: RemoteRow): Promise<void> {
+  const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(row.name)}`
+  await writeAtomic($, path, JSON.stringify(row) + '\n').catch((err: unknown) => logLine($, 'supervision', `row: not left for the pull: ${messageOf(err)}`))
+}
+
+/*
+ * The row this orchestrator left for the pull, stamped again when it is older than ROW_REFRESH_MS: an
+ * idle session measures no turn, and a row past the stale bound is no longer read, nor anything
+ * waiting for it carried. Run on the inbox's timer, which a session whose coordinator is not on
+ * this machine keeps armed (remote-asked.ts): module code, no turn.
+ */
+export async function refreshLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, now = Date.now()): Promise<void> {
+  const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(await $.session.id())}`).catch(() => '')))
+  if (own?.role !== 'orchestrator' || !own.name) return
+  const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(own.name)}`
+  const left = parseRemoteRow(`${ROW_MARKER}${String(await $.fs.read(path).catch(() => ''))}`)
+  if (left === null || now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
+  await writeAtomic($, path, JSON.stringify({ ...left, updated_at: new Date(now).toISOString() }) + '\n')
+    .catch((err: unknown) => logLine($, 'supervision', `row: the left row not stamped again: ${messageOf(err)}`))
+}
+
+// The row an orchestrator left for the pull goes at its session end, unless a live session of that
+// name still runs here: a later session of an older module would be written requests it drops.
+async function forgetLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, name: string | null | undefined): Promise<void> {
+  if (!name || Object.values(await readSessions($)).some(row => row.name === name)) return
+  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
+}
+
+// A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that
+// name is held stamped as late or later, as a row read over ssh again and again is.
+export async function keepRemoteRow($: Host<'clock' | 'env' | 'fs' | 'process'>, row: RemoteRow, onlyNewer = false): Promise<void> {
+  const path = `${await storeOf($)}/${remoteKey(row.name)}`
+  const io = storeIo($)
+  await withLockOver(io, path, async () => {
+    if (onlyNewer) {
+      const held = parseRemoteRow(`${ROW_MARKER}${await io.read(path) ?? ''}`)
+      if (held && Date.parse(held.updated_at) >= Date.parse(row.updated_at)) return
+    }
+    await writeAtomicOver(io, path, JSON.stringify(row) + '\n')
+  })
 }
 
 // One retry of a row that reached nobody, UNREACHED_RETRY_MS on, armed once at a time; it reads the
@@ -4024,10 +4073,8 @@ async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>
     await logLine($, 'supervision', `receive: a marked row was refused (${body.length} characters)`)
     return { consumed: 'orchestrator: a malformed supervision row, refused' }
   }
-  const path = `${await storeOf($)}/${remoteKey(row.name)}`
-  const io = storeIo($)
   try {
-    await withLockOver(io, path, () => writeAtomicOver(io, path, JSON.stringify(row) + '\n'))
+    await keepRemoteRow($, row)
   } catch (err) {
     // The lock stayed held, or the write failed: the next row the sender sends is stored instead.
     await logLine($, 'supervision', `receive: a remote row of ${row.name} was not stored: ${messageOf(err)}`)

@@ -10,7 +10,8 @@
 // replica — are written as files in the owner's inbox (`round/inbox/` under the data root the
 // question was read under), which the owner's module reads at its turn ends and on a timer while
 // one of its questions is open (readInbox). The coordinator learns that an answer it sent there
-// was applied from the owner's next object, closed with that answer.
+// was applied from the owner's next object, closed with that answer. The same read takes the rows
+// its orchestrators left under that root (`left-rows/`), stored as rows received (keepRows).
 // The handlers' `$` is the supervision's.
 import { ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { dataDir, logLine, stateDir } from './module-io.ts'
@@ -18,7 +19,10 @@ import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { parseAsked, type Asked } from './question.ts'
 import { receiveAsked } from './remote-asked.ts'
+import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR } from './remote-row.ts'
+import { keepRemoteRow } from './supervision.ts'
 import { askedId } from './remote-round.ts'
+import { carryWaiting } from './todo.ts'
 
 // The address of an owner's machine reached over ssh: its label in the machine file.
 export const SSH_ADDRESS = /^ssh:([a-z0-9_-]{1,64})$/
@@ -30,6 +34,9 @@ export const INBOX_FROM = 'inbox:'
 
 // The directory of the inbox under the round, and the suffix of its files.
 export const INBOX_DIR = 'inbox'
+// The directory of the requests carried with `todo` (todo.ts todoLine), read by the same reader: a
+// module of an earlier release lists only INBOX_DIR, and drops and removes a line it does not know.
+export const TODO_INBOX_DIR = 'todo-inbox'
 const INBOX_SUFFIX = '.line'
 // A file a reader claimed (renamed to `.taken-<ms>-<tag>-<name>`) and never put back nor removed
 // past this age: its reader is gone, the line is put back for the next one.
@@ -51,10 +58,14 @@ const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '
 // glob that matches nothing (measured on a remote machine, in review).
 export const REMOTE_SHELL = '/bin/sh -s'
 
+// The head of a line holding a row an orchestrator left under its data root (supervision.ts leaveRow).
+const ROW_LINE = '@row '
+
 /*
  * The read run on the owner's machine: each module root of the user's config directories once (two
  * config directories may share one through a link), its data root where its data-root file names
- * one, then a line `@root <path>` and each round object on a line of its own.
+ * one, then a line `@root <path>`, each round object on a line of its own, and each row left there
+ * on a line headed ROW_LINE.
  */
 export const PULL_COMMAND = [
   'seen=;',
@@ -67,6 +78,7 @@ export const PULL_COMMAND = [
   'seen="$seen $p";',
   'echo "@root $p";',
   `for f in "$p"/${ROUND_DIR}/q-*.json; do [ -f "$f" ] && { cat "$f"; echo; }; done;`,
+  `for f in "$p"/${ROWS_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ROW_LINE}'; cat "$f"; echo; }; done;`,
   'done; true',
 ].join(' ')
 
@@ -82,16 +94,17 @@ function quoted(word: string): string {
 
 // The write of one line into the inbox under `root` on the owner's machine: a temporary file renamed
 // into place, so that its reader never reads half of it.
-export function inboxScript(root: string, name: string, line: string): string {
-  const dir = `${root}/${ROUND_DIR}/${INBOX_DIR}`
+export function inboxScript(root: string, name: string, line: string, sub = INBOX_DIR): string {
+  const dir = `${root}/${ROUND_DIR}/${sub}`
   return `mkdir -p ${quoted(dir)} && printf '%s\\n' ${quoted(line)} > ${quoted(`${dir}/.tmp-${name}`)} && mv ${quoted(`${dir}/.tmp-${name}`)} ${quoted(`${dir}/${name}`)}\n`
 }
 
-// What a read of a machine gives: its roots, each object with the root it was read under, and how
-// many lines under a root were no object (a file being written, or no JSON).
-export type Pulled = { roots: string[]; objects: { root: string; object: Record<string, unknown> }[]; unreadable: number }
+// What a read of a machine gives: its roots, each object and each row with the root it was read
+// under, and how many lines under a root were no object (a file being written, or no JSON).
+type Read = { root: string; object: Record<string, unknown> }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; unreadable: number }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], unreadable: 0 }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], unreadable: 0 }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (line.startsWith('@root /')) {
@@ -100,9 +113,10 @@ export function pulledObjects(stdout: string): Pulled {
       continue
     }
     if (root === null || line.trim() === '') continue
+    const row = line.startsWith(ROW_LINE)
     try {
-      const object: unknown = JSON.parse(line)
-      if (object !== null && typeof object === 'object' && !Array.isArray(object)) pulled.objects.push({ root, object: object as Record<string, unknown> })
+      const object: unknown = JSON.parse(row ? line.slice(ROW_LINE.length) : line)
+      if (object !== null && typeof object === 'object' && !Array.isArray(object)) (row ? pulled.rows : pulled.objects).push({ root, object: object as Record<string, unknown> })
       else pulled.unreadable++
     } catch {
       pulled.unreadable++
@@ -174,10 +188,13 @@ async function readRound($: Host<'process'>, dest: string): Promise<{ stdout: st
   return { stdout: String(run.stdout ?? '') }
 }
 
-// The roots each question of a machine was read under.
+// The roots each question of a machine was read under, by its id, and each row left there, by its
+// name after ROW_ROOT.
+export const ROW_ROOT = 'row:'
 function rememberRoots(machine: string, pulled: Pulled): void {
   const roots = new Map<string, string>()
   for (const { root, object } of pulled.objects) if (askedId(object['id'])) roots.set(String(object['id']), root)
+  for (const { root, object } of pulled.rows) if (typeof object['name'] === 'string') roots.set(`${ROW_ROOT}${object['name']}`, root)
   pulls.roots.set(machine, roots)
 }
 
@@ -232,6 +249,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   }
   await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
   rememberRoots(machine, pulled)
+  await keepRows($, machine, pulled.rows, now)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
   else pulls.cause.delete(`${machine}:unreadable`)
   for (const { object } of pulled.objects) {
@@ -258,6 +276,24 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   }
 }
 
+// The rows orchestrators left on a machine, each stored as a row received when it passes the
+// receiver's checks, is within the stale bound and is newer than the one held; then the requests
+// kept waiting for those sessions are written into their inbox (todo.ts carryWaiting).
+async function keepRows($: Pulling, machine: string, rows: readonly Read[], now: number): Promise<void> {
+  const fresh: string[] = []
+  for (const { object } of rows) {
+    const row = parseRemoteRow(`${ROW_MARKER}${JSON.stringify(object)}`)
+    if (row === null) {
+      await sayOnce($, `${machine}:row:${String(object['name'])}`, `a row left on ${machine} is no row this module reads (${String(object['name']).slice(0, 80)}): left out`)
+      continue
+    }
+    if (isRemoteStale(row, now, REMOTE_STALE_AFTER_MS)) continue
+    fresh.push(row.name)
+    await keepRemoteRow($, row, true).catch((err: unknown) => logLine($, 'supervision', `the row of ${row.name} read on ${machine} was not stored: ${messageOf(err)}`))
+  }
+  await carryWaiting($, machine, fresh).catch((err: unknown) => logLine($, 'todo', `the requests waiting on ${machine}: ${messageOf(err)}`))
+}
+
 // A line said once in the module's life.
 async function sayOnce($: Host<'plugin' | 'env' | 'process'>, key: string, text: string): Promise<void> {
   if (pulls.said.has(key)) return
@@ -272,21 +308,52 @@ async function sayOnce($: Host<'plugin' | 'env' | 'process'>, key: string, text:
 export async function sendOverSsh($: Host<'env' | 'fs' | 'process'>, to: string, line: string, id: string): Promise<string | null> {
   const machine = SSH_ADDRESS.exec(to)?.[1]
   if (machine === undefined) return `${to} is no machine's address`
+  const at = await rootOver($, machine, id)
+  return 'refused' in at ? at.refused : writeOver($, machine, at, line)
+}
+
+/**
+ * Where a question (its id) or a row (ROW_ROOT and its name) was last read on `machine`: the ssh
+ * destination and the module root, or why there is none. Not read by this module yet (a module
+ * loaded again, a session other than the coordinator's): the machine's round is read once for it.
+ */
+export async function rootOver($: Host<'env' | 'fs' | 'process'>, machine: string, key: string): Promise<{ dest: string; root: string } | { refused: string }> {
   const dest = (await machinesOf($)).get(machine)
-  if (dest === undefined) return `${machine} is not in ${MACHINES_FILE}`
-  // A module loaded again since the last read, or a question not read yet: the machine's round is
-  // read once for its roots.
-  if (pulls.roots.get(machine)?.has(id) !== true) {
+  if (dest === undefined) return { refused: `${machine} is not in ${MACHINES_FILE}` }
+  if (pulls.roots.get(machine)?.has(key) !== true) {
     const read = await readRound($, dest)
-    if ('cause' in read) return `the round of ${machine} could not be read for its inbox (${read.cause})`
+    if ('cause' in read) return { refused: `the round of ${machine} could not be read for its inbox (${read.cause})` }
     rememberRoots(machine, pulledObjects(read.stdout))
   }
-  const root = pulls.roots.get(machine)?.get(id)
-  if (root === undefined) return `${id} is in no round of ${machine}`
+  const root = pulls.roots.get(machine)?.get(key)
+  return root === undefined ? { refused: `${key} is in no round of ${machine}` } : { dest, root }
+}
+
+// A file a line carries, written on the owner's machine before the line, decoded from its base64.
+export type InboxFile = { path: string; base64: string }
+
+// The directory under a root where the files a line carries are written.
+export const INBOX_FILES_DIR = 'images'
+export function inboxFilesDir(root: string, sub = INBOX_DIR): string {
+  return `${root}/${ROUND_DIR}/${sub}/${INBOX_FILES_DIR}`
+}
+
+/** One line written into the inbox under `root` on `machine`, the files it carries first: null once written, else why not. */
+export async function writeOver($: Host<'process'>, machine: string, at: { dest: string; root: string }, line: string, files: readonly InboxFile[] = [], sub = INBOX_DIR): Promise<string | null> {
   const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${INBOX_SUFFIX}`
-  const run = await $.process.run(sshArgv(dest), { stdin: inboxScript(root, name, line), timeoutMs: SSH_TIMEOUT_MS })
+  const script = files.length === 0 ? inboxScript(at.root, name, line, sub) : `set -e\n${files.map(fileScript).join('')}${inboxScript(at.root, name, line, sub)}`
+  const run = await $.process.run(sshArgv(at.dest), { stdin: script, timeoutMs: SSH_TIMEOUT_MS })
     .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
   return run.exitCode === 0 ? null : `the inbox of ${machine} could not be written (exit ${run.exitCode}${String(run.stderr ?? '').trim() ? `: ${String(run.stderr).trim().split('\n')[0]!.slice(0, 200)}` : ''})`
+}
+
+// The write of one file on the owner's machine: its base64 decoded into a temporary file renamed into
+// place, so that no reader sees half of it.
+function fileScript(file: InboxFile): string {
+  const dir = file.path.slice(0, file.path.lastIndexOf('/'))
+  const tmp = `${dir}/.tmp-${file.path.slice(dir.length + 1)}`
+  const body = file.base64.replace(/\s/g, '').replace(/(.{76})/g, '$1\n').replace(/\n$/, '')
+  return `mkdir -p ${quoted(dir)} && base64 -d > ${quoted(tmp)} <<'B64'\n${body}\nB64\nmv -f ${quoted(tmp)} ${quoted(file.path)}\n`
 }
 
 /**
@@ -295,8 +362,8 @@ export async function sendOverSsh($: Host<'env' | 'fs' | 'process'>, to: string,
  * that cannot be read is put back and said; a claim older than TAKEN_BOUND_MS, its reader gone, is
  * put back first.
  */
-export async function readInboxLines($: Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>, take: (line: string) => Promise<boolean>, now: number = Date.now()): Promise<void> {
-  const dir = `${await dataDir($)}/${ROUND_DIR}/${INBOX_DIR}`
+export async function readInboxLines($: Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>, take: (line: string) => Promise<boolean>, now: number = Date.now(), sub = INBOX_DIR): Promise<void> {
+  const dir = `${await dataDir($)}/${ROUND_DIR}/${sub}`
   const mv = (from: string, to: string) => $.process.run(['mv', '-f', from, to], { timeoutMs: 5000 }).then(run => run.exitCode === 0, () => false)
   const files = await $.fs.list(dir).catch(() => [])
   const names: string[] = []

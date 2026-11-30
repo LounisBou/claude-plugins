@@ -23,11 +23,12 @@ import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fieldsOf, messageOf, type Host, type SessionSendResult } from './host.ts'
 import { isDegradedPass, withDeadline } from './stop-gate.ts'
 import { askedAsEntry, parseAsked, readAsked, type Asked } from './question.ts'
-import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readRemoteRows, readSessions, selfOf, sendToCoordinator, sessionKey, tellSettled } from './supervision.ts'
+import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readRemoteRows, readSessions, refreshLeftRow, selfOf, sendToCoordinator, sessionKey, tellSettled } from './supervision.ts'
 import { remoteKey, UNREACHED_RETRY_MS } from './remote-row.ts'
 import { ASKED_LINE_CAP, parseQ, parseQAck, qAckLine, qAskedLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
-import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS } from './remote-pull.ts'
+import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS, TODO_INBOX_DIR } from './remote-pull.ts'
 import { settledMessage } from './settle.ts'
+import { parseTodoLine, takeTodoLine, takeWaiting, whoAmI } from './todo.ts'
 
 type Replica = NonNullable<Asked['replica']>
 
@@ -131,7 +132,7 @@ export async function rearmResend($: Pushing, session: string): Promise<void> {
   const coordinator = await coordinatorAddress($)
   if (coordinator?.local) return
   const asked = await readAsked($)
-  if (asked.some(entry => entry.sender.session === session && awaitsInbox(entry))) armInbox($ as Inboxing)
+  await armInboxDue($ as Inboxing, session)
   if (coordinator && asked.some(entry => entry.sender.session === session && awaitsResend(entry))) armResend($)
 }
 
@@ -149,12 +150,20 @@ function awaitsInbox(entry: Asked): boolean {
   return entry.origin === undefined && entry.status === 'open'
 }
 
-let inboxArmed = false
-function armInbox($: Inboxing): void {
-  if (inboxArmed) return
+// How often a session that keeps a list, its coordinator not on this machine, reads the inbox for the
+// requests carried to it (todo.ts carryOverSsh) when none of its questions is open, however idle.
+export const TODO_INBOX_EVERY_MS = 60_000
+
+// The inbox's one timer: the period it was armed at, and its turn, so that one a shorter period
+// replaced reads nothing when it fires.
+let inboxTimer: { ms: number; turn: number } | null = null
+let inboxTurn = 0
+function armInbox($: Inboxing, ms = INBOX_EVERY_MS): void {
+  if (inboxTimer !== null && inboxTimer.ms <= ms) return
+  const turn = ++inboxTurn
   try {
-    $.clock.after(INBOX_EVERY_MS, () => inboxTick($))
-    inboxArmed = true
+    $.clock.after(ms, () => (inboxTimer?.turn === turn ? inboxTick($) : undefined))
+    inboxTimer = { ms, turn }
   } catch {
     // A host with no timer: the turns' ends read the inbox.
   }
@@ -162,22 +171,39 @@ function armInbox($: Inboxing): void {
 
 /** The inbox's timer forgotten, as at a module load. */
 export function forgetInboxTimer(): void {
-  inboxArmed = false
+  inboxTimer = null
+}
+
+// The period this session reads the inbox at with no turn ending: INBOX_EVERY_MS while a question
+// (its own when `session` is given) is open, TODO_INBOX_EVERY_MS for a session that keeps a list,
+// none when the coordinator runs on this machine.
+async function inboxPeriod($: Inboxing, session: string | null): Promise<number | null> {
+  const coordinator = await coordinatorAddress($)
+  if (coordinator?.local) return null
+  if ((await readAsked($)).some(entry => (session === null || entry.sender.session === session) && awaitsInbox(entry))) return INBOX_EVERY_MS
+  return (await whoAmI($)) !== null ? TODO_INBOX_EVERY_MS : null
+}
+
+/** The inbox's timer armed when this session has a reason to read it: at its start and at each turn end. */
+export async function armInboxDue($: Inboxing, session: string | null = null): Promise<void> {
+  const ms = await inboxPeriod($, session)
+  if (ms !== null) armInbox($, ms)
 }
 
 async function inboxTick($: Inboxing): Promise<void> {
-  inboxArmed = false
+  inboxTimer = null
   try {
     await readInbox($)
-    const coordinator = await coordinatorAddress($)
-    if (!coordinator?.local && (await readAsked($)).some(awaitsInbox)) armInbox($)
+    await refreshLeftRow($)
+    await armInboxDue($)
   } catch (err) {
     await logLine($, 'question', `inbox: ${messageOf(err)}`)
   }
 }
 
 /**
- * The lines the coordinator's machine wrote in this machine's inbox: the acknowledgment of a push,
+ * The lines the coordinator's machine wrote in this machine's inbox: a request recorded with `todo`
+ * (todo.ts takeTodoLine), the acknowledgment of a push,
  * taken as one from the coordinator, and an answer given on a replica, applied as its reply. An
  * answer to a question another live session here asked is left for that session, which alone can
  * submit it to its own model; one to this session's question is submitted to it. Never throws.
@@ -203,6 +229,15 @@ export async function readInbox($: Inboxing): Promise<void> {
       if ('readable' in received) await $.prompt.submit({ text: received.readable })
       return true
     })
+    // The requests carried with `todo`, in a directory of their own (TODO_INBOX_DIR).
+    await readInboxLines($, async line => {
+      const request = parseTodoLine(line)
+      if (request !== null) return takeTodoLine($, request)
+      await logLine($, 'todo', `inbox: a line that is no request, dropped (${line.slice(0, 80)})`)
+      return true
+    }, Date.now(), TODO_INBOX_DIR)
+    // Those kept waiting on this machine for a name that runs here now.
+    await takeWaiting($)
   } catch (err) {
     await logLine($, 'question', `inbox: ${messageOf(err)}`)
   }
