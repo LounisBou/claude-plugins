@@ -27,9 +27,15 @@ fail=0
 export ORCHESTRATOR_STATE_DIR="$WORK/no-orchestrator"
 
 # The machine and the plan are off by default in the fixtures: a case that draws them names them in its
-# settings file, with a fixture configuration directory and a stub hostname. So no case reads the file or
-# the host name of the machine the suite runs on.
+# settings file, with a fixture configuration directory. So no case reads the file of the machine the suite runs on.
 export SHOW_MACHINE=0 SHOW_PLAN=0
+
+# The host name is a stub for every case: `-s` answers a short name, and any other form a dotted one, so a
+# mutant that drops `-s` shows on any host. No case reads the name of the machine the suite runs on.
+HOST_STUB="$WORK/host-stub"; mkdir -p "$HOST_STUB"
+printf '#!/bin/bash\n[ "${1:-}" = "-s" ] && echo fixture-host || echo fixture-host.example\n' > "$HOST_STUB/hostname"
+chmod +x "$HOST_STUB/hostname"
+export PATH="$HOST_STUB:$PATH"
 
 strip_ansi() { sed $'s/\033\\[[0-9;]*m//g'; }
 
@@ -108,20 +114,17 @@ ALL_ON=$(config_with SHOW_DIRECTORY=1 SHOW_BRANCH=1 SHOW_PR=1 SHOW_MODEL=1 \
   SHOW_CONTEXT=1 SHOW_GIT_STATUS=1 SHOW_SESSION_NAME=1 SHOW_LINES_CHANGED=1 \
   RESET_COUNTDOWN=1)
 
-# Every switch on, the machine and the plan included. Their stub and fixture: a hostname that names
-# nothing real, and a configuration directory holding the plan.
+# Every switch on, the machine and the plan included, with a configuration directory holding the plan.
 FULL_ON=$(config_with SHOW_DIRECTORY=1 SHOW_BRANCH=1 SHOW_PR=1 SHOW_MODEL=1 \
   SHOW_USAGE=1 SHOW_SEVEN_DAY=1 SHOW_PROGRESS_BAR=1 SHOW_RESET_TIME=1 \
   SHOW_CONTEXT=1 SHOW_GIT_STATUS=1 SHOW_SESSION_NAME=1 SHOW_LINES_CHANGED=1 \
   SHOW_MACHINE=1 SHOW_PLAN=1 RESET_COUNTDOWN=1)
-FULL_STUB="$WORK/full-stub"; mkdir -p "$FULL_STUB"
-printf '#!/bin/bash\necho fixture-host\n' > "$FULL_STUB/hostname"; chmod +x "$FULL_STUB/hostname"
 FULL_CFG="$WORK/full-config"; mkdir -p "$FULL_CFG"
 printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$FULL_CFG/.claude.json"
 
 echo "== nominal render =="
 
-export PATH="$FULL_STUB:$PATH" CLAUDE_CONFIG_DIR="$FULL_CFG"
+export CLAUDE_CONFIG_DIR="$FULL_CFG"
 check "full payload" "$FULL_ON" \
   "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"model\":{\"display_name\":\"a-model\"},
     \"session_name\":\"my session\",\"context_window\":{\"used_percentage\":26.4},
@@ -131,7 +134,7 @@ check "full payload" "$FULL_ON" \
                      \"seven_day\":{\"used_percentage\":50.9,\"resets_at\":$IN_3D}}}" \
 "plain │ PR #1424 ⋯ │ a-model │ my session │ fixture-host │ Ultra
 ctx: 26% │ 5h: 47% ▓▓▓▓▓░░░░░ → 2h13 │ 7d: 50% ▓▓▓▓▓░░░░░ → 3d │ +649/-167"
-PATH=${PATH#"$FULL_STUB:"}; unset CLAUDE_CONFIG_DIR
+unset CLAUDE_CONFIG_DIR
 
 echo "== missing quotas =="
 
@@ -850,7 +853,7 @@ echo "== the machine and the plan =="
 # config directory's own file, so each case names its own.
 MP_ONLY=$(config_with SHOW_DIRECTORY=0 SHOW_BRANCH=0 SHOW_PR=0 SHOW_MODEL=0 SHOW_USAGE=0 SHOW_CONTEXT=0 \
   SHOW_LINES_CHANGED=0 SHOW_SESSION_NAME=1 SHOW_MACHINE=1 SHOW_PLAN=1)
-MP_MACHINE=$(hostname -s)
+MP_MACHINE=fixture-host
 mp_line() { # <settings file> <config directory> [payload]: line 1, ANSI stripped
   local payload=${3-}
   [ -n "$payload" ] || payload="{\"session_name\":\"Orch: build\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}"
@@ -922,6 +925,32 @@ mp_nostate=$(printf '%s' "{\"session_name\":\"Orch: build\",\"workspace\":{\"cur
   | ORCHESTRATOR_STATE_DIR="$WORK/mp-no-state" CLAUDE_CONFIG_DIR="$MP_CFG" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p)
 mp_check "with no orchestrator state the file is read at each render, and no state is created" \
   "Orch: build │ $MP_MACHINE │ Pro|no" "$mp_nostate|$([ -e "$WORK/mp-no-state" ] && echo yes || echo no)"
+
+# With no CLAUDE_CONFIG_DIR the session's file is the home's ~/.claude.json; the decoy beside it is not read.
+DP_HOME="$WORK/dp-home"; mkdir -p "$DP_HOME/.claude"
+printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$DP_HOME/.claude.json"
+printf '{"oauthAccount":{"planDisplayName":"Pro"}}' > "$DP_HOME/.claude/.claude.json"
+MP_PAYLOAD="{\"session_name\":\"Orch: build\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}"
+DP_LINE=$(printf '%s' "$MP_PAYLOAD" | env -u CLAUDE_CONFIG_DIR HOME="$DP_HOME" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p)
+mp_check "with no CLAUDE_CONFIG_DIR the plan is read from the home's .claude.json" "Orch: build │ $MP_MACHINE │ Ultra" "$DP_LINE"
+
+# The two switches are on by default in the script: a settings file that names neither shows both.
+MP_BARE=$(config_with SHOW_DIRECTORY=0 SHOW_BRANCH=0 SHOW_PR=0 SHOW_MODEL=0 SHOW_USAGE=0 SHOW_CONTEXT=0 \
+  SHOW_LINES_CHANGED=0 SHOW_SESSION_NAME=1)
+BARE_LINE=$(printf '%s' "$MP_PAYLOAD" | env -u SHOW_MACHINE -u SHOW_PLAN CLAUDE_CONFIG_DIR="$MP_ULTRA" STATUSBAR_CONFIG="$MP_BARE" bash "$SCRIPT" | strip_ansi | sed -n 1p)
+mp_check "a settings file naming neither switch shows the machine and the plan" "Orch: build │ $MP_MACHINE │ Ultra" "$BARE_LINE"
+
+# An account with no plan keeps its marker with the read time alone: a fresh one is not read again.
+EP_STATE="$WORK/ep-state"; mkdir -p "$EP_STATE"
+EP_CFG="$WORK/ep-cfg"; mkdir -p "$EP_CFG"
+printf '{"oauthAccount":{"organizationType":"team"}}' > "$EP_CFG/.claude.json"
+ep_line() {
+  printf '%s' "{\"session_name\":\"Orch: build\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}" \
+    | ORCHESTRATOR_STATE_DIR="$EP_STATE" CLAUDE_CONFIG_DIR="$EP_CFG" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p
+}
+mp_check "an account with no plan draws no plan" "Orch: build │ $MP_MACHINE" "$(ep_line)"
+printf '{"oauthAccount":{"planDisplayName":"Ultra"}}' > "$EP_CFG/.claude.json"
+mp_check "a fresh marker holding no plan is not read again at each render" "Orch: build │ $MP_MACHINE" "$(ep_line)"
 
 echo "== settings are data, dates are portable, git takes no lock =="
 
