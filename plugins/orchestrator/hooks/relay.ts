@@ -244,7 +244,9 @@ export function falseClaims(f: DeliveryFacts): string[] {
 }
 
 // The facts as the orchestrator receives them, one line: each fact or « unread », and, when they
-// contradict the claimed delivery, what is false said first.
+// contradict the claimed delivery, what is false said first. A pull request of another repository that was
+// not read leaves the named head held to nothing, said first too: a misspelled repository of the checkout's
+// own ends there, and the line never reads as a clean delivery.
 export function factsLine(f: DeliveryFacts): string {
   const h7 = (sha: string) => sha.slice(0, 7)
   const tree = f.dirty === null ? 'tree unread' : f.dirty === 0 ? 'tree clean' : `tree dirty (${f.dirty} paths)`
@@ -256,7 +258,8 @@ export function factsLine(f: DeliveryFacts): string {
   const ci = f.pr ? `, CI ${f.pr.ci}${f.pr.ciWhy ? ` (${f.pr.ciWhy})` : ''} at ${h7(f.pr.head)}` : ''
   const wrong = falseClaims(f)
   const said = wrong.length > 0 ? `FALSE CLAIM of delivery (${wrong.join('; ')}) — ` : ''
-  return `facts (read by the module): ${said}${tree}, ${pushed}, ${head}${ci}`
+  const unheld = f.elsewhere && !f.pr && f.claimed ? `DELIVERY NOT CHECKED (${f.elsewhere.named}#${f.claimed.pr} not read: named head ${f.claimed.head} is held to nothing) — ` : ''
+  return `facts (read by the module): ${said}${unheld}${tree}, ${pushed}, ${head}${ci}`
 }
 
 // The wait as its file last held it: the current wait, or the one a turn's start

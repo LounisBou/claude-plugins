@@ -140,6 +140,26 @@ test("a pull request of another repository than the checkout's is read in its ow
   expect(falseClaims(await twoRepos('acme/eview#41 1111111 — gate green — blocking: none — report: /r.md\nstatus: done'))).toEqual(["named head 1111111 is not #41's head"])
 })
 
+// A repository the verdict line misspells reads like another one, and its pull request is not read: the line says
+// that nothing holds the named head, and never reads as a clean delivery nor, for a true one whose read ran out, as a false one.
+test("a named pull request of another repository that is not read is said not checked", async () => {
+  for (const named of ['acme/teltonik', 'teltonik']) {
+    const facts = await twoRepos(`${named}#41 1111111 — gate green — blocking: none — report: /r.md\nstatus: done`)
+    expect(factsLine(facts)).toBe('facts (read by the module): DELIVERY NOT CHECKED (acme/teltonik#41 not read: named head 1111111 is held to nothing) — tree clean, 0 unpushed, checkout head abcdef0 (acme/teltonika, not compared), acme/teltonik#41 unread, CI unread (the pull request was not read)')
+    expect(falseClaims(facts)).toEqual([])
+  }
+  expect(factsLine(await twoRepos(TWO_REPOS))).not.toContain('NOT CHECKED')
+})
+
+test("the checkout's own repository, named by its name alone, is never another one: the local head stays held", async () => {
+  const own = 'teltonika#41 1111111 — gate green — blocking: none — report: /r.md\nstatus: done'
+  const answered = await twoRepos(own)
+  expect([answered.elsewhere, falseClaims(answered)]).toEqual([undefined, ["local head is not the pull request's", 'named head 1111111 is not the local head']])
+  // gh answers nothing in the checkout: its origin says the repository is the checkout's own all the same.
+  const unanswered = await twoRepos(own, null)
+  expect([unanswered.elsewhere, falseClaims(unanswered)]).toEqual([undefined, ['named head 1111111 is not the local head']])
+})
+
 // The facts line's CI is the github gate's reading (latest run of each check), never a reduction of
 // the head's rollup: geonative-api#1868 at 4a41f0a held four failed `wip-check` runs of a draft
 // guard beside the passing runs of the re-triggered workflow, and read « CI failing » where the
