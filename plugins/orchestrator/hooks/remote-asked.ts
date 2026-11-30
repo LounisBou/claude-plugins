@@ -7,9 +7,9 @@
 // it while the question is open and acknowledges it, or, settled first in its own tab, acknowledges
 // it `already` and pushes its own state again. A push or a reply not acknowledged is sent again
 // every ANSWER_RESEND_MS, ANSWER_SENDS times in all, then failed, said in the log and, for a reply,
-// in the pane. An open question's push that failed with its last send reaching nobody (refused, or
-// thrown) is tried again every UNREACHED_RETRY_MS, and one that is delivered starts its sends over;
-// one delivered and never acknowledged stays failed.
+// in the pane. A push that failed with its last send reaching nobody (refused, or thrown), the
+// question open or closed, is tried again every UNREACHED_RETRY_MS, and one that is delivered starts
+// its sends over; one delivered and never acknowledged stays failed.
 // A reply's address may be gone while its asker's name runs on: a reply refused or not
 // acknowledged goes to the one live remote session of that name the host lists, and a refused one is
 // not failed while one is listed, until that same address has refused ANSWER_SENDS sends in a row.
@@ -107,9 +107,10 @@ export function forgetResendTimer(): void {
   resendArmed = false
 }
 
-// An open question's failed push whose last send reached nobody: it is tried again.
+// A failed push whose last send reached nobody: it is tried again, the question open or closed, so
+// that a close made while the coordinator was out of reach still closes its replica.
 function retriable(entry: Asked): boolean {
-  return entry.status === 'open' && entry.replica?.state === 'failed' && entry.replica.unreached === true
+  return entry.replica?.state === 'failed' && entry.replica.unreached === true
 }
 
 // A push this machine's timer still has to read: one not acknowledged yet, or one to try again.
@@ -143,10 +144,10 @@ async function resendTick($: Pushing): Promise<void> {
 
 /**
  * The pushes not acknowledged, read at a turn's end on the owner's machine and by the timer each push
- * arms: one whose last send is
- * ANSWER_RESEND_MS old is sent again, or, sent ANSWER_SENDS times already, failed; an open question's
- * failed one that reached nobody is tried again UNREACHED_RETRY_MS after it, the timer armed until
- * then; an open question never pushed, or changed since its last push, is pushed now.
+ * arms: one whose last send is ANSWER_RESEND_MS old is sent again, or, sent ANSWER_SENDS times
+ * already, failed; a failed one that reached nobody, its question open or closed, is tried again
+ * UNREACHED_RETRY_MS after it, the timer armed until then; an open question never pushed, or changed
+ * since its last push, is pushed now.
  */
 export async function resendReplicas($: Pushing, now: number = Date.now()): Promise<void> {
   const coordinator = await coordinatorAddress($)

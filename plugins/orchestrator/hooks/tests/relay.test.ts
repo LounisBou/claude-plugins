@@ -1618,17 +1618,27 @@ const STARTED = { cwd: '/tmp/w', surface: 'terminal', isInteractive: true }
 const resendTimers = (fx: ReturnType<typeof fake>) => fx.later.filter(t => t.ms === ANSWER_RESEND_MS + 1000)
 const refusing = (fx: ReturnType<typeof fake>) => { fx.dollar.session.send = async () => ({ isDelivered: false, reason: 'No agent is reachable.' }) }
 
-test('a question closed while its coordinator is out of reach is retried no more, and keeps no timer armed', async () => {
+// A question answered or withdrawn on its owner's machine while the coordinator was out of reach
+// (row 582, 2026-11-30): its close is pushed again until the replica takes it, or the operator's
+// panel keeps it open.
+test('a question closed while its coordinator is out of reach is pushed again until the replica takes its close, then keeps no timer armed', async () => {
   forgetResendTimer()
-  const { sender, id } = await askedRemotely()
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
   await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
   failedUnreached(sender, id, 121_000)
   const sofar = pushes(sender).length
   await resendReplicas(sender.dollar)
-  expect(pushes(sender).length).toBe(sofar)
+  expect(pushes(sender).length).toBe(sofar + 1)
+  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'sent', attempts: 1 })
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'withdrawn', seq: 2 })
+  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', qAcks(coordinator, 'asked').at(-1)!.text))
+  expect(objectAt(sender, id).replica.state).toBe('acked')
+  // Acknowledged: the timer's tick sends nothing and arms no other.
   const armed = resendTimers(sender).length
   await only(resendTimers(sender), armed - 1).fn()
-  expect([pushes(sender).length, resendTimers(sender).length]).toEqual([sofar, armed])
+  expect([pushes(sender).length, resendTimers(sender).length]).toEqual([sofar + 1, armed])
 })
 
 for (const [label, refused] of [['every send delivered', 0], ['a send refused, the last one delivered', 1]] as const) {
