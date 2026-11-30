@@ -1802,6 +1802,21 @@ function recordedAsSelf(fx: ReturnType<typeof fake>, name = 'Coord: ops [abc]') 
 }
 const settleLoop = () => new Promise<void>(resolve => { setTimeout(resolve, 0) })
 
+test("a settle read by another session's module is sent to the coordinator its record's pid names, and submitted nowhere", async () => {
+  const chains = mounted()
+  const fx = fake()
+  fx.files.set(RECORD, JSON.stringify({ name: 'Coord: ops [abc]', tty: '/dev/ttys9', pid: 7001 }))
+  fx.files.set(`${HOME}/.claude/sessions/7001.json`, JSON.stringify({ pid: 7001, sessionId: 's-coord', name: 'Coord: ops' }))
+  const submitted: string[] = []
+  fx.dollar.prompt.submit = async (args: { text: string }) => { submitted.push(args.text); return undefined }
+  withAsked(fx)
+  fx.files.set(LISTED, JSON.stringify(['q-mine']) + '\n')
+  await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+  await settleLoop()
+  expect(fx.sent.filter(s => s.text.startsWith('[module] Settled')).map(s => s.to)).toEqual(['Coord: ops [abc]'])
+  expect(submitted).toEqual([])
+})
+
 for (const [label, name] of [['with its reference', 'Coord: ops [abc]'], ['by its bare name', 'Coord: ops']] as const) {
   test(`a settle read by the coordinator's own module, recorded ${label}, is submitted to that session and sent to nobody`, async () => {
     const { chains, sender, coordinator, id } = await askedRemotely()
