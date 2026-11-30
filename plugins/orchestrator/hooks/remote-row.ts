@@ -381,7 +381,7 @@ export function remoteKey(name: string): string {
 }
 
 // Where an orchestrator leaves its row, under its data root, one file per name: no send crosses
-// Claude accounts, so the coordinator's machine reads it there over ssh (remote-pull.ts).
+// accounts, so the coordinator's machine reads it there over ssh (remote-pull.ts).
 export const ROWS_LEFT_DIR = 'left-rows'
 
 export function rowLeftName(name: string): string {
