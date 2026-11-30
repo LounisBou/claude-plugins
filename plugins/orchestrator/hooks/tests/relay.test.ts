@@ -3087,10 +3087,20 @@ test('a to-do for the coordinator registered on this machine, its send refused, 
   expect(leftLines(fx)).toEqual([])
 })
 
+test('a to-do for a coordinator of this machine, learnt from its socket address and no longer registered, is recorded here and left for no pull', async () => {
+  const fx = fake({ coordinator: null, send: 'refuse' })
+  fx.files.set(LEARNT, JSON.stringify({ name: 'Coord: ops [abc]', from: 'uds:/tmp/claude-peers/777.sock', at: 'T' }) + '\n')
+  const added = await callTodo(fx.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  expect(added.isError).toBe(true)
+  expect(added.result).not.toContain('pull')
+  expect(coordListOf(fx).map(item => item.words)).toEqual(['row 621 is ready for review'])
+  expect(leftLines(fx)).toEqual([])
+})
+
 test('a to-do with images for a coordinator no send reaches is not left, and the answer says the images stay here', async () => {
   const { sender } = acrossAccounts()
   sender.dollar.process.run = (run => async (argv: readonly string[], init?: ProcessRunInit) => (argv[0] === 'hostname' ? { exitCode: 0, stdout: 'izno\n', stderr: '' } : run(argv, init)))(sender.dollar.process.run)
-  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'see this', images: ['/Users/izno/shots/a.png'] })
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'see this', images: ['/tmp/uploads/a.png'] })
   expect(added).toEqual({ result: expect.stringContaining('a line left there carries no image, and his images stay on'), isError: true })
   expect(leftLines(sender)).toEqual([])
 })
@@ -3132,7 +3142,7 @@ test('a line left for another session than the coordinator is said once, and lef
 test('lines under two roots: one for another session first, one for the coordinator, one no request; each taken is removed from its own root', async () => {
   const { sender, coordinator, remote } = acrossAccounts()
   const prompted = promptsOf(coordinator)
-  const other = '/home/izno/.claude-perso/claude-orchestrator'
+  const other = `${HOME}/.claude-perso/claude-orchestrator`
   const line = (to: string, ref: string) => `[module-todo] ${JSON.stringify({ to, words: `for ${to}`, said_at: '2026-11-30', from: 'Orch: belt', ref })}\n`
   sender.files.set(`${LEFT_LINES}0-a.line`, line('Orch: other', '0-a'))
   sender.files.set(`${LEFT_LINES}1-junk.line`, 'no request at all\n')

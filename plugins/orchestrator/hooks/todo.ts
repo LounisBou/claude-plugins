@@ -144,7 +144,9 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordi
   }
   if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return 'row'
   const coordinator = await coordinatorAddress($)
-  if (coordinator !== null && !coordinator.local && holderOf(coordinator.name) === holder) return 'coordinator'
+  // A coordinator learnt from a socket address (`uds:`) runs on this machine, registered or not.
+  const learntHere = typeof coordinator?.to === 'string' && coordinator.to.startsWith('uds:')
+  if (coordinator !== null && !coordinator.local && !learntHere && holderOf(coordinator.name) === holder) return 'coordinator'
   for (const entry of await $.fs.list(`${store}/${REMOTE_SENDERS_DIR}`).catch(() => [])) {
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
     const sender = parseSender(String(await $.fs.read(`${store}/${REMOTE_SENDERS_DIR}/${entry.name}`).catch(() => '')))
