@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { hostOf } from '../core/capture.ts'
 import type { ProcessRunInit } from '../core/host.ts'
-import { forgetPulls, inboxFilesDir, pullRemoteAsked, readInboxLines, rootOver, ROW_ROOT, sendOverSsh, writeOver } from '../hooks/remote-pull.ts'
+import { forgetPulls, inboxFilesDir, pullRemoteAsked, readInboxLines, rootOver, ROW_ROOT, sendOverSsh, TODO_INBOX_DIR, writeOver } from '../hooks/remote-pull.ts'
 
 const shell = process.argv[2] ?? ''
 if (!shell || !existsSync(shell)) {
@@ -173,10 +173,15 @@ try {
   check(`${shell}: the root of a row left there is found`, !('refused' in at) && at.root === realpathSync(shared), at)
   if (!('refused' in at)) {
     const bytes = Buffer.from(Array.from({ length: 300 }, (_, i) => i % 256))
-    const image = `${inboxFilesDir(at.root)}/1-0-bug.jpg`
-    const written = await writeOver(coord, 'far', at, '[module-todo] {"to":"Orch: far"}', [{ path: image, base64: bytes.toString('base64') }])
+    const image = `${inboxFilesDir(at.root, TODO_INBOX_DIR)}/1-0-bug.jpg`
+    const written = await writeOver(coord, 'far', at, '[module-todo] {"to":"Orch: far"}', [{ path: image, base64: bytes.toString('base64') }], TODO_INBOX_DIR)
     check(`${shell}: a line and the image it carries are written`, written === null, written)
     check(`${shell}: the image is written byte for byte`, existsSync(image) && Buffer.compare(readFileSync(image), bytes) === 0, existsSync(image) ? readFileSync(image).length : 'absent')
+    // An image that cannot be written (its directory is a file) writes no line, and says so.
+    const requests = () => readdirSync(join(at.root, 'round', TODO_INBOX_DIR)).filter(name => name.endsWith('.line'))
+    writeFileSync(join(at.root, 'round', 'blocker'), 'a file')
+    const blocked = await writeOver(coord, 'far', at, '[module-todo] {"to":"Orch: far","words":"blocked"}', [{ path: `${at.root}/round/blocker/2-0-bug.jpg`, base64: bytes.toString('base64') }], TODO_INBOX_DIR)
+    check(`${shell}: an image that cannot be written writes no line`, blocked !== null && requests().length === 1, { blocked, lines: requests() })
   }
 } catch (err) {
   failures.push(`threw: ${err instanceof Error ? err.stack ?? err.message : String(err)}`)

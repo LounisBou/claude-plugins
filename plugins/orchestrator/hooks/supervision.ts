@@ -39,7 +39,7 @@ import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, 
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
-  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, UNREACHED_RETRY_MS,
+  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, UNREACHED_RETRY_MS,
   senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, ROWS_LEFT_DIR, rowLeftName, type RemoteSender,
   type RemoteRow, type LearntSuccessor, type Delivery,
 } from './remote-row.ts'
@@ -3765,6 +3765,22 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
 async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, row: RemoteRow): Promise<void> {
   const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(row.name)}`
   await writeAtomic($, path, JSON.stringify(row) + '\n').catch((err: unknown) => logLine($, 'supervision', `row: not left for the pull: ${messageOf(err)}`))
+}
+
+/*
+ * The row this orchestrator left for the pull, stamped again when it is older than ROW_REFRESH_MS: an
+ * idle session measures no turn, and a row past the stale bound is no longer read, nor anything
+ * waiting for it carried. Run on the inbox's timer, which a session whose coordinator is not on
+ * this machine keeps armed (remote-asked.ts): module code, no turn.
+ */
+export async function refreshLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, now = Date.now()): Promise<void> {
+  const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(await $.session.id())}`).catch(() => '')))
+  if (own?.role !== 'orchestrator' || !own.name) return
+  const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(own.name)}`
+  const left = parseRemoteRow(`${ROW_MARKER}${String(await $.fs.read(path).catch(() => ''))}`)
+  if (left === null || now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
+  await writeAtomic($, path, JSON.stringify({ ...left, updated_at: new Date(now).toISOString() }) + '\n')
+    .catch((err: unknown) => logLine($, 'supervision', `row: the left row not stamped again: ${messageOf(err)}`))
 }
 
 // The row an orchestrator left for the pull goes at its session end, unless a live session of that

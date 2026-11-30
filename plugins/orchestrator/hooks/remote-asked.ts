@@ -23,10 +23,10 @@ import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fieldsOf, messageOf, type Host, type SessionSendResult } from './host.ts'
 import { isDegradedPass, withDeadline } from './stop-gate.ts'
 import { askedAsEntry, parseAsked, readAsked, type Asked } from './question.ts'
-import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readRemoteRows, readSessions, selfOf, sendToCoordinator, sessionKey, tellSettled } from './supervision.ts'
+import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readRemoteRows, readSessions, refreshLeftRow, selfOf, sendToCoordinator, sessionKey, tellSettled } from './supervision.ts'
 import { remoteKey, UNREACHED_RETRY_MS } from './remote-row.ts'
 import { ASKED_LINE_CAP, parseQ, parseQAck, qAckLine, qAskedLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
-import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS } from './remote-pull.ts'
+import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS, TODO_INBOX_DIR } from './remote-pull.ts'
 import { settledMessage } from './settle.ts'
 import { parseTodoLine, takeTodoLine, whoAmI } from './todo.ts'
 
@@ -194,6 +194,7 @@ async function inboxTick($: Inboxing): Promise<void> {
   inboxTimer = null
   try {
     await readInbox($)
+    await refreshLeftRow($)
     await armInboxDue($)
   } catch (err) {
     await logLine($, 'question', `inbox: ${messageOf(err)}`)
@@ -212,8 +213,6 @@ export async function readInbox($: Inboxing): Promise<void> {
     const own = await $.session.id()
     const live = await readSessions($)
     await readInboxLines($, async line => {
-      const request = parseTodoLine(line)
-      if (request !== null) return takeTodoLine($, request, live)
       const acked = parseQAck(line)
       if (acked !== null) {
         if (acked.of === 'asked') await receiveAskedAck($, INBOX_FROM, acked)
@@ -230,6 +229,13 @@ export async function readInbox($: Inboxing): Promise<void> {
       if ('readable' in received) await $.prompt.submit({ text: received.readable })
       return true
     })
+    // The requests carried with `todo`, in a directory of their own (TODO_INBOX_DIR).
+    await readInboxLines($, async line => {
+      const request = parseTodoLine(line)
+      if (request !== null) return takeTodoLine($, request)
+      await logLine($, 'todo', `inbox: a line that is no request, dropped (${line.slice(0, 80)})`)
+      return true
+    }, Date.now(), TODO_INBOX_DIR)
   } catch (err) {
     await logLine($, 'question', `inbox: ${messageOf(err)}`)
   }

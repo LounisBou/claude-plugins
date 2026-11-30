@@ -34,6 +34,9 @@ export const INBOX_FROM = 'inbox:'
 
 // The directory of the inbox under the round, and the suffix of its files.
 export const INBOX_DIR = 'inbox'
+// The directory of the requests carried with `todo` (todo.ts todoLine), read by the same reader: a
+// module of an earlier release lists only INBOX_DIR, and drops and removes a line it does not know.
+export const TODO_INBOX_DIR = 'todo-inbox'
 const INBOX_SUFFIX = '.line'
 // A file a reader claimed (renamed to `.taken-<ms>-<tag>-<name>`) and never put back nor removed
 // past this age: its reader is gone, the line is put back for the next one.
@@ -91,8 +94,8 @@ function quoted(word: string): string {
 
 // The write of one line into the inbox under `root` on the owner's machine: a temporary file renamed
 // into place, so that its reader never reads half of it.
-export function inboxScript(root: string, name: string, line: string): string {
-  const dir = `${root}/${ROUND_DIR}/${INBOX_DIR}`
+export function inboxScript(root: string, name: string, line: string, sub = INBOX_DIR): string {
+  const dir = `${root}/${ROUND_DIR}/${sub}`
   return `mkdir -p ${quoted(dir)} && printf '%s\\n' ${quoted(line)} > ${quoted(`${dir}/.tmp-${name}`)} && mv ${quoted(`${dir}/.tmp-${name}`)} ${quoted(`${dir}/${name}`)}\n`
 }
 
@@ -331,14 +334,14 @@ export type InboxFile = { path: string; base64: string }
 
 // The directory under a root where the files a line carries are written.
 export const INBOX_FILES_DIR = 'images'
-export function inboxFilesDir(root: string): string {
-  return `${root}/${ROUND_DIR}/${INBOX_DIR}/${INBOX_FILES_DIR}`
+export function inboxFilesDir(root: string, sub = INBOX_DIR): string {
+  return `${root}/${ROUND_DIR}/${sub}/${INBOX_FILES_DIR}`
 }
 
 /** One line written into the inbox under `root` on `machine`, the files it carries first: null once written, else why not. */
-export async function writeOver($: Host<'process'>, machine: string, at: { dest: string; root: string }, line: string, files: readonly InboxFile[] = []): Promise<string | null> {
+export async function writeOver($: Host<'process'>, machine: string, at: { dest: string; root: string }, line: string, files: readonly InboxFile[] = [], sub = INBOX_DIR): Promise<string | null> {
   const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${INBOX_SUFFIX}`
-  const script = files.length === 0 ? inboxScript(at.root, name, line) : `set -e\n${files.map(fileScript).join('')}${inboxScript(at.root, name, line)}`
+  const script = files.length === 0 ? inboxScript(at.root, name, line, sub) : `set -e\n${files.map(fileScript).join('')}${inboxScript(at.root, name, line, sub)}`
   const run = await $.process.run(sshArgv(at.dest), { stdin: script, timeoutMs: SSH_TIMEOUT_MS })
     .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
   return run.exitCode === 0 ? null : `the inbox of ${machine} could not be written (exit ${run.exitCode}${String(run.stderr ?? '').trim() ? `: ${String(run.stderr).trim().split('\n')[0]!.slice(0, 200)}` : ''})`
@@ -359,8 +362,8 @@ function fileScript(file: InboxFile): string {
  * that cannot be read is put back and said; a claim older than TAKEN_BOUND_MS, its reader gone, is
  * put back first.
  */
-export async function readInboxLines($: Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>, take: (line: string) => Promise<boolean>, now: number = Date.now()): Promise<void> {
-  const dir = `${await dataDir($)}/${ROUND_DIR}/${INBOX_DIR}`
+export async function readInboxLines($: Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>, take: (line: string) => Promise<boolean>, now: number = Date.now(), sub = INBOX_DIR): Promise<void> {
+  const dir = `${await dataDir($)}/${ROUND_DIR}/${sub}`
   const mv = (from: string, to: string) => $.process.run(['mv', '-f', from, to], { timeoutMs: 5000 }).then(run => run.exitCode === 0, () => false)
   const files = await $.fs.list(dir).catch(() => [])
   const names: string[] = []
