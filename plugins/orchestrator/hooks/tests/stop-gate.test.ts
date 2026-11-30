@@ -913,6 +913,25 @@ test('the busy wake waits while the session is in a turn of its own, then wakes 
   expect(w.submitted).toEqual(['[module] Agent: belt-p3 busy 2h05 in one turn — read its tree'])
 })
 
+test('a stop that arms the tick while a busy session\'s tick writes its log keeps its own arm, not the minute-later one', async () => {
+  const { handlers } = mounted()
+  const w = busyWorld(NOTICE_TTL_MS + 5 * 60_000)
+  w.files[`${HOME}/.claude/sessions/501.json`] = JSON.stringify({ pid: 501, sessionId: 'a1b2c3', status: 'busy', statusUpdatedAt: 1 })
+  let stopped = false
+  const run = w.dollar.process.run
+  const dollar = { ...w.dollar, process: { ...w.dollar.process, run: async (...args: Parameters<typeof run>) => {
+    if (!stopped && logLineOf(args[0])?.includes('module tick: pid 501 busy')) {
+      stopped = true
+      await stop(handlers['classic.Stop'], dollar, stopEvent({}))
+    }
+    return run(...args)
+  } } } as World
+  await stop(handlers['classic.Stop'], dollar, stopEvent({}))
+  await w.timers.shift()!.fire()
+  expect(stopped).toBe(true)
+  expect(w.timers.filter(t => !t.cancelled).map(t => t.ms)).toEqual([0])
+})
+
 test('a busy wake the host drops is tried again a minute later, its bound still untold', async () => {
   const { handlers } = mounted()
   const w = busyWorld(NOTICE_TTL_MS + 5 * 60_000, 1)

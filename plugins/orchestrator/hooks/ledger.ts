@@ -15,7 +15,8 @@ import { simpleCommands, unwrapPath } from '../core/shell.ts'
 import { updateOver } from '../core/store-io.ts'
 import { answerText, PULL_URL } from './audit-events.ts'
 import { chainOwner, isDegradedPass, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
-import { orchestratorOn, parseSessionRow, REFERENCED, sessionKey, storeOf } from './supervision.ts'
+import { orchestratorOn, parseSessionRow, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
+import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
 import { configDir, dataDir, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { briefOfLaunch, dirOf, isAgent, newestLaunch, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
@@ -445,13 +446,42 @@ async function chainTtys($: Held): Promise<Chain> {
   try {
     text = String(await $.fs.read(chainPath(await dataDir($), tty)))
   } catch (err) {
-    if (/ENOENT/.test(messageOf(err))) text = ''
+    if (/ENOENT/.test(messageOf(err))) return handedChain($)
     else {
       await logLine($, 'ledger', `the chain of ${tty} unread: ${messageOf(err)}`)
       return { kind: 'later', why: `the chain of ${tty} unread` }
     }
   }
-  return { ttys: new Set(parseChain(text).filter(entry => entry.owner === owner).map(entry => bareTty(entry.tty))) }
+  return { ttys: ownedTtys(text, owner) }
+}
+
+// The ttys of a chain's entries that `owner` wrote.
+const ownedTtys = (text: string, owner: string): Set<string> => new Set(parseChain(text).filter(entry => entry.owner === owner).map(entry => bareTty(entry.tty)))
+
+/*
+ * A chain file gone: `spawn --successor` hands the chain to the successor at its spawn and removes this session's file, while
+ * this session still ticks until the takeover. Its agents are then on the chain of another orchestrator row of the same
+ * orchestration in the store (the successor's row, written at its first turn), under that row's tty and owner. A successor
+ * learnt with no such row yet waits for a later tick, HANDED_MS at most from when it was learnt; past that, or with no
+ * successor at all, the chain is empty and the close refused, as before, the reason logged.
+ */
+export const HANDED_MS = 300_000
+async function handedChain($: Held): Promise<Chain> {
+  const store = await storeOf($)
+  const id = await $.session.id()
+  const own = orchestrationOf(parseSessionRow(await readOr($, `${store}/${sessionKey(id)}`))?.name)
+  const ttys = new Set<string>()
+  for (const entry of await $.fs.list(`${store}/sessions`).catch((): FsEntry[] => [])) {
+    const row = entry.name === id ? null : parseSessionRow(await readOr($, `${store}/sessions/${entry.name}`))
+    if (own === null || !row?.tty || !row.chain_owner || orchestrationOf(row.name) !== own) continue
+    for (const tty of ownedTtys(await readOr($, chainPath(await dataDir($), row.tty)), row.chain_owner)) ttys.add(tty)
+  }
+  if (ttys.size > 0) return { ttys }
+  const learnt = parseSuccessor(await readOr($, `${store}/${successorKey(id)}`))
+  if (learnt !== null && Date.now() - Date.parse(learnt.at) < HANDED_MS) return { kind: 'later', why: 'its chain was handed to a successor whose chain is not read yet' }
+  await logLine($, 'ledger', learnt === null ? 'no chain file and no successor: no agent is on a chain of this orchestration'
+    : `no chain file, and the chain of the successor learnt at ${learnt.at} unread past ${HANDED_MS / 1000} s: no agent is on a chain of this orchestration`)
+  return { ttys }
 }
 
 /*
@@ -631,9 +661,9 @@ export function anomalyLine(u: Unattended): string {
  * took new pull requests from this reading, which the deck and the remote row are then told (guards.ts).
  * A reading that failed tells nothing and keeps watching.
  */
-export async function prWake($: Held, told: Set<string>, now: number = Date.now()): Promise<{ lines: string[]; watching: boolean; moved: boolean; settle: () => Promise<void> }> {
+export async function prWake($: Held, told: Set<string>, now: number = Date.now()): Promise<{ lines: string[]; ended: number; watching: boolean; moved: boolean; settle: () => Promise<void> }> {
   const reading = await boundedReading($, await $.session.id(), now)
-  if (reading === null) return { lines: [], watching: true, moved: false, settle: async () => undefined }
+  if (reading === null) return { lines: [], ended: 0, watching: true, moved: false, settle: async () => undefined }
   const records = await realRecords($, reading.records)
   // The row's pull requests follow the forge between turn ends: a session waiting on the operator's merge takes no turn.
   const moved = await republish($, await $.session.id(), reading).catch(async err => { await logLine($, 'ledger', `row not republished: ${messageOf(err)}`); return false })
@@ -924,5 +954,5 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       }
     }
   }
-  return { lines, watching: reading.kept.length > 0 || reading.wanted || waiting.size > 0 || closes.size > 0 || backstop || hasOwed(session), moved, settle }
+  return { lines, ended: reading.ended.length, watching: reading.kept.length > 0 || reading.wanted || waiting.size > 0 || closes.size > 0 || backstop || hasOwed(session), moved, settle }
 }
