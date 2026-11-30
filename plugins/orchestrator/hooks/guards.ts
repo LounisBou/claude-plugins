@@ -352,7 +352,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         }
         if (newer) memo.toldCommit = newer.installed
       }
-      if (!reading) return answer()
+      // Unmeasured, or handed over to a successor already spawned: no gate to tell.
+      if (!reading || (role === 'orchestrator' && declarations.handedOver(sessionId))) return answer()
       const env = await gateEnv($)
       const gate = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, env)
       const held = gate.tripped && role === 'orchestrator' && name !== null ? (await holdOn($, name))?.hold : undefined

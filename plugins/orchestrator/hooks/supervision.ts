@@ -911,7 +911,7 @@ const pidsListed = (table: ProcessTable): PidsOn => async tty =>
 
 // The live agents of the chain kept under `tty` (those `owner` launched, or every one when null),
 // each by the record of the session on its tty that the host keeps in `config`.
-async function chainAgents($: Host<'env' | 'fs' | 'process'>, tty: string, owner: string | null,
+export async function chainAgents($: Host<'env' | 'fs' | 'process'>, tty: string, owner: string | null,
   host: { config: string; pidsOn: PidsOn } | null = null): Promise<(AgentView & { sessionId: string; startedAt: number | null })[]> {
   const { config, pidsOn } = host ?? { config: await configDir($), pidsOn: pidsAsked($) }
   const state = await dataDir($)

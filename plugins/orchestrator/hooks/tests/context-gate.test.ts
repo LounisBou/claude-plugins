@@ -2,6 +2,7 @@
 import { expect, test } from 'claude-code/testing'
 import { roleLine, gateAnnouncement, versionAnnouncement, register as registerGuards } from '../guards.ts'
 import { register as registerGauge, driftAnnouncement } from '../gauge.ts'
+import { Declarations } from '../wait.ts'
 import { logLineOf, blockOf, disk } from './fakes.ts'
 import { capture, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
 import type { Events, Host, Noun } from '../../core/host.ts'
@@ -430,4 +431,19 @@ test('a session running the installed commit, an agent, and a session with no re
     expect((await submit(mounted(), dollar)).context).toBeUndefined()
     expect(written).toEqual([])
   }
+})
+
+test('once its successor is spawned, an orchestrator past the gate is told to succeed no more', async () => {
+  const { dollar } = fakeDollar({ transcript: ANSWERED_RENAMED, measure: MEASURED_84, launchName: 'Orch: belt' })
+  const handlers = capture<World>(on => registerGuards(on, new Declarations()))
+  const spawn = async (command: string, out: unknown) => {
+    await hooksOn(handlers, 'tool.call')[1]!.handler(dollar, { tool: 'Bash', tool_use_id: 't1', command } as unknown as Events['tool.call'], async () => out)
+  }
+  const gateLines = async () => ((await submit(handlers, dollar)).context ?? []).filter(line => line.startsWith('CONTEXT GATE'))
+  expect(await gateLines()).toEqual([`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('orchestrator')}`])
+  // A spawn refused is no hand-over: the reminder stands.
+  await spawn('bash iterm-agent.sh spawn --successor', { deny: 'succession refused: a delivery waits' })
+  expect(await gateLines()).toHaveLength(1)
+  await spawn('bash iterm-agent.sh spawn --successor', { result: '/dev/ttys010' })
+  expect(await gateLines()).toEqual([])
 })
