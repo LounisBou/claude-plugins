@@ -33,6 +33,8 @@ export interface Flight {
   readonly toTab: string
   /** The predecessor's tab is closed: the succession is complete and nothing is left to cancel. */
   readonly landed: boolean
+  /** His hold said while it was in the air: its successor stays cancelled, a release lifting the hold alone. */
+  readonly cancelled?: Hold
 }
 
 const stem = (name: string): string => todoFile(name).slice(0, -TODO_CONTRACT.suffix.length)
@@ -65,12 +67,14 @@ const FLIGHT_TEXTS = ['name', 'from', 'to', 'session', 'fromOwner', 'toOwner', '
 export function parseFlight(text: string | undefined): Flight | undefined {
   const read = text === undefined ? undefined : fields(text)
   if (read === undefined || read['v'] !== 1 || typeof read['landed'] !== 'boolean' || FLIGHT_TEXTS.some(key => typeof read[key] !== 'string')) return undefined
-  return read as unknown as Flight
+  // A mark that cannot be understood still cancels, as a hold file does.
+  const cancelled = read['cancelled'] === undefined ? undefined : parseHold(JSON.stringify(read['cancelled']))
+  return { ...read, ...(cancelled === undefined ? {} : { cancelled }) } as unknown as Flight
 }
 
-/** Whether `session` is the successor of a held succession whose predecessor is still there: it takes nothing over, and nothing pushes it. */
+/** Whether `session` is the successor of a held or cancelled succession whose predecessor is still there: it takes nothing over, and nothing pushes it. */
 export const standsDown = (hold: Hold | undefined, flight: Flight | undefined, session: string): boolean =>
-  hold !== undefined && flight !== undefined && !flight.landed && flight.session !== session
+  flight !== undefined && !flight.landed && flight.session !== session && (hold ?? flight.cancelled) !== undefined
 
 /** Whether `session` is the predecessor of a held succession still in flight: it stays the orchestrator and takes back what it handed over. */
 export const keepsOn = (hold: Hold | undefined, flight: Flight | undefined, session: string): boolean =>

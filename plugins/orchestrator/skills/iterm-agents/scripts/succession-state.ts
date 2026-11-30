@@ -3,6 +3,7 @@
 // the lock are the scripts' own and Python builds none. One JSON object on stdout.
 //
 //   succession-state.ts read <data> <name>        {"holdPath", "hold": Hold|null}
+//   succession-state.ts flight <data> <name>      {"flightPath", "flight": Flight|null}
 //   succession-state.ts closing <data> <tty>      {"side": "predecessor"|"successor"|null, "holdPath", "hold", "flight"}
 //   succession-state.ts fly <data> <name> <from> <to> <session> <from owner> <to owner> <from tab> <to tab>
 //   succession-state.ts land <data> <name>        {"landed": whether a flight in the air was landed}
@@ -42,6 +43,11 @@ function flights(data: string): Flight[] {
     throw error
   }
   return names.sort().flatMap(name => (name.endsWith(FLIGHT_SUFFIX) ? parseFlight(readText(join(data, SUCCESSION_DIR, name))) ?? [] : []))
+}
+
+export function flightState(data: string, name: string): { flightPath: string; flight: Flight | null } {
+  const path = flightPath(data, name)
+  return { flightPath: path, flight: parseFlight(readText(path)) ?? null }
 }
 
 const device = (tty: string): string => tty.slice(tty.lastIndexOf('/') + 1)
@@ -84,6 +90,9 @@ export function answer(argv: readonly string[]): object {
     case 'read':
       need(1, [0])
       return holdState(data, rest[0] ?? '')
+    case 'flight':
+      need(1, [0])
+      return flightState(data, rest[0] ?? '')
     case 'closing':
       need(1, [0])
       return closing(data, rest[0] ?? '')

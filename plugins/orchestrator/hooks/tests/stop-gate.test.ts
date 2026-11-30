@@ -2135,6 +2135,43 @@ test('a tick armed before his hold neither wakes the held successor nor acts; it
   }
 })
 
+// `dollar` with these files as the succession directory; `unreadable` names those whose read fails.
+function successionDir(dollar: World, files: Record<string, string>, unreadable: readonly string[] = []): World {
+  const dir = '/succession'
+  const { read, list } = dollar.fs
+  const named = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+  return {
+    ...dollar,
+    fs: {
+      ...dollar.fs,
+      read: async (path: string) => {
+        if (!path.includes(`${dir}/`)) return read(path)
+        if (unreadable.includes(named(path))) throw new Error('EACCES: permission denied')
+        const text = files[named(path)]
+        if (text === undefined) throw new Error(`ENOENT: ${path}`)
+        return text
+      },
+      list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+    },
+  }
+}
+const SUCCESSOR_FLIGHT = { v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }
+const CANCELLED = { v: 1, words: 'hold it', at: 'T' }
+
+test('a successor his hold cancelled rests after the release too, until its flight lands', async () => {
+  for (const [landed, rests] of [[false, true], [true, false]] as const) {
+    const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+    const released = successionDir(dollar, { 'Orch: belt.flight.json': JSON.stringify({ ...SUCCESSOR_FLIGHT, cancelled: CANCELLED, landed }) })
+    expect((await endTurn(mounted().handlers, released)).block === undefined).toBe(rests)
+  }
+})
+
+test('a hold listed but unreadable still rests the successor', async () => {
+  const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+  const files = { 'Orch: belt.hold.json': JSON.stringify(CANCELLED), 'Orch: belt.flight.json': JSON.stringify(SUCCESSOR_FLIGHT) }
+  expect((await endTurn(mounted().handlers, successionDir(dollar, files, ['Orch: belt.hold.json']))).block).toBeUndefined()
+})
+
 test('past the gate under his hold, an orchestrator is told not to succeed', () => {
   const tripped = { tripped: true, words: '315k/300k' }
   expect(gateAnnouncement(tripped, 'orchestrator')).toContain('/orchestrator:succeed')

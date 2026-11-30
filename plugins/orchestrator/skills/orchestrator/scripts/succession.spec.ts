@@ -1328,3 +1328,62 @@ test('a hold leaves a wake from a pause and a takeover after the predecessor is 
   held(after, { ...FLIGHT, landed: true }).say('s-a', 'hold', 'stop')
   assert.equal(after.run('--tty', '/dev/ttys009'), 0)
 })
+
+const flightRead = (w: ReturnType<typeof world>): Record<string, unknown> => JSON.parse(readFileSync(flightPath(w.state, NAME), 'utf8')) as Record<string, unknown>
+
+test('hold marks the succession in flight cancelled, and a release does not resume that successor', () => {
+  const w = world()
+  const h = held(w)
+  h.say('s-predecessor', 'hold', 'annulé')
+  assert.deepEqual(flightRead(w)['cancelled'], { v: 1, words: 'annulé', at: '2026-11-15T10:00:00Z' })
+  const released = h.say('s-predecessor', 'release', 'vas-y')
+  assert.equal(h.hold(), undefined)
+  assert.deepEqual(flightRead(w)['cancelled'], { v: 1, words: 'annulé', at: '2026-11-15T10:00:00Z' })
+  assert.match(released.out, /\/dev\/ttys010 stays cancelled.*close --tty \/dev\/ttys010 --expect-title "Orch: belt"/)
+  assert.equal(w.run('--tty', '/dev/ttys009'), 3)
+  assert.equal(w.text(), '')
+  const said = w.err.join('')
+  assert.ok(said.includes('annulé') && said.includes('stand down'), said)
+  assert.ok(!said.includes('succession.sh hold'), 'a released successor is never told to record the hold again')
+})
+
+test('a flight that landed is marked by no hold, and its release says nothing of a successor', () => {
+  const w = world()
+  const h = held(w, { ...FLIGHT, landed: true })
+  h.say('s-predecessor', 'hold', 'stop')
+  assert.equal(flightRead(w)['cancelled'], undefined)
+  assert.ok(!h.say('s-predecessor', 'release', 'vas-y').out.includes('stays cancelled'))
+})
+
+test('hold and release with no --name, the line a session is given, record under the session\'s own orchestration', () => {
+  const w = world()
+  const config = join(dir, 'config')
+  mkdirSync(join(config, 'sessions'), { recursive: true })
+  writeFileSync(join(config, 'sessions', '11.json'), `{"sessionId":"s-own","name":"${NAME} [ab12cd]","updatedAt":5}`)
+  const say = (session: string, ...argv: string[]): { code: number; err: string } => {
+    const err: string[] = []
+    const env = { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_SESSION_ID: session }
+    const code = main(argv, env, { out: () => undefined, err: t => { err.push(t) } }, { cwd: dir, now: () => NOW })
+    return { code, err: err.join('') }
+  }
+  assert.equal(say('s-own', 'hold', 'attends').code, 0)
+  assert.equal(parseHold(readFileSync(holdPath(w.state, NAME), 'utf8'))?.words, 'attends')
+  assert.equal(say('s-own', 'release', 'vas-y').code, 0)
+  assert.equal(existsSync(holdPath(w.state, NAME)), false)
+  const outside = say('s-nobody', 'hold', 'attends')
+  assert.equal(outside.code, 2)
+  assert.match(outside.err, /this session is no orchestration/)
+  assert.equal(existsSync(holdPath(w.state, NAME)), false)
+})
+
+test('his words reach the line the other session runs with nothing a shell would read in them', () => {
+  const out = held(world()).say('s-successor', 'hold', 'stop "now" `id` $(rm -rf x) \\o/').out
+  assert.ok(out.includes('run `succession.sh hold "stop \'now\' \'id\' \'(rm -rf x) \'o/"` from your skill\'s scripts'), out)
+})
+
+test('a flight landed on another tty than the takeover\'s leaves the hold refusing', () => {
+  const w = world()
+  held(w, { ...FLIGHT, from: '/dev/ttys001', landed: true }).say('s-a', 'hold', 'stop')
+  assert.equal(w.run('--tty', '/dev/ttys009'), 3)
+  assert.equal(w.text(), '')
+})

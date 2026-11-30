@@ -3057,6 +3057,53 @@ test('a hold said after the hand-over: the predecessor takes back the successor 
   }
 })
 
+// The flight as his hold marked it, the hold since released.
+function released(fx: ReturnType<typeof fake>, landed: boolean) {
+  flying(fx, false)
+  fx.files.set(FLIGHT, JSON.stringify({ ...JSON.parse(fx.files.get(FLIGHT)!), cancelled: { v: 1, words: 'no succession before the tests end', at: 'T' }, landed }) + '\n')
+}
+
+test('a hold released before the predecessor\'s turn end: it still takes back what it handed over; nothing once the flight landed', async () => {
+  for (const [landed, back] of [[false, true], [true, false]] as const) {
+    const { chains, fx, asked } = await senderWithEntries()
+    successorRunning(fx)
+    handedAgent(fx)
+    flying(fx, false)
+    DECLARATIONS.handOver('s-one')
+    try {
+      await drive(chains, 'session.receive', fx.dollar, confirmed('Orch: belt-2'))
+      released(fx, landed)
+      await drive(chains, 'turn.complete', fx.dollar, turnEnd('Released.'))
+      expect(DECLARATIONS.handedOver('s-one')).toBe(!back)
+      expect(learnt(fx)).toBe(!back)
+      expect(entries(fx).find(e => e.id === asked.id)!.session).toBe(back ? 's-one' : 's-two')
+    } finally {
+      DECLARATIONS.handOver('')
+    }
+  }
+})
+
+test('a turn end under his hold takes nothing back for a session whose succession it is not', async () => {
+  const { chains, fx, asked } = await senderWithEntries()
+  successorRunning(fx)
+  handedAgent(fx)
+  flying(fx, false)
+  DECLARATIONS.handOver('s-one')
+  try {
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Orch: belt-2'))
+    const told = toAgent(fx)
+    flying(fx, true)
+    fx.files.set(FLIGHT, JSON.stringify({ ...JSON.parse(fx.files.get(FLIGHT)!), session: 's-another' }) + '\n')
+    await drive(chains, 'turn.complete', fx.dollar, turnEnd('Held, and not mine.'))
+    expect(DECLARATIONS.handedOver('s-one')).toBe(true)
+    expect(learnt(fx)).toBe(true)
+    expect(entries(fx).find(e => e.id === asked.id)!.session).toBe('s-two')
+    expect(toAgent(fx)).toEqual(told)
+  } finally {
+    DECLARATIONS.handOver('')
+  }
+})
+
 test('the end of the session that spawned a successor lands the succession: nothing is left to cancel', async () => {
   const chains = mounted()
   const fx = fake()

@@ -46,15 +46,27 @@ export async function holdOn($: Reads, name: string): Promise<Held | null> {
   return hold === undefined ? null : { hold, flight: parseFlight(await textOf($, flightPath(data, name))) }
 }
 
+/** Whether a listed flight still in the air carries his cancel. */
+async function anyCancelled($: Reads, dir: string, names: readonly string[]): Promise<boolean> {
+  for (const name of names.filter(name => name.endsWith(FLIGHT_SUFFIX))) {
+    const flight = parseFlight(await textOf($, `${dir}/${name}`))
+    if (flight?.cancelled !== undefined && !flight.landed) return true
+  }
+  return false
+}
+
 /**
- * Whether `sessionId` is the successor of a held succession whose predecessor is still there. `who`
- * answers its orchestration, null when it is no orchestrator, and is asked only once a hold exists.
+ * Whether `sessionId` is the successor of a held or cancelled succession whose predecessor is still
+ * there. `who` answers its orchestration, null when it is no orchestrator, and is asked only once a
+ * hold or a cancelled flight exists.
  */
 export async function standingDown($: Reads, sessionId: string, who: () => Promise<string | null>): Promise<boolean> {
-  if (!(await files($)).names.some(name => name.endsWith(HOLD_SUFFIX))) return false
+  const { dir, names } = await files($)
+  if (!names.some(name => name.endsWith(HOLD_SUFFIX)) && !await anyCancelled($, dir, names)) return false
   const name = await who()
-  const held = name === null ? null : await holdOn($, name)
-  return held !== null && standsDown(held.hold, held.flight, sessionId)
+  if (name === null) return false
+  const flight = parseFlight(await textOf($, flightPath(await dataDir($), name)))
+  return standsDown((await holdOn($, name))?.hold, flight, sessionId)
 }
 
 /** The successions `sessionId` started, as their predecessor. */
@@ -78,17 +90,24 @@ export async function landFlightsOf($: Reads & Host<'clock'>, sessionId: string)
   }
 }
 
-/** The held successions `sessionId` is the predecessor of: one still in flight, or one it cancelled. */
+/**
+ * The held successions `sessionId` is the predecessor of: any under a hold standing now, landed or
+ * not, and any still in flight that his hold cancelled before its release.
+ */
 export async function heldSuccessions($: Reads, sessionId: string): Promise<{ hold: Hold; flight: Flight }[]> {
   const held: { hold: Hold; flight: Flight }[] = []
   for (const flight of await flightsOf($, sessionId)) {
-    const found = await holdOn($, flight.name)
-    if (found !== null) held.push({ hold: found.hold, flight })
+    const hold = (await holdOn($, flight.name))?.hold ?? (flight.landed ? undefined : flight.cancelled)
+    if (hold !== undefined) held.push({ hold, flight })
   }
   return held
 }
 
 /** Whether `sessionId` is the predecessor of a held succession still in flight. */
 export async function keepingOn($: Reads, sessionId: string): Promise<boolean> {
-  return (await heldSuccessions($, sessionId)).some(one => keepsOn(one.hold, one.flight, sessionId))
+  // A hold standing now: once released, the session may end beside a successor left cancelled.
+  for (const flight of await flightsOf($, sessionId)) {
+    if (keepsOn((await holdOn($, flight.name))?.hold, flight, sessionId)) return true
+  }
+  return false
 }

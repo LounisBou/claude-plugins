@@ -59,3 +59,15 @@ test('a malformed line exits 2, and a hold that cannot be read exits 1 so the la
   assert.equal(run(['land', data, NAME]), 0)
   assert.equal(flightPath(data, NAME).endsWith('.flight.json'), true)
 })
+
+test('flight names the flight file and the flight in it, with what cancelled it; null where none is recorded', () => {
+  const data = state()
+  assert.deepEqual(answer(['flight', data, NAME]), { flightPath: flightPath(data, NAME), flight: null })
+  fly(data)
+  assert.deepEqual(answer(['flight', data, `${NAME} [ref-1]`]), { flightPath: flightPath(data, NAME), flight: FLIGHT })
+  const cancelled = { v: 1 as const, words: 'annulé', at: 'T' }
+  writeFileSync(flightPath(data, NAME), JSON.stringify({ ...FLIGHT, cancelled }))
+  assert.deepEqual(answer(['flight', data, NAME]), { flightPath: flightPath(data, NAME), flight: { ...FLIGHT, cancelled } })
+  assert.deepEqual(answer(['land', data, NAME]), { landed: true })
+  assert.deepEqual(answer(['flight', data, NAME]), { flightPath: flightPath(data, NAME), flight: { ...FLIGHT, cancelled, landed: true } })
+})

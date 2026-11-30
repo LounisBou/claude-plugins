@@ -1045,15 +1045,20 @@ const LAUNCHER = join(here, '..', '..', 'iterm-agents', 'scripts', 'iterm-agent.
 // His words inside a double-quoted argument of a line a session is to run: nothing the shell reads there.
 const quotable = (words: string): string => words.replace(/["`$\\]/g, "'")
 
+const STAND_DOWN = 'You stand down: take over, close and dispatch nothing, and close no to-do of his.'
+
 /** What the successor of a held succession does. */
 export const standDownText = (hold: Hold): string =>
-  `You stand down: take over, close and dispatch nothing, and close no to-do of his. Send your predecessor one message: « succession held: run \`succession.sh hold "${quotable(hold.words)}"\` from your skill's scripts and do what it prints ». Tell him in one line and end the turn: your predecessor closes this tab.`
+  `${STAND_DOWN} Send your predecessor one message: « succession held: run \`succession.sh hold "${quotable(hold.words)}"\` from your skill's scripts and do what it prints ». Tell him in one line and end the turn: your predecessor closes this tab.`
+
+// The command that closes the successor on `tty`, as the predecessor runs it.
+const closeLine = (tty: string, name: string): string => `\`bash ${LAUNCHER} close --tty ${tty} --expect-title "${name}"\``
 
 /** What the session that ran `hold` does, by its place in the succession in flight. */
 export function holdText(name: string, hold: Hold, flight: Flight | undefined, session: string): string {
   const stands = `succession held for ${name}: ${heldBy(hold)}. Kept apart from the to-do list, it stands until \`${join(here, 'succession.sh')} release "<his words>"\`; meanwhile no session spawns a successor or closes its predecessor.`
   if (keepsOn(hold, flight, session)) {
-    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with \`bash ${LAUNCHER} close --tty ${flight?.to} --expect-title "${name}"\`; your agents come back to you. Tell him in one line.`
+    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with ${closeLine(flight?.to ?? '', name)}; your agents come back to you. Tell him in one line.`
   }
   if (standsDown(hold, flight, session)) return `${stands}\n${standDownText(hold)}`
   return `${stands}\nNo successor is in flight: whoever orchestrates now goes on, and spawns no successor. Tell him in one line.`
@@ -1061,6 +1066,16 @@ export function holdText(name: string, hold: Hold, flight: Flight | undefined, s
 
 const holdOf = (state: string, name: string): Hold | undefined => parseHold(readText(holdPath(state, name)))
 const flightOf = (state: string, name: string): Flight | undefined => parseFlight(readText(flightPath(state, name)))
+
+// The succession in the air is cancelled by his hold: the mark outlives the release.
+function cancelFlight(state: string, name: string, hold: Hold): void {
+  if (flightOf(state, name)?.landed !== false) return
+  const path = flightPath(state, name)
+  withLock(path, () => {
+    const flight = flightOf(state, name)
+    if (flight !== undefined && !flight.landed && flight.cancelled === undefined) writeAtomic(path, `${JSON.stringify({ ...flight, cancelled: hold })}\n`)
+  })
+}
 
 /** `hold` and `release`: the one writer of his hold. A hold already there keeps its words. */
 function holdCommand(command: 'hold' | 'release', rest: readonly string[], env: Env, io: Io, now: Date): number {
@@ -1083,7 +1098,9 @@ function holdCommand(command: 'hold' | 'release', rest: readonly string[], env: 
       return 0
     }
     withLock(path, () => rmSync(path, { force: true }))
-    io.out(`succession of ${name} released by his word: « ${words.trim()} ». A succession may start again; a successor cancelled meanwhile is not resumed.\n`)
+    const left = flightOf(state, name)
+    const cancelled = left?.cancelled !== undefined && !left.landed ? ` The successor on ${left.to} stays cancelled: its predecessor closes it, with ${closeLine(left.to, name)}, before another starts.` : ''
+    io.out(`succession of ${name} released by his word: « ${words.trim()} ». A succession may start again; a successor cancelled meanwhile is not resumed.${cancelled}\n`)
     return 0
   }
   const made: Hold = { v: 1, words: words.trim(), at: `${now.toISOString().slice(0, 19)}Z` }
@@ -1093,6 +1110,7 @@ function holdCommand(command: 'hold' | 'release', rest: readonly string[], env: 
     writeAtomic(path, `${JSON.stringify(made)}\n`)
     return made
   })
+  cancelFlight(state, name, hold)
   io.out(`${holdText(name, hold, flightOf(state, name), setting(env, 'CLAUDE_CODE_SESSION_ID') ?? '')}\n`)
   return 0
 }
@@ -1128,9 +1146,14 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
   // A takeover from a predecessor still there, under his hold, takes nothing over. A wake names no
   // predecessor, and one whose tab is closed (a landed flight on that tty) leaves this session the only orchestrator.
   const hold = parsed.tty === 'none' ? undefined : holdOf(stateRoot(env), name)
-  const flight = hold === undefined ? undefined : flightOf(stateRoot(env), name)
+  const flight = parsed.tty === 'none' ? undefined : flightOf(stateRoot(env), name)
   if (hold !== undefined && !(flight?.landed === true && ttyName(flight.from) === ttyName(parsed.tty))) {
     io.err(`succession: takeover refused: ${heldBy(hold)}.\n${standDownText(hold)}\n`)
+    return 3
+  }
+  // Released since: the successor of that flight stays cancelled while it is in the air.
+  if (flight?.cancelled !== undefined && !flight.landed && ttyName(flight.from) === ttyName(parsed.tty)) {
+    io.err(`succession: takeover refused: this successor was cancelled by ${heldBy(flight.cancelled)}, and its release does not resume it.\n${STAND_DOWN} Tell him in one line and end the turn: your predecessor closes this tab.\n`)
     return 3
   }
   const now = deps.now()
