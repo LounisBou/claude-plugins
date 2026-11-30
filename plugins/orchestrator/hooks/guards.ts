@@ -34,7 +34,7 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { readIds, refreshRowAndDeck, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { readIds, refreshRowAndDeck, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -721,6 +721,9 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
   memory.timer = null
   const was = { told: new Map(memory.told), busyAt: memory.busyAt, watch: memory.watch, anomalies: new Set(memory.anomalies) }
   try {
+    // The successor of a succession he holds rests: a tick armed before his hold tells and closes nothing.
+    const session = await $.session.id()
+    if (await standingDown($, session, () => sessionNameOf($, session))) return
     const config = await configDir($)
     if (memory.own && hostRecordOf(String(await $.fs.read(`${config}/sessions/${memory.own}.json`).catch(() => '')))?.status === 'busy') {
       armTick($, memory, TICK_RETRY_MS)

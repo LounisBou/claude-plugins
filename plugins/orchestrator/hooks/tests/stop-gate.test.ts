@@ -2106,6 +2106,35 @@ test('the successor of a held succession ends its turn unrefused, nothing runnin
   expect((await endTurn(mounted().handlers, held)).block).toBeUndefined()
 })
 
+// A tick armed by a stop made before his hold outlives it: the later stops return early and cancel nothing.
+test('a tick armed before his hold neither wakes the held successor nor acts; its predecessor\'s tick goes on', async () => {
+  const dir = '/succession'
+  for (const [session, rests] of [['s-predecessor', true], ['a1b2c3', false]] as const) {
+    const { handlers } = mounted()
+    const w = prWorld([])
+    // Empty until his hold: the stop below arms the tick as any other.
+    const files: Record<string, string> = {}
+    const { read, list } = w.dollar.fs
+    const held: World = {
+      ...w.dollar,
+      fs: {
+        ...w.dollar.fs,
+        read: async (path: string) => (path.includes(`${dir}/`) ? files[path.slice(path.lastIndexOf('/') + 1)]! : read(path)),
+        list: async (path: string) => (path.endsWith(dir) ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(path)),
+      },
+    }
+    await stop(handlers['classic.Stop'], held, stopEvent({}))
+    expect(w.timers.map(t => t.ms)).toEqual([0])
+    files['Orch: belt.hold.json'] = JSON.stringify({ v: 1, words: 'hold it', at: 'T' })
+    files['Orch: belt.flight.json'] = JSON.stringify({ v: 1, name: 'Orch: belt', from: '/dev/ttys001', to: '/dev/ttys009', session, fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false })
+    await w.timers.shift()!.fire()
+    expect(w.submitted).toEqual(rests ? [] : ['[module] acme/app#9 merged.'])
+    // Resting, it archives no line, and arms nothing: its next turn end does once the hold is lifted.
+    expect(Object.keys(w.wrote).some(path => path.endsWith('.archive.jsonl'))).toBe(!rests)
+    expect(w.timers).toEqual([])
+  }
+})
+
 test('past the gate under his hold, an orchestrator is told not to succeed', () => {
   const tripped = { tripped: true, words: '315k/300k' }
   expect(gateAnnouncement(tripped, 'orchestrator')).toContain('/orchestrator:succeed')

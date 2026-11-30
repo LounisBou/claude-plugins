@@ -803,3 +803,27 @@ test('declare_wait holds the successor of a held succession on none of its prede
   // An open row of the record alone holds a done: the forge lists no pull request.
   await taken(world({ forge: { 'acme/app': '[]' } }), { kind: 'done' })
 })
+
+test('the successor of a held succession is told no line at its next prompt, its hold said after the turn end that read them; released, they are said', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world()
+  files.set(RECORD, readyRecord([READY_ROWS[0]!, DEFECT(41, 'PARKED: nobody on it')]))
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  standDown(files)
+  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toBe(undefined)
+  files.delete(`${MODULE}/succession/Orch: app.hold.json`)
+  const said: readonly string[] = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
+  expect(said.filter(text => text.startsWith('Sujets prêts sans agent : ')).length).toBe(1)
+  expect(said.filter(text => text.startsWith(DEFECTS_SAID)).length).toBe(1)
+})
+
+test('under his hold, the predecessor that keeps the orchestration is still told its lines', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world({ session: 's-orch' })
+  files.set(RECORD, readyRecord([READY_ROWS[0]!]))
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  standDown(files)
+  const flight = `${MODULE}/succession/Orch: app.flight.json`
+  files.set(flight, files.get(flight)!.replace('"s-predecessor"', '"s-orch"'))
+  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toContain('Sujets prêts sans agent : nobody on it (ligne 21)')
+})
