@@ -16,6 +16,7 @@ import { HELLO_LINE, rowText, type RemoteRow } from '../remote-row.ts'
 import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
 import { readAsked, settle } from '../question.ts'
 import { receiveReplyAck, resendReplies } from '../remote-asked.ts'
+import { forgetPulls, PULL_BOUND_MS, PULL_COMMAND } from '../remote-pull.ts'
 import { type RoundEntry } from '../round.ts'
 import { hostRecordOf } from '../session-name.ts'
 import { register as registerAll } from '../register.ts'
@@ -3777,4 +3778,78 @@ test('the coordinator\'s wake opens a remote orchestrator\'s view once, and a sy
   await tick()
   expect(fx.written.some(line => line.includes('the disk is gone'))).toBe(true)
   expect(fx.later.filter(t => t.ms === 30000 && !t.cancelled && !fired.has(t)).length).toBe(1)
+})
+
+// Row 582: an orchestrator on another account reaches no session here; the coordinator's wake
+// reads its machine's round over the ssh of the views, and its open question enters the round here.
+test('the coordinator\'s wake reads a mapped machine\'s round over ssh: a question asked there enters the round here', async () => {
+  forgetViews()
+  forgetPulls()
+  mounted(registerSupervision)
+  const waking = mounted(registerWake).handlers
+  const fx = coordinatorSession()
+  const state = `${HOME}/.claude/claude-orchestrator`
+  fx.files.set(`${state}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
+  const id = 'q-far-aaa-mx000000-0000'
+  const owned = {
+    v: 2, id, sender: { session: 's-far', name: 'Orch: far', role: 'orchestrator', machine: 'IznoServer' }, subject: 'merge order',
+    context: 'Two pull requests touch one file.', ask: 'Which merges first?', choices: [{ letter: 'A', text: 'one' }, { letter: 'B', text: 'two' }],
+    recommended: 'A', why: 'no rebase', blocks: 'acme/app#1', status: 'open', at: new Date().toISOString(), answer: null, seq: 1,
+    replica: { seq: 1, state: 'failed', attempts: 3, at: new Date().toISOString(), reason: 'No agent named', unreached: true },
+  }
+  const run = fx.dollar.process.run
+  Object.assign(fx.dollar.process, {
+    run: (argv: readonly string[], options?: { stdin?: string }) => argv[0] === '/usr/bin/ssh' && argv.at(-2) === 'izno' && options?.stdin === PULL_COMMAND
+      ? Promise.resolve({ exitCode: 0, stdout: `@root /srv/owner/.claude/claude-orchestrator\n${JSON.stringify(owned)}\n`, stderr: '' })
+      : (run as (a: readonly string[], o?: unknown) => Promise<unknown>)(argv, options),
+  })
+  await waking['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  const timer = fx.later.filter(t => t.ms === 30000 && !t.cancelled).at(-1)
+  await timer!.fn()
+  const replica = JSON.parse(fx.files.get(`${state}/round/${id}.json`) ?? 'null')
+  expect(replica).toMatchObject({ id, status: 'open', seq: 1, origin: { machine: 'IznoServer', address: 'ssh:iznoserver' } })
+  expect(replica.replica).toBeUndefined()
+  forgetViews()
+  forgetPulls()
+})
+
+test('a pull that never answers holds the wake no longer than its bound: the wake says so and arms the next one, which starts no second pull', async () => {
+  const waking = mounted(registerWake).handlers
+  // The wake is the module's one chain: the one an earlier spec left armed ends first.
+  const endWake = () => mounted(registerSupervision).handlers['session.end'](coordinatorSession().dollar, endEvent, (x: unknown) => x)
+  await endWake()
+  forgetViews()
+  forgetPulls()
+  const fx = coordinatorSession()
+  fx.files.set(`${HOME}/.claude/claude-orchestrator/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
+  const hung: (() => void)[] = []
+  const run = fx.dollar.process.run
+  Object.assign(fx.dollar.process, {
+    run: (argv: readonly string[], options?: { stdin?: string }) => argv[0] === '/usr/bin/ssh' && options?.stdin === PULL_COMMAND
+      ? new Promise(resolve => { hung.push(() => resolve({ exitCode: 255, stdout: '', stderr: 'released' })) })
+      : (run as (a: readonly string[], o?: unknown) => Promise<unknown>)(argv, options),
+  })
+  await waking['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  const wakes = () => fx.later.filter(t => t.ms === 30000 && !t.cancelled)
+  // The deadline runs on the global timer: its bound, and no other delay, is made short here.
+  const real = globalThis.setTimeout
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === PULL_BOUND_MS ? 1 : ms)) as typeof globalThis.setTimeout
+  const wake = () => Promise.race([
+    Promise.resolve(wakes().at(-1)!.fn()).then(() => 'ended'),
+    new Promise(resolve => { real(() => resolve('held'), 1000) }),
+  ])
+  try {
+    const armed = wakes().length
+    expect(await wake()).toBe('ended')
+    expect(logged(fx, `round pull: did not finish within ${PULL_BOUND_MS} ms`)).toBe(true)
+    expect(wakes().length).toBe(armed + 1)
+    expect(await wake()).toBe('ended')
+    expect(hung.length).toBe(1)
+  } finally {
+    globalThis.setTimeout = real
+    for (const release of hung) release()
+    await endWake()
+    forgetViews()
+    forgetPulls()
+  }
 })
