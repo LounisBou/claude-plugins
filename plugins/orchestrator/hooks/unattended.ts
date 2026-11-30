@@ -6,8 +6,8 @@
 // the orchestrator on a pull request merged, closed or entering the anomaly. Every read is bounded;
 // one that fails is said, never a refusal.
 import {
-  archiveOf, everyAgentOf, isLedgerMarked, ledgerLines, prKey, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, withArchived, withoutLines,
-  type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
+  archiveOf, defectRowsLine, everyAgentOf, isLedgerMarked, ledgerLines, prKey, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
+  withArchived, withoutLines, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
 } from '../core/pr-ledger.ts'
 import { updateOver } from '../core/store-io.ts'
 import { launcherOf, RECORDS_DIR, recordsRegistryPath } from '../core/orchestration.ts'
@@ -32,6 +32,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 
 // `autoMerge`: github's auto-merge list as read for this reading (empty when no pull request carries Ready, or when it could not be read).
 // `ready`: the open rows whose blocker has fallen (`none`, or an `until` past) that no live agent and no open pull request holds; `readyLine` says them.
+// `defectLine`: the open defect rows nobody is on that wait on no date, said at every turn end.
 // `ended`: the session's own lines whose pull request the file reads merged or closed, each with its record; `kept`: its lines still open; `records`: its records, each with its path and its text.
 // `live`: the names of the agents the launcher lists running, among those a line names (every one when its listing could not be read);
 // `tabs`: the tabs it lists running, by name, on the whole machine, each with its tty and whether it is idle (none when its listing was not read or could not be);
@@ -41,7 +42,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 // `atReady`: the lines still open whose pull request carries Ready and whose agent, put on it last or before, the launcher lists running: the module closes that agent once it is done (close-agent.ts). `readyHeads`: the head each open pull request carries Ready at.
 // `forge`: the file's current reading of each of the session's lines still open, by `owner/name#n`: its head, its base and its `mergeable`.
 export type Reading = {
-  list: Unattended[]; toMerge: Unattended[]; autoMerge: ReadonlySet<string>; unread: string[]; line: string | null; ready: ReadyRow[]; readyLine: string | null
+  list: Unattended[]; toMerge: Unattended[]; autoMerge: ReadonlySet<string>; unread: string[]; line: string | null; ready: ReadyRow[]; readyLine: string | null; defectLine: string | null
   ended: Ended[]; kept: LedgerLine[]; atReady: LedgerLine[]; readyHeads: ReadonlyMap<string, string>; records: RecordText[]; live: ReadonlySet<string>; tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]>; listed?: boolean; wanted: boolean
   openKeys: string[]; forge: ReadonlyMap<string, FilePr>
 }
@@ -206,8 +207,8 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
       else kept.push(line)
     }
   }
-  // The launcher's listing names the agents running, read once and only when a line names one or a
-  // row is ready; one that cannot be read takes every agent a line names for running, so no pull
+  // The launcher's listing names the agents running, read once and only when a line names one, a
+  // row is ready or a defect row may be nobody's; one that cannot be read takes every agent a line names for running, so no pull
   // request is called unattended on a read that failed, and names no row ready.
   let seen: ReadonlySet<string> | null | undefined
   let tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]> = new Map()
@@ -232,11 +233,14 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   const list = unattended({ open, lines: kept, live, now, autoMerge })
   const toMerge = autoMerge.size === 0 ? [] : unattended({ open, lines: kept, live, now }).filter(u => u.waits?.why === 'ready' && autoMerge.has(u.repo.toLowerCase()))
   const texts = own.map(record => record.text)
-  let ready: ReadyRow[] = []
-  if (readyRows({ texts, lines: kept, live: new Set(), now }).length > 0) {
+  // The rows a reading names with nobody on them: none when no row could be, none when the listing is unread.
+  const nobodyOn = async (read: typeof readyRows): Promise<ReadyRow[]> => {
+    if (read({ texts, lines: kept, live: new Set(), now }).length === 0) return []
     const agents = await running()
-    if (agents !== null) ready = readyRows({ texts, lines: kept, live: agents, now })
+    return agents === null ? [] : read({ texts, lines: kept, live: agents, now })
   }
+  const ready = await nobodyOn(readyRows)
+  const defectLine = defectRowsLine(await nobodyOn(unstaffedDefects))
   // The head each of the session's open lines carries Ready at, whoever runs on it: acted on once per head, so an agent resumed
   // for a fix on a pull request still Ready is not closed mid-fix. Running agents are read on the launcher's own
   // listing only: one that failed names no agent to close.
@@ -249,7 +253,7 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   const keptKeys = new Set(kept.map(line => prKey(line.repo, line.pr)))
   const forge = new Map(repos.filter(repo => !unread.includes(repo)).flatMap(repo => prsOfRepo(file, repo, now) ?? [])
     .filter(pr => pr.state === 'OPEN' && keptKeys.has(prKey(pr.repo, pr.pr))).map(pr => [prKey(pr.repo, pr.pr), pr] as const))
-  return { list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge }
+  return { list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), defectLine, ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge }
 }
 
 // Whether a record's text holds a closed row whose `agent` field names an agent.
@@ -311,7 +315,7 @@ export function readyRefusal(reading: Reading | null): string | null {
   const named = readyRowsLine((reading?.ready ?? []).filter(row => row.deferred !== true))
   if (named === null) return null
   return `An operator wait parks work that can start. ${named.slice(0, READY_REFUSAL_MAX)}. Dispatch them now, stacked on the branch heads they need: a merge is never awaited. `
-    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`): declare the wait once it does.'
+    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`; a defect row with no agent takes no measure): declare the wait once it does.'
 }
 
 // The reading as the session's row says it, written when it differs from what the row holds (true when it wrote): the
@@ -331,7 +335,8 @@ const pending = new Map<string, string[]>()
 
 export function register(on: On<Held>): void {
   // The lines the last reading of each session had: a line met again is no news, the pane and the
-  // refusal of a done still carry it, so the context says only what changed since the turn before.
+  // refusal of a done still carry it, so the context says only what changed since the turn before
+  // (the defect line aside).
   const lastRead = new Map<string, string[]>()
   on('turn.complete', {}, async ($, e, next) => {
     if (e.agentId) return next(e)
@@ -345,6 +350,8 @@ export function register(on: On<Held>): void {
         lastRead.set(sessionId, read)
         // A change leaves the new lines only, beside the lines an earlier turn end left that no prompt has said yet and that still hold.
         const owed = [...(pending.get(sessionId) ?? []).filter(text => read.includes(text)), ...read.filter(text => !before.includes(text))]
+        // The defect line is no news to tell once: every turn end says it until no row is left on it.
+        if (reading.defectLine !== null) owed.push(reading.defectLine)
         if (owed.length === 0) pending.delete(sessionId)
         else pending.set(sessionId, owed)
         await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys })
