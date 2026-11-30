@@ -11158,9 +11158,18 @@ PY
     local i=0; while { [ -z "$(gsrv list-clients 2>/dev/null)" ] || [ ! -s "$GCAP" ]; } && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
     sleep 0.5
   }
+  # kill-server returns before the server has closed its socket: a client started at once can
+  # connect to the server going, which never reads it, and no server is left. So its end is
+  # waited for.
+  gstop() {
+    local gpid i=0
+    gpid=$(gsrv display -p '#{pid}' 2>/dev/null)
+    gsrv kill-server 2>/dev/null
+    while [ -n "$gpid" ] && kill -0 "$gpid" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  }
   # A home server on the conf `$1`, window `one` running `$2`, window `two` beside it, one client.
   gstart() {
-    gcut; gsrv kill-server 2>/dev/null; : > "$GGOT"
+    gcut; gstop; : > "$GGOT"
     gsrv -f "$1" new-session -d -s home -n one -x 80 -y 24 "$2" >/dev/null 2>&1
     gsrv new-window -d -t home: -n two 'sleep 120' 2>/dev/null
     gsrv set-option -g @view_idle 1 2>/dev/null
