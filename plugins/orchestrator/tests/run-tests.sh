@@ -429,6 +429,8 @@ check "with TMUX unset, it is refused where tmux's default server would be outsi
   "$(guarded "$UNNAMED" -u TMUX TMUX_TMPDIR="$GOUT")"
 check "and with a TMUX that names no socket, which tmux takes for that default" "1|1|0" \
   "$(guarded "$UNNAMED" TMUX=,1,0 TMUX_TMPDIR="$GOUT")"
+check "and, its default server inside its own directory, such a TMUX lets the call reach tmux" "0|0|1" \
+  "$(guarded "$UNNAMED" TMUX=,1,0 TMUX_TMPDIR="$GIN")"
 check "and in a directory that does not exist" "1|1|0" "$(guarded "$UNNAMED" -u TMUX TMUX_TMPDIR="$GIN/absent")"
 check "with TMUX unset inside its own directory, it reaches tmux" "0|0|1" "$(guarded "$UNNAMED" -u TMUX TMUX_TMPDIR="$GIN")"
 check "the home session's mark is not read outside it either" "1|1|0" \
@@ -438,6 +440,8 @@ USERSOCK="/tmp/tmux-$(id -u)/orch-probe"
 check "an entry point that took no tmux directory is refused a TMUX in the user's directory" "1|1|0" \
   "$(guarded "$UNNAMED" "${FORGOT[@]}" TMUX="$USERSOCK,1,0")"
 check "and keeps a TMUX that leads elsewhere" "0|0|1" "$(guarded "$UNNAMED" "${FORGOT[@]}" TMUX="$GIN/$GSOCK/named,1,0")"
+check "and, with TMUX unset, it is refused the default server, which is the user's" "1|1|0" \
+  "$(guarded "$UNNAMED" "${FORGOT[@]}")"
 check "outside a test run, a call naming no server reaches the server TMUX names" "0|0|1" \
   "$(guarded "$UNNAMED" "${REAL_ENV[@]}" TMUX="$USERSOCK,1,0")"
 # The refusal is no SystemExit: each best-effort reader that takes one for « could not be read »
