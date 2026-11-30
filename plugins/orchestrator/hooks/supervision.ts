@@ -3766,20 +3766,17 @@ async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, 
 }
 
 // A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that
-// name is held stamped as late or later, as a row read over ssh again and again is. Whether written.
-export async function keepRemoteRow($: Host<'clock' | 'env' | 'fs' | 'process'>, row: RemoteRow, onlyNewer = false): Promise<boolean> {
+// name is held stamped as late or later, as a row read over ssh again and again is.
+export async function keepRemoteRow($: Host<'clock' | 'env' | 'fs' | 'process'>, row: RemoteRow, onlyNewer = false): Promise<void> {
   const path = `${await storeOf($)}/${remoteKey(row.name)}`
   const io = storeIo($)
-  let written = false
   await withLockOver(io, path, async () => {
     if (onlyNewer) {
       const held = parseRemoteRow(`${ROW_MARKER}${await io.read(path) ?? ''}`)
       if (held && Date.parse(held.updated_at) >= Date.parse(row.updated_at)) return
     }
     await writeAtomicOver(io, path, JSON.stringify(row) + '\n')
-    written = true
   })
-  return written
 }
 
 // One retry of a row that reached nobody, UNREACHED_RETRY_MS on, armed once at a time; it reads the
