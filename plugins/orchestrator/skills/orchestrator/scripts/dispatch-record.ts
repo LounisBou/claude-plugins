@@ -39,7 +39,7 @@ const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `
 const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ') ? BLOCKER.test(blocker) && untilOf(blocker) !== undefined : BLOCKER.test(blocker))
 // A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
 const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && isDefectClass(klass) && (typeof agent !== 'string' || agent === '')
-const PARKED_DEFECT = 'a defect row with no agent takes no `measure` blocker: put an agent on it in this turn, the measure its first phase (its blocker `none`), or give a measure in service its date, `until <ISO UTC time>`'
+const PARKED_DEFECT = 'a defect row with no agent takes no `measure` blocker: put an agent on it in this turn, the measure its first phase (its blocker `none`), or, the machine too loaded or the measure one in service, give it its date, `until <ISO UTC time>`'
 // The writes of the pull request ledger (core's pr-ledger.ts): lines of the record that are no rows.
 const LEDGER_WRITES = new Set(['pr', 'pr-archive'])
 const GOAL_WRITES = new Set(['init', 'plan', 'met', 'rule-out', 'defer', 'reopen'])

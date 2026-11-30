@@ -13,8 +13,7 @@ each step, the same, smaller.
 
 ## The state file
 
-`IMPLEMENTATION.md` beside the plan is the one record of progress, six header lines then a row per
-phase:
+`IMPLEMENTATION.md` beside the plan, the one record of progress:
 
 ```
 **Codename**: <codename>
@@ -29,4 +28,4 @@ phase:
 | 01 | <title> | doing | <commit the current step started from> |
 ```
 
-Status is `todo`, `doing` or `done`. Core parses and writes it: keep this shape.
+Status: `todo`, `doing` or `done`. Core parses it: keep this shape.

@@ -562,7 +562,7 @@ export function unstaffedDefects(input: RowsRead): ReadyRow[] {
 export function defectRowsLine(list: readonly ReadyRow[]): string | null {
   if (list.length === 0) return null
   return `Défauts sans agent ni date : ${list.map(row => `${row.keyword} (ligne ${row.id})`).join(' ; ')} — `
-    + 'mets un agent sur chacun dans ce tour (une mesure est sa première phase), ou donne une date `until` à une mesure en service'
+    + 'mets un agent sur chacun dans ce tour (une mesure est sa première phase), ou une date `until` (machine trop chargée, mesure en service)'
 }
 
 /**

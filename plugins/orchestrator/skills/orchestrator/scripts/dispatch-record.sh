@@ -48,8 +48,9 @@
 # the « Sujets prêts sans agent » line. A blocker that waits on a measure is `measure <what>`
 # (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row. A
 # defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, at `open` or `blocker`: it
-# gets an agent, whose first phase is the measure, or, for a measure in service, a date, `until`. A row
-# parked before keeps its blocker; the module names it at each turn end (« Défauts sans agent ni date »).
+# gets an agent, whose first phase is the measure, or a date, `until`, when the machine is too loaded to
+# launch it or the measure is one in service. A row parked before keeps its blocker; the module names it
+# at each turn end (« Défauts sans agent ni date »).
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time>`: `defer` refuses a row
 # without one, and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
 # DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.

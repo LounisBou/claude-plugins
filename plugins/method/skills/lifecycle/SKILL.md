@@ -1,6 +1,6 @@
 ---
 name: lifecycle
-description: The development method every role follows - the lifecycle, definition of done, consent, report and question formats. Load it once per session before planning, implementing or reviewing work ending in a PR.
+description: The method every role follows - lifecycle, definition of done, defects, consent, report and question formats. Load once per session before planning, implementing or reviewing work ending in a PR.
 ---
 
 # The method
@@ -27,8 +27,10 @@ what is missing.
 
 ## Defects
 
-A defect within the request or its objective is fixed, not just recorded; outside it, ask the
-operator, proposing the fix. His saying the work in hand is wrong orders the fix.
+In every role, a defect found or reported within the request or its objective is fixed or
+scheduled, never only listed: who dispatches nothing sends it to the orchestrator to dispatch.
+The operator saying the work in hand is wrong orders the fix. Outside that scope, ask him,
+proposing the fix.
 
 ## Consent
 
