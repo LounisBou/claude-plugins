@@ -3037,7 +3037,7 @@ done
 # empty, and the tab path's home and tab are recorders too.
 AUDTRUST="$WORK/aud-trust.json"
 if command -v tmux >/dev/null 2>&1; then
-  AIHDIR=$(mktemp -d /tmp/aih.XXXXXX); AIHSRV="orch-aih$$"; AIHMARK=$((5600 + $$ % 1000)); AIHUNREAD=
+  AIHDIR=$(mktemp -d /tmp/aih.XXXXXX); AIHSRV="orch-aih$$"; AIHMARK=$((5600 + $$ % 1000)); AIHUNREAD=; AIHTAB=
   AIHBOX="$WORK/aih-box.py"
   printf '%s\n' "import time" "print('─' * 40 + '\n❯ \n' + '─' * 40, flush=True)" "time.sleep($AIHMARK)" > "$AIHBOX"
   aihsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV" "$@"; }
@@ -3068,6 +3068,9 @@ m.repair_auditor_place = lambda *a, **k: ('', 0)
 m.remember_auditor = lambda *a, **k: None
 if '$AIHUNREAD':
     m.home_panes = lambda socket: (None, 'refused')
+if '$AIHTAB':
+    m.home_tab_tty = lambda term: '' if '$AIHTAB' == 'none' else '$AIHTAB'
+    m.ITERM.rows = lambda: []
 code = 0
 with open('$WORK/aih.out', 'w') as out, open('$WORK/aih.err', 'w') as err, \
      contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -3137,6 +3140,17 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "an orchestrator's home that cannot be read gives its auditor the tab and says so on stdout, exit 1" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHUNREAD=1 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' | cut -d'|' -f1)|$(grep -cx "spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV cannot be listed (refused)" "$WORK/aih.out")|$(aih_bar)"
+  # An auditor still in window 0 of a home of its own, no orchestrator's tab right of its tab:
+  # its successor stays there, says so, and the spawn exits 0; only a tab that cannot be read
+  # exits 1.
+  aih_reset
+  printf '%s /opt/x/host --name Audit: tm --permission-mode auto\n' "$AIH0" > "$WORK/ps-aih-own.txt"
+  check "an old-layout auditor's successor with no orchestrator right of its tab stays, says why, exit 0" \
+    "0|1" \
+    "$(AIHPS="$WORK/ps-aih-own.txt" AIHTAB=/dev/ttys950 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto | cut -d'|' -f1)|$(grep -cx "spawn: the successor stays in its predecessor's home server, not moved into its orchestrator's: no orchestrator's home tab is directly right of its tab" "$WORK/aih.out")"
+  aih_reset
+  check "and one whose tab cannot be read says so, exit 1" "1|1" \
+    "$(AIHPS="$WORK/ps-aih-own.txt" AIHTAB=none aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --successor --permission-mode auto | cut -d'|' -f1)|$(grep -cx "spawn: the successor stays in its predecessor's home server, not moved into its orchestrator's: this auditor's tab cannot be read" "$WORK/aih.out")"
   # A session in another home moves an auditor's window of this one: every call of the move goes
   # to this home's server, the caller's own windows, whose ids are the same, left as they were.
   AIHSRV2="orch-aib$$"
@@ -3180,7 +3194,7 @@ check "a home server whose windows cannot be listed is said, never read as no or
 # An auditor still in a home server of its own (the place before 2026-11-30, its tab directly left
 # of its orchestrator's) moves by its succession: its successor opens right of window 0 of the
 # home that tab shows, when window 0 there runs an orchestrator and the auditor was launched from
-# that orchestrator's home (its launch record); else it stays where it was, and says why.
+# that orchestrator's home or from a tab (its launch record); else it stays where it was, and says why.
 aih_moved() { # <tab right of the auditor's tab> <whether that home runs an orchestrator> <launcher recorded>
   mkdir -p "$AUDSTATE/auditors"
   printf '{"tty": "/dev/ttys950", "session": "sess-aud", "launcher": "%s"}\n' "$3" > "$AUDSTATE/auditors/ttys950.json"
@@ -3196,15 +3210,17 @@ m.ITERM.rows = lambda: [m.row_for(1, i, t, 't', None, False, False)
 m.ITERM.identity = lambda tty, fresh=False: ('sess-aud', 'tab-aud')
 m.home_of_tab = lambda tty: {'/dev/ttys004': 'orch-o', '/dev/ttys005': 'orch-p'}.get(tty, '')
 m.orchestrator_home = lambda socket: (socket if sys.argv[2] == 'yes' else '', '')
-print('%s|%s|%s' % m.successor_home('/dev/ttys960'))
+print('%s|%s|%s' % m.successor_home('/dev/ttys960')[:3])
 " "$1" "$2" 2>&1; rm -f "$AUDSTATE/auditors/ttys950.json"; }
 check "an auditor's successor from a home of its own opens right of window 0 of its orchestrator's home, right of its tab" \
   "orch-o|home:0|" "$(aih_moved /dev/ttys004 yes 'tmux:/tmp/tmux-501/orch-o:%0')"
 check "and stays, saying why, when that tab is another orchestrator's than the one that launched it" \
   "||the orchestrator right of its tab (orch-p) is not the one that launched it (orch-o)" \
   "$(aih_moved /dev/ttys005 yes 'tmux:/tmp/tmux-501/orch-o:%0')"
-check "and when it was launched from a tab, which names no orchestrator's home" \
-  "||it was launched from a tab, which names no orchestrator's home" "$(aih_moved /dev/ttys004 yes 'w0t0p0:UUID')"
+check "one launched from a tab, whose record names no home, moves right of window 0 of the orchestrator's home right of its tab" \
+  "orch-o|home:0|" "$(aih_moved /dev/ttys004 yes 'F62015FA-1A40-47A5-AFFA-5DB2FE2BE35A')"
+check "and stays, saying why, when that tab shows no orchestrator's home" "||no orchestrator's home tab is directly right of its tab" \
+  "$(aih_moved /dev/ttys004 no 'F62015FA-1A40-47A5-AFFA-5DB2FE2BE35A')"
 check "and when that tab shows no orchestrator's home" "||no orchestrator's home tab is directly right of its tab" \
   "$(aih_moved /dev/ttys004 no 'tmux:/tmp/tmux-501/orch-o:%0')"
 

@@ -3018,38 +3018,43 @@ def audited_home(anchor, own):
 
 
 def audited_by_record(tab):
-    """The home server of the session that launched the auditor shown by the tab `tab`, read
-    on the record the launch wrote for that tab, or `("", why)`."""
+    """`(home server, why, unread)` of the session that launched the auditor shown by the tab
+    `tab`, read on the record the launch wrote for that tab. `("", "", False)` when it was
+    launched from a tab, whose record names no home: the tab beside it then decides. `why` says
+    why the record names none to take, `unread` that it could not be read."""
     try:
         with open(auditor_record_path(tab)) as fh:
             record = json.load(fh)
         session = ITERM.identity(tab, fresh=True)[0]
+    except FileNotFoundError:
+        return "", "it has no launch record", False
     except Exception as exc:
         return "", "its launch record cannot be read (%s)" % (" ".join(str(exc).split())
-                                                               or type(exc).__name__)
-    launcher = record.get("launcher") if isinstance(record, dict) else None
-    if not session or record.get("session") != session:
-        return "", "its launch record names another tab's session"
-    if not isinstance(launcher, str) or not launcher.startswith("tmux:"):
-        return "", "it was launched from a tab, which names no orchestrator's home"
-    return os.path.basename(launcher[len("tmux:"):].rsplit(":", 1)[0]), ""
+                                                               or type(exc).__name__), True
+    if not isinstance(record, dict) or not session or record.get("session") != session:
+        return "", "its launch record names another tab's session", False
+    launcher = record.get("launcher")
+    if isinstance(launcher, str) and launcher.startswith("tmux:"):
+        return os.path.basename(launcher[len("tmux:"):].rsplit(":", 1)[0]), "", False
+    return "", "", False
 
 
 def successor_home(own):
-    """`(home server, window, why)` an auditor's successor opens right of: its predecessor's
-    own window when that is a window of its orchestrator's home; window 0 of its orchestrator's
-    home when the predecessor still runs in a home server of its own, its tab directly left of
-    that orchestrator's tab and its launch made from that orchestrator's home, so the
-    succession moves it there. No server otherwise, `why` saying why it is not moved."""
+    """`(home server, window, why, unread)` an auditor's successor opens right of: its
+    predecessor's own window when that is a window of its orchestrator's home; window 0 of its
+    orchestrator's home when the predecessor still runs in a home server of its own, its tab
+    directly left of that orchestrator's tab, and its launch made from that orchestrator's home
+    or from a tab, so the succession moves it there. No server otherwise, `why` saying why it
+    is not moved and `unread` whether that is something that could not be read."""
     pane = TmuxTerminal().lookup(own) if own else None
     if pane is not None and pane.index != "0":
-        return os.path.basename(os.environ.get("TMUX", "").split(",")[0]), pane.window, ""
+        return os.path.basename(os.environ.get("TMUX", "").split(",")[0]), pane.window, "", False
     if DRY_RUN:
-        return "", "", ""
+        return "", "", "", False
     try:
         tab = home_tab_tty(ITERM)
         if not tab:
-            return "", "", "this auditor's tab cannot be read"
+            return "", "", "this auditor's tab cannot be read", True
         rows = ITERM.rows()
         mine = tab_of_row(rows, tab)
         ttys = [f[1] for f in ([x.strip() for x in r.split("|")] for r in rows) if len(f) >= 2]
@@ -3057,15 +3062,15 @@ def successor_home(own):
                       == (mine[0], mine[1] + 1)), "")
         socket, why = orchestrator_home(home_of_tab(right)) if right else ("", "")
         if not socket:
-            return "", "", why or "no orchestrator's home tab is directly right of its tab"
-        audited, why = audited_by_record(tab)
-        if audited != socket:
+            return "", "", why or "no orchestrator's home tab is directly right of its tab", bool(why)
+        audited, why, unread = audited_by_record(tab)
+        if why or (audited and audited != socket):
             return "", "", why or ("the orchestrator right of its tab (%s) is not the one that "
-                                   "launched it (%s)" % (socket, audited))
+                                   "launched it (%s)" % (socket, audited)), unread
     except Exception as exc:
         return "", "", "its orchestrator cannot be read (%s)" % (
-            " ".join(str(exc).split()) or type(exc).__name__)
-    return socket, HOME_SESSION + ":0", ""
+            " ".join(str(exc).split()) or type(exc).__name__), True
+    return socket, HOME_SESSION + ":0", "", False
 
 
 class AuditWindow:
@@ -6349,7 +6354,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # An orchestrator's auditor is a window of that orchestrator's home, right of window 0, and
     # its successor opens right of it, or right of window 0 when it moves there from a home
     # server of its own (the operator's order of 2026-11-30).
-    inside, after, unplaced = "", "", ""
+    # A place that could not be read exits non-zero; a successor that stays by design does not.
+    inside, after, unplaced, unread = "", "", "", True
     if args.auditor:
         inside, why = audited_home(own if anchor == "self" else anchor, own)
         after = HOME_SESSION + ":0"
@@ -6357,7 +6363,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             unplaced = ("spawn: the auditor gets a tab left of its orchestrator, not a window of "
                         "its home: %s" % why)
     elif auditor_successor and caller_home:
-        inside, after, why = successor_home(own)
+        inside, after, why, unread = successor_home(own)
         if why:
             unplaced = ("spawn: the successor stays in its predecessor's home server, not moved "
                         "into its orchestrator's: %s" % why)
@@ -6683,7 +6689,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         remember_auditor(ITERM, made["tab_tty"], own)
     if unplaced and not DRY_RUN:
         print(unplaced)
-        misplaced = 1
+        misplaced = misplaced or int(unread)
 
     if args.verify:
         await_host(new_tty, args.dir, launch_epoch, made, "spawn")
