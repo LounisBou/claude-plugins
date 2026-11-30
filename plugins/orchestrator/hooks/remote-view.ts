@@ -208,8 +208,9 @@ export function launchScript(dest: string, socket: string, title: string): strin
 
 // The AppleScript that opens the tab, last of the window that holds the most of `homeTtys` (this
 // Mac's home tabs), else of the current window; with no window it fails, and none is made. The tab
-// shown in that window is selected again, and the application that was in front is put back, so a
-// view never takes the focus.
+// shown in that window is selected again, then the window that was iTerm2's current one, which a tab
+// made elsewhere replaces, and the application that was in front is put back, so a view never takes
+// the focus.
 export function openScript(path: string, homeTtys: readonly string[]): string {
   return [
     'set frontPath to ""',
@@ -218,6 +219,10 @@ export function openScript(path: string, homeTtys: readonly string[]): string {
     'end try',
     `set homeTtys to {${homeTtys.map(tty => `"${tty}"`).join(', ')}}`,
     'tell application "iTerm2"',
+    '  set heldWindow to missing value',
+    '  try',
+    '    set heldWindow to id of current window',
+    '  end try',
     '  set homeWindow to missing value',
     '  set mostHeld to 0',
     '  repeat with w in windows',
@@ -240,6 +245,11 @@ export function openScript(path: string, homeTtys: readonly string[]): string {
     '      select shownTab',
     '    end try',
     '  end tell',
+    '  if heldWindow is not missing value and heldWindow is not homeWindow then',
+    '    try',
+    '      select window id heldWindow',
+    '    end try',
+    '  end if',
     'end tell',
     'if frontPath is not "" and frontPath is not (path to application id "com.googlecode.iterm2" as text) then',
     '  tell application frontPath to activate',

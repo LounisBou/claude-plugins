@@ -572,6 +572,9 @@ test('the view opens as a tab of the window holding the local home tabs, the sho
   const script = openScript(path, ['/dev/ttys001', '/dev/ttys005'])
   expect(script).toContain('set homeTtys to {"/dev/ttys001", "/dev/ttys005"}')
   expect(script).toContain('select shownTab')
+  // A tab made in another window makes that window iTerm2's current one: the one before is put back.
+  const steps = ['set heldWindow to id of current window', 'create tab with default profile command', 'select window id heldWindow'].map(step => script.indexOf(step))
+  expect(steps.every((at, i) => at > (i === 0 ? -1 : steps[i - 1]!))).toBe(true)
   expect(script).not.toContain('create window')
 })
 
