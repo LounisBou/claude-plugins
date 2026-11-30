@@ -2933,72 +2933,139 @@ def repair_auditor_place(auditor, audited, term=None):
 # no home server keeps a home server of its own, shown by a tab left of the one it audits.
 
 def orchestrator_home(socket):
-    """`socket` when window 0 of that home server runs an orchestrator, read by its name; ""
-    otherwise."""
-    panes = home_panes(socket)[0] if socket else None
-    tty = next((t for index, t in panes or [] if index == "0"), "")
+    """`(socket, "")` when window 0 of that home server runs an orchestrator, read by its name;
+    `("", "")` when it runs another session; `("", why)` when it cannot be read."""
+    panes, why = home_panes(socket) if socket else ([], "")
+    if panes is None:
+        return "", "the windows of %s cannot be listed (%s)" % (socket, why)
+    tty = next((t for index, t in panes if index == "0"), "")
     name = session_name_on(tty) if tty else ""
-    return socket if name and name != UNREADABLE_NAME and title_role(name) == ORCH else ""
+    if name == UNREADABLE_NAME:
+        return "", "the name of window 0 of %s cannot be read" % socket
+    return (socket if name and title_role(name) == ORCH else ""), ""
 
 
 def home_of_window0(tty):
-    """The home server whose window 0 runs on `tty`, or "": a dry run asks no server."""
+    """`(home server whose window 0 runs on tty, why)`: why names the servers whose windows
+    could not be listed when none matched. A dry run asks no server."""
     if DRY_RUN:
+        return "", ""
+    unread = []
+    for socket in home_sockets():
+        panes, why = home_panes(socket)
+        if panes is None:
+            unread.append("%s (%s)" % (socket, why))
+        elif any(index == "0" and pane == tty for index, pane in panes):
+            return socket, ""
+    return "", ("the windows of %s cannot be listed" % ", ".join(unread)) if unread else ""
+
+
+_audit_windows = {}
+
+
+def audit_window_home(tty):
+    """The home server in which `tty` is an auditor's window (past window 0, its name an
+    auditor's), or "": what lets a session outside that server close it. A dry run asks no
+    server."""
+    if DRY_RUN or not tty:
         return ""
+    if tty not in _audit_windows:
+        _audit_windows[tty] = ""
+        for socket in home_sockets():
+            try:
+                done = tmux_call(["-L", socket, "list-panes", "-a", "-F",
+                                  "#{window_index}\t#{pane_tty}\t#{window_name}"])
+            except TmuxError:
+                continue
+            for line in done.stdout.splitlines() if done.returncode == 0 else []:
+                index, _, rest = line.partition("\t")
+                pane, _, name = rest.partition("\t")
+                if pane == tty and index != "0" and title_role(name) == AUDIT:
+                    _audit_windows[tty] = socket
+    return _audit_windows[tty]
+
+
+def home_sockets():
+    """The names of the home servers that answer on this machine."""
     folder = os.path.dirname(home_socket_path(HOME_SOCKET_PREFIX))
     try:
         names = sorted(n for n in os.listdir(folder) if n.startswith(HOME_SOCKET_PREFIX))
     except OSError:
-        return ""
-    for socket in names:
-        panes = home_panes(socket)[0] if home_answers(socket) else None
-        if any(index == "0" and pane == tty for index, pane in panes or []):
-            return socket
-    return ""
+        return []
+    return [n for n in names if home_answers(n)]
 
 
 def audited_home(anchor, own):
-    """The home server of the orchestrator an auditor audits, "" when it runs in none: the
-    caller's own when the caller is its window 0, else the server whose tab or window 0 is
-    `anchor`."""
+    """`(home server, why)` of the orchestrator an auditor audits: the caller's own when the
+    caller is its window 0, else the server whose tab or window 0 is `anchor`. No server when
+    that orchestrator runs in none; `why` says what could not be read, so the place the auditor
+    gets instead is said."""
     if anchor == own:
         try:
             pane = TmuxTerminal().lookup(own) if own and in_home_session() else None
         except SystemExit:
-            print("spawn: this session's home cannot be read: the auditor gets a tab",
-                  file=sys.stderr)
-            pane = None
+            return "", "this session's home cannot be read"
         if pane is None or pane.index != "0":
-            return ""
+            return "", ""
         socket = os.path.basename(os.environ.get("TMUX", "").split(",")[0])
     else:
-        socket = home_of_tab(anchor) or home_of_window0(anchor)
+        socket = home_of_tab(anchor)
+        if not socket:
+            socket, why = home_of_window0(anchor)
+            if why:
+                return "", why
     return orchestrator_home(socket)
 
 
+def audited_by_record(tab):
+    """The home server of the session that launched the auditor shown by the tab `tab`, read
+    on the record the launch wrote for that tab, or `("", why)`."""
+    try:
+        with open(auditor_record_path(tab)) as fh:
+            record = json.load(fh)
+        session = ITERM.identity(tab, fresh=True)[0]
+    except Exception as exc:
+        return "", "its launch record cannot be read (%s)" % (" ".join(str(exc).split())
+                                                               or type(exc).__name__)
+    launcher = record.get("launcher") if isinstance(record, dict) else None
+    if not session or record.get("session") != session:
+        return "", "its launch record names another tab's session"
+    if not isinstance(launcher, str) or not launcher.startswith("tmux:"):
+        return "", "it was launched from a tab, which names no orchestrator's home"
+    return os.path.basename(launcher[len("tmux:"):].rsplit(":", 1)[0]), ""
+
+
 def successor_home(own):
-    """`(home server, window)` an auditor's successor opens right of: its predecessor's own
-    window when that is a window of its orchestrator's home; window 0 of the orchestrator's
-    home when the predecessor still runs in a home server of its own, left of its orchestrator's
-    tab, so the succession moves it there; `("", "")` when neither is read."""
+    """`(home server, window, why)` an auditor's successor opens right of: its predecessor's
+    own window when that is a window of its orchestrator's home; window 0 of its orchestrator's
+    home when the predecessor still runs in a home server of its own, its tab directly left of
+    that orchestrator's tab and its launch made from that orchestrator's home, so the
+    succession moves it there. No server otherwise, `why` saying why it is not moved."""
     pane = TmuxTerminal().lookup(own) if own else None
     if pane is not None and pane.index != "0":
-        return os.path.basename(os.environ.get("TMUX", "").split(",")[0]), pane.window
+        return os.path.basename(os.environ.get("TMUX", "").split(",")[0]), pane.window, ""
     if DRY_RUN:
-        return "", ""
+        return "", "", ""
     try:
         tab = home_tab_tty(ITERM)
-        rows = ITERM.rows() if tab else []
+        if not tab:
+            return "", "", "this auditor's tab cannot be read"
+        rows = ITERM.rows()
         mine = tab_of_row(rows, tab)
         ttys = [f[1] for f in ([x.strip() for x in r.split("|")] for r in rows) if len(f) >= 2]
         right = next((t for t in ttys if mine and tab_of_row(rows, t)
                       == (mine[0], mine[1] + 1)), "")
-        socket = orchestrator_home(home_of_tab(right)) if right else ""
+        socket, why = orchestrator_home(home_of_tab(right)) if right else ("", "")
+        if not socket:
+            return "", "", why or "no orchestrator's home tab is directly right of its tab"
+        audited, why = audited_by_record(tab)
+        if audited != socket:
+            return "", "", why or ("the orchestrator right of its tab (%s) is not the one that "
+                                   "launched it (%s)" % (socket, audited))
     except Exception as exc:
-        print("spawn: the orchestrator right of this auditor's tab could not be read (%s)"
-              % (" ".join(str(exc).split()) or type(exc).__name__), file=sys.stderr)
-        socket = ""
-    return (socket, HOME_SESSION + ":0") if socket else ("", "")
+        return "", "", "its orchestrator cannot be read (%s)" % (
+            " ".join(str(exc).split()) or type(exc).__name__)
+    return socket, HOME_SESSION + ":0", ""
 
 
 class AuditWindow:
@@ -3517,10 +3584,17 @@ class TmuxTerminal(Terminal):
 
     Its own key in `made`: `window`, the tmux id of the window it made."""
 
-    def __init__(self):
-        self.socket = os.environ.get("TMUX", "").split(",")[0]
-        self.pane = os.environ.get("TMUX_PANE", "")
+    def __init__(self, server=""):
+        # `server`: another home server than the caller's, named as -L names it, its session
+        # read by name (an auditor's window closed from outside its orchestrator's home).
+        self.server = server
+        self.socket = server or os.environ.get("TMUX", "").split(",")[0]
+        self.pane = HOME_SESSION if server else os.environ.get("TMUX_PANE", "")
         self._session = None
+
+    def on(self, args):
+        """`args` aimed at this terminal's server."""
+        return (["-L", self.server] if self.server else []) + list(args)
 
     def stable_id(self, window):
         """A window id qualified by its server: `@1` exists in every server."""
@@ -3529,8 +3603,8 @@ class TmuxTerminal(Terminal):
     def session(self):
         """The id of the session the caller's pane is in: the home session."""
         if self._session is None:
-            found = tmux_out(["display-message", "-p", "-t", self.pane,
-                              "#{session_id}"], "tmux").strip()
+            found = tmux_out(self.on(["display-message", "-p", "-t", self.pane,
+                              "#{session_id}"]), "tmux").strip()
             # An empty id, or one that is no session's, would be passed on as `-t ':'`: the
             # CURRENT session, which is whichever the operator last looked at.
             if not found.startswith("$"):
@@ -3543,7 +3617,7 @@ class TmuxTerminal(Terminal):
         """The home session's panes, or with `every` the whole server's."""
         where = ["-a"] if every else ["-s", "-t", self.session()]
         found, unread = [], []
-        listing = tmux_out(["list-panes"] + where + ["-F", PANE_FORMAT], "tmux")
+        listing = tmux_out(self.on(["list-panes"] + where + ["-F", PANE_FORMAT]), "tmux")
         for line in listing.splitlines():
             fields = line.split("\t", 6)
             if len(fields) == 7:
@@ -3664,13 +3738,13 @@ class TmuxTerminal(Terminal):
 
     def screen(self, tty, lines):
         pane = self.window_of(tty, "screen")
-        out = tmux_out(["capture-pane", "-p", "-t", pane.pane, "-S", "-%d" % max(lines, 0)],
+        out = tmux_out(self.on(["capture-pane", "-p", "-t", pane.pane, "-S", "-%d" % max(lines, 0)]),
                        "screen")
         return last_lines([l.rstrip() for l in out.split("\n")], lines)
 
     def prompt_lines(self, tty):
         pane = self.lookup(tty)
-        return captured(pane.pane) if pane else []
+        return captured(pane.pane, self.server) if pane else []
 
     def close_refusals(self, what, tty, expect):
         """What a close of the window on `tty` refuses, read before anything is killed or
@@ -3698,7 +3772,7 @@ class TmuxTerminal(Terminal):
         """Kill a window by its id. A window tmux cannot find is already closed, which is
         what was asked; any other refusal dies with its message."""
         try:
-            done = tmux_call([KILL_WINDOW, "-t", window])
+            done = tmux_call(self.on([KILL_WINDOW, "-t", window]))
         except TmuxError as exc:
             die("%s: tmux kill-window: %s" % (what, exc))
         if done.returncode == 0:
@@ -3790,12 +3864,13 @@ def terminal_for(tty):
     caller. A home caller still has iTerm2 tabs it did not make as windows — the
     coordinator's, an auditor's, a woken orchestrator's — and a close, a read or a move of
     one goes to the app, as before. A tty that is a pane of the caller's own server is a
-    window; any other tty is a tab."""
+    window, and so is an auditor's window of any home server; any other tty is a tab."""
     chosen = terminal()
-    if isinstance(chosen, TmuxTerminal) and not any(p.tty == tty for p in
-                                                    chosen.panes(every=True)):
-        return ITERM
-    return chosen
+    if isinstance(chosen, TmuxTerminal) and any(p.tty == tty for p in chosen.panes(every=True)):
+        return chosen
+    # An auditor's window in another home server than the caller's: that server's windows.
+    server = audit_window_home(tty)
+    return TmuxTerminal(server) if server else ITERM
 
 
 def orchestrator_outside_home(own, named):
@@ -4611,7 +4686,8 @@ def refuse_home_title(what, tty, expect):
 
 def home_agents(what, socket, panes):
     """The live agents of the home server `socket`: `[(window index, tty, window name)]` of
-    every window but window 0 whose tty runs a host. `panes` is `home_panes`' answer. Fails
+    every window but window 0 whose tty runs a host, an auditor's left out: it is nobody's
+    agent, and ends with its orchestrator's server. `panes` is `home_panes`' answer. Fails
     closed: panes tmux could not list, or a process table that cannot be read, say nothing of
     whether an agent lives, so they die saying the server was NOT ended and nothing was killed.
     The names are asked of tmux and are only the words of a line: one it does not give is empty."""
@@ -4629,7 +4705,7 @@ def home_agents(what, socket, panes):
             die("%s: refused: the process table cannot be read for %s (%s), so whether an agent "
                 "runs there is not known: the server %s was NOT ended and nothing was killed"
                 % (what, tty, str(exc) or type(exc).__name__, socket))
-        if running:
+        if running and not audit_name_on(tty):
             live.append((index, tty))
     if not live:
         return []
@@ -6268,11 +6344,18 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # An orchestrator's auditor is a window of that orchestrator's home, right of window 0, and
     # its successor opens right of it, or right of window 0 when it moves there from a home
     # server of its own (the operator's order of 2026-11-30).
-    inside, after = "", ""
+    inside, after, unplaced = "", "", ""
     if args.auditor:
-        inside, after = audited_home(own if anchor == "self" else anchor, own), HOME_SESSION + ":0"
+        inside, why = audited_home(own if anchor == "self" else anchor, own)
+        after = HOME_SESSION + ":0"
+        if why:
+            unplaced = ("spawn: the auditor gets a tab left of its orchestrator, not a window of "
+                        "its home: %s" % why)
     elif auditor_successor and caller_home:
-        inside, after = successor_home(own)
+        inside, after, why = successor_home(own)
+        if why:
+            unplaced = ("spawn: the successor stays in its predecessor's home server, not moved "
+                        "into its orchestrator's: %s" % why)
     caller_home = caller_home and not inside
     # A woken or opened orchestrator, an auditor of none, and a coordinator's or an auditor's
     # successor spawned from a tab start in window 0 of a home session of their own, shown by a
@@ -6593,6 +6676,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if line:
             print(line)
         remember_auditor(ITERM, made["tab_tty"], own)
+    if unplaced and not DRY_RUN:
+        print(unplaced)
+        misplaced = 1
 
     if args.verify:
         await_host(new_tty, args.dir, launch_epoch, made, "spawn")
