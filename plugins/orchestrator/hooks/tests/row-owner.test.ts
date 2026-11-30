@@ -25,3 +25,10 @@ test('the rows waiting on a merge carry the agent their field names, none for a 
     { id: 4, label: 'r4', agent: null },
   ])
 })
+
+test('a row\'s agent field names an agent under either prefix of the role, and no other role\'s name', () => {
+  expect(isAgent('Agent: row knows', 'Work: row knows')).toBe(true)
+  expect(isAgent('Work: Row Knows [a1b2c3]', 'Agent: row knows')).toBe(true)
+  expect(isAgent('Work : row knows', 'row knows')).toBe(true)
+  expect(isAgent('Orch: row knows', 'Work: row knows')).toBe(false)
+})

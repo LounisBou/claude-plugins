@@ -6,6 +6,8 @@
 // orchestrator's dispatch record, its hooks module (the turn-end line, the declared wait, the
 // pane) and the coordinator's facts, through what the module stores.
 
+import { roleOf } from './names.ts'
+
 /** The mark and version a ledger line carries, its three statuses, and the archive's name. */
 export const PR_LEDGER_CONTRACT = {
   version: 1,
@@ -443,9 +445,10 @@ export function atWord(text: string, max: number = SUBJECT_MAX): string {
   return `${(space > 0 ? cut.slice(0, space) : cut).replace(LOOSE_END, '')}…`
 }
 
-/** The subject of an `Agent: <subject>` session name, lowercased; null for any other name. */
+/** The subject of an agent's session name, under either prefix of the role, lowercased; null for any other name. */
 function agentSubject(name: string | undefined): string | null {
-  const match = /^Agent ?: (.+?)(?: \[[^\]]*\])?$/u.exec((name ?? '').trim())
+  const trimmed = (name ?? '').trim()
+  const match = roleOf(trimmed) === 'agent' ? /^[^:]*: (.+?)(?: \[[^\]]*\])?$/u.exec(trimmed) : null
   return match?.[1] === undefined ? null : match[1].toLowerCase()
 }
 

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 import { configDirOf, ENV, gateThresholds, isSpawned } from './env.ts'
-import { configDir, currentSessionName, DeadlineExceeded, NAMES_CONTRACT, roleOf, installRecordPath, locatePlugin, NotInstalled, parseSessionName, readText, recordedInstallPaths, sessionName, setting, stateDir, update, withDeadline, withLock, writeAtomic } from './index.ts'
+import { comparableName, configDir, currentRole, currentSessionName, prefixesOf, withoutPrefix, DeadlineExceeded, NAMES_CONTRACT, roleOf, installRecordPath, locatePlugin, NotInstalled, parseSessionName, readText, recordedInstallPaths, sessionName, setting, stateDir, update, withDeadline, withLock, writeAtomic } from './index.ts'
 
 const scratch = (): string => mkdtempSync(join(tmpdir(), 'core-'))
 
@@ -156,6 +156,38 @@ describe('names', () => {
     const subject = new RegExp(`^${NAMES_CONTRACT.subject}$`, 'u')
     assert.ok(subject.test('a'.repeat(25)))
     for (const text of ['', ' x', 'x ', 'a'.repeat(26)]) assert.equal(subject.test(text), false, text)
+  })
+
+  it('reads a Work: name as an agent\'s, a blank before the colon or not', () => {
+    assert.deepEqual(parseSessionName('Work: P3 cache'), { role: 'agent', subject: 'P3 cache' })
+    assert.deepEqual(parseSessionName('Work : P3 cache'), parseSessionName('Work: P3 cache'))
+    assert.equal(roleOf(`Work: ${'a'.repeat(40)}`), 'agent')
+    assert.equal(sessionName('Work', 'P3 cache'), 'Work: P3 cache')
+    assert.equal(currentSessionName('Work : x'), 'Work: x')
+    for (const name of ['Work:x', 'Work: ', 'Worker: x']) assert.equal(parseSessionName(name), null, name)
+  })
+
+  it('lists the prefixes read for a role, the written one first', () => {
+    assert.deepEqual(prefixesOf('agent'), ['Agent', 'Work'])
+    assert.deepEqual(prefixesOf('orchestrator'), ['Orch'])
+    assert.deepEqual(NAMES_CONTRACT.also, { Work: 'agent' })
+  })
+
+  it('takes a role\'s prefix off its names alone', () => {
+    assert.equal(withoutPrefix('Agent: x [abc123]', 'agent'), 'x [abc123]')
+    assert.equal(withoutPrefix('Work : x', 'agent'), 'x')
+    for (const name of ['Orch: x', 'x', ' Agent: x']) assert.equal(withoutPrefix(name, 'agent'), name, name)
+  })
+
+  it('compares two names of one role and subject as one, whichever prefix each carries', () => {
+    assert.equal(comparableName('Work: Demo Bugs'), comparableName('Agent: Demo Bugs'))
+    assert.equal(comparableName('Work : Demo Bugs'), 'Agent: Demo Bugs')
+    for (const name of ['Orch: x', 'a plain session', 'Bugs : demo']) assert.equal(comparableName(name), name, name)
+  })
+
+  it('reads the stored role worker as the agent role, any other value as given', () => {
+    assert.equal(currentRole('worker'), 'agent')
+    for (const value of ['agent', 'orchestrator', 'other', 'constructor', '']) assert.equal(currentRole(value), value, value)
   })
 
   it('writes a name of the former shape the current way, its reference kept, any other name as given', () => {

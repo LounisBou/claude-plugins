@@ -7,7 +7,7 @@
 // state, which is their own. Written by the orchestrator's hooks module
 // alone, under the store's lock; read by its declared wait, its status command and the
 // coordinator's end (docs/contracts.md).
-import { ROLES } from '../core/names.ts'
+import { ALSO, ROLES } from '../core/names.ts'
 
 /** The version a line carries, and where the lists live under the state directory. */
 export const TODO_CONTRACT = { version: 1, dir: 'todo', suffix: '.jsonl' } as const
@@ -90,7 +90,7 @@ export function todoImagesLine(item: Pick<TodoItem, 'images'>): string | null {
 }
 
 const REFERENCE = / \[[^\]\s]+\]$/
-const ROLE_COLON = new RegExp(`^(${Object.keys(ROLES).join('|')}) ?: *`, 'u')
+const ROLE_COLON = new RegExp(`^(${Object.keys({ ...ROLES, ...ALSO }).join('|')}) ?: *`, 'u')
 
 /** The name a list belongs to: the session's name without its reference, in the current shape. */
 export function holderOf(name: string): string {

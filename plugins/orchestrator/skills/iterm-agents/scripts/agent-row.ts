@@ -14,6 +14,7 @@
 // be read, is told on stderr and the launch stays what it was.
 import { dirname, join } from 'node:path'
 import type { LauncherRequest } from '../../../core/launcher.ts'
+import { roleOf } from '../../../core/names.ts'
 import { recordsRegistryPath } from '../../../core/orchestration.ts'
 import { agentsOf, everyAgentOf, ledgerLines, prKey, waitsOnOperator, type LedgerLine } from '../../../core/pr-ledger.ts'
 import { setting, type Env } from '../../../core/paths.ts'
@@ -107,7 +108,7 @@ export async function recordAgent(request: LauncherRequest, deps: RowDeps): Prom
   const options = spawnOf(request)
   const brief = typeof options?.['start_brief'] === 'string' ? options['start_brief'] : ''
   const title = typeof options?.['title'] === 'string' ? options['title'] : ''
-  if (brief === '' || !title.startsWith('Agent: ')) return
+  if (brief === '' || roleOf(title) !== 'agent') return
   const text = deps.read(brief)
   if (text === null) {
     deps.warn(`spawn: warning: ${title} is on no row: its brief ${brief} cannot be read; put it there with dispatch-record.sh agent <record> <id> "${title}"`)

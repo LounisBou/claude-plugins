@@ -53,7 +53,7 @@ import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
 import { isDeckUsage, parseDeck } from '../core/deck.ts'
 import { ciGatePath, ROUND_DIR } from '../core/orchestration.ts'
-import { orchForm } from '../core/names.ts'
+import { currentRole, orchForm } from '../core/names.ts'
 import { planOfConfig } from '../core/quota.ts'
 import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
@@ -414,8 +414,10 @@ export function parseSessionRow(text: string): SessionRow | null {
       && (pr['waits'] === undefined || (isRecord(pr['waits']) && ['ready', 'hold', 'record'].includes(String(pr['waits']['why'])) && (pr['waits']['on'] === undefined || isText(pr['waits']['on'])))))
     && Array.isArray(value['unread']) && value['unread'].every(isText)
     && (value['open'] === undefined || (Array.isArray(value['open']) && value['open'].every(isText))))
+  // A role stored under its other value reads as the role it means.
+  const role = isText(read['role']) ? currentRole(read['role']) : null
   return {
-    role: field('role', isRole, null),
+    role: isRole(role) ? role : null,
     name: field('name', isText, null),
     repo: field('repo', isText, null),
     context_percent: field('context_percent', isFigure, 0),
