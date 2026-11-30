@@ -2998,6 +2998,16 @@ def home_sockets():
     return [n for n in names if home_answers(n)]
 
 
+def home_auditor(socket):
+    """`(tty, name)` of the auditor in window 0 of the home server `socket`, whose tty no session
+    of the app carries (its tab is the server's tmux client), or None when window 0 runs no
+    auditor or cannot be read."""
+    panes, _ = home_panes(socket)
+    tty = next((t for index, t in panes or [] if index == "0"), "")
+    name = (session_name_on(tty) if tty else "") or ""
+    return (tty, name) if title_role(name) == AUDIT else None
+
+
 def audited_home(anchor, own):
     """`(home server, why)` of the orchestrator an auditor audits: the caller's own when the
     caller is its window 0, else the server whose tab or window 0 is `anchor`. No server when
@@ -5377,6 +5387,7 @@ async def list_rows(app):
     orchestrator knows which tab is its own BEFORE it anchors, moves or closes anything —
     the reading a layout repair once went without (§38)."""
     own = self_tty() or ""
+    own_server = os.path.basename(os.environ.get("TMUX", "").split(",")[0])
     lines, listed = [], []
     for wi, w in enumerate(app.windows, 1):
         for ti, t in enumerate(w.tabs, 1):
@@ -5391,6 +5402,12 @@ async def list_rows(app):
                 socket = tmux_client_socket(tty)
                 if socket:
                     lines.append(client_row(wi, ti, shown, socket, is_self, hidden))
+                    # An auditor behind this tab is listed too, on its own tty; the caller's own
+                    # server is left out, its windows being listed already.
+                    auditor = None if socket == own_server else home_auditor(socket)
+                    if auditor:
+                        lines.append(row_for(wi, ti, auditor[0], title, auditor[1],
+                                             bool(own) and auditor[0] == own, hidden))
                 else:
                     name = session_name_on(tty) if tty else UNREADABLE_NAME
                     lines.append(row_for(wi, ti, shown, title, name, is_self, hidden))
@@ -6885,7 +6902,13 @@ def cmd_screen(args):
     if not args.tty:
         die("screen: --tty is required")
 
-    for line in terminal_for(args.tty).screen(args.tty, args.lines) or []:
+    term = terminal_for(args.tty)
+    if term is ITERM:
+        # The pane itself, from its server: its tab shows whichever window of it is viewed.
+        server = home_of_window0(args.tty)[0]
+        if server and home_auditor(server):
+            term = TmuxTerminal(server)
+    for line in term.screen(args.tty, args.lines) or []:
         print(line)
 
 
