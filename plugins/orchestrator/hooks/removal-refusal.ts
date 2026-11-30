@@ -13,16 +13,18 @@ import { fieldsOf, messageOf, type Events, type Host, type ToolCheckResult } fro
 
 /*
  * How the host's removal check starts each reason it asks with. Anchored at the start: an ask of
- * another check may quote these words further on, from the command it names.
+ * another check may quote these words further on, from the command it names. `\S+ Code` stands for
+ * the host's product name.
  */
 const HOST_REMOVAL_CHECKS: readonly RegExp[] = [
   // A target it cannot trust: a variable, a glob, a workspace directory, a command's output.
   /^Dangerous rm(?:dir)? operation\b/,
   // A script given to a shell's -c that it could not check.
-  /^This command passes a shell -c script that runs rm, and Claude Code could not check the script for dangerous removals\b/,
-  /^A permission rule denies a command inside this shell -c script, so Claude Code could not check it for dangerous removals\b/,
+  /^This command passes a shell -c script that runs rm, and \S+ Code could not check the script for dangerous removals\b/,
+  /^This shell -c script runs rm and could not be checked\b/,
+  /^A permission rule denies a command inside this shell -c script, so \S+ Code could not check it for dangerous removals\b/,
   // A line, or the commands nested in it, that it could not read.
-  /^Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal\b/,
+  /^\S+ Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal\b/,
   /^This command could not be (?:fully )?checked for dangerous rm operations\b/,
   /^This command (?:contains \d+|holds too many nested) command substitutions\b[^.]*\bcatastrophic removals\b/,
 ]
