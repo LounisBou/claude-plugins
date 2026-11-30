@@ -536,6 +536,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       tick.watch = (await ledgerOf()).length > 0 || await fileWanted($, state, Date.now()) || hasOwed(sessionId)
         || await quietly($, async () => onClosedRow($, agents.map(agent => agent.label), await recordsOf()), until, false)
       if (busyNow.length > 0 || tick.watch) armTick($, tick, 0)
+      await logLine($, 'guards', `stop gate: tick ${busyNow.length > 0 || tick.watch ? 'armed' : 'not armed'}: watch ${tick.watch} (${(await ledgerOf()).length} ledger lines), ${busyNow.length} busy agents, pid ${pid}`)
       // What the pull requests read of each idle agent say its window should show (over, or Ready: done).
       const read: { tty: string; pr: { state: string; ready?: boolean | undefined } }[] = []
       for (const agent of agents) {
@@ -707,6 +708,7 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
   try {
     const config = await configDir($)
     if (memory.own && hostRecordOf(String(await $.fs.read(`${config}/sessions/${memory.own}.json`).catch(() => '')))?.status === 'busy') {
+      await logLine($, 'guards', `module tick: pid ${memory.own} busy, read again in ${TICK_RETRY_MS / 1000} s`)
       armTick($, memory, TICK_RETRY_MS)
       return
     }
@@ -725,7 +727,8 @@ async function moduleTick($: Held, memory: TickMemory, timer: unknown): Promise<
       settle = prs.settle
       // The row took new pull requests while no turn ended: the deck and the remote coordinator's row say them now.
       if (prs.moved) await refreshRowAndDeck($, await $.session.id())
-    }
+      await logLine($, 'guards', `module tick: ${prs.ended} ended, ${prs.lines.length} lines, watching ${prs.watching}`)
+    } else await logLine($, 'guards', 'module tick: pull requests not watched')
     if (lines.length > 0) {
       const taken: unknown = await $.prompt.submit({ text: lines.join('\n') })
       if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
