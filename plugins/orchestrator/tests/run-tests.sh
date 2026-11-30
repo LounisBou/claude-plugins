@@ -10406,6 +10406,49 @@ PY
   tmux -L "$CONFSRV" source-file "$HOMECONF" 2>/dev/null
   check "a window takes the size of the client used last, so a client a lost link leaves never sets it" "latest" \
     "$(tmux -L "$CONFSRV" show -gwv window-size 2>/dev/null)"
+  # From 3.3, tmux sends a client the directory the active pane reported (OSC 7, which names
+  # the host): a remote view's iTerm2 then takes its tab for that host, and a ⌘-click on a path
+  # opens an scp transfer to it. Read by a real client in a pty of its own, told it takes the
+  # report (-T osc7); its pane reports a directory and a title, and the title shows the redraw
+  # that would carry the directory came. The control takes the conf's override away: the
+  # directory then comes, so the capture does see one.
+  case "$(tmux -V)" in
+    "tmux 2."*|"tmux 3.0"*|"tmux 3.1"*|"tmux 3.2"*)
+      skip_case "a home server's client is sent no directory a pane reported" "$(tmux -V) sends none" ;;
+    *)
+      printf '%s\n' 'import os, pty, sys' 'pid, fd = pty.fork()' 'if pid == 0:' \
+        '    os.execvp(sys.argv[2], sys.argv[2:])' 'with open(sys.argv[1], "wb", buffering=0) as out:' \
+        '    while True:' '        try:' '            data = os.read(fd, 4096)' '        except OSError:' \
+        '            break' '        if not data:' '            break' '        out.write(data)' \
+        'os.waitpid(pid, 0)' > "$WORK/ptycapture.py"
+      dirpane=$(tmux -L "$CONFSRV" new-window -P -F '#{pane_id}' -t home: -n dirs \
+        'while read -r tag; do printf "\033]7;file://remote.example/%s\007\033]2;title-%s\007" "$tag" "$tag"; done')
+      client_sees() {  # <tag>: whether a client attached now is sent that report's directory, and its title
+        local out="$WORK/client-$1.bytes" i pid
+        env -u TMUX -u TMUX_PANE TERM=xterm-256color python3 -I "$WORK/ptycapture.py" "$out" \
+          tmux -T osc7 -L "$CONFSRV" attach -t home >/dev/null 2>&1 &
+        pid=$!
+        i=0; while [ -z "$(tmux -L "$CONFSRV" list-clients 2>/dev/null)" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+        sleep 0.5
+        tmux -L "$CONFSRV" send-keys -t "$dirpane" "$1" Enter
+        i=0; while ! LC_ALL=C grep -qaF "title-$1" "$out" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+        sleep 0.5
+        tmux -L "$CONFSRV" detach-client -s home 2>/dev/null
+        wait "$pid" 2>/dev/null
+        printf 'directory=%s|title=%s' \
+          "$(LC_ALL=C grep -qaF "$(printf '\033]7;file://remote.example/%s' "$1")" "$out" && echo sent || echo none)" \
+          "$(LC_ALL=C grep -qaF "$(printf '\033]0;title-%s' "$1")" "$out" && echo sent || echo none)"
+      }
+      check "a home server's client is sent the title a pane set, never the directory it reported" \
+        "directory=none|title=sent" "$(client_sees kept)"
+      tmux -L "$CONFSRV" set -su 'terminal-overrides[100]' 2>/dev/null
+      check "control: without the conf's override the same client is sent that directory" \
+        "directory=sent|title=sent" "$(client_sees control)"
+      tmux -L "$CONFSRV" source-file "$HOMECONF" 2>/dev/null
+      tmux -L "$CONFSRV" source-file "$HOMECONF" 2>/dev/null
+      check "read again by home-reload, the conf holds that override once, for the next client" \
+        "1|directory=none|title=sent" "$(tmux -L "$CONFSRV" show -s terminal-overrides | grep -cF 'Swd@')|$(client_sees reread)" ;;
+  esac
   # An option the running tmux does not know (extended-keys-format before tmux 3.5, extended-keys
   # and terminal-features before 3.2) must load without an error: the conf is sourced, last so no
   # check above reads the state it leaves, with those options renamed to ones no tmux has, which
