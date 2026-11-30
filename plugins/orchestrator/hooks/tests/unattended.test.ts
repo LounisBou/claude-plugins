@@ -355,7 +355,7 @@ test('every turn end says the defect line again, until each row has an agent, a 
     files.set(RECORD, readyRecord(rows))
     await handlers['turn.complete'](dollar, { reason: 'answer' })
     const context = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
-    return context.filter((said: string) => said.startsWith(DEFECTS_SAID)).map((said: string) => said.slice(DEFECTS_SAID.length).split(' — ')[0])
+    return context.filter((said: string) => said.startsWith(DEFECTS_SAID)).map((said: string) => said.slice(DEFECTS_SAID.length).split(' — ')[0]!)
   }
   const parked = [DEFECT(41, 'FIRST: parked'), DEFECT(42, 'SECOND: parked'), DEFECT(43, 'THIRD: parked')]
   const all = ['FIRST (ligne 41) ; SECOND (ligne 42) ; THIRD (ligne 43)']

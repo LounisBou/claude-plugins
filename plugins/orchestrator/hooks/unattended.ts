@@ -208,8 +208,9 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
     }
   }
   // The launcher's listing names the agents running, read once and only when a line names one, a
-  // row is ready or a defect row may be nobody's; one that cannot be read takes every agent a line names for running, so no pull
-  // request is called unattended on a read that failed, and names no row ready.
+  // row is ready or a defect row may be nobody's; one that cannot be read takes every agent a line
+  // names for running, so no pull request is called unattended on a read that failed, and names no
+  // row ready.
   let seen: ReadonlySet<string> | null | undefined
   let tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]> = new Map()
   let listed = false
