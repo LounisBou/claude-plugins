@@ -17,10 +17,11 @@ Then, on its `paused-ready`:
 1. **Read its place**: `iterm-agent.sh list` — its tty and title — and its directory,
    pull requests and checkouts from `coordinator.sh owners` and `facts`.
 2. **You close it**, as a successor closes its predecessor: `iterm-agent.sh close --tty <its
-   tty> --expect-title "<the title list printed>"`; where the host refuses the close, message
-   it « call mcp__orchestrator__end_session » and prove its end on the tty, `verify --tty`
-   failing. The close's `closed 1 session` line is otherwise the proof. A tab that shows a home session takes its whole server with it,
-   agents and auditors included, and the close's `home:` line names the session window 0 ran.
+   tty> --expect-title "<the title list printed>"`, its `closed 1 session` line the proof. A tab
+   that shows a home session takes its whole server, agents and auditors included: `home:` names
+   window 0's session, each `auditor:` line one auditor. Where the host refuses the close, a home
+   holding an auditor is a failed pause; else message it « call mcp__orchestrator__end_session »
+   and prove its end, `verify --tty` failing.
 3. **Record it sleeping**, its name without its reference:
 
    ```
