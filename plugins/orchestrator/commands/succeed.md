@@ -8,7 +8,7 @@ Execute the orchestrator succession described in
 
 Preconditions, verify each before acting:
 
-- the moment is quiet: no verdict pending, no agent mid-delivery;
+- the moment is quiet: no deploy or release you drive in flight;
 - the state is in its owners (`references/succession-predecessor.md`, « Succession — the predecessor », step 0):
   every planned item and ruling is an open row with its blocker, a judgment on a row is its
   `note`. No brief is written: the
