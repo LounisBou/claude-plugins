@@ -188,11 +188,16 @@ describe('round --box', () => {
     const check = join(f.root, 'verify')
     writeFileSync(check, '#!/bin/sh\n')
     chmodSync(check, 0o755)
-    writeFileSync(join(f.state, 'coordinator.json'), JSON.stringify({ name: COORD, tty: '/dev/ttys101' }))
+    assert.deepEqual(idsOf(boxes(f, '--mine', '--if-closed')), ['mine'], 'with no coordinator, a self-run asks in the box')
     Object.assign(f.ctx.env, { COORDINATOR_VERIFY: check })
+    // The fixture's `run` answers « not running »: a record naming a pid reads dead.
+    writeFileSync(join(f.state, 'coordinator.json'), JSON.stringify({ name: COORD, tty: '/dev/ttys101', pid: 5100 }))
+    assert.deepEqual(idsOf(boxes(f, '--mine', '--if-closed')), ['mine'], 'a dead coordinator\'s record holds nothing back')
+    writeFileSync(join(f.state, 'coordinator.json'), JSON.stringify({ name: COORD, tty: '/dev/ttys101' }))
     const held = boxes(f, '--mine', '--if-closed')
     assert.deepEqual([held.pane, held.waiting, held.screens, held.chat], ['closed', [], [], []])
     assert.deepEqual(idsOf(boxes(f, '--mine')), ['mine'], 'a called decide asks in the box whatever the coordinator')
+    assert.deepEqual(idsOf(boxes(f, '--as', COORD, '--if-closed')), ['mine'], 'the live coordinator\'s own self-run asks in its box')
   })
 
   it('with --if-closed, gives no box while the supervision pane is open, and every one while it is closed', () => {
