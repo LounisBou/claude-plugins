@@ -606,6 +606,55 @@ audit_rc
 check "the woken orchestrator answers from its earlier exchange, one live session under its name, its transcript gone on" \
   "1|1 Orch: e2e open|1" \
   "$ORECALL|$(live_rows "$OSID")|$([ "$(lines_of "$OSID")" -gt "${OLINES:-0}" ] && echo 1 || echo 0)"
+
+echo "== an orchestrator's pause and wake carry its auditor =="
+# The operator's order of 2026-11-30 (to-do 130): a pause carries the orchestrator's auditors, a
+# window of its home right of window 0, and its wake resumes each there; with none, none.
+obar() { tmux -L "$OHOME" list-windows -t home -F '#{window_name}' 2>/dev/null | paste -sd'|' -; }
+check "paused with no auditor, the orchestrator woke with none: its home holds window 0 alone" "Orch: e2e open" "$(obar)"
+ORCHESTRATOR_STATE_DIR="$STATE" bash "$ROOT/skills/coordinator/scripts/coordinator.sh" wake-done --name "Orch: e2e open" >/dev/null 2>&1
+launcher 120 spawn --auditor --of "$WAKE_TTY" --dir "$WORKDIR" --model "$MODEL" --effort low --permission-mode acceptEdits \
+  --title "Audit: e2e" --prompt "$(prompt E2E-AUDIT-READY)"
+AUD_TTY=$(out | tail -1)
+check "its auditor opens right of window 0" "0|Orch: e2e open|Audit: e2e" "$(rc)|$(obar)"
+banner_or_exit "$OHOME::home:1"
+if wait_reply "$OHOME::home:1" E2E-AUDIT-READY 90; then AREPLIED=1; else AREPLIED=0; fi
+audit_rc
+ASID=$(sid_on "$AUD_TTY")
+check "the auditor replied within 90s, its session registered" "1|1" "$AREPLIED|$([ -n "$ASID" ] && echo 1 || echo 0)"
+ALINES=$(lines_of "$ASID")
+# The pause ends the server as the close of its tab does: its auditors named first.
+PAUSED=$(ORCHESTRATOR_STATE_DIR="$STATE" python3 -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import iterm_agent as ia
+auditors = ia.home_auditors('pause', sys.argv[2], ia.home_panes(sys.argv[2])[0])
+sid, ttys = ia.end_home(sys.argv[2], 'pause')
+print(sid, len(ttys))
+for auditor in auditors:
+    print(ia.auditor_line(auditor))" "$ROOT/skills/iterm-agents/scripts" "$OHOME" 2>&1)
+check "the pause ends the server, names window 0's session and its auditor's, and leaves no host on either tty" \
+  "$OSID 2|auditor: Audit: e2e | session $ASID | dir $WORKDIR|0|0|1" \
+  "$(printf '%s\n' "$PAUSED" | paste -sd'|' -)|$(hosts_on "$WAKE_TTY")|$(hosts_on "$AUD_TTY")|$(tmux -L "$OHOME" has-session 2>/dev/null && echo 0 || echo 1)"
+ORCHESTRATOR_STATE_DIR="$STATE" bash "$ROOT/skills/coordinator/scripts/coordinator.sh" sleep --name "Orch: e2e open" \
+  --brief "$SANDBOX/run/brief.md" --dir "$WORKDIR" --model "$MODEL" --effort low --session "$OSID" \
+  --auditor "$(printf '%s\n' "$PAUSED" | sed -n 's/^auditor: //p')" >/dev/null 2>&1
+check "the sleeping record keeps its auditor" "1" \
+  "$(ORCHESTRATOR_STATE_DIR="$STATE" bash "$ROOT/skills/coordinator/scripts/coordinator.sh" sleeping 2>/dev/null | grep -c "session $OSID | auditor Audit: e2e session $ASID dir $WORKDIR\$")"
+launcher 120 spawn --wake --dir "$WORKDIR" --title "Orch: e2e open" --model "$MODEL" --effort low --permission-mode acceptEdits \
+  --resume "$OSID" --prompt "$(prompt E2E-AGAIN-READY)"
+WAKE_TTY=$(out | tail -1)
+check "the orchestrator wakes in window 0 of its home" "0|$WAKE_TTY" "$(rc)|$(home_tty "$OHOME")"
+launcher 120 spawn --auditor --of "$WAKE_TTY" --title "Audit: e2e" --resume "$ASID" --dir "$WORKDIR" --permission-mode acceptEdits \
+  --prompt "$(recall)"
+AWAKE_TTY=$(out | tail -1)
+check "its auditor wakes right of window 0, its session resumed on its own pair" "0|Orch: e2e open|Audit: e2e|1|1" \
+  "$(rc)|$(obar)|$(ps -t "${AWAKE_TTY#/dev/}" -o command= 2>/dev/null | grep -c -- "--resume $ASID")|$(grep -c "spawn: model .*, from transcript .*$ASID.jsonl" "$STEP.err")"
+resumed_or_exit "$OHOME::home:1"
+if wait_until "$OHOME::home:1" recall-audit-e2e 120 recalled "$OHOME::home:1" e2e audit ready; then ARECALL=1; else ARECALL=0; fi
+audit_rc
+check "the woken auditor answers from its earlier exchange, one live session under its name, its transcript gone on" \
+  "1|1 Audit: e2e|1" \
+  "$ARECALL|$(live_rows "$ASID")|$([ "$(lines_of "$ASID")" -gt "${ALINES:-0}" ] && echo 1 || echo 0)"
 LENV=()
 
 echo "== the successor: a window of the same session, then window 0 =="
@@ -704,6 +753,7 @@ for h in ${HOMES[@]+"${HOMES[@]}"}; do tmux -L "$h" kill-server 2>/dev/null; don
 sleep 2
 check "killing the servers ends every session they held" "0|0|0|0" \
   "$(hosts_on "$THREE")|$(hosts_on "$HEIR")|$(hosts_on "$CHOME_TTY")|$(hosts_on "$WAKE_TTY")"
+check "and the woken auditor's" "0" "$(hosts_on "$AWAKE_TTY")"
 
 echo
 echo "$pass passed, $fail failed"
