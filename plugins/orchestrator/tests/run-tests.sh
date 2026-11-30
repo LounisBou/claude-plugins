@@ -7102,6 +7102,9 @@ check "a tmux before 3.6 holds the notice on the second status line for the whol
 ownres=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_OWN='status=3,status-format[0]=my tabs,status-format[1]=mine' unsent_takeover "$PEMPTY")
 check "and puts back what the session set itself, its line count and second line, its own tabs' line never written nor its array unset" "1|1|0|0" \
   "$(hold_lines "$ownres" 60 70 'set-option -t $1 status 3')|$(hold_lines "$ownres" 60 70 'set-option -t $1 status-format[1] mine')|$(printf '%s\n' "$ownres" | grep -c 'set-option .*status-format\[0\]')|$(printf '%s\n' "$ownres" | grep -c 'set-option -u')"
+ownst=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_OWN='status=off' unsent_takeover "$PEMPTY")
+check "and puts back the line count of a session that set it with no line of its own, never unset, the array it was given unset whole" "1|1|0" \
+  "$(hold_lines "$ownst" 60 70 'set-option -t $1 status off')|$(hold_lines "$ownst" 60 70 "$UNSET_FORMAT")|$(printf '%s\n' "$ownst" | grep -c 'set-option -u -t \$1 status$')"
 check "it reads the session of the window, the global tabs' line, then each option as the session set it itself, without -g" \
   "1|1|1|1|1|5" \
   "$(hold_lines "$res" 2 2 'display-message -p -t @1 #{session_id}')|$(hold_lines "$res" 2 2 'show-options -gv status-format[0]')|$(hold_lines "$res" 2 2 'show-options -t $1 status')|$(hold_lines "$res" 2 2 'show-options -v -t $1 status')|$(hold_lines "$res" 2 2 'show-options -t $1 status-format')|$(printf '%s\n' "$res" | grep -c '^hold@2(killed=0): \(display-message\|show-options\) ')"
@@ -7264,13 +7267,20 @@ check "a poll under a second from the wait's end shows no sign: a delay of 0 is 
   "[3.5]" "$(printf '%s\n' "$res" | tail -1)"
 
 # On a real tmux, the home server's own configuration: the second line keeps the tabs' line, and
-# once taken away the session holds no status option of its own.
-if command -v tmux >/dev/null 2>&1; then
+# once taken away the session holds no status option of its own. The server runs under a tmux
+# directory of the spec's own (TMUX_TMPDIR), never the operator's, removed with its socket.
+if command -v tmux >/dev/null 2>&1 && NLDIR=$(mktemp -d /tmp/on.XXXXXX 2>/dev/null); then
   # Never an orch- name: a server answering under that prefix is taken for a home.
   NLSRV="suite-heldline-$$"
-  nlsrv() { tmux -L "$NLSRV" "$@"; }
+  nlsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$NLDIR" tmux -L "$NLSRV" "$@"; }
   nlsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home 'sleep 60' >/dev/null 2>&1
-  res=$(TMUX="$(nlsrv display-message -p '#{socket_path}'),0,0" ORCHESTRATOR_TMUX="$(command -v tmux)" ipy "
+  # With no server of its own the socket path is empty, and tmux takes `TMUX=,0,0` for its
+  # default server: the one reached is read first, and nothing is set on any other.
+  res=$(TMUX="$(nlsrv display-message -p '#{socket_path}' 2>/dev/null),0,0" TMUX_TMPDIR="$NLDIR" ORCHESTRATOR_TMUX="$(command -v tmux)" ipy "
+import os
+reached = os.path.basename(ia.tmux_out(['display-message', '-p', '#{socket_path}'], 'suite').strip())
+if reached != '$NLSRV':
+    sys.exit('reached the server %s, not the one of the spec' % reached)
 sid = ia.tmux_out(['display-message', '-p', '-t', 'home:0', '#{session_id}'], 'suite').strip()
 shown = lambda *a: ia.tmux_out(['show-options'] + list(a), 'suite').rstrip(chr(10))
 held = ia.hold_notice('home:0')
@@ -7282,8 +7292,9 @@ print('[%s][%s]' % (shown('-t', sid, 'status'), shown('-t', sid, 'status-format'
   check "on a real tmux, the second line is held with the tabs' line copied whole, its text replaced in place, and nothing of the session's own is left after" \
     "1|2|1|1 1 [][]" "$(printf '%s\n' "$res" | paste -sd ' ' -)"
   nlsrv kill-server >/dev/null 2>&1
+  rm -rf "$NLDIR"
 else
-  skip_case "the second status line on a real tmux" "no tmux here"
+  skip_case "the second status line on a real tmux" "no tmux here, or no directory of its own"
 fi
 
 # The close of a home tab, an orchestrator's or a coordinator's, reads window 0 of its server,
