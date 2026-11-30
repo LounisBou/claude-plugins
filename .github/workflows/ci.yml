@@ -132,7 +132,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.repository.outputs.matrix || '{"include":[{"plugin":"no plugin suite","os":"ubuntu-latest","blocking":false}]}') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # 35 for the orchestrator's whole suite on macOS: about 860 s measured on 2026-11-23, estimated up to about 1 500 s on slow runners.
+    timeout-minutes: ${{ matrix.plugin == 'orchestrator' && matrix.os == 'macos-latest' && 35 || 20 }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
