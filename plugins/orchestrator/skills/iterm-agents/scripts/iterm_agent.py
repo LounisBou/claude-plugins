@@ -4423,8 +4423,12 @@ HOME_DETACHED_HOOK = (
     '"set -sF %s \\"#{s/ #{hook_client} / :%s}\\" ; '
     'if -F \\"#{||:#{m/r:[^ ],#{%s}},#{==:#{exit-unattached},0}}\\" \\"\\" kill-server"'
     % (HOME_OWNERS, HOME_OWNERS, HOME_OWNERS, HOME_OWNERS))
-# The arm suspended, a restart's alone: no hook, no owner, and the option off.
-HOME_DISARM = ["set-hook", "-gu", "client-attached", ";", "set-hook", "-gu", "client-detached",
+# The arm writes and removes these two indices alone: set with no index, a hook empties every other
+# one, and home.conf keeps its own client-detached beside the arm's.
+HOME_ATTACHED = "client-attached[0]"
+HOME_DETACHED = "client-detached[0]"
+# The arm suspended, a restart's alone: no hook of the arm, no owner, and the option off.
+HOME_DISARM = ["set-hook", "-gu", HOME_ATTACHED, ";", "set-hook", "-gu", HOME_DETACHED,
                ";", "set-option", "-s", HOME_OWNERS, "", ";",
                "set-option", "-s", "exit-unattached", "off"]
 
@@ -4433,8 +4437,8 @@ def home_arm_words(owners):
     """The tmux words that arm a home server for `owners`, one call: the owners, the hooks, and
     the option, which also ends at once a server no client is attached to."""
     return ["set-option", "-s", HOME_OWNERS, " %s " % " ".join(owners), ";",
-            "set-hook", "-g", "client-attached", HOME_ATTACHED_HOOK, ";",
-            "set-hook", "-g", "client-detached", HOME_DETACHED_HOOK, ";",
+            "set-hook", "-g", HOME_ATTACHED, HOME_ATTACHED_HOOK, ";",
+            "set-hook", "-g", HOME_DETACHED, HOME_DETACHED_HOOK, ";",
             "set-option", "-s", "exit-unattached", "on"]
 
 
