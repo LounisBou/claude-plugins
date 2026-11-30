@@ -15,7 +15,7 @@ import { simpleCommands, unwrapPath } from '../core/shell.ts'
 import { updateOver } from '../core/store-io.ts'
 import { answerText, PULL_URL } from './audit-events.ts'
 import { chainOwner, isDegradedPass, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
-import { orchestratorOn, parseSessionRow, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
+import { orchestratorOn, parseSessionRow, recordedName, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
 import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
 import { configDir, dataDir, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
@@ -117,23 +117,12 @@ export async function ownRecords($: Host<'fs'>, state: string, id: string, name:
 
 /*
  * The row of a session the module's store holds none of yet: one that creates its pull request in its first turn, before the
- * first measure writes its row. Its name is the host's record of the session (`<config>/sessions/<pid>.json`, the name it was
+ * first measure writes its row. Its name is the host's record of the session (recordedName, the name it was
  * launched with), its role that name's; its tty unknown, so its orchestrator is found by its launch record.
  */
 async function launchedRow($: Held, sessionId: string): Promise<{ role: string | null; name: string; tty: null } | null> {
-  const dir = `${await configDir($)}/sessions`
-  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
-    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
-    try {
-      const read: unknown = JSON.parse(await readOr($, `${dir}/${entry.name}`))
-      if (typeof read !== 'object' || read === null) continue
-      const { sessionId: id, name } = read as Record<string, unknown>
-      if (id === sessionId && typeof name === 'string' && name.trim() !== '') return { role: roleOf(name), name, tty: null }
-    } catch {
-      continue
-    }
-  }
-  return null
+  const name = await recordedName($, sessionId)
+  return name === null ? null : { role: roleOf(name), name, tty: null }
 }
 
 /*

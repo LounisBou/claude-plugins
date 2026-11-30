@@ -635,6 +635,22 @@ test('a name walk that cannot answer in time costs the row its name, never the m
   expect(stored.model).toBe('a-model')
 })
 
+test("a row holding no name takes the host record's when its walk did not finish, one holding a name keeps it", async () => {
+  // Row 588: the other readers of the row (the ledger's « no orchestrator answers for it ») read the same name.
+  const run = async (row: string | null) => {
+    const fx = fakeDollar({ hangWalk: true })
+    fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
+    fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-one', name: 'Orch: belt' }))
+    if (row !== null) fx.files.set(`${SESSIONS}/s-one`, row)
+    await drive(composedChains(), 'session.measure', fx.dollar, {})
+    return parseSessionRow(String(fx.files.get(`${SESSIONS}/s-one`)))
+  }
+  const fresh = await run(null)
+  expect([fresh?.name, fresh?.role]).toEqual(['Orch: belt', 'orchestrator'])
+  const kept = await run(JSON.stringify({ ...orch('Orch: alpha'), updated_at: '2026-11-30T10:00:00.000Z' }) + '\n')
+  expect(kept?.name).toBe('Orch: alpha')
+})
+
 test('with the module directory overridden, the measure and the pane use it, and nothing lands in the config dir', async () => {
   // A harness driving a host on the machine's own config dir sets ORCHESTRATOR_MODULE_DIR: its
   // rows and measures stay in its sandbox, and the operator's store never sees them.

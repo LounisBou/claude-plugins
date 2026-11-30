@@ -83,6 +83,19 @@ test('an orchestrator\'s acceptance is written through github\'s record tool, ea
   expect(out).toEqual({ result: `${WRITTEN}\nrounds: no dispatch-record row names acme/thing#128, none raised: open its row with a label naming acme/thing#128` })
 })
 
+// Seen 2026-11-30 (row 588): on a loaded machine a successor's walk did not finish and its row named nobody for
+// 14 minutes, so its verdicts were refused. The host's record of the session names it, read from files alone.
+test("a successor whose walk did not finish and whose row names nobody is read by the host's record of its session", async () => {
+  const unnamed = JSON.stringify({ role: null, name: null, updated_at: '2026-11-30T10:37:30.000Z' }) + '\n'
+  const recorded = (sessionId: string) => ({ [ROW]: unnamed, [`${HOME}/.claude/sessions/501.json`]: JSON.stringify({ sessionId, name: 'Orch: belt' }) })
+  const fx = fake('', { result: WRITTEN }, { files: recorded('s-one') })
+  await handler()(fx.dollar, ACCEPTED)
+  expect(fx.calls.map(call => call['tool'])).toEqual(['mcp__github__record'])
+  // Another session's record names nobody here.
+  const other = fake('', { result: WRITTEN }, { files: recorded('s-other') })
+  expect(await handler()(other.dollar, ACCEPTED)).toEqual({ result: NOT_ORCHESTRATOR, isError: true })
+})
+
 // github's gate line repeats what the orchestrator just wrote: the tool's answer says the verdict
 // of the gate, « Ready at <head> » or what is missing, after the record's path line the audit reads.
 test('the gate\'s verdict is said in a few words: Ready at its head, or what is missing, never the review\'s own words', async () => {

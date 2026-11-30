@@ -55,7 +55,7 @@ import { isDeckUsage, parseDeck } from '../core/deck.ts'
 import { ciGatePath, ROUND_DIR } from '../core/orchestration.ts'
 import { orchForm } from '../core/names.ts'
 import { planOfConfig } from '../core/quota.ts'
-import { fieldsOf, messageOf, type Events, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
+import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import type { DeclaredWait } from './stop-gate.ts'
 
@@ -1167,8 +1167,23 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
   return isDegradedPass(walked) ? { tty: null, name: null, pid: null, known: false, late: true } : { ...walked, late: !walked.known && (refused || Date.now() >= until) }
 }
 
+/*
+ * The name the host's record of the session carries (`<config>/sessions/<pid>.json`, found by its id), read from files
+ * alone, no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not
+ * written yet. Null when no record names it.
+ */
+export async function recordedName($: Host<'env' | 'fs'>, sessionId: string): Promise<string | null> {
+  const dir = `${await configDir($)}/sessions`
+  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
+    const record = hostRecordOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
+    if (record?.sessionId === sessionId && record.name !== null) return record.name
+  }
+  return null
+}
+
 // The session's own row: its identity, read by a walk (a walk that did not finish leaves the name,
-// role, pid and tty as they were), its window, configuration directory, chain owner and repository,
+// role, pid and tty as they were, a row holding no name taking the host record's), its window, configuration directory, chain owner and repository,
 // and, when a reading is given, its figures. Written at each measure, and at the first turn's start
 // of a session with no row yet (turnStartRow), so a session shows in the pane from its first turn.
 // Returns the walk, which the measure reads on.
@@ -1176,8 +1191,10 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // The side reads run bounded: a walk that cannot answer in time is quietly no new name — the
   // figures still land, and the next measure names the row.
   const walked = await walkWithinBound($, sessionId)
+  const held = walked.known ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? null
+  const recorded = walked.known || held !== null ? null : await recordedName($, sessionId)
   await writeSession($, sessionId, {
-    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : {}),
+    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : recorded !== null ? { role: roleOf(recorded), name: recorded } : {}),
     ...(walked.pid ? { pid: walked.pid } : {}),
     ...(walked.tty ? { tty: walked.tty } : {}),
     tmux: await windowAddress($),
@@ -3289,10 +3306,12 @@ export async function reportsToOrchestrator($: Host<'env' | 'fs' | 'plugin' | 'p
   return (await orchestratorOn($, tty, name, 'review session')) !== null
 }
 
-// The session's name: the one its row holds, else the one its walk reads.
+// The session's name: the one its row holds, else the one its walk reads, else, from a walk that did not finish, the host record's.
 export async function sessionNameOf($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<string | null> {
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
-  return row?.name ?? (await walkWithinBound($, sessionId)).name ?? null
+  if (row?.name != null) return row.name
+  const walked = await walkWithinBound($, sessionId)
+  return walked.name ?? (walked.known ? null : await recordedName($, sessionId))
 }
 
 // Whether the session is an orchestrator.
