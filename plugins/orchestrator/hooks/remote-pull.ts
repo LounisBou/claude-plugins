@@ -10,7 +10,8 @@
 // replica — are written as files in the owner's inbox (`round/inbox/` under the data root the
 // question was read under), which the owner's module reads at its turn ends and on a timer while
 // one of its questions is open (readInbox). The coordinator learns that an answer it sent there
-// was applied from the owner's next object, closed with that answer.
+// was applied from the owner's next object, closed with that answer. The same read takes the rows
+// its orchestrators left under that root (`left-rows/`), stored as rows received (keepRows).
 // The handlers' `$` is the supervision's.
 import { ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { dataDir, logLine, stateDir } from './module-io.ts'
@@ -18,6 +19,8 @@ import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { parseAsked, type Asked } from './question.ts'
 import { receiveAsked } from './remote-asked.ts'
+import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR } from './remote-row.ts'
+import { keepRemoteRow } from './supervision.ts'
 import { askedId } from './remote-round.ts'
 
 // The address of an owner's machine reached over ssh: its label in the machine file.
@@ -51,10 +54,14 @@ const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '
 // glob that matches nothing (measured on a remote machine, in review).
 export const REMOTE_SHELL = '/bin/sh -s'
 
+// The head of a line holding a row an orchestrator left under its data root (supervision.ts leaveRow).
+const ROW_LINE = '@row '
+
 /*
  * The read run on the owner's machine: each module root of the user's config directories once (two
  * config directories may share one through a link), its data root where its data-root file names
- * one, then a line `@root <path>` and each round object on a line of its own.
+ * one, then a line `@root <path>`, each round object on a line of its own, and each row left there
+ * on a line headed ROW_LINE.
  */
 export const PULL_COMMAND = [
   'seen=;',
@@ -67,6 +74,7 @@ export const PULL_COMMAND = [
   'seen="$seen $p";',
   'echo "@root $p";',
   `for f in "$p"/${ROUND_DIR}/q-*.json; do [ -f "$f" ] && { cat "$f"; echo; }; done;`,
+  `for f in "$p"/${ROWS_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ROW_LINE}'; cat "$f"; echo; }; done;`,
   'done; true',
 ].join(' ')
 
@@ -87,11 +95,12 @@ export function inboxScript(root: string, name: string, line: string): string {
   return `mkdir -p ${quoted(dir)} && printf '%s\\n' ${quoted(line)} > ${quoted(`${dir}/.tmp-${name}`)} && mv ${quoted(`${dir}/.tmp-${name}`)} ${quoted(`${dir}/${name}`)}\n`
 }
 
-// What a read of a machine gives: its roots, each object with the root it was read under, and how
-// many lines under a root were no object (a file being written, or no JSON).
-export type Pulled = { roots: string[]; objects: { root: string; object: Record<string, unknown> }[]; unreadable: number }
+// What a read of a machine gives: its roots, each object and each row with the root it was read
+// under, and how many lines under a root were no object (a file being written, or no JSON).
+type Read = { root: string; object: Record<string, unknown> }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; unreadable: number }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], unreadable: 0 }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], unreadable: 0 }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (line.startsWith('@root /')) {
@@ -100,9 +109,10 @@ export function pulledObjects(stdout: string): Pulled {
       continue
     }
     if (root === null || line.trim() === '') continue
+    const row = line.startsWith(ROW_LINE)
     try {
-      const object: unknown = JSON.parse(line)
-      if (object !== null && typeof object === 'object' && !Array.isArray(object)) pulled.objects.push({ root, object: object as Record<string, unknown> })
+      const object: unknown = JSON.parse(row ? line.slice(ROW_LINE.length) : line)
+      if (object !== null && typeof object === 'object' && !Array.isArray(object)) (row ? pulled.rows : pulled.objects).push({ root, object: object as Record<string, unknown> })
       else pulled.unreadable++
     } catch {
       pulled.unreadable++
@@ -232,6 +242,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   }
   await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
   rememberRoots(machine, pulled)
+  await keepRows($, machine, pulled.rows, now)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
   else pulls.cause.delete(`${machine}:unreadable`)
   for (const { object } of pulled.objects) {
@@ -255,6 +266,20 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
     // The object as its owner pushes it (remote-asked.ts replicate): no push state, no delivery.
     const { replica: _replica, delivery: _delivery, ...pushed } = object
     await receiveAsked($, sshAddress(machine), pushed, () => pulls.acked.set(key, answers))
+  }
+}
+
+// The rows orchestrators left on a machine, each stored as a row received when it passes the
+// receiver's checks, is within the stale bound and is newer than the one held.
+async function keepRows($: Pulling, machine: string, rows: readonly Read[], now: number): Promise<void> {
+  for (const { object } of rows) {
+    const row = parseRemoteRow(`${ROW_MARKER}${JSON.stringify(object)}`)
+    if (row === null) {
+      await sayOnce($, `${machine}:row:${String(object['name'])}`, `a row left on ${machine} is no row this module reads (${String(object['name']).slice(0, 80)}): left out`)
+      continue
+    }
+    if (isRemoteStale(row, now, REMOTE_STALE_AFTER_MS)) continue
+    await keepRemoteRow($, row, true).catch((err: unknown) => logLine($, 'supervision', `the row of ${row.name} read on ${machine} was not stored: ${messageOf(err)}`))
   }
 }
 

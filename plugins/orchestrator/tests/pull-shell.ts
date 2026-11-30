@@ -63,6 +63,11 @@ symlinkSync(shared, join(farHome, '.claude-bis', 'claude-orchestrator'))
 mkdirSync(join(empty, 'round'), { recursive: true })
 put(join(farHome, '.claude-z', 'claude-orchestrator', 'data-root.json'), `${JSON.stringify({ dir: moved })}\n`)
 put(join(moved, 'round', `${ID_MOVED}.json`), owned(ID_MOVED))
+// The row an orchestrator of the far machine left under the shared root (supervision.ts leaveRow).
+put(join(shared, 'left-rows', 'Orch__far.json'), `${JSON.stringify({
+  name: 'Orch: far', role: 'orchestrator', context_tokens: 1000, context_percent: 10, window: 10000, waiting: null, blocks: null, waiting_since: null,
+  updated_at: new Date().toISOString(), machine: 'Far', repo: null, prs: [], held: null, account: null, agents: null,
+})}\n`)
 put(join(coordHome, '.claude', 'claude-orchestrator', 'remote-machines.json'), JSON.stringify({ version: 1, machines: { far: DEST } }))
 
 // ssh to `far-dest` as its server runs it: the words after the destination joined by spaces, handed
@@ -137,6 +142,14 @@ try {
   const second = replicaAt(ID_MOVED)
   check(`${shell}: the pull reads a question under a root two config directories share`, (first?.['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { first, logged })
   check(`${shell}: the pull reads a question under a data root elsewhere`, (second?.['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { second, logged })
+  const row = (() => {
+    try {
+      return JSON.parse(readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'remote-rows', 'Orch__far'), 'utf8')) as Record<string, unknown>
+    } catch {
+      return null
+    }
+  })()
+  check(`${shell}: the pull stores the row an orchestrator left there`, row?.['name'] === 'Orch: far' && row['machine'] === 'Far', { row, logged })
   // Each push's acknowledgment lands in the inbox of the root its question was read under.
   const sharedInbox = inboxOf(shared)
   const movedInbox = inboxOf(moved)

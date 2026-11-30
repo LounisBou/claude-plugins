@@ -7,13 +7,13 @@
 import { expect, test } from 'claude-code/testing'
 import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, withdrawalText, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, sendRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle, withdrawAsked } from '../question.ts'
 import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { remoteKey, UNREACHED_RETRY_MS } from '../remote-row.ts'
+import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, UNREACHED_RETRY_MS } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
@@ -2454,8 +2454,9 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       if (remote.fail !== null) return { ...remote.fail, stdout: '' }
       if (remote.stdout !== null) return { exitCode: 0, stdout: remote.stdout, stderr: '' }
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
+      const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
       const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.values()].map(text => text.trim())])
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...others, ''].join('\n'), stderr: '' }
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...others, ''].join('\n'), stderr: '' }
     }
     const inbox = inboxLineOf(script)
     if (inbox === null) return { exitCode: 1, stdout: '', stderr: 'unknown command' }
@@ -2683,6 +2684,36 @@ test('item 6: a read with no module root, or with lines that are no question, sa
   expect(coordinator.logged.filter(l => l.includes('1 line(s) of the round of iznoserver are no object')).length).toBe(1)
   expect(coordinator.logged.filter(l => l.includes('the object q-bad-mx000000-0000 of the round of iznoserver is no question')).length).toBe(1)
   expect(coordinator.files.has(`${ROUND}/q-bad-mx000000-0000.json`)).toBe(false)
+})
+
+// --- the row of an orchestrator on another account (row 619, 2026-11-30) ------------------------
+// No send crosses accounts: the orchestrator leaves its row under its data root, and the coordinator's
+// pull stores it as a row received.
+const PULLED_ROW = `${HOME}/.claude/claude-orchestrator/store/remote-rows/Orch__belt`
+
+test('an orchestrator on another account, every send to its coordinator refused, shows in the coordinator\'s store through the pull', async () => {
+  const { sender, coordinator, ssh } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  expect(sender.sent).toEqual([])
+  await pullRemoteAsked(coordinator.dollar)
+  expect(ssh).toEqual(['pull'])
+  expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt', role: 'orchestrator' })
+})
+
+test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  await sendRow(sender.dollar, 's-one')
+  const left = `${HOME}/.claude/claude-orchestrator/left-rows/Orch__belt.json`
+  const row = JSON.parse(sender.files.get(left)!)
+  sender.files.set(left, JSON.stringify({ ...row, updated_at: new Date(Date.now() - 60_000).toISOString() }) + '\n')
+  const newer = JSON.stringify({ ...row, context_percent: 33 }) + '\n'
+  coordinator.files.set(PULLED_ROW, newer)
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordinator.files.get(PULLED_ROW)).toBe(newer)
+  coordinator.files.delete(PULLED_ROW)
+  sender.files.set(left, JSON.stringify({ ...row, updated_at: new Date(Date.now() - REMOTE_STALE_AFTER_MS - 1000).toISOString() }) + '\n')
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(coordinator.files.has(PULLED_ROW)).toBe(false)
 })
 
 test('item 7: an inbox line that cannot be read is left in place and said; a claim whose reader is gone is put back and read', async () => {

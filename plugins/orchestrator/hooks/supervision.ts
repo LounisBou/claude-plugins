@@ -40,7 +40,7 @@ import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textS
 import {
   remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
   remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, UNREACHED_RETRY_MS,
-  senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, type RemoteSender,
+  senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, ROWS_LEFT_DIR, rowLeftName, type RemoteSender,
   type RemoteRow, type LearntSuccessor, type Delivery,
 } from './remote-row.ts'
 import { qAskLine, qAnswerLine, qAckLine, parseQ, parseQAck, isQ, isQAck, joinLines, splitLines, seqOf, type QAck, type QEvent } from './remote-round.ts'
@@ -3716,7 +3716,8 @@ async function pullRequestsOf($: Host<'env' | 'fs'>, sessionId: string, row: Ses
 
 // An orchestrator's row, for a coordinator on another machine when it is news
 // (remote-row.ts): a coordinator on this machine reads the store itself, and none known
-// is nobody to send to. It is sent at a turn's end, with the figures the host has at that
+// is nobody to send to. Each reading is left under its data root first (leaveRow), for a coordinator
+// no send reaches, one learnt or not. It is sent at a turn's end, with the figures the host has at that
 // instant, in the turn's one message (flushOutbox); what was sent is kept only once delivered, a
 // failure is one log line, and the next turn's end, or the retry it arms, sends it again.
 // `refused` is the reason of the send a retry follows: the same one is not said again.
@@ -3725,7 +3726,7 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   const read = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))
   if (read?.role !== 'orchestrator') return
   const to = await coordinatorAddress($)
-  if (!to || to.local) return
+  if (to?.local) return
   const prs = await pullRequestsOf($, sessionId, read)
   const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
   const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
@@ -3736,6 +3737,8 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   // The home server it runs in travels too: the coordinator's machine opens its view (remote-view.ts).
   const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')))
   if (!row) return
+  await leaveRow($, row)
+  if (!to) return
   const now = Date.now()
   const path = `${store}/${rowKey(sessionId)}`
   if (!rowIsNews(row, parseRowSent(String(await $.fs.read(path).catch(() => ''))), now)) return
@@ -3753,6 +3756,30 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   }
   if (outbox) outbox.push(item)
   else await flushOutbox($, [item])
+}
+
+// The row left where the coordinator's machine reads it over ssh (remote-pull.ts). A write that
+// fails is one log line: the push still goes.
+async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, row: RemoteRow): Promise<void> {
+  const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(row.name)}`
+  await writeAtomic($, path, JSON.stringify(row) + '\n').catch((err: unknown) => logLine($, 'supervision', `row: not left for the pull: ${messageOf(err)}`))
+}
+
+// A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that
+// name is held stamped as late or later, as a row read over ssh again and again is. Whether written.
+export async function keepRemoteRow($: Host<'clock' | 'env' | 'fs' | 'process'>, row: RemoteRow, onlyNewer = false): Promise<boolean> {
+  const path = `${await storeOf($)}/${remoteKey(row.name)}`
+  const io = storeIo($)
+  let written = false
+  await withLockOver(io, path, async () => {
+    if (onlyNewer) {
+      const held = parseRemoteRow(`${ROW_MARKER}${await io.read(path) ?? ''}`)
+      if (held && Date.parse(held.updated_at) >= Date.parse(row.updated_at)) return
+    }
+    await writeAtomicOver(io, path, JSON.stringify(row) + '\n')
+    written = true
+  })
+  return written
 }
 
 // One retry of a row that reached nobody, UNREACHED_RETRY_MS on, armed once at a time; it reads the
@@ -4024,10 +4051,8 @@ async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>
     await logLine($, 'supervision', `receive: a marked row was refused (${body.length} characters)`)
     return { consumed: 'orchestrator: a malformed supervision row, refused' }
   }
-  const path = `${await storeOf($)}/${remoteKey(row.name)}`
-  const io = storeIo($)
   try {
-    await withLockOver(io, path, () => writeAtomicOver(io, path, JSON.stringify(row) + '\n'))
+    await keepRemoteRow($, row)
   } catch (err) {
     // The lock stayed held, or the write failed: the next row the sender sends is stored instead.
     await logLine($, 'supervision', `receive: a remote row of ${row.name} was not stored: ${messageOf(err)}`)
