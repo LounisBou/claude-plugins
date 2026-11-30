@@ -48,5 +48,4 @@ One question per message, as in `references/questions.md`.
 
 **A question never stops a session:** all work goes on on the recommended option, in a commit
 named « on recommendation, pending <question> », undone if the answer differs. Only irreversible or outward acts wait: a production deploy, deleting data or
-branches, publishing under the operator's name, a spend above its cap, a consent he alone gives. A session others wait on asks in the pane or at its turn's end, never in a
-dialog; an implementer asks its orchestrator.
+branches, publishing under the operator's name, a spend above its cap, a consent he alone gives. Sessions others wait on ask in the pane, at turn's end or a decision round's dialog; implementers ask their orchestrator.
