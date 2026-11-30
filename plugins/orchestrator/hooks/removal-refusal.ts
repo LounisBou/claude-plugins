@@ -1,0 +1,78 @@
+// hooks/removal-refusal.ts
+// An agent's call the host would put to the operator for a dangerous removal, refused before any
+// dialog. The host's own check decides what it flags: a removal on a target it cannot trust, and
+// also a line or a script it cannot read, which may remove nothing. Its reading is not copied here:
+// the permission check's verdict is read, and an ask whose reason is one of that check's becomes a
+// deny, in a session the launcher spawned and named an agent. No verdict is ever loosened, and a
+// check the host rewords, or a session that cannot be read, keeps the host's ask: its dialog. The
+// module's one hook on `tool.check` (permission-wait.ts) calls it.
+import { selfOf } from './supervision.ts'
+import { roleOf } from './session-name.ts'
+import { logLine } from './module-io.ts'
+import { fieldsOf, messageOf, type Events, type Host, type ToolCheckResult } from './host.ts'
+
+/*
+ * How the host's removal check starts each reason it asks with. Anchored at the start: an ask of
+ * another check may quote these words further on, from the command it names. `\S+ Code` stands for
+ * the host's product name.
+ */
+const HOST_REMOVAL_CHECKS: readonly RegExp[] = [
+  // A target it cannot trust: a variable, a glob, a workspace directory, a command's output.
+  /^Dangerous rm(?:dir)? operation\b/,
+  // A script given to a shell's -c that it could not check.
+  /^This command passes a shell -c script that runs rm, and \S+ Code could not check the script for dangerous removals\b/,
+  /^This shell -c script runs rm and could not be checked\b/,
+  /^A permission rule denies a command inside this shell -c script, so \S+ Code could not check it for dangerous removals\b/,
+  // A line, or the commands nested in it, that it could not read.
+  /^\S+ Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal\b/,
+  /^This command could not be (?:fully )?checked for dangerous rm operations\b/,
+  /^This command (?:contains \d+|holds too many nested) command substitutions\b[^.]*\bcatastrophic removals\b/,
+]
+
+/** The reason of a verdict that asks for the host's removal check, or null for any other verdict. */
+export function flaggedRemoval(verdict: unknown): string | null {
+  const answer = fieldsOf(verdict)
+  const reason = answer?.['reason']
+  if (answer?.['decision'] !== 'ask' || typeof reason !== 'string') return null
+  return HOST_REMOVAL_CHECKS.some(check => check.test(reason)) ? reason : null
+}
+
+// The first sentence of a reason: up to its first line's end, or to a full stop a capital follows.
+function firstSentence(reason: string): string {
+  const line = reason.split('\n')[0] ?? ''
+  return /^.*?\.(?=\s+[A-Z])/.exec(line)?.[0] ?? line
+}
+
+/** What the agent reads in place of the dialog: what to do, whether or not its command removes anything. */
+export function refusalOf(reason: string): string {
+  return `the host cannot check this script: remove nothing (temporary files stay in your scratchpad) and rewrite it as simpler separate commands. The host: ${firstSentence(reason)}`
+}
+
+type Reader = Host<'plugin' | 'env' | 'fs' | 'process' | 'session'>
+
+// The session's name when the launcher spawned it as an agent, else null: the operator's own
+// sessions and every other role keep the host's dialog.
+async function spawnedAgent($: Reader): Promise<string | null> {
+  if (!(await $.env.get('ORCHESTRATOR_SPAWNED'))) return null
+  const { name } = await selfOf($, await $.session.id())
+  return roleOf(name) === 'agent' ? name : null
+}
+
+/**
+ * What the permission check of the call `e` is answered with: the refusal in place of a Bash call's
+ * removal ask in an agent's session, else the host's own `verdict`, untouched.
+ */
+export async function refuseRemoval($: Reader, e: Events['tool.check'], verdict: unknown): Promise<unknown> {
+  try {
+    const reason = e.tool === 'Bash' ? flaggedRemoval(verdict) : null
+    if (reason === null) return verdict
+    const agent = await spawnedAgent($)
+    if (agent === null) return verdict
+    await logLine($, 'guards', `removal refusal: ${agent}: ${firstSentence(reason)}`)
+    return { decision: 'deny', reason: refusalOf(reason) } satisfies ToolCheckResult
+  } catch (err) {
+    // Nothing to protect here: the host's ask stands, and its dialog with it.
+    await logLine($, 'guards', `removal refusal: ${messageOf(err)}`)
+    return verdict
+  }
+}

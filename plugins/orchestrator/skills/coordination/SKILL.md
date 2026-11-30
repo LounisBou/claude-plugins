@@ -130,8 +130,7 @@ in the pane before it is due is never presented. When he tells you to
 focus on one subject and present nothing else, present none of the other due questions until
 he lifts that hold: they stay open, in the pane and in the round; an urgent one you signal in
 one line, sender and what it blocks, without leaving the subject. When he asks to take them
-all, `/orchestrator:coordinator-decide` runs one round over every orchestrator's questions. The orchestrator
-that asked does not repeat it either: it stays open in the round until he answers it.
+all, `/orchestrator:coordinator-decide` runs one round over every orchestrator's questions.
 
 **A question settled elsewhere leaves your tab at once.** `round` records each entry whose
 question it prints; the module, for one you were shown so (or woken for), closes it itself the
@@ -177,7 +176,7 @@ and present the next one in full in the same message; a superseded one makes <id
 **You never answer an operator question yourself**: no question reworded, merged, filtered
 or held back, and no verdict, summary or recommendation of your own added to it. A facts
 question — whose pull request is this, who is on this branch — is not one: you answer it
-yourself, as « Answering a question » says, and asking it stays optional.
+yourself, as « Answering a question » says.
 
 ## Flagging
 
@@ -211,6 +210,7 @@ peer's request, or to make room. Read `references/orchestrators.md` then, and fo
 
 ## Your limits
 
+- Defects: `method:lifecycle`, « Defects ».
 - You write in no repository: no edit, commit, push, branch, pull request or forge comment.
 - You address orchestrators only, never their agents, and you spawn or close no
   session but your own successor, as a successor your predecessor, and an orchestrator the

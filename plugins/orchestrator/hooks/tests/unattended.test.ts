@@ -331,6 +331,46 @@ test('a row whose until time has passed is ready, one before it is not; a measur
   expect((await readUnattended(dollar, 's-orch', Date.parse('2026-11-14T12:00:00Z')))?.ready).toEqual([{ id: 31, keyword: 'WAKEUP', subject: 'at ten' }, { id: 32, keyword: 'LATEWAKE', subject: 'at noon' }])
 })
 
+const DEFECT = (id: number, label: string, more: Record<string, unknown> = {}) => ROW(id, label, { class: 'defect', blocker: 'measure the cause', ...more })
+const DEFECTS_SAID = 'Défauts sans agent ni date : '
+
+test('the reading names the open defect rows with no live agent and no date, whatever blocker parks them', async () => {
+  const rows = [DEFECT(41, 'PARKED: nobody on it'), DEFECT(42, 'HELD: its agent runs', { agent: 'Agent: held' }), DEFECT(43, 'DATED: in service', { blocker: 'until 2026-11-14T12:00:00Z' }), ROW(44, 'FEATURE: no defect', { blocker: 'measure the load' })]
+  // No row is ready here: the launcher's listing is read for the defect rows alone.
+  const { dollar, files } = world({ launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: held | Agent: held' })
+  files.set(RECORD, readyRecord(rows))
+  const reading = await readUnattended(dollar, 's-orch', NOW)
+  expect(reading?.ready).toEqual([])
+  expect(reading?.defectLine?.startsWith(`${DEFECTS_SAID}PARKED (ligne 41) — `)).toBe(true)
+  // A listing that cannot be read names none: an agent may be on each.
+  const unread = world({ launcher: null })
+  unread.files.set(RECORD, readyRecord(rows))
+  expect((await readUnattended(unread.dollar, 's-orch', NOW))?.defectLine).toBe(null)
+})
+
+test('every turn end says the defect line again, until each row has an agent, a date or the operator\'s ruling', async () => {
+  const handlers = mounted()
+  const { dollar, files } = world({ forge: { 'acme/app': JSON.stringify([{ number: 7 }]) }, launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: seven | Agent: seven\nw1/t2 | /dev/ttys002 | ✳ Agent: second | Agent: second' })
+  const turn = async (rows: object[]): Promise<string[]> => {
+    files.set(RECORD, readyRecord(rows))
+    await handlers['turn.complete'](dollar, { reason: 'answer' })
+    const context = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
+    return context.filter((said: string) => said.startsWith(DEFECTS_SAID)).map((said: string) => said.slice(DEFECTS_SAID.length).split(' — ')[0]!)
+  }
+  const parked = [DEFECT(41, 'FIRST: parked'), DEFECT(42, 'SECOND: parked'), DEFECT(43, 'THIRD: parked')]
+  const all = ['FIRST (ligne 41) ; SECOND (ligne 42) ; THIRD (ligne 43)']
+  expect(await turn(parked)).toEqual(all)
+  // Nothing changed: it is said again, unlike the other lines.
+  expect(await turn(parked)).toEqual(all)
+  // Two turn ends with no prompt between them leave it once.
+  await handlers['turn.complete'](dollar, { reason: 'answer' })
+  expect(await turn(parked)).toEqual(all)
+  // An agent on the second, a date on the first, his ruling on the third: each leaves the line, then the line goes.
+  expect(await turn([parked[0]!, DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['FIRST (ligne 41) ; THIRD (ligne 43)'])
+  expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['THIRD (ligne 43)'])
+  expect(await turn([DEFECT(43, 'THIRD: parked', { blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' })])).toEqual([])
+})
+
 test('an open pull request in the ledger holds its row, with no agent running; the launcher is asked once, and only when a row may be ready', async () => {
   // Line 7 names Agent: seven; the listing shows nobody running, so the pull request alone holds row 25.
   const { dollar, files, runs } = world({ launcher: 'w1/t1 | /dev/ttys001 | zsh | zsh' })

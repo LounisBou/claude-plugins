@@ -230,6 +230,7 @@ CLASS_TIERS = {
     "orchestrator": "deep", "successor": "deep", "decision-round": "deep",
     "contract-phase": "deep", "final-verification": "deep",
     "behaviour-phase": "standard", "conversion-phase": "standard", "corrective": "standard",
+    "defect": "standard",
     "review-collector": "standard", "comments": "standard", "review-lens": "standard",
     "screenshot-audit": "standard", "search": "light",
 }

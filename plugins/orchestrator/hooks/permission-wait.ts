@@ -8,12 +8,15 @@
 // runs inside the same `tool.call`, so the reminder says the dialog may still wait or the call runs on,
 // and the dialog is forgotten once reminded. The line is a side effect: the hook hands back what the chain beneath
 // answered at once, and the relay runs after it, bounded and never awaited, so no read or send of it
-// holds the dialog. Only an agent's dialog is told: any other role's is the operator's own tab.
+// holds the dialog. Only an agent's dialog is told: any other role's is the operator's own tab. The
+// module's one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
+// before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
 import { orchestratorOn, selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
 import { askOfDialog, stableJson } from '../core/permission-ask.ts'
+import { refuseRemoval } from './removal-refusal.ts'
 import { fieldsOf, messageOf, type Caught, type Events, type Host, type On } from './host.ts'
 
 // The bound on the relay of one line: the session's row, its orchestrator found, the send.
@@ -167,7 +170,7 @@ const net = async ($: Relay, next: Caught): Promise<void> =>
 export function register(on: On<Relay>, bound: number = PERMISSION_BOUND_MS): void {
   const memory = newDialogMemory()
   on('tool.check', async ($, e, next) => {
-    const verdict = await next(e)
+    const verdict = await refuseRemoval($, e, await next(e))
     try {
       noteAsk(memory, e, verdict)
     } catch (err) {
