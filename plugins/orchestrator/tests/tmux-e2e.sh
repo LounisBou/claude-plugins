@@ -282,17 +282,25 @@ agent() { # <title> <word>: an agent spawned as the orchestrator spawns one
 }
 
 # Every test host's command line, read while it runs: none may lack remoteControlAtStartup=false
-# or carry --remote-control. Offenders accumulate; the last check reads them. The script's own
-# process is left out by its name, not by the sandbox's, which every host's command line names.
+# or carry --remote-control. Offenders accumulate; the last check reads them. Only the hosts of
+# this run are read: those on the terminals of its panes, on every server of its tmux directory.
+# A host of another session on this machine is not this run's, whatever its command line says.
 RC_SEEN=0; RC_BAD=()
+run_ttys() {
+  local sock
+  for sock in $(ls "$TMUX_TMPDIR/tmux-$(id -u)" 2>/dev/null); do
+    tmux -L "$sock" list-panes -a -F '#{pane_tty}' 2>/dev/null
+  done
+}
 audit_rc() {
-  local line
+  local line tty
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     RC_SEEN=$((RC_SEEN + 1))
     case "$line" in *'"remoteControlAtStartup":false'*) ;; *) RC_BAD+=("no setting: ${line:0:90}") ;; esac
     case "$line" in *--remote-control*) RC_BAD+=("remote control: ${line:0:90}") ;; esac
-  done < <(ps -axo command= 2>/dev/null | grep -- '--setting-sources project' | grep -v 'grep\|tmux-e2e\.sh')
+  done < <(run_ttys | while IFS= read -r tty; do ps -t "${tty#/dev/}" -o command= 2>/dev/null; done \
+    | grep -- '--setting-sources project' | grep -v 'grep\|tmux-e2e\.sh')
 }
 
 echo "== the switch =="
