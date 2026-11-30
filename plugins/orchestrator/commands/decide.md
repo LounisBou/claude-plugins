@@ -1,6 +1,6 @@
 ---
 description: Run a decision round over the open questions
-allowed-tools: Read, Write, Edit, ListAgents, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/dispatch-record.sh:*), Bash(git:*), Bash(gh:*), Bash(ls:*), Bash(date:*)
+allowed-tools: Read, Write, Edit, ListAgents, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/dispatch-record.sh:*), Bash(git:*), Bash(gh:*), Bash(ls:*), Bash(date:*), AskUserQuestion
 ---
 
 Run a DECISION ROUND with the user. Use it when an agent has sent a STOP that is the
@@ -40,6 +40,11 @@ dropped from the count, and not asked. Announce it in one line,
 taken in order; the count in the header moves with it.
 
 ## 2. Present ONE question
+
+**The box first.** When the user typed this command, ask in the host's box what
+`${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh round --box --mine` gives, as its
+`how` says; run on your own, add `--if-closed`. It holds only what `ask` already stored: a new item
+is asked as below.
 
 Re-verify the item and its premise on the artifact in the same turn, just before
 presenting it: the collection may be old. Found settled, it is written back as
