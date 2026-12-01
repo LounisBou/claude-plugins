@@ -20,6 +20,7 @@ import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun, type ProcessRunInit, type SessionSendResult } from '../../core/host.ts'
 import { Q_MARKER, qAskLine, qAckLine, qReplyLine, parseQ, parseQAck, seqOf, splitLines } from '../remote-round.ts'
+import { parseRoundQuestion } from '../../core/round-question.ts'
 
 // The lines written between machines: the event line (remote-round.ts) and its acknowledgment.
 const askLine = qAskLine
@@ -3903,4 +3904,83 @@ test('the end of the session that spawned a successor lands the succession: noth
   flying(fx, false)
   await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
   expect(JSON.parse(fx.files.get(FLIGHT)!).landed).toBe(true)
+})
+
+// --- his answer given in a third session's tab, across two machines --------------------------------
+
+const AUDIT_ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-audit`
+const IN_AUDIT = { tab: 'Audit: method', at: '2026-11-14T15:02:00Z' }
+const HIS_IN_AUDIT = `B — given by him in ${IN_AUDIT.tab}'s tab at ${IN_AUDIT.at}`
+
+// The auditor of a machine settles `id` with his « B » given in its tab; the machine's own session after it.
+async function settledByAuditor(fx: ReturnType<typeof fake>, id: string) {
+  fx.files.set(AUDIT_ROW, JSON.stringify({ ...JSON.parse(fx.files.get(ROW) ?? fx.files.get(COORD_ROW)!), role: 'auditor', name: IN_AUDIT.tab }) + '\n')
+  const was = fx.dollar.session.id
+  fx.dollar.session.id = async () => 's-audit'
+  try {
+    return await settle(fx.dollar, { id, outcome: 'answered-here', text: 'B', author: null, work: null, given: IN_AUDIT })
+  } finally {
+    fx.dollar.session.id = was
+  }
+}
+
+const settledNotices = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => s.text.startsWith('[module] Settled'))
+
+async function replicated() {
+  const world = await askedRemotely()
+  await drive(world.chains, 'session.receive', world.coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(world.sender)).text))
+  return world
+}
+
+test('with no coordinator live, a third tab\'s close of a replica is kept and said not sent; a coordinator\'s wake delivers it, and the owner keeps his letter', async () => {
+  const { chains, sender, coordinator, id } = await replicated()
+  const record = coordinator.files.get(RECORD)!
+  coordinator.files.delete(RECORD)
+  const closed = await settledByAuditor(coordinator, id)
+  expect(closed.isError).toBeUndefined()
+  expect(closed.result).toContain('no coordinator runs here')
+  expect(replies(coordinator)).toEqual([])
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', delivery: { state: 'pending', attempts: 0 } })
+  coordinator.files.set(RECORD, record)
+  await resendReplies(coordinator.dollar, Date.now() + ANSWER_RESEND_MS + 1000)
+  const passed = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  expect(passed.text).toContain(HIS_IN_AUDIT)
+  const owned = objectAt(sender, id)
+  expect(owned.answer).toMatchObject({ text: HIS_IN_AUDIT, typed: 'B', tab: IN_AUDIT.tab, by: 'coordinator' })
+  expect(parseRoundQuestion(owned)?.answer?.letter).toBe('B')
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(qAcks(sender, 'reply')).text))
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
+test('with a coordinator live, a third tab\'s close of a replica is said carried by its round wake, tells it once, and the owner\'s push back tells it no more', async () => {
+  const { chains, sender, coordinator, id } = await replicated()
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  const closed = await settledByAuditor(coordinator, id)
+  expect(closed.result).toContain('round wake')
+  expect(closed.result).not.toContain('on its machine now')
+  expect(settledNotices(coordinator).length).toBe(1)
+  await resendReplies(coordinator.dollar, Date.now() + ANSWER_RESEND_MS + 1000)
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', replies(coordinator).at(-1)!.text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  expect(objectAt(coordinator, id)).toMatchObject({ seq: 2, answer: { typed: 'B', tab: IN_AUDIT.tab } })
+  expect(settledNotices(coordinator).length).toBe(1)
+})
+
+test('a third tab\'s close on the owner\'s machine tells the coordinator elsewhere that was shown the question, once, naming the tab', async () => {
+  const { chains, sender, coordinator, id } = await replicated()
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  expect((await settledByAuditor(sender, id)).isError).toBeUndefined()
+  const closing = pushes(sender).at(-1)!.text
+  for (const _again of [1, 2]) await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', closing))
+  expect(settledNotices(coordinator).map(s => s.text)).toEqual([expect.stringContaining(`Settled in ${IN_AUDIT.tab}'s tab`)])
+})
+
+test('a replica read over ssh closed from a third tab goes into its owner\'s inbox at once, whatever the coordinator here', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  coordinator.files.delete(RECORD)
+  const closed = await settledByAuditor(coordinator, id)
+  expect(closed.result).toContain('on its machine now')
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 1 })
 })

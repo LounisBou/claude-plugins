@@ -17,6 +17,7 @@ import { blocksNothing, waitLine, type DeclaredWait } from './stop-gate.ts'
 import { chainTtyOf, parseChain } from '../core/chain-entries.ts'
 import { machineLine, reportStatus } from '../core/method.ts'
 import { repoOfOrigin } from './pr-file-format.ts'
+import { lineOf, unpushedOf } from './unpushed.ts'
 import type { SessionRow } from './supervision.ts'
 import { cutAt, shorten, VERDICT_LIMIT, verdictOf } from '../core/verdict.ts'
 
@@ -106,7 +107,7 @@ export type CiState = 'green' | 'failing' | 'pending' | 'none' | 'unread'
 export type DeliveryFacts = {
   /** Paths `git status --porcelain` lists; null unread. */
   dirty: number | null
-  /** Commits of HEAD on no remote branch; null unread. */
+  /** Commits of HEAD no remote holds (unpushed.ts); null unread. */
   unpushed: number | null
   head: string | null
   /** The pull request gh reads, the one the verdict line names or else the branch's; null unread. `ciWhy` says why `ci` is unread. */
@@ -147,8 +148,6 @@ export function keptCi(text: string | null, head: string): { ci: CiState; why?: 
   const ci = typeof result === 'string' ? GATE_CI.get(result) : undefined
   return ci ? { ci } : { ci: 'unread', why: 'the gate reading kept has no CI result' }
 }
-
-const lineOf = (done: Awaited<ReturnType<FactsRun>>): string | null => (done && done.exitCode === 0 ? String(done.stdout ?? '').trim() : null)
 
 const countOf = (text: string | null): number | null => (text !== null && /^\d+$/.test(text) ? Number(text) : null)
 
@@ -200,13 +199,16 @@ export async function readDeliveryFacts(run: FactsRun, report: string, kept: Kep
   const [status, head, unpushed, delivery] = await Promise.all([
     quiet(['git', 'status', '--porcelain']),
     quiet(['git', 'rev-parse', 'HEAD']),
-    quiet(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']),
+    quiet(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']).then(done => {
+      const count = countOf(lineOf(done))
+      return count === null ? null : unpushedOf(quiet, count)
+    }),
     deliveryView(quiet, named),
   ])
   const porcelain = status && status.exitCode === 0 ? String(status.stdout ?? '') : null
   return {
     dirty: porcelain === null ? null : porcelain.split('\n').filter(line => line.trim() !== '').length,
-    unpushed: countOf(lineOf(unpushed)),
+    unpushed,
     head: lineOf(head) || null,
     ...await pullRequestOf(delivery.view, kept),
     claimed: named ? { pr: named.pr, head: named.head } : null,

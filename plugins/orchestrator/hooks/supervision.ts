@@ -1676,7 +1676,8 @@ export type Settled = { entry: RoundEntry; answer: RoundAnswer }
 // how, worded by the answer it was closed with. One line, no command to run, no operator text.
 export function settledText(entry: RoundEntry, answer: RoundAnswer): string {
   const reason = answer.text.replace(/^withdrawn: /, '')
-  const [where, how] = answer.by === 'pane' ? ['in the pane', `answered at ${answer.at}`]
+  const [where, how] = answer.tab !== undefined ? [`in ${answer.tab}'s tab`, 'answered there']
+    : answer.by === 'pane' ? ['in the pane', `answered at ${answer.at}`]
     : answer.by === 'tab' || reason === TAB_ANSWER ? [`in ${entry.from}'s tab`, answer.typed ? `answered there: "${answer.typed.replace(/\s*\n\s*/g, ' ')}"` : 'answered there']
     : reason.startsWith('superseded by ') ? ['superseded', `by ${reason.slice('superseded by '.length)}, present that one`]
     : reason === "the sender's session ended" ? ['', 'session ended']
@@ -3494,7 +3495,7 @@ function roundAnswerOf(read: unknown): RoundAnswer | undefined {
   const { text, by, at } = { text: read['text'], by: ANSWER_BYS.find(known => known === read['by']), at: read['at'] }
   if (!isText(text) || by === undefined || !isText(at)) return undefined
   const extra: Partial<RoundAnswer> = {}
-  for (const key of ['author', 'evidence', 'typed', 'record'] as const) {
+  for (const key of ['author', 'evidence', 'typed', 'record', 'tab'] as const) {
     const value = read[key]
     if (value === undefined) continue
     if (!isText(value)) return undefined
