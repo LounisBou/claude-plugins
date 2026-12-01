@@ -6004,9 +6004,19 @@ def carried_tools(words, title):
     return ([n for n in default if n not in removed], [n for n in removed if n not in default])
 
 
+# A review session's title: a worker whose subject starts with « review » (hooks/review.ts,
+# isReviewSessionName).
+REVIEW_TITLE = re.compile(r"^\S+ ?: review \S")
+REVIEW_TOOL = "mcp__orchestrator__review"
+
+
 def removed_tools(title, keep=(), drop=()):
     """The default set for this title's role, less what the spawn keeps, plus what it drops;
-    each name once, in the order they were first given."""
+    each name once, in the order they were first given. A review session keeps the review tool:
+    on a head its orchestrator pushed itself, the forge refuses the orchestrator's verdict (a
+    review is made by another session), and the review session records its own pass or fail."""
+    if REVIEW_TITLE.match(title):
+        keep = tuple(keep) + (REVIEW_TOOL,)
     names = [n for n in default_removed(title_role(title)) if n not in keep]
     for name in drop:
         if name not in names:

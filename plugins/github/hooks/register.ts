@@ -581,6 +581,7 @@ export function selfReviewRefusal(kind: string, head: string, pushed: ReadonlySe
   if (kind !== 'review' || !pushed.has(head)) return null
   return 'github: this session pushed ' + head.slice(0, 7) + ': a review is made by another session, never by the one that'
     + ' wrote or pushed the code. Run the review from another session (implement: /implement:review).'
+    + ' An orchestrator that wrote the fix itself tells its review session to record its own pass or fail.'
 }
 // The grants « Allow for this session » gave, by session, command and repository.
 // Kept in the module: a reload or a restart drops them, which only asks again.

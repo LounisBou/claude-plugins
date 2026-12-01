@@ -15,7 +15,7 @@ import { ACCEPTANCE, acceptanceDetail, DETAIL_MAX } from '../core/pr-record.ts'
 import { AUDIT_CONTRACT, type Decision, type FindingSeverity } from '../core/learning.ts'
 import { parseFindingId, parseLensFindings } from '../core/lens.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS } from '../core/readiness.ts'
-import { isOrchestratorSession, reportsToOrchestrator, sessionNameOf } from './supervision.ts'
+import { isOrchestratorSession, sessionNameOf } from './supervision.ts'
 import { roleOf } from '../core/names.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
@@ -45,12 +45,13 @@ export function isReviewSessionName(name: string | null): boolean {
   return roleOf(name) === 'worker' && /^\S+ ?: review \S/u.test(name ?? '')
 }
 
-// Whether a session that is no orchestrator records this verdict: a review session outside an
-// orchestration, a pass or a fail at the head with no row. Inside one, the verdict is the orchestrator's.
+// Whether a session that is no orchestrator records this verdict: a review session, a pass or a fail at
+// the head with no row. Inside an orchestration the verdict is the orchestrator's, and its review session
+// records one only on its word: on a head the orchestrator pushed itself (a fix it wrote, its principle 1),
+// the forge refuses the orchestrator's own verdict, and the fast lane stopped there (seen 2026-12-01).
 async function mayReview($: Held, input: Record<string, unknown>, target: RowTarget | null, session: string): Promise<boolean> {
   if (input['plan'] !== undefined || target !== null || text(input['verdict']) === ACCEPTANCE.result) return false
-  const name = await sessionNameOf($, session)
-  return isReviewSessionName(name) && !(await reportsToOrchestrator($, session, name ?? ''))
+  return isReviewSessionName(await sessionNameOf($, session))
 }
 
 // The needs a plan may give a check, as core's readiness contract lists them.
