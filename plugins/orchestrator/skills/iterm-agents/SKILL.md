@@ -21,7 +21,7 @@ Its commands are `list`, `spawn`, `verify`, `screen`, `close`, `move`, `rotate`,
 
 ## A worker is a window of its orchestrator's home session, or a tab
 
-An orchestrator's tab is a real terminal that holds a tmux session of its own, its **home session**: the orchestrator runs in window 0 and **every agent it spawns is a window of that session**, one server per orchestrator tab. A successor that took over in a plain tab converts its tab the same way at the end of its takeover turn; its tab agents stay. A session that is neither a window of the home session nor a tab in the window the operator reads is one he cannot see, place or close: never hand him one. **Never spawn an agent outside the home session and outside iTerm2** — not through a tmux server of your own, not through `screen`, not by hand.
+An orchestrator's tab is a real terminal that holds a tmux session of its own, its **home session**: the orchestrator runs in window 0 and **every agent it spawns is a window of that session**, one server per orchestrator tab. A successor that took over in a plain tab converts its tab the same way at the end of its takeover turn; its tab workers stay. A session that is neither a window of the home session nor a tab in the window the operator reads is one he cannot see, place or close: never hand him one. **Never spawn an agent outside the home session and outside iTerm2** — not through a tmux server of your own, not through `screen`, not by hand.
 
 - **Windows are a placement, not a rung.** Which one a spawn gets is decided by the caller's own session (below), never by a failure. When both iTerm2 rungs are down, the app is wedged and has a one-keystroke remedy: the launcher names it and stops, never offering `tmux` as a way round for any tab it must make.
 - **One agent = one window (or one tab), never a pane.** A pane shares a window's title and fate; an operator's layout is no place for an agent.
@@ -84,7 +84,7 @@ A `Work:` session also comes up without the away recap and the silent-turn remin
 
 1. The old worker must have STOOD DOWN (message it; wait for its acknowledgment) — never close a tab whose session may still be writing. **In a rotation this acknowledgment IS the guard**, not the title.
 2. `list` to confirm the tty is the one you mean.
-3. `rotate`, which spawns the replacement and verifies it is running before the old one is gone. **`--expect-title` is required for a tmux window** (its name is fixed; the tty a brief printed may be another agent's by now), **only warned of for an iTerm tab**, whose title a working session rewrites during the spawn. A stood-down agent that acknowledged is what makes closing it safe.
+3. `rotate`, which spawns the replacement and verifies it is running before the old one is gone. **`--expect-title` is required for a tmux window** (its name is fixed; the tty a brief printed may be another agent's by now), **only warned of for an iTerm tab**, whose title a working session rewrites during the spawn. A stood-down worker that acknowledged is what makes closing it safe.
 4. Its two lines, the new tty then `closed 1 session on <old tty>`, are the proof; `list` only when it failed, timed out or warned on stderr.
 
 ## Common mistakes
