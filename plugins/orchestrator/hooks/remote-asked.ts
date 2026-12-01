@@ -191,8 +191,9 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
         ? { text: held!.answer.text, at: held!.answer.at } : undefined
       const given = held?.answer ?? held?.delivery?.dropped
       // Closed by its owner with other words while the answer given here was on its way: that one lost.
-      // The same words given twice differ by their `at`, and the owner applies whichever it reads first.
-      const lost = settles && asked.status !== 'open' && asked.answer?.text !== given?.text
+      // The same words given twice differ by their `at`, and the owner applies whichever it reads first;
+      // given in a tab, their text carries the tab and the time around them (settle.ts).
+      const lost = settles && asked.status !== 'open' && saidIn(asked.answer) !== saidIn(given)
       // By session, the owner's acknowledgment says it, but a close the replica cannot send back (its
       // asker's own) leaves no send to be acknowledged: it settles the answer itself.
       const applied = settles && !lost && asked.status !== 'open' && (ssh || !REPLICA_ANSWERS.includes(asked.answer?.by ?? ''))
@@ -426,6 +427,11 @@ export async function resendReplies($: Held, now: number = Date.now()): Promise<
 // The failure of an answer none of whose writes reached its owner's inbox (read at a call:
 // supervision.ts, which holds ANSWER_SENDS, imports this file).
 const noAcknowledgment = (): string => `no acknowledgment after ${ANSWER_SENDS} sends`
+
+// His words in an answer: those he gave in a tab, without the tab and the time its text words around them.
+function saidIn(answer: { text: string } | null | undefined): string | undefined {
+  return answer === null || answer === undefined ? undefined : givenFields(answer.text).typed ?? answer.text
+}
 
 // The seq a replica's answer was given at (settle.ts), kept by a delivery rebuilt for it.
 function givenSeq(was: NonNullable<Asked['delivery']>): { seq?: number } {
