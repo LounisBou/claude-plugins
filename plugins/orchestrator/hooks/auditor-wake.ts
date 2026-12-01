@@ -11,6 +11,7 @@ import { defectFindings, idleFinding, openWork, parseMemory, questionFindings, t
 import { readName } from './guards.ts'
 import { readAsked } from './question.ts'
 import { hostRecordOf, roleOf } from './session-name.ts'
+import { parseSessionName } from '../core/names.ts'
 import { launcherOf } from '../core/orchestration.ts'
 import { listing, liveNames, orchestrationOf, watchedIn, watchRecordPath } from './stop-gate.ts'
 import { chainAgents, parseSessionRow, pidsAsked, sessionKey, sessionRole, storeOf, watchedKey, type SessionRow } from './supervision.ts'
@@ -81,6 +82,30 @@ async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[
   return null
 }
 
+// The auditor's own rank after its subject (« Audit: billing 3 »), and the reference a tab shows after a name.
+const RANK = / \d+$/
+const SHOWN_REFERENCE = / \[[^\]\s]+\]$/
+
+/*
+ * The orchestrator an auditor with no watch record watches: the one its name says (« Audit: billing »
+ * or « Audit: billing 3 » audits « Orch: billing ») when a live session bears that name, written
+ * as its record once. An auditor in service since before the launcher wrote these records has none,
+ * and is watched from its next reading on, with no relaunch. A record the launcher wrote, an empty
+ * one too, is left as it is.
+ */
+async function watchedByName($: Held, path: string, tty: string, name: string | null): Promise<string | null> {
+  const subject = parseSessionName((name ?? '').trim().replace(SHOWN_REFERENCE, ''))?.subject
+  if (subject === undefined) return null
+  for (const candidate of new Set([subject, subject.replace(RANK, '')])) {
+    const audited = orchestrationOf(`Orch: ${candidate}`)
+    if (audited === null || (await orchestratorsOf($, audited)).length === 0) continue
+    await writeAtomic($, path, `${JSON.stringify({ tty: `/dev/${tty.split('/').pop()}`, audited, auditor: name })}\n`)
+    await logLine($, 'auditor-wake', `no watch record on ${tty}: ${audited} written as the one ${name} watches, by its name`)
+    return audited
+  }
+  return null
+}
+
 /*
  * One reading, and how long until the next. Nothing is read for a session that is no auditor or
  * watches no one, which the operator's stop makes it. An auditor in a turn of its own is read again
@@ -90,7 +115,9 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   const sessionId = await $.session.id()
   const { tty, pid, name } = await readName($, '', sessionId)
   if (tty === null || roleOf(name) !== 'auditor') return WATCH_TICK_MS
-  const audited = watchedIn(await read($, watchRecordPath(await dataDir($), tty)))
+  const recordPath = watchRecordPath(await dataDir($), tty)
+  const record = await read($, recordPath)
+  const audited = record.trim() === '' ? await watchedByName($, recordPath, tty, name) : watchedIn(record)
   const own = orchestrationOf(audited)
   if (audited === null || own === null) return WATCH_TICK_MS
   if (pid && hostRecordOf(await read($, `${await configDir($)}/sessions/${pid}.json`))?.status === 'busy') return WATCH_RETRY_MS

@@ -145,10 +145,21 @@ test('what is due together is told in one wake', async () => {
 
 // --- when nothing is told ---------------------------------------------------------------------
 
-test('a stopped watch, an auditor with no watch record, and a session that is no auditor are told nothing', async () => {
+test('an auditor in service with no watch record watches the live orchestrator its name says, written as its record once', async () => {
+  for (const me of ['Audit: billing', 'Audit: billing 3', 'Audit: billing 3 [a1b2c3]']) {
+    const { dollar, prompts, files, logs } = world({ asked: LONG_AGO, watch: null, me })
+    expect(await watchTick(dollar, NOW)).toBe(WATCH_TICK_MS)
+    expect(JSON.parse(files.get(WATCH)!)).toEqual({ tty: '/dev/ttys001', audited: 'Orch: billing', auditor: me })
+    expect(prompts.length).toBe(1)
+    expect(logs.some(line => line.includes(': Orch: billing written as the one ' + me + ' watches'))).toBe(true)
+  }
+})
+
+test('a stopped watch, an empty record, an auditor whose name says no live orchestrator, and a session that is no auditor are told nothing', async () => {
   for (const options of [
     { watch: { tty: '/dev/ttys001', audited: 'Orch: billing', stopped: '2026-12-01T09:00:00Z' } },
-    { watch: null },
+    { watch: { tty: '/dev/ttys001' } },
+    { watch: null, me: 'Audit: payments' },
     { me: 'Orch: billing' },
   ]) {
     const { dollar, prompts, files } = world({ asked: LONG_AGO, ...options })
