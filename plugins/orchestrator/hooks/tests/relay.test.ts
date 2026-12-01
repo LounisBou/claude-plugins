@@ -20,6 +20,7 @@ import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun, type ProcessRunInit, type SessionSendResult } from '../../core/host.ts'
 import { Q_MARKER, qAskLine, qAckLine, qReplyLine, parseQ, parseQAck, seqOf, splitLines } from '../remote-round.ts'
+import { parseRoundQuestion } from '../../core/round-question.ts'
 
 // The lines written between machines: the event line (remote-round.ts) and its acknowledgment.
 const askLine = qAskLine
@@ -1541,6 +1542,107 @@ test('answers that cross: the asker\'s own, first at the owner, wins; the pane\'
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: 'already answered in its own tab' } })
 })
 
+test('the same words settled in the asker\'s tab before the pane\'s reply arrives deliver it: no « already answered »', async () => {
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await settle(sender.dollar, { id, outcome: 'answered-here', text: 'B : acme/app#2 first', author: null, work: null })
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  expect(qAcks(sender, 'reply').map(s => parseQAck(s.text))).toEqual([{ id, seq: 1, of: 'reply' }])
+  for (const push of pushes(sender)) await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', push.text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(qAcks(sender, 'reply')).text))
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'B : acme/app#2 first', by: 'tab' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
+// By session messages: B answered on the replica, its owner's own close alone reaching here. The
+// replica then holds that close, which it cannot send back: no later send can be acknowledged.
+for (const [what, ownerReadsReply] of [['the reply line is lost', false], ['the reply\'s acknowledgment alone is lost', true]] as const) {
+  for (const [words, state, reason] of [
+    ['B : acme/app#2 first', 'delivered', undefined],
+    ['A : acme/app#1 first', 'failed', 'already answered in its own tab'],
+  ] as const) {
+    test(`its owner closed in its tab with « ${words} » and ${what}: the close pushed by session settles B as ${state}`, async () => {
+      const { chains, sender, coordinator, id } = await askedRemotely()
+      await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+      await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first', new Date(Date.now() - 1000))
+      await settle(sender.dollar, { id, outcome: 'answered-here', text: words, author: null, work: null })
+      if (ownerReadsReply) await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+      await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+      await unacknowledged(coordinator, id)
+      expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: words, by: 'tab' }, delivery: { state } })
+      expect(objectAt(coordinator, id).delivery.reason).toBe(reason)
+      expect(replies(coordinator).length).toBe(1)
+    })
+  }
+}
+
+test('an applied reply whose acknowledgment alone is lost is sent again after the close pushed by session, and delivered by the next one', async () => {
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  ageDelivery(coordinator, id)
+  await resendReplies(coordinator.dollar)
+  expect(replies(coordinator).length).toBe(2)
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', replies(coordinator).at(-1)!.text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', qAcks(sender, 'reply').at(-1)!.text))
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
+// By session messages: A answered on the replica, its line not read before its sends ran out, then its
+// owner's question pushed open again at a newer seq, and B answered here, in the pane unless `give`.
+async function anotherOnReopened(give = async (coordinator: ReturnType<typeof fake>, id: string): Promise<unknown> =>
+  answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first', new Date(Date.now() + 1000))) {
+  const world = await askedRemotely()
+  const { chains, sender, coordinator, id } = world
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  const first = only(replies(coordinator)).text
+  await unacknowledged(coordinator, id)
+  const owned = objectAt(sender, id)
+  sender.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...owned, seq: owned.seq + 1 })}\n`)
+  await resendReplicas(sender.dollar)
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  await give(coordinator, id)
+  // A's reply read at last by its owner, its acknowledgment alone reaching here.
+  const firstAcked = async () => {
+    await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', first))
+    const ack = qAcks(sender, 'reply').at(-1)!.text
+    expect(parseQAck(ack)).toEqual({ id, seq: 1, of: 'reply' })
+    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', ack))
+  }
+  return { ...world, firstAcked }
+}
+
+for (const [what, closesFirst] of [
+  ['closed with the first words before reading that reply', true],
+  ['applied the first reply', false],
+] as const) {
+  test(`another answer on a reopened replica is not delivered by the first reply's acknowledgment: its owner ${what}, its close pushes lost`, async () => {
+    const { chains, sender, coordinator, id, firstAcked } = await anotherOnReopened()
+    if (closesFirst) await settle(sender.dollar, { id, outcome: 'answered-here', text: 'A : acme/app#1 first', author: null, work: null })
+    await firstAcked()
+    expect(objectAt(coordinator, id)).toMatchObject({ answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'sent' } })
+    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+    expect(objectAt(coordinator, id)).toMatchObject({ answer: { text: 'A : acme/app#1 first' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
+  })
+}
+
+test('the first reply\'s acknowledgment does not deliver another answer the coordinator settled on the reopened replica', async () => {
+  const { coordinator, id, firstAcked } = await anotherOnReopened((fx, replica) => settle(fx.dollar, { id: replica, outcome: 'answered-here', text: 'B : acme/app#2 first', author: null, work: null }))
+  await firstAcked()
+  expect(objectAt(coordinator, id)).toMatchObject({ answer: { text: 'B : acme/app#2 first', by: 'coordinator' }, delivery: { state: 'sent' } })
+})
+
+test('the first reply\'s acknowledgment does not deliver another answer whose sends all went unacknowledged', async () => {
+  const { coordinator, id, firstAcked } = await anotherOnReopened()
+  await unacknowledged(coordinator, id)
+  await firstAcked()
+  expect(objectAt(coordinator, id)).toMatchObject({ answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'failed', reason: 'no acknowledgment after 3 sends' } })
+})
+
 test('a push not acked is sent again at the asker\'s turn ends every 30 s, three sends in all, then failed', async () => {
   const { chains, sender, id } = await askedRemotely()
   const age = () => {
@@ -2272,6 +2374,18 @@ test('a failed answer is sent again at the next wake to the live session of its 
   expect(objectAt(coordinator, id)).toMatchObject({ origin: { address: LIVE_AT }, delivery: { state: 'sent', attempts: 1, again: true } })
   expect(coordinator.logged.filter(l => l.endsWith(`the answer to ${id} is sent again to Orch: belt on unknown, at ${LIVE_AT}`)).length).toBe(1)
   await drive(chains, 'session.receive', coordinator.dollar, delivered(NOW_AT, 'Orch: belt [ref-live]', qAckLine({ id, seq: 1, of: 'reply' })))
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
+test('an answer sent again after its failure still takes no acknowledgment of an earlier answer', async () => {
+  const { chains, coordinator, id } = await refusingAt([])
+  failedAt(coordinator, id, { seq: 2 }, { seq: 2 })
+  askerRow(coordinator)
+  await resendReplies(coordinator.dollar)
+  const acked = (seq: number) => drive(chains, 'session.receive', coordinator.dollar, delivered(NOW_AT, 'Orch: belt [ref-live]', qAckLine({ id, seq, of: 'reply' })))
+  await acked(1)
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', again: true })
+  await acked(2)
   expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
 })
 
@@ -3487,6 +3601,27 @@ test('after a successor\'s move, a close with another answer still fails the one
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
 })
 
+test('the same choice given again while the question is reopened is delivered when its owner applies the first one', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  const first = inboxFiles(sender).length
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first', new Date(Date.now() + 1000))
+  const again = objectAt(coordinator, id).answer.at
+  expect(inboxFiles(sender).length).toBe(first + 1)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).answer.at === again).toBe(false)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
+test('another choice given while the question is reopened still reads already answered when its owner applies the first one', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first', new Date(Date.now() + 1000))
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
+})
+
 test('an answer whose writes were all refused leaves its question answerable here again once its owner pushes it open', async () => {
   const { sender, coordinator, remote, id } = await askedAcross()
   await pullRemoteAsked(coordinator.dollar)
@@ -3769,4 +3904,83 @@ test('the end of the session that spawned a successor lands the succession: noth
   flying(fx, false)
   await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
   expect(JSON.parse(fx.files.get(FLIGHT)!).landed).toBe(true)
+})
+
+// --- his answer given in a third session's tab, across two machines --------------------------------
+
+const AUDIT_ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-audit`
+const IN_AUDIT = { tab: 'Audit: method', at: '2026-11-14T15:02:00Z' }
+const HIS_IN_AUDIT = `B — given by him in ${IN_AUDIT.tab}'s tab at ${IN_AUDIT.at}`
+
+// The auditor of a machine settles `id` with his « B » given in its tab; the machine's own session after it.
+async function settledByAuditor(fx: ReturnType<typeof fake>, id: string) {
+  fx.files.set(AUDIT_ROW, JSON.stringify({ ...JSON.parse(fx.files.get(ROW) ?? fx.files.get(COORD_ROW)!), role: 'auditor', name: IN_AUDIT.tab }) + '\n')
+  const was = fx.dollar.session.id
+  fx.dollar.session.id = async () => 's-audit'
+  try {
+    return await settle(fx.dollar, { id, outcome: 'answered-here', text: 'B', author: null, work: null, given: IN_AUDIT })
+  } finally {
+    fx.dollar.session.id = was
+  }
+}
+
+const settledNotices = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => s.text.startsWith('[module] Settled'))
+
+async function replicated() {
+  const world = await askedRemotely()
+  await drive(world.chains, 'session.receive', world.coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(world.sender)).text))
+  return world
+}
+
+test('with no coordinator live, a third tab\'s close of a replica is kept and said not sent; a coordinator\'s wake delivers it, and the owner keeps his letter', async () => {
+  const { chains, sender, coordinator, id } = await replicated()
+  const record = coordinator.files.get(RECORD)!
+  coordinator.files.delete(RECORD)
+  const closed = await settledByAuditor(coordinator, id)
+  expect(closed.isError).toBeUndefined()
+  expect(closed.result).toContain('no coordinator runs here')
+  expect(replies(coordinator)).toEqual([])
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', delivery: { state: 'pending', attempts: 0 } })
+  coordinator.files.set(RECORD, record)
+  await resendReplies(coordinator.dollar, Date.now() + ANSWER_RESEND_MS + 1000)
+  const passed = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  expect(passed.text).toContain(HIS_IN_AUDIT)
+  const owned = objectAt(sender, id)
+  expect(owned.answer).toMatchObject({ text: HIS_IN_AUDIT, typed: 'B', tab: IN_AUDIT.tab, by: 'coordinator' })
+  expect(parseRoundQuestion(owned)?.answer?.letter).toBe('B')
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(qAcks(sender, 'reply')).text))
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
+test('with a coordinator live, a third tab\'s close of a replica is said carried by its round wake, tells it once, and the owner\'s push back tells it no more', async () => {
+  const { chains, sender, coordinator, id } = await replicated()
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  const closed = await settledByAuditor(coordinator, id)
+  expect(closed.result).toContain('round wake')
+  expect(closed.result).not.toContain('on its machine now')
+  expect(settledNotices(coordinator).length).toBe(1)
+  await resendReplies(coordinator.dollar, Date.now() + ANSWER_RESEND_MS + 1000)
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', replies(coordinator).at(-1)!.text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  expect(objectAt(coordinator, id)).toMatchObject({ seq: 2, answer: { typed: 'B', tab: IN_AUDIT.tab } })
+  expect(settledNotices(coordinator).length).toBe(1)
+})
+
+test('a third tab\'s close on the owner\'s machine tells the coordinator elsewhere that was shown the question, once, naming the tab', async () => {
+  const { chains, sender, coordinator, id } = await replicated()
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  expect((await settledByAuditor(sender, id)).isError).toBeUndefined()
+  const closing = pushes(sender).at(-1)!.text
+  for (const _again of [1, 2]) await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', closing))
+  expect(settledNotices(coordinator).map(s => s.text)).toEqual([expect.stringContaining(`Settled in ${IN_AUDIT.tab}'s tab`)])
+})
+
+test('a replica read over ssh closed from a third tab goes into its owner\'s inbox at once, whatever the coordinator here', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  coordinator.files.delete(RECORD)
+  const closed = await settledByAuditor(coordinator, id)
+  expect(closed.result).toContain('on its machine now')
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 1 })
 })

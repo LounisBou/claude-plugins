@@ -44,9 +44,10 @@
 // `encode`); it holds the session's scratch. It leaves with its checkout (design §61).
 //
 // The one safety rule over every deletion here: never a dirty tree, unpushed commits (on a
-// branch or on a detached head) or a stash, a pin whose head is on no branch, or a directory a
-// live process has as its working directory (`lsof`, bounded; a process table that cannot be
-// read is a refusal, never a « nothing there »; so is a checkout git cannot read).
+// branch or on a detached head) or a stash, a pin whose head is on no branch and is not shown to
+// be its pull request's head on the origin (hooks/unpushed.ts), or a directory a live process
+// has as its working directory (`lsof`, bounded; a process table that cannot be read is a
+// refusal, never a « nothing there »; so is a checkout git cannot read).
 // `--discard` overrides every guard on the checkout itself, a live process inside it included.
 // It never overrides the guard on a host temporary directory, which `delete` and `sweep` both
 // keep while a live process works in the directory it is named after or below it (a session's
@@ -81,7 +82,8 @@ import { configDir, setting, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
 import { readText, update } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
-import { PIN_PR_FILE } from '../../../hooks/unpushed.ts'
+import type { FactsRun } from '../../../hooks/relay.ts'
+import { PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
 import { isEntry, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
@@ -299,6 +301,17 @@ function liveWhy(state: Live): string {
   return 'why' in state ? state.why : 'the process table cannot be read'
 }
 
+/** The commands `unpushedOf` runs in the checkout at `real`: each one bounded, none asking for a credential. */
+function factsIn(ctx: Context, real: string): FactsRun {
+  return async ([command = '', ...args]) => {
+    const signal = AbortSignal.any([AbortSignal.timeout(PROBE_MS), ...(ctx.signal === undefined ? [] : [ctx.signal])])
+    const done = command === 'git'
+      ? await gitRead(ctx, real, args, signal, { GIT_TERMINAL_PROMPT: '0' })
+      : await ctx.deps.run([command, ...args], { cwd: real, signal })
+    return done.status === null ? null : { exitCode: done.status, stdout: done.stdout }
+  }
+}
+
 /** Why the checkout or pin at `real` may not be deleted, or '' when nothing holds it. */
 export async function refusal(ctx: Context, real: string, pushable = false): Promise<string> {
   const read = async (args: readonly string[]): Promise<string | { readonly why: string }> => {
@@ -313,7 +326,13 @@ export async function refusal(ctx: Context, real: string, pushable = false): Pro
   if (isFile(join(real, '.git'))) {
     const on = await read(['for-each-ref', '--count=1', '--contains', 'HEAD', 'refs/heads', 'refs/remotes'])
     if (typeof on !== 'string') return on.why
-    if (on === '') return "the pin's head is on no branch of the source"
+    if (on === '') {
+      const lost = await unpushedOf(factsIn(ctx, real), 1)
+      if (lost !== 0) {
+        const unread = lost === null ? ", and its pull request's head cannot be read on the origin" : ''
+        return `the pin's head is on no branch of the source${unread}`
+      }
+    }
   } else {
     // HEAD as well as the branches: a commit on a detached head is on none of them. A stash is
     // on none either. (A pin shares its source's stash, so it is not asked there.)
