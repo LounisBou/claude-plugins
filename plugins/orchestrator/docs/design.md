@@ -177,6 +177,7 @@ hooks/tab-state.ts                   the state a window shows in its home sessio
 hooks/pr-file.ts                     the machine's one pull request file (`<state>/prs.json`), refreshed in one GraphQL call under its lock
 hooks/pr-file-format.ts              the pull request file's format, pure, read by pr-file.ts, the sweep, the coordinator's facts and the takeover
 hooks/close-agent.ts                 the module's close of an agent done with its Ready or merged pull request, an act of the tick
+hooks/unpushed.ts                    whether a checkout's commits are on its remote, a pull request's pin held to its head on the origin
 hooks/ready-agent.ts                 what says an agent is done with a Ready pull request, read from the label at its head, pure
 hooks/unattended.ts                  the pull requests of the orchestration's own lines that nobody attends, and the holds that follow
 hooks/ledger.ts                      the ledger line of a pull request written where it is created, and the tick's wake on the orchestration's pull requests (`prWake`)
