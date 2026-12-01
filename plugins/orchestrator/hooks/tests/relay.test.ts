@@ -1541,6 +1541,19 @@ test('answers that cross: the asker\'s own, first at the owner, wins; the pane\'
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: 'already answered in its own tab' } })
 })
 
+test('the same words settled in the asker\'s tab before the pane\'s reply arrives deliver it: no « already answered »', async () => {
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await settle(sender.dollar, { id, outcome: 'answered-here', text: 'B : acme/app#2 first', author: null, work: null })
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  expect(qAcks(sender, 'reply').map(s => parseQAck(s.text))).toEqual([{ id, seq: 1, of: 'reply' }])
+  for (const push of pushes(sender)) await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', push.text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(qAcks(sender, 'reply')).text))
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'B : acme/app#2 first', by: 'tab' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
 test('a push not acked is sent again at the asker\'s turn ends every 30 s, three sends in all, then failed', async () => {
   const { chains, sender, id } = await askedRemotely()
   const age = () => {
@@ -3485,6 +3498,27 @@ test('after a successor\'s move, a close with another answer still fails the one
   sender.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...now, status: 'answered', answer: { text: 'A', by: 'tab', at: new Date().toISOString(), settler: 'Orch: belt' }, seq: now.seq + 1 })}\n`)
   await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
+})
+
+test('the same choice given again while the question is reopened is delivered when its owner applies the first one', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  const first = inboxFiles(sender).length
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first', new Date(Date.now() + 1000))
+  const again = objectAt(coordinator, id).answer.at
+  expect(inboxFiles(sender).length).toBe(first + 1)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).answer.at === again).toBe(false)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
+test('another choice given while the question is reopened still reads already answered when its owner applies the first one', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first', new Date(Date.now() + 1000))
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
 })
 
 test('an answer whose writes were all refused leaves its question answerable here again once its owner pushes it open', async () => {

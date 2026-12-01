@@ -80,7 +80,8 @@ export type Asked = AskFields & {
    * replica's last send, refused: the address that refused it, and its refusals in a row; the
    * addresses it was sent to, none of them taken again once it failed; sent again after a failure;
    * failed, then cleared by the operator in the pane, drawn and sent no more. `dropped`: the answer
-   * given here that an open push took off a replica after the failure, which its close is compared with.
+   * given here that an open push took off a replica after the failure, whose words its close is
+   * compared with.
    */
   delivery?: { state: 'pending' | 'sent' | 'delivered' | 'failed'; at: string; attempts: number; reason?: string; refused?: { to: string; sends: number }; tried?: string[]; again?: true; cleared?: string; dropped?: { text: string; at: string } }
   /** A replica (remote-asked.ts): the owner's machine, and the address its last push came from, or the one the host's listing gave since. */
