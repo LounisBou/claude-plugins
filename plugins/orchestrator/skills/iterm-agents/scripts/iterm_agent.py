@@ -2263,6 +2263,41 @@ def auditor_record_write(tty, session, launcher):
     write_json(auditor_record_path(tty), {"tty": tty, "session": session, "launcher": launcher})
 
 
+def watch_record_path(tty):
+    """The watch of the auditor whose host runs on `tty` (the module's auditor-watch.ts reads it,
+    and adds the operator's `stopped`): not the placement record above, which is its tab's."""
+    return os.path.join(AUDITORS_DIR, os.path.basename(tty) + ".watch.json")
+
+
+def watch_link(of, own, successor):
+    """What an auditor's spawn records of its watch: `audited`, the orchestrator `--of` (`of`) or
+    the caller (`own`) runs, named without its reference. A successor carries its predecessor's
+    record, the operator's stop with it. Empty when there is no orchestrator to watch."""
+    if successor:
+        try:
+            with open(watch_record_path(own)) as fh:
+                record = json.load(fh)
+        except (OSError, ValueError):
+            return {}
+        record = record if isinstance(record, dict) else {}
+        return {key: record[key] for key in ("audited", "stopped") if record.get(key)}
+    tty = own if (of or "self") == "self" else role_host_tty(of)
+    name = session_name_on(tty) if tty else None
+    if not name or name == UNREADABLE_NAME or title_role(name) != ORCH:
+        return {}
+    return {"audited": re.sub(r" \[[0-9A-Za-z]+\]\Z", "", current_name(name.strip()))}
+
+
+def remember_watch(tty, of, own, successor):
+    """Write the watch of the auditor just made on `tty`. Every auditor spawn writes it, an empty
+    one too, so a recycled tty never keeps an earlier audit's. Nothing here ends the launch."""
+    try:
+        write_json(watch_record_path(tty), {"tty": tty, **watch_link(of, own, successor)})
+    except Exception as exc:
+        print("spawn: the watch of the auditor on %s could not be recorded: %s"
+              % (tty, " ".join(str(exc).split()) or type(exc).__name__), file=sys.stderr)
+
+
 def auditor_placed_by(tty, session, launcher):
     """Whether the auditor on `tty` is one `launcher` placed. `session` None is a dry run,
     which has no app to ask: the record is then read on the tty alone."""
@@ -7080,6 +7115,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if line:
             print(line)
         remember_auditor(ITERM, made["tab_tty"], own)
+    if args.auditor or auditor_successor:
+        # Before the verification too: the auditor's first turn end reads it.
+        remember_watch(new_tty, args.of, own, auditor_successor)
     if unplaced and not DRY_RUN:
         print(unplaced)
         misplaced = 1

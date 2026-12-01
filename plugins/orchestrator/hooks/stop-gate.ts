@@ -44,9 +44,40 @@ export async function withDeadline<T>(work: ((signal: AbortSignal) => Promise<T>
 // The refusal of an orchestrator's, an auditor's or a coordinator's turn that ends with no wait
 // declared and nothing of its own running: what he is asked for is then a question of the round,
 // which the pane shows, never words left in a tab.
-export const NOTHING_WAKES = 'Nothing will wake this session: no wait was declared this turn, and nothing it started is running '
+const NOTHING_RUNS = 'Nothing will wake this session: no wait was declared this turn, and nothing it started is running '
   + '(no busy agent, background command, monitor or subagent). If you wait on the operator, ask with `ask`, then call '
-  + '`declare_wait` operator. If all is done, call `declare_wait` done.'
+  + '`declare_wait` operator.'
+export const NOTHING_WAKES = NOTHING_RUNS + ' If all is done, call `declare_wait` done.'
+
+// The same turn end of an auditor still watching `audited` (auditor-watch.ts): its watch ends on the
+// operator's command alone, so no done is offered.
+export const watchingNothingWakes = (audited: string): string => `${NOTHING_RUNS} You watch ${audited} until the operator types `
+  + '/orchestrator:audit-stop: send it each finding in this turn, and leave running a background command that ends only on a finding.'
+
+// An auditor's watch record, `<data>/auditors/<tty>.watch.json`, keyed by the tty its host runs on:
+// written at each auditor spawn (iterm_agent.py, `remember_watch`), `stopped` added by auditor-watch.ts.
+export const watchRecordPath = (data: string, tty: string): string => `${data}/auditors/${tty.split('/').pop()}.watch.json`
+
+export type Watch = { audited: string; stopped: string | null; record: Record<string, unknown> }
+
+// The record's text, or null when it names no orchestrator to watch.
+export function parseWatch(text: string): Watch | null {
+  let record: unknown
+  try {
+    record = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isObject(record) || typeof record['audited'] !== 'string' || record['audited'] === '') return null
+  const stopped = record['stopped']
+  return { audited: record['audited'], stopped: typeof stopped === 'string' && stopped !== '' ? stopped : null, record }
+}
+
+// The orchestrator a record's auditor still watches: null with none, and after the operator's stop.
+export function watchedIn(text: string): string | null {
+  const watch = parseWatch(text)
+  return watch !== null && watch.stopped === null ? watch.audited : null
+}
 
 // --- the declared wait (hooks/wait.ts) ----------------------------------------------------------
 
