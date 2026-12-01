@@ -61,11 +61,12 @@ const FIELDS = ['id', 'from', 'session', 'kind', 'since', 'blocks', 'question', 
 // An id of roundEntryId's shape: the session id as the store sanitises it, then the fingerprint.
 const ID_SHAPE = /^[A-Za-z0-9._-]+-\d{1,12}-[0-9a-f]{1,8}$/
 
-// The entry of a wait as an ask carries it: its question cut at the cap known to cross and
-// the cut said (the operator's ruling 5.4), what it blocks cut as a row's is, and the machine
-// it was asked on. A control character of what it blocks or of who asks is a space before the
-// cut: the receiver's line() refuses any, and a wait's text must never make its ask refused.
-function askObject(entry: RoundEntry, machine: string): Record<string, unknown> {
+// The entry of a wait as it is left for the coordinator's pull (supervision.ts leaveProposal): its
+// question cut at the cap known to cross and the cut said (the operator's ruling 5.4), what it
+// blocks cut as a row's is, and the machine it was asked on. A control character of what it blocks
+// or of who asks is a space before the cut: the receiver's line() refuses any, and a wait's text
+// must never make its entry refused.
+export function leftEntry(entry: RoundEntry, machine: string): Record<string, unknown> {
   const { origin: _origin, movedFrom: _moved, ...sent } = entry
   return {
     ...sent,
@@ -76,11 +77,11 @@ function askObject(entry: RoundEntry, machine: string): Record<string, unknown> 
   }
 }
 
-// The receiver's whole check of an ask: the exact field set (the urgent mark alone optional, and
+// The receiver's whole check of a left entry: the exact field set (the urgent mark alone optional, and
 // the consent subject an older sender still carries dropped), each field's type and bounds, an open and unanswered entry of an
 // orchestrator, an id of its session. The choices and the recommendation are read again from
 // the question, never taken from the line. Anything else is null.
-function askOf(o: Record<string, unknown>): { entry: RoundEntry; machine: string } | null {
+export function parseLeftEntry(o: Record<string, unknown>): { entry: RoundEntry; machine: string } | null {
   const { consent: _consent, ...rest } = o
   const keys = Object.keys(rest)
   const urgent = keys.includes('urgent')
@@ -150,7 +151,7 @@ export function seqOf(since: string): number {
 }
 
 export function qAskLine(entry: RoundEntry, machine: string): string {
-  return Q_MARKER + JSON.stringify({ id: entry.id, seq: seqOf(entry.since), event: { kind: 'ask', entry: askObject(entry, machine) } })
+  return Q_MARKER + JSON.stringify({ id: entry.id, seq: seqOf(entry.since), event: { kind: 'ask', entry: leftEntry(entry, machine) } })
 }
 
 export function qAnswerLine(id: string, since: string, text: string, at: string, readable: string): string {
@@ -200,7 +201,7 @@ export function parseQ(body: string): { id: string; seq: number; event: QEvent }
   const { kind, ...fields } = raw as Record<string, unknown>
   let event: QEvent | null = null
   if (kind === 'ask' && Object.keys(fields).length === 1 && fields['entry'] && typeof fields['entry'] === 'object' && !Array.isArray(fields['entry'])) {
-    const asked = askOf(fields['entry'] as Record<string, unknown>)
+    const asked = parseLeftEntry(fields['entry'] as Record<string, unknown>)
     event = asked && { kind, ...asked }
     if (event && event.entry.id !== o['id']) return null
   } else if (kind === 'answer' && Object.keys(fields).length === 4) {

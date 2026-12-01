@@ -2449,8 +2449,11 @@ type Remote = {
   // A removal of the lines taken that throws, as an ssh cut would.
   removeFail?: 'throw'
 }
-// Where a session leaves its lines for the coordinator's machine (remote-pull.ts leaveLine).
+// Where a session leaves its lines for the coordinator's machine (remote-pull.ts leaveLine), and an
+// orchestrator its closing proposal (supervision.ts leaveProposal).
 const LEFT_LINES = `${ORCH_ROOT}/left-lines/`
+const LEFT_ENTRIES = `${ORCH_ROOT}/left-entries/`
+const leftEntries = (fx: ReturnType<typeof fake>) => [...fx.files.keys()].filter(p => p.startsWith(LEFT_ENTRIES))
 function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof fake>): Remote {
   const remote: Remote = { calls: [], roots: new Map(), fail: null, inboxFail: null, stdout: null }
   coordinator.files.set(`${ORCH_ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno' } }))
@@ -2466,10 +2469,11 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       if (remote.stdout !== null) return { exitCode: 0, stdout: remote.stdout, stderr: '' }
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
       const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
+      const left = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_ENTRIES) && p.endsWith('.json')).map(([, text]) => `@entry ${text.trim()}`)
       const lines = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_LINES) && p.endsWith('.line')).map(([p, text]) => `@line ${p.slice(LEFT_LINES.length)} ${text.trim()}`)
       const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.entries()]
         .map(([p, text]) => (p.startsWith(`${root}/left-lines/`) ? `@line ${p.slice(root.length + '/left-lines/'.length)} ${text.trim()}` : text.trim()))])
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...lines, ...others, ''].join('\n'), stderr: '' }
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...left, ...lines, ...others, ''].join('\n'), stderr: '' }
     }
     // The removal of the lines the pull took there: `rm -f` and their quoted paths.
     if (script.startsWith('rm -f ')) {
@@ -3070,15 +3074,6 @@ test('a to-do for a coordinator this machine never learnt is recorded in the lis
   expect(leftLines(sender)).toEqual([])
 })
 
-test('a to-do for a coordinator never learnt here whose send is delivered is recorded in the list here, and left for no pull', async () => {
-  const { sender } = acrossAccounts({ coordinator: null })
-  sender.dollar.session.send = async () => ({ isDelivered: true })
-  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
-  expect(added).toEqual({ result: 'Recorded as to-do 1 in the list of Coord: ops, and sent.' })
-  expect(coordListOf(sender).map(item => item.words)).toEqual(['row 621 is ready for review'])
-  expect(leftLines(sender)).toEqual([])
-})
-
 test('a to-do for the coordinator registered on this machine, its send refused, is recorded here and left for no pull', async () => {
   const fx = fake({ send: 'refuse' })
   const added = await callTodo(fx.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
@@ -3193,6 +3188,99 @@ test('under his hold, the successor leaves a carried request for its predecessor
   await readInbox(predecessor as typeof sender.dollar)
   expect(submitted.length).toBe(1)
   expect(todoFiles(sender)).toEqual([])
+})
+
+// --- one route between machines (row 623): the pull and the inbox carry every module line ----------
+
+// The three cases set aside on claude-plugins#716 (review-716-r3c-index.md 1-3).
+test('case 1: a to-do for a coordinator not registered here is left for the pull and sent to nobody, a send that would throw notwithstanding', async () => {
+  const { sender } = acrossAccounts({ coordinator: null })
+  let sends = 0
+  sender.dollar.session.send = async () => { sends++; throw new Error('socket closed') }
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
+  expect(added.isError).toBe(true)
+  expect(added.result).toContain('Left under this machine\'s data root for the pull of its coordinator\'s machine')
+  expect(sends).toBe(0)
+  expect(leftLines(sender).length).toBe(1)
+  expect(coordListOf(sender).map(item => item.words)).toEqual(['row 621 is ready for review'])
+})
+
+test('case 2: a to-do for a coordinator not registered here, another one registered on this machine, is recorded with its id and left for the pull', async () => {
+  const fx = fake()
+  const added = await callTodo(fx.dollar, { action: 'add', to: 'Coord: general', words: 'row 621 is ready for review' })
+  expect(added.result).toContain('Left under this machine\'s data root for the pull of its coordinator\'s machine')
+  expect(fx.sent).toEqual([])
+  const [line] = leftLines(fx)
+  expect(leftLines(fx).length).toBe(1)
+  const listed = (fx.files.get(`${ORCH_ROOT}/todo/Coord: general.jsonl`) ?? '').trim().split('\n').map(text => JSON.parse(text))
+  expect(listed.length).toBe(1)
+  expect(typeof listed[0].ref).toBe('string')
+  expect(fx.files.get(line!)).toContain(`"ref":"${listed[0].ref}"`)
+})
+
+test('case 3: a to-do with images for a coordinator not registered here records nothing, so the request added again without them is one item', async () => {
+  const { sender } = acrossAccounts({ coordinator: null })
+  const refused = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'see this', images: ['/tmp/uploads/a.png'] })
+  expect(refused).toEqual({ result: expect.stringContaining('Add it again without them'), isError: true })
+  expect([coordListOf(sender), leftLines(sender)]).toEqual([[], []])
+  await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'see this: the capture is in /tmp/uploads on izno' })
+  expect(coordListOf(sender).length).toBe(1)
+  expect(leftLines(sender).length).toBe(1)
+})
+
+// A closing proposal of an orchestrator whose coordinator runs on another machine, left for the pull.
+test('a closing proposal on another account is left for the pull and entered once in the coordinator\'s round, with its machine, and no model is handed it', async () => {
+  const { chains, sender, coordinator, ssh } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  const ask = turnEnd(PROPOSAL)
+  await drive(chains, 'turn.complete', sender.dollar, ask)
+  const asked = roundEntry('s-one', 'Orch: belt', waitOfEnd(ask)!, sender.row().waiting_since!, 'T')
+  expect(leftEntries(sender)).toEqual([`${LEFT_ENTRIES}${asked.id}.json`])
+  await pullRemoteAsked(coordinator.dollar)
+  const entry = only(entries(coordinator))
+  expect(entry).toEqual({ ...asked, at: entry.at, origin: { machine: 'unknown', address: 'ssh:iznoserver' } })
+  expect([coordinator.sent, prompted]).toEqual([[], []])
+  // Closed by the coordinator, then read again: entered no second time, never reopened.
+  coordinator.files.set(`${ROUND}/${asked.id}.json`, JSON.stringify({ ...entry, status: 'closed' }) + '\n')
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(entries(coordinator).map(one => one.status)).toEqual(['closed'])
+  expect(ssh).toEqual(['pull', 'pull'])
+})
+
+test('a closing proposal that is no longer the wait is taken back from the pull: at a turn ending on no wait, and at the session\'s end', async () => {
+  const { chains, sender } = acrossAccounts()
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
+  expect(leftEntries(sender).length).toBe(1)
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd('Still merging.'))
+  expect(leftEntries(sender)).toEqual([])
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
+  expect(leftEntries(sender).length).toBe(1)
+  await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
+  expect(leftEntries(sender)).toEqual([])
+})
+
+test('an entry left on another machine that is no closing proposal is entered nowhere, and said once', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const asked = roundEntry('s-one', 'Orch: belt', parseWait(answerOf(QUESTION, 'waiting: operator — blocks: phase 3'))!, '2026-11-30T10:00:00.000Z', 'T')
+  sender.files.set(`${LEFT_ENTRIES}${asked.id}.json`, JSON.stringify({ ...asked, machine: 'izno' }) + '\n')
+  await pullRemoteAsked(coordinator.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(entries(coordinator)).toEqual([])
+  expect(coordinator.logged.filter(l => l.includes('is no closing proposal this module reads')).length).toBe(1)
+})
+
+test('a machine line an earlier release sends by peer is consumed and said, and reaches no model nor any store', async () => {
+  const chains = mounted()
+  const coordinator = coordinatorMachine()
+  const row = `${ROW_MARKER}${JSON.stringify({ name: 'Orch: belt', role: 'orchestrator', context_tokens: 1, context_percent: 20, window: 100, waiting: null, blocks: null, waiting_since: null, updated_at: new Date().toISOString(), machine: 'izno' })}`
+  const lines = [row, '[module-q] {"id":"x","seq":1,"event":{"kind":"ask"}}', '[module-q-ack] {"id":"q-abc-1-abcd","seq":1,"of":"asked"}', '[module-coordinator] the coordinator is here']
+  for (const line of lines) {
+    const read = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', line))
+    expect([typeof read.consumed, read.text]).toEqual(['string', undefined])
+  }
+  expect(coordinator.logged.filter(l => l.includes('a machine line of an earlier release')).length).toBe(lines.length)
+  expect([...coordinator.files.keys()].filter(p => p.includes('/remote-rows/') || p.includes('/remote-senders/') || p.startsWith(`${ROUND}/`))).toEqual([])
+  expect(coordinator.sent).toEqual([])
 })
 
 test('the row an orchestrator left for the pull goes with its session end', async () => {

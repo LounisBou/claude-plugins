@@ -33,7 +33,7 @@ import {
   confirmsTakeover,
 } from './relay.ts'
 import { receiveAsked, receiveAskedAck, receiveReply, receiveReplyAck, rearmResend, resendReplies } from './remote-asked.ts'
-import { PULL_BOUND_MS, pullRemoteAsked } from './remote-pull.ts'
+import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
 import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
@@ -43,7 +43,7 @@ import {
   senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, ROWS_LEFT_DIR, rowLeftName, type RemoteSender,
   type RemoteRow, type LearntSuccessor, type Delivery,
 } from './remote-row.ts'
-import { qAskLine, qAnswerLine, qAckLine, parseQ, parseQAck, isQ, isQAck, joinLines, splitLines, seqOf, type QAck, type QEvent } from './remote-round.ts'
+import { leftEntry, parseLeftEntry, qAskLine, qAnswerLine, qAckLine, parseQ, parseQAck, isQ, isQAck, joinLines, splitLines, seqOf, type QAck, type QEvent } from './remote-round.ts'
 import { newViewsMemory, syncViews } from './remote-view.ts'
 import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
 import { deckOf, deckText, deckIsNews, DECK_FILE, DECK_VERSION, type Deck, type DeckUsage } from './deck.ts'
@@ -2319,6 +2319,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const ended = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
       await deleteSession($, sessionId)
       await forgetLeftRow($, ended?.name)
+      await leaveProposal($, sessionId, null)
       await recordPaneClosed($)
     } catch (err) {
       // The end is never held on the store's own failure; it is said.
@@ -3164,6 +3165,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (successor) await handOver($, sessionId, successor)
   if (!wait && orchestrating) {
     if (before?.waiting) await writeWait($, sessionId, { ...clearedWait(before), relayed, relayed_id: relayedId, name, pid })
+    if (!movedOn(held)) await leaveProposal($, sessionId, null)
     return null
   }
   // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there.
@@ -3172,6 +3174,9 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     ? { ...waitPatch(before, wait, new Date().toISOString()), ...(unanswered === undefined ? {} : { unanswered }) }
     : before?.waiting ? clearedWait(before) : null
   if (patch && !movedOn(held)) await writeWait($, sessionId, { ...patch, relayed, relayed_id: relayedId, name, pid })
+  if (orchestrating && !movedOn(held)) {
+    await leaveProposal($, sessionId, wait?.kind === 'done' && patch ? roundEntry(sessionId, name, wait, patch.waiting_since!, new Date().toISOString()) : null)
+  }
   if (orchestrating && wait?.kind === 'operator') return null
   if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
   const key = wait ? fingerprint(wait) : noStatusKey(turnId, answer)
@@ -3813,6 +3818,53 @@ export async function refreshLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' |
   if (left === null || now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
   await writeAtomic($, path, JSON.stringify({ ...left, updated_at: new Date(now).toISOString() }) + '\n')
     .catch((err: unknown) => logLine($, 'supervision', `row: the left row not stamped again: ${messageOf(err)}`))
+}
+
+/*
+ * The closing proposal of a session whose coordinator is not on this machine, left under its data
+ * root for that coordinator's pull (remote-pull.ts), one file per entry: written while its wait is
+ * the proposal, and every other file of the session's removed, so that none is left once its wait
+ * is no longer one. A coordinator on this machine reads its round: nothing is left. A write that
+ * fails is one log line.
+ */
+async function leaveProposal($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, entry: RoundEntry | null): Promise<void> {
+  if ((await coordinatorAddress($))?.local) return
+  const dir = `${await dataDir($)}/${ENTRIES_LEFT_DIR}`
+  const own = `${sessionId.replace(/[^A-Za-z0-9._-]/g, '_')}-`
+  const kept = entry === null ? null : `${entry.id}.json`
+  for (const file of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (file.kind !== 'file' || !file.name.startsWith(own) || file.name === kept) continue
+    await $.process.run(['rm', '-f', `${dir}/${file.name}`], { timeoutMs: 5000 }).catch(() => null)
+  }
+  if (entry === null) return
+  await writeAtomic($, `${dir}/${kept}`, JSON.stringify(leftEntry(entry, await machineOf($))) + '\n')
+    .catch((err: unknown) => logLine($, 'supervision', `relay: the closing proposal not left for the pull: ${messageOf(err)}`))
+}
+
+// The entries left on another machine this module said it enters nowhere, each said once.
+const refusedEntries = new Set<string>()
+
+/*
+ * A closing proposal an orchestrator of another machine left for the pull (leaveProposal), entered
+ * in this round with where it came from, and the pane and deck drawn again. The same proposal read
+ * again, its wait's start unchanged, is never entered twice, whatever became of it since. One that
+ * is no closing proposal of this release's shape is said once and entered nowhere.
+ */
+export async function enterLeftEntry($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, machine: string, object: Record<string, unknown>): Promise<void> {
+  const left = parseLeftEntry(object)
+  if (left === null || left.entry.kind !== 'done') {
+    const key = `${machine}:${String(object['id'])}`
+    if (!refusedEntries.has(key)) await logLine($, 'supervision', `round: an entry left on ${machine} is no closing proposal this module reads (${String(object['id']).slice(0, 80)}): entered nowhere`)
+    refusedEntries.add(key)
+    return
+  }
+  const path = roundPath(await dataDir($), left.entry.id)
+  const known = parseRoundEntry(String(await $.fs.read(path).catch(() => '')))
+  if (known?.since === left.entry.since) return
+  await changeEntry($, path, () => ({ ...left.entry, origin: { machine: left.machine, address: sshAddress(machine) } }))
+  await logLine($, 'supervision', `round: entered from ${left.machine}: ${left.entry.id}`)
+  await refreshDeck($)
+  $.ui.invalidate('ui.render')
 }
 
 // The row an orchestrator left for the pull goes at its session end, unless a live session of that
@@ -4784,6 +4836,11 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
         await refreshDeck($)
         return received
       }
+      // A machine line sent by a module of an earlier release: the pull and the inbox carry them now.
+      if (passed === e && EARLIER_LINE.test(delivery.body)) {
+        await logLine($, 'supervision', `receive: a machine line of an earlier release from ${delivery.fromName ?? delivery.from ?? 'no sender'}, dropped: the pull carries it (${delivery.body.trim().slice(0, 40)})`)
+        return { consumed: 'orchestrator: a machine line of an earlier release, dropped' }
+      }
       if (learnt) await learnCoordinator($, learnt)
       const successor = successorOf(delivery, Date.now())
       // Under his hold, a « takeover confirmed » hands nothing over: no successor is learnt.
@@ -4802,6 +4859,10 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
   }
   return { passed }
 }
+
+// The heads of the lines earlier releases send between machines by peer: rows, question events and
+// their acknowledgments, and the coordinator's hello. None reaches a model.
+const EARLIER_LINE = /^\s*\[module-(?:row|q|q-ack|coordinator)\] /
 
 function isPassed(read: unknown): read is { passed: Events['session.receive'] } {
   return typeof read === 'object' && read !== null && 'passed' in read

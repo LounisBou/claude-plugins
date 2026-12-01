@@ -11,8 +11,9 @@
 // question was read under), which the owner's module reads at its turn ends and on a timer while
 // one of its questions is open (readInbox). The coordinator learns that an answer it sent there
 // was applied from the owner's next object, closed with that answer. The same read takes the rows
-// its orchestrators left under that root (`left-rows/`), stored as rows received (keepRows), and the
-// lines its sessions left for this machine (`left-lines/`, leaveLine), taken by their holder here.
+// its orchestrators left under that root (`left-rows/`), stored as rows received (keepRows), their
+// closing proposals (`left-entries/`), entered in the round here (enterLeftEntry), and the lines its
+// sessions left for this machine (`left-lines/`, leaveLine), taken by their holder here.
 // The handlers' `$` is the supervision's.
 import { ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
@@ -21,7 +22,7 @@ import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { parseAsked, type Asked } from './question.ts'
 import { receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR } from './remote-row.ts'
-import { keepRemoteRow } from './supervision.ts'
+import { enterLeftEntry, keepRemoteRow } from './supervision.ts'
 import { askedId } from './remote-round.ts'
 import { carryWaiting, parseTodoLine, takeTodoLine } from './todo.ts'
 
@@ -61,6 +62,10 @@ export const REMOTE_SHELL = '/bin/sh -s'
 
 // The head of a line holding a row an orchestrator left under its data root (supervision.ts leaveRow).
 const ROW_LINE = '@row '
+// Where an orchestrator leaves its closing proposal for the coordinator's machine, under its data
+// root, one file per entry (supervision.ts leaveProposal); the head of its line in a read.
+export const ENTRIES_LEFT_DIR = 'left-entries'
+const ENTRY_LINE = '@entry '
 // Where a session leaves a line for the coordinator's machine, under its data root, one file per
 // line (leaveLine); the head of its line in a read, followed by its file's name.
 export const LINES_LEFT_DIR = 'left-lines'
@@ -71,7 +76,8 @@ const LEFT_NAME = /^[A-Za-z0-9._-]+\.line$/
  * The read run on the owner's machine: each module root of the user's config directories once (two
  * config directories may share one through a link), its data root where its data-root file names
  * one, then a line `@root <path>`, each round object on a line of its own, and each row left there
- * on a line headed ROW_LINE, and each line left there headed LINE_LINE and its file's name.
+ * on a line headed ROW_LINE, each entry left there on a line headed ENTRY_LINE, and each line left
+ * there headed LINE_LINE and its file's name.
  */
 export const PULL_COMMAND = [
   'seen=;',
@@ -85,6 +91,7 @@ export const PULL_COMMAND = [
   'echo "@root $p";',
   `for f in "$p"/${ROUND_DIR}/q-*.json; do [ -f "$f" ] && { cat "$f"; echo; }; done;`,
   `for f in "$p"/${ROWS_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ROW_LINE}'; cat "$f"; echo; }; done;`,
+  `for f in "$p"/${ENTRIES_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ENTRY_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${LINES_LEFT_DIR}/*${INBOX_SUFFIX}; do [ -f "$f" ] && { printf '${LINE_LINE}%s ' "\${f##*/}"; cat "$f"; echo; }; done;`,
   'done; true',
 ].join(' ')
@@ -106,13 +113,13 @@ export function inboxScript(root: string, name: string, line: string, sub = INBO
   return `mkdir -p ${quoted(dir)} && printf '%s\\n' ${quoted(line)} > ${quoted(`${dir}/.tmp-${name}`)} && mv ${quoted(`${dir}/.tmp-${name}`)} ${quoted(`${dir}/${name}`)}\n`
 }
 
-// What a read of a machine gives: its roots, each object, each row and each line left with the root
-// it was read under, and how many lines under a root were no object (a file being written, or no JSON).
+// What a read of a machine gives: its roots, each object, each row, each entry and each line left
+// with the root it was read under, and how many lines under a root were no object (a file being written, or no JSON).
 type Read = { root: string; object: Record<string, unknown> }
 type Left = { root: string; name: string; text: string }
-export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; lines: Left[]; unreadable: number }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; entries: Read[]; lines: Left[]; unreadable: number }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], rows: [], lines: [], unreadable: 0 }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], entries: [], lines: [], unreadable: 0 }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (line.startsWith('@root /')) {
@@ -127,10 +134,11 @@ export function pulledObjects(stdout: string): Pulled {
       else pulled.unreadable++
       continue
     }
-    const row = line.startsWith(ROW_LINE)
+    const head = [ROW_LINE, ENTRY_LINE].find(marker => line.startsWith(marker)) ?? ''
     try {
-      const object: unknown = JSON.parse(row ? line.slice(ROW_LINE.length) : line)
-      if (object !== null && typeof object === 'object' && !Array.isArray(object)) (row ? pulled.rows : pulled.objects).push({ root, object: object as Record<string, unknown> })
+      const object: unknown = JSON.parse(line.slice(head.length))
+      const into = head === ROW_LINE ? pulled.rows : head === ENTRY_LINE ? pulled.entries : pulled.objects
+      if (object !== null && typeof object === 'object' && !Array.isArray(object)) into.push({ root, object: object as Record<string, unknown> })
       else pulled.unreadable++
     } catch {
       pulled.unreadable++
@@ -288,6 +296,10 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
     // The object as its owner pushes it (remote-asked.ts replicate): no push state, no delivery.
     const { replica: _replica, delivery: _delivery, ...pushed } = object
     await receiveAsked($, sshAddress(machine), pushed, () => pulls.acked.set(key, answers))
+  }
+  // The closing proposals last: entering one redraws the deck, which reads the sessions here.
+  for (const { object } of pulled.entries) {
+    await enterLeftEntry($, machine, object).catch((err: unknown) => logLine($, 'supervision', `an entry left on ${machine} was not entered: ${messageOf(err)}`))
   }
 }
 
