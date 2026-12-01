@@ -87,10 +87,14 @@ type Setup = {
   reload?: { exitCode: number; stdout: string; stderr: string }
   // His words holding the succession of `Orch: belt`.
   hold?: string
+  // The commit a module of the session, since replaced, already asked a reload for.
+  asked?: string
 }
 
-function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: string[][] } {
+function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: string[][]; commands: string[] } {
   const written: string[] = []
+  // The host's commands the hooks asked for.
+  const commands: string[] = []
   // Every other command the hooks ran, as argv.
   const ran: string[][] = []
   const env: Record<string, string> = { HOME, ORCHESTRATOR_HOST_CLI: '/usr/local/bin/host', ...(setup.env ?? {}) }
@@ -113,6 +117,7 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
           return setup.measure
         }
         if (p === '/cfg/deploys/lounisbou/installed.json' && setup.installed !== undefined) return setup.installed
+        if (p.includes('/store/reloads/') && setup.asked !== undefined) return `${setup.asked}\n`
         if (p === `${succession}/Orch: belt.hold.json` && setup.hold !== undefined) return JSON.stringify({ v: 1, words: setup.hold, at: 'T' })
         throw new Error(`unread: ${p}`)
       },
@@ -159,14 +164,20 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
         return { exitCode: 0, stdout: '', stderr: '' }
       },
     },
+    command: { run: async (asked: { command: string }) => { commands.push(asked.command); return {} } },
   })
-  return { dollar, written, ran }
+  return { dollar, written, ran, commands }
 }
 
 // The hooks the guards register; their .catch nets are kept apart — the body's own catch is what
 // the wiring tests.
 function mounted(): Array<Captured<World>> {
   return capture<World>(on => registerGuards(on))
+}
+
+// The turn's end, as the guards' own hook on it takes it.
+async function complete(hooks: ReadonlyArray<Captured<World>>, dollar: World, e: { agentId?: string } = {}) {
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, e, async x => x)
 }
 
 async function submit(hooks: ReadonlyArray<Captured<World>>, dollar: World, e: Prompt = { text: 'go', origin: { kind: 'user' } }) {
@@ -313,20 +324,54 @@ const DIRS_OF = (installed: string) => ({ ownDir: `/cfg/deploys/lounisbou/${RUNN
 const LIVED = JSON.stringify({ context_tokens: 170000, context_window: 1000000, context_percent: 17, model: 'a-model', updated_at: 't' })
 const YOUNG = JSON.stringify({ context_tokens: 40000, context_window: 1000000, context_percent: 4, model: 'a-model', updated_at: new Date().toISOString(), start: { tokens: 1, at: new Date().toISOString(), brief: null, brief_bytes: null } })
 
-test('a coordinator is told of a newer installed commit once, then of the next one', async () => {
+// The operator, 2026-12-01, of the sessions left on a version a deploy had replaced: « on peut pas déclencher
+// automatiquement les reload-plugins même ? ». The host runs the reload once the session is idle.
+test("a newer installed commit is loaded by a reload asked at the turn's end, once a commit, whatever the session's role", async () => {
+  for (const launchName of ['Coord: belt', 'Orch: belt', 'Audit: belt']) {
+    const setup: Setup = { root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName, measure: LIVED }
+    const { dollar, commands, written } = fakeDollar(setup)
+    const handlers = mounted()
+    expect((await submit(handlers, dollar)).context).toBeUndefined()
+    expect(commands).toEqual([])
+    // A subagent's turn end asks nothing: the session's own does.
+    await complete(handlers, dollar, { agentId: 'a-sub' })
+    expect(commands).toEqual([])
+    await complete(handlers, dollar)
+    await complete(handlers, dollar)
+    expect(commands).toEqual(['reload-plugins'])
+    expect(written.some(line => line.includes(`reload asked: commit ${INSTALLED.slice(0, 7)} of the plugins is installed and this session runs ${RUNNING.slice(0, 7)}`))).toBe(true)
+  }
+})
+
+test('a reload that left the module in place is told at the next prompt, once, and the next commit is asked again', async () => {
   const setup: Setup = { root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt', measure: LIVED }
-  const { dollar } = fakeDollar(setup)
+  const { dollar, commands } = fakeDollar(setup)
   const handlers = mounted()
-  expect((await submit(handlers, dollar)).context).toEqual([versionAnnouncement({ own: RUNNING, installed: INSTALLED, ...DIRS_OF(INSTALLED) }, 'coordinator', DEPLOYED)])
+  await submit(handlers, dollar)
+  await complete(handlers, dollar)
+  expect((await submit(handlers, dollar)).context).toEqual([versionAnnouncement({ own: RUNNING, installed: INSTALLED })])
   expect((await submit(handlers, dollar)).context).toBeUndefined()
   const next = 'c'.repeat(40)
   setup.installed = installedState(next, INSTALLED, RUNNING)
-  expect((await submit(handlers, dollar)).context).toEqual([versionAnnouncement({ own: RUNNING, installed: next, ...DIRS_OF(next) }, 'coordinator', DEPLOYED)])
+  expect((await submit(handlers, dollar)).context).toBeUndefined()
+  await complete(handlers, dollar)
+  expect(commands).toEqual(['reload-plugins', 'reload-plugins'])
 })
 
-// An orchestrator keeps its version to its context gate: a newer install alone gives it no hand-over
-// line, install after install. Once its generation has lived, its home servers still read the installed conf.
-test('a newer installed commit alone gives an orchestrator no hand-over line, commit after commit', async () => {
+test('a commit a replaced module already asked a reload for is told, and not asked again', async () => {
+  const setup: Setup = { root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Orch: belt', measure: LIVED, asked: INSTALLED }
+  const { dollar, commands } = fakeDollar(setup)
+  const handlers = mounted()
+  const seen = (await submit(handlers, dollar)).context ?? []
+  expect(seen).toEqual([versionAnnouncement({ own: RUNNING, installed: INSTALLED })])
+  expect(seen[0]).toContain('`/reload-plugins` typed in this tab loads it')
+  await complete(handlers, dollar)
+  expect(commands).toEqual([])
+})
+
+// A newer install gives an orchestrator no line, install after install. Once its generation has lived, its home
+// servers read the installed conf.
+test('a newer installed commit alone gives an orchestrator no line, commit after commit', async () => {
   const setup: Setup = { root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Orch: belt', measure: LIVED }
   const { dollar, ran } = fakeDollar(setup)
   const handlers = mounted()
@@ -367,7 +412,7 @@ test('an orchestrator at its context gate is told to succeed whatever is install
   expect(seen[0]).not.toContain('NEWER VERSION')
 })
 
-// The home servers read the installed commit's tmux conf when a session sees it (a coordinator is also told, an orchestrator never): the installed
+// The home servers read the installed commit's tmux conf when a session sees it: the installed
 // commit's own launcher reloads them, the session's older one would read its own conf again.
 const RELOAD = (installed: string) => [`/cfg/deploys/lounisbou/${installed}/plugins/orchestrator/skills/iterm-agents/scripts/iterm-agent.sh`, 'home-reload']
 
@@ -381,10 +426,13 @@ test('a session that sees a newer commit has every home server reload that commi
   expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(1)
 })
 
-test('a reload that fails is said in the log, and the coordinator\'s notice is given all the same', async () => {
+test('a home reload that fails is said in the log, and the plugins are reloaded all the same', async () => {
   const setup: Setup = { root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt', reload: { exitCode: 1, stdout: 'home-reload: orch-x not reloaded: no server running\n', stderr: '' } }
-  const { dollar, written } = fakeDollar(setup)
-  expect((await submit(mounted(), dollar)).context).toEqual([versionAnnouncement({ own: RUNNING, installed: INSTALLED, ...DIRS_OF(INSTALLED) }, 'coordinator', DEPLOYED)])
+  const { dollar, written, commands } = fakeDollar(setup)
+  const handlers = mounted()
+  expect((await submit(handlers, dollar)).context).toBeUndefined()
+  await complete(handlers, dollar)
+  expect(commands).toEqual(['reload-plugins'])
   expect(written.some(line => line.includes(`the home servers did not all reload ${INSTALLED.slice(0, 7)}'s conf: home-reload: orch-x not reloaded: no server running`))).toBe(true)
 })
 
@@ -394,34 +442,44 @@ test('a session that does not see the newer commit reloads no home server', asyn
   expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toEqual([])
 })
 
-test('a newer commit that changes no runtime file of a loaded plugin is not told to a coordinator, the next one that does is', async () => {
+test('a newer commit that changes no runtime file of a loaded plugin asks no reload, the next one that does asks one', async () => {
   const setup: Setup = {
     root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt',
     diff: { exitCode: 1, stdout: `Files /cfg/deploys/lounisbou/${RUNNING}/plugins/orchestrator/README.md and /cfg/deploys/lounisbou/${INSTALLED}/plugins/orchestrator/README.md differ\n` },
   }
-  const { dollar } = fakeDollar(setup)
+  const { dollar, commands } = fakeDollar(setup)
   const handlers = mounted()
   expect((await submit(handlers, dollar)).context).toBeUndefined()
+  await complete(handlers, dollar)
   setup.diff = { exitCode: 0, stdout: '' }
   expect((await submit(handlers, dollar)).context).toBeUndefined()
+  await complete(handlers, dollar)
+  expect(commands).toEqual([])
   const next = 'c'.repeat(40)
   setup.installed = installedState(next, INSTALLED, RUNNING)
   delete setup.diff
-  expect((await submit(handlers, dollar)).context).toEqual([versionAnnouncement({ own: RUNNING, installed: next, ...DIRS_OF(next) }, 'coordinator', DEPLOYED)])
-})
-
-test('a comparison that cannot be made gives a coordinator the notice', async () => {
-  const { dollar } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt', diff: { exitCode: 2, stdout: '' } })
-  expect((await submit(mounted(), dollar)).context).toEqual([versionAnnouncement({ own: RUNNING, installed: INSTALLED, ...DIRS_OF(INSTALLED) }, 'coordinator', DEPLOYED)])
-})
-
-test('a /clear starts the memo over: the new coordinator session is told of the newer commit too', async () => {
-  const { dollar } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt' })
-  const handlers = mounted()
-  expect((await submit(handlers, dollar)).context).toHaveLength(1)
   expect((await submit(handlers, dollar)).context).toBeUndefined()
+  await complete(handlers, dollar)
+  expect(commands).toEqual(['reload-plugins'])
+})
+
+test('a comparison that cannot be made asks the reload', async () => {
+  const { dollar, commands } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt', diff: { exitCode: 2, stdout: '' } })
+  const handlers = mounted()
+  await submit(handlers, dollar)
+  await complete(handlers, dollar)
+  expect(commands).toEqual(['reload-plugins'])
+})
+
+test('a /clear starts the memo over: the new coordinator session sees the newer commit too', async () => {
+  const { dollar, ran } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt' })
+  const handlers = mounted()
+  await submit(handlers, dollar)
+  await submit(handlers, dollar)
+  expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(1)
   dollar.session.id = async () => 's-two'
-  expect((await submit(handlers, dollar)).context).toHaveLength(1)
+  await submit(handlers, dollar)
+  expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(2)
 })
 
 test('a session running the installed commit, an agent, and a session with no readable state file are told nothing', async () => {

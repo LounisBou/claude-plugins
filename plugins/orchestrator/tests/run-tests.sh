@@ -15432,6 +15432,10 @@ check "no role but an agent loses the four only an orchestrator calls: orchestra
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leanset | grep -c 'declare_wait')|$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | leanset | grep -c 'declare_wait')|$(crdl --coordinator-successor --title 'Coord: ops' | leanset | grep -c 'declare_wait')|$(audl --auditor --title 'Audit: tm' | leanset | grep -c 'declare_wait')"
 check "--keep-tool brings one of the four back to an agent" "$LEANBASE mcp__orchestrator__supervision mcp__orchestrator__settle mcp__orchestrator__declare_wait $LEANIMPL" \
   "$(leanl --title 'Agent: x' --keep-tool mcp__orchestrator__review | leanset)"
+# Seen 2026-12-01: on a head its orchestrator pushed itself, a review session could record no verdict.
+check "a review session keeps the review tool, an implementer named after one does not" \
+  "$LEANBASE mcp__orchestrator__supervision mcp__orchestrator__settle mcp__orchestrator__declare_wait $LEANIMPL|$LEANBASE $LEANAGENT" \
+  "$(leanl --title 'Agent: review 235 r1' | leanset)|$(leanl --title 'Agent: reviewrecord' | leanset)"
 check "the coordinator's successor keeps the four and loses the review tools" "$LEANBASE $LEANWATCH" \
   "$(crdl --coordinator-successor --title 'Coord: ops' | leanset)"
 check "a successor keeps the four and loses the four servers, as an orchestrator does" "$LEANBASE $LEANORCH" \
