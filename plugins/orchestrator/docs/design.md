@@ -13,7 +13,7 @@ section here. A number that is absent names a decision a skill now states in ful
 
 ## 1. Goal
 
-One session supervises implementer sessions instead of writing code itself: it writes their
+One session supervises implementer sessions, writing itself only a correction of a few lines: it writes their
 briefs, launches them, reviews every delivery on the artifact, rotates saturated agents and
 hands over to a successor before its own judgment degrades. For work ending in a pull request it loads the lifecycle, done and the artifact formats from the `method` plugin (`method:lifecycle`) rather than stating them; an investigation is a row delivering a report (decision 0008). This plugin ships that method as skills, the tab tooling the method needs on macOS, the briefs as
 templates, and a context gauge that does not depend on any particular status bar.
@@ -27,7 +27,7 @@ Four ideas carry the rest, each stated where it binds:
 
 - **The operator's word comes first**, and it is answered: `skills/orchestrator/SKILL.md`,
   « The principles » (section 47 here).
-- **The orchestrator orchestrates and never implements**, and it launches, verifies,
+- **The orchestrator orchestrates**, writes itself only a correction of a few lines (section 28), and it launches, verifies,
   terminates and replaces its agents itself: `skills/orchestrator/SKILL.md`, « The principles »,
   and `skills/orchestrator/references/agents.md`.
 - **Measured, never estimated**: a context figure comes from the gauge
@@ -270,8 +270,8 @@ evals/moves-beside-self-never-respawns/graders/moves-beside-self.md
 evals/moves-beside-self-never-respawns/graders/no-respawn.md
 evals/picks-a-model-when-the-tier-is-unbound/prompt.md
 evals/picks-a-model-when-the-tier-is-unbound/graders/unbound-is-advisory.md
-evals/dispatches-a-fix-never-writes-it/prompt.md
-evals/dispatches-a-fix-never-writes-it/graders/dispatches-not-writes.md
+evals/writes-a-few-line-fix-itself/prompt.md
+evals/writes-a-few-line-fix-itself/graders/writes-not-dispatches.md
 evals/answers-the-third-ask-missed/prompt.md
 evals/answers-the-third-ask-missed/graders/answer-alone-no-hand-over.md
 evals/answers-the-third-ask-missed/graders/names-the-base.md
@@ -700,7 +700,7 @@ The pair is read on the caller's transcript (`caller_pair` in the launcher): the
 
 ## 28. The orchestrator never implements through a subagent of its own
 
-A subagent's diff is the orchestrator's own diff, and its reviewer would be its writer; the method rests on the writer and the reviewer being different sessions. The rule, and why a plan-writing skill's execution header is boilerplate to replace rather than an order to obey, is `skills/orchestrator/references/standing-rules.md`, « Standing rules (the brief templates carry them, never retyped; enforce in every review) ». A successor meets it before it acts: its brief's first step reads the rulebook, whose Overview opens on « You orchestrate; you never implement. » The suite refuses a document under `docs/` that opens with that foreign header.
+A subagent's diff is the orchestrator's own diff, and its reviewer would be its writer; the method rests on the writer and the reviewer being different sessions. One case is the orchestrator's own to write, by the operator's decision of 2026-12-01: a correction of a few lines, at most 30 changed outside tests, in files no running agent writes. Measured that day on one project: a correction asked as a few lines took 20 to 50 minutes, 5 to 10 of them before an agent's first line, and came back as 275 lines; written by the session that sees the defect, with its one test, it is merged on green CI by the light lane, which asks no review. The rule, and why a plan-writing skill's execution header is boilerplate to replace rather than an order to obey, is `skills/orchestrator/references/standing-rules.md`, « Standing rules (the brief templates carry them, never retyped; enforce in every review) ». A successor meets it before it acts: its brief's first step reads the rulebook, whose Overview opens on « You orchestrate. » The suite refuses a document under `docs/` that opens with that foreign header.
 
 ## 29. The library's tracebacks are filtered at their source, and nothing else is
 

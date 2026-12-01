@@ -1,6 +1,6 @@
 # orchestrator
 
-One session supervises implementer sessions instead of writing code itself:
+One session supervises implementer sessions, writing itself only a correction of a few lines:
 it writes their briefs, reviews every delivery on the artifact rather than on
 the report, rotates saturated agents, and hands over to a successor before its
 own judgment degrades. This plugin packages that method, the terminal tab
@@ -215,7 +215,7 @@ next read. A new `at` alone is no reason to write the file again.
 
 ## The method in five lines
 
-1. You orchestrate; you never implement. Implementers run in separate sessions, one agent, one phase, one draft PR stacked on the previous phase's branch head. Merges are never awaited.
+1. You orchestrate. A correction of a few lines (at most 30 changed outside tests) you write yourself, at once, with no agent; anything larger goes to implementers, which run in separate sessions, one agent, one phase, one draft PR stacked on the previous phase's branch head. Merges are never awaited.
 2. Every brief is a file the fresh session can open, with contracts verbatim, a non-goals list ending in "STOP and ask", and state-verification commands.
 3. Review on evidence: diff it yourself, re-run the one command that decides the verdict, treat every claim — cleanup claims included — as a claim. Heavy reading goes to a review session spawned for the round (its readers sized by you, from its own reading to several lenses, and it reports once); the verdict stays with you, and the module closes the session once it is recorded.
 4. Context is a gate: never dispatch a phase to an agent past it; an agent crossing it mid-work goes on until its work is delivered. Rotation, a resume brief for a fresh session, is for an agent the host stopped or one that no longer advances.

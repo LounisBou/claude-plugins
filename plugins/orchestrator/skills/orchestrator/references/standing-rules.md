@@ -21,5 +21,5 @@
 
 ### Commands and delegates
 
-- **The orchestrator never implements through a subagent of its own either.** Not the host's agent tool, not a plan-execution skill (`superpowers:subagent-driven-development`, `superpowers:executing-plans`): a subagent's diff is the orchestrator's own diff, and its reviewer would be its writer. A plan written with a plan-writing skill opens with a header ordering exactly that (« For agentic workers: REQUIRED SUB-SKILL … »): it is that template's boilerplate, not a directive to an orchestrator — replace it with the orchestrator's header when you write the plan, ignore it when you read one.
+- **The orchestrator never implements through a subagent of its own**: not the host's agent tool, not a plan-execution skill (`superpowers:subagent-driven-development`, `superpowers:executing-plans`). The header a plan-writing skill puts on a plan (« For agentic workers: REQUIRED SUB-SKILL … ») is boilerplate, not a directive: replace it when you write the plan, ignore it when you read one.
 - **Agents do not stop between steps to report one done.** The user arbitrates SCOPE, never cadence; a stop is one the plan names (an anomaly needing sign-off, a gate the agent cannot repair inside its scope).
