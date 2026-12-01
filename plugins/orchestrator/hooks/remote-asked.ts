@@ -4,10 +4,10 @@
 // on the event line (`asked`, remote-round.ts), which keeps it as a replica (the object with its
 // `origin`) for the pane, and acknowledges it by its `seq`. The operator's answer given on the
 // replica, in the pane or by the coordinator's `settle`, travels back as a `reply`: the owner applies
-// it while the question is open and acknowledges it, or, settled first in its own tab, acknowledges
-// it `already` and pushes its own state again. A push or a reply not acknowledged is sent again
-// every ANSWER_RESEND_MS, ANSWER_SENDS times in all, then failed, said in the log and, for a reply,
-// in the pane. A push that failed with its last send reaching nobody (refused, or thrown), the
+// it while the question is open and acknowledges it, or, settled first in its own tab, pushes its own
+// state again and acknowledges it, `already` when it was closed with other words. A push or a reply
+// not acknowledged is sent again every ANSWER_RESEND_MS, ANSWER_SENDS times in all, then failed, said
+// in the log and, for a reply, in the pane. A push that failed with its last send reaching nobody (refused, or thrown), the
 // question open or closed, is tried again every UNREACHED_RETRY_MS, and one that is delivered starts
 // its sends over; one delivered and never acknowledged stays failed.
 // A reply's address may be gone while its asker's name runs on: a reply refused or not
@@ -333,9 +333,12 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       const dropped = unheard && asked.status === 'open' && held!.answer !== null
         ? { text: held!.answer.text, at: held!.answer.at } : undefined
       const given = held?.answer ?? held?.delivery?.dropped
-      // Closed by its owner with another answer while the one given here was on its way: that one lost.
-      const lost = settles && asked.status !== 'open' && !(asked.answer?.at === given?.at && asked.answer?.text === given?.text)
-      const applied = settles && !lost && asked.status !== 'open' && ssh
+      // Closed by its owner with other words while the answer given here was on its way: that one lost.
+      // The same words given twice differ by their `at`, and the owner applies whichever it reads first.
+      const lost = settles && asked.status !== 'open' && asked.answer?.text !== given?.text
+      // By session, the owner's acknowledgment says it, but a close the replica cannot send back (its
+      // asker's own) leaves no send to be acknowledged: it settles the answer itself.
+      const applied = settles && !lost && asked.status !== 'open' && (ssh || !REPLICA_ANSWERS.includes(asked.answer?.by ?? ''))
       const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
         : applied ? delivered(held!.delivery!) : dropped ? { ...held!.delivery!, dropped } : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked
@@ -408,8 +411,9 @@ export async function receiveAskedAck($: Held, from: string | null, ack: QAck): 
  * The operator's answer or the coordinator's withdrawal given on the replica's machine, received by
  * the owner: applied while the question is open (the new state pushed),
  * acknowledged, and told to its asker — this session's model, by the readable line that replaces the
- * marked one, or its asker's session by a message. Settled first here: acknowledged `already`, its
- * own state pushed again. The same reply received again is acknowledged again and told nowhere.
+ * marked one, or its asker's session by a message. Settled first here: its own state pushed again,
+ * acknowledged `already` when its words differ. The same reply received again is acknowledged again,
+ * and neither that nor a close with the same words is told anywhere.
  * A reply from any other address than the coordinator's is consumed, applied nowhere, acknowledged
  * to nobody.
  */
@@ -447,10 +451,12 @@ export async function receiveReply($: Held, from: string, id: string, seq: numbe
   }
   if (done === null) {
     const again = was.answer?.at === reply.at && was.answer.text === reply.text && was.answer.by === reply.by
+    // The words of the close here, whenever and by whomever given: the reply's answer is the one held.
+    const same = was.answer?.text === reply.text
     if (!again) await replicate($, was)
-    await ack($, from, { id, seq, of: 'reply', ...(again ? {} : { already: true as const }) })
-    if (!again) await logLine($, 'question', `a remote reply to ${id} crossed its close here: said already answered`)
-    return { consumed: again ? 'orchestrator: a remote reply received already, acknowledged again' : 'orchestrator: a remote reply to a question settled here first, said already answered' }
+    await ack($, from, { id, seq, of: 'reply', ...(same ? {} : { already: true as const }) })
+    if (!same) await logLine($, 'question', `a remote reply to ${id} crossed its close here: said already answered`)
+    return { consumed: same ? 'orchestrator: a remote reply received already, acknowledged again' : 'orchestrator: a remote reply to a question settled here first, said already answered' }
   }
   await logLine($, 'question', `${id} ${done.status} on the coordinator's machine by ${reply.settler}`)
   await replicate($, done)
@@ -492,8 +498,10 @@ export async function receiveReplyAck($: Held, from: string | null, fromName: st
         && !(from !== null && fromName !== null && !DELIVERY_ADDRESS.test(now.origin.address) && bare(fromName) === bare(now.sender.name))
       if (foreign) return undefined
       const state = now?.delivery?.state
-      // A failure said « already answered » stays: no plain acknowledgment answers a reply its owner did not apply.
+      // A failure said « already answered » stays: the owner's close held other words.
       if (now === null || now.origin === undefined || (state !== 'pending' && state !== 'sent' && state !== 'failed') || (state === 'failed' && now.delivery!.reason === ALREADY_ANSWERED && !ack.already)) return undefined
+      // A question reopened takes its next answer at a newer seq: the first one's acknowledgment is not its own.
+      if (ack.seq < (now.delivery!.seq ?? 0)) return undefined
       const { reason: _reason, refused: _refused, ...delivery } = now.delivery!
       taken = true
       const at = new Date().toISOString()
@@ -620,7 +628,7 @@ export async function sendReply($: Replying, id: string, at?: string): Promise<s
   const refusal = reason === null ? {} : { reason, refused: { to, sends: was.refused?.to === to ? was.refused.sends + 1 : 1 } }
   const delivery = {
     state: 'sent' as const, at: new Date().toISOString(), attempts: moved ? 1 : Math.min(was.attempts + 1, ANSWER_SENDS), ...refusal,
-    tried: [...tried], ...(was.again ? { again: true as const } : {}),
+    tried: [...tried], ...(was.again ? { again: true as const } : {}), ...givenSeq(was),
   }
   try {
     await updateOver(storeIo($), path, current => {
@@ -662,7 +670,7 @@ export async function resendReplies($: Replying, now: number = Date.now()): Prom
       await updateOver(storeIo($), await pathOf($, entry.id), current => {
         const read = current === undefined ? null : parseAsked(current)
         written = read?.delivery?.state === delivery.state && read.delivery.attempts === delivery.attempts
-        const kept = delivery.tried === undefined ? {} : { tried: delivery.tried }
+        const kept = { ...(delivery.tried === undefined ? {} : { tried: delivery.tried }), ...givenSeq(delivery) }
         return written ? `${JSON.stringify({ ...read, delivery: { state: 'failed', at: new Date().toISOString(), attempts: delivery.attempts, reason, ...kept } })}\n` : undefined
       })
       if (!written) continue
@@ -690,7 +698,7 @@ async function sendAgain($: Replying, entry: Asked): Promise<void> {
     const read = current === undefined ? null : parseAsked(current)
     const was = read?.delivery
     written = was?.state === 'failed' && was.at === delivery.at && was.cleared === undefined
-    return written ? `${JSON.stringify({ ...read, delivery: { state: 'pending', at: new Date().toISOString(), attempts: 0, tried: was!.tried ?? [origin.address], again: true } })}\n` : undefined
+    return written ? `${JSON.stringify({ ...read, delivery: { state: 'pending', at: new Date().toISOString(), attempts: 0, tried: was!.tried ?? [origin.address], again: true, ...givenSeq(was!) } })}\n` : undefined
   })
   if (!written) return
   await logLine($, 'question', `the answer to ${entry.id} is sent again to ${entry.sender.name} on ${origin.machine}, at ${live}`)
@@ -708,6 +716,11 @@ async function sendLine($: Host<'env' | 'fs' | 'process' | 'session'>, to: strin
   if (!SSH_ADDRESS.test(to)) return $.session.send({ to, text })
   const reason = await sendOverSsh($, to, text, id)
   return reason === null ? { isDelivered: true } : { isDelivered: false, reason }
+}
+
+// The seq a replica's answer was given at, kept by every delivery rebuilt for it.
+function givenSeq(was: NonNullable<Asked['delivery']>): { seq?: number } {
+  return was.seq === undefined ? {} : { seq: was.seq }
 }
 
 // A delivery written delivered, the refusal it kept dropped, as an acknowledgment writes it.
