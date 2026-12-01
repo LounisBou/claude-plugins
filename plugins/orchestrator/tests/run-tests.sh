@@ -15700,12 +15700,31 @@ E2E_NAMES=$(e2e_plugin_args "$ROOT" "$WORK/e2e-copies" && printf '%s\n' "${E2E_P
 check "the E2E host loads the module and each plugin its manifest depends on, from this repository" \
   "orchestrator,$(jq -r '[.dependencies[].name] | join(",")' "$ROOT/.claude-plugin/plugin.json")" "$E2E_NAMES"
 e2e_plugin_args "$ROOT" "$WORK/e2e-copies"
-check "each of them is passed to the host as a --plugin-dir folder, the dependencies as copies outside the repository" "yes|2" \
+check "each of them is passed to the host as a --plugin-dir folder, the module under test and its dependencies as copies outside the repository" "yes|3" \
   "$([ "$(printf '%s\n' "${E2E_PLUGIN_ARGS[@]}" | grep -c '^--plugin-dir$')" -eq $(( ${#E2E_PLUGIN_ARGS[@]} / 2 )) ] && echo yes || echo no)|$(printf '%s\n' "${E2E_PLUGIN_ARGS[@]}" | grep -c "^$WORK/e2e-copies/")"
 mkdir -p "$WORK/e2e-dep/.claude-plugin"
 echo '{"name":"lonely","dependencies":[{"name":"absent","marketplace":"acme"}]}' > "$WORK/e2e-dep/.claude-plugin/plugin.json"
 check "a dependency that is no sibling folder refuses, never a host that loads nothing" "1|refused: the plugin depends on 'absent'" \
   "$(e2e_plugin_args "$WORK/e2e-dep" "$WORK/e2e-copies" 2>"$WORK/e2e-dep.err"; echo $?)|$(cut -c1-39 "$WORK/e2e-dep.err")"
+# tmux-e2e.sh loaded the plugin under test in place: a host writes into each folder it loads, and a
+# run left the checkout an ignored typings link into its removed sandbox, on which a copy that
+# follows links and the plugin's own typecheck fall (2026-12-01).
+mkdir -p "$WORK/e2e-tree/plugins/under/.claude-plugin" "$WORK/e2e-tree/plugins/dep/.claude-plugin"
+echo '{"name":"under","dependencies":[{"name":"dep","marketplace":"acme"}]}' > "$WORK/e2e-tree/plugins/under/.claude-plugin/plugin.json"
+echo '{"name":"dep"}' > "$WORK/e2e-tree/plugins/dep/.claude-plugin/plugin.json"
+e2e_tree() { (cd "$WORK/e2e-tree/plugins" && find . | sort | paste -sd' ' -); }
+E2E_TREE=$(e2e_tree)
+e2e_plugin_args "$WORK/e2e-tree/plugins/under" "$WORK/e2e-tree/copies"
+for d in "${E2E_PLUGIN_ARGS[@]}"; do
+  [ "$d" = --plugin-dir ] && continue
+  mkdir -p "$d/.claude-plugin/types/dep" && ln -sf "$d/../dep/index.d.ts" "$d/.claude-plugin/types/dep/index.d.ts" && : > "$d/tsconfig.json"
+done
+check "what a host writes in the folders it is passed leaves the checkout as it was, the plugin under test's folder included" \
+  "$E2E_TREE" "$(e2e_tree)"
+check "the folder a run takes its scripts from is the copy its host loads first" \
+  "$WORK/e2e-tree/copies/under|$WORK/e2e-tree/copies/under" "${E2E_PLUGIN_ROOT:-}|${E2E_PLUGIN_ARGS[1]}"
+check "tmux-e2e.sh and pane-e2e.sh run from that copy, and tmux-e2e.sh's host loads no folder of the checkout" "1|1|1|0" \
+  "$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/tmux-e2e.sh")|$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/pane-e2e.sh")|$(grep -c '^exec .*--setting-sources project\$PLUGIN_DIRS ' "$ROOT/tests/tmux-e2e.sh")|$(grep -c -- '--plugin-dir "\$ROOT"' "$ROOT/tests/tmux-e2e.sh")"
 E2E_HEAD=$' ▐▛███▛█   Claude Code v9.9.9\n▝▜██████▀  Model 1 · Claude %s\n ▝▝   ▝▝   /tmp/x'
 banner() { printf "$E2E_HEAD" "$1"; }
 check "a subscription banner is accepted whatever its plan: Max, Ultra, Pro, Team" "0|0|0|0" \
@@ -15718,6 +15737,45 @@ check "ORCHESTRATOR_E2E_PLAN, when set, names the one plan accepted" "0|1" \
   "$(e2e_banner_ok Claude Ultra "$(banner Ultra)"; echo $?)|$(e2e_banner_ok Claude Max "$(banner Ultra)"; echo $?)"
 check "pane-e2e.sh starts both of its hosts with the module's dependencies, and names no plan by default" "2|0|0" \
   "$(grep -c '"\${E2E_PLUGIN_ARGS\[@\]}" --name' "$ROOT/tests/pane-e2e.sh")|$(grep -c -- '--plugin-dir "\$ROOT"' "$ROOT/tests/pane-e2e.sh")|$(grep -c 'ORCHESTRATOR_E2E_PLAN:-Max' "$ROOT/tests/pane-e2e.sh")"
+
+# tmux-e2e.sh's second turn fell on a reply that dropped a word: haiku answered « e2e-again » for the
+# words « e2e one again », in a turn over within a second (2026-12-01). The pane stands in for the
+# host's: the first turn's reply is on it already, itself a cut of the second's word, and each turn
+# asked adds its prompt then what it shows: reply lines, an error's line or nothing.
+ASKED_PROMPT='❯ Reply with these words joined by hyphens: e2e one again. Do not use any tool.'
+asked_twice() { # <state of the window at the wait's end> <what a turn shows>...: `<exit>|<asked again>|<retry lines>`
+  (
+    state=$1; shift
+    shown=("$@"); screen=$'⏺ e2e-one\n'"$ASKED_PROMPT"$'\n'"$1"; turns=0
+    screen_of() { printf '%s\n' "$screen"; }
+    wait_reply() { screen_of "$1" | grep -qi "^⏺.*$2"; }
+    state_is() { [ "$state" = "$2" ]; }
+    ask() { turns=$((turns + 1)); screen="$screen"$'\n'"$ASKED_PROMPT"$'\n'"${shown[$turns]:-}"; }
+    e2e_reply_asked_twice %1 E2E-ONE-AGAIN 90 > "$WORK/e2e-asked.out"; rc=$?
+    echo "$rc|$turns|$(grep -c 'asked once more' "$WORK/e2e-asked.out")"
+  )
+}
+check "a turn ended on a reply that drops a word is asked once more, said on the output, and the word then read" \
+  "0|1|1" "$(asked_twice idle '⏺ e2e-again' '⏺ e2e-one-again')"
+check "a reply carrying the word is not asked again" "0|0|0" "$(asked_twice idle '⏺ e2e-one-again')"
+check "two replies without the word fall: never a third ask, never a looser word" \
+  "1|1|1" "$(asked_twice idle '⏺ e2e-again' '⏺ e2e-again' '⏺ e2e-one-again')"
+check "a turn still running at the end of the wait is not asked again, whatever its reply holds so far" \
+  "1|0|0" "$(asked_twice busy '⏺ e2e-one' '⏺ e2e-one-again')"
+check "a turn that ended with no reply falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '' '⏺ e2e-one-again')"
+check "a turn that ended on an error's line falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '  ⎿  API Error: 529 overloaded_error' '⏺ e2e-one-again')"
+check "a reply ending on other words, a refusal among them, falls, never asked again" \
+  "1|0|0" "$(asked_twice idle $'⏺ e2e-again\n⏺ I cannot do that.' '⏺ e2e-one-again')"
+check "a reply with a word missing and the others out of order falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '⏺ again-e2e' '⏺ e2e-one-again')"
+check "the word whole is no dropped word, and without the turn's prompt no reply is read as its own" "1|1" \
+  "$(printf '%s\n⏺ e2e-one-again\n' "$ASKED_PROMPT" | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)|$(printf '⏺ e2e-again\n' | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)"
+check "a reply to an earlier asking of the same words is not read as the latest one's" "1" \
+  "$(printf '%s\n⏺ e2e-again\n%s\n' "$ASKED_PROMPT" "$ASKED_PROMPT" | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)"
+check "tmux-e2e.sh waits for its second turn through that wait" "1" \
+  "$(grep -c '^if e2e_reply_asked_twice "\$ONE_PANE" E2E-ONE-AGAIN 90; then' "$ROOT/tests/tmux-e2e.sh")"
 
 echo
 [ -n "$failed" ] && printf '%s' "$failed"

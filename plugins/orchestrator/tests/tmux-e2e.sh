@@ -27,9 +27,10 @@
 # ORCHESTRATOR_TIER_LIGHT, and each is asked to reply with a fixed word.
 #
 # The hosts run with the user's settings left out (`--setting-sources project`, through a
-# wrapper the launcher is pointed at) and no MCP server, and with this checkout loaded as their
-# plugin, with the plugins its plugin.json depends on: the module it carries is what writes each
-# window's `@state`. Everything the launcher writes goes to the sandbox: its state
+# wrapper the launcher is pointed at) and no MCP server, and with this checkout's plugin loaded,
+# with the plugins its plugin.json depends on, all as copies in the sandbox, which the run's
+# scripts run from too: the module it carries is what writes each window's `@state`.
+# Everything the launcher writes goes to the sandbox: its state
 # (ORCHESTRATOR_STATE_DIR, the chain and the launch files among it) and the module's own files
 # (ORCHESTRATOR_MODULE_DIR). What the host itself keeps of a session it ran is its own
 # bookkeeping: the transcript directory of the sandbox's work path is removed at the end (copied
@@ -121,21 +122,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The host the launcher starts: the real one, without the user's settings. Without them it knows
-# no marketplace, so the plugins this one depends on (plugin.json's `dependencies`, siblings in
-# the monorepo) are loaded from their folders too: a plugin whose dependency is not installed
-# loads no module, and no `@state` is written. Copies in the sandbox: the host writes its type
-# files into each plugin folder it loads, which must not be the repository's.
-DEPDIRS=""
-DEPS=$(jq -r '.dependencies[].name' "$ROOT/.claude-plugin/plugin.json") && [ -n "$DEPS" ] \
-  || { echo "refused: no dependency read in plugin.json: the module would not load" >&2; exit 1; }
-for dep in $DEPS; do
-  case "$dep" in *[!a-z0-9-]*) echo "refused: the dependency name '$dep' is not a plugin folder's" >&2; exit 1 ;; esac
-  [ -d "$ROOT/../$dep" ] || { echo "refused: the plugin depends on $dep, which is not beside it" >&2; exit 1; }
-  mkdir -p "$SANDBOX/deps" && cp -R "$ROOT/../$dep" "$SANDBOX/deps/$dep" \
-    || { echo "refused: $dep could not be copied into the sandbox" >&2; exit 1; }
-  DEPDIRS="$DEPDIRS --plugin-dir $SANDBOX/deps/$dep"
-done
+# The host the launcher starts: the real one, without the user's settings, loading the copies
+# (tests/e2e-host.sh). From here on ROOT is the copy of the plugin under test: no host and no
+# script of the run writes in the checkout.
+e2e_plugin_args "$ROOT" "$SANDBOX/plugins" || exit 1
+ROOT=$E2E_PLUGIN_ROOT
+PLUGIN_DIRS=$(printf ' %q' "${E2E_PLUGIN_ARGS[@]}")
 WRAPPER="$SANDBOX/bin/${HOST##*/}"
 # No test session may come up in Remote Control, where the operator would see it: the wrapper
 # drops a --remote-control the launcher gives an orchestrator, and makes every launch carry
@@ -155,7 +147,7 @@ while [ \$n -gt 0 ]; do
   set -- "\$@" "\$a"
 done
 [ \$patched -eq 1 ] || set -- "\$@" --settings '{"remoteControlAtStartup":false}'
-exec "\$real" --setting-sources project --plugin-dir "$ROOT"$DEPDIRS "\$@"
+exec "\$real" --setting-sources project$PLUGIN_DIRS "\$@"
 WSH
 chmod +x "$WRAPPER"
 # The launcher's own trust record names the work directory; the host trusts it through BASE.
@@ -454,12 +446,12 @@ state_is() { # <pane> <state> <seconds>, polled every tenth of a second
 }
 if state_is "$ONE_PANE" idle 30; then FIRST_IDLE=idle; else FIRST_IDLE=$(state_of "$ONE_PANE"); fi
 check "the first turn left the agent's window idle" "idle" "$FIRST_IDLE"
-tm send-keys -t "$ONE_PANE" -l "$(prompt E2E-ONE-AGAIN)"
-tm send-keys -t "$ONE_PANE" Enter
+ask() { tm send-keys -t "$1" -l "$(prompt "$2")"; tm send-keys -t "$1" Enter; } # <pane> <word>
+ask "$ONE_PANE" E2E-ONE-AGAIN
 if state_is "$ONE_PANE" busy 30; then SECOND_BUSY=busy; else SECOND_BUSY=$(state_of "$ONE_PANE"); fi
 check "the window reads busy during the next turn" "busy" "$SECOND_BUSY"
-if wait_reply "$ONE_PANE" E2E-ONE-AGAIN 90; then AGAIN_REPLIED=1; else AGAIN_REPLIED=0; fi
-check "the agent answered the second turn" "1" "$AGAIN_REPLIED"
+if e2e_reply_asked_twice "$ONE_PANE" E2E-ONE-AGAIN 90; then AGAIN_REPLIED=1; else AGAIN_REPLIED=0; fi
+check "the agent answered the second turn, asked once more if its reply dropped a word" "1" "$AGAIN_REPLIED"
 if state_is "$ONE_PANE" idle 30; then SECOND_IDLE=idle; else SECOND_IDLE=$(state_of "$ONE_PANE"); fi
 check "the window reads idle after it" "idle" "$SECOND_IDLE"
 
