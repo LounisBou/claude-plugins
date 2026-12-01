@@ -151,8 +151,21 @@ def _set_readiness(owner, name, pr, state):
     return created, changed, names[wanted]
 
 
+def _carried_state(owner, name, pr):
+    """The readiness state the pull request carries: ready, not-ready, or none. Reads, writes nothing."""
+    carried = {
+        label["name"].lower()
+        for label in http.rest("GET", "/repos/%s/%s/issues/%s/labels" % (owner, name, pr), paginate=True)
+    }
+    if READY.lower() in carried:
+        return "ready"
+    return "not-ready" if NOT_READY.lower() in carried else "none"
+
+
 def pr_readiness(args):
     owner, name = repo.owner_repo()
+    if args.state is None:
+        return fmt.Lines(_carried_state(owner, name, args.pr))
     created, changed, _ = _set_readiness(owner, name, args.pr, args.state)
     return fmt.Lines("\n".join(created + [args.state + ("" if changed else " (unchanged)")]))
 
@@ -225,9 +238,9 @@ def register(subparsers):
     parser = subparsers.add_parser("labels-ensure", help="create the Ready and Not Ready labels when missing")
     parser.set_defaults(handler=labels_ensure)
 
-    parser = subparsers.add_parser("pr-readiness", help="mark a PR Ready or Not Ready with its label")
+    parser = subparsers.add_parser("pr-readiness", help="mark a PR Ready or Not Ready with its label; with no state, read the one it carries")
     parser.add_argument("pr", type=int)
-    parser.add_argument("state", choices=tuple(_STATES))
+    parser.add_argument("state", nargs="?", choices=tuple(_STATES))
     parser.set_defaults(handler=pr_readiness)
 
     parser = subparsers.add_parser("label-remove")

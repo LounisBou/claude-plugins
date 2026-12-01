@@ -147,6 +147,9 @@ def build_argv(parser, request, tmpdir):
             continue
         got = values.get(action.dest)
         if not got:
+            # An optional positional (nargs "?") may be left out: the module reads it as absent.
+            if action.nargs == "?":
+                continue
             raise errors.UsageError('missing argument "%s" for %s' % (action.dest, command))
         positionals.extend(got)
 

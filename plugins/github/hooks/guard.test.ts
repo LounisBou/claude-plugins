@@ -370,6 +370,10 @@ async function world($: Engine, on: TestOn, w: World = {}): Promise<Seen> {
     }
     if (stdin.command === 'pr-checks' && w.readStderr) return { value: { exitCode: 0, stdout: 'ok', stderr: w.readStderr } }
     if (stdin.command === 'pr-readiness' && w.readinessFails) return { value: { exitCode: 3, stdout: '', stderr: w.readinessFails } }
+    // A bare pr-readiness prints the state the pull request carries and writes nothing.
+    if (stdin.command === 'pr-readiness' && stdin.args?.['state'] === undefined) {
+      return { value: { exitCode: 0, stdout: pull.labels.includes('Ready') ? 'ready' : pull.labels.includes('Not Ready') ? 'not-ready' : 'none', stderr: '' } }
+    }
     if (stdin.command === 'pr-readiness') pull.labels = [stdin.args?.['state'] === 'ready' ? 'Ready' : 'Not Ready']
     if (stdin.command === 'pr-draft') pull.draft = true
     if (stdin.command === 'pr-get' && w.branch !== undefined && (stdin.args?.['branch'] ?? '') === w.branch) {
@@ -440,6 +444,28 @@ test('pr-readiness ready on a Ready pull request the gate reads not ready takes 
   expect(out.result).toStartWith('github: acme/thing#12 carries Not Ready at 0123456, Ready not put: not ready. Missing: review')
   expect(seen.runs.filter((r) => r.command === 'pr-readiness').every((r) => r.args?.['state'] === 'not-ready')).toBe(true)
   expect(seen.pull?.labels).toEqual(['Not Ready'])
+})
+
+test('a bare pr-readiness answers the state carried and what is missing, and writes no label', async ($, on) => {
+  const seen = await world($, on, { ...NO_RECORDS, labels: ['Not Ready'] })
+  const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
+  expect(out.result).toStartWith('not-ready; Missing: review')
+  expect(seen.runs.filter((r) => r.command === 'pr-readiness').every((r) => r.args?.['state'] === undefined)).toBe(true)
+  expect(seen.pull?.labels).toEqual(['Not Ready'])
+})
+
+test('a bare pr-readiness on a pull request the gate reads ready says so, and writes no label', async ($, on) => {
+  const seen = await world($, on, { labels: ['Not Ready'] })
+  const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
+  expect(out).toEqual({ result: 'not-ready; the gate reads it ready' })
+  expect(seen.pull?.labels).toEqual(['Not Ready'])
+})
+
+test('a bare pr-readiness whose gate cannot be read answers it unverified, no error', async ($, on) => {
+  const seen = await world($, on, { gateFails: 'error: rate limited', labels: ['Ready'] })
+  const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
+  expect(out).toEqual({ result: 'ready; readiness unverified: error: rate limited' })
+  expect(seen.pull?.labels).toEqual(['Ready'])
 })
 
 test('pr-readiness ready whose CI is not green answers with CI named, no error', async ($, on) => {
