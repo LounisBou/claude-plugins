@@ -137,6 +137,8 @@ export async function readInbox($: Inboxing): Promise<void> {
       const asker = (await readAsked($)).find(entry => entry.id === q.id)?.sender.session ?? ''
       if (asker !== own && asker !== '' && sessionKey(asker) in live) return false
       const received = await receiveReply($, q.id, q.event.reply)
+      // Not applied (its question's file locked or not written): left for the next reading.
+      if ('unapplied' in received) return false
       if ('readable' in received) await $.prompt.submit({ text: received.readable })
       return true
     })
@@ -225,6 +227,31 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
 }
 
 /**
+ * A replica an earlier release wrote from a peer push keeps that peer's address, which no write of an
+ * answer reaches now: an open question of its machine read by the pull gives it the machine's `ssh:`
+ * address, nothing else changed, whatever their seqs. Never throws: a failure is a log line.
+ */
+export async function readdressReplica($: Held, from: string, asked: Asked): Promise<void> {
+  if (asked.status !== 'open' || !SSH_ADDRESS.test(from)) return
+  const path = await pathOf($, asked.id)
+  const stale = (held: Asked | null): held is Asked & { origin: NonNullable<Asked['origin']> } =>
+    held?.origin !== undefined && held.origin.machine === asked.sender.machine && held.origin.address !== from && !SSH_ADDRESS.test(held.origin.address)
+  if (!stale(parseAsked(String(await $.fs.read(path).catch(() => ''))))) return
+  try {
+    let moved = false
+    await updateOver(storeIo($), path, current => {
+      const held = current === undefined ? null : parseAsked(current)
+      if (!stale(held)) return undefined
+      moved = true
+      return `${JSON.stringify({ ...held, origin: { ...held.origin, address: from } })}\n`
+    })
+    if (moved) await logLine($, 'question', `the replica of ${asked.id}, pushed by an earlier release, now answers to ${from}`)
+  } catch (err) {
+    await logLine($, 'question', `the replica of ${asked.id} not given its machine's address: ${messageOf(err)}`)
+  }
+}
+
+/**
  * The coordinator's acknowledgment of the seq it read over ssh, on the owner's machine, from its
  * inbox, which only the coordinator's machine writes: that seq stands as the replica's state, so
  * that the next pull reads nothing it holds already.
@@ -257,9 +284,9 @@ export async function receiveAskedAck($: Held, ack: QAck): Promise<{ consumed: s
  * owner from its inbox: applied while the question is open, and told to its asker — this session's
  * model, by the readable line, or its asker's session by a message. Settled first here, or the same
  * reply read again: applied nowhere; the owner's state, read at the next pull, says which answer
- * stands.
+ * stands. One whose write failed is `unapplied`: its line stays in the inbox, read again.
  */
-export async function receiveReply($: Held, id: string, reply: QReply): Promise<{ consumed: string } | { readable: string }> {
+export async function receiveReply($: Held, id: string, reply: QReply): Promise<{ consumed: string } | { readable: string } | { unapplied: string }> {
   // Held in an object: what the store's callback sets is read after it.
   const seen: { held: Asked | null; applied: Asked | null } = { held: null, applied: null }
   try {
@@ -275,8 +302,8 @@ export async function receiveReply($: Held, id: string, reply: QReply): Promise<
       return `${JSON.stringify(seen.applied)}\n`
     })
   } catch (err) {
-    await logLine($, 'question', `the remote reply to ${id} not applied: ${messageOf(err)}`)
-    return { consumed: 'orchestrator: a remote reply, not applied' }
+    await logLine($, 'question', `the remote reply to ${id} not applied, left in the inbox for the next reading: ${messageOf(err)}`)
+    return { unapplied: messageOf(err) }
   }
   const was = seen.held
   const done = seen.applied

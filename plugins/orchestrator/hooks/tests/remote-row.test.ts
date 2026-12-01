@@ -462,7 +462,7 @@ test('a received row is written under the lock the sweep takes, and the lock is 
   expect(fx.files.has(`${path}.lock`)).toBe(true)
 })
 
-test('a row read whose lock stays held is not stored: the keep fails, and the next reading of the pull stores it', async () => {
+test('a row whose lock stays held is not stored: the keep fails (the pull says it and stores it at its next reading: relay.test.ts)', async () => {
   const fx = fake()
   const path = `${STORE}/remote-rows/Orch__far`
   // Another writer holds the row's lock past every try.

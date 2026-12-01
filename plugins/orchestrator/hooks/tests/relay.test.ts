@@ -1958,7 +1958,7 @@ test('under his hold, the successor leaves a carried request for its predecessor
 
 // --- one route between machines (row 623): the pull and the inbox carry every module line ----------
 
-// The three cases set aside on claude-plugins#716 (review-716-r3c-index.md 1-3).
+// The three cases set aside by the review of pull request 716 (its items 1-3).
 test('case 1: a to-do for a coordinator not registered here is left for the pull and sent to nobody, a send that would throw notwithstanding', async () => {
   const { sender } = acrossAccounts({ coordinator: null })
   let sends = 0
@@ -2639,4 +2639,164 @@ test('the end of the session that spawned a successor lands the succession: noth
   flying(fx, false)
   await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
   expect(JSON.parse(fx.files.get(FLIGHT)!).landed).toBe(true)
+})
+
+// --- the one route, review round 1: what the peer send carried, read on the file route ----------
+
+const inboxLines = (fx: ReturnType<typeof fake>) => inboxFiles(fx).filter(p => !p.slice(`${ROUND}/inbox/`.length).includes('/') && !p.slice(`${ROUND}/inbox/`.length).startsWith('.'))
+// A lock held past every try by another writer of this machine.
+function locked(fx: ReturnType<typeof fake>, path: string): void {
+  fx.dollar.clock = { ...fx.dollar.clock, sleep: async () => undefined }
+  fx.files.set(`${path}.lock`, '1\n')
+}
+
+test('a reply the owner cannot apply stays in its inbox, and the next reading applies it: the answer is never lost', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  locked(sender, `${ROUND}/${id}.json`)
+  await readInbox(sender.dollar)
+  expect([objectAt(sender, id).status, submitted, inboxLines(sender).length]).toEqual(['open', [], 1])
+  sender.files.delete(`${ROUND}/${id}.json.lock`)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', answer: { text: 'B : acme/app#2 first', by: 'pane' } })
+  expect([submitted.length, inboxLines(sender)]).toEqual([1, []])
+  await pullAgain(coordinator, 1)
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
+test('a closing proposal its sender takes back is withdrawn from the coordinator\'s round at the next pull, once', async () => {
+  const { chains, sender, coordinator } = acrossAccounts()
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
+  await pullRemoteAsked(coordinator.dollar)
+  expect(entries(coordinator).map(one => one.status)).toEqual(['open'])
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd('Still merging.'))
+  await pullAgain(coordinator, 1)
+  expect(only(entries(coordinator))).toMatchObject({ status: 'withdrawn', answer: { by: 'sender' } })
+  await pullAgain(coordinator, 2)
+  expect(coordinator.logged.filter(l => l.includes('withdrawn by the sender')).length).toBe(1)
+  expect(coordinator.sent).toEqual([])
+})
+
+test('a pull that cannot read every line of a machine withdraws none of its proposals', async () => {
+  const { chains, sender, coordinator, remote } = acrossAccounts()
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
+  await pullRemoteAsked(coordinator.dollar)
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd('Still merging.'))
+  remote.stdout = `@root ${ORCH_ROOT}\n{"half": \n`
+  await pullAgain(coordinator, 1)
+  expect(only(entries(coordinator)).status).toBe('open')
+})
+
+test('a closing proposal still left is entered no second time once its settled entry is archived', async () => {
+  const { chains, sender, coordinator } = acrossAccounts()
+  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
+  await pullRemoteAsked(coordinator.dollar)
+  const entry = only(entries(coordinator))
+  coordinator.files.delete(`${ROUND}/${entry.id}.json`)
+  coordinator.files.set(`${ROUND}/archive/${entry.id}.json`, JSON.stringify({ ...entry, status: 'closed' }) + '\n')
+  await pullAgain(coordinator, 1)
+  expect(coordinator.files.has(`${ROUND}/${entry.id}.json`)).toBe(false)
+  coordinator.files.delete(`${ROUND}/archive/${entry.id}.json`)
+  coordinator.files.set(`${ROUND}/archive/withdrawn/${entry.id}.json`, JSON.stringify({ ...entry, status: 'withdrawn' }) + '\n')
+  await pullAgain(coordinator, 2)
+  expect(coordinator.files.has(`${ROUND}/${entry.id}.json`)).toBe(false)
+})
+
+test('a to-do for an orchestrator once read from another machine, its row gone since, is kept waiting, sent to nobody, and carried by the pull that reads its row again', async () => {
+  const { sender, coordinator, submitted } = await routed(true)
+  coordinator.files.delete(PULLED_ROW)
+  let sends = 0
+  coordinator.dollar.session.send = async () => { sends++; return { isDelivered: true } }
+  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'rebase row 7' })
+  expect(added.result).toContain('Kept waiting for Orch: belt')
+  expect([sends, listOf(coordinator), waitingWords(coordinator)]).toEqual([0, [], ['rebase row 7']])
+  await leaveOwnRow(sender.dollar, 's-one')
+  await pullAgain(coordinator, 1)
+  expect(waitingWords(coordinator)).toEqual([])
+  await readInbox(sender.dollar)
+  expect(listOf(sender).map(item => item.words)).toEqual(['rebase row 7'])
+  expect(submitted.length).toBe(1)
+})
+
+test('a replica an earlier release pushed by peer is given its machine\'s ssh address at the next pull: the answer given on it reaches its owner', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  const pushed = objectAt(coordinator, id)
+  coordinator.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...pushed, origin: { ...pushed.origin, address: SENDER_AT } })}\n`)
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  expect(objectAt(coordinator, id).delivery.reason).toContain('is no machine\'s address')
+  await pullAgain(coordinator, 1)
+  expect(objectAt(coordinator, id).origin.address).toBe('ssh:iznoserver')
+  ageDelivery(coordinator, id)
+  await resendReplies(coordinator.dollar)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', answer: { text: 'A : acme/app#1 first' } })
+  expect(submitted.length).toBe(1)
+  await pullAgain(coordinator, 2)
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
+test('a reply that crosses a close made in the owner\'s tab is applied nowhere: the owner keeps its own answer, said once, nothing submitted', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'withdrawn', seq: 2, answer: { text: 'moot now' } })
+  expect([submitted, inboxLines(sender)]).toEqual([[], []])
+  expect(sender.logged.filter(l => l.includes('crossed its close here')).length).toBe(1)
+})
+
+test('the same reply read twice from the inbox is applied and submitted once', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  const [line] = inboxLines(sender)
+  const text = sender.files.get(line!)!
+  await readInbox(sender.dollar)
+  sender.files.set(`${ROUND}/inbox/again.line`, text)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2 })
+  expect([submitted.length, inboxLines(sender)]).toEqual([1, []])
+  expect(sender.logged.filter(l => l.includes('crossed its close here'))).toEqual([])
+})
+
+test('a pulled object meeting a question this machine owns leaves it as it is, and writes no acknowledgment', async () => {
+  const { sender, coordinator, ssh, id } = await askedAcross()
+  // Pushed newer than the one held here: only its owner's machine keeps it from being written over.
+  sender.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...objectAt(sender, id), seq: 2 })}\n`)
+  const own = `${JSON.stringify({ ...JSON.parse(ownedElsewhere(id)), sender: { session: 's-coord', name: 'Coord: ops [abc]', role: 'coordinator', machine: 'here' } })}\n`
+  coordinator.files.set(`${ROUND}/${id}.json`, own)
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordinator.files.get(`${ROUND}/${id}.json`)).toBe(own)
+  expect(ssh).toEqual(['pull'])
+  expect(coordinator.logged.filter(l => l.includes('no replica of that machine')).length).toBe(1)
+})
+
+test('a pulled object older than the replica held changes nothing', async () => {
+  const { coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  const newer = `${JSON.stringify({ ...objectAt(coordinator, id), seq: 2, context: 'Read at a later push.' })}\n`
+  coordinator.files.set(`${ROUND}/${id}.json`, newer)
+  // A module loaded again: it reads the owner's object anew, at seq 1.
+  forgetPulls()
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordinator.files.get(`${ROUND}/${id}.json`)).toBe(newer)
+})
+
+test('a row the pull cannot store, its lock held, is said once, and the next pull stores it', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  await leaveOwnRow(sender.dollar, 's-one')
+  locked(coordinator, PULLED_ROW)
+  await pullRemoteAsked(coordinator.dollar)
+  expect(coordinator.files.has(PULLED_ROW)).toBe(false)
+  expect(coordinator.logged.filter(l => l.includes('was not stored')).length).toBe(1)
+  coordinator.files.delete(`${PULLED_ROW}.lock`)
+  await pullAgain(coordinator, 1)
+  expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt' })
 })

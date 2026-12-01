@@ -20,9 +20,9 @@ import { dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { parseAsked, type Asked } from './question.ts'
-import { receiveAsked } from './remote-asked.ts'
-import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR } from './remote-row.ts'
-import { enterLeftEntry, keepRemoteRow } from './supervision.ts'
+import { readdressReplica, receiveAsked } from './remote-asked.ts'
+import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey } from './remote-row.ts'
+import { enterLeftEntry, keepRemoteRow, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId } from './remote-round.ts'
 import { carryWaiting, parseTodoLine, takeTodoLine } from './todo.ts'
 
@@ -287,6 +287,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
       await sayOnce($, `${machine}:object:${String(id)}`, `the object ${String(id)} of the round of ${machine} is no question this module reads: left out`)
       continue
     }
+    await readdressReplica($, sshAddress(machine), asked)
     if (!owedHere(asked) && !await heldHere($, asked)) continue
     // An acknowledgment stays in the owner's inbox until read: another one is written only once
     // the owner's object changed in more than its push's time, which a retry of a failed push moves.
@@ -300,6 +301,11 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   // The closing proposals last: entering one redraws the deck, which reads the sessions here.
   for (const { object } of pulled.entries) {
     await enterLeftEntry($, machine, object).catch((err: unknown) => logLine($, 'supervision', `an entry left on ${machine} was not entered: ${messageOf(err)}`))
+  }
+  // Those no longer left there were taken back by their sender, judged only on a reading whole.
+  if (pulled.unreadable === 0) {
+    const left = new Set(pulled.entries.map(({ object }) => String(object['id'])))
+    await withdrawTakenBack($, machine, left).catch((err: unknown) => logLine($, 'supervision', `the entries taken back on ${machine} were not withdrawn: ${messageOf(err)}`))
   }
 }
 
@@ -316,9 +322,19 @@ async function keepRows($: Pulling, machine: string, rows: readonly Read[], now:
     }
     if (isRemoteStale(row, now, REMOTE_STALE_AFTER_MS)) continue
     fresh.push(row.name)
+    await seenOn($, machine, row.name)
     await keepRemoteRow($, row, true).catch((err: unknown) => logLine($, 'supervision', `the row of ${row.name} read on ${machine} was not stored: ${messageOf(err)}`))
   }
   await carryWaiting($, machine, fresh).catch((err: unknown) => logLine($, 'todo', `the requests waiting on ${machine}: ${messageOf(err)}`))
+}
+
+// A session's name once read on `machine`, kept (REMOTE_SEEN_DIR) the first time. A write that fails
+// is one log line: the next pull writes it again.
+async function seenOn($: Pulling, machine: string, name: string): Promise<void> {
+  const path = `${await storeOf($)}/${seenKey(name)}`
+  if (await $.fs.exists(path).catch(() => false)) return
+  await writeAtomic($, path, JSON.stringify({ name, machine, at: new Date().toISOString() }) + '\n')
+    .catch((err: unknown) => logLine($, 'supervision', `the name ${name} read on ${machine} was not kept: ${messageOf(err)}`))
 }
 
 /*

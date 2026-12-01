@@ -19,7 +19,7 @@ import {
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
 import { coordinatorAddress, machineOf, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
-import { parseRemoteRow, REMOTE_ROWS_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
+import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
 import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
@@ -125,10 +125,11 @@ const shown = (item: TodoItem): string => {
 }
 
 // How a session is known to run on another machine: its row read here (`row`, the earlier releases'
-// directory included). Null for a session with a row on this machine, whatever else is said, and for
-// one never seen from another machine. A coordinator not registered here may run on either:
-// `unregistered`, whatever other coordinator is registered here.
-async function remoteOf($: Held, to: string): Promise<'row' | 'unregistered' | null> {
+// directory included), or its name once read there by the pull, its row gone since (`seen`). Null for
+// a session with a row on this machine, whatever else is said, and for one never seen from another
+// machine. A coordinator not registered here may run on either: `unregistered`, whatever other
+// coordinator is registered here.
+async function remoteOf($: Held, to: string): Promise<'row' | 'seen' | 'unregistered' | null> {
   const holder = holderOf(to)
   const store = await storeOf($)
   let remote: string[] = []
@@ -143,9 +144,24 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'unregistered' | n
     }
   }
   if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return 'row'
+  for (const entry of await $.fs.list(`${store}/${REMOTE_SEEN_DIR}`).catch(() => [])) {
+    if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
+    const seen = parseSeen(String(await $.fs.read(`${store}/${REMOTE_SEEN_DIR}/${entry.name}`).catch(() => '')))
+    if (seen !== null && holderOf(seen) === holder) return 'seen'
+  }
   const coordinator = await coordinatorAddress($)
   const registered = coordinator !== null && holderOf(coordinator.name) === holder
   return roleOf(to) === 'coordinator' && !registered ? 'unregistered' : null
+}
+
+// The name a record of REMOTE_SEEN_DIR keeps, or null.
+function parseSeen(text: string): string | null {
+  try {
+    const name = (JSON.parse(text) as Record<string, unknown>)['name']
+    return typeof name === 'string' && name.trim() !== '' ? name : null
+  } catch {
+    return null
+  }
 }
 
 // The message a recorded request travels as: his words, when he said them, who carried them, the item's number.
@@ -185,6 +201,8 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     const carried = await carryOverSsh($, to, write)
     return typeof carried === 'string' ? keepWaiting($, to, write, carried, now) : carried
   }
+  // Its row gone since: kept waiting for the pull that reads it again, sent to nobody.
+  if (remote === 'seen') return keepWaiting($, to, write, `no current row of ${holderOf(to)} is read here`, now)
   if (remote === 'unregistered') return leaveForCoordinator($, to, write, now)
   // The list first, the message after: a send that fails leaves the item written.
   const made = await writeTodos($, to, text => addTodo(text, set, now))

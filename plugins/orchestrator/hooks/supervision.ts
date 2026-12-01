@@ -39,7 +39,7 @@ import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, 
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
-  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
+  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
   ROWS_LEFT_DIR, rowLeftName,
   type RemoteRow, type LearntSuccessor,
 } from './remote-row.ts'
@@ -2071,7 +2071,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -3699,12 +3699,37 @@ export async function enterLeftEntry($: Host<'clock' | 'env' | 'fs' | 'plugin' |
     return
   }
   const path = roundPath(await dataDir($), left.entry.id)
-  const known = parseRoundEntry(String(await $.fs.read(path).catch(() => '')))
-  if (known?.since === left.entry.since) return
+  // Its entry settled and archived (round-archive) is the same proposal still: never entered again.
+  const archived = [path, ...ARCHIVE_DIRS.map(dir => path.replace(/\/([^/]+)$/, `/${dir}/$1`))]
+  for (const at of archived) {
+    if (parseRoundEntry(String(await $.fs.read(at).catch(() => '')))?.since === left.entry.since) return
+  }
   await changeEntry($, path, () => ({ ...left.entry, origin: { machine: left.machine, address: sshAddress(machine) } }))
   await logLine($, 'supervision', `round: entered from ${left.machine}: ${left.entry.id}`)
   await refreshDeck($)
   $.ui.invalidate('ui.render')
+}
+
+// Where round-archive moves a settled entry, under the round: closed and answered, then withdrawn.
+const ARCHIVE_DIRS = ['archive', 'archive/withdrawn']
+
+// The words a closing proposal its sender took back is withdrawn with.
+export const TAKEN_BACK = 'its sender took it back'
+
+/*
+ * The closing proposals of `machine` entered here and still open whose file is no longer left there
+ * (`left`, the ids its pull read whole): taken back by their sender (leaveProposal), at a turn that
+ * no longer waits on them or at its session's end, so withdrawn by it, as one on this machine is, and
+ * told to the coordinator here when it was shown them. Each once: a withdrawn entry is no longer open.
+ */
+export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, machine: string, left: ReadonlySet<string>): Promise<void> {
+  const from = sshAddress(machine)
+  const gone = (entry: RoundEntry) => entry.status === 'open' && entry.kind === 'done' && entry.origin?.address === from && !left.has(entry.id)
+  const sessions = new Set((await readRound($)).filter(({ entry }) => gone(entry)).map(({ entry }) => entry.session))
+  for (const session of sessions) {
+    await tellSettled($, await withdrawStale($, session, null, TAKEN_BACK, entry => !gone(entry)), Date.now() + RELAY_BOUND_MS)
+  }
+  if (sessions.size > 0) $.ui.invalidate('ui.render')
 }
 
 // The row an orchestrator left for the pull goes at its session end, unless a live session of that
@@ -4335,9 +4360,10 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
   try {
     if (!e.agentId && isPeerOrigin(e.origin) && typeof e.text === 'string') {
       const delivery = deliveryOf(e.text)
-      // A machine line sent by a module of an earlier release: the pull and the inbox carry them now.
+      // A machine line sent by a module of an earlier release: the pull and the inbox carry them now,
+      // and what that release sends by peer alone (a question, an answer) reaches nothing here.
       if (EARLIER_LINE.test(delivery.body)) {
-        await logLine($, 'supervision', `receive: a machine line of an earlier release from ${delivery.fromName ?? delivery.from ?? 'no sender'}, dropped: the pull carries it (${delivery.body.trim().slice(0, 40)})`)
+        await logLine($, 'supervision', `receive: a machine line of an earlier release from ${delivery.fromName ?? delivery.from ?? 'no sender'}, dropped, entered nowhere: no peer line is read now, and the pull carries what its machine leaves only once it runs this release (${delivery.body.trim().slice(0, 40)})`)
         return { consumed: 'orchestrator: a machine line of an earlier release, dropped' }
       }
       const successor = successorOf(delivery, Date.now())

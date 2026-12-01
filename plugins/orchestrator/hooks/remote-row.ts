@@ -322,6 +322,15 @@ export function remoteKey(name: string): string {
   return `${REMOTE_ROWS_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// Where the pull keeps, one file per name, that a session's row was once read on another machine:
+// `{ "name", "machine", "at" }`, the first reading's. Kept past its row: a request for that name, its
+// row gone stale or dead, waits for the pull that reads its row again, never a message (todo.ts).
+export const REMOTE_SEEN_DIR = 'remote-seen'
+
+export function seenKey(name: string): string {
+  return `${REMOTE_SEEN_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 // Where an orchestrator leaves its row, under its data root, one file per name: the coordinator's
 // machine reads it there over ssh (remote-pull.ts).
 export const ROWS_LEFT_DIR = 'left-rows'
