@@ -329,11 +329,15 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       const ssh = SSH_ADDRESS.test(from)
       const unheard = ssh && held?.delivery?.state === 'failed' && held.delivery.reason === noAcknowledgment()
       const settles = pending || unheard
+      // An open push after that failure takes the answer off the replica: the delivery keeps it for the close.
+      const dropped = unheard && asked.status === 'open' && held!.answer !== null
+        ? { text: held!.answer.text, at: held!.answer.at } : undefined
+      const given = held?.answer ?? held?.delivery?.dropped
       // Closed by its owner with another answer while the one given here was on its way: that one lost.
-      const lost = settles && asked.status !== 'open' && !(asked.answer?.at === held!.answer?.at && asked.answer?.text === held!.answer?.text)
+      const lost = settles && asked.status !== 'open' && !(asked.answer?.at === given?.at && asked.answer?.text === given?.text)
       const applied = settles && !lost && asked.status !== 'open' && ssh
       const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
-        : applied ? delivered(held!.delivery!) : held?.delivery
+        : applied ? delivered(held!.delivery!) : dropped ? { ...held!.delivery!, dropped } : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked
       const next: Asked = {
         ...(keeps ? { ...unclaimed, status: held!.status, answer: held!.answer } : asked),

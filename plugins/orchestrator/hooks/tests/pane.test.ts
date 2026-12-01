@@ -15,7 +15,7 @@ import { fieldsOf, type Events, type FsEntry, type Host, type Noun, type On, typ
 import { HELLO_LINE, rowText, type RemoteRow } from '../remote-row.ts'
 import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
 import { readAsked, settle } from '../question.ts'
-import { receiveReplyAck, resendReplies } from '../remote-asked.ts'
+import { receiveAsked, receiveReplyAck, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_BOUND_MS, PULL_COMMAND } from '../remote-pull.ts'
 import { type RoundEntry } from '../round.ts'
 import { hostRecordOf } from '../session-name.ts'
@@ -2590,6 +2590,20 @@ const failedReplica = () => askedObject('s-far', 'Orch: belt', '2026-10-30T10:04
 const LISTED_ANEW = ['This session is Coord: main [abc] — the name other sessions use to message it', '', 'Peer sessions (1):',
   '  Orch: belt [ref-live]  ·  Remote Control  ·  idle'].join('\n')
 const NOT_DELIVERED = 'not delivered: no acknowledgment after 3 sends — the answer to Orch: belt on far (blocks: acme/app#1)'
+
+test('an answer the owner closes with after pushing its question open once more is no longer drawn not delivered', async () => {
+  const owned = askedObject('s-far', 'Orch: belt', '2026-10-30T10:04:00.000Z', { sender: { session: 's-far', name: 'Orch: belt', role: 'orchestrator', machine: 'far' } })
+  const answer = { text: 'A : acme/app#1 first', by: 'pane', at: '2026-10-30T10:05:00.000Z', settler: 'Coord: main' }
+  const delivery = { state: 'failed', at: '2026-10-30T10:06:00.000Z', attempts: 3, reason: 'no acknowledgment after 3 sends' }
+  const { fx, render } = await askedPane([{ ...owned, status: 'answered', answer, delivery, origin: { machine: 'far', address: 'ssh:far' } }])
+  remoteRow(fx, 'Orch: belt', 'far')
+  const drawnNow = async () => texts(await render())
+  expect(await drawnNow()).toContain(NOT_DELIVERED)
+  await receiveAsked(fx.dollar, 'ssh:far', { ...owned, seq: 2 })
+  expect(await drawnNow()).toContain('Questions for you — 1 pending')
+  await receiveAsked(fx.dollar, 'ssh:far', { ...owned, status: 'answered', answer, seq: 3 })
+  expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
+})
 
 test('a failed answer sent again is said sent again to its asker, and is drawn no more once delivered', async () => {
   const replica = failedReplica()

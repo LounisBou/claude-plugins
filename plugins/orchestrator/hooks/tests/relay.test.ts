@@ -9,7 +9,7 @@ import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLab
 import { roundEntry, type RoundEntry } from '../round.ts'
 import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, sendRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
-import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle, withdrawAsked } from '../question.ts'
+import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, moveAsked, settle, withdrawAsked } from '../question.ts'
 import { callTodo } from '../todo.ts'
 import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
@@ -3531,6 +3531,82 @@ test('item 9: an answer failed after its three sends is delivered when the owner
   remote.fail = null
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_CAP_MS)
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
+})
+
+// The replica's answer sent as many times as it may be, none acknowledged.
+async function unacknowledged(coordinator: ReturnType<typeof fake>, id: string): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    ageDelivery(coordinator, id)
+    await resendReplies(coordinator.dollar)
+  }
+}
+
+// An answer sent over ssh that ran out of its sends, its line not read yet; then, after `before`, its
+// question moved on its owner's machine to a successor, still open, and that push pulled before the
+// owner reads the line.
+async function movedBeforeRead(before: (coordinator: ReturnType<typeof fake>, id: string) => Promise<void> = async () => undefined) {
+  const world = await askedAcross()
+  const { sender, coordinator, id } = world
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await unacknowledged(coordinator, id)
+  await before(coordinator, id)
+  await moveAsked(sender.dollar, 's-one', { session: 's-two', name: 'Orch: belt' })
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  return world
+}
+
+test('after an open push of a successor\'s move, the close carrying the answer sent from here delivers it', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'open', seq: 2, sender: { session: 's-two' }, answer: null, delivery: { state: 'failed', reason: 'no acknowledgment after 3 sends' } })
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
+test('after a successor\'s move, a close with another answer still fails the one sent from here as already answered', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  for (const p of inboxFiles(sender)) sender.files.delete(p)
+  const now = objectAt(sender, id)
+  sender.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...now, status: 'answered', answer: { text: 'A', by: 'tab', at: new Date().toISOString(), settler: 'Orch: belt' }, seq: now.seq + 1 })}\n`)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
+})
+
+test('an answer whose writes were all refused leaves its question answerable here again once its owner pushes it open', async () => {
+  const { sender, coordinator, remote, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  remote.inboxFail = { exitCode: 1, stderr: 'mkdir: Permission denied' }
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await unacknowledged(coordinator, id)
+  remote.inboxFail = null
+  await moveAsked(sender.dollar, 's-one', { session: 's-two', name: 'Orch: belt' })
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'open', answer: null })
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: 'A : acme/app#1 first' }, delivery: { state: 'sent', attempts: 1 } })
+})
+
+test('a line cleared before its owner pushes the question open leaves that question open here', async () => {
+  const { coordinator, id } = await movedBeforeRead((fx, cleared) => clearFailed(fx.dollar, [cleared]))
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'open', answer: null, delivery: { state: 'failed' } })
+  expect(typeof objectAt(coordinator, id).delivery.cleared).toBe('string')
+})
+
+test('an open replica with a failed answer behind it takes its owner\'s claim', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  const delivery = { state: 'failed', at: new Date().toISOString(), attempts: 3, reason: 'no acknowledgment after 3 sends' }
+  coordinator.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...objectAt(coordinator, id), delivery })}\n`)
+  const claimed = { typed: 'A', at: new Date().toISOString() }
+  const owned = objectAt(sender, id)
+  sender.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...owned, claimed, seq: owned.seq + 1 })}\n`)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'open', seq: 2, claimed })
 })
 
 // --- review round 2 ------------------------------------------------------------------------------
