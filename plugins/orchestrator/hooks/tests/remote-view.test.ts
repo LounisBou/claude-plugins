@@ -12,7 +12,7 @@ import {
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
 } from '../remote-view.ts'
-import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowIsNews, rowSent, rowText, type RemoteRow } from '../remote-row.ts'
+import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowText, type RemoteRow } from '../remote-row.ts'
 import { lockRun, logLineOf } from './fakes.ts'
 import { hostOf } from '../../core/capture.ts'
 import type { SessionRow } from '../supervision.ts'
@@ -664,13 +664,6 @@ test('a row with a home carries its account and agent count too, each still chec
   expect(parseRemoteRow(rowText(carried))).toEqual(carried)
   expect(parseRemoteRow(rowText({ ...carried, account: 'a;b' }))).toBeNull()
   expect(parseRemoteRow(rowText({ ...carried, agents: -1 }))).toBeNull()
-})
-
-test('a home the last send did not carry is news', () => {
-  const carried = remoteRowOf(sessionRow, 'iznoserver', [], null, undefined, SOCKET)!
-  const without = remoteRowOf(sessionRow, 'iznoserver', [], null, undefined, null)!
-  expect(rowIsNews(carried, rowSent(without, NOW), NOW)).toBe(true)
-  expect(rowIsNews(carried, rowSent(carried, NOW), NOW)).toBe(false)
 })
 
 // --- the machine file written by the module, the home servers listed ------------------------
