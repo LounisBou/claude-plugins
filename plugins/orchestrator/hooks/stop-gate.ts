@@ -46,7 +46,7 @@ export async function withDeadline<T>(work: ((signal: AbortSignal) => Promise<T>
 // which the pane shows, never words left in a tab.
 export const NOTHING_WAKES = 'Nothing will wake this session: no wait was declared this turn, and nothing it started is running '
   + '(no busy agent, background command, monitor or subagent). If you wait on the operator, ask with `ask`, then call '
-  + '`declare_wait` operator. If all is done, call `declare_wait` done.'
+  + '`declare_wait` operator. If all is done, call `declare_wait` done. If he ordered you to stop, call `declare_wait` stopped with his words.'
 
 // An auditor's watch record, `<data>/auditors/<tty>.watch.json`, keyed by the tty its host runs on:
 // written at each auditor spawn (iterm_agent.py, `remember_watch`), `stopped` added by auditor-watch.ts.
@@ -76,7 +76,7 @@ export function watchedIn(text: string): string | null {
 // --- the declared wait (hooks/wait.ts) ----------------------------------------------------------
 
 // What a turn may declare will wake it, by `declare_wait({kind, blocks})`: a question for the
-// operator, every goal met, or only deferred work left (core's WAIT_KINDS). A command, monitor,
+// operator, every goal met, only deferred work left, or his order to stop (core's WAIT_KINDS). A command, monitor,
 // subagent or agent of its own wakes the session by itself, never declared.
 // `urgent` marks an operator wait the coordinator presents at once (URGENT_LINE).
 // asked: the ids of the questions asked with `ask` (question.ts) an operator wait waits on.
@@ -88,6 +88,7 @@ export function waitLine(wait: DeclaredWait): string {
   switch (wait.kind) {
     case 'operator': return `waiting: operator${wait.urgent ? ' (urgent)' : ''} — blocks: ${wait.blocks}`
     case 'deferred': return `waiting: deferred — ${wait.blocks}`
+    case 'stopped': return `waiting: stopped on his order — ${wait.blocks}`
     case 'done': return 'waiting: done'
   }
 }

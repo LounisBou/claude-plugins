@@ -142,7 +142,7 @@ export function watchNumberOf(name: string): string | null {
 
 /** The tool by which a turn declares what will wake it, and the kinds it takes. */
 export const WAIT_TOOL = 'declare_wait'
-export const WAIT_KINDS = ['operator', 'done', 'deferred'] as const
+export const WAIT_KINDS = ['operator', 'done', 'deferred', 'stopped'] as const
 export type WaitKind = (typeof WAIT_KINDS)[number]
 
 /** The context gate's defaults: a percentage of the window, and a number of tokens. */
