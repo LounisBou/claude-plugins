@@ -8,7 +8,9 @@
 // The pull request's ledger line follows the agent (`dispatch-record.sh pr`, said in the hooks module's log):
 // for a row's brief (`--working`), each line of that record naming the row's agent before this spawn when no
 // other open row names it; for a review brief (hooks/review-reading.ts, `--review`), the line of the pull request
-// it reads. A line parked, or waiting on the operator, is his, left as it is.
+// it reads. A line parked, or waiting on the operator, is his, left as it is, and so is the line of a former agent that
+// still runs when a spawn (not a rotation) puts a second agent on its row: that agent is no replacement, and the merge of
+// the line would close it.
 //
 // The agent is already running when this is said: a record that cannot be written, or a brief that cannot
 // be read, is told on stderr and the launch stays what it was.
@@ -31,6 +33,8 @@ export interface RowDeps {
   /** The names of the files of a directory, empty when it cannot be read. */
   readonly list: (dir: string) => readonly string[]
   readonly run: Run
+  /** The names of the sessions the launcher lists running, null when the listing cannot be read; absent, none runs. */
+  readonly running?: () => Promise<ReadonlySet<string> | null>
   /** `dispatch-record.sh`. */
   readonly script: string
   readonly warn: (line: string) => void
@@ -132,6 +136,14 @@ export async function recordAgent(request: LauncherRequest, deps: RowDeps): Prom
   if (said.status !== 0) {
     deps.warn(`spawn: warning: ${title} was not put on row ${row} of ${record}: ${(said.stderr || said.stdout).trim()}`)
     return
+  }
+  // A spawn beside a former agent that runs, or whose listing is unread, replaces nothing: the pull requests stay that agent's.
+  if (former !== undefined && request.command === 'spawn' && !isAgent(title, former)) {
+    const running = await deps.running?.() ?? (deps.running === undefined ? new Set<string>() : null)
+    if (running === null || [...running].some(name => isAgent(name, former))) {
+      await deps.log(`${title} spawned for row ${row} of ${record}: ${former} ${running === null ? 'may still run (the listing is unread)' : 'still runs'}, its pull requests stay its`)
+      return
+    }
   }
   const ofRow = (line: LedgerLine): boolean => former !== undefined && everyAgentOf(line).some(name => isAgent(name, former))
   await attach(title, '--working', record, before, ofRow, `spawned for row ${row} of`, deps)

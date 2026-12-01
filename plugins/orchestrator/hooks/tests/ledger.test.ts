@@ -1130,6 +1130,15 @@ test('a merge judges each agent of its line alone: the one that holds another ro
   expect(closes(world.runs)).toEqual(['--tty /dev/ttys001 --expect-title Agent: p18'])
 })
 
+test('a merge closes the agent its line names and leaves another agent of the same row running', async () => {
+  const sibling = rowOf(8, 'open', { agent: 'Agent: p18' })
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${sibling}\n${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n`, ...P17_DONE, ...P18_DONE }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17', 'Agent: p18') })
+  const woke = await prWake(world.dollar, new Set())
+  expect(woke.lines).toEqual([closedLine('acme/app#17', 'merged')])
+  await woke.settle()
+  expect(closes(world.runs)).toEqual(['--tty /dev/ttys000 --expect-title Agent: p17'])
+})
+
 test('a merge closes the agent of its line that is idle and waits for the one that is busy: its line is kept, the busy one closed at the first tick it is idle', async () => {
   const busyHost = { [`${HOME}/.claude/sessions/417.json`]: JSON.stringify({ pid: 417, sessionId: 's-p17', cwd: '/work/s-p17', status: 'busy' }) }
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${twoAgentsLine}\n`, ...P17_DONE, ...P18_DONE, ...busyHost }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17', 'Agent: p18') })

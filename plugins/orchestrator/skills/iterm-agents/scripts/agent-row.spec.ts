@@ -266,6 +266,23 @@ describe('an agent attached to its pull request\'s ledger line by the launcher',
     assert.equal(readFileSync(record, 'utf8').split('\n').find(said => said.includes('"ledger"')), before)
   })
 
+  it('leaves the pull request of the row\'s former agent that still runs on it: a second agent of the row is not its replacement', async () => {
+    const before = line(990, 'working', { agent: 'Agent: backport' })
+    const stays = (logged: string[], running: readonly string[] | null): RowDeps => ({ ...real(logged, []), running: async () => running === null ? null : new Set(running) })
+    // The listing reads the former agent running, or cannot be read: the line stays its.
+    for (const running of [['Agent: backport', 'Agent: trash'], null]) {
+      writeFileSync(record, `${row(131, 'Agent: backport')}\n${before}\n`)
+      const logged: string[] = []
+      await recordAgent(spawned('Agent: trash', rotationBrief(131)), stays(logged, running))
+      assert.deepEqual(ledgerText(), [before])
+      assert.equal(logged.length, 1)
+    }
+    // The former agent gone from the listing, the new one is its replacement: the line passes to it.
+    writeFileSync(record, `${row(131, 'Agent: backport')}\n${before}\n`)
+    await recordAgent(spawned('Agent: trash', rotationBrief(131)), stays([], ['Agent: trash']))
+    assert.deepEqual([lineOf(990)?.agent, lineOf(990)?.earlier], ['Agent: trash', ['Agent: backport']])
+  })
+
   it('says a line it could not attach', async () => {
     const files = { [BRIEF]: '# p — resume brief for row 355: t\n', [REGISTRY]: '/b/record.jsonl\n', '/b/record.jsonl': `${row(355, 'Agent: a')}\n${line(86, 'waiting', { on: 'x', worked: ['Agent: a'] })}\n` }
     const logged: string[] = []

@@ -25,6 +25,7 @@ import { configDirOf } from '../../../core/env.ts'
 import { LauncherArgsError, parseLauncherArgs, type LauncherRequest } from '../../../core/launcher.ts'
 import { dataRootFileOf, dataRootOf, moduleDirOf } from '../../../core/orchestration.ts'
 import { logArgv } from '../../../hooks/module-log.ts'
+import { listing, liveNames } from '../../../hooks/stop-gate.ts'
 import { isEntry, processIo, run, type Io } from '../../orchestrator/scripts/lib/process.ts'
 import { recordAgent, type RowDeps } from './agent-row.ts'
 import { prepared, type PrepDeps } from './spawn-prep.ts'
@@ -67,10 +68,16 @@ async function moduleLog(env: NodeJS.ProcessEnv, line: string): Promise<void> {
   await run([command, ...args])
 }
 
+/** The names of the sessions the adapter lists running, or null when its listing cannot be read. */
+async function runningAgents(): Promise<ReadonlySet<string> | null> {
+  const listed = await run(['bash', join(HERE, 'iterm-agent.sh'), 'list'])
+  return listed.status === 0 ? liveNames(listing(listed.stdout)) : null
+}
+
 /** What putting an agent on its row reads, from this process. */
 export function rowDeps(env: NodeJS.ProcessEnv, io: Io): RowDeps {
   return {
-    env, run, script: DISPATCH_RECORD, warn: line => io.err(`${line}\n`), log: line => moduleLog(env, line),
+    env, run, script: DISPATCH_RECORD, running: () => runningAgents(), warn: line => io.err(`${line}\n`), log: line => moduleLog(env, line),
     read: path => (kindOf(path) === 'file' ? readFileSync(path, 'utf8') : null),
     list: dir => {
       try {
