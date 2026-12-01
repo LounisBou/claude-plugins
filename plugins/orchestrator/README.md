@@ -274,7 +274,7 @@ Nobody writes `remote-machines.json` by hand. For a machine a row names and the 
 skills/coordinator/scripts/machine-add.sh <machine> <user@host>
 ```
 
-The file reads `{ "version": 1, "machines": { "<label>": "<destination>" } }`, the label the machine's host name up to its first dot, as the pane shows it. The home servers of each machine it maps are listed over ssh once a minute (`tmux has-session -t home` on each `orch-*` server), and each gets its view with no row needed: an idle orchestrator stays visible.
+The file reads `{ "version": 1, "machines": { "<label>": "<destination>" } }`, the label the machine's host name up to its first dot, as the pane shows it. The home servers of each machine it maps are listed over ssh once a minute (`tmux has-session -t home` on each `orch-*` server), and each gets its view with no row needed: an idle orchestrator stays visible. A view that ends as soon as it opens, three times in a row, is opened no more, and the log says once what the check read: a home server left on an older tmux than its machine's takes no client until it starts again.
 
 A restarted coordinator keeps the remote rows and tells each remote orchestrator whose row it has ever received that it is there, however it was started and however long that orchestrator was idle, so that their module learns its new address; a hello not delivered is sent again at each reading of its round until it is, or until a row from that orchestrator comes.
 
