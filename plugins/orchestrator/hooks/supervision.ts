@@ -502,6 +502,12 @@ export function wokenKey(id: string): string {
   return `woken/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// What an auditor's watch already told it and first saw (`watched/<session>`, auditor-causes.ts's memory),
+// kept as `woken/` is; it goes with the session's row.
+export function watchedKey(id: string): string {
+  return `watched/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 export function parseWaitRecord(text: string): WaitRecord | null {
   try {
     return waitRecordOf(JSON.parse(text))
@@ -760,7 +766,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${watchedKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -913,7 +919,7 @@ export async function readNoted($: Host<'fs'>, path: string, unread?: Unread): P
 }
 
 // Asked of ps, one listing a tty. A tty with no process exits non-zero and says nothing; a tty gone says so.
-function pidsAsked($: Host<'process'>, unread?: Unread): PidsOn {
+export function pidsAsked($: Host<'process'>, unread?: Unread): PidsOn {
   return async tty => {
     const ps = await $.process.run(['ps', '-t', tty, '-o', 'pid='])
     if (ps.exitCode !== 0) {
@@ -932,11 +938,11 @@ const pidsListed = (table: ProcessTable): PidsOn => async tty =>
 // The live agents of the chain kept under `tty` (those `owner` launched, or every one when null),
 // each by the record of the session on its tty that the host keeps in `config`.
 export async function chainAgents($: Host<'env' | 'fs' | 'process'>, tty: string, owner: string | null,
-  host: { config: string; pidsOn: PidsOn } | null = null, unread?: Unread): Promise<(AgentView & { sessionId: string; startedAt: number | null })[]> {
+  host: { config: string; pidsOn: PidsOn } | null = null, unread?: Unread): Promise<(AgentView & { sessionId: string; startedAt: number | null; since?: number | undefined })[]> {
   const { config, pidsOn } = host ?? { config: await configDir($), pidsOn: pidsAsked($, unread) }
   const state = await dataDir($)
   const chain = await readNoted($, `${state}/chains/${tty.split('/').pop()}.jsonl`, unread)
-  const views: (AgentView & { sessionId: string; startedAt: number | null })[] = []
+  const views: (AgentView & { sessionId: string; startedAt: number | null; since?: number | undefined })[] = []
   for (const entry of chainEntries(chain)) {
     if (owner !== null && entry.owner !== owner) continue
     for (const pid of await pidsOn(entry.tty.replace(/^\/dev\//, ''))) {
@@ -944,7 +950,7 @@ export async function chainAgents($: Host<'env' | 'fs' | 'process'>, tty: string
       if (!record || !record.sessionId) continue
       const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(record.sessionId)}`).catch(() => '')))
       // The host's record says the agent lives: its row is shown whatever its age.
-      views.push({ name: record.name, status: record.status, row, sessionId: record.sessionId, startedAt: record.startedAt ?? null })
+      views.push({ name: record.name, status: record.status, row, sessionId: record.sessionId, startedAt: record.startedAt ?? null, since: record.since })
       break
     }
   }

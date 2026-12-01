@@ -48,6 +48,31 @@ export const NOTHING_WAKES = 'Nothing will wake this session: no wait was declar
   + '(no busy agent, background command, monitor or subagent). If you wait on the operator, ask with `ask`, then call '
   + '`declare_wait` operator. If all is done, call `declare_wait` done.'
 
+// An auditor's watch record, `<data>/auditors/<tty>.watch.json`, keyed by the tty its host runs on:
+// written at each auditor spawn (iterm_agent.py, `remember_watch`), `stopped` added by auditor-watch.ts.
+export const watchRecordPath = (data: string, tty: string): string => `${data}/auditors/${tty.split('/').pop()}.watch.json`
+
+export type Watch = { audited: string; stopped: string | null; record: Record<string, unknown> }
+
+// The record's text, or null when it names no orchestrator to watch.
+export function parseWatch(text: string): Watch | null {
+  let record: unknown
+  try {
+    record = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isObject(record) || typeof record['audited'] !== 'string' || record['audited'] === '') return null
+  const stopped = record['stopped']
+  return { audited: record['audited'], stopped: typeof stopped === 'string' && stopped !== '' ? stopped : null, record }
+}
+
+// The orchestrator a record's auditor still watches: null with none, and after the operator's stop.
+export function watchedIn(text: string): string | null {
+  const watch = parseWatch(text)
+  return watch !== null && watch.stopped === null ? watch.audited : null
+}
+
 // --- the declared wait (hooks/wait.ts) ----------------------------------------------------------
 
 // What a turn may declare will wake it, by `declare_wait({kind, blocks})`: a question for the

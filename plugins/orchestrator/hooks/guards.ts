@@ -29,7 +29,8 @@ import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
-  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, type BusyAgent, type OwnAgent, type DeclaredWait,
+  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, watchedIn, watchRecordPath,
+  type BusyAgent, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
@@ -64,7 +65,7 @@ export function roleLine(role: string, root = ''): string {
   switch (role) {
     case 'orchestrator': return 'Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.'
     case 'agent': return 'Finish the unit in progress, end your turn on your status line, and stop; no new phase is dispatched to you.'
-    case 'auditor': return `Report not written, or nothing the operator gave you after it: write the one report with what you have read, and stop. Work he gave you after the report still in hand: tell him this height and go on; hand over only on his word — ${auditorBrief(root)}.`
+    case 'auditor': return `Report not written, or nothing the operator gave you after it: write the one report with what you have read, then go on watching. Work he gave you after the report still in hand: tell him this height and go on; hand over only on his word — ${auditorBrief(root)}.`
     case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
     default: return ''
   }
@@ -447,7 +448,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
 
   // The turn end. An orchestrator, an auditor or a coordinator that declared no wait and has
   // nothing of its own running (no busy agent, no task or wake-up the host lists) is refused once;
-  // a session that handed over is not, nor one whose last wait still stands (stillWaits, in a turn
+  // a watched auditor is not, nor a session that handed over, nor one whose last wait still stands (stillWaits, in a turn
   // the coordinator's round wake opened: that wait is then the turn's own), nor one whose task
   // list, launcher listing or chain owner is unread, or whose round does not answer in time. An orchestrator's acts run at the stop that passes: the module arms the tick on the
   // session's busy agents and on its pull requests, shows each idle agent's pull request on its
@@ -528,14 +529,15 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const agents = ownAgents(rows, entries, owner, hostStatus)
       // With no owner, a chain that has entries says nothing of which of them runs.
       if (resting && (owner !== '' || entries.length === 0) && !agents.some(agent => agent.state === 'busy')) {
-        if (!await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) {
+        // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
+        if (await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) declarations.keep()
+        // A watched auditor is never refused: the module wakes it (auditor-wake.ts).
+        else if (role !== 'auditor' || watchedIn(String(await quietly($, () => $.fs.read(watchRecordPath(state, tty)), until, ''))) === null) {
           refused = sessionId
           const below = await next(e)
           const theirs = fieldsOf(below)?.['block']
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${NOTHING_WAKES}` : NOTHING_WAKES }
         }
-        // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
-        declarations.keep()
       }
       if (role !== 'orchestrator') return next(e)
       // Past its bound in one turn, a busy agent wakes the session at the tick, as a pull request
