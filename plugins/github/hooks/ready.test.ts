@@ -187,6 +187,10 @@ test('a repository with no CI configured is ready on its other conditions, and t
   expect(missingItems(none, ALL)).toEqual([])
   expect(stackedCi(none, ALL)).toBe('no CI configured')
   expect(gateReadyLine('acme/thing', 12, HEAD, undefined, {}, [], stackedCi(none, ALL))).toContain('no CI configured hold')
+  // A head no workflow of the repository starts on holds the same place, under its own name, and has no light lane.
+  const unstarted = gate({}, { result: 'NONE', total: 0, running: 0, unstarted: true })
+  expect(missingItems(unstarted, ALL)).toEqual([])
+  expect(stackedCi(unstarted, ALL)).toBe('no workflow starts on this head')
   expect(missingItems(none, ALL.filter((r) => !r.name.startsWith('e2e')))).toEqual(['e2e: no record at 0123456'])
 })
 

@@ -2604,6 +2604,18 @@ printf '%s' '{"total_count":0,"check_runs":[]}' > "$F8/GET_repos_acme_thing_comm
 printf '%s' '{"state":"success","statuses":[{"context":"readiness/review","state":"success"}]}' > "$F8/GET_repos_acme_thing_commits_main_status.json"
 check "pr-gate reads a repository whose default branch holds only readiness/ copies as one with no CI" "NONE   0" "$(ci8 2>/dev/null)"
 
+# A head no workflow starts on, in a repository that has CI (seen 2026-12-01: workflows held to other paths): nothing
+# at it, out of draft, and the pull request untouched for ten minutes.
+QUIET8="$(python3 -c 'import calendar; print(calendar.timegm((2026, 12, 1, 8, 0, 0)))')"
+unstarted8() { GH_NOW="$1" gh8 pr-gate 12 | python3 -c 'import json,sys; c=json.load(sys.stdin)["ci"]; print(c["result"], c.get("unstarted", "absent"))'; }
+gate8 unstarted "$(printf '%s' "$PULL8" | sed 's/"labels"/"updated_at":"2026-12-01T08:00:00Z","labels"/')" '{"statuses":[]}' '{"total_count":0,"check_runs":[]}' '{"workflow_runs":[]}'
+check "pr-gate waits ten minutes on a head with nothing at it, then reads it as one no workflow starts on" "PENDING absent|NONE True" \
+  "$(unstarted8 $((QUIET8 + 599)))|$(unstarted8 $((QUIET8 + 600)))"
+gate8 unstarted-draft "$(printf '%s' "$PULL8" | sed 's/"draft":false/"draft":true/; s/"labels"/"updated_at":"2026-12-01T08:00:00Z","labels"/')" '{"statuses":[]}' '{"total_count":0,"check_runs":[]}' '{"workflow_runs":[]}'
+check "pr-gate keeps waiting on a draft with nothing at its head" "PENDING absent" "$(unstarted8 $((QUIET8 + 6000)))"
+gate8 unstarted-run "$(printf '%s' "$PULL8" | sed 's/"labels"/"updated_at":"2026-12-01T08:00:00Z","labels"/')" '{"statuses":[]}' '{"total_count":0,"check_runs":[]}' '{"workflow_runs":[{"id":901,"check_suite_id":501,"workflow_id":7,"status":"queued","conclusion":null}]}'
+check "pr-gate keeps waiting on a head whose workflow run reported no check yet" "PENDING absent" "$(unstarted8 $((QUIET8 + 6000)))"
+
 gate8 running "$PULL8" '{"statuses":[]}' '{"check_runs":[{"name":"test","status":"in_progress","conclusion":null}]}'
 check "pr-gate reads a running check as pending" "PENDING   1" "$(ci8)"
 
