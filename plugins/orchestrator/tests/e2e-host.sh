@@ -5,6 +5,8 @@
 #
 #   e2e_plugin_args <plugin root> <copies dir>   fills E2E_PLUGIN_ARGS: the host's `--plugin-dir` flags
 #   e2e_banner_ok <brand> <plan> <screen>   0 when the banner reads a subscription
+#   e2e_reply_asked_twice <pane> <word> <seconds>   0 when a reply carries the word, a turn that
+#                   ended without it asked once more
 #   own_tmux_root   makes a tmux directory, sets OWN_TMUX_ROOT to it, exports TMUX_TMPDIR and
 #                   ORCHESTRATOR_TEST_TMUX_ROOT to it and unsets TMUX and TMUX_PANE; returns 1
 #                   when none can be made, and the caller then stops
@@ -45,6 +47,20 @@ e2e_banner_ok() {
   [ -n "$plan" ] && plan_re=$(printf '%s' "$plan" | sed 's/[][\\.*^$(){}?+|\/-]/\\&/g')
   printf '%s\n' "$screen" | grep -qF 'API Usage Billing' && return 1
   printf '%s\n' "$screen" | head -12 | grep -qE "· $brand $plan_re( |$)"
+}
+
+# The reply to a turn typed into a pane, from a model that may drop one of the words asked for:
+# the turn then ends within seconds on a reply no wait turns into the word. An ended turn (its
+# window idle) without the word is asked once more, which the output says; the word is held as
+# strictly the second time. A turn still running at the end of the wait is not asked again.
+# The caller defines `wait_reply <pane> <word> <seconds>`, `state_is <pane> <state> <seconds>`
+# and `ask <pane> <word>`, which types the turn.
+e2e_reply_asked_twice() { # <pane> <word> <seconds>
+  wait_reply "$1" "$2" "$3" && return 0
+  state_is "$1" idle 1 || return 1
+  echo "  retry: the turn on $1 ended with no reply carrying $2; asked once more"
+  ask "$1" "$2"
+  wait_reply "$1" "$2" "$3"
 }
 
 # The user's home servers listen under tmux's default directory: a launcher run by a test lists,

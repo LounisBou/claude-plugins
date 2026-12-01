@@ -15719,6 +15719,30 @@ check "ORCHESTRATOR_E2E_PLAN, when set, names the one plan accepted" "0|1" \
 check "pane-e2e.sh starts both of its hosts with the module's dependencies, and names no plan by default" "2|0|0" \
   "$(grep -c '"\${E2E_PLUGIN_ARGS\[@\]}" --name' "$ROOT/tests/pane-e2e.sh")|$(grep -c -- '--plugin-dir "\$ROOT"' "$ROOT/tests/pane-e2e.sh")|$(grep -c 'ORCHESTRATOR_E2E_PLAN:-Max' "$ROOT/tests/pane-e2e.sh")"
 
+# tmux-e2e.sh's second turn fell on a reply that dropped a word: haiku answered « e2e-again » for the
+# words « e2e one again », in a turn over within a second (2026-12-01). The pane stands in for the
+# host's: the first reply is on it already, and each turn asked again adds the next one.
+asked_twice() { # <state of the window at the wait's end> <reply>...: `<exit>|<asked again>|<retry lines>`
+  (
+    state=$1; shift
+    replies=("$@"); screen="⏺ $1"; turns=0
+    wait_reply() { printf '%s\n' "$screen" | grep -qi "^⏺.*$2"; }
+    state_is() { [ "$state" = "$2" ]; }
+    ask() { turns=$((turns + 1)); screen="$screen"$'\n'"⏺ ${replies[$turns]:-}"; }
+    e2e_reply_asked_twice %1 E2E-ONE-AGAIN 90 > "$WORK/e2e-asked.out"; rc=$?
+    echo "$rc|$turns|$(grep -c 'asked once more' "$WORK/e2e-asked.out")"
+  )
+}
+check "a turn ended on a reply that drops a word is asked once more, said on the output, and the word then read" \
+  "0|1|1" "$(asked_twice idle e2e-again e2e-one-again)"
+check "a reply carrying the word is not asked again" "0|0|0" "$(asked_twice idle e2e-one-again)"
+check "two replies without the word fall: never a third ask, never a looser word" \
+  "1|1|1" "$(asked_twice idle e2e-again e2e-again e2e-one-again)"
+check "a turn still running at the end of the wait is not asked again: a late reply falls" \
+  "1|0|0" "$(asked_twice busy '' e2e-one-again)"
+check "tmux-e2e.sh waits for its second turn through that wait" "1" \
+  "$(grep -c '^if e2e_reply_asked_twice "\$ONE_PANE" E2E-ONE-AGAIN 90; then' "$ROOT/tests/tmux-e2e.sh")"
+
 echo
 [ -n "$failed" ] && printf '%s' "$failed"
 [ "$skipped" -gt 0 ] && printf '%d skipped, each with its reason above\n' "$skipped"
