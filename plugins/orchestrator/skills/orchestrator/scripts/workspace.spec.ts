@@ -1947,3 +1947,34 @@ test('delete: a review pin holding a commit of its own, though the pull request 
   assert.deepEqual([r.code, r.err], [1, `workspace: delete: the pin's head is on no branch of the source (pass --discard to remove it anyway): ${pinned}\n`])
   assert.ok(existsSync(pinned))
 })
+
+test('create: what the global excludes name inside a virtual environment never travels, so no half .venv is left; the same names elsewhere do', async () => {
+  const src = pushed('venvproj')
+  const venv = join(src, '.venv')
+  mkdirSync(join(venv, 'bin'), { recursive: true })
+  mkdirSync(join(venv, 'lib', 'python3.12', 'site-packages', '__pycache__'), { recursive: true })
+  mkdirSync(join(src, 'pkg', '__pycache__'), { recursive: true })
+  writeFileSync(join(venv, '.gitignore'), '*\n')
+  writeFileSync(join(venv, 'pyvenv.cfg'), 'home = /usr/bin\n')
+  writeFileSync(join(venv, 'bin', 'python'), '#!/usr/bin/env python3\n')
+  writeFileSync(join(venv, 'lib', 'python3.12', 'site-packages', '__pycache__', 'six.cpython-312.pyc'), 'x')
+  writeFileSync(join(src, 'pkg', '__pycache__', 'm.cpython-312.pyc'), 'm')
+  writeFileSync(join(dir, 'global-ignore'), '__*__/\n')
+  writeFileSync(join(dir, 'home-gitconfig'), `[core]\n\texcludesFile = ~/../global-ignore\n`)
+  mkdirSync(join(dir, 'home'))
+  const home = process.env['HOME']
+  process.env['GIT_CONFIG_GLOBAL'] = join(dir, 'home-gitconfig')
+  process.env['HOME'] = join(dir, 'home')
+  try {
+    const r = await ws(world(), 'create', src, 'phase-1')
+    const c = join(dir, 'root', 'venvproj', 'phase-1')
+    assert.equal(r.code, 0, r.err)
+    assert.ok(!existsSync(join(c, '.venv')), 'a virtual environment is copied whole or not at all')
+    assert.equal(readFileSync(join(c, 'pkg', '__pycache__', 'm.cpython-312.pyc'), 'utf8'), 'm')
+    assert.match(r.err, /copied 1 files kept out by the global excludes/)
+  } finally {
+    process.env['GIT_CONFIG_GLOBAL'] = '/nonexistent/gitconfig'
+    if (home === undefined) delete process.env['HOME']
+    else process.env['HOME'] = home
+  }
+})
