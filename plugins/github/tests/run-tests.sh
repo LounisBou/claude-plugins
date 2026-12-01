@@ -2290,6 +2290,28 @@ check "another 404 on the removal still fails pr-readiness" "4 error: Not Found"
 
 check_status "pr-readiness refuses an unknown state" 1 gh7 pr-readiness 7 maybe
 
+new7 bare-carries-ready
+printf '%s' '[{"name":"Ready","color":"27e760"},{"name":"Not Ready","color":"8c1455"}]' \
+  > "$F7/GET_repos_acme_thing_labels__per_page=100.json"
+printf '%s' '[{"name":"Ready"}]' > "$F7/GET_repos_acme_thing_issues_7_labels__per_page=100.json"
+check "a bare pr-readiness prints the state the pull request carries" "ready" "$(gh7 pr-readiness 7)"
+check "a bare pr-readiness writes no label" "" "$(sent7)"
+
+new7 bare-carries-not-ready
+printf '%s' '[{"name":"Ready","color":"27e760"},{"name":"Not Ready","color":"8c1455"}]' \
+  > "$F7/GET_repos_acme_thing_labels__per_page=100.json"
+printf '%s' '[{"name":"Not Ready"}]' > "$F7/GET_repos_acme_thing_issues_7_labels__per_page=100.json"
+check "a bare pr-readiness prints not-ready when only Not Ready is carried" "not-ready" "$(gh7 pr-readiness 7)"
+check "a bare pr-readiness on Not Ready writes nothing" "" "$(sent7)"
+
+new7 bare-carries-none
+printf '%s' '[{"name":"bug","color":"d73a4a"}]' > "$F7/GET_repos_acme_thing_issues_7_labels__per_page=100.json"
+check "a bare pr-readiness prints none when no readiness label is carried" "none" "$(gh7 pr-readiness 7)"
+check "a bare pr-readiness on a pull request with no readiness label writes nothing" "" "$(sent7)"
+check "stdin json maps a bare pr-readiness with no state" \
+  "pr-readiness -- 12" \
+  "$(argv6 '{"command":"pr-readiness","args":{"pr":12}}')"
+
 new7 create-draft
 printf '%s' '{"number":12,"html_url":"https://github.com/acme/thing/pull/12"}' > "$F7/POST_repos_acme_thing_pulls.json"
 check "pr-create --draft still answers the new number" "12" \
