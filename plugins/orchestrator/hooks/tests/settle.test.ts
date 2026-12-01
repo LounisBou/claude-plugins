@@ -640,3 +640,26 @@ test('a replica of another machine answered in a third tab is closed there, and 
   expect(m.sent.map(s => s.to)).toEqual(['bridge:peer'])
   expect(parseQ(m.sent[0]!.text)?.event).toEqual({ kind: 'reply', reply: { status: 'answered', text: HIS, by: 'coordinator', at: AT.toISOString(), settler: AUDIT } })
 })
+
+test('a replica closed from a third tab tells the coordinator here that was shown it, and a coordinator closing one is told nothing', async () => {
+  const m = thirdTab()
+  const [other, own] = [await asked(m), await asked(m)]
+  for (const id of [other, own]) m.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...entryOf(m, id), origin: { machine: 'bench-mac', address: 'bridge:peer' } }))
+  m.files.set(`${MODULE}/round-listed.json`, JSON.stringify([other, own]))
+  const notices = () => m.sent.filter(s => s.text.startsWith('[module] Settled')).map(s => s.text)
+  await settle(m.coordinator, request(own, { text: 'B', given: GIVEN }), AT)
+  expect(notices()).toEqual([])
+  await settle(m.auditor, request(other, { text: 'B', given: GIVEN }), AT)
+  expect(notices()).toEqual([expect.stringMatching(new RegExp(`^\\[module\\] Settled in ${AUDIT}'s tab: .*\\(entry ${other}\\)`))])
+})
+
+test('a closing proposal takes no tab, from the coordinator as from its own sender: nothing is closed without saying where and when', async () => {
+  const m = thirdTab()
+  m.files.set(`${ROUND}/r-1.json`, JSON.stringify(relayed()))
+  for (const who of [m.coordinator, m.asker]) {
+    const refused = await settle(who, request('r-1', { text: 'B', given: GIVEN }), AT)
+    expect([refused.isError, refused.result]).toEqual([true, expect.stringContaining('takes no tab')])
+  }
+  expect(entryOf(m, 'r-1').status).toBe('open')
+  expect(m.sent).toEqual([])
+})

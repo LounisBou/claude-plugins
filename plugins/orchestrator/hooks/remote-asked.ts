@@ -25,9 +25,9 @@ import { isDegradedPass, withDeadline } from './stop-gate.ts'
 import { askedAsEntry, parseAsked, readAsked, type Asked } from './question.ts'
 import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readRemoteRows, readSessions, refreshLeftRow, selfOf, sendToCoordinator, sessionKey, tellSettled } from './supervision.ts'
 import { remoteKey, UNREACHED_RETRY_MS } from './remote-row.ts'
-import { ASKED_LINE_CAP, parseQ, parseQAck, qAckLine, qAskedLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
-import { INBOX_FROM, readInboxLines, sendOverSsh, SSH_ADDRESS, TODO_INBOX_DIR } from './remote-pull.ts'
-import { settledMessage } from './settle.ts'
+import { ASKED_LINE_CAP, parseQ, parseQAck, qAckLine, qAskedLine, qReplyLine, SSH_ADDRESS, type QAck, type QReply } from './remote-round.ts'
+import { INBOX_FROM, readInboxLines, sendOverSsh, TODO_INBOX_DIR } from './remote-pull.ts'
+import { givenFields, settledMessage } from './settle.ts'
 import { parseTodoLine, takeTodoLine, takeWaiting, whoAmI } from './todo.ts'
 
 type Replica = NonNullable<Asked['replica']>
@@ -345,7 +345,8 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
         ...(delivery !== undefined ? { delivery } : {}),
       }
       seen.written = next
-      seen.closed = held?.status === 'open' && next.status !== 'open' && !REPLICA_ANSWERS.includes(next.answer?.by ?? '') ? next : null
+      // A pushed answer naming a tab closes a replica shown as open: it is told, whatever its `by` says of where it was given.
+      seen.closed = held?.status === 'open' && next.status !== 'open' && (next.answer?.tab !== undefined || !REPLICA_ANSWERS.includes(next.answer?.by ?? '')) ? next : null
       return `${JSON.stringify(next)}\n`
     })
   } catch (err) {
@@ -360,7 +361,8 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
   const done = seen.closed
   if (done !== null && done.answer !== null && await closesItself($, done.id)) {
     const text = done.status === 'withdrawn' ? `withdrawn: ${done.answer.text}` : done.answer.text
-    await tellSettled($, [{ entry: askedAsEntry(done), answer: { text, by: done.answer.by, at: done.answer.at } }])
+    const { by, at, tab } = done.answer
+    await tellSettled($, [{ entry: askedAsEntry(done), answer: { text, by, at, ...(tab !== undefined ? { tab } : {}) } }])
   }
   if (seen.written !== null) {
     await logLine($, 'question', `the replica of ${asked.id} from ${asked.sender.machine} now at ${asked.seq}`)
@@ -430,7 +432,7 @@ export async function receiveReply($: Held, from: string, id: string, seq: numbe
       // A question never pushed, answered through the inbox: the coordinator's machine held it at its
       // seq, which stands as its push state, so that its close is read there at the next pull.
       const replica = entry.replica ?? { seq: entry.seq, state: 'acked' as const, attempts: 0, at: new Date().toISOString() }
-      seen.applied = { ...rest, replica, status: reply.status, answer: { text: reply.text, by: reply.by, at: reply.at, settler: reply.settler }, seq: entry.seq + 1 }
+      seen.applied = { ...rest, replica, status: reply.status, answer: { text: reply.text, by: reply.by, at: reply.at, settler: reply.settler, ...givenFields(reply.text) }, seq: entry.seq + 1 }
       return `${JSON.stringify(seen.applied)}\n`
     })
   } catch (err) {

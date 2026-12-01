@@ -22,11 +22,10 @@ import { parseAsked, type Asked } from './question.ts'
 import { receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR } from './remote-row.ts'
 import { keepRemoteRow } from './supervision.ts'
-import { askedId } from './remote-round.ts'
+import { askedId, SSH_ADDRESS } from './remote-round.ts'
 import { carryWaiting, parseTodoLine, takeTodoLine } from './todo.ts'
 
-// The address of an owner's machine reached over ssh: its label in the machine file.
-export const SSH_ADDRESS = /^ssh:([a-z0-9_-]{1,64})$/
+// The address of an owner's machine reached over ssh (SSH_ADDRESS, remote-round.ts), from its label.
 export const sshAddress = (machine: string): string => `ssh:${machine.toLowerCase()}`
 
 // The sender a line read from this machine's inbox is taken from: only the coordinator's machine

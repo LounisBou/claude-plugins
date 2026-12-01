@@ -670,9 +670,10 @@ export async function settle($: Held, request: SettleRequest, now: Date = new Da
   const at = now.toISOString()
   // Read before the lock, the one fact the lock cannot read: whether the coordinator here was shown it.
   const shown = await closesItself($, request.id)
-  // Read only where it can matter: the machine-wide decide is an orchestrator's. A coordinator that
-  // registers between this read and the lock is not seen: the one race, the width of one `ps`.
-  const coordinatorLive = me.role === 'orchestrator' ? await coordinatorRuns($) : true
+  // Read where it can matter, to any session but a coordinator: the machine-wide decide's stand-in, and
+  // a replica's answer only a coordinator's send carries. A coordinator that registers between this read
+  // and the lock is not seen: the one race, the width of one `ps`.
+  const coordinatorLive = me.role === 'coordinator' || await coordinatorRuns($)
   let closed: Awaited<ReturnType<typeof closeRound>>
   try {
     closed = await closeRound($, path, current => {
@@ -790,10 +791,13 @@ export async function closeRound(
     if (told !== null && isRoundAnswer(answer)) await tellSettled($, [{ entry: told, answer }])
   }
   if (done.deliver === 'now') said.push(await deliverSettled($, path, done, at, () => sendSettled($, done, me)))
-  if (done.deliver === 'remote') {
+  if (done.deliver === 'remote' || done.deliver === 'carried') {
     const refused = await sendReply($, String(done.entry['id']))
-    said.push(refused === null ? `The answer goes to ${done.asker.name} on its machine now.` : `Not delivered yet to ${done.asker.name} (${refused}): the round's next readings send it again, or say it failed.`)
+    said.push(done.deliver === 'carried' ? `Only the coordinator's send reaches ${done.asker.name} on its machine: its round wake carries the answer there, or says it failed.`
+      : refused === null ? `The answer goes to ${done.asker.name} on its machine now.` : `Not delivered yet to ${done.asker.name} (${refused}): the round's next readings send it again, or say it failed.`)
   }
+  if (done.deliver === 'held') said.push(`Not sent: only a coordinator's send reaches ${done.asker.name} on its machine, and no coordinator runs here. The answer waits on this replica for a coordinator's round wake, and the question stays open on its machine until then.`)
+  // A replica is never pushed (replicate returns at once).
   if (done.deliver !== 'remote' && asked !== null) await replicate($, asked)
   return { plan: done, said }
 }
