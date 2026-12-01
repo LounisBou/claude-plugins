@@ -12,7 +12,7 @@ roots (core's `orchestration.ts` and `roots.ts`):
   what runs, but a remote row (`store/remote-rows/<name>`, under the module root): its `machine` and
   `home` pick the view the coordinator opens, bounded to a destination `remote-machines.json` maps
   and a socket of a home server's shape (`orch-<8 hex>`), checked again at each read. Every item not named protected above is data, the table's and these: the briefs and
-  dispatch records, `records/`, `todo/`, `coordinator/` and `coordinator-check.json`, `round/`,
+  dispatch records, `records/`, `todo/`, `words/`, `coordinator/` and `coordinator-check.json`, `round/`,
   `round-woken.json`, `round-listed.json`, `chains/`, `auditors/`, `ci-watch/`, `ci-gate/`,
   `draft-guard/`, `stop-gate/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `deck.json`,
   `pane.json`, `pane-open-*`, `close.log`, `home-ended/`, `audits/`, `builds/`,

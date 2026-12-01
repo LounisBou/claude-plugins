@@ -300,3 +300,47 @@ asked = [line for line in text.split("\n") if "operator: BIG-START" in line]
 out("bigask", "%s|%d|%d" % (has(text, "BIG-START", "BIG-END"), len(asked[0]) if asked else 0,
                             1 if len(text.split("\n", 1)[1]) <= 12000 else 0))
 out("shorten", "|".join(str(len(ct.shorten("a b " * 2000, room))) for room in (1000, 40, 13)))
+
+# What a takeover carries: every message he sent in the whole transcript, word for word, the ones
+# sent while a turn ran included, which the host keeps as attachments; the launcher's own prompt,
+# whatever a predecessor added after it, is no message of his.
+def queued(minutes, text, kind="human", **extra):
+    part = {"type": "queued_command", "prompt": text, "origin": {"kind": kind}, "commandMode": "prompt"}
+    part.update(extra)
+    return {"type": "attachment", "timestamp": at(minutes), "attachment": part}
+
+
+def carried(entries, name, pad=b""):
+    path = os.path.join(WORK, name + ".jsonl")
+    with open(path, "wb") as fh:
+        fh.write(pad)
+        for entry in entries:
+            fh.write(json.dumps(entry).encode() + b"\n")
+    return path, ct.words_masked(path, ENV)
+
+
+path, sent = carried([
+    user(900, "Run /x/brief.sh auditor-takeover --name 'Audit: a' --tty t and execute what it prints. Of the report, read its end."),
+    user(800, "W-TYPED\nsecond line"),
+    queued(700, "W-MID-TURN"),
+    queued(699, "W-PEER", kind="peer"),
+    queued(698, "W-META", isMeta=True),
+    user(600, "W-PHONE", origin={"kind": "bridge"}),
+    user(590, "W-PLUGIN", origin={"kind": "plugin", "name": "orchestrator"}),
+    user(580, "W-SYSTEM", promptSource="system"),
+    user(570, [{"type": "tool_result", "tool_use_id": "t", "content": "W-TOOL"}], origin=None),
+    queued(500, "W-TWICE"), user(499.5, "W-TWICE", promptSource="queued"),
+    user(400, "W-TWICE"),
+    user(300, [{"type": "text", "text": "W-PICTURE"}, {"type": "image", "source": {}}]),
+    user(200, "token " + GH),
+    {"type": "user", "origin": {"kind": "human"}, "message": {"content": "W-NO-TIME"}},
+    user(100, "Read and execute a later brief"),
+], "words", pad=b"x" * (5 * 1024 * 1024) + b"\n")
+texts = [item["text"] for item in sent]
+out("words", "|".join(texts[:5] + texts[5:7]))
+out("words_time", sent[0]["at"])
+out("words_left", has(json.dumps(sent), "auditor-takeover", "W-PEER", "W-META", "W-PLUGIN", "W-SYSTEM", "W-TOOL", "W-NO-TIME", GH))
+out("words_last", "%s|%d" % (texts[-1], len(texts)))
+path, sent = carried([user(5, "BIG-A " + "w" * 9000 + " BIG-Z"), "not json"], "wordsbig")
+out("words_cut", "%s|%d|%s" % (has(sent[0]["text"], "BIG-A", "BIG-Z", "characters cut, whole at line 1 of " + path),
+                              1 if len(sent[0]["text"]) < 6200 else 0, len(sent)))

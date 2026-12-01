@@ -19,7 +19,8 @@
 // gave them, and says the launcher's line that starts the replacement on it (`rotate`, or `spawn` for an
 // agent already gone);
 // `audit` from the briefs directory (the previous report, its date) and the repository; the two
-// takeovers from the to-do list of the session handing over and, for the coordinator, its notes. The
+// takeovers from what the operator sent the session handing over (lib/operator-words.ts), printed first, its
+// to-do list and, for the coordinator, its notes, for the auditor the last section of its report. The
 // session that dispatches passes paths and, at most, a few words of its own judgment; a brief typed by
 // hand cost its orchestrator thousands of tokens of context each. `phase`, `rotation` and `audit`
 // write the brief to a file and say its path; a takeover prints its text, as `succession.sh takeover` does. A field the
@@ -32,6 +33,7 @@ import { readText } from '../../../core/store.ts'
 import type { Env } from '../../../core/paths.ts'
 import { openTodos, todoItems, todoPath, type TodoItem } from '../../../hooks/todo-format.ts'
 import { parseRecord, protectedRoot, stateRoot, type Row } from './dispatch-record.ts'
+import { sentOn, wordsSection, type Sent } from './lib/operator-words.ts'
 import { isEntry, processIo, type Io } from './lib/process.ts'
 import { goalsFileOf } from './lib/record-paths.ts'
 import { placeholdersOf } from './review-brief.ts'
@@ -111,6 +113,8 @@ export interface Deps {
   readonly git: (dir: string, args: readonly string[]) => string | undefined
   /** The index of the home-session window a tty is, undefined for a tab (default: tmux's own answer). */
   readonly paneWindow?: (tty: string) => number | undefined
+  /** What the operator sent the session on a tty (default: the launcher's `words`). */
+  readonly words?: (tty: string) => Sent
 }
 
 /**
@@ -415,10 +419,34 @@ export function closeStep(tty: string, expect: string, deps: Deps, tab: string, 
   return `${tab}${line('close')}${after}`
 }
 
+/** His words to the predecessor of a takeover and to the sessions of its name before it, the section printed first. */
+const hisWords = (name: string, tty: string, deps: Deps): string =>
+  wordsSection(stateRoot(deps.env), name, tty, deps.words ?? (on => sentOn(LAUNCHER, on, deps.env)), deps.now())
+
+/** What a report's last section may weigh in a takeover. */
+export const REPORT_STATE_CAP = 12000
+
+/**
+ * What an auditor's successor reads of the report: its last `## ` section, where the predecessor wrote
+ * what it holds, within REPORT_STATE_CAP characters. The sections above are history, read by no takeover.
+ */
+export function reportState(text: string | undefined): string {
+  if (text === undefined || text.trim() === '') return 'none: the report is not written'
+  const lines = text.replace(/\n+$/, '').split('\n')
+  const start = Math.max(0, lines.findLastIndex(line => line.startsWith('## ')))
+  const section = lines.slice(start).join('\n')
+  if (section.length <= REPORT_STATE_CAP) return section
+  const kept = [...section].slice(0, REPORT_STATE_CAP).join('')
+  return `${kept}\n[… cut at ${REPORT_STATE_CAP} characters: the section starts at line ${start + 1} of the report]`
+}
+
 function auditorValues(f: Fields, deps: Deps): Values {
   const repository = f['repository'] ?? ''
   const name = f['name'] ?? ''
   return {
+    HIS_WORDS: hisWords(name, f['tty'] ?? '', deps),
+    REPORT_STATE: reportState(readText(f['report'] ?? '')),
+    AUDIT_TEMPLATE: TEMPLATES.audit,
     PROJECT: projectOf(repository, join(repository, 'x')).split('/').at(-1) ?? '',
     SUBJECT: subjectOf(name),
     PREDECESSOR: name,
@@ -439,6 +467,7 @@ function coordinatorValues(f: Fields, deps: Deps): Values {
   const notesFile = join(state, 'coordinator', 'notes.md')
   const notes = readText(notesFile)
   return {
+    HIS_WORDS: hisWords(name, f['tty'] ?? '', deps),
     SUBJECT: subjectOf(name),
     PREDECESSOR: name,
     PREDECESSOR_TTY: f['tty'] ?? '',

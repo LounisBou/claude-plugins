@@ -94,6 +94,9 @@
 #     predecessor's « handed over » on its transcript, or ORCHESTRATOR_TAKEOVER_IDLE seconds
 #     (300) of an idle transcript, and prints which; then the window 0 is killed and proved
 #     gone, and the successor's window moved to index 0
+#   iterm-agent.sh words --tty /dev/ttysNNN
+#     every message the operator sent the session on that tty, from its transcript, one JSON line
+#     (`[{"at", "text"}]`, masked): what a takeover prints first
 #   iterm-agent.sh restart [--check]
 #     the registered coordinator's: iTerm2 stopped (SIGKILL) and started again, every session it
 #     shows kept (iterm_restart.py). Prints what it read, then the report's lines, « DEFECT » the

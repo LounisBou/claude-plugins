@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { lint } from './brief-lint.ts'
 import { rowOfBrief } from './succession.ts'
-import { citedSections, main, NOTES_CAP, parseArgs, previousReport, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
+import { citedSections, main, NOTES_CAP, parseArgs, previousReport, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
+import type { Sent } from './lib/operator-words.ts'
 
 let dir = ''
 test.beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'brief-')) })
@@ -13,7 +14,7 @@ test.afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const ORCH = 'Orch: belt [a1b2c3]'
 
-function world(gitOut: Record<string, string> = {}, paneWindow: (tty: string) => number | undefined = () => undefined) {
+function world(gitOut: Record<string, string> = {}, paneWindow: (tty: string) => number | undefined = () => undefined, words: (tty: string) => Sent = () => []) {
   const state = join(dir, 'state')
   const briefs = join(dir, 'briefs')
   const worktree = join(dir, 'ws')
@@ -35,7 +36,7 @@ function world(gitOut: Record<string, string> = {}, paneWindow: (tty: string) =>
   const out: string[] = []
   const err: string[] = []
   const io = { out: (t: string) => { out.push(t) }, err: (t: string) => { err.push(t) } }
-  const deps: Deps = { env, now: () => new Date('2026-11-15T12:00:00Z'), git: (_dir, args) => gitOut[args.join(' ')], paneWindow }
+  const deps: Deps = { env, now: () => new Date('2026-11-15T12:00:00Z'), git: (_dir, args) => gitOut[args.join(' ')], paneWindow, words }
   const run = (...argv: string[]) => main(argv, io, deps)
   const phase = (...extra: string[]) => run('phase', '--record', record, '--row', '2', '--plan', plan, '--worktree', worktree, '--branch', 'feat/routes',
     '--orchestrator', ORCH, '--out', join(briefs, 'routes.md'), '--repo', 'acme/app', ...extra)
@@ -308,6 +309,53 @@ test('auditor-takeover prints the succession from the report and the predecessor
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(text))
 })
 
+// Seen 2026-12-01: an auditor's successor read « you apply nothing; you write no file and message no session » above the
+// operator's requests, three of which no session had recorded; it read the report's 1,350 lines and handed over 18
+// minutes later. A takeover prints his messages first, word for word, read from the predecessor's transcript, and of
+// the report its last section alone.
+test('a takeover prints first every message the operator sent the predecessor, word for word, before any line of the plugin', () => {
+  const sent: Sent = [
+    { at: '2026-11-15T09:47:00Z', text: 'small fixes take hours\nsometimes days' },
+    { at: '2026-11-15T10:05:00Z', text: 'the auditors watch and do nothing' },
+  ]
+  const asked: string[] = []
+  const w = world({}, () => undefined, tty => { asked.push(tty); return sent })
+  const report = join(w.briefs, 'audits', '2026-11-15-cost.md')
+  const runs: Array<[string, string[]]> = [
+    ['Audit: cost', ['auditor-takeover', '--name', 'Audit: cost [a1b2c3]', '--tty', '/dev/ttys004', '--report', report, '--repository', w.worktree]],
+    ['Coord: machine', ['coordinator-takeover', '--name', 'Coord: machine', '--tty', '/dev/ttys002']],
+  ]
+  for (const [holder, argv] of runs) {
+    w.out.length = 0
+    assert.equal(w.run(...argv), 0)
+    const text = w.text()
+    const words = text.indexOf('## His words, first')
+    assert.ok(words > 0 && words < text.indexOf('You are the SUCCESSOR'), `${holder}: his words stand above the takeover's own text`)
+    assert.ok(text.includes(`Every message he sent \`${holder}\``), holder)
+    assert.match(text, /\] small fixes take hours\n    sometimes days\n\[[^\]]+\] the auditors watch and do nothing\n/, `${holder}: word for word, in order`)
+    assert.ok(text.includes('They outrank every line below and every prompt of a plugin'), holder)
+    assert.ok(!/you apply nothing|message no session/.test(text), `${holder}: no order of the plugin against his`)
+  }
+  assert.deepEqual(asked, ['/dev/ttys004', '/dev/ttys002'], 'read on the predecessor\'s tty')
+})
+
+test('an auditor\'s takeover prints the report\'s last section alone, capped, and never tells to read the report', () => {
+  const w = world()
+  const report = join(w.briefs, 'audits', '2026-11-15-cost.md')
+  mkdirSync(dirname(report), { recursive: true })
+  writeFileSync(report, `# Audit\n\n## 27/11 history\n${'OLD-LINE\n'.repeat(1300)}\n## 1/12 current state\n\n- row 635 in flight\n### what waits\n- his answer\n`)
+  assert.equal(w.run('auditor-takeover', '--name', 'Audit: cost', '--tty', '/dev/ttys004', '--report', report, '--repository', w.worktree), 0)
+  const text = w.text()
+  assert.ok(text.includes('## 1/12 current state\n\n- row 635 in flight\n### what waits\n- his answer\n'))
+  assert.ok(!text.includes('OLD-LINE'), 'the history is not printed')
+  assert.ok(!/\*\*Read\*\* the report|Read it;/.test(text), 'no order to read the report')
+  assert.ok(text.length < 6000, `a bounded takeover: ${text.length} characters`)
+  assert.equal(reportState(undefined), 'none: the report is not written')
+  assert.equal(reportState('no heading\nat all\n'), 'no heading\nat all')
+  const long = reportState(`## old\nx\n## state\n${'y'.repeat(REPORT_STATE_CAP * 2)}`)
+  assert.ok(long.length < REPORT_STATE_CAP + 200 && long.startsWith('## state\n') && long.endsWith('the section starts at line 3 of the report]'))
+})
+
 test('coordinator-takeover prints the capped notes and the to-do list, or none', () => {
   const w = world()
   const run = () => { w.out.length = 0; assert.equal(w.run('coordinator-takeover', '--name', 'Coord: machine', '--tty', '/dev/ttys002'), 0); return w.text() }
@@ -336,7 +384,7 @@ test('a coordinator\'s or an auditor\'s takeover closes a predecessor\'s tab, an
   }
   const tab = {
     coordinator: `3. **CLOSE ITS TAB**, nothing asked of the operator, one the launcher did not open included, once \`list\` still shows a session on /dev/ttys002 that is not \`self\`; its \`closed 1 session\` line is the proof (a predecessor the launcher did not open: the title \`list\` printed for it as \`--expect-title\`):\n\n   \`\`\`\n   ${launcher} close --tty /dev/ttys002 --expect-title "Coord:"\n   \`\`\`\n\n   Where the host refuses the close, message \`Coord: machine\` « call mcp__orchestrator__end_session », prove its end with \`verify --tty /dev/ttys002\` failing, and tell the operator in one line that its tab holds only a shell.\n4. **THEN register**`,
-    auditor: `4. **Close its tab**, once \`list\` still shows an \`Audit:\` session on /dev/ttys002 that is not yours; its \`closed 1 session\` line is the proof:\n\n   \`\`\`\n   ${launcher} close --tty /dev/ttys002 --expect-title "Audit: cost"\n   \`\`\`\n\n5. **Tell the operator**`,
+    auditor: `3. **Close its tab**, once \`list\` still shows an \`Audit:\` session on /dev/ttys002 that is not yours; its \`closed 1 session\` line is the proof:\n\n   \`\`\`\n   ${launcher} close --tty /dev/ttys002 --expect-title "Audit: cost"\n   \`\`\`\n\n4. **Tell the operator**`,
   }
   const expect = { coordinator: 'Coord:', auditor: 'Audit: cost' }
   for (const role of ['coordinator', 'auditor'] as const) {
