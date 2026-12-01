@@ -9,7 +9,7 @@ import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLab
 import { roundEntry, type RoundEntry } from '../round.ts'
 import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, sendRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
-import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, settle, withdrawAsked } from '../question.ts'
+import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, moveAsked, settle, withdrawAsked } from '../question.ts'
 import { callTodo } from '../todo.ts'
 import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
@@ -3443,6 +3443,42 @@ test('item 9: an answer failed after its three sends is delivered when the owner
   remote.fail = null
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_CAP_MS)
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
+})
+
+// An answer sent over ssh that ran out of its sends, its line not read yet; then its question moved on
+// its owner's machine to a successor, still open, and that push pulled before the owner reads the line.
+async function movedBeforeRead() {
+  const world = await askedAcross()
+  const { sender, coordinator, id } = world
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  for (let i = 0; i < 3; i++) {
+    ageDelivery(coordinator, id)
+    await resendReplies(coordinator.dollar)
+  }
+  await moveAsked(sender.dollar, 's-one', { session: 's-two', name: 'Orch: belt' })
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  return world
+}
+
+test('an open push of a successor\'s move keeps the answer on its way, and the close carrying that answer delivers it', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, sender: { session: 's-two' }, answer: { text: 'B : acme/app#2 first', by: 'pane' }, delivery: { state: 'failed', reason: 'no acknowledgment after 3 sends' } })
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
+test('after a successor\'s move, a close with another answer still fails the one sent from here as already answered', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: 'B : acme/app#2 first', by: 'pane' } })
+  for (const p of inboxFiles(sender)) sender.files.delete(p)
+  const now = objectAt(sender, id)
+  sender.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...now, status: 'answered', answer: { text: 'A', by: 'tab', at: new Date().toISOString(), settler: 'Orch: belt' }, seq: now.seq + 1 })}\n`)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
 })
 
 // --- review round 2 ------------------------------------------------------------------------------

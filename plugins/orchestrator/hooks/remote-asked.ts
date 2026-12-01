@@ -323,12 +323,13 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       owned = current !== undefined && (held === null || held.origin === undefined || held.origin.machine !== asked.sender.machine)
       if (owned || (held !== null && held.seq >= asked.seq)) return undefined
       const pending = held?.delivery?.state === 'pending' || held?.delivery?.state === 'sent'
-      const keeps = asked.status === 'open' && pending
       // Read over ssh, the owner's close is the only acknowledgment of an answer sent from here, and
       // it may come after the sends ran out: it settles that failure too.
       const ssh = SSH_ADDRESS.test(from)
       const unheard = ssh && held?.delivery?.state === 'failed' && held.delivery.reason === noAcknowledgment()
       const settles = pending || unheard
+      // Until then a newer open push (a successor's move) leaves that answer here: the close is compared with it.
+      const keeps = asked.status === 'open' && settles
       // Closed by its owner with another answer while the one given here was on its way: that one lost.
       const lost = settles && asked.status !== 'open' && !(asked.answer?.at === held!.answer?.at && asked.answer?.text === held!.answer?.text)
       const applied = settles && !lost && asked.status !== 'open' && ssh
