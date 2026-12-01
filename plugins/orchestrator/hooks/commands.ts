@@ -405,7 +405,7 @@ const fallBack: CatchHook<Held, Events['command.run']> = async ($, e, next) => {
 
 // A prefixed run is the plugin's own command; a bare one is answered only when its user
 // command is this plugin's copy, read through this file's own $.fs.
-async function ownRun($: Held, e: Events['command.run']): Promise<boolean> {
+export async function ownRun($: Host<'env' | 'fs'>, e: Events['command.run']): Promise<boolean> {
   const command = String(e?.command ?? '')
   if (!isBare(command)) return true
   const dir = commandsDirOf(await $.env.get('ORCHESTRATOR_COMMANDS_DIR'), await configDir($))

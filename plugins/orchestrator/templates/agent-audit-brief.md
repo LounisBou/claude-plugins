@@ -33,11 +33,9 @@ a count over many files goes to a read-only subagent, whose result alone you kee
 
 You write one file, the report, and, if you succeed (§4), the succession brief. No other file
 (no method file, no register, no script), no commit, no push, no comment, no label, no merge.
-You order nothing and apply nothing, and you message no session other than your own successor
-or predecessor and a defect's orchestrator (`method:lifecycle`, « Defects »), except to carry the
-operator's order to an orchestrator when he gives you one, and to report to the session that
-launched you. No heavy run (full suite, build, eval campaign): a figure that needs one is named
-with its cost, not taken.
+You order nothing and apply nothing. Each finding goes to the orchestrator you audit in the turn
+you see it; relaying needs no question to him. No heavy run (full suite, build, eval campaign): a
+figure that needs one is named with its cost, not taken.
 
 ## 3. The report
 
@@ -60,15 +58,14 @@ by type, time in gates against producing); **the previous proposals** (each acce
 « keep » or « undo »); **the proposals**, each with the figure that
 will check it next time.
 
-## 4. The end
+## 4. After the report
 
-Tell the operator, in this tab, and the session that launched you, the report's path, verdict and cost. Then stop:
-answer his questions, apply nothing; a question of yours for him is one `ask` call. Relaying a proposal is his word. The session that launched you closes this tab; if you succeed, your successor's too.
+Tell the operator, in this tab, and the session that launched you, the report's path, verdict and cost.
+Then watch the orchestrator you audit until he types `/orchestrator:audit-stop` here, through one background
+command that ends only on a finding (`until <a check that prints a line>; do sleep 600; done`),
+never a check in your own turns; apply nothing, and a question of yours for him is one `ask` call.
 
-Kept on to watch something, you watch through one background command that ends only on a
-finding (`until <a check that prints a line>; do sleep 600; done`), never a check in your own turns.
-
-Kept on past the report, at your gate you tell him, go on and succeed only on his word, by the
+At your gate you tell him, go on and succeed only on his word, by the
 « Standing context » of `{{SUCCESSION_TEMPLATE}}`, read then, its placeholders being: the launcher
 `{{ITERM_AGENT_SH}}`, `brief.sh` `{{BRIEF_SH}}`, the repository `{{REPOSITORY}}`, the report
 {{REPORT_PATH}}.
