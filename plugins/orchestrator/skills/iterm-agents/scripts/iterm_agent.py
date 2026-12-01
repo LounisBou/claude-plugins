@@ -4820,6 +4820,34 @@ def pane_tab_tty(tty):
     return client
 
 
+def tabless_home(tty):
+    """`(server, its panes)` when `tty` is window 0 of a home server that no iTerm2 tab of this
+    machine shows (`spawn --wake --no-tab`): no owner listed, and no client attached, or the
+    caller over ssh, where the app answers no script and its clients are views of another
+    machine. Else `("", None)`. Read from tmux alone: the app is never asked."""
+    folder = os.path.dirname(home_socket_path(HOME_SOCKET_PREFIX))
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.startswith(HOME_SOCKET_PREFIX))
+    except OSError:
+        return "", None
+    for socket in names:
+        if not home_answers(socket):
+            continue
+        listed = home_panes(socket)
+        if not listed[0] or not any(i == "0" and pane == tty for i, pane in listed[0]):
+            continue
+        if home_owners(socket):
+            return "", None
+        try:
+            done = tmux_call(["-L", socket, "list-clients", "-F", "#{client_tty}"])
+        except TmuxError:
+            return "", None
+        if done.returncode != 0 or (done.stdout.split() and not os.environ.get("SSH_CONNECTION")):
+            return "", None
+        return socket, listed
+    return "", None
+
+
 def home_panes(socket):
     """The panes of the home server `socket`: `([(window index, tty)], "")`, or `(None, why)`
     when the server cannot be listed."""
@@ -5141,15 +5169,21 @@ def keep_home(tty, socket, listed):
     sys.stdout.flush()
 
 
-def close_home_tab(tty, socket, expect, listed=None, end_agents=False):
+def close_home_tab(tty, socket, expect, listed=None, end_agents=False, tabless=False):
     """Close a tab that shows a home session: its title checked first, then, while another
     window than window 0 runs a host, the server kept for them (`keep_home`, which prints each
     agent with its attach line), never ended with them unless `--end-agents` says so; else the
     server ended, every window of it proved gone, then the tab if it outlived its client. A pane
     list or a process table that cannot be read refuses. Prints each auditor before the server
     is ended, then the close's contract line, then the server and the session window 0 ran, all
-    of which a pause records for the wake."""
-    refuse_home_title("close", tty, expect)
+    of which a pause records for the wake. A home no tab shows (`tabless`) is titled by its
+    window 0 and never asks the app."""
+    if tabless:
+        done = tmux_call(["-L", socket, "display-message", "-p", "-t", HOME_SESSION + ":0",
+                          "#{window_name}"])
+        refuse_title("close", tty, done.stdout.strip() if done.returncode == 0 else "", expect)
+    else:
+        refuse_home_title("close", tty, expect)
     # Listed once and handed on, so what is read for the agents and the auditors is what the end
     # or the keep works on; a server that cannot be listed refuses, saying it was NOT ended.
     listed = listed if listed is not None else home_panes(socket)
@@ -5165,7 +5199,7 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False):
     session_id, ttys = end_home(socket, "close", listed, tty)
     trace_home(socket, "server", "close", tty)
     deadline = time.time() + CLOSE_TIMEOUT
-    while ITERM.find(tty):
+    while not tabless and ITERM.find(tty):
         if time.time() >= deadline:
             ITERM.close(tty, "")
             break
@@ -8499,8 +8533,12 @@ def cmd_close(args):
     close_watch(args.tty, args.expect)
     # The host's own tty, the pane of window 0 of a home server, names the tab that shows it:
     # the close is the home tab's, server and agents handled as for the tab's own tty.
-    args.tty = pane_tab_tty(args.tty)
-    socket, listed, host_tty = close_host_tty(args.tty)
+    tabless, listed = tabless_home(args.tty)
+    if tabless:
+        socket, host_tty = tabless, args.tty
+    else:
+        args.tty = pane_tab_tty(args.tty)
+        socket, listed, host_tty = close_host_tty(args.tty)
     flying, watched_name = close_watch(host_tty, args.expect)
     own = self_tty() or ""
     # A successor closing its predecessor's tab: what he types in its own tab ends it too.
@@ -8509,7 +8547,7 @@ def cmd_close(args):
     if succeeding:
         watch_own_tab("close")
     cancelled = flying["side"] == "successor" and bool(flying["hold"] or flying["flight"].get("cancelled"))
-    if socket or terminal_for(args.tty) is ITERM:
+    if not tabless and (socket or terminal_for(args.tty) is ITERM):
         take_predecessors_place(args.tty, "close")
         # Once the tab is gone nothing says where it was.
         read_order()
@@ -8556,7 +8594,7 @@ def cmd_close(args):
         # orchestrator and agents with it. The server is ended, every window it holds, and
         # proved gone; then the tab, if it outlived its client. It prints the close's
         # contract line itself.
-        close_home_tab(args.tty, socket, args.expect, listed, args.end_agents)
+        close_home_tab(args.tty, socket, args.expect, listed, args.end_agents, bool(tabless))
         succession_closed(flying, cancelled)
         if note:
             print(note, file=sys.stderr)

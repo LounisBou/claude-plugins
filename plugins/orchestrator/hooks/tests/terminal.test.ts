@@ -7,7 +7,7 @@
 import { expect, test } from 'claude-code/testing'
 import {
   register, splitArgv, markArgv, marksArgv, ownedPanes, captureArgv, itermSessionOf, itermScript, itermReadScript, screenLines, newLines, watchText,
-  watchTick, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_LINES, type Watch,
+  watchTick, runs, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_RUNNING_STILL_MS, WATCH_RUNNING_HOLD_MS, WATCH_LINES, type Watch,
 } from '../terminal.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
@@ -63,13 +63,13 @@ function hooks() {
   return { start: hookOf(all, 'session.start', {}), run: hookOf(all, 'command.run', { command: TERMINAL_COMMAND }) }
 }
 
-// A tmux server that makes the pane %12 and shows `screen` in it.
-const tmuxWorld = (screen: () => string | null, marks = '') => (argv: readonly string[]): ProcessRunResult => {
+// A tmux server that makes the pane %12 and shows `screen` in it, the program `front` in front of it.
+const tmuxWorld = (screen: () => string | null, marks = '', front: () => string = () => 'zsh') => (argv: readonly string[]): ProcessRunResult => {
   if (argv.includes('split-window')) return { ...OK, stdout: '%12\n' }
   if (argv.includes('list-panes')) return { ...OK, stdout: marks }
   if (argv.includes('capture-pane')) {
     const text = screen()
-    return text === null ? { exitCode: 1, stdout: '', stderr: "can't find pane: %12" } : { ...OK, stdout: text }
+    return text === null ? { exitCode: 1, stdout: '', stderr: "can't find pane: %12" } : { ...OK, stdout: `${front()}\n${text}` }
   }
   return OK
 }
@@ -80,7 +80,7 @@ test('in a tmux window the pane opens right of the session\'s own, in its direct
   const target = { socket: SOCKET, pane: '%7' }
   expect(splitArgv('tmux', target)).toEqual(['tmux', '-S', SOCKET, 'split-window', '-h', '-t', '%7', '-c', '#{pane_current_path}', '-P', '-F', '#{pane_id}'])
   expect(markArgv('tmux', target, '%12')).toEqual(['tmux', '-S', SOCKET, 'set-option', '-p', '-t', '%12', '@orchestrator-terminal', '%7'])
-  expect(captureArgv('tmux', SOCKET, '%12')).toEqual(['tmux', '-S', SOCKET, 'capture-pane', '-p', '-J', '-S', '-500', '-t', '%12'])
+  expect(captureArgv('tmux', SOCKET, '%12')).toEqual(['tmux', '-S', SOCKET, 'display-message', '-p', '-t', '%12', '#{pane_current_command}', ';', 'capture-pane', '-p', '-J', '-S', '-500', '-t', '%12'])
   const { start: started, run } = hooks()
   const fx = fakeDollar(TMUX, tmuxWorld(() => '$ \n\n\n'))
   await started.handler(fx.dollar, start, passed)
@@ -136,6 +136,47 @@ test('the new lines are those after the last screen, a cleared screen is new as 
   expect(long.split('\n')[1]).toBe('[… 5 earlier lines cut]')
   expect(long.split('\n').length).toBe(WATCH_LINES + 2)
   expect(watchText('%12', ['x'.repeat(500)]).split('\n')[1]!.endsWith(' […]')).toBe(true)
+})
+
+test('while a program runs in the pane the session is woken at its end, at a long stillness, at a prompt it knows, or at the long bound', async () => {
+  expect(['zsh', '-zsh', 'bash', 'fish', ''].map(runs)).toEqual([false, false, false, false, false])
+  expect(['make', 'ssh', 'python3.12', 'top'].map(runs)).toEqual([true, true, true, true])
+  let screen = '$ '
+  let front = 'zsh'
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } } })
+  const watch: Watch = { label: '%12', read: async () => screenLines(screen), seen: ['$'], sent: ['$'], movingSince: null, timer: null, running: () => runs(front) }
+  // A build that stops printing for a few readings: nothing is sent while it runs.
+  screen = '$ make\ncompiling a'
+  front = 'make'
+  expect([await watchTick(dollar, watch, 3000), await watchTick(dollar, watch, 6000), await watchTick(dollar, watch, 9000)]).toEqual(['quiet', 'quiet', 'quiet'])
+  // It ends, the shell is back: sent at the first reading that finds the screen still.
+  screen = '$ make\ncompiling a\ndone\n$ '
+  front = 'zsh'
+  expect([await watchTick(dollar, watch, 12000), await watchTick(dollar, watch, 15000)]).toEqual(['quiet', 'sent'])
+  expect(sent[0]!.split('\n').slice(1)).toEqual(['$ make', 'compiling a', 'done', '$'])
+  // A remote shell: its first prompt is not known, so its screen is sent after the long stillness.
+  screen += 'ssh box\nWelcome\nbox% '
+  front = 'ssh'
+  const first = 18000
+  expect(await watchTick(dollar, watch, first)).toBe('quiet')
+  expect(await watchTick(dollar, watch, first + WATCH_RUNNING_STILL_MS - 3000)).toBe('quiet')
+  expect(await watchTick(dollar, watch, first + WATCH_RUNNING_STILL_MS)).toBe('sent')
+  // That prompt come back after a remote command: sent at the first still reading, as a local one.
+  screen += 'uname\nLinux\nbox% '
+  const second = first + 60000
+  expect([await watchTick(dollar, watch, second), await watchTick(dollar, watch, second + 3000)]).toEqual(['quiet', 'sent'])
+  expect(sent[2]!.split('\n').slice(1)).toEqual(['box% uname', 'Linux', 'box%'])
+  // A screen that never stands still under a program is sent at the long bound only.
+  front = 'top'
+  const third = second + 60000
+  for (let i = 0; i * 3000 < WATCH_RUNNING_HOLD_MS; i++) {
+    screen += `load ${i}\n`
+    expect(await watchTick(dollar, watch, third + i * 3000)).toBe('quiet')
+  }
+  screen += 'load last\n'
+  expect(await watchTick(dollar, watch, third + WATCH_RUNNING_HOLD_MS)).toBe('sent')
+  expect(sent.length).toBe(4)
 })
 
 test('a dropped message is sent again with what follows it', async () => {
