@@ -4284,6 +4284,11 @@ def graphic_new_session(socket, args, env):
     import plistlib
     import shutil
     refuse_server_outside_test(socket)
+    # A server already there is tmux's own refusal on the direct path; here it would answer the
+    # wait below in place of the one asked for (a paused orchestrator whose server was never
+    # ended), so it is said first, in tmux's words.
+    if tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0:
+        return subprocess.CompletedProcess(args, 1, "", "duplicate session: %s" % HOME_SESSION)
     domain = "gui/%d" % os.getuid()
     label = "orchestrator.home.%s" % socket
     plist, said = state_file_path("home", socket, "plist"), state_file_path("home", socket, "err")
