@@ -9,7 +9,7 @@ A defect he reports needs none of this: its row is dispatched at once, the defec
 ### Phase & PR rules
 
 - One agent = one phase = one draft PR, stacked on the previous phase's **branch head**. Merges are never awaited.
-- **Dispatch every open row now, in parallel** (a few-line correction is yours: SKILL.md, principle 1). A row whose files a running agent writes is stacked on that agent's branch head (« Stacks »), never queued « after » its pull request. The only waits: the operator's consent, a release a removal requires.
+- **Dispatch every open row now, in parallel.** A row whose files a running agent writes is stacked on that agent's branch head (« Stacks »), never queued « after » its pull request. The only waits: the operator's consent, a release a removal requires.
 - **Defects reported together are one row**, one agent and one pull request, whatever their number; so are open rows on the same files.
 - **One kind of change per phase.** A conversion (move, rename, extract) is proved by « nothing observable changed »; a behaviour change is proved by « the behaviour changed, and a test drives it ». A phase that mixes them cannot be proved either way. Split when the diff mixes natures; never over-split: each PR stays coherent and green alone.
 - **One writer per checkout, and a checkout per phase.** A phase runs in a clone `workspace.sh create` makes for it, so the orchestrator's own checkout is never lent out. Reviews are read-only and may overlap with anything.

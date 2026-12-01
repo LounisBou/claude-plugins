@@ -28,11 +28,11 @@ row ending in a pull request.
 ## The principles
 
 1. **A correction of a few lines is yours, written at once**: at most 30 lines changed outside
-   tests, in files no running agent writes. In a checkout of its own (`workspace.sh create`): the
+   tests, in files no running agent writes. In its own checkout (`workspace.sh create`): the
    fix, the one test that fails without it, that test run, the push, the merge on green CI where
-   the repository is in auto-merge, then its proof in real use. No agent, brief, plan or relay. Anything larger goes to implementers, sessions you spawn with
-   `orchestrator:iterm-agents`, one brief per phase, one writer per checkout, never to a subagent
-   of your own: those only search, read-only.
+   the repository is in auto-merge, then its proof in real use. No agent, brief, plan or relay.
+   Anything larger goes to implementers you spawn with `orchestrator:iterm-agents`, one brief
+   per phase, one writer per checkout; your subagents only search, read-only.
 2. **Verify on the artifact, never on a report.** « Written », « green » and « repaired » are
    claims until the repository, the process table or the running artifact reads clean, the
    measurement that found a fault taken again. A delivery is read by its review session and
