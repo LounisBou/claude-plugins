@@ -1,0 +1,230 @@
+// hooks/tests/terminal.test.ts
+// /terminal: a pane right of the session's own, in tmux where the session runs in a window, in
+// iTerm2 where it runs in a plain tab, nothing elsewhere; registered under its bare name at the
+// session's start and answered with no model turn; and its watch, the module's: what is typed and
+// printed there reaches the session once the screen stands still. Through a fake $: what the
+// module asks of tmux and of the app, what it answers and what it sends.
+import { expect, test } from 'claude-code/testing'
+import {
+  register, splitArgv, markArgv, marksArgv, ownedPanes, captureArgv, itermSessionOf, itermScript, itermReadScript, screenLines, newLines, watchText,
+  watchTick, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_LINES, type Watch,
+} from '../terminal.ts'
+import { logLineOf } from './fakes.ts'
+import { capture, hookOf, hostOf } from '../../core/capture.ts'
+import type { Host, Noun, ProcessRunResult } from '../../core/host.ts'
+
+const OK = { exitCode: 0, stdout: '', stderr: '' }
+const SOCKET = '/private/tmp/tmux-501/orch-1a2b3c4d'
+const TMUX = { TMUX: `${SOCKET},4242,0`, TMUX_PANE: '%7' }
+const ITERM = { ITERM_SESSION_ID: 'w0t3p0:9A1B2C3D-0000-4E5F-8888-ABCDEF012345' }
+const passed = async (x: unknown) => ({ passed: x })
+const start = { cwd: '/w' }
+
+function fakeDollar(env: Record<string, string>, run: (argv: readonly string[]) => ProcessRunResult = () => OK, taken = false) {
+  const runs: (readonly string[])[] = []
+  const registered: unknown[] = []
+  const logged: string[] = []
+  const sent: string[] = []
+  const timers: { ms: number; fn: () => void; cancelled: boolean }[] = []
+  const slept = { count: 0 }
+  const dollar = hostOf({
+    env: { get: async (name: string) => env[name] },
+    plugin: { root: '/plugins/orchestrator' },
+    process: {
+      run: async (argv: readonly string[]) => {
+        const line = logLineOf(argv)
+        if (line !== null) { logged.push(line); return OK }
+        runs.push(argv)
+        return run(argv)
+      },
+    },
+    command: {
+      register: async (spec: unknown) => {
+        if (taken) throw new Error('a command named terminal is already registered')
+        registered.push(spec)
+      },
+    },
+    prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } },
+    clock: {
+      sleep: async () => { slept.count += 1 },
+      every: (ms: number, fn: () => void) => {
+        const timer = { ms, fn, cancelled: false }
+        timers.push(timer)
+        return { cancel: () => { timer.cancelled = true } }
+      },
+    },
+  })
+  return { dollar, runs, registered, logged, sent, timers, slept }
+}
+
+function hooks() {
+  const all = capture<Host<Noun>>(register)
+  expect(all.map(h => [h.event, h.matcher])).toEqual([['session.start', {}], ['command.run', { command: TERMINAL_COMMAND }]])
+  return { start: hookOf(all, 'session.start', {}), run: hookOf(all, 'command.run', { command: TERMINAL_COMMAND }) }
+}
+
+// A tmux server that makes the pane %12 and shows `screen` in it.
+const tmuxWorld = (screen: () => string | null, marks = '') => (argv: readonly string[]): ProcessRunResult => {
+  if (argv.includes('split-window')) return { ...OK, stdout: '%12\n' }
+  if (argv.includes('list-panes')) return { ...OK, stdout: marks }
+  if (argv.includes('capture-pane')) {
+    const text = screen()
+    return text === null ? { exitCode: 1, stdout: '', stderr: "can't find pane: %12" } : { ...OK, stdout: text }
+  }
+  return OK
+}
+
+const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+
+test('in a tmux window the pane opens right of the session\'s own, in its directory, marked with the pane that opened it', async () => {
+  const target = { socket: SOCKET, pane: '%7' }
+  expect(splitArgv('tmux', target)).toEqual(['tmux', '-S', SOCKET, 'split-window', '-h', '-t', '%7', '-c', '#{pane_current_path}', '-P', '-F', '#{pane_id}'])
+  expect(markArgv('tmux', target, '%12')).toEqual(['tmux', '-S', SOCKET, 'set-option', '-p', '-t', '%12', '@orchestrator-terminal', '%7'])
+  expect(captureArgv('tmux', SOCKET, '%12')).toEqual(['tmux', '-S', SOCKET, 'capture-pane', '-p', '-J', '-S', '-500', '-t', '%12'])
+  const { start: started, run } = hooks()
+  const fx = fakeDollar(TMUX, tmuxWorld(() => '$ \n\n\n'))
+  await started.handler(fx.dollar, start, passed)
+  expect(fx.registered).toEqual([{ name: 'terminal', description: 'Open a terminal in a pane beside this session, and follow it' }])
+  expect(await run.handler(fx.dollar, { command: 'terminal', args: '' }, passed)).toEqual({ text: OPENED })
+  expect(fx.runs.filter(argv => argv.includes('split-window') || argv.includes('set-option'))).toEqual([splitArgv('tmux', target), markArgv('tmux', target, '%12')])
+  expect(fx.timers.map(t => t.ms)).toEqual([WATCH_TICK_MS])
+
+  const refused = hooks()
+  const no = fakeDollar(TMUX, argv => (argv.includes('split-window') ? { exitCode: 1, stdout: '', stderr: 'no space for new pane\n' } : OK))
+  await refused.start.handler(no.dollar, start, passed)
+  expect(await refused.run.handler(no.dollar, { command: 'terminal', args: '' }, passed)).toEqual({ text: 'No terminal opened: tmux refused the pane (no space for new pane).' })
+  expect(no.timers).toEqual([])
+})
+
+test('what is typed and printed reaches the session once the screen stands still, never a key typed on the cursor line', async () => {
+  let screen = '$ '
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } } })
+  const watch: Watch = { label: '%12', read: async () => screenLines(screen), seen: ['$'], sent: ['$'], movingSince: null, timer: null }
+  expect(await watchTick(dollar, watch, 0)).toBe('quiet')
+  // He types: the cursor line alone moves, then stands still.
+  screen = '$ make te'
+  expect([await watchTick(dollar, watch, 3000), await watchTick(dollar, watch, 6000)]).toEqual(['quiet', 'quiet'])
+  expect(sent).toEqual([])
+  // The command runs: the screen moves, then stands still for one reading.
+  screen = '$ make test\ncompiling\n3 passed\n$ '
+  expect(await watchTick(dollar, watch, 9000)).toBe('quiet')
+  expect(await watchTick(dollar, watch, 12000)).toBe('sent')
+  expect(sent[0]!.split('\n').slice(1)).toEqual(['$ make test', 'compiling', '3 passed', '$'])
+  expect(sent[0]).toContain('TERMINAL %12: what was typed and printed')
+  // Nothing new, nothing sent.
+  expect(await watchTick(dollar, watch, 15000)).toBe('quiet')
+  expect(sent.length).toBe(1)
+  // A screen that never stands still is sent once the bound has passed.
+  for (let i = 0; i <= WATCH_HOLD_MS / 3000; i++) {
+    screen += `line ${i}\n`
+    await watchTick(dollar, watch, 18000 + i * 3000)
+  }
+  expect(sent.length).toBe(2)
+  // The pane closed: said once, and the watch ends.
+  watch.read = async () => null
+  expect(await watchTick(dollar, watch, 99000)).toBe('gone')
+  expect(sent.at(-1)).toBe('TERMINAL %12: the terminal the operator opened beside you is closed.')
+})
+
+test('the new lines are those after the last screen, a cleared screen is new as a whole, a long output keeps its end', () => {
+  expect(screenLines('a  \r\nb\n\n\n')).toEqual(['a', 'b'])
+  expect(newLines(['x', 'y', '$'], ['x', 'y', '$ ls', 'f1', '$'])).toEqual(['$ ls', 'f1', '$'])
+  expect(newLines(['x', 'y', '$'], ['other', '$'])).toEqual(['other', '$'])
+  expect(newLines([], ['a'])).toEqual(['a'])
+  const long = watchText('%12', Array.from({ length: WATCH_LINES + 5 }, (_, i) => `l${i}`))
+  expect(long.split('\n')[1]).toBe('[… 5 earlier lines cut]')
+  expect(long.split('\n').length).toBe(WATCH_LINES + 2)
+  expect(watchText('%12', ['x'.repeat(500)]).split('\n')[1]!.endsWith(' […]')).toBe(true)
+})
+
+test('a dropped message is sent again with what follows it', async () => {
+  let drop = true
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return drop ? { drop: 'busy' } : {} } } })
+  let screen = '$ ls\nf1\n$ '
+  const watch: Watch = { label: '%12', read: async () => screenLines(screen), seen: ['$'], sent: ['$'], movingSince: null, timer: null }
+  await watchTick(dollar, watch, 0)
+  expect(await watchTick(dollar, watch, 3000)).toBe('quiet')
+  drop = false
+  screen = '$ ls\nf1\n$ pwd\n/w\n$ '
+  await watchTick(dollar, watch, 6000)
+  expect(await watchTick(dollar, watch, 9000)).toBe('sent')
+  expect(sent.at(-1)!.split('\n').slice(1)).toEqual(['$ ls', 'f1', '$ pwd', '/w', '$'])
+})
+
+test('a pane just made is given the time to print its prompt, which is where the watch starts', async () => {
+  let reads = 0
+  const { start: started, run } = hooks()
+  const fx = fakeDollar(TMUX, tmuxWorld(() => (++reads < 3 ? '' : '➜  w ')))
+  await started.handler(fx.dollar, start, passed)
+  await run.handler(fx.dollar, { command: 'terminal', args: '' }, passed)
+  expect(fx.slept.count).toBe(2)
+  // The prompt alone, then still: nothing is sent.
+  fx.timers[0]!.fn()
+  await settle()
+  await settle()
+  expect(fx.sent).toEqual([])
+})
+
+test('a module started by a reload watches again the terminals its pane opened, and no other pane\'s', async () => {
+  expect(marksArgv('tmux', SOCKET)).toEqual(['tmux', '-S', SOCKET, 'list-panes', '-a', '-F', '#{pane_id} #{@orchestrator-terminal}'])
+  expect(ownedPanes('%7 \n%12 %7\n%13 %9\nx %7\n', '%7')).toEqual(['%12'])
+  const { start: started } = hooks()
+  const fx = fakeDollar(TMUX, tmuxWorld(() => '$ ', '%7 \n%12 %7\n%13 %9\n'))
+  await started.handler(fx.dollar, start, passed)
+  expect(fx.timers.length).toBe(1)
+  expect(fx.runs.filter(argv => argv.includes('capture-pane'))).toEqual([captureArgv('tmux', SOCKET, '%12')])
+})
+
+test('the watch a timer drives ends with the pane', async () => {
+  let screen: string | null = '$ '
+  const { start: started, run } = hooks()
+  const fx = fakeDollar(TMUX, tmuxWorld(() => screen))
+  await started.handler(fx.dollar, start, passed)
+  await run.handler(fx.dollar, { command: 'terminal', args: '' }, passed)
+  screen = null
+  fx.timers[0]!.fn()
+  await settle()
+  await settle()
+  expect(fx.timers[0]!.cancelled).toBe(true)
+  expect(fx.sent).toEqual(['TERMINAL %12: the terminal the operator opened beside you is closed.'])
+})
+
+test('in a plain iTerm2 tab the app splits the session\'s own pane, takes the new one to its directory and gives its id', async () => {
+  expect(itermSessionOf(ITERM.ITERM_SESSION_ID)).toBe('9A1B2C3D-0000-4E5F-8888-ABCDEF012345')
+  expect([itermSessionOf(undefined), itermSessionOf('w0t0p0:x" & (do shell script "id")')]).toEqual([null, null])
+  const script = itermScript('9A1B', "/w/it's \"here\"")
+  expect(script).toContain('if (id of s as text) is "9A1B" then')
+  expect(script).toContain('split vertically with default profile')
+  expect(script).toContain(`write text "cd '/w/it'\\\\''s \\"here\\"' && clear"`)
+  expect(itermReadScript('9A1B')).toContain('return "screen" & linefeed & (contents of s)')
+  const { start: started, run } = hooks()
+  const fx = fakeDollar(ITERM, argv => (String(argv[2]).includes('split vertically') ? { ...OK, stdout: 'made NEW-1\n' } : { ...OK, stdout: 'screen\n$ \n' }))
+  await started.handler(fx.dollar, start, passed)
+  expect(await run.handler(fx.dollar, { command: 'terminal', args: '' }, passed)).toEqual({ text: OPENED })
+  expect(fx.runs[0]!.slice(0, 2)).toEqual(['osascript', '-e'])
+  expect(String(fx.runs[0]![2])).toContain("cd '/w' && clear")
+  expect(fx.timers.length).toBe(1)
+
+  const lost = hooks()
+  const none = fakeDollar(ITERM, () => ({ ...OK, stdout: 'none\n' }))
+  await lost.start.handler(none.dollar, start, passed)
+  expect(await lost.run.handler(none.dollar, { command: 'terminal', args: '' }, passed)).toEqual({ text: 'No terminal opened: iTerm2 lists no session of this tab.' })
+})
+
+test('outside tmux and iTerm2 nothing is run; a name taken elsewhere is left to its owner', async () => {
+  const { start: started, run } = hooks()
+  const fx = fakeDollar({})
+  await started.handler(fx.dollar, start, passed)
+  const answer = await run.handler(fx.dollar, { command: 'terminal', args: '' }, passed) as { text: string }
+  expect(answer.text).toContain('no tmux window and no iTerm2 tab')
+  expect(fx.runs).toEqual([])
+
+  const other = hooks()
+  const taken = fakeDollar(TMUX, undefined, true)
+  await other.start.handler(taken.dollar, start, passed)
+  expect(taken.logged.some(line => line.includes('/terminal not registered'))).toBe(true)
+  const e = { command: 'terminal', args: '' }
+  expect(await other.run.handler(taken.dollar, e, passed)).toEqual({ passed: e })
+})

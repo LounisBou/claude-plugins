@@ -26,6 +26,7 @@ import { register as registerLensIds } from './lens-ids.ts'
 import { register as registerCommands, registerEnd as registerCommandsEnd } from './commands.ts'
 import { register as registerNaming } from './naming.ts'
 import { register as registerShortCommands } from './short-commands.ts'
+import { register as registerTerminal } from './terminal.ts'
 import { logLine } from './module-io.ts'
 import type { Host, On } from './host.ts'
 
@@ -72,6 +73,7 @@ export function register(on: On<Mod>): void {
   registerAuditorWake(on)
   registerNaming(on)
   registerShortCommands(on)
+  registerTerminal(on)
   registerLedger(on)
   registerGateRecheck(on)
 }
