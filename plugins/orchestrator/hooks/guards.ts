@@ -35,7 +35,7 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { readIds, refreshRowAndDeck, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { readIds, refreshRowAndDeck, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -90,10 +90,17 @@ export function gateAnnouncement(gate: { tripped: boolean; words: string }, role
   return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${held === undefined ? roleLine(role, root) : `Do not succeed: ${heldBy(held)}. Go on in this session.`}`
 }
 
-// A newer commit installed under a running coordinator: only a successor loads it, so it is told to
-// hand over, by its role's own line. The commits are named short, as the deploy's status does.
-export function versionAnnouncement(newer: Newer, role: string, root = ''): string {
-  return `NEWER VERSION: commit ${newer.installed.slice(0, 7)} of the plugins is installed and this session still runs ${newer.own.slice(0, 7)}; only a successor runs the newer one. Hand over at the end of the step in progress, at once when a defect of the running version blocks you. ${roleLine(role, root)}`
+// A newer commit installed under a running session is loaded by the reload the module asks at the
+// turn's end (the operator, 2026-12-01: « on peut pas déclencher automatiquement les reload-plugins
+// même ? »). This line is for the reload that did not load it. The commits are named short, as the
+// deploy's status does.
+export function versionAnnouncement(newer: Pick<Newer, 'own' | 'installed'>): string {
+  return `NEWER VERSION: commit ${newer.installed.slice(0, 7)} of the plugins is installed and this session still runs ${newer.own.slice(0, 7)}: the reload asked at the last turn's end did not load it. Tell the operator in one line that \`/reload-plugins\` typed in this tab loads it.`
+}
+
+/** Where the commit a session's module last asked a reload for is kept: a reload that changes nothing is asked once. */
+export async function reloadAskedPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
+  return `${await moduleDir($)}/store/reloads/${sessionKey(sessionId)}`
 }
 
 // A threshold the session's environment set is the gate, however low: a session
@@ -286,14 +293,16 @@ async function stillWaits($: Held, wait: DeclaredWait | null, sessionId: string)
 }
 
 // `declarations`: the waits this session's turns declared and its hand-over (wait.ts), read at the turn's end (supervision.ts).
-export function register(on: On<Held>, declarations: Declarations = DECLARATIONS): void {
+export function register(on: On<Held & Host<'command'>>, declarations: Declarations = DECLARATIONS): void {
   // Module memory, the gauge's own law: a reload resets it all. The transcript's
   // place and the version decided are the session's own, keyed by its id: after a
   // /clear the id changes and no session.start fires, so a memo held across it
   // would name the old session's transcript. `toldCommit` is the newer commit last
   // decided (told, or found to change nothing the session runs), `announced` whether
   // a newer commit was already acted on.
-  let memo: { sessionId: string; transcript: string | null; toldCommit: string | null; announced: boolean } | null = null
+  // `reload` is the newer commit this turn's end asks the host to load, `asked` the one it asked for:
+  // a module still there at the next prompt was not replaced.
+  let memo: { sessionId: string; transcript: string | null; toldCommit: string | null; announced: boolean; reload: Newer | null; asked: Newer | null } | null = null
   // The launcher's mark, read once and kept: a re-entered call, or one past its
   // budget, can no longer read the environment, and the kill guard's net decides
   // on this instead. Undefined until the first read answers.
@@ -321,7 +330,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const answer = () => next(blocks.length === 0 ? e : { ...e, context: blocks.reduce<readonly string[]>(joinContext, e.context ?? []) })
     try {
       const sessionId = await $.session.id()
-      if (memo === null || memo.sessionId !== sessionId) memo = { sessionId, transcript: null, toldCommit: null, announced: false }
+      if (memo === null || memo.sessionId !== sessionId) memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null }
       if (memo.transcript === null) {
         // A miss is looked up again: a young session's transcript appears with
         // its first turn, and a memo of the miss would pin it forever.
@@ -339,17 +348,24 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       let raw: string | null = null
       try { raw = await $.fs.read(measureFilePath(await configDir($), sessionId, await moduleDir($))) } catch { /* no file yet: unmeasured */ }
       const reading = parseMeasure(String(raw ?? ''))
-      // A newer installed commit that changes a file the session runs has the home servers read its
-      // conf, once per commit; an orchestrator only once its generation has lived. Only a coordinator
-      // is also told to hand over: an orchestrator keeps its version to its context gate, and hands
-      // over earlier only when a defect of it blocks the orchestrator (`succession-predecessor.md`).
-      // An agent ends at its merge and is not told.
-      if (role === 'coordinator' || (role === 'orchestrator' && generationLived(reading, Date.now()))) {
+      // The reload asked at the last turn's end left this very module in place: it loaded nothing.
+      if (memo.asked) {
+        blocks.push(versionAnnouncement(memo.asked))
+        memo.asked = null
+      }
+      // A newer installed commit that changes a file the session runs is loaded at this turn's end,
+      // once per commit, and has the home servers read its conf; an orchestrator only once its
+      // generation has lived. A commit a reload was already asked for, by a module since replaced,
+      // is told instead: asked again, it would be asked at every turn. A worker ends at its merge
+      // and keeps its version.
+      if (role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(reading, Date.now()))) {
         const newer = await newerInstalled($.plugin.root, (path: string) => $.fs.read(path), memo.toldCommit, Date.now(), memo.announced)
         if (newer && await changesRuntime($, newer)) {
           memo.announced = true
-          if (role === 'coordinator') blocks.push(versionAnnouncement(newer, role, root))
-          await reloadHomes($, newer)
+          const asked = String(await $.fs.read(await reloadAskedPath($, sessionId)).catch(() => '')).trim()
+          if (asked === newer.installed) blocks.push(versionAnnouncement(newer))
+          else memo.reload = newer
+          if (role !== 'auditor') await reloadHomes($, newer)
         }
         if (newer) memo.toldCommit = newer.installed
       }
@@ -373,6 +389,31 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     // Focus 2's law, here for the walks). Either way the prompt is let
     // through, and the state dir says why; next is replay-safe in a catch,
     // called or not.
+    await logLine($, 'guards', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+
+  // The reload of a newer installed commit, asked where the turn ends: the host runs it once the
+  // session is idle, which this very completion still holds, so it is not awaited. Tried 2026-12-01:
+  // the host then loads the changed module in the former one's place, fires its session start and
+  // ends the former one's timers. The commit is written first: a reload that cannot be remembered is
+  // not asked.
+  on('turn.complete', {}, async ($, e, next) => {
+    const newer = e.agentId === undefined ? memo?.reload ?? null : null
+    if (memo && newer) {
+      memo.reload = null
+      try {
+        await writeAtomic($, await reloadAskedPath($, memo.sessionId), `${newer.installed}\n`)
+        memo.asked = newer
+        $.command.run({ command: 'reload-plugins' })
+          .catch((err: unknown) => logLine($, 'guards', `reload of the plugins failed: ${messageOf(err)}`))
+        await logLine($, 'guards', `reload asked: commit ${newer.installed.slice(0, 7)} of the plugins is installed and this session runs ${newer.own.slice(0, 7)}`)
+      } catch (err) {
+        await logLine($, 'guards', `reload not asked: ${messageOf(err)}`)
+      }
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
     await logLine($, 'guards', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })

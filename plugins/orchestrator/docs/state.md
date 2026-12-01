@@ -33,7 +33,7 @@ Python launcher.
 | File | Root | Writers | Discipline |
 |---|---|---|---|
 | `store/sessions/<id>` | module | the session's own hooks (measure, usage); any reader removes a dead row | one writer, one rename |
-| `store/gates/<id>`, `store/successors/<id>`, `store/watched/<id>` | module | the session's own hooks | one writer, one rename |
+| `store/gates/<id>`, `store/successors/<id>`, `store/watched/<id>`, `store/reloads/<id>` | module | the session's own hooks (`reloads`: the installed commit its module last asked the host a reload for, read by the module that follows it) | one writer, one rename |
 | `store/rows/<id>`, `store/answered/<id>` | module | written by earlier releases only (a row's last send, an answer taken by peer); removed with the session's row | none of this release writes them |
 | `store/remote-rows/<name>` | module | the coordinator's pull (`keepRemoteRow`), which keeps a row read over ssh only when newer than the one held; any reader removes a row whose update time is read and past a day, and leaves one it cannot read | one rename under `<name>.lock`; a reader removes a row met stale only after reading it again, still stale, under that lock |
 | `left-rows/<name>.json` | data | the orchestrator's own hooks, at each turn's end and start (`leaveOwnRow`), unless the coordinator runs on this machine; removed at its session end when no live session of that name runs (`forgetLeftRow`); stamped again on the inbox timer once older than `ROW_REFRESH_MS` (`refreshLeftRow`) | replaced whole, one rename; read over ssh by the coordinator's pull (`hooks/remote-pull.ts`) |

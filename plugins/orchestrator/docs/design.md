@@ -147,7 +147,7 @@ short-commands.sh                    launches skills/orchestrator/scripts/short-
 hooks/hooks.json                     declares the hooks module, and nothing else
 hooks/host.ts                        the part of the host's API the strict hooks call
 hooks/register.ts                    the hooks module's entry point: mounts the domains, the gauge before the store that reads its figure
-hooks/gauge-core.ts                  the measurement rules, pure: the double gate, the measure file, when a newer installed commit is acted on (a coordinator told, the home servers reloaded)
+hooks/gauge-core.ts                  the measurement rules, pure: the double gate, the measure file, when a newer installed commit is acted on (the plugins reloaded at the turn's end, the home servers reloaded)
 hooks/gate-recheck.ts                re-runs github's Ready gate on a pull request an open question names
 hooks/gauge.ts                       measures the context into one file per session, and announces model drift
 hooks/session-name.ts                the session's naming, pure: role prefixes, title normalization, the name walk
