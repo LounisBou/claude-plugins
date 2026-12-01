@@ -61,5 +61,8 @@
       }
     }
   },
+  "light": {
+    "lines": 150
+  },
   "voids": "a head whose own diff differs"
 }

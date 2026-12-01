@@ -574,6 +574,10 @@ def pr_gate(args):
             "ci": _gate_ci(owner, name, pull, sha, statuses, (runs or {}).get("check_runs") or [], reads),
         }
     )
+    # The lines the diff changes, additions and deletions together, for the light lane of core's readiness contract:
+    # carried only when the answer holds both.
+    if isinstance(pull.get("additions"), int) and isinstance(pull.get("deletions"), int):
+        gate["changed"] = pull["additions"] + pull["deletions"]
     # GitHub's mergeability of the head against its base, as the pull request answers it: null while GitHub computes it.
     # Carried only when the answer holds the field, so an answer without it is not read as still computing.
     for key in ("mergeable", "mergeable_state"):

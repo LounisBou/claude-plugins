@@ -4,7 +4,7 @@ You are the implementer of row {{ROW_ID}} of the dispatch record. You implement;
 
 Row: {{ROW}}
 Spec: {{SPEC}}
-Plan: {{PLAN}} — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.
+Plan: {{PLAN}}
 {{SCOPE}}Checkout: `{{WORKTREE}}`, a clone made for this row: `origin` is the real remote; nothing outside it is yours to write.
 Branch: `{{BRANCH}}`, from `{{BASE}}`, which stood at {{BASE_HEAD}} when this brief was printed.
 Tier: {{TIER}}

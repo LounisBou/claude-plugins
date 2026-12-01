@@ -25,7 +25,8 @@ export const READINESS_CONTRACT = {
   // The needs a check plan gives each check, the strictest first; one left out of a plan takes its
   // `omitted` need. Only `required` requires; a required E2E or norms check is lifted by the
   // operator's waiver (pr-record's `waivable`) or by a new plan, which replaces the previous one
-  // whatever it requires. With no plan, the E2E and the review are owed and norms are on demand.
+  // whatever it requires. With no plan, the E2E and the review are owed and norms are on demand,
+  // unless the pull request is in the light lane (`light`).
   // A required review runs at most `max` rounds, `required: max <n>` from 1 to the
   // cap, the review loop's own limit; a plan silent on them runs `omitted`. No plan excuses the
   // review: `one-pass`, for a mechanical pull request, is one round by an independent reviewer with
@@ -38,6 +39,11 @@ export const READINESS_CONTRACT = {
     rounds: { omitted: 3, cap: 3 },
     former: { review: { full: 3, 'one-pass': 1, none: 1 } },
   },
+  // The light lane: a pull request with no check plan whose diff changes at most `lines` lines
+  // (additions and deletions together) owes no review and no E2E. Its automatic tests alone make it
+  // ready, the CI green at its head, so a repository with no CI has no light lane. A plan, whatever
+  // it requires, takes the pull request out of the lane.
+  light: { lines: 150 },
   // A new head starts with no record; one whose own diff is an earlier head's (same commit count,
   // same patch fingerprint) carries every record that passes there. The operator's waiver stands
   // for every later head until a run fails after it.
@@ -77,6 +83,7 @@ export const CI_CHECK = READINESS_CONTRACT.conditions.ci.check
 export const PLAN_NEEDS = READINESS_CONTRACT.plan.needs
 export const PLAN_OMITTED = READINESS_CONTRACT.plan.omitted
 export const REVIEW_ROUNDS = READINESS_CONTRACT.plan.rounds
+export const LIGHT_LINES = READINESS_CONTRACT.light.lines
 // The kinds the operator's waiver lifts once the plan requires them.
 export const WAIVABLE = PR_RECORD_CONTRACT.waivable
 export type Waivable = (typeof WAIVABLE)[number]
