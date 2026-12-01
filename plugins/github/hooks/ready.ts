@@ -54,7 +54,7 @@ export type Gate = {
   // GitHub's mergeability of the head against its base: false or dirty when it conflicts, null while GitHub computes it.
   mergeable?: boolean | null
   mergeable_state?: string
-  // The lines its diff changes, additions and deletions together.
+  // The lines its diff changes, additions and deletions together, as the light lane counts them: outside its tests and lock files.
   changed?: number
   // Its base branch, and whether that base is the head branch of another open pull request.
   base?: string
@@ -623,11 +623,12 @@ export function missingItems(gate: Gate, files: RecordFile[], sha?: string, excu
 
 /**
  * The light lane of core's readiness contract: with no check plan, a pull request whose diff changes at most LIGHT_LINES
- * lines owes no review and no E2E, its automatic tests alone. None where the repository has no CI, or the size is unread.
+ * lines outside its tests owes no review and no E2E, its automatic tests alone. None where the repository has no CI, or the
+ * size is unread.
  */
 export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci'>): Excused {
   if (planned || typeof gate.changed !== 'number' || gate.changed > LIGHT_LINES || gate.ci.result === NO_CI) return {}
-  const why = 'light lane: ' + gate.changed + ' changed lines, at most ' + LIGHT_LINES + ', and no check plan'
+  const why = 'light lane: ' + gate.changed + ' changed lines outside tests, at most ' + LIGHT_LINES + ', and no check plan'
   return { review: why, e2e: why }
 }
 

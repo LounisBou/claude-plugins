@@ -41,10 +41,20 @@ export const READINESS_CONTRACT = {
     former: { review: { full: 3, 'one-pass': 1, none: 1 } },
   },
   // The light lane: a pull request with no check plan whose diff changes at most `lines` lines
-  // (additions and deletions together) owes no review and no E2E. Its automatic tests alone make it
-  // ready, the CI green at its head, so a repository with no CI has no light lane. A plan, whatever
-  // it requires, takes the pull request out of the lane.
-  light: { lines: 150 },
+  // (additions and deletions together) outside the files `apart` names, its tests and lock files,
+  // owes no review and no E2E. Its automatic tests alone make it ready, the CI green at its head, so
+  // a repository with no CI has no light lane. A plan, whatever it requires, takes the pull request
+  // out of the lane. `apart` holds regular expressions over a file's path, read by github's engine.
+  light: {
+    lines: 200,
+    apart: [
+      '(^|/)(tests?|__tests__|specs?|e2e|fixtures)/',
+      '\\.(test|spec)\\.[A-Za-z]+$',
+      '(^|/)test_[^/]*\\.py$',
+      '_test\\.[A-Za-z]+$',
+      '(^|/)(package-lock\\.json|bun\\.lockb?|yarn\\.lock|pnpm-lock\\.yaml|poetry\\.lock|uv\\.lock|Cargo\\.lock|composer\\.lock)$',
+    ],
+  },
   // A new head starts with no record; one whose own diff is an earlier head's (same commit count,
   // same patch fingerprint) carries every record that passes there. The operator's waiver stands
   // for every later head until a run fails after it.

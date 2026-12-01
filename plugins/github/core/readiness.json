@@ -62,7 +62,14 @@
     }
   },
   "light": {
-    "lines": 150
+    "lines": 200,
+    "apart": [
+      "(^|/)(tests?|__tests__|specs?|e2e|fixtures)/",
+      "\\.(test|spec)\\.[A-Za-z]+$",
+      "(^|/)test_[^/]*\\.py$",
+      "_test\\.[A-Za-z]+$",
+      "(^|/)(package-lock\\.json|bun\\.lockb?|yarn\\.lock|pnpm-lock\\.yaml|poetry\\.lock|uv\\.lock|Cargo\\.lock|composer\\.lock)$"
+    ]
   },
   "voids": "a head whose own diff differs"
 }
