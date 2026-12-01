@@ -1,9 +1,9 @@
 import { strict as assert } from 'node:assert'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { CARRY_MS, carryWords, KEEP_MS, localStamp, parseSent, sentOn, wordsPath, wordsSection, type Word } from './operator-words.ts'
+import { CARRY_MS, carryWords, KEEP_MS, localStamp, parseSent, roundAnswers, SECTION_CAP, sentOn, wordsPath, wordsSection, type Word } from './operator-words.ts'
 
 let dir = ''
 test.beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'words-')) })
@@ -61,4 +61,29 @@ test('the section puts his words first, says a read that failed, and reads no tt
   assert.ok(failed.includes('] stop\n    listen first'), 'what the state holds is still printed')
   const woken = wordsSection(dir, 'Orch: other', 'none', () => { throw new Error('no tty is read') }, NOW)
   assert.ok(woken.endsWith('\n\nHe sent it no message.'))
+})
+
+// Seen 2026-12-01: his two answers in the pane to Orch: Claude plugins' questions were missing from its successor's brief.
+test('his answers to the session\'s questions are his words, with their question; another session\'s and a withdrawn one are not', () => {
+  mkdirSync(join(dir, 'round'))
+  const entry = (file: string, fields: object): void => writeFileSync(join(dir, 'round', `${file}.json`), JSON.stringify(fields))
+  const at = ago(3600 * 1000, '').at
+  entry('q-1', { status: 'answered', ask: 'Fast lane?', sender: { name: 'Orch: belt' }, answer: { at, text: 'A : yes for the session' } })
+  entry('q-2', { status: 'answered', ask: 'Other?', sender: { name: 'Orch: other' }, answer: { at, text: 'B' } })
+  entry('q-3', { status: 'withdrawn', ask: 'Gone?', sender: { name: 'Orch: belt' }, answer: { at, text: 'C' } })
+  entry('q-4', { status: 'answered', ask: 'Old?', sender: { name: 'Orch: belt' }, answer: { at: ago(CARRY_MS + 1000, '').at, text: 'D' } })
+  writeFileSync(join(dir, 'round', 'q-5.json'), '{torn')
+  assert.deepEqual(roundAnswers(dir, 'Orch: belt [a1b2c3]').map(word => word.text).sort(), ['[his answer to « Fast lane? »] A : yes for the session', '[his answer to « Old? »] D'])
+  const text = wordsSection(dir, 'Orch: belt', '/dev/ttys009', () => [ago(7200 * 1000, '/reload-plugins')], NOW)
+  assert.ok(text.endsWith(`[${localStamp(ago(7200 * 1000, '').at)}] /reload-plugins\n[${localStamp(at)}] [his answer to « Fast lane? »] A : yes for the session`))
+  assert.ok(!text.includes('Old?') && !text.includes('Other?') && !text.includes('Gone?'))
+})
+
+test('past its room the section keeps the newest messages and counts the ones left out', () => {
+  const many = Array.from({ length: 40 }, (_, n) => ago((41 - n) * 60 * 1000, `M${n} ${'w'.repeat(1000)}`))
+  const text = wordsSection(dir, 'Orch: belt', '/dev/ttys009', () => many, NOW)
+  assert.ok(text.length < SECTION_CAP + 2000)
+  assert.ok(text.includes('M39 ') && !text.includes('M0 '))
+  const kept = (text.match(/\] M\d+ /g) ?? []).length
+  assert.ok(text.includes(`${40 - kept} older message(s) left out for room: whole in ${wordsPath(dir, 'Orch: belt')}.`))
 })

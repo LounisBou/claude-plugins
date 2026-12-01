@@ -407,11 +407,15 @@ def typed_text(entry):
     else:
         return None
     origin = holder.get("origin")
-    if not isinstance(origin, dict) or origin.get("kind") not in WORD_ORIGINS \
-            or holder.get("promptSource") == "system" or holder.get("isMeta"):
-        return None
     text = parts_text(content).strip()
     named = COMMAND_NAME.search(text)
+    # A slash command he types is written by the host with no origin at all (its /reload-plugins,
+    # 2026-12-01): a `user` entry of that wrapper and no origin is his; a skill the session itself
+    # runs is a meta entry, a plugin's prompt carries its origin.
+    typed_command = origin is None and holder is entry and named is not None
+    if not typed_command and (not isinstance(origin, dict) or origin.get("kind") not in WORD_ORIGINS) \
+            or holder.get("promptSource") == "system" or holder.get("isMeta"):
+        return None
     if named:
         # A slash command he typed is kept as the line he typed, its name and its words: the
         # host's wrapper around it is none of his words (seen in a takeover's brief, 2026-12-01).
@@ -431,7 +435,7 @@ def words(path):
     first = True
     with open(path, "rb") as fh:
         for number, raw in enumerate(fh, 1):
-            if b'"origin"' not in raw:
+            if b'"origin"' not in raw and b"<command-name>" not in raw:
                 continue
             try:
                 entry = json.loads(raw.decode("utf-8", "replace"))

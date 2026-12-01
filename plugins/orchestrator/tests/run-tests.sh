@@ -7333,6 +7333,7 @@ check "the launcher's prompt with what a predecessor added, a peer, a plugin, a 
   "0|0|0|0|0|0|0|0" "$(ct_of words_left)"
 check "a later message in the launcher's words is his" "Read and execute a later brief|8" "$(ct_of words_last)"
 check "a slash command he typed is carried as the line he typed, its words with it, never the host's wrapper" "/orchestrator:coordinator-decide|/orchestrator:succeed now, on my order" "$(ct_of words_command)"
+check "a slash command the host writes with no origin is his, a meta skill and an originless text are not" "/reload-plugins" "$(ct_of words_bare)"
 check "a message over 6,000 characters keeps its head and its tail around the transcript line that holds it whole" "1|1|1|1|1" "$(ct_of words_cut)"
 check "his messages totalling over 11,000 characters stay whole under a long reply, within the cap" "1|1|1|1" "$(ct_of near)"
 check "one message of his of 10,500 characters stays whole beside a long reply" "1|1|10516|1" "$(ct_of bigask)"
