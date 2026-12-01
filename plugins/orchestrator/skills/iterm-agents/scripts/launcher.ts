@@ -16,7 +16,7 @@
 // SIGTERM and SIGHUP sent to this process are passed on; SIGINT is not, since the terminal sends
 // it to the whole group and the adapter handles its own.
 import { spawn } from 'node:child_process'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -97,11 +97,20 @@ export function requestOf(argv: readonly string[]): { request: LauncherRequest }
   }
 }
 
+/**
+ * The node the adapter's chain writes run on: the one a parent handed down while it still exists,
+ * else this process's. A session keeps the variable it was born with, and a node upgrade removes
+ * the versioned path it names (seen 2026-12-02: every spawn failed after `brew upgrade node`).
+ */
+export function adapterNode(inherited: string | undefined, execPath: string, exists: (path: string) => boolean = existsSync): string {
+  return inherited !== undefined && inherited !== '' && exists(inherited) ? inherited : execPath
+}
+
 /** The adapter run on the request, its stdio this process's; resolves to the exit code. */
 export function runAdapter(python: string, request: LauncherRequest, adapter: string = ADAPTER): Promise<number> {
   return new Promise(resolve => {
     // The adapter makes its chain writes through core's store (chains.ts), on this same node.
-    const env = { ...process.env, ORCHESTRATOR_ADAPTER_NODE: process.env['ORCHESTRATOR_ADAPTER_NODE'] || process.execPath }
+    const env = { ...process.env, ORCHESTRATOR_ADAPTER_NODE: adapterNode(process.env['ORCHESTRATOR_ADAPTER_NODE'], process.execPath) }
     const child = spawn(python, [adapter, '--request', JSON.stringify(request)], { stdio: 'inherit', env })
     const pass = (signal: NodeJS.Signals): void => {
       child.kill(signal)
