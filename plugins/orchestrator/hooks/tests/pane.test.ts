@@ -2600,7 +2600,7 @@ test('an answer the owner closes with after pushing its question open once more 
   const drawnNow = async () => texts(await render())
   expect(await drawnNow()).toContain(NOT_DELIVERED)
   await receiveAsked(fx.dollar, 'ssh:far', { ...owned, seq: 2 })
-  expect((await drawnNow()).some(t => t.startsWith('Questions for you — 1'))).toBe(false)
+  expect(await drawnNow()).toContain('Questions for you — 1 pending')
   await receiveAsked(fx.dollar, 'ssh:far', { ...owned, status: 'answered', answer, seq: 3 })
   expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
 })

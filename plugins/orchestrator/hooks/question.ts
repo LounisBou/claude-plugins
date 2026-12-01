@@ -79,9 +79,10 @@ export type Asked = AskFields & {
    * answer given here on its way to the owner (pending, then sent), delivered once acknowledged. A
    * replica's last send, refused: the address that refused it, and its refusals in a row; the
    * addresses it was sent to, none of them taken again once it failed; sent again after a failure;
-   * failed, then cleared by the operator in the pane, drawn and sent no more.
+   * failed, then cleared by the operator in the pane, drawn and sent no more. `dropped`: the answer
+   * given here that an open push took off a replica after the failure, which its close is compared with.
    */
-  delivery?: { state: 'pending' | 'sent' | 'delivered' | 'failed'; at: string; attempts: number; reason?: string; refused?: { to: string; sends: number }; tried?: string[]; again?: true; cleared?: string }
+  delivery?: { state: 'pending' | 'sent' | 'delivered' | 'failed'; at: string; attempts: number; reason?: string; refused?: { to: string; sends: number }; tried?: string[]; again?: true; cleared?: string; dropped?: { text: string; at: string } }
   /** A replica (remote-asked.ts): the owner's machine, and the address its last push came from, or the one the host's listing gave since. */
   origin?: { machine: string; address: string }
   /** On the owner's machine: the push of this `seq` to the coordinator on another machine, and how it went; `unreached`, its last send reached nobody. */
@@ -189,9 +190,16 @@ function deliveryOf(read: unknown): Asked['delivery'] | null {
   const refused = read['refused'] === undefined ? undefined : refusedOf(read['refused'])
   const tried = read['tried']
   if (tried !== undefined && !(Array.isArray(tried) && tried.every(isText))) return null
-  return state !== undefined && isText(at) && isCount(attempts) && extra !== null && refused !== null
-    ? { state, at, attempts, ...extra, ...(refused !== undefined ? { refused } : {}), ...(tried !== undefined ? { tried } : {}), ...(read['again'] === true ? { again: true as const } : {}) }
+  const dropped = read['dropped'] === undefined ? undefined : droppedOf(read['dropped'])
+  return state !== undefined && isText(at) && isCount(attempts) && extra !== null && refused !== null && dropped !== null
+    ? { state, at, attempts, ...extra, ...(refused !== undefined ? { refused } : {}), ...(tried !== undefined ? { tried } : {}), ...(read['again'] === true ? { again: true as const } : {}), ...(dropped !== undefined ? { dropped } : {}) }
     : null
+}
+
+function droppedOf(read: unknown): NonNullable<Asked['delivery']>['dropped'] | null {
+  if (!isRecord(read)) return null
+  const [text, at] = [read['text'], read['at']]
+  return isText(text) && isText(at) ? { text, at } : null
 }
 
 function refusedOf(read: unknown): NonNullable<Asked['delivery']>['refused'] | null {

@@ -323,18 +323,21 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       owned = current !== undefined && (held === null || held.origin === undefined || held.origin.machine !== asked.sender.machine)
       if (owned || (held !== null && held.seq >= asked.seq)) return undefined
       const pending = held?.delivery?.state === 'pending' || held?.delivery?.state === 'sent'
+      const keeps = asked.status === 'open' && pending
       // Read over ssh, the owner's close is the only acknowledgment of an answer sent from here, and
       // it may come after the sends ran out: it settles that failure too.
       const ssh = SSH_ADDRESS.test(from)
       const unheard = ssh && held?.delivery?.state === 'failed' && held.delivery.reason === noAcknowledgment()
       const settles = pending || unheard
-      // Until then a newer open push (a successor's move) leaves that answer here: the close is compared with it.
-      const keeps = asked.status === 'open' && settles
+      // An open push after that failure takes the answer off the replica: the delivery keeps it for the close.
+      const dropped = unheard && asked.status === 'open' && held!.answer !== null
+        ? { text: held!.answer.text, at: held!.answer.at } : undefined
+      const given = held?.answer ?? held?.delivery?.dropped
       // Closed by its owner with another answer while the one given here was on its way: that one lost.
-      const lost = settles && asked.status !== 'open' && !(asked.answer?.at === held!.answer?.at && asked.answer?.text === held!.answer?.text)
+      const lost = settles && asked.status !== 'open' && !(asked.answer?.at === given?.at && asked.answer?.text === given?.text)
       const applied = settles && !lost && asked.status !== 'open' && ssh
       const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
-        : applied ? delivered(held!.delivery!) : held?.delivery
+        : applied ? delivered(held!.delivery!) : dropped ? { ...held!.delivery!, dropped } : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked
       const next: Asked = {
         ...(keeps ? { ...unclaimed, status: held!.status, answer: held!.answer } : asked),
