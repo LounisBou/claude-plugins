@@ -60,7 +60,7 @@ export type Gate = {
   base?: string
   stacked?: boolean
   // draft_failed: the engine read that every failed check of a draft fails because it is a draft (its job, or the workflow it calls, reads the draft state).
-  ci: { result: string; failed: string[]; running?: number; skipped?: string[]; unverified?: string[]; total: number; draft_failed?: boolean }
+  ci: { result: string; failed: string[]; running?: number; skipped?: string[]; unverified?: string[]; total: number; draft_failed?: boolean; unstarted?: boolean }
 }
 
 // One file of a head's records directory.
@@ -653,18 +653,19 @@ export const LIGHT_CI_ABSENT = new RegExp('^' + SCRIPTED.kind + ': no record at 
 
 // The CI result of a repository with no CI configured (engine's gate_ci): no workflow, no required check, no check on
 // its default branch. It holds the place of green CI, named as such in the Ready line.
+// The same result with `unstarted` is a head no workflow of the repository starts on (engine's _unstarted), named for what it is.
 export const NO_CI = 'NONE'
-const NO_CI_TEXT = 'no CI configured'
+const noCiText = (gate: Gate): string => (gate.ci.unstarted === true ? 'no workflow starts on this head' : 'no CI configured')
 
 // What stands for green CI at a stacked pull request's head, as the Ready line names it, or undefined on the bottom
 // pull request (`no CI configured` on either, in a repository with none): why the repository has no light CI, the tests record (its own or carried), or the checks green.
 export function stackedCi(gate: Gate, files: RecordFile[], carried: Carried[] = [], lightCiOff?: string): string | undefined {
-  if (gate.stacked !== true) return gate.ci.result === NO_CI ? NO_CI_TEXT : undefined
+  if (gate.stacked !== true) return gate.ci.result === NO_CI ? noCiText(gate) : undefined
   if (lightCiOff !== undefined) return lightCiOff
   const tests = latestByKind(headRecordsRead(gate, files).read).get(SCRIPTED.kind)
   if (tests && accepts(tests)) return 'passed local tests (' + SCRIPTED.producer + ')'
   if (!tests && carried.some((c) => c.kind === SCRIPTED.kind)) return 'passed local tests (' + SCRIPTED.producer + ')'
-  return gate.ci.result === NO_CI ? NO_CI_TEXT : 'green CI'
+  return gate.ci.result === NO_CI ? noCiText(gate) : 'green CI'
 }
 
 // An undraft only for the CI to run: the pull request carries Not Ready and no

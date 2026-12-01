@@ -36,11 +36,11 @@ below, and the `args` object holds the subcommand's arguments.
 | `pr-create` | `--title T [--body-file P] [--base B] [--head H] [--draft]` | Open a PR from the current branch. One line (`pr-created`): `owner/name#N`, URL, head, labels, then `related` and the PRs updated; `--json` the PR. It gets `Not Ready`; a label failure only prints `error:`. Each open PR its `Related PRs` section names gets the new PR added to its own `Related PRs`; one that cannot be updated only prints `error:` |
 | `pr-merge` | `<pr> [--method merge\|squash\|rebase] [--sha SHA]` | Merge a PR, or its whole stack, a draft above it left out with all on it; no `--method`: first allowed, next if refused |
 
-`pr-gate` is the one reading of CI, the ready guard's and the orchestrator's: it reads the PR, then at
-its head the statuses, check runs and Actions runs, and the base's required checks. `state` is `open`,
-`closed` or `merged`, `head` the full sha. `ci.result`: `FAILURE` (`ci.failed`), `PENDING` (nothing reported
-yet, `ci.running`, or `ci.skipped`: a check that proved nothing, or `ci.unverified`: the required checks unread), `SUCCESS`, or `NONE` when the repository has no CI (no active workflow, required check or check on
-the default branch). `ci.checks`: each check counted, its `bucket` (`pass`, `fail`, `pending`, `skipping`)
+`pr-gate` is the one reading of CI: the PR, at
+its head the statuses, check runs and Actions runs, and the base's required checks. `state`: `open`,
+`closed` or `merged`; `head`: the full sha. `ci.result`: `FAILURE` (`ci.failed`), `PENDING` (nothing reported
+yet, `ci.running`, `ci.skipped`: a check that proved nothing, `ci.unverified`: required checks unread), `SUCCESS`, or `NONE` when the repository has no CI (no workflow, required check or check on
+the default branch) or, with `ci.unstarted`, none starts on this head (nothing at it for 10 minutes). `ci.checks`: each check, its `bucket` (`pass`, `fail`, `pending`, `skipping`)
 and `link`. `gh run rerun` of a
 draft-time run skips its jobs again: push a new commit.
 
