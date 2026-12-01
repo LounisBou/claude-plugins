@@ -157,7 +157,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
   expect(argv[argv.length - 2]).toBe('izno')
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
-  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
+  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
   expect(launchScript('me@minitech', SOCKET, 'Orch: far')).toBe(`#!/bin/sh\nprintf '\\033]0;%s\\007' 'Orch: far'\nexec ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}\n`)
   expect(viewCommand(SOCKET)).not.toMatch(/tmux (?!-L)/)
 })
@@ -165,7 +165,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
   expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home"`])
-  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
+  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
 })
 
 test('the machine file maps labels to destinations, and refuses what is no destination', () => {
@@ -836,6 +836,17 @@ test('no production or staging host is ever probed: an alias whose name only beg
   expect(probes(fx.runs)).toEqual(['izno'])
   expect([namesMatch('iznoserver-prod', 'IznoServer'), namesMatch('iznoserver-staging', 'IznoServer'), namesMatch('geo-prod01', 'geo'), namesMatch('prod01', 'prod'), namesMatch('iznoserver-backup', 'IznoServer'), namesMatch('izno-mail', 'IznoServer')]).toEqual([false, false, false, false, false, false])
   expect([namesMatch('izno', 'IznoServer'), namesMatch('iznoserver2', 'IznoServer'), namesMatch('MINITECH', 'mini-tech2')]).toEqual([true, true, true])
+})
+
+// Seen 2026-12-01 at a real wake: « opened a view of orch-84a7bd60 (orch-84a7bd60) on izno ».
+test('a home found by its machine\'s listing is named after its window 0, in its tab and its line', async () => {
+  const fx = fake({ homes: { izno: `${SOCKET}\n` }, versions: { [SOCKET]: 'name=Orch: TorrentMate\ntmux 3.8\n3.8\n' } }, machines({ iznoserver: 'izno' }))
+  const memory = newViewsMemory()
+  await syncViews(fx.dollar, [], memory, DISCOVER)
+  expect(fx.logged.some(line => line.includes(`opened a view of ${SOCKET} (Orch: TorrentMate) on izno`))).toBe(true)
+  expect([...memory.homes.values()].map(home => home.name)).toEqual(['Orch: TorrentMate'])
+  expect(versionsApart('name=Orch: a\ntmux 3.8\n3.4\n')).toBe("its server runs tmux 3.4 and the machine's tmux is 3.8")
+  expect(versionsApart('name=3.4\ntmux 3.8\n3.8\n')).toBeUndefined()
 })
 
 test('a machine of the file shows its home servers with no row at all: an idle orchestrator stays visible', async () => {
