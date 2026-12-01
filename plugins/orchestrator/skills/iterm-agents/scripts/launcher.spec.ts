@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseLauncherArgs } from '../../../core/launcher.ts'
 import { DATA_ROOT_FILE, DATA_ROOT_VERSION } from '../../../core/orchestration.ts'
 import type { RowDeps } from './agent-row.ts'
-import { main, prepDeps, requestOf, rowDeps, runAdapter } from './launcher.ts'
+import { adapterNode, main, prepDeps, requestOf, rowDeps, runAdapter } from './launcher.ts'
 
 const io = (): { out: string[]; err: string[]; io: { out: (t: string) => void; err: (t: string) => void } } => {
   const out: string[] = []
@@ -65,6 +65,16 @@ describe('the launcher entry', () => {
     writeFileSync(adapter, 'kill -TERM $$\n')
     assert.equal(await runAdapter('/bin/sh', request, adapter), 128 + 15)
     assert.equal(await runAdapter(join(dir, 'no-such-python'), request, adapter), 1)
+  })
+
+  // Seen 2026-12-02: a session born before `brew upgrade node` kept a Cellar path the upgrade removed, and every spawn failed.
+  it('hands the adapter the inherited node while it exists, else this process\'s', () => {
+    const here = new Set(['/opt/node/26.14/bin/node'])
+    const exists = (path: string): boolean => here.has(path)
+    assert.equal(adapterNode('/opt/node/26.14/bin/node', '/self/node', exists), '/opt/node/26.14/bin/node')
+    assert.equal(adapterNode('/opt/node/26.8/bin/node', '/self/node', exists), '/self/node')
+    assert.equal(adapterNode(undefined, '/self/node', exists), '/self/node')
+    assert.equal(adapterNode('', '/self/node', exists), '/self/node')
   })
 
   it('puts the agent a spawn launched on its row once the adapter succeeded, and only then', async () => {

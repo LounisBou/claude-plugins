@@ -2155,6 +2155,9 @@ def node_answer(script, argv):
     JSON object. The node is the one the entry ran on (ORCHESTRATOR_ADAPTER_NODE), else the first
     on PATH. Raises when it did not answer."""
     node = os.environ.get("ORCHESTRATOR_ADAPTER_NODE") or "node"
+    if os.path.isabs(node) and not os.access(node, os.X_OK):
+        # A versioned node a session was born with, removed by an upgrade since.
+        node = "node"
     done = subprocess.run([node, "--experimental-strip-types", "--no-warnings", script,
                            argv[0], DATA_DIR] + [str(a) for a in argv[1:]],
                           capture_output=True, text=True, timeout=30)
