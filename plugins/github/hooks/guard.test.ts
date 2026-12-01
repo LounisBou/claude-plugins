@@ -371,7 +371,7 @@ async function world($: Engine, on: TestOn, w: World = {}): Promise<Seen> {
     if (stdin.command === 'pr-checks' && w.readStderr) return { value: { exitCode: 0, stdout: 'ok', stderr: w.readStderr } }
     if (stdin.command === 'pr-readiness' && w.readinessFails) return { value: { exitCode: 3, stdout: '', stderr: w.readinessFails } }
     // A bare pr-readiness prints the state the pull request carries and writes nothing.
-    if (stdin.command === 'pr-readiness' && stdin.args?.['state'] === undefined) {
+    if (stdin.command === 'pr-readiness' && (stdin.args?.['state'] ?? null) === null) {
       return { value: { exitCode: 0, stdout: pull.labels.includes('Ready') ? 'ready' : pull.labels.includes('Not Ready') ? 'not-ready' : 'none', stderr: '' } }
     }
     if (stdin.command === 'pr-readiness') pull.labels = [stdin.args?.['state'] === 'ready' ? 'Ready' : 'Not Ready']
@@ -466,6 +466,41 @@ test('a bare pr-readiness whose gate cannot be read answers it unverified, no er
   const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
   expect(out).toEqual({ result: 'ready; readiness unverified: error: rate limited' })
   expect(seen.pull?.labels).toEqual(['Ready'])
+})
+
+for (const [label, w, missing] of [
+  ['CI failed', { ci: { result: 'FAILURE', failed: ['lint'], total: 2 } }, 'Missing: CI failed: lint'],
+  ['CI still running', { ci: { result: 'PENDING', running: 1, total: 2 } }, 'Missing: CI still running'],
+  ['mergeability being computed', { mergeable: null, mergeable_state: 'unknown' }, 'mergeability unknown'],
+] as const) {
+  test('a bare pr-readiness names what the ready act misses, never the gate ready, when ' + label, async ($, on) => {
+    const seen = await world($, on, { ...w, labels: ['Not Ready'] })
+    const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
+    expect(String(out.result)).toContain(missing)
+    expect(String(out.result)).not.toContain('the gate reads it ready')
+    expect(seen.pull?.labels).toEqual(['Not Ready'])
+  })
+}
+
+test('a bare pr-readiness with a null state is read the same way and writes no label', async ($, on) => {
+  const seen = await world($, on, { labels: ['Ready'], ...NO_RECORDS })
+  const out = await $.tool.call(gh('pr-readiness', { pr: 12, state: null }))
+  expect(out.result).toStartWith('ready; Missing: review')
+  expect(seen.asked.length).toBe(0)
+  expect(seen.pull?.labels).toEqual(['Ready'])
+})
+
+test('a bare pr-readiness is a read for the permission check: an ask without a rule is not asked', async ($, on) => {
+  const seen = await world($, on, { ...NO_RECORDS, labels: ['Not Ready'], verdict: { decision: 'ask' } })
+  const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
+  expect(out.deny).toBeUndefined()
+  expect(seen.asked.length).toBe(0)
+})
+
+test('a pr-readiness with a state stays a write for the permission check: an ask without a rule is asked', async ($, on) => {
+  const seen = await world($, on, { labels: ['Not Ready'], verdict: { decision: 'ask' } })
+  await $.tool.call(gh('pr-readiness', { pr: 12, state: 'not-ready' }))
+  expect(seen.asked.length).toBeGreaterThan(0)
 })
 
 test('pr-readiness ready whose CI is not green answers with CI named, no error', async ($, on) => {

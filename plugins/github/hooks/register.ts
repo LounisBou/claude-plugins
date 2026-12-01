@@ -99,6 +99,13 @@ export const READS = new Set([
 
 export const TOOL = 'mcp__github__gh'
 
+// A call that reads: a command of READS, or a pr-readiness with no state (it prints the state the pull request carries, and
+// writes nothing). null is no state either, as the engine reads it.
+export function readsOnly(command: string, args: Record<string, unknown> | undefined): boolean {
+  if (READS.has(command)) return true
+  return command === 'pr-readiness' && (args?.['state'] ?? null) === null
+}
+
 // A call of the gh tool as its schema declares it: the subcommand, its arguments when given, the repository when named.
 type GhRequest = { readonly command: string; readonly args: Record<string, unknown> | undefined; readonly repo: string | undefined }
 // The call once the house defaults are in: its arguments are there, and a CI undraft adds one to them.
@@ -195,14 +202,14 @@ async function permit(
   }
 
   // Read once per call, for a write only.
-  const autoMerge = !READS.has(e.command) && await inAutoMerge($, e)
+  const autoMerge = !readsOnly(e.command, e.args) && await inAutoMerge($, e)
   // Outside auto-merge, leaving draft is the operator's on GitHub: asked below as any write no rule
   // allows. The readiness gate above still refuses a pull request not ready.
   const reserved = reservedToPerson(e.command, autoMerge)
   if (reserved) return ask($, reserved + ' ' + describe(e) + '?', ['Allow', 'Deny'], e.command)
 
   if (verdict.decision === 'allow') return undefined
-  if (READS.has(e.command) && !verdict.rule) return undefined
+  if (readsOnly(e.command, e.args) && !verdict.rule) return undefined
   if (autoMerge && !verdict.rule) return undefined
 
   // A grant for the session stands in for an ask no rule demanded, and only
@@ -1166,7 +1173,8 @@ async function excusedOf($: Mod, gate: Gate): Promise<Excused> {
 type Readiness = { gate?: Gate; missing: string[]; carried?: Carried[]; error?: string }
 
 // What a pull request misses at its head, read from GitHub and the records.
-async function readiness($: Mod, repo: string, pr: number, sha?: string): Promise<Readiness> {
+// `holding`: the gate's holder stands in for the CI it cannot yet read (the act's reading); a bare read names the Ready path's own items.
+async function readiness($: Mod, repo: string, pr: number, sha?: string, holding = true): Promise<Readiness> {
   let gate: Gate
   try {
     gate = parseGate(await runGh($, 'pr-gate', { pr }, repo))
@@ -1181,7 +1189,7 @@ async function readiness($: Mod, repo: string, pr: number, sha?: string): Promis
     throw err
   }
   const carried = await carriedRecords($, gate, files)
-  const missing = missingItems(gate, files, sha, await excusedOf($, gate), carried, 'gate', await lightCiOffOf($, gate))
+  const missing = missingItems(gate, files, sha, await excusedOf($, gate), carried, holding ? 'gate' : undefined, await lightCiOffOf($, gate))
   return { gate, missing: await missingWithExpiry($, gate, missing), carried }
 }
 
@@ -2220,7 +2228,7 @@ async function bareReadiness($: Mod, e: GhCall, state: string): Promise<string> 
   const pr = prNumber(e.args['pr'])
   if (!repo || !Number.isInteger(pr) || pr < 1) return state + '; readiness unverified: no repository or pull request named'
   try {
-    const r = await readiness($, repo, pr)
+    const r = await readiness($, repo, pr, undefined, false)
     if (r.error) return state + '; readiness unverified: ' + r.error
     return r.missing.length > 0 ? state + '; ' + tail(r.missing, r.carried) : state + '; the gate reads it ready'
   } catch (err: unknown) {
@@ -3194,7 +3202,7 @@ async function ghTool($: Mod, input: Events['tool.call']) {
     // A merge asks the engine for the stack its pull request is in first: in a stack of several it merges nothing and answers the plan.
     const ran = await runGhRaw($, e.command, act?.kind === 'merge' ? { ...e.args, stack: true } : e.args, e.repo)
     // A bare pr-readiness reads the state the engine printed, then what the gate misses: no label written.
-    if (e.command === 'pr-readiness' && e.args['state'] === undefined) return { result: await bareReadiness($, e, ran.out.trim()) }
+    if (e.command === 'pr-readiness' && readsOnly(e.command, e.args)) return { result: await bareReadiness($, e, ran.out.trim()) }
     const plan = act?.kind === 'merge' ? parseStackPlan(ran.out) : undefined
     if (act?.kind === 'merge' && !plan && holdsStack(ran.out)) return { result: 'github: the engine answered a stack this module cannot read, and merged nothing: ' + ran.out.trim().slice(0, 300), isError: true }
     if (plan) {
@@ -3205,14 +3213,14 @@ async function ghTool($: Mod, input: Events['tool.call']) {
       }
       return walked
     }
-    let result = (READS.has(e.command) ? ran.out : withNote(ran.out, ran.err)) || '(no output)'
+    let result = (readsOnly(e.command, e.args) ? ran.out : withNote(ran.out, ran.err)) || '(no output)'
     if (ready) await ready.ran()
     if (e.command === 'pr-create') await noteCreated($, ran.out)
     result = await afterRead($, e, result)
     if (GATE_READS.has(e.command)) result = withNote(result, ran.err)
     // A write changes what the open pane shows: its rows are stale, read again at once when the
     // pane is shown, else when it shows again. Unawaited.
-    if (watch && !READS.has(e.command)) {
+    if (watch && !readsOnly(e.command, e.args)) {
       dirty = true
       void refreshIfDue($, false)
     }
