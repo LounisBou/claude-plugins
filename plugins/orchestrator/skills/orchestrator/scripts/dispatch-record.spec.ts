@@ -743,3 +743,15 @@ test('a pull request\'s line in the ledger: set, kept beside the rows, archived 
   assert.deepEqual(archived.map(line => [line['pr'], line['status'], line['archived']]), [[7, 'parked', '2026-11-08T10:11:12Z'], [11, 'waiting', '2026-11-08T10:11:12Z']])
   assert.deepEqual(readFileSync(r, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)['pr'] ?? 'row'), ['row', 8])
 })
+
+// Seen in review 2026-12-01: `.map(openLine)` passed each row's index as `short`, so every open row after the first printed a cut verdict.
+test('the record\'s summary prints every open row whole, its verdict with its words and findings', async () => {
+  const r = rec()
+  mkdirSync(join(dir, 'p'), { recursive: true })
+  const review = (n: number) => ({ verdict: { result: 'pass', head: `abcdef${n}000`, words: `r1 of row ${n}`, findings: `/x/index-${n}.md` } })
+  writeFileSync(r, [1, 2, 3].map(n => JSON.stringify({ id: n, opened: '2026-12-01T00:00:00Z', class: 'defect', tier: 'light', label: `R${n}`, state: 'open', review: review(n) })).join('\n') + '\n')
+  for (const args of [['summary', r, '--open'], ['summary', r]]) {
+    const out = await cli(args)
+    for (const n of [1, 2, 3]) assert.ok(out.includes(`open=${n} label=R${n} verdict=pass@abcdef${n} — r1 of row ${n} — findings=/x/index-${n}.md\n`), `${args.join(' ')}: row ${n} in ${out}`)
+  }
+})

@@ -816,7 +816,7 @@ export function summaryLines(recorded: readonly Row[]): string[] {
     for (const pair of groupBy(g, keyOf).filter(p => p.length >= 3)) lines.push(`promote=${text(pair[0]?.['class'])} ${keyOf(pair[0] ?? {}).replace(/^pair=/, '')}`)
   }
   // The rows still open are work: deferred, in flight, or lost. A successor reads them as such.
-  lines.push(...rows.filter(isOpen).map(openLine))
+  lines.push(...rows.filter(isOpen).map(row => openLine(row)))
   return lines
 }
 
@@ -856,7 +856,7 @@ function summary(ctx: Context, args: readonly string[]): void {
     for (const gone of ids.filter(i => !open.some(row => row['id'] === i))) warn(ctx, `summary: row ${gone} is not open in ${ctx.record}`)
     return
   }
-  for (const line of onlyOpen ? open.map(openLine) : summaryLines(rows)) say(ctx, line)
+  for (const line of onlyOpen ? open.map(row => openLine(row)) : summaryLines(rows)) say(ctx, line)
 }
 
 async function goals(ctx: Context, args: readonly string[]): Promise<void> {
