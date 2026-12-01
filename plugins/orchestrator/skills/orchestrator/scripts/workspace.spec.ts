@@ -1897,3 +1897,25 @@ test("a review pin whose pull request's head cannot be read on the remote is unr
   g(src, 'remote', 'set-url', 'origin', join(dir, 'gone.git'))
   assert.equal((await deliveryIn(pinned)).unpushed, null)
 })
+
+test('delete: a review pin at the pushed head of its pull request goes, though no ref of its source holds it', async () => {
+  const { src, pinned, head } = await reviewPin()
+  assert.equal(g(src, 'for-each-ref', '--contains', head, 'refs/heads', 'refs/remotes'), '', 'the case: no ref holds the head')
+  assert.deepEqual(await ws(world(), 'delete', pinned), { code: 0, out: `deleted ${pinned}\n`, err: '' })
+  assert.ok(!existsSync(pinned))
+})
+
+test('delete: a commit made on a review pin, which no remote holds, is still refused', async () => {
+  const { pinned } = await reviewPin()
+  g(pinned, 'commit', '-q', '--allow-empty', '-m', 'Local')
+  assert.deepEqual(await ws(world(), 'delete', pinned), { code: 1, out: '', err: `workspace: delete: the pin's head is on no branch of the source (pass --discard to remove it anyway): ${pinned}\n` })
+  assert.ok(existsSync(pinned))
+})
+
+test("delete: a review pin whose pull request's head cannot be read on the origin is refused", async () => {
+  const { src, pinned } = await reviewPin()
+  g(src, 'remote', 'set-url', 'origin', join(dir, 'gone.git'))
+  const r = await ws(world(), 'delete', pinned)
+  assert.deepEqual([r.code, r.err], [1, `workspace: delete: the pin's head is on no branch of the source, and its pull request's head cannot be read on the origin (pass --discard to remove it anyway): ${pinned}\n`])
+  assert.ok(existsSync(pinned))
+})

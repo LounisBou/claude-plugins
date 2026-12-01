@@ -1054,9 +1054,23 @@ describe('the pull of the configuration repository', () => {
   it('names the entry when the put-back fails on another git at work, no file half applied', () => {
     const { box, clone, f, incoming } = pulling()
     afterTheMerge(clone, `touch '${join(clone.config, '.git', 'index.lock')}'`)
-    assert.equal(deploy(box, f.host), 1)
+    // git's words on a locked index change with its version and the locale: the line is held to what it said here.
+    let refused = ''
+    const host: Host = {
+      ...f.host,
+      git: (dir, args) => {
+        try {
+          return f.host.git(dir, args)
+        } catch (error) {
+          if (args[0] === 'stash' && args[1] === 'apply' && error instanceof Error && 'stderr' in error) refused = String(error.stderr).replace(/\s+/g, ' ').trim()
+          throw error
+        }
+      },
+    }
+    assert.equal(deploy(box, host), 1)
     assertKept(box, clone, incoming, settingsText([], 'local'))
-    assert.match(box.err[0] ?? '', /index\.lock/)
+    assert.notEqual(refused, '')
+    assert.ok(box.err[0]?.includes(`not pulled: ${refused}; stash entry `), box.err[0])
     assert.equal(clone.settings(), settingsText([`beta@${MARKETPLACE}`], 'dark'))
   })
 
