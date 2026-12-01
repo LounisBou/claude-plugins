@@ -15700,12 +15700,31 @@ E2E_NAMES=$(e2e_plugin_args "$ROOT" "$WORK/e2e-copies" && printf '%s\n' "${E2E_P
 check "the E2E host loads the module and each plugin its manifest depends on, from this repository" \
   "orchestrator,$(jq -r '[.dependencies[].name] | join(",")' "$ROOT/.claude-plugin/plugin.json")" "$E2E_NAMES"
 e2e_plugin_args "$ROOT" "$WORK/e2e-copies"
-check "each of them is passed to the host as a --plugin-dir folder, the dependencies as copies outside the repository" "yes|2" \
+check "each of them is passed to the host as a --plugin-dir folder, the module under test and its dependencies as copies outside the repository" "yes|3" \
   "$([ "$(printf '%s\n' "${E2E_PLUGIN_ARGS[@]}" | grep -c '^--plugin-dir$')" -eq $(( ${#E2E_PLUGIN_ARGS[@]} / 2 )) ] && echo yes || echo no)|$(printf '%s\n' "${E2E_PLUGIN_ARGS[@]}" | grep -c "^$WORK/e2e-copies/")"
 mkdir -p "$WORK/e2e-dep/.claude-plugin"
 echo '{"name":"lonely","dependencies":[{"name":"absent","marketplace":"acme"}]}' > "$WORK/e2e-dep/.claude-plugin/plugin.json"
 check "a dependency that is no sibling folder refuses, never a host that loads nothing" "1|refused: the plugin depends on 'absent'" \
   "$(e2e_plugin_args "$WORK/e2e-dep" "$WORK/e2e-copies" 2>"$WORK/e2e-dep.err"; echo $?)|$(cut -c1-39 "$WORK/e2e-dep.err")"
+# tmux-e2e.sh loaded the plugin under test in place: a host writes into each folder it loads, and a
+# run left the checkout an ignored typings link into its removed sandbox, on which a copy that
+# follows links and the plugin's own typecheck fall (2026-12-01).
+mkdir -p "$WORK/e2e-tree/plugins/under/.claude-plugin" "$WORK/e2e-tree/plugins/dep/.claude-plugin"
+echo '{"name":"under","dependencies":[{"name":"dep","marketplace":"acme"}]}' > "$WORK/e2e-tree/plugins/under/.claude-plugin/plugin.json"
+echo '{"name":"dep"}' > "$WORK/e2e-tree/plugins/dep/.claude-plugin/plugin.json"
+e2e_tree() { (cd "$WORK/e2e-tree/plugins" && find . | sort | paste -sd' ' -); }
+E2E_TREE=$(e2e_tree)
+e2e_plugin_args "$WORK/e2e-tree/plugins/under" "$WORK/e2e-tree/copies"
+for d in "${E2E_PLUGIN_ARGS[@]}"; do
+  [ "$d" = --plugin-dir ] && continue
+  mkdir -p "$d/.claude-plugin/types/dep" && ln -sf "$d/../dep/index.d.ts" "$d/.claude-plugin/types/dep/index.d.ts" && : > "$d/tsconfig.json"
+done
+check "what a host writes in the folders it is passed leaves the checkout as it was, the plugin under test's folder included" \
+  "$E2E_TREE" "$(e2e_tree)"
+check "the folder a run takes its scripts from is the copy its host loads first" \
+  "$WORK/e2e-tree/copies/under|$WORK/e2e-tree/copies/under" "${E2E_PLUGIN_ROOT:-}|${E2E_PLUGIN_ARGS[1]}"
+check "tmux-e2e.sh and pane-e2e.sh run from that copy, and tmux-e2e.sh's host loads no folder of the checkout" "1|1|1|0" \
+  "$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/tmux-e2e.sh")|$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/pane-e2e.sh")|$(grep -c '^exec .*--setting-sources project\$PLUGIN_DIRS ' "$ROOT/tests/tmux-e2e.sh")|$(grep -c -- '--plugin-dir "\$ROOT"' "$ROOT/tests/tmux-e2e.sh")"
 E2E_HEAD=$' ▐▛███▛█   Claude Code v9.9.9\n▝▜██████▀  Model 1 · Claude %s\n ▝▝   ▝▝   /tmp/x'
 banner() { printf "$E2E_HEAD" "$1"; }
 check "a subscription banner is accepted whatever its plan: Max, Ultra, Pro, Team" "0|0|0|0" \
