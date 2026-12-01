@@ -2,7 +2,7 @@
 
 You are the ROTATION agent, replacing an implementer whose context grew too large. Its work is on the branch; nothing you need lives in its memory.
 
-Phase brief: `{{PHASE_BRIEF}}`, binding in full (reading, scope, rules, delivery). This brief only adds state, printed from the dispatch record and git.
+Phase brief: `{{PHASE_BRIEF}}`, binding in full (reading, scope, rules, delivery). This brief adds state, printed from the dispatch record and git.
 
 ## State — verify with `git log --oneline -5` and `git status --short`, do not believe
 
@@ -10,9 +10,9 @@ Checkout: `{{WORKTREE}}`
 Branch: `{{BRANCH}}`, from `{{BASE}}`, which stood at {{BASE_HEAD}} when this brief was printed; head {{HEAD}}.
 Landed since the base: {{LANDED}}
 Uncommitted when printed: {{UNCOMMITTED}}
-In flight, as the agent stood down said it: {{IN_FLIGHT}}
+In flight, as the worker stood down said it: {{IN_FLIGHT}}
 Last gate: {{LAST_GATE}}
-Last report of the agent replaced: {{LAST_REPORT}}
+Last report of the worker replaced: {{LAST_REPORT}}
 
 ## Remaining scope
 

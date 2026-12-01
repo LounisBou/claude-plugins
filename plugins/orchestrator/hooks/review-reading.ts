@@ -8,14 +8,14 @@ export type Round = { repo: string; pr: number; head: string }
 export type Reading = { project: string; pr: number; head: string }
 
 /**
- * What a brief reads, or null when it is no review brief: the REVIEW agent's brief names its project on the
- * first line and, in its § 1, the pull request and the head under review (`templates/agent-review-brief.md`).
- * Any other text, an implementer's brief for one, is none.
+ * What a brief reads, or null when it is no review brief: the REVIEW worker's brief names its project on the
+ * first line and, in its § 1, the pull request and the head under review (`templates/agent-review-brief.md`);
+ * a brief already printed says REVIEW agent. Any other text, an implementer's brief for one, is none.
  */
 export function readingOf(text: string): Reading | null {
   const project = /^# (\S+) — review: /.exec(text)?.[1]
   const delivery = /^4\. The delivery: pull request ([1-9][0-9]*) \(.*\), branch `[^`]*`, head `([0-9a-f]{7,40})`, base /im.exec(text)
-  if (project === undefined || delivery === null || !/^You are the REVIEW agent for this round\./m.test(text)) return null
+  if (project === undefined || delivery === null || !/^You are the REVIEW (?:worker|agent) for this round\./m.test(text)) return null
   return { project, pr: Number(delivery[1]), head: (delivery[2] ?? '').toLowerCase() }
 }
 

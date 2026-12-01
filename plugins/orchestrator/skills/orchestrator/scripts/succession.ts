@@ -18,7 +18,7 @@
 // row's live agent as the row's `agent` field names it (`dispatch-record.sh agent`, written by the launcher),
 // else its blocker checked on its artifact (the pull request merged, the row closed, the release
 // installed, the `until` time passed; a `measure` never falls): fallen and with no agent, READY NOT
-// STARTED; a row whose `agent` is no longer live, DISPATCHED, NO LIVE AGENT; an open row
+// STARTED; a row whose `agent` is no longer live, DISPATCHED, NO LIVE WORKER; an open row
 // with no blocker recorded reads NO OWNER; the record's pull request ledger; the agents of this
 // orchestration, each with its tty and the brief its launch named: the deck's orchestrator on the
 // predecessor's tty (by name when no tty is given or the deck has none there), joined with the

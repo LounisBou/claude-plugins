@@ -101,7 +101,7 @@ test('a takeover from the state alone: a state file, an earlier succession brief
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(alone), 'every placeholder filled')
   // What a handover would leave, in the shape of what it would be read for, saying what the state does not. The
   // record, the goals and the owner file are the state itself and stay as they are.
-  const lie = '- Rows open (id, label, what remains): open=99 label=GHOST\n- Row owners: 99 ghost\n- Agents running (name and reference, brief path): Agent: ghost\n'
+  const lie = '- Rows open (id, label, what remains): open=99 label=GHOST\n- Row owners: 99 ghost\n- Workers running (name and reference, brief path): Agent: ghost\n'
   const note = `## Live state\n\n${lie}\n{"id":99,"label":"GHOST","state":"open"}\n[q-99] **Question 1 of 1**\nIs this read?\n`
   const names = ['state.md', 'state-archive.md', 'succession-brief.md', 'succession-brief.prev.md', 'handover.md', 'HANDOVER.md', 'notes.md', 'dispatch-record.jsonl.handover', 'dispatch-record.jsonl.state']
   for (const dirOf of [w.briefs, w.state, join(w.state, 'round'), join(w.state, 'todo'), dir])
@@ -125,12 +125,12 @@ test('an orchestrator closed with no handover is taken up from the state alone: 
     'the open rows': 'open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide',
     'who owns each row': '- Row owners: routes (2): api; pages (3): ruling; guide (4): READY NOT STARTED; cache (5): READY NOT STARTED; rules (6): blocked: row 2 closed',
     'the pull requests': 'acme/app#12 en cours (worker Agent: pr)',
-    'the live agents': '- Agents running (name and reference, brief path): Agent: api',
+    'the live agents': '- Workers running (name and reference, brief path): Agent: api',
     'the open question, verbatim': '[q-2] **Question 1 of 1**\nWhich schema?',
     'the stray to-do items': 'to-do 2 → row 1 closed; to-do 3 → row 9 missing',
     'the project sheet': 'objective a belt that holds; spec /specs/belt.md; goals met=1/2 open: routes (G2, plan: phase 2)',
     'the state directory': `State directory: \`${w.state}\``,
-    'the first dispatch': 'every open row with no agent that the phase rules allow',
+    'the first dispatch': 'every open row with no worker that the phase rules allow',
   }
   for (const [need, part] of Object.entries(needs)) assert.ok(text.includes(part), `the print carries ${need}: ${part}`)
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(text), 'every placeholder filled')
@@ -186,7 +186,7 @@ test('the Live state: the open rows at level 1, their owners by agent, ruling or
   assert.match(text, /- Rows open \(id, label, what remains\): open=2 label=API: routes agent=Agent: api; deferred=3 label=UI: pages ruling=ruling 4; open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide; open=5 label=PERF: cache blocker=PR acme\/app#12 merged; open=6 label=LINT: rules blocker=row 2 closed\n/)
   assert.match(text, /- Row owners: routes \(2\): api; pages \(3\): ruling; guide \(4\): READY NOT STARTED; cache \(5\): READY NOT STARTED; rules \(6\): blocked: row 2 closed\n/)
   assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/app#12 en cours \(worker Agent: pr\)\n/)
-  assert.match(text, /- Agents running \(name and reference, brief path\): Agent: api\n/)
+  assert.match(text, /- Workers running \(name and reference, brief path\): Agent: api\n/)
   assert.ok(text.includes('[q-2] **Question 1 of 1**\nWhich schema?'))
   assert.ok(!text.includes('q-1') && !text.includes('q-3') && !text.includes('acme/site#7') && !text.includes('Agent: site'))
   assert.match(w.err.join(''), /^takeover: chars=[0-9]+ rows=5 ready=2 prs=1 agents=1 questions=1 todo_stray=2 pruned=round:0\n$/)
@@ -406,7 +406,7 @@ test('the takeover says of each running agent whose pull request is Ready that i
     deck: deckOf([seated(NAME, '/dev/ttys005', ['Agent: done', 'Agent: fixing', 'Agent: both', 'Agent: gone'])]),
   })
   assert.equal(w.run('--tty', '/dev/ttys005'), 0)
-  const agents = /- Agents running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
+  const agents = /- Workers running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
   assert.equal(agents, [
     'Agent: done (ttys004) — Ready (acme/app#12): the module closes it once done',
     'Agent: fixing (ttys006)',
@@ -426,7 +426,7 @@ test('the takeover reads Ready in the machine\'s pull request file by itself: tw
   const at = (n: number, label: string) => ({ repo: 'acme/app', pr: n, state: 'OPEN', draft: false, head: `b${n}`, sha: `${n}`.repeat(7), author: null, createdAt: null, labels: [label], mergeable: null, fork: null })
   writeFileSync(join(w.state, 'prs.json'), JSON.stringify({ v: 1, at: NOW.toISOString(), tried: NOW.toISOString(), viewer: 'me', repos: ['acme/app'], unread: ['acme/lib'], prs: [at(31, 'Ready'), at(32, 'Ready'), at(33, 'Not Ready'), at(34, 'Ready')] }))
   assert.equal(w.run('--tty', '/dev/ttys005'), 0)
-  const agents = /- Agents running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
+  const agents = /- Workers running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
   assert.equal(agents, 'Agent: Duo (ttys004) — Ready (acme/app#31, acme/app#32): the module closes it once done; Agent: held (ttys006); Agent: far (ttys007)')
 })
 
@@ -464,7 +464,7 @@ test('an agent spawned since the deck\'s last write is printed from the launcher
   writeFileSync(join(w.state, 'prompts', 'launch-Agent--per-unit-restarts-1700000000000.sh'), "#!/bin/sh\nexport ORCHESTRATOR_BRIEF='/b/old.md' && run\n")
   writeFileSync(join(w.state, 'prompts', 'launch-Agent--per-unit-restarts-1700000009000.sh'), '#!/bin/sh\ncd /w && export ORCHESTRATOR_BRIEF=/b/rows/57-brief.md && run\n')
   assert.equal(w.run('--tty', '/dev/ttys005'), 0)
-  assert.match(w.text(), /- Agents running \(name and reference, brief path\): Agent: api \(ttys004\); Agent: per-unit restarts \(ttys006, brief \/b\/rows\/57-brief\.md\)\n/)
+  assert.match(w.text(), /- Workers running \(name and reference, brief path\): Agent: api \(ttys004\); Agent: per-unit restarts \(ttys006, brief \/b\/rows\/57-brief\.md\)\n/)
   // An agent of another orchestrator and a chained tty no session runs on stay out.
   assert.ok(!w.text().includes('someone else') && !w.text().includes('ttys008'))
   assert.match(w.err.join(''), / agents=2 agents_disagree=0 /)
@@ -529,7 +529,7 @@ test('ownersOf binds a live agent to the row whose `agent` names it, never to a 
   ])
 })
 
-test('ownersOf: a row held by a live agent whose title shares no word with its label is held; once the agent has ended, its row reads DISPATCHED, NO LIVE AGENT', () => {
+test('ownersOf: a row held by a live worker whose title shares no word with its label is held; once the worker has ended, its row reads DISPATCHED, NO LIVE WORKER', () => {
   const rows = [
     { id: '265', line: '', label: 'TAKEOVERPROMPT', blocker: 'none', note: 'Held by Agent: takeoversense, Dispatched: Agent: takeoversense' },
     { id: '266', line: '', label: 'FOLLOW', blocker: 'none', agent: 'Agent: takeoversense [a1b2c3]' },
@@ -1074,7 +1074,7 @@ test('an agent that runs in a window of the predecessor\'s home server is listed
   const homes = [homePane(0, 'Orch: refonte firmware', '/dev/ttys010'), homePane(0, 'Agent: m1a memory', '/dev/ttys099', 'orch-other'), homePane(1, 'Agent: m1a memory', '/dev/ttys011'), homePane(2, 'Agent: m1b secrets', '/dev/ttys012'), homePane(3, 'Agent: not of this record', '/dev/ttys013'), homePane(1, 'Agent: elsewhere', '/dev/ttys020', 'orch-other')]
   const w = world({ rows: HOME_ROWS, deck: deckOf([orchestrator(NAME, null)]), round: [], todo: '', listed: [], homes })
   assert.equal(w.run(), 0)
-  assert.match(w.text(), /- Agents running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\); Agent: m1b secrets \(ttys012, orch-451b538b:2\)\n/)
+  assert.match(w.text(), /- Workers running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\); Agent: m1b secrets \(ttys012, orch-451b538b:2\)\n/)
   assert.match(w.text(), /- Row owners: memory \(1\): m1a memory; secrets \(2\): m1b secrets\n/)
   assert.ok(!w.text().includes('not of this record'))
   assert.match(w.err.join(''), /agents=2 /)
@@ -1179,7 +1179,7 @@ test('a home-server agent whose pull request is Ready is told as the module does
   const rows = [JSON.stringify({ id: 1, label: 'M1A: memory', state: 'open', agent: 'Agent: m1a memory', blocker: 'none' }), ledger('acme/app', 12, 'Agent: m1a memory')].join('\n') + '\n'
   const w = world({ rows, deck: deckOf([orchestrator(NAME, null)]), round: [], todo: '', listed: [], homes: [homePane(1, 'Agent: m1a memory', '/dev/ttys011')], prs: {}, readyHead: (repo, pr) => (`${repo}#${pr}` === 'acme/app#12' ? 'a'.repeat(40) : undefined) })
   assert.equal(w.run(), 0)
-  assert.match(w.text(), /- Agents running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\) — Ready \(acme\/app#12\): the module closes it once done\n/)
+  assert.match(w.text(), /- Workers running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\) — Ready \(acme\/app#12\): the module closes it once done\n/)
 })
 
 test('the record is left as it was when the session names no orchestration, whatever name the command gave', () => {
