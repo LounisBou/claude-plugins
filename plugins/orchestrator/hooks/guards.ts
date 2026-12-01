@@ -29,7 +29,7 @@ import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
-  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, watchingNothingWakes, watchedIn, watchRecordPath,
+  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, watchedIn, watchRecordPath,
   type BusyAgent, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
@@ -448,7 +448,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
 
   // The turn end. An orchestrator, an auditor or a coordinator that declared no wait and has
   // nothing of its own running (no busy agent, no task or wake-up the host lists) is refused once;
-  // a session that handed over is not, nor one whose last wait still stands (stillWaits, in a turn
+  // a watched auditor is not, nor a session that handed over, nor one whose last wait still stands (stillWaits, in a turn
   // the coordinator's round wake opened: that wait is then the turn's own), nor one whose task
   // list, launcher listing or chain owner is unread, or whose round does not answer in time. An orchestrator's acts run at the stop that passes: the module arms the tick on the
   // session's busy agents and on its pull requests, shows each idle agent's pull request on its
@@ -529,16 +529,15 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const agents = ownAgents(rows, entries, owner, hostStatus)
       // With no owner, a chain that has entries says nothing of which of them runs.
       if (resting && (owner !== '' || entries.length === 0) && !agents.some(agent => agent.state === 'busy')) {
-        if (!await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) {
+        // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
+        if (await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) declarations.keep()
+        // A watched auditor is never refused: the module wakes it (auditor-wake.ts).
+        else if (role !== 'auditor' || watchedIn(String(await quietly($, () => $.fs.read(watchRecordPath(state, tty)), until, ''))) === null) {
           refused = sessionId
-          const watched = role === 'auditor' ? watchedIn(String(await quietly($, () => $.fs.read(watchRecordPath(state, tty)), until, ''))) : null
-          const mine = watched === null ? NOTHING_WAKES : watchingNothingWakes(watched)
           const below = await next(e)
           const theirs = fieldsOf(below)?.['block']
-          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${mine}` : mine }
+          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${NOTHING_WAKES}` : NOTHING_WAKES }
         }
-        // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
-        declarations.keep()
       }
       if (role !== 'orchestrator') return next(e)
       // Past its bound in one turn, a busy agent wakes the session at the tick, as a pull request

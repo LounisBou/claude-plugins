@@ -570,14 +570,12 @@ test('an orchestrator, an auditor or a coordinator ending a turn with no wait an
 // A watched auditor's record, on the tty the session runs on (auditor-watch.ts).
 const watchFile = (record: object) => ({ [`${STATE}/auditors/ttys001.watch.json`]: JSON.stringify({ tty: '/dev/ttys001', ...record }) })
 
-test('a watched auditor is refused without being offered done: its watch ends on the operator\'s command alone', async () => {
+test('a watched auditor ending a turn with no wait is not refused: the module wakes it', async () => {
   const { dollar } = fakeDollar({ launchName: 'Audit: belt', files: watchFile({ audited: 'Orch: belt' }) })
-  const block = String((await endTurn(mounted().handlers, dollar)).block)
-  expect(block).not.toContain('`declare_wait` done')
-  for (const named of ['`ask`', '`declare_wait` operator', 'Orch: belt', '/orchestrator:audit-stop']) expect(block).toContain(named)
+  expect((await endTurn(mounted().handlers, dollar)).block).toBeUndefined()
 })
 
-test('an auditor whose watch the operator stopped, or that watches none, is offered done again; so is any other role', async () => {
+test('an auditor whose watch the operator stopped, or that watches none, is refused and offered done; so is any other role', async () => {
   const sessions = [
     { launchName: 'Audit: belt', files: watchFile({ audited: 'Orch: belt', stopped: '2026-12-01T09:00:00.000Z' }) },
     { launchName: 'Audit: belt', files: watchFile({}) },

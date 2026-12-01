@@ -61,9 +61,9 @@ will check it next time.
 ## 4. After the report
 
 Tell the operator, in this tab, and the session that launched you, the report's path, verdict and cost.
-Then watch the orchestrator you audit until he types `/orchestrator:audit-stop` here, through one background
-command that ends only on a finding (`until <a check that prints a line>; do sleep 600; done`),
-never a check in your own turns; apply nothing, and a question of yours for him is one `ask` call.
+Then watch the orchestrator you audit until he types `/orchestrator:audit-stop` here: the module wakes you
+on what it leaves standing, so run no watch of your own for it; apply nothing, and a question of yours
+for him is one `ask` call.
 
 At your gate you tell him, go on and succeed only on his word, by the
 « Standing context » of `{{SUCCESSION_TEMPLATE}}`, read then, its placeholders being: the launcher
