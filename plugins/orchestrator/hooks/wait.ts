@@ -7,6 +7,8 @@
 // else reaches the session: the turn end's refusal (guards.ts) takes it for that turn's own (`keep`).
 //
 // An operator wait is refused while a row of the record is ready with nobody on it (unattended.ts, `readyRefusal`).
+// A stopped wait is the session stopped on the operator's order, his words in its blocks: no row, to-do or pull request
+// holds it, and it stands through the turns the module opens until something else reaches the session (`turnStarted`).
 // The refusals of a done or deferred wait live in stop-gate.ts; the turn's end reads the declaration
 // itself (supervision.ts). The model's own line decides nothing.
 import {
@@ -43,6 +45,7 @@ const KIND_NEEDS: Record<WaitKind, string> = {
   operator: 'what the questions asked with `ask` block',
   done: '',
   deferred: 'the deferred items: their count (« 3 items ») or their ids',
+  stopped: 'his order to stop, in his words, with its time',
 }
 
 // The tool's input, validated: the declaration, or why it is none. `asked` holds the session's own
@@ -93,7 +96,8 @@ export class Declarations {
   turnStarted(prompt = ''): void {
     this.turn += 1
     if (this.wake !== null && prompt.includes(this.wake)) this.wake = null
-    else this.last = null
+    // A stop on his order ends on his word alone, or on what else reaches the session (`heard`): a wake of the module is neither.
+    else if (this.last?.kind !== 'stopped') this.last = null
   }
 
   declare(wait: DeclaredWait): void {
@@ -284,7 +288,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         isDeferred: false,
         description: 'Declares what will wake this session once its turn ends, before ending the turn: '
           + '`operator` (a question the operator must answer; blocks: what it blocks; urgent: true to have it presented at once), '
-          + '`done` (every goal met or ruled out), `deferred` (only work the operator deferred is left; blocks: « <n> items »). '
+          + '`done` (every goal met or ruled out), `deferred` (only work the operator deferred is left; blocks: « <n> items »), '
+          + '`stopped` (the operator ordered this session to stop; blocks: his words and their time). '
           + 'A command, monitor, subagent or agent you started wakes you by itself: declare nothing for it. '
           + 'An `operator` wait waits on the questions this session asked with `ask`.',
         inputSchema: {

@@ -344,6 +344,16 @@ test('declare_wait refuses done while an item is open, and deferred while one he
   expect(deferred.result).toContain('1 (ship it)')
 })
 
+test('a stop on his order is declared with items open: no to-do holds it', async () => {
+  const { declare, declarations } = declarer()
+  const { dollar } = world()
+  await call(dollar, { action: 'add', words: 'ship it' })
+  expect((await declare(dollar, { kind: 'stopped' })).isError).toBe(true)
+  const stopped = await declare(dollar, { kind: 'stopped', blocks: '« tu arrêtes » 10:44' })
+  expect(stopped).toEqual({ result: 'Wait declared: waiting: stopped on his order — « tu arrêtes » 10:44. End the turn now.' })
+  expect(declarations.current()).toEqual({ kind: 'stopped', blocks: '« tu arrêtes » 10:44' })
+})
+
 test('an item he put off holds a done but takes a deferred wait; a closed one holds nothing', async () => {
   const { declare } = declarer()
   const { dollar } = world()

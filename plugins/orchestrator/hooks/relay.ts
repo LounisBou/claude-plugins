@@ -39,11 +39,11 @@ export type WaitKind = Wait['kind']
 
 // The wait an orchestrator's turn declared (declare_wait, wait.ts), as the relay carries it: a wait
 // on the operator with what it blocks, or done, the question being the turn's answer. Neither is
-// the ending on work the operator deferred (his ruling recorded), nor a wait on the operator that
-// blocks nothing: he is asked nothing, so nothing is entered, sent or kept. No declaration: no
+// the ending on work the operator deferred (his ruling recorded), nor a stop on his order, nor a
+// wait on the operator that blocks nothing: he is asked nothing, so nothing is entered, sent or kept. No declaration: no
 // wait, whatever the answer's last line says.
 export function declaredWait(declared: DeclaredWait | null, answer: string): Wait | null {
-  if (declared === null || declared.kind === 'deferred') return null
+  if (declared === null || declared.kind === 'deferred' || declared.kind === 'stopped') return null
   const question = answer.trim()
   if (declared.kind === 'done') return { kind: 'done', question }
   if (blocksNothing(waitLine(declared))) return null
