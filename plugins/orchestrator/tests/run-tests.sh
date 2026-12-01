@@ -12264,6 +12264,31 @@ import iterm_agent as ia
 e = ia.home_env()
 print(','.join(k for k in ('CLAUDECODE', 'ITERM_SESSION_ID', 'ORCHESTRATOR_HOST_ARGV', 'ORCHESTRATOR_SELF_TTY') if k in e) or 'none')")"
 
+# Seen 2026-12-01: a home server started with no ssh agent, and a session a remote view's attach had
+# taken it from: every window opened after had none, and a deployment failed on it.
+AGSOCK="$WORK/agent-sock"; mkdir -p "$AGSOCK/login.one" "$AGSOCK/login.two"; : > "$AGSOCK/own"; : > "$AGSOCK/login.one/Listeners"; sleep 1; : > "$AGSOCK/login.two/Listeners"
+check "the server's ssh agent is the launcher's own, the login's newest when the launcher runs over ssh or has none, and none where there is none" \
+  "$AGSOCK/own|$AGSOCK/login.two/Listeners|$AGSOCK/login.two/Listeners|$AGSOCK/login.two/Listeners||1|0" \
+  "$("$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import os
+import iterm_agent as ia
+found = ('$AGSOCK/login.*/Listeners', '$AGSOCK/absent.*/Listeners')
+print('|'.join([
+    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/own'}, found),
+    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/own', 'SSH_CONNECTION': '10.0.0.1 1 10.0.0.2 22'}, found),
+    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/gone'}, found),
+    ia.agent_socket({}, found),
+    ia.agent_socket({}, ('$AGSOCK/absent.*/Listeners',)),
+]))
+os.environ['SSH_AUTH_SOCK'] = '$AGSOCK/own'
+ia.agent_socket.__defaults__ = (None, found)
+print(int(ia.home_env().get('SSH_AUTH_SOCK') == '$AGSOCK/own'))
+os.environ.pop('SSH_AUTH_SOCK')
+ia.agent_socket.__defaults__ = (None, ())
+print(int('SSH_AUTH_SOCK' in ia.home_env()))" | paste -sd'|' -)"
+check "a client's attach leaves the server's ssh agent alone, and still tells a client over ssh" "0|1" \
+  "$(grep '^set -g update-environment' "$ROOT/skills/iterm-agents/tmux/home.conf" | grep -c 'SSH_AUTH_SOCK\|SSH_AGENT_PID')|$(grep '^set -g update-environment' "$ROOT/skills/iterm-agents/tmux/home.conf" | grep -c 'SSH_CONNECTION')"
 # A second account (CLAUDE_CONFIG_DIR) is the session's own: the server is started with it, so the
 # resume in window 0 and every window an agent is spawned in read the same account. The plan is
 # read on the session's own process: the suite's stand-in gives it the account the session runs on.

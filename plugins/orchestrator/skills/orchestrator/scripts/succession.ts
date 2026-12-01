@@ -1065,7 +1065,7 @@ const closeLine = (tty: string, name: string): string => `\`bash ${LAUNCHER} clo
 export function holdText(name: string, hold: Hold, flight: Flight | undefined, session: string): string {
   const stands = `succession held for ${name}: ${heldBy(hold)}. Kept apart from the to-do list, it stands until \`${join(here, 'succession.sh')} release "<his words>"\`; meanwhile no session spawns a successor or closes its predecessor.`
   if (keepsOn(hold, flight, session)) {
-    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with ${closeLine(flight?.to ?? '', name)}; your agents come back to you. Tell him in one line.`
+    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with ${closeLine(flight?.to ?? '', name)}; your agents come back to you. Re-arm now each watch of yours you stopped since you spawned it (a Monitor, a background \`ci-watch.sh\`, a cron, a loop), and read again what it watched before you speak of it. Tell him in one line.`
   }
   if (standsDown(hold, flight, session)) return `${stands}\n${standDownText(hold)}`
   return `${stands}\nNo successor is in flight: whoever orchestrates now goes on, and spawns no successor. Tell him in one line.`

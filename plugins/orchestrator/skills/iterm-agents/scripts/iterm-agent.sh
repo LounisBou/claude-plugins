@@ -114,9 +114,10 @@
 #   iterm-agent.sh pair
 #     the calling session's model and effort now, read on its transcript:
 #     `model=<model> effort=<level>`, or exit 1 and the reason
-#   iterm-agent.sh close --tty /dev/ttysNNN [--expect-title <substring>] [--keep-checkout]
-#     a tab that shows a home session ends its whole server first, every window of it proved
-#     gone, and prints `home: ended the server <name> …, session <id>` after its first line
+#   iterm-agent.sh close --tty /dev/ttysNNN [--expect-title <substring>] [--keep-checkout] [--end-agents]
+#     a tab that shows a home session closes window 0 and keeps the server for the agents still
+#     running (`home: kept the server <name> …`); with none, or with --end-agents, the whole server
+#     ends first, every window of it proved gone (`home: ended the server <name> …, session <id>`)
 #     window 0 of a home session is closed only by takeover: close refuses it, before any kill
 #   iterm-agent.sh move --tty /dev/ttysNNN (--left-of <tty> | --right-of <tty> | --right-of self | --leftmost)
 #   iterm-agent.sh rotate --old-tty /dev/ttysNNN [--expect-title <s>] <spawn options...>

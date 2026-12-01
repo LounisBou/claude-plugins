@@ -1299,6 +1299,20 @@ test('hold tells the predecessor of a flight to close its successor and stay, an
   assert.match(stands, /succession\.sh hold "annulé"/)
 })
 
+test('a hold that keeps the predecessor tells it to re-arm what it stopped, and to read it again before speaking of it', () => {
+  const keeps = held(world()).say('s-predecessor', 'hold', 'annulé').out
+  for (const word of ['Re-arm', 'Monitor', 'ci-watch.sh', 'cron', 'loop']) assert.ok(keeps.includes(word), word)
+  assert.ok(keeps.includes('read again what it watched'))
+})
+
+test('a successor that stands down, or a hold with no flight in the air, tells no one to re-arm', () => {
+  assert.ok(!held(world()).say('s-successor', 'hold', 'annulé').out.includes('Re-arm'))
+  for (const flight of [null, { ...FLIGHT, landed: true }]) {
+    const out = held(world(), flight).say('s-successor', 'hold', 'stop').out
+    assert.ok(!out.includes('Re-arm'), out)
+  }
+})
+
 test('hold with no succession in flight, or one that landed, closes and stands down no one', () => {
   for (const flight of [null, { ...FLIGHT, landed: true }]) {
     const out = held(world(), flight).say('s-successor', 'hold', 'stop').out
