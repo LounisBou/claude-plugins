@@ -42,7 +42,7 @@ paused-ready is never closed, and one closed but not recorded is told with every
 field):
 
 ```
-${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --wake --title "Orch: <subject>" [--model <model> --effort <effort>] [--resume <its session>] [--plan 1|2|auto] --dir <its directory> --permission-mode auto --prompt 'Load the skill orchestrator:orchestrator, then, from its working directory (no cd), run <the base directory that skill load printed>/scripts/succession.sh takeover <its dispatch record> and execute what it prints. You wake from a pause: your predecessor is gone; skip the takeover handshake.'
+${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --wake --title "Orch: <subject>" [--model <model> --effort <effort>] [--resume <its session>] [--plan 1|2|auto] --dir <its directory> --permission-mode auto --prompt 'Load the skill orchestrator:orchestrator, then, from its working directory (no cd), run <the base directory that skill load printed>/scripts/succession.sh takeover <its dispatch record> and execute what it prints. You wake from a pause, which ends now: your predecessor is gone, skip the takeover handshake; what it held resumes, a resident worker it closed is relaunched.'
 ```
 
 The record's model and effort go together, or neither (`effort none` passes neither). The wake runs on the pair the resumed
@@ -52,7 +52,7 @@ you ask the operator for.
 With the record's session the same conversation resumes. An orchestrator of another machine: this line with `--no-tab`, run there by its installed path (`ssh <machine> 'zsh -lc "…"'`): no tab, its view opens here.
 `--plan` wakes it on that plan, a fresh conversation when it is not the one it slept on (`auto`: more room, else the sleeper's); `--trust` if that plan never opened its directory.
 Offer him that move when `facts` shows its plan nearly full.
-The spawn's success line is its proof. Then each `auditor` of the record, the last first:
+Its success line is its proof. Then each `auditor` of the record, the last first:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --auditor --of <the tty the wake printed> --title "<its name>" --resume <its session> --dir <its dir> --permission-mode auto --prompt 'Your orchestrator woke: go on, and tell the operator what you still owe him.'
@@ -65,9 +65,7 @@ moved to `abandoned/` beside it, the pull requests, branches and checkouts left 
 
 ## Opening an orchestrator
 
-**On his order only**, a new orchestration on a subject he names, you open it, never
-answering that he should. Its brief comes first, a file the new orchestrator reads
-on the machine it runs on.
+**On his order only**, a new orchestration on a subject he names, you open it, never he. Its brief comes first, a file on the machine it runs on.
 
 On this machine, open it yourself, right of your tab:
 
@@ -75,10 +73,10 @@ On this machine, open it yourself, right of your tab:
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <its directory> --permission-mode auto --prompt "Read and execute <brief path>"
 ```
 
-Run it alone, never chained, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
+Run it alone, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
 (a model alone is refused), else the host's default, and `--trust` for a checkout prepared for it. The orchestrator
 opens without the tools no session has called; `--keep-tool <name>` and `--drop-tool <name>`
-change that set for this one (`iterm-agent.sh tools` lists them). On the spawn's success line, announce yourself to it.
+change that set (`iterm-agent.sh tools` lists them). On the spawn's success line, announce yourself to it.
 
 **Remote views are the module's**, opened within a minute: `hooks-module.log` (`views |`) says why one is not. Asked to reopen one, read him that line, never open one by hand.
 

@@ -117,11 +117,17 @@ function readArgv(dest: string, command: string): string[] {
   return [SSH, ...SSH_OPTIONS, '-o', 'ConnectTimeout=10', dest, `zsh -lc "${command}"`]
 }
 
-// Whether the home server still runs: has-session starts nothing on the remote. Then the machine's
-// tmux and the server's own version, a line each: a client of one version may not attach to a server
-// of another.
+// Whether the home server still runs: has-session starts nothing on the remote. Then the name of its
+// window 0, the orchestrator's, the machine's tmux and the server's own version, a line each: a client
+// of one version may not attach to a server of another.
 export function checkArgv(dest: string, socket: string): string[] {
-  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
+  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -L ${socket} display-message -p -t ${VIEW_SESSION}:0 'name=#{window_name}' && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
+}
+
+/** The name of window 0 a check's answer carries, the orchestrator's, or undefined. */
+export function nameRead(stdout: string): string | undefined {
+  const name = /^name=(.+)$/m.exec(stdout)?.[1]?.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()
+  return name === undefined || name === '' ? undefined : name
 }
 
 // The view's attach tried with no tab, where the check read two versions apart: a client of the machine's tmux
@@ -135,7 +141,7 @@ export function attachTryArgv(dest: string, socket: string): string[] {
 export function versionsApart(stdout: string): string | undefined {
   const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean)
   const client = lines.find(line => line.startsWith('tmux '))?.slice('tmux '.length)
-  const server = lines.filter(line => !line.startsWith('tmux ')).at(-1)
+  const server = lines.filter(line => !line.startsWith('tmux ') && !line.startsWith('name=')).at(-1)
   return client !== undefined && server !== undefined && client !== server ? `its server runs tmux ${server} and the machine's tmux is ${client}` : undefined
 }
 
@@ -608,7 +614,8 @@ async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: Vie
   if (!taken) await logLine($, 'views', `the view of ${view.socket} on ${view.dest} is being opened by another session`)
 }
 
-async function openChecked($: ViewHost, path: string, view: Wanted, homeTtys: readonly string[], memory: ViewsMemory): Promise<void> {
+async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: readonly string[], memory: ViewsMemory): Promise<void> {
+  let view = wanted
   const ended = `the home server ${view.socket} of ${view.name} runs no more on ${view.dest}: no view is opened`
   const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
   if (checked?.exitCode === 1) {
@@ -621,6 +628,14 @@ async function openChecked($: ViewHost, path: string, view: Wanted, homeTtys: re
     return
   }
   memory.said.delete(ended)
+  // A home no row names, found by its machine's listing, is known by its socket: its tab and its lines
+  // take the name of its window 0, the orchestrator's (seen 2026-12-01: « a view of orch-84a7bd60 (orch-84a7bd60) »).
+  const named = nameRead(String(checked.stdout ?? ''))
+  if (view.name === view.socket && named !== undefined) {
+    view = { ...view, name: named }
+    const key = homeKey(view.machine, view.socket)
+    if (memory.homes.get(key)?.name === view.socket) memory.homes.set(key, { name: named, machine: view.machine, home: view.socket })
+  }
   // Two versions apart: the attach is tried with no tab first, so a server no client can attach to opens none.
   const versions = versionsApart(String(checked.stdout ?? ''))
   if (versions !== undefined) {
