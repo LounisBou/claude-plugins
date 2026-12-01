@@ -626,7 +626,7 @@ mode_check=skipped
 program=/bin/sh -l <launch-file>
 exit=0
 ### successor, resident
-ERROR: spawn: refused: --resident marks an agent of your chain; a successor, an auditor or a coordinator's successor is written into no chain as an agent
+ERROR: spawn: refused: --resident marks a worker of your chain; a successor, an auditor or a coordinator's successor is written into no chain as a worker
 exit=1
 ### auditor
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -795,7 +795,7 @@ home_window0=Orch: w
 home_tab=right of self
 exit=0
 ### resume of a session with no transcript refused
-ERROR: spawn: refused: no transcript for session abcdef12 under @WORK@/projects: nothing to resume, start a fresh agent from `brief.sh rotation`
+ERROR: spawn: refused: no transcript for session abcdef12 under @WORK@/projects: nothing to resume, start a fresh worker from `brief.sh rotation`
 exit=1
 ### open
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -980,7 +980,7 @@ program=/bin/sh -l <launch-file>
 close=/dev/ttys901 expect_title=Agent: x
 exit=0
 ### rotate, auditor refused
-ERROR: rotate: refused: /dev/ttys950 is an auditor's tab ('Audit: tm'): an auditor is not an agent and is not rotated (pass --force to rotate it anyway)
+ERROR: rotate: refused: /dev/ttys950 is an auditor's tab ('Audit: tm'): an auditor is not a worker and is not rotated (pass --force to rotate it anyway)
 exit=1
 ### rotate, auditor forced
 rotate: forced: /dev/ttys950 is an auditor's tab ('Audit: tm')
@@ -1012,10 +1012,10 @@ program=/bin/sh -l <launch-file>
 close=/dev/ttys950 expect_title=
 exit=0
 ### rotate, coordinator refused
-ERROR: rotate: refused: /dev/ttys951 is the coordinator's tab ('Coord: c'): the coordinator is not an agent and is not rotated (pass --force to rotate it anyway)
+ERROR: rotate: refused: /dev/ttys951 is the coordinator's tab ('Coord: c'): the coordinator is not a worker and is not rotated (pass --force to rotate it anyway)
 exit=1
 ### rotate, successor refused
-ERROR: rotate: refused: --successor is not a rotation's (a rotation replaces an agent with a titled agent; a successor is spawned with spawn --successor)
+ERROR: rotate: refused: --successor is not a rotation's (a rotation replaces a worker with a titled worker; a successor is spawned with spawn --successor)
 exit=1
 ### move, own agent right of self
 move=/dev/ttys901 right_of=/dev/ttys900

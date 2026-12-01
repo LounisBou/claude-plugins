@@ -361,7 +361,7 @@ for (const [who, me] of [['an agent', ['agent', 'Agent: a1']], ['a session whose
     const { dollar, files, shown } = world({ me: me as [string, string] | null })
     const answer = await ask(dollar, FULL)
     expect(answer.isError).toBe(true)
-    expect(answer.result).toContain('an agent asks the session that launched it')
+    expect(answer.result).toContain('a worker asks the session that launched it')
     expect(stored(files)).toEqual([])
     expect(shown).toEqual([])
   })

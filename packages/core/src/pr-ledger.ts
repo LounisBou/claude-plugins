@@ -243,7 +243,7 @@ export function minuteOf(iso: string | null): string {
 
 /** A line's status in the operator's words. */
 export function statusText(line: LedgerLine, at: (iso: string | null) => string = minuteOf): string {
-  if (line.status === 'working') return `en cours (agent ${line.agent ?? '?'})`
+  if (line.status === 'working') return `en cours (worker ${line.agent ?? '?'})`
   if (line.status === 'waiting') return `attend ${line.on ?? '?'} depuis ${at(line.since)}`
   return "mise en attente par l'opérateur"
 }
@@ -330,14 +330,14 @@ function waitsState(u: Unattended, at: (iso: string | null) => string): string {
   return `attend ${(u.waits?.on ?? '?').replace(/\s+/g, ' ').trim()} depuis ${at(u.since)}`
 }
 
-/** What is wrong with a pull request in anomaly, short: `en conflit`, `sans agent depuis <t>`. */
+/** What is wrong with a pull request in anomaly, short: `en conflit`, `sans worker depuis <t>`. */
 function anomalyState(u: Unattended, at: (iso: string | null) => string): string {
-  return u.conflict ? 'en conflit' : `sans agent depuis ${at(u.since)}`
+  return u.conflict ? 'en conflit' : `sans worker depuis ${at(u.since)}`
 }
 
 /**
  * The reading's lines: « Attend ton geste : <repo>#<n> (Ready), <repo>#<n> (en pause), <repo>#<n> (attend <on> depuis <t>) »
- * for what rests on the operator, « En anomalie : <repo>#<n> (sans agent depuis <t>), … » for the pull requests Not Ready
+ * for what rests on the operator, « En anomalie : <repo>#<n> (sans worker depuis <t>), … » for the pull requests Not Ready
  * with no agent and no recorded wait (« <repo>#<n> (en conflit) » for one the forge reads in conflict), then the repositories whose open pull requests the forge did not list, said unknown
  * on the anomaly line; none for what is empty.
  */
@@ -374,7 +374,7 @@ const shortRef = (u: Unattended): string => `${u.repo.slice(u.repo.lastIndexOf('
 /**
  * The reading as the pane draws it, grouped by state, each group under its label: `Ready` and `En pause`
  * each name their pull requests on one line, `Attend` one pull request to a line with what it waits on
- * and the time last; then, alarmed, `En conflit` (one line), `Sans agent` (one pull request to a line,
+ * and the time last; then, alarmed, `En conflit` (one line), `Sans worker` (one pull request to a line,
  * the time last) and `Inconnues`, the repositories the forge did not list. None for what is empty.
  */
 export function unattendedPaneLines(list: readonly Unattended[], unread: readonly string[], at: (iso: string | null) => string = minuteOf): UnattendedPaneLine[] {
@@ -392,7 +392,7 @@ export function unattendedPaneLines(list: readonly Unattended[], unread: readonl
     ...group(false, 'En pause', by(u => u.waits?.why === 'hold')),
     ...each(false, 'Attend', by(u => u.waits?.why === 'record'), u => u.waits?.on ?? '?'),
     ...group(true, 'En conflit', anomalies.filter(u => u.conflict)),
-    ...each(true, 'Sans agent', anomalies.filter(u => !u.conflict), () => undefined),
+    ...each(true, 'Sans worker', anomalies.filter(u => !u.conflict), () => undefined),
     ...(unread.length === 0 ? [] : [{ anomaly: true, label: 'Inconnues', text: `${unread.join(', ')} (forge illisible)`, wraps: true }]),
   ]
 }
@@ -558,17 +558,17 @@ export function unstaffedDefects(input: RowsRead): ReadyRow[] {
 }
 
 /**
- * « Défauts sans agent ni date : <keyword> (ligne <id>) ; … — … »; null when none. One line, each row by its
+ * « Défauts sans worker ni date : <keyword> (ligne <id>) ; … — … »; null when none. One line, each row by its
  * keyword: the orchestrator reads it again at every turn end.
  */
 export function defectRowsLine(list: readonly ReadyRow[]): string | null {
   if (list.length === 0) return null
-  return `Défauts sans agent ni date : ${list.map(row => `${row.keyword} (ligne ${row.id})`).join(' ; ')} — `
-    + 'mets un agent sur chacun dans ce tour (une mesure est sa première phase), ou une date `until` (machine trop chargée, mesure en service)'
+  return `Défauts sans worker ni date : ${list.map(row => `${row.keyword} (ligne ${row.id})`).join(' ; ')} — `
+    + 'mets un worker sur chacun dans ce tour (une mesure est sa première phase), ou une date `until` (machine trop chargée, mesure en service)'
 }
 
 /**
- * « Sujets prêts sans agent : <subject> (ligne <id>) ; … », then, for the deferred rows whose date has come,
+ * « Sujets prêts sans worker : <subject> (ligne <id>) ; … », then, for the deferred rows whose date has come,
  * « Sujets différés à leur date de réexamen : … — à demander à l'opérateur : relancer ou abandonner »; null when none.
  * Each row leads with its subject, the line the operator is told, its id after it for the session that dispatches it;
  * a label with no words is named by its keyword.
@@ -579,7 +579,7 @@ export function readyRowsLine(list: readonly ReadyRow[]): string | null {
   const ready = list.filter(row => row.deferred !== true)
   const due = list.filter(row => row.deferred === true)
   const lines = [
-    ...(ready.length === 0 ? [] : [`Sujets prêts sans agent : ${named(ready)}`]),
+    ...(ready.length === 0 ? [] : [`Sujets prêts sans worker : ${named(ready)}`]),
     ...(due.length === 0 ? [] : [`Sujets différés à leur date de réexamen : ${named(due)} — à demander à l'opérateur : relancer ou abandonner`]),
   ]
   return lines.length === 0 ? null : lines.join('\n')

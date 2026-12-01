@@ -45,7 +45,7 @@ export async function withDeadline<T>(work: ((signal: AbortSignal) => Promise<T>
 // declared and nothing of its own running: what he is asked for is then a question of the round,
 // which the pane shows, never words left in a tab.
 export const NOTHING_WAKES = 'Nothing will wake this session: no wait was declared this turn, and nothing it started is running '
-  + '(no busy agent, background command, monitor or subagent). If you wait on the operator, ask with `ask`, then call '
+  + '(no busy worker, background command, monitor or subagent). If you wait on the operator, ask with `ask`, then call '
   + '`declare_wait` operator. If all is done, call `declare_wait` done.'
 
 // --- the declared wait (hooks/wait.ts) ----------------------------------------------------------

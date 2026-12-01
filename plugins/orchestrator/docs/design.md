@@ -131,7 +131,7 @@ commands/uninstall.md                restores the previous status line, removes 
 commands/status.md                   live sessions and their measured context fill
 commands/supervision.md              opens or closes the supervision pane on the person's command
 commands/succeed.md                  runs the orchestrator succession
-commands/agents.md                   each running implementer's progress
+commands/workers.md                  each running implementer's progress
 commands/progress.md                 where the build stands
 commands/decide.md                   the decision round, one arbitration at a time
 commands/audit.md                    launches an audit of the method on the operator's word

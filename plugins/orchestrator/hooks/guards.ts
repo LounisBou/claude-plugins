@@ -550,7 +550,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       tick.watch = (await ledgerOf()).length > 0 || await fileWanted($, state, Date.now()) || hasOwed(sessionId)
         || await quietly($, async () => onClosedRow($, agents.map(agent => agent.label), await recordsOf()), until, false)
       if (busyNow.length > 0 || tick.watch) armTick($, tick, 0)
-      await logLine($, 'guards', `stop gate: tick ${busyNow.length > 0 || tick.watch ? 'armed' : 'not armed'}: watch ${tick.watch} (${(await ledgerOf()).length} ledger lines), ${busyNow.length} busy agents, pid ${pid}`)
+      await logLine($, 'guards', `stop gate: tick ${busyNow.length > 0 || tick.watch ? 'armed' : 'not armed'}: watch ${tick.watch} (${(await ledgerOf()).length} ledger lines), ${busyNow.length} busy workers, pid ${pid}`)
       // What the pull requests read of each idle agent say its window should show (over, or Ready: done).
       const read: { tty: string; pr: { state: string; ready?: boolean | undefined } }[] = []
       for (const agent of agents) {

@@ -30,7 +30,7 @@ const REFUSED = 'succession refused: '
 
 /** The refusal's line: whose deliveries wait, and what ends the wait. */
 export const refusalText = (agents: readonly string[]): string =>
-  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the agent's row, for a review session the row it reviewed), answer it with SendMessage or close it, then spawn again.`
+  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), answer it with SendMessage or close it, then spawn again.`
 
 /** Whether a deny is this guard's. */
 export const isQuietRefusal = (deny: string): boolean => deny.startsWith(REFUSED)
@@ -120,7 +120,7 @@ async function unjudged($: Held, sessionId: string, unread: Unread): Promise<str
   if (name === null && late) throw new Error('this session\'s name was not read in time')
   if (name === null || roleOf(name) !== 'orchestrator') return []
   const owner = await chainOwner($)
-  if (!tty || !owner) throw new Error(`the agents of ${name} cannot be listed: no ${tty ? 'chain owner' : 'tty'}`)
+  if (!tty || !owner) throw new Error(`the workers of ${name} cannot be listed: no ${tty ? 'chain owner' : 'tty'}`)
   const delivered: Delivery[] = []
   for (const agent of await chainAgents($, tty, owner, null, unread)) {
     const found = await deliveryWaiting($, agent.sessionId, agent.name ?? agent.sessionId, unread)

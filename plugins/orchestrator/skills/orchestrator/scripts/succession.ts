@@ -301,7 +301,7 @@ export function homePanes(env: Env, uid: number = process.getuid?.() ?? 0, said:
         return /^[0-9]+$/.test(window) && tty !== '' ? [{ server, window: Number(window), tty, name, title }] : []
       })
     } catch (error) {
-      said(`succession: home server ${server} not read, its agents are missing from the list: ${(error as Error).message.split('\n')[0] ?? ''}`)
+      said(`succession: home server ${server} not read, its workers are missing from the list: ${(error as Error).message.split('\n')[0] ?? ''}`)
       return []
     }
   })
@@ -645,7 +645,7 @@ export function linkRows(
     // A merged or closed pull request's ledger line says nothing of it; one the file does not hold yet keeps its line.
     const ended = line !== undefined && ['MERGED', 'CLOSED'].includes(state(line.repo, line.pr) ?? '')
     if (line !== undefined && !ended) return `${key} ${statusText(line)}`
-    return onForge ? `${key} open, no agent` : undefined
+    return onForge ? `${key} open, no worker` : undefined
   }
   const described = new Map<string, string>()
   const linked = rows.map(row => {
@@ -792,7 +792,7 @@ export function fallOf(blocker: string, facts: Artifacts): Fall {
  * (`dispatch-record.sh agent`, which the launcher writes at the spawn of the row's brief), never a guess
  * from its label nor from its note (listed without the role prefix). A deferred row reads
  * « ruling » until its `until` date, then DEFERRED DUE; a row with no live agent reads its blocker checked on its artifact: `blocked: <blocker>` while it stands, then an open pull request it holds,
- * DISPATCHED, NO LIVE AGENT when its `agent` names a session the deck no longer lists, READY NOT STARTED
+ * DISPATCHED, NO LIVE WORKER when its `agent` names a session the deck no longer lists, READY NOT STARTED
  * once its blocker has fallen, `blocker unread: <blocker>` when its artifact cannot be read; a row
  * with no blocker recorded reads NO OWNER. Each line leads with the row's subject, its id in parentheses: `<subject> (<id>): <owner>`.
  */
@@ -811,7 +811,7 @@ export function ownersOf(open: OpenState, fall: (blocker: string) => Fall = () =
     if (fell === 'standing') return `${lead} blocked: ${row.blocker}`
     if ((row.linked ?? []).length > 0) return `${lead} ${(row.linked ?? []).join(', ')}`
     // Dispatched, and its agent gone from the deck: its pull request or branch is read before anyone is sent again.
-    if (row.agent !== undefined) return `${lead} DISPATCHED, NO LIVE AGENT`
+    if (row.agent !== undefined) return `${lead} DISPATCHED, NO LIVE WORKER`
     if (row.blocker === undefined) return `${lead} NO OWNER`
     return `${lead} ${fell === 'fallen' ? 'READY NOT STARTED' : `blocker unread: ${row.blocker}`}`
   })
@@ -962,10 +962,10 @@ export function movesHome(env: Env, platform: string = process.platform): boolea
  * agent, question or watch of its own is there yet to start a next turn, so it dispatches in this
  * one, or declares what it waits on when every row is blocked.
  */
-export const STAY_TURN = 'Then go on to step 4 in this same turn: no agent, watch or question of yours is there yet to wake you. With no row to dispatch, declare the wait naming what you wait on.'
+export const STAY_TURN = 'Then go on to step 4 in this same turn: no worker, watch or question of yours is there yet to wake you. With no row to dispatch, declare the wait naming what you wait on.'
 
 /** The sentence step 3 ends on when the turn's end moves this tab into the home session. */
-export const HOME_STEP = ' Its end turns this tab into your home session, as the orchestrator start command does: window 0 of a tmux server of your own resumes this conversation, and every agent you spawn from there is a window of it; the agents already in tabs stay where they are. Nothing to type; still in this tab at your next turn, the move did not happen (the module\'s log says why), and that turn, which the module starts, is step 4.'
+export const HOME_STEP = ' Its end turns this tab into your home session, as the orchestrator start command does: window 0 of a tmux server of your own resumes this conversation, and every worker you spawn from there is a window of it; the workers already in tabs stay where they are. Nothing to type; still in this tab at your next turn, the move did not happen (the module\'s log says why), and that turn, which the module starts, is step 4.'
 
 /**
  * The window of the tmux pane on a tty, read from the server (`tmux list-panes -a`): an
@@ -1058,7 +1058,7 @@ const closeLine = (tty: string, name: string): string => `\`bash ${LAUNCHER} clo
 export function holdText(name: string, hold: Hold, flight: Flight | undefined, session: string): string {
   const stands = `succession held for ${name}: ${heldBy(hold)}. Kept apart from the to-do list, it stands until \`${join(here, 'succession.sh')} release "<his words>"\`; meanwhile no session spawns a successor or closes its predecessor.`
   if (keepsOn(hold, flight, session)) {
-    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with ${closeLine(flight?.to ?? '', name)}; your agents come back to you. Tell him in one line.`
+    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with ${closeLine(flight?.to ?? '', name)}; your workers come back to you. Tell him in one line.`
   }
   if (standsDown(hold, flight, session)) return `${stands}\n${standDownText(hold)}`
   return `${stands}\nNo successor is in flight: whoever orchestrates now goes on, and spawns no successor. Tell him in one line.`

@@ -1,5 +1,5 @@
 // hooks/commands.ts
-// The commands the plugin's markdown files declare — status, progress, agents,
+// The commands the plugin's markdown files declare — status, progress, workers,
 // and sleeping's list — answered here without a model turn: the markdown body fills a prompt
 // and spends a turn gathering what it asks for, while these handlers read the
 // store the supervision domain keeps and the dispatch records the launcher's
@@ -131,9 +131,9 @@ export function statusText(rows: Record<string, SessionRow>, todos: ReadonlyMap<
   return [`Live sessions (${lines.length}), most urgent first:`, ...sessionTable(lines)].join('\n')
 }
 
-// What /orchestrator:agents says: the same rows cut to the implementer agents
+// What /orchestrator:workers says: the same rows cut to the workers
 // alone — the role the dispatching domains spawn — shaped and sorted the same
-// way, so a coordinator's or an auditor's own fill never crowds the agents out.
+// way, so a coordinator's or an auditor's own fill never crowds the workers out.
 //
 // An agent is measured at the end of its turns, so one still in its first turn
 // has no row: the host's own records of the live sessions name it, and it is
@@ -150,8 +150,8 @@ export function agentsText(rows: Record<string, SessionRow>, unmeasured: readonl
     ...paneRows(agents).map(row => lineOfRow(row)),
     ...unmeasured.map(agent => ({ name: agent.name, role: 'worker', context: agent.status ?? 'status unknown', measured: 'not measured yet', note: '' })),
   ]
-  if (lines.length === 0) return 'Implementer agents: none running.'
-  return [`Implementer agents (${lines.length}), most urgent first:`, ...sessionTable(lines)].join('\n')
+  if (lines.length === 0) return 'Workers: none running.'
+  return [`Workers (${lines.length}), most urgent first:`, ...sessionTable(lines)].join('\n')
 }
 
 // The live agents the store has no row for: the host's records of its sessions
@@ -369,7 +369,7 @@ export function register(on: On<Held>): void {
     }).catch(fallBack)
   }
 
-  for (const command of pluginForms('agents', 'orchestrator-agents')) {
+  for (const command of pluginForms('workers', 'orchestrator-workers')) {
     on('command.run', { command }, async ($, e, next) => {
       if (!(await ownRun($, e))) return next(e)
       const rows = await readRows($)

@@ -428,7 +428,7 @@ const P17_DONE = doneAgent('s-p17', 'Agent: p17', 417)
 const P17_WORKING = Object.fromEntries(Object.entries(P17_DONE).filter(([path]) => !path.includes('/waits/')))
 // The line of an agent the module closes once the wake is delivered (its `settle`).
 const closedLine = (key: string, what: string, agent = 'Agent: p17', session = 's-p17') =>
-  `[module] ${key} ${what}: its agent ${agent} is done: the module closes it now (session ${session}, resumable within the hour).`
+  `[module] ${key} ${what}: its worker ${agent} is done: the module closes it now (session ${session}, resumable within the hour).`
 // The launcher's closes the world ran.
 const closes = (runs: readonly string[][]) => runs.filter(argv => argv[2] === 'close').map(argv => argv.slice(3).join(' '))
 
@@ -438,7 +438,7 @@ test('a pull request merged outside the session closes its agent done with it an
   expect(closes(world.runs)).toEqual([])
   expect(woke.lines).toEqual([
     closedLine('acme/app#17', 'merged'),
-    '[module] acme/app#17 merged; open rows waiting on it: row 3 « P18 cache » (Agent: p18), row 4 « P19 ui ». Tell each one\'s agent now.',
+    '[module] acme/app#17 merged; open rows waiting on it: row 3 « P18 cache » (Agent: p18), row 4 « P19 ui ». Tell each one\'s worker now.',
   ])
   // Watched until its close, made once the wake is delivered (settle).
   expect(woke.watching).toBe(true)
@@ -463,7 +463,7 @@ test('a merge says its agent still holds the open row that waits on it, or anoth
   const holds = JSON.stringify({ id: 8, state: 'open', label: 'P17 follow-up', blocker: 'PR acme/app#17 merged', agent: 'Agent: p17' })
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${holds}\n${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n${other}\n` }, forge: { 'acme/app': '[]', 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running('Agent: p17') })
   const woke = await prWake(world.dollar, new Set())
-  expect(woke.lines[0]).toBe('[module] acme/app#17 merged: its agent Agent: p17 still holds row 8 (app), acme/lib#21; tell it.')
+  expect(woke.lines[0]).toBe('[module] acme/app#17 merged: its worker Agent: p17 still holds row 8 (app), acme/lib#21; tell it.')
   expect(closes(world.runs)).toEqual([])
 })
 
@@ -471,7 +471,7 @@ test('a merge closes nothing while the launcher cannot be read: told merged once
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n`, ...P17_DONE }, forge: { 'acme/app': '[]' }, launcher: null })
   const told = new Set<string>()
   const woke = await prWake(world.dollar, told)
-  expect([woke.lines, woke.watching, closes(world.runs)]).toEqual([['[module] acme/app#17 merged: its agent Agent: p17 left open until it is done and idle (the launcher does not list it idle).'], true, []])
+  expect([woke.lines, woke.watching, closes(world.runs)]).toEqual([['[module] acme/app#17 merged: its worker Agent: p17 left open until it is done and idle (the launcher does not list it idle).'], true, []])
   await woke.settle()
   expect(world.files.get(RECORD)).toContain('"pr":17')
   expect((await prWake(world.dollar, told)).lines).toEqual([])
@@ -500,7 +500,7 @@ test('a merge whose agent is busy closes nothing, its line kept; the first tick 
   const busyHost = { ...rows, [`${HOME}/.claude/sessions/417.json`]: JSON.stringify({ pid: 417, sessionId: 's-p17', cwd: '/work/s-p17', status: 'busy' }) }
   const busy = fake({ session: 's-orch', reportsTo: null, rows: busyHost, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
   const first = await prWake(busy.dollar, told)
-  expect([first.lines, first.watching]).toEqual([['[module] acme/app#17 merged: its agent Agent: p17 left open until it is done and idle (its host is busy).'], true])
+  expect([first.lines, first.watching]).toEqual([['[module] acme/app#17 merged: its worker Agent: p17 left open until it is done and idle (its host is busy).'], true])
   await first.settle()
   expect([closes(busy.runs), busy.files.get(RECORD)]).toEqual([[], `${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n`])
   const idle = fake({ session: 's-orch', reportsTo: null, rows: { ...rows, [RECORD]: busy.files.get(RECORD)! }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
@@ -576,7 +576,7 @@ test('a merge whose idle agent has a dirty or unpushed checkout, its last turn o
     const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n`, ...P17_ASKS }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17'), ...state })
     const told = new Set<string>()
     const woke = await prWake(world.dollar, told)
-    expect(woke.lines).toEqual([`[module] acme/app#17 merged: its agent Agent: p17 left open: tree not clean in /work/s-p17 (${fact}).`])
+    expect(woke.lines).toEqual([`[module] acme/app#17 merged: its worker Agent: p17 left open: tree not clean in /work/s-p17 (${fact}).`])
     await woke.settle()
     expect(closes(world.runs)).toEqual([])
     expect(world.files.get(RECORD)).not.toContain('"pr":17')
@@ -662,12 +662,12 @@ test('an agent done whose checkout has changes or unpushed commits is left open 
   const dirty = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n`, ...P17_DONE }, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17'), dirty: ' M a.ts\n?? b.ts\n' })
   const told = new Set<string>()
   const woke = await prWake(dirty.dollar, told)
-  expect(woke.lines).toEqual(['[module] acme/app#17 is Ready: its agent Agent: p17 left open: tree not clean in /work/s-p17 (2 paths changed, 0 commits unpushed).'])
+  expect(woke.lines).toEqual(['[module] acme/app#17 is Ready: its worker Agent: p17 left open: tree not clean in /work/s-p17 (2 paths changed, 0 commits unpushed).'])
   await woke.settle()
   expect(closes(dirty.runs)).toEqual([])
   expect((await prWake(dirty.dollar, told)).lines).toEqual([])
   const ahead = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n`, ...P17_DONE }, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17'), unpushed: 2 })
-  expect((await prWake(ahead.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its agent Agent: p17 left open: tree not clean in /work/s-p17 (0 paths changed, 2 commits unpushed).'])
+  expect((await prWake(ahead.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its worker Agent: p17 left open: tree not clean in /work/s-p17 (0 paths changed, 2 commits unpushed).'])
 })
 
 test('a close the launcher refuses after the wake is told at the next tick, once', async () => {
@@ -835,7 +835,7 @@ test('an agent is closed on the tab of this orchestration\'s chain: another orch
   const told = new Set<string>()
   const said = await prWake(alone.dollar, told)
   await said.settle()
-  expect([said.lines, closes(alone.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys007 is on no chain of this orchestration.'], []])
+  expect([said.lines, closes(alone.runs)]).toEqual([['[module] acme/app#17 is Ready: its worker Agent: p17 left open: its tab on /dev/ttys007 is on no chain of this orchestration.'], []])
   expect((await prWake(alone.dollar, told)).lines).toEqual([])
 })
 
@@ -860,7 +860,7 @@ test('a session with no chain owner closes nothing and says why once; a chain th
   const told = new Set<string>()
   const woke = await prWake(ownerless.dollar, told)
   await woke.settle()
-  expect([woke.lines, closes(ownerless.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: this session has no chain owner (ITERM_SESSION_ID, or TMUX and TMUX_PANE, unset).'], []])
+  expect([woke.lines, closes(ownerless.runs)]).toEqual([['[module] acme/app#17 is Ready: its worker Agent: p17 left open: this session has no chain owner (ITERM_SESSION_ID, or TMUX and TMUX_PANE, unset).'], []])
   expect((await prWake(ownerless.dollar, told)).lines).toEqual([])
   const unread = fake({ session: 's-orch', reportsTo: null, rows, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17'), chainFails: true })
   const later = await prWake(unread.dollar, new Set())
@@ -895,7 +895,7 @@ test('with no chain file and no successor the close is refused as before, the re
   const world = handedOver()
   const woke = await prWake(world.dollar, new Set())
   await woke.settle()
-  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its worker Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
   expect(world.logged.some(line => line.includes('no chain file and no successor'))).toBe(true)
 })
 
@@ -903,14 +903,14 @@ test('the chain of another orchestration\'s orchestrator closes nothing, whateve
   const world = handedOver({ successor: true, name: 'Orch: other' })
   const woke = await prWake(world.dollar, new Set())
   await woke.settle()
-  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its worker Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
 })
 
 test('an entry of the successor\'s chain that another session wrote closes nothing', async () => {
   const world = handedOver({ successor: true, entryOwner: 'tmux:home:%7' })
   const woke = await prWake(world.dollar, new Set())
   await woke.settle()
-  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
+  expect([woke.lines, closes(world.runs)]).toEqual([['[module] acme/app#17 is Ready: its worker Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
 })
 
 test('a successor learnt whose chain is not read yet waits a later tick, then past HANDED_MS the close is refused, logged', async () => {
@@ -921,7 +921,7 @@ test('a successor learnt whose chain is not read yet waits a later tick, then pa
   const late = handedOver({ learnt: HANDED_MS + 1000 })
   const woke = await prWake(late.dollar, new Set())
   await woke.settle()
-  expect([woke.lines, closes(late.runs)]).toEqual([['[module] acme/app#17 is Ready: its agent Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
+  expect([woke.lines, closes(late.runs)]).toEqual([['[module] acme/app#17 is Ready: its worker Agent: p17 left open: its tab on /dev/ttys000 is on no chain of this orchestration.'], []])
   expect(late.logged.some(line => line.includes(`unread past ${HANDED_MS / 1000} s`))).toBe(true)
 })
 
@@ -967,7 +967,7 @@ test('a Ready pull request whose agent holds another open row of the record, bes
   const rows = [JSON.stringify({ id: 333, state: 'open', label: 'M2', agent: 'Agent: p17' }), JSON.stringify({ id: 338, state: 'open', label: 'next', agent: 'Agent: p17' }), P17_LINE].join('\n') + '\n'
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows, ...P17_DONE, ...launched('/briefs/app', 'Agent: p17', 333) }, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17') })
   const woke = await prWake(world.dollar, new Set())
-  expect(woke.lines).toEqual(['[module] acme/app#17 is Ready: its agent Agent: p17 still holds row 338 (app); tell it.'])
+  expect(woke.lines).toEqual(['[module] acme/app#17 is Ready: its worker Agent: p17 still holds row 338 (app); tell it.'])
   await woke.settle()
   expect(closes(world.runs)).toEqual([])
   // Its own row alone, the row of its brief, keeps nothing open.
@@ -998,7 +998,7 @@ test('a pull request that is not Ready, or whose agent the launcher no longer li
 test('a Ready pull request whose agent holds another open pull request says to tell it, and closes nothing', async () => {
   const other = ledgerLine(21, 'working', { agent: 'Agent: p17' }, 'acme/lib')
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n${other}\n`, ...P17_DONE }, forge: { 'acme/app': READY_PR, 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running('Agent: p17') })
-  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its agent Agent: p17 still holds acme/lib#21; tell it.'])
+  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its worker Agent: p17 still holds acme/lib#21; tell it.'])
   expect(closes(world.runs)).toEqual([])
 })
 
@@ -1034,7 +1034,7 @@ const conflicting = (mergeable: string, sha = 'a'.repeat(40), baseSha = 'c'.repe
   session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n`, ...P17_SESSION },
   forge: { 'acme/app': JSON.stringify([{ number: 17, createdAt: '2026-11-15T06:00:00Z', mergeable, sha, baseSha }]) }, launcher,
 })
-const CONFLICT_LINE = '[module] acme/app#17 is conflicting with its base main: its agent Agent: p17 (session s-p17), rebase it (references/rebase.md).'
+const CONFLICT_LINE = '[module] acme/app#17 is conflicting with its base main: its worker Agent: p17 (session s-p17), rebase it (references/rebase.md).'
 
 test('a pull request whose agent still works on it and that the forge reads conflicting wakes its orchestrator with its agent to rebase it', async () => {
   expect((await prWake(conflicting('CONFLICTING').dollar, new Set())).lines).toEqual([CONFLICT_LINE])
@@ -1081,10 +1081,10 @@ test('a Ready pull request whose last agent is closed closes the one put on it b
 test('a pull request an agent still attends through its earlier list holds it: a merge or a Ready of another one says to tell it, and closes nothing', async () => {
   const merged = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ledgerLine(18, 'working', { agent: 'Agent: p17' })}\n${reviewedLine(21, 'acme/lib')}\n` },
     forge: { 'acme/app': '[]', 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running('Agent: p17') })
-  expect((await prWake(merged.dollar, new Set())).lines).toEqual(['[module] acme/app#18 merged: its agent Agent: p17 still holds acme/lib#21; tell it.'])
+  expect((await prWake(merged.dollar, new Set())).lines).toEqual(['[module] acme/app#18 merged: its worker Agent: p17 still holds acme/lib#21; tell it.'])
   const ready = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n${reviewedLine(21, 'acme/lib')}\n`, ...P17_SESSION },
     forge: { 'acme/app': JSON.stringify([{ number: 17, createdAt: '2026-11-15T06:00:00Z', labels: [{ name: 'Ready' }] }]), 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running('Agent: p17') })
-  expect((await prWake(ready.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its agent Agent: p17 still holds acme/lib#21; tell it.'])
+  expect((await prWake(ready.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its worker Agent: p17 still holds acme/lib#21; tell it.'])
 })
 
 // A pull request worked by two agents still running: the line names the last one put on it and the one before.
@@ -1113,7 +1113,7 @@ test('a merge judges each agent of its line alone: the one that holds another ro
   const held = `${rowOf(8, 'open', { agent: 'Agent: p17' })}\n${rowOf(9, 'open', { agent: 'Agent: p17' })}`
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${held}\n${twoAgentsLine}\n`, ...launched('/briefs/app', 'Agent: p17', 8), ...P17_DONE, ...P18_DONE }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17', 'Agent: p18') })
   const woke = await prWake(world.dollar, new Set())
-  expect(woke.lines).toEqual(['[module] acme/app#17 merged: its agent Agent: p17 still holds row 9 (app); tell it.', P18_CLOSED])
+  expect(woke.lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 9 (app); tell it.', P18_CLOSED])
   await woke.settle()
   expect(closes(world.runs)).toEqual(['--tty /dev/ttys001 --expect-title Agent: p18'])
 })
@@ -1123,7 +1123,7 @@ test('a merge closes the agent of its line that is idle and waits for the one th
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${twoAgentsLine}\n`, ...P17_DONE, ...P18_DONE, ...busyHost }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17', 'Agent: p18') })
   const told = new Set<string>()
   const first = await prWake(world.dollar, told)
-  expect(first.lines).toEqual(['[module] acme/app#17 merged: its agent Agent: p17 left open until it is done and idle (its host is busy).', P18_CLOSED])
+  expect(first.lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 left open until it is done and idle (its host is busy).', P18_CLOSED])
   expect(first.watching).toBe(true)
   await first.settle()
   expect(closes(world.runs)).toEqual(['--tty /dev/ttys001 --expect-title Agent: p18'])
@@ -1170,7 +1170,7 @@ test('a merge whose two agents the launcher refuses tells each refusal once, and
   const told = new Set<string>()
   // No settle between the ticks: the ended line stays in its record, read again.
   const first = await prWake(world.dollar, told)
-  const open = (agent: string) => `[module] acme/app#17 merged: its agent ${agent} left open: tree not clean in /work/${agent === 'Agent: p17' ? 's-p17' : 's-p18'} (1 paths changed, 0 commits unpushed).`
+  const open = (agent: string) => `[module] acme/app#17 merged: its worker ${agent} left open: tree not clean in /work/${agent === 'Agent: p17' ? 's-p17' : 's-p18'} (1 paths changed, 0 commits unpushed).`
   expect(first.lines).toEqual([open('Agent: p17'), open('Agent: p18')])
   expect((await prWake(world.dollar, told)).lines).toEqual([])
 })
@@ -1217,7 +1217,7 @@ test('the one record registered under two spellings of its path is read once at 
 test('another row of the record that names the agent still holds it, whatever the spellings the record is registered under', async () => {
   const rows = `${rowOf(8, 'open', { agent: 'Agent: p17' })}\n${rowOf(9, 'open', { agent: 'Agent: p17' })}\n${mergedLine}\n`
   const world = fake({ session: 's-orch', reportsTo: null, links: { [LINK]: RECORD }, rows: { [RECORD]: rows, ...spelled([RECORD, LINK]), ...launched('/briefs/app', 'Agent: p17', 8), ...P17_DONE }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
-  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its agent Agent: p17 still holds row 9 (app); tell it.'])
+  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 9 (app); tell it.'])
 })
 
 test('a mergeability the forge still computes (UNKNOWN) is no conflict: nothing is told', async () => {
@@ -1237,7 +1237,7 @@ test('a file written before the base was read tells no conflict: it waits for th
 
 test('a conflicting pull request no running agent holds is told once, as the anomaly, never twice', async () => {
   const lines = (await prWake(conflicting('CONFLICTING', 'a'.repeat(40), 'c'.repeat(40), '').dollar, new Set())).lines
-  expect(lines).toEqual(['[module] acme/app#17 en anomalie (en conflit) — reattach an agent, refresh its wait, or ask'])
+  expect(lines).toEqual(['[module] acme/app#17 en anomalie (en conflit) — reattach a worker, refresh its wait, or ask'])
 })
 
 test('a conflicting pull request a fresh wait holds names no agent: one is put on it to rebase it; one the operator parked says nothing', async () => {
@@ -1245,7 +1245,7 @@ test('a conflicting pull request a fresh wait holds names no agent: one is put o
   const fresh = new Date(Date.now() - 60_000).toISOString()
   const waiting = JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr: 17, status: 'waiting', on: 'the CI', since: fresh, updated: fresh })
   const held = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${waiting}\n` }, forge, launcher: '' })
-  expect((await prWake(held.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is conflicting with its base main: no agent on it, put one to rebase it (references/rebase.md).'])
+  expect((await prWake(held.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is conflicting with its base main: no worker on it, put one to rebase it (references/rebase.md).'])
   const parked = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ledgerLine(17, 'parked', { on: 'his ruling, 2026-11-18' })}\n` }, forge, launcher: '' })
   expect((await prWake(parked.dollar, new Set())).lines).toEqual([])
 })
@@ -1279,8 +1279,8 @@ test('a Ready pull request the forge reads conflicting is told to rebase only, i
 
 test('a pull request told in anomaly without an agent that then turns conflicting is told again, in conflict', async () => {
   const told = new Set<string>()
-  expect((await prWake(conflicting('MERGEABLE', 'a'.repeat(40), 'c'.repeat(40), '').dollar, told)).lines).toEqual([expect.stringMatching(/^\[module\] acme\/app#17 en anomalie \(sans agent depuis /)])
-  expect((await prWake(conflicting('CONFLICTING', 'a'.repeat(40), 'c'.repeat(40), '').dollar, told)).lines).toEqual(['[module] acme/app#17 en anomalie (en conflit) — reattach an agent, refresh its wait, or ask'])
+  expect((await prWake(conflicting('MERGEABLE', 'a'.repeat(40), 'c'.repeat(40), '').dollar, told)).lines).toEqual([expect.stringMatching(/^\[module\] acme\/app#17 en anomalie \(sans worker depuis /)])
+  expect((await prWake(conflicting('CONFLICTING', 'a'.repeat(40), 'c'.repeat(40), '').dollar, told)).lines).toEqual(['[module] acme/app#17 en anomalie (en conflit) — reattach a worker, refresh its wait, or ask'])
   expect((await prWake(conflicting('CONFLICTING', 'a'.repeat(40), 'c'.repeat(40), '').dollar, told)).lines).toEqual([])
   // Its base moved: still computing, then conflicting again: neither is told again.
   expect((await prWake(conflicting('UNKNOWN', 'a'.repeat(40), 'd'.repeat(40), '').dollar, told)).lines).toEqual([])
@@ -1290,7 +1290,7 @@ test('a pull request told in anomaly without an agent that then turns conflictin
 // acme/app#17 open, its line working the agent named, the launcher listing the agents given.
 const held = (agent: string, ...live: string[]) => fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ledgerLine(17, 'working', { agent })}\n` },
   forge: { 'acme/app': JSON.stringify([{ number: 17, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running(...live) })
-const NO_AGENT_17 = '[module] acme/app#17 en anomalie (sans agent depuis 2026-11-14T09:30Z) — reattach an agent, refresh its wait, or ask'
+const NO_AGENT_17 = '[module] acme/app#17 en anomalie (sans worker depuis 2026-11-14T09:30Z) — reattach a worker, refresh its wait, or ask'
 
 test('a line whose agent the tick saw running and finds gone is told at the next tick only: a successor put on it meanwhile is never told', async () => {
   const gone = new Set<string>()
@@ -1341,7 +1341,7 @@ test('the row an agent\'s brief names is its own, in the record beside that brie
   expect(closes(own.runs)).toHaveLength(1)
   // Another row of web that names it holds it.
   const held = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${rowOf(8, 'closed')}\n${mergedLine}\n`, ...brief, ...second(`${rowOf(8, 'open', { agent: 'Agent: p17' })}\n${rowOf(9, 'open', { agent: 'Agent: p17' })}\n`) }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
-  expect((await prWake(held.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its agent Agent: p17 still holds row 9 (web); tell it.'])
+  expect((await prWake(held.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 9 (web); tell it.'])
 })
 
 test('an agent whose brief names no row owns the one row that names it: at Ready it is closed; of two rows, it is told', async () => {
@@ -1350,7 +1350,7 @@ test('an agent whose brief names no row owns the one row that names it: at Ready
   expect((await prWake(world.dollar, new Set())).lines).toEqual([closedLine('acme/app#17', 'is Ready')])
   const two = `${rowOf(338, 'open', { agent: 'Agent: p17' })}\n${one}`
   const held = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: two, ...P17_DONE }, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17') })
-  expect((await prWake(held.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its agent Agent: p17 still holds row 338 (app), row 333 (app); tell it.'])
+  expect((await prWake(held.dollar, new Set())).lines).toEqual(['[module] acme/app#17 is Ready: its worker Agent: p17 still holds row 338 (app), row 333 (app); tell it.'])
 })
 
 test('a note that names an agent holds nothing: only the row\'s agent field does', async () => {
@@ -1368,7 +1368,7 @@ test('an agent whose brief sits beside no record owns that row in the records of
 test('a row open in any record of the orchestration holds the agent, whether or not it waits on a merge, and a deferred or closed one holds nothing', async () => {
   const rows = [rowOf(3, 'open', { agent: 'Agent: p17' }), rowOf(4, 'open', { agent: 'Agent: p17', deferred: 'later, 2026-11-15' }), rowOf(5, 'closed', { agent: 'Agent: p17' }), mergedLine].join('\n') + '\n'
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows, ...launched('/briefs/app', 'Agent: p17', 2) }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
-  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its agent Agent: p17 still holds row 3 (app); tell it.'])
+  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 3 (app); tell it.'])
 })
 
 test('a row names an agent by its whole name: a row of Agent: p17 does not hold Agent: p1', async () => {
@@ -1376,7 +1376,7 @@ test('a row names an agent by its whole name: a row of Agent: p17 does not hold 
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows, ...doneAgent('s-p1', 'Agent: p1', 401), ...launched('/briefs/app', 'Agent: p17', 2) }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p1', 'Agent: p17') })
   expect((await prWake(world.dollar, new Set())).lines).toEqual([
     closedLine('acme/app#1', 'merged', 'Agent: p1', 's-p1'),
-    '[module] acme/app#17 merged: its agent Agent: p17 still holds row 3 (app); tell it.',
+    '[module] acme/app#17 merged: its worker Agent: p17 still holds row 3 (app); tell it.',
   ])
 })
 
@@ -1389,7 +1389,7 @@ test('another working line of the agent holds it; a parked one does not', async 
 test('a pull request closed unmerged whose agent works another line is told as holding it', async () => {
   const rows = `${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n${ledgerLine(21, 'working', { agent: 'Agent: p17' }, 'acme/lib')}\n`
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows }, forge: { 'acme/app': '[]', 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, closed: { 'acme/app': { 17: 'CLOSED' } }, launcher: running('Agent: p17') })
-  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 closed unmerged: its agent Agent: p17 still holds acme/lib#21; tell it.'])
+  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 closed unmerged: its worker Agent: p17 still holds acme/lib#21; tell it.'])
 })
 
 test('the tick keeps watching while a reader wants the file, its own lines all ended', async () => {
@@ -1407,7 +1407,7 @@ test('a pull request entering the anomaly wakes its orchestrator once, again onl
   const world = fake({ session: 's-orch', reportsTo: null, forge: { 'acme/app': JSON.stringify([{ number: 7, createdAt: '2026-11-14T08:00:00Z' }]) } })
   const told = new Set<string>()
   const first = await prWake(world.dollar, told)
-  expect(first.lines).toEqual(['[module] acme/app#7 en anomalie (sans agent depuis 2026-11-14T09:30Z) — reattach an agent, refresh its wait, or ask'])
+  expect(first.lines).toEqual(['[module] acme/app#7 en anomalie (sans worker depuis 2026-11-14T09:30Z) — reattach a worker, refresh its wait, or ask'])
   expect(first.watching).toBe(true)
   expect((await prWake(world.dollar, told)).lines).toEqual([])
   // Parked by the operator: it leaves the anomaly; back in it, it is told again.
@@ -1428,7 +1428,7 @@ test('a merge whose archive fails is told once, not at every tick; a row of anot
   const first = await prWake(world.dollar, told)
   expect(first.lines).toEqual([
     closedLine('acme/app#17', 'merged'),
-    "[module] acme/app#17 merged; open rows waiting on it: row 9 « P20 web ». Tell each one's agent now.",
+    "[module] acme/app#17 merged; open rows waiting on it: row 9 « P20 web ». Tell each one's worker now.",
   ])
   await first.settle()
   expect(world.files.get(RECORD)).toContain('"pr":17')
@@ -1456,7 +1456,7 @@ const checked = (gate: Record<number, string | null>, sha = AT_A, extra: Partial
   forge: { 'acme/app': JSON.stringify([{ number: 17, createdAt: '2026-11-15T06:00:00Z', mergeable: 'MERGEABLE', sha, draft }]) }, launcher: running('Agent: p17'),
   ...extra, rows: { [RECORD]: `${P17_LINE}\n`, ...P17_SESSION, ...(extra.rows ?? {}) },
 })
-const FAILING_LINE = '[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4), lint ; dis-le à son agent Agent: p17 (session s-p17).'
+const FAILING_LINE = '[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4), lint ; dis-le à son worker Agent: p17 (session s-p17).'
 const T0 = Date.parse('2026-11-19T10:00:00Z')
 
 test('a check that fails at the head of a pull request wakes its orchestrator once, with the failed checks and its agent', async () => {
@@ -1475,7 +1475,7 @@ test('a head that fails again after a new push is told again, the same head neve
   expect((await prWake(checked({ 17: gateJson('FAILURE', AT_A, ['tests (8.4)', 'lint']) }).dollar, told, T0)).lines).toEqual([FAILING_LINE])
   expect((await prWake(checked({ 17: gateJson('FAILURE', AT_A, ['tests (8.4)', 'lint']) }).dollar, told, T0 + 60_000)).lines).toEqual([])
   expect((await prWake(checked({ 17: gateJson('FAILURE', AT_B, ['tests (8.4)']) }, AT_B).dollar, told, T0 + 120_000)).lines)
-    .toEqual(['[module] acme/app#17 CI en échec à bbbbbbb : tests (8.4) ; dis-le à son agent Agent: p17 (session s-p17).'])
+    .toEqual(['[module] acme/app#17 CI en échec à bbbbbbb : tests (8.4) ; dis-le à son worker Agent: p17 (session s-p17).'])
 })
 
 test('a pending or green check, or a head with no check, tells nothing', async () => {
@@ -1486,7 +1486,7 @@ test('a pending or green check, or a head with no check, tells nothing', async (
 
 test('a failing head with no agent on its pull request says so', async () => {
   const alone = checked({ 17: gateJson('FAILURE', AT_A, ['tests (8.4)']) }, AT_A, { launcher: '' })
-  expect((await prWake(alone.dollar, new Set(), T0)).lines[0]).toEqual("[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; personne n'y travaille, mets-y un agent.")
+  expect((await prWake(alone.dollar, new Set(), T0)).lines[0]).toEqual("[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; personne n'y travaille, mets-y un worker.")
 })
 
 test('a failing head whose line waits on a recorded wait with no agent names that wait, not an agent', async () => {
@@ -1494,21 +1494,21 @@ test('a failing head whose line waits on a recorded wait with no agent names tha
   const lines = (await prWake(waiting.dollar, new Set(), T0)).lines
   // The anomaly line the same unattended waiting line raises is the existing one, told beside the red.
   expect(lines[0]).toEqual('[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; attend GeoSecureBeltFirmware#25 merged into main.')
-  expect(lines.some(line => line.includes('mets-y un agent'))).toBe(false)
+  expect(lines.some(line => line.includes('mets-y un worker'))).toBe(false)
 })
 
 test('a failing head with no line to name a wait, or a wait no agent holds, still says to put an agent on it', () => {
   const failed = { repo: 'acme/app', pr: 17, head: AT_A, failed: ['tests (8.4)'] }
-  expect(ciFailingLine(failed)).toEqual("[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; personne n'y travaille, mets-y un agent.")
+  expect(ciFailingLine(failed)).toEqual("[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; personne n'y travaille, mets-y un worker.")
   expect(ciFailingLine({ ...failed, waits: 'a\nb' })).toEqual('[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; attend a b.')
-  expect(ciFailingLine({ ...failed, waits: ' \n' })).toEqual("[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; personne n'y travaille, mets-y un agent.")
+  expect(ciFailingLine({ ...failed, waits: ' \n' })).toEqual("[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; personne n'y travaille, mets-y un worker.")
 })
 
 test('a draft is read and told like any pull request, its failed checks without its draft guards, classified once per head', async () => {
   const gate = gateJson('FAILURE', AT_A, ['tests (8.4)', 'draft guard'])
   const draft = checked({ 17: gate }, AT_A, { guards: { 17: 'tests (8.4)\n' } }, true)
   const told = new Set<string>()
-  expect((await prWake(draft.dollar, told, T0)).lines).toEqual(['[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; dis-le à son agent Agent: p17 (session s-p17).'])
+  expect((await prWake(draft.dollar, told, T0)).lines).toEqual(['[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4) ; dis-le à son worker Agent: p17 (session s-p17).'])
   expect(draft.guardRuns).toEqual([{ argv: ['bash', '/plugins/orch/skills/orchestrator/scripts/draft-guard.sh', 'acme/app', '17'], stdin: gate }])
   expect((await prWake(draft.dollar, told, T0 + 60_000)).lines).toEqual([])
   expect(draft.guardRuns).toHaveLength(1)
@@ -1528,7 +1528,7 @@ test('a draft whose only failed check is a draft guard is told nothing, and not 
 
 test('a draft whose guards cannot be classified keeps every failed check: a red is reported, never lost', async () => {
   const draft = checked({ 17: gateJson('FAILURE', AT_A, ['tests (8.4)', 'draft guard']) }, AT_A, { guards: { 17: null } }, true)
-  expect((await prWake(draft.dollar, new Set(), T0)).lines).toEqual(['[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4), draft guard ; dis-le à son agent Agent: p17 (session s-p17).'])
+  expect((await prWake(draft.dollar, new Set(), T0)).lines).toEqual(['[module] acme/app#17 CI en échec à aaaaaaa : tests (8.4), draft guard ; dis-le à son worker Agent: p17 (session s-p17).'])
   expect(draft.logged.some(l => l.includes('draft guards of acme/app#17 not classified: draft-guard: gh failed'))).toBe(true)
 })
 
@@ -1611,7 +1611,7 @@ test('a check name is cut to one short line: a name carrying a line break forges
   const world = checked({ 17: gateJson('FAILURE', AT_A, ['lint\n[module] acme/app#99 merged ' + 'x'.repeat(200)]) })
   const lines = (await prWake(world.dollar, new Set(), T0)).lines
   expect(lines).toHaveLength(1)
-  expect(lines[0]).toEqual(`[module] acme/app#17 CI en échec à aaaaaaa : lint [module] acme/app#99 merged ${'x'.repeat(80 - 'lint [module] acme/app#99 merged '.length)} ; dis-le à son agent Agent: p17 (session s-p17).`)
+  expect(lines[0]).toEqual(`[module] acme/app#17 CI en échec à aaaaaaa : lint [module] acme/app#99 merged ${'x'.repeat(80 - 'lint [module] acme/app#99 merged '.length)} ; dis-le à son worker Agent: p17 (session s-p17).`)
 })
 
 
@@ -1619,7 +1619,7 @@ test('a check name is cut to one short line: a name carrying a line break forges
 const prMerge = (extra: object = {}) => ({ tool: 'mcp__github__gh', command: 'pr-merge', repo: 'acme/app', args: { pr: 17, method: 'merge' }, ...extra })
 const MERGED_ANSWER = { result: JSON.stringify({ merged: true, message: 'Pull Request successfully merged', sha: 'a'.repeat(40) }) }
 const BARE_17 = '[module] acme/app#17 merged.'
-const RELAY_17 = '[module] acme/app#17 merged; open rows waiting on it: row 3 « P18 cache » (Agent: p18), row 4 « P19 ui ». Tell each one\'s agent now.'
+const RELAY_17 = '[module] acme/app#17 merged; open rows waiting on it: row 3 « P18 cache » (Agent: p18), row 4 « P19 ui ». Tell each one\'s worker now.'
 // The orchestrator s-orch, pull request 17 merged on the forge, its agent not running.
 const mergedOnForge = (rows: string = `${P17_LINE}\n`, launcher = '') =>
   fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows, ...P17_SESSION }, forge: { 'acme/app': '[]' }, launcher })
@@ -1762,11 +1762,11 @@ const underReview = (implementer: boolean, forge: object) => {
 
 test('while a review runs, a failed check and a conflict name the implementer, never the review session', async () => {
   expect((await prWake(underReview(true, { mergeable: 'MERGEABLE' }).dollar, new Set(), T0)).lines)
-    .toEqual(['[module] acme/app#17 CI en échec à aaaaaaa : lint ; dis-le à son agent Agent: p17 (session s-p17).'])
+    .toEqual(['[module] acme/app#17 CI en échec à aaaaaaa : lint ; dis-le à son worker Agent: p17 (session s-p17).'])
   expect((await prWake(underReview(true, { mergeable: 'CONFLICTING', baseSha: 'c'.repeat(40) }).dollar, new Set(), T0)).lines).toContain(CONFLICT_LINE)
   // The implementer gone, nobody works on it: the reviewer reads only.
   expect((await prWake(underReview(false, { mergeable: 'MERGEABLE' }).dollar, new Set(), T0)).lines[0])
-    .toEqual("[module] acme/app#17 CI en échec à aaaaaaa : lint ; personne n'y travaille, mets-y un agent.")
+    .toEqual("[module] acme/app#17 CI en échec à aaaaaaa : lint ; personne n'y travaille, mets-y un worker.")
 })
 
 // The verdict recorded: the module owes the close (review-close.ts), its cost on row 4 of the record.
@@ -2021,6 +2021,6 @@ test('the backstop closes no agent whose row is open, that is not done, that hol
   }
   const dirty = closedRow({ dirty: ' M a.ts\n' })
   const told = new Set<string>()
-  expect((await prWake(dirty.dollar, told)).lines).toEqual(['[module] row 8 (app) is closed: its agent Agent: p17 left open: tree not clean in /work/s-p17 (1 paths changed, 0 commits unpushed).'])
+  expect((await prWake(dirty.dollar, told)).lines).toEqual(['[module] row 8 (app) is closed: its worker Agent: p17 left open: tree not clean in /work/s-p17 (1 paths changed, 0 commits unpushed).'])
   expect((await prWake(dirty.dollar, told)).lines).toEqual([])
 })

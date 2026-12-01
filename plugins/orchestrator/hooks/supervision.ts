@@ -212,7 +212,7 @@ export function livePids(result: unknown): Map<string, ProcessState> | null {
 // lists, by the role it was opened in. The id's spelling is the shipped type's
 // own contract — letters, digits, `_` and `-`.
 const PANE_ID = 'supervision'
-const PANE_TITLES = { coordinator: 'Sessions', orchestrator: 'Agents' } as const
+const PANE_TITLES = { coordinator: 'Sessions', orchestrator: 'Workers' } as const
 
 // The commands that toggle the pane, as the host hands them to command.run (short-names.ts):
 // the 0.80.0 form of the short name, the plugin's `supervision` file, and the bare short name of
@@ -812,8 +812,8 @@ export function cutLine(text: string, room: number): string {
   return room > 0 && text.length > room ? `${text.slice(0, room - 1)}…` : text
 }
 
-// The width of the label column of the unattended lines (the longest label, « En conflit », and a gap).
-const UNATTENDED_LABEL_COLUMN = 11
+// The width of the label column of the unattended lines (the longest label, « Sans worker », and a gap).
+const UNATTENDED_LABEL_COLUMN = 12
 
 // A line's words as drawn in `room` cells: a group of pull requests as it is, for the host to wrap; one
 // pull request with what it waits on cut to the room left, so that its time, last, stays whole.
@@ -1011,7 +1011,7 @@ async function chainOwnersOf($: Host<'env' | 'fs'>, tty: string): Promise<Set<st
 
 // The figures a fleet reads, `plan 2 · 3 agents`: each one read, joined; none when neither is.
 function fleetText(fleet: Fleet): string {
-  const count = fleet.agents === null || fleet.agents === 0 ? null : `${fleet.agents} agent${fleet.agents === 1 ? '' : 's'}`
+  const count = fleet.agents === null || fleet.agents === 0 ? null : `${fleet.agents} worker${fleet.agents === 1 ? '' : 's'}`
   return [fleet.account, count].filter((part): part is string => part !== null).join(' · ')
 }
 
@@ -1168,7 +1168,7 @@ async function tellInheritedAgents($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     const owner = await chainOwner($)
     const started = hostRecordOf(String(await $.fs.read(`${config}/sessions/${pid}.json`).catch(() => '')))?.startedAt
     if (!owner || started === undefined) {
-      await logLine($, 'supervision', `successor: inherited agents not read: ${owner ? 'no start in the host record' : 'no chain owner'}`)
+      await logLine($, 'supervision', `successor: inherited workers not read: ${owner ? 'no start in the host record' : 'no chain owner'}`)
       return
     }
     let pending = false
@@ -2261,7 +2261,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // A successor whose pass left an agent untold goes on with it, only while that holds.
         if (walked.known && walked.tty && walked.pid && roleOf(walked.name) === 'orchestrator' && (await inheritOf($, sessionId))?.done === false) {
           const done = await withDeadline(tellInheritedAgents($, sessionId, walked.name!, walked.pid, walked.tty), RELAY_BOUND_MS)
-          if (isDegradedPass(done)) await logLine($, 'supervision', `successor: agents not told within ${RELAY_BOUND_MS} ms`)
+          if (isDegradedPass(done)) await logLine($, 'supervision', `successor: workers not told within ${RELAY_BOUND_MS} ms`)
         }
         // An agent's measure past its gate: its orchestrator told once per crossing.
         if (walked.known && walked.tty && roleOf(walked.name) === 'worker') {
@@ -2298,7 +2298,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (!walked.known || !walked.tty || !walked.pid || roleOf(walked.name) !== 'orchestrator') return out
       await writeAtomic($, `${await storeOf($)}/${inheritKey(sessionId)}`, JSON.stringify({ done: false }) + '\n')
       const done = await withDeadline(tellInheritedAgents($, sessionId, walked.name!, walked.pid, walked.tty), RELAY_BOUND_MS)
-      if (isDegradedPass(done)) await logLine($, 'supervision', `successor: agents not told within ${RELAY_BOUND_MS} ms`)
+      if (isDegradedPass(done)) await logLine($, 'supervision', `successor: workers not told within ${RELAY_BOUND_MS} ms`)
     } catch (err) {
       await logLine($, 'supervision', `successor: ${messageOf(err)}`)
     }
@@ -2501,7 +2501,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const { tty, name, pid } = await walkWithinBound($, await $.session.id())
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
-      return { text: 'The supervision pane opens in a coordinator session (« Coord: … »), listing the orchestrators, auditors and coordinators, or in an orchestrator session (« Orch: … »), listing its agents; /orchestrator:status lists the sessions here.' }
+      return { text: 'The supervision pane opens in a coordinator session (« Coord: … »), listing the orchestrators, auditors and coordinators, or in an orchestrator session (« Orch: … »), listing its workers; /orchestrator:status lists the sessions here.' }
     }
     // A toggle: the same command closes the pane it opened (Escape does not —
     // the pane holds no focus), beside the pane's own ✕.
@@ -2653,7 +2653,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // time draws as none, never a held render.
         const views = pane.opened.tty ? await withDeadline(agentViews($, pane.opened.tty), await sideReadBoundMs($)) : []
         rows = isDegradedPass(views) ? [] : agentPaneRows(views)
-        none = isDegradedPass(views) ? 'the agents could not be read in time' : 'no agent running'
+        none = isDegradedPass(views) ? 'the workers could not be read in time' : 'no worker running'
         // Its own pull requests nobody attends, read at its last turn end, above its agents.
         const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(await $.session.id())}`).catch(() => '')))
         ownUnattended = own ? unattendedOfRow(own) : null

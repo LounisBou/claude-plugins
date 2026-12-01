@@ -595,7 +595,7 @@ export async function callAsk($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
 async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>, fields: AskFields, now: Date): Promise<Answer> {
   const me = await whoAmI($)
   if (me === null) {
-    return refuse('Only an orchestrator, a coordinator or an auditor asks with `ask`, once the host names it; an agent asks the session that launched it, by message.')
+    return refuse('Only an orchestrator, a coordinator or an auditor asks with `ask`, once the host names it; a worker asks the session that launched it, by message.')
   }
   const sessionId = await $.session.id()
   const sender = { session: sessionId, name: me.name, role: me.role, machine: await machineOf($) }

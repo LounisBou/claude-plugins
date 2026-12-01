@@ -80,7 +80,7 @@ export async function autoMergeOf($: Held): Promise<ReadonlySet<string>> {
 
 // The refusal of a done or deferred wait while a pull request is in anomaly: what to do instead.
 export function unattendedRefusal(line: string): string {
-  return `Not done: ${line}. Put an agent on each and record it (dispatch-record.sh pr <record> <owner/name>#<n> --working "<agent>"), `
+  return `Not done: ${line}. Put a worker on each and record it (dispatch-record.sh pr <record> <owner/name>#<n> --working "<worker>"), `
     + 'record what it waits on (--waiting "<what>"), or the operator\'s ruling that parks it (--parked "<his words, dated>").'
 }
 
@@ -222,7 +222,7 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
     seen = rows === null ? null : liveNames(rows)
     if (rows !== null) tabs = tabsOf(rows)
     listed = rows !== null
-    if (seen === null) await logLine($, 'unattended', "the launcher's listing unread: every agent a line names is taken for running, no row is named ready")
+    if (seen === null) await logLine($, 'unattended', "the launcher's listing unread: every worker a line names is taken for running, no row is named ready")
     return seen
   }
   const named = new Set([...kept, ...ended.map(e => e.line)].flatMap(everyAgentOf))
@@ -317,7 +317,7 @@ export function readyRefusal(reading: Reading | null): string | null {
   const named = readyRowsLine((reading?.ready ?? []).filter(row => row.deferred !== true))
   if (named === null) return null
   return `An operator wait parks work that can start. ${named.slice(0, READY_REFUSAL_MAX)}. Dispatch them now, stacked on the branch heads they need: a merge is never awaited. `
-    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`; a defect row with no agent takes no measure): declare the wait once it does.'
+    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`; a defect row with no worker takes no measure): declare the wait once it does.'
 }
 
 // The reading as the session's row says it, written when it differs from what the row holds (true when it wrote): the

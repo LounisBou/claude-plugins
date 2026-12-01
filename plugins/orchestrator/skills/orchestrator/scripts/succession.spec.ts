@@ -96,7 +96,7 @@ test('a takeover from the state alone: a state file, an earlier succession brief
   assert.equal(w.run(), 0)
   const alone = w.text()
   // What the state holds is all of it: the open rows, their owners, the pull requests, the agents, the open question.
-  for (const part of ['open=2 label=API: routes', 'routes (2): api; ', 'acme/app#12 en cours (agent Agent: pr)', 'Agent: api', '[q-2] **Question 1 of 1**\nWhich schema?'])
+  for (const part of ['open=2 label=API: routes', 'routes (2): api; ', 'acme/app#12 en cours (worker Agent: pr)', 'Agent: api', '[q-2] **Question 1 of 1**\nWhich schema?'])
     assert.ok(alone.includes(part), `the print holds ${part}`)
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(alone), 'every placeholder filled')
   // What a handover would leave, in the shape of what it would be read for, saying what the state does not. The
@@ -124,7 +124,7 @@ test('an orchestrator closed with no handover is taken up from the state alone: 
     'the predecessor\'s close': 'close --tty /dev/ttys009 --expect-title "Orch: belt"',
     'the open rows': 'open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide',
     'who owns each row': '- Row owners: routes (2): api; pages (3): ruling; guide (4): READY NOT STARTED; cache (5): READY NOT STARTED; rules (6): blocked: row 2 closed',
-    'the pull requests': 'acme/app#12 en cours (agent Agent: pr)',
+    'the pull requests': 'acme/app#12 en cours (worker Agent: pr)',
     'the live agents': '- Agents running (name and reference, brief path): Agent: api',
     'the open question, verbatim': '[q-2] **Question 1 of 1**\nWhich schema?',
     'the stray to-do items': 'to-do 2 → row 1 closed; to-do 3 → row 9 missing',
@@ -185,7 +185,7 @@ test('the Live state: the open rows at level 1, their owners by agent, ruling or
   const text = w.text()
   assert.match(text, /- Rows open \(id, label, what remains\): open=2 label=API: routes agent=Agent: api; deferred=3 label=UI: pages ruling=ruling 4; open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide; open=5 label=PERF: cache blocker=PR acme\/app#12 merged; open=6 label=LINT: rules blocker=row 2 closed\n/)
   assert.match(text, /- Row owners: routes \(2\): api; pages \(3\): ruling; guide \(4\): READY NOT STARTED; cache \(5\): READY NOT STARTED; rules \(6\): blocked: row 2 closed\n/)
-  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/app#12 en cours \(agent Agent: pr\)\n/)
+  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/app#12 en cours \(worker Agent: pr\)\n/)
   assert.match(text, /- Agents running \(name and reference, brief path\): Agent: api\n/)
   assert.ok(text.includes('[q-2] **Question 1 of 1**\nWhich schema?'))
   assert.ok(!text.includes('q-1') && !text.includes('q-3') && !text.includes('acme/site#7') && !text.includes('Agent: site'))
@@ -365,11 +365,11 @@ test('ownersOf reads the agent a row was dispatched to from its `agent` field: a
   const agents = ['Agent: ggf P17 status block', 'Agent: ggf P10 Android preview', 'Agent: ggf P1x']
   const fallen = () => 'fallen' as const
   assert.deepEqual(ownersOf({ rows, prs: [], agents, questions: [] }, fallen), [
-    'bloc d\'état après chaque étape (35): ggf P17 status block', 'P10 staging mobile builds (51): ggf P10 Android preview', 'systemdRestarts switched to per-unit restarts (57): READY NOT STARTED', 'P1 cleanup (58): DISPATCHED, NO LIVE AGENT',
+    'bloc d\'état après chaque étape (35): ggf P17 status block', 'P10 staging mobile builds (51): ggf P10 Android preview', 'systemdRestarts switched to per-unit restarts (57): READY NOT STARTED', 'P1 cleanup (58): DISPATCHED, NO LIVE WORKER',
   ])
   // A name is matched whole: « ggf P1 » on a row is not « ggf P17 status block », nor the reverse.
-  assert.deepEqual(ownersOf({ rows: [rows[3] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P17 status block'], questions: [] }, fallen), ['P1 cleanup (58): DISPATCHED, NO LIVE AGENT'])
-  assert.deepEqual(ownersOf({ rows: [rows[0] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P1'], questions: [] }, fallen), ['bloc d\'état après chaque étape (35): DISPATCHED, NO LIVE AGENT'])
+  assert.deepEqual(ownersOf({ rows: [rows[3] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P17 status block'], questions: [] }, fallen), ['P1 cleanup (58): DISPATCHED, NO LIVE WORKER'])
+  assert.deepEqual(ownersOf({ rows: [rows[0] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P1'], questions: [] }, fallen), ['bloc d\'état après chaque étape (35): DISPATCHED, NO LIVE WORKER'])
 })
 
 test('todoStray reads the open items only, each row they name once against the record', () => {
@@ -536,13 +536,13 @@ test('ownersOf: a row held by a live agent whose title shares no word with its l
   ]
   const live = (...names: string[]) => ownersOf({ rows, prs: [], agents: names, questions: [] }, () => 'fallen')
   assert.deepEqual(live('Agent: takeoversense'), ['TAKEOVERPROMPT (265): READY NOT STARTED', 'FOLLOW (266): takeoversense'])
-  assert.deepEqual(live(), ['TAKEOVERPROMPT (265): READY NOT STARTED', 'FOLLOW (266): DISPATCHED, NO LIVE AGENT'])
+  assert.deepEqual(live(), ['TAKEOVERPROMPT (265): READY NOT STARTED', 'FOLLOW (266): DISPATCHED, NO LIVE WORKER'])
 })
 
 test('ownersOf: a rotation moves the row to the new agent, the old one holding nothing', () => {
   const rows = [{ id: '264', line: '', label: 'ARCHIVESORT: the archive', blocker: 'none', agent: 'Agent: archivesort 2' }]
   assert.deepEqual(ownersOf({ rows, prs: [], agents: ['Agent: archivesort', 'Agent: archivesort 2'], questions: [] }, () => 'fallen'), ['the archive (264): archivesort 2'])
-  assert.deepEqual(ownersOf({ rows, prs: [], agents: ['Agent: archivesort'], questions: [] }, () => 'fallen'), ['the archive (264): DISPATCHED, NO LIVE AGENT'])
+  assert.deepEqual(ownersOf({ rows, prs: [], agents: ['Agent: archivesort'], questions: [] }, () => 'fallen'), ['the archive (264): DISPATCHED, NO LIVE WORKER'])
 })
 
 test('the takeover reads each live agent\'s row in the record\'s `agent` field', () => {
@@ -579,7 +579,7 @@ test('the deck and the launcher agreeing journal nothing; no list leaves the dec
 })
 
 test('the launcher\'s list rows: the name, else the title without its glyph, and the caller\'s own row', () => {
-  const text = 'w1/t1 | /dev/ttys009 | ✳ Orch: belt | Orch: belt | self\nw1/t2 | /dev/ttys004 | ◑ api work | (host default) | hidden\norphan: /dev/ttys004 (w1/t2) is an agent of the orchestrator on /dev/ttys001, which has ended\n'
+  const text = 'w1/t1 | /dev/ttys009 | ✳ Orch: belt | Orch: belt | self\nw1/t2 | /dev/ttys004 | ◑ api work | (host default) | hidden\norphan: /dev/ttys004 (w1/t2) is a worker of the orchestrator on /dev/ttys001, which has ended\n'
   assert.deepEqual(parseList(text), [row('/dev/ttys009', 'Orch: belt', true), row('/dev/ttys004', 'api work')])
   assert.equal(agentLine({ name: 'Agent: a', tty: null }), 'Agent: a')
   assert.equal(agentLine({ name: 'Agent: a', tty: '/dev/ttys004', brief: '/b.md' }), 'Agent: a (ttys004, brief /b.md)')
@@ -843,8 +843,8 @@ test('a record that names no pull request on its row: the open pull request it h
   const f = flowWorld()
   const { code, text } = f.takeover()
   assert.equal(code, 0)
-  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#31 open, no agent\n/)
-  assert.match(text, /- Row owners: pre-flight \(42\): acme\/flow#31 open, no agent; ggf P16 release in conflict with main \(46\): NO OWNER\n/)
+  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#31 open, no worker\n/)
+  assert.match(text, /- Row owners: pre-flight \(42\): acme\/flow#31 open, no worker; ggf P16 release in conflict with main \(46\): NO OWNER\n/)
   assert.deepEqual(f.asked, ['acme/flow'])
   assert.match(f.w.err.join(''), /takeover: .* prs=1 /)
 })
@@ -882,7 +882,7 @@ test('a short repository name two known repositories share names no pull request
   const out: string[] = []
   const env = { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config') }
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: () => undefined, openPrs: repo => forge[repo] }), 0)
-  assert.match(out.join(''), /- Row owners: AMBIG flow#5 two flows \(1\): NO OWNER; recorded abbreviated \(2\): acme\/flow#7 open, no agent; recorded longer than the forge \(3\): acme\/flow#9 open, no agent; too short to tell \(4\): NO OWNER; named there \(5\): acme\/flow#6 open, no agent; api has it \(6\): agent\n/)
+  assert.match(out.join(''), /- Row owners: AMBIG flow#5 two flows \(1\): NO OWNER; recorded abbreviated \(2\): acme\/flow#7 open, no worker; recorded longer than the forge \(3\): acme\/flow#9 open, no worker; too short to tell \(4\): NO OWNER; named there \(5\): acme\/flow#6 open, no worker; api has it \(6\): agent\n/)
 })
 
 test('a row\'s pull request named in its label by a short or a full repository, and the ledger\'s word on it; a repository the forge cannot read is said', () => {
@@ -899,8 +899,8 @@ test('a row\'s pull request named in its label by a short or a full repository, 
   const env = { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config') }
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: () => undefined, openPrs: forge }), 0)
   const text = out.join('')
-  assert.match(text, /- Row owners: FIX flow#30 tokens \(1\): acme\/flow#30 en cours \(agent Agent: tokens\); LATER acme\/site#7 footer \(2\): NO OWNER; NOTE other#9 not a known repository \(3\): NO OWNER\n/)
-  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#30 en cours \(agent Agent: tokens\); acme\/site open pull requests unread\n/)
+  assert.match(text, /- Row owners: FIX flow#30 tokens \(1\): acme\/flow#30 en cours \(worker Agent: tokens\); LATER acme\/site#7 footer \(2\): NO OWNER; NOTE other#9 not a known repository \(3\): NO OWNER\n/)
+  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#30 en cours \(worker Agent: tokens\); acme\/site open pull requests unread\n/)
 })
 
 test('a blocker still standing keeps its word over an open pull request the row names, and a ledger line for a pull request the file reads merged owns nothing', () => {
@@ -918,7 +918,7 @@ test('a blocker still standing keeps its word over an open pull request the row 
   // Opened since the file's last reading: absent from its open list, its ledger line still owns the row.
   out.length = 0
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: (_repo, pr) => (pr === 30 ? 'OPEN' : undefined), openPrs: () => [{ repo: 'acme/flow', pr: 30, head: 'a'.repeat(40) }] }), 0)
-  assert.match(out.join(''), /- Row owners: after flow#30 \(1\): blocked: PR acme\/flow#30 merged; FIX acme\/flow#31 merged since \(2\): acme\/flow#31 en cours \(agent Agent: gone\)\n/)
+  assert.match(out.join(''), /- Row owners: after flow#30 \(1\): blocked: PR acme\/flow#30 merged; FIX acme\/flow#31 merged since \(2\): acme\/flow#31 en cours \(worker Agent: gone\)\n/)
 })
 
 test('an owner file that names none says on stderr that the session\'s own name stands in', () => {
@@ -1081,7 +1081,7 @@ test('an agent that runs in a window of the predecessor\'s home server is listed
   // With no home server read, the same record has no live agent: the rows say so.
   const none = world({ rows: HOME_ROWS, deck: deckOf([orchestrator(NAME, null)]), round: [], todo: '', listed: [] })
   assert.equal(none.run(), 0)
-  assert.match(none.text(), /- Row owners: memory \(1\): DISPATCHED, NO LIVE AGENT; secrets \(2\): DISPATCHED, NO LIVE AGENT\n/)
+  assert.match(none.text(), /- Row owners: memory \(1\): DISPATCHED, NO LIVE WORKER; secrets \(2\): DISPATCHED, NO LIVE WORKER\n/)
 })
 
 test('an agent the deck or the listing already holds gets its place in the home server, matched by its name; a deck agent running there is no lost one', () => {

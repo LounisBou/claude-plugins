@@ -745,7 +745,7 @@ check "a predecessor with no agents hands over an empty chain" "0|0" "$(transfer
 check "--resident is said by the dry run, and its absence too" "1|1" \
   "$(chain_spawn --resident | grep -c '^resident=yes$')|$(chain_spawn | grep -c '^resident=no$')"
 check "--resident is an agent's only: a successor or an auditor joins no chain to mark" "1|1" \
-  "$(chain_spawn --resident --successor | grep -c 'spawn: refused: --resident marks an agent of your chain')|$(chain_spawn --resident --auditor --title 'Audit: x' | grep -c 'spawn: refused: --resident marks an agent of your chain')"
+  "$(chain_spawn --resident --successor | grep -c 'spawn: refused: --resident marks a worker of your chain')|$(chain_spawn --resident --auditor --title 'Audit: x' | grep -c 'spawn: refused: --resident marks a worker of your chain')"
 printf '{"tab_id":"8","tty":"/dev/ttys908","owner":"S-ME"}\n' > "$CHAINS/ttys900.jsonl"
 check "a resident agent's entry carries the mark, a plain one's and an older one's do not" "False|True|False" \
   "$(append 9 /dev/ttys909 yes >/dev/null; append 10 /dev/ttys910 no)"
@@ -4025,7 +4025,7 @@ check "an orchestrator launched under the former « Orch : gateway » opens one 
 check "an orchestrator opens one too, and a model it names wins over the tier" "1|1" \
   "$(opn 'Orch: gateway' --open --title 'Orch: x' | grep -c '^open=yes$')|$(opn 'Orch: gateway' --open --title 'Orch: x' --model a-model --effort high | sed -n 's/^launch=//p' | grep -c -- '--model a-model')"
 check "an agent, an auditor or a session with no name never opens one" "1|1|1|1" \
-  "$(opn 'Agent: x' --open --title 'Orch: x' >/dev/null 2>&1; echo $?)|$(opn 'Agent: x' --open --title 'Orch: x' | grep -c 'an agent never opens an orchestrator')|$(opn 'Audit: x' --open --title 'Orch: x' | grep -c 'an agent never opens an orchestrator')|$(opn - --open --title 'Orch: x' | grep -c "this session reads 'no name'")"
+  "$(opn 'Agent: x' --open --title 'Orch: x' >/dev/null 2>&1; echo $?)|$(opn 'Agent: x' --open --title 'Orch: x' | grep -c 'a worker never opens an orchestrator')|$(opn 'Audit: x' --open --title 'Orch: x' | grep -c 'a worker never opens an orchestrator')|$(opn - --open --title 'Orch: x' | grep -c "this session reads 'no name'")"
 # A new orchestrator is born on the plan asked with --plan: 1, 2, or auto by the quota files of
 # the state directory; the caller's own plan when auto has no fresh reading of both. An agent and
 # an orchestrator's successor take no --plan; an auditor, its successor and the coordinator's do.
@@ -4999,9 +4999,9 @@ check "a closed agent resumed within the hour launches on its own conversation, 
 pair_transcript s-e7-cold r-model high
 touch -t 202001010000 "$ORCHESTRATOR_PROJECTS_DIR/p/s-e7-cold.jsonl"
 check "a closed agent whose last turn is past the hour is refused, a fresh agent named" "1|1|0" \
-  "$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold | grep -c 'a fresh agent from `brief.sh rotation`')|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold | grep -c '^launch=')"
+  "$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold | grep -c 'a fresh worker from `brief.sh rotation`')|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold | grep -c '^launch=')"
 check "a resume with no transcript is refused, and a resume of no agent or wake is refused" "1|1|1|1" \
-  "$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none | grep -c 'no transcript for session s-e7-none')|$(e7 "$E7ORCH" --successor --resume s-e7-closed | grep -c "is a wake's or an agent's")|$(e7 "$E7ORCH" --title 'Audit: x' --auditor --resume s-e7-closed >/dev/null 2>&1; echo $?)"
+  "$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none | grep -c 'no transcript for session s-e7-none')|$(e7 "$E7ORCH" --successor --resume s-e7-closed | grep -c "is a wake's or a worker's")|$(e7 "$E7ORCH" --title 'Audit: x' --auditor --resume s-e7-closed >/dev/null 2>&1; echo $?)"
 # A closed agent resumed reads its cache only on the account and the model it lived on (measured on
 # 11 resumes: 5 rewrote their context because the caller's plan was not the session's, 2 because
 # --tier changed the model). So a resume runs on the pair of its own transcript and on the plan its
@@ -5043,7 +5043,7 @@ check "a --tier given with a resume is not read: the pair is the transcript's, a
   "$(ORCHESTRATOR_MODELS_MAP="$WORK/rs-map.json" rsl "$BIS" --resume s-rs-two --tier light | grep -c -- '--model r-model --effort high')|$(rsl "$BIS" --resume s-rs-two --tier light | grep -c 'light-model')|$(rsm "$BIS" --resume s-rs-two --tier light | grep -c 'spawn: --tier is not read for a resume')"
 resume_transcript s-rs-none r-model high org-stranger
 check "an organisation of neither plan is refused, the fresh agent named, nothing launched" "1|1|0" \
-  "$(rsm "$BIS" --resume s-rs-none >/dev/null 2>&1; echo $?)|$(rsm "$BIS" --resume s-rs-none | grep -c 'an account of neither plan.*a fresh agent from `brief.sh rotation`')|$(rsm "$BIS" --resume s-rs-none | grep -c '^launch=')"
+  "$(rsm "$BIS" --resume s-rs-none >/dev/null 2>&1; echo $?)|$(rsm "$BIS" --resume s-rs-none | grep -c 'an account of neither plan.*a fresh worker from `brief.sh rotation`')|$(rsm "$BIS" --resume s-rs-none | grep -c '^launch=')"
 resume_transcript s-rs-bare r-model high
 check "a transcript that names no organisation keeps the caller's plan" "1|0" \
   "$(rsl "$BIS" --resume s-rs-bare --tier light | grep -cF "export CLAUDE_CONFIG_DIR=$BIS &&")|$(rsm "$BIS" --resume s-rs-bare --tier light | grep -c 'lived on')"
@@ -5053,13 +5053,13 @@ check "an explicit --plan that is the plan it lived on says nothing" "0" \
   "$(rsm "$BIS" --resume s-rs-two --tier light --plan 2 | grep -c 'cache is lost')"
 plq acc2 "$BIS" 100 10 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cp "$PLST/quota/acc2.json" "$RSSTATE/quota/acc2.json"
 check "a plan with no room left is refused for a resume that would move to it, the fresh agent named" "1|1|0" \
-  "$(rsm '' --resume s-rs-two >/dev/null 2>&1; echo $?)|$(rsm '' --resume s-rs-two | grep -c 'plan 2, where session s-rs-two lived, has no room left.*a fresh agent from `brief.sh rotation`')|$(rsm '' --resume s-rs-two | grep -c '^launch=')"
+  "$(rsm '' --resume s-rs-two >/dev/null 2>&1; echo $?)|$(rsm '' --resume s-rs-two | grep -c 'plan 2, where session s-rs-two lived, has no room left.*a fresh worker from `brief.sh rotation`')|$(rsm '' --resume s-rs-two | grep -c '^launch=')"
 check "and --plan wins over it" "1" \
   "$(rsl '' --resume s-rs-two --plan 2 | grep -cF "export CLAUDE_CONFIG_DIR=$BIS &&")"
 rm -f "$RSSTATE/quota/acc2.json"
 printf '%s\n' '{"type":"attachment","attachment":{"type":"credential_org","organizationUuid":"org-one"}}' > "$ORCHESTRATOR_PROJECTS_DIR/p/s-rs-nopair.jsonl"
 check "a resume whose transcript holds no pair is refused, the fresh agent named" "1|1" \
-  "$(rsm '' --resume s-rs-nopair >/dev/null 2>&1; echo $?)|$(rsm '' --resume s-rs-nopair | grep -c 'a fresh agent from `brief.sh rotation`')"
+  "$(rsm '' --resume s-rs-nopair >/dev/null 2>&1; echo $?)|$(rsm '' --resume s-rs-nopair | grep -c 'a fresh worker from `brief.sh rotation`')"
 # --inherit-model reads the caller's pair (t-model xhigh here): a resume's is its transcript's, so
 # the flag is not read for it either, and says so.
 check "--inherit-model with a resume is not read: the pair is the transcript's, and it is said" "1|0|1" \
@@ -5105,7 +5105,7 @@ check "a deep agent runs at medium whatever effort its orchestrator runs at" "1|
 check "an effort the map binds wins over the shipped one" "1" \
   "$(E7MAP="$PMAP" e7l "$E7ORCH" --title 'Agent: x' --tier deep | grep -c -- '--model a-model --effort high')"
 check "an agent's explicit model without an effort is refused" "1|1|0" \
-  "$(e7 "$E7ORCH" --title 'Agent: x' --model z-model >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --model z-model | grep -c "an agent's effort is the orchestrator's to name")|$(e7 "$E7ORCH" --title 'Agent: x' --model z-model | grep -c '^launch=')"
+  "$(e7 "$E7ORCH" --title 'Agent: x' --model z-model >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --model z-model | grep -c "a worker's effort is the orchestrator's to name")|$(e7 "$E7ORCH" --title 'Agent: x' --model z-model | grep -c '^launch=')"
 check "an agent's model without an effort is refused by the words --model needs --effort" "1|1" \
   "$(e7 "$E7ORCH" --title 'Agent: x' --model z-model --effort '' >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --model z-model | grep -c -- '--model needs --effort')"
 check "an inheriting spawn given an effort is refused: the caller's effort comes with its model" "1|1|0" \
@@ -9095,10 +9095,10 @@ fi
 # The refusal names both modes and the model, because the repair depends on all three:
 # the operator rebinds the tier, or spawns that agent in a mode the host does honour.
 check "the refusal names both modes, the model, and the two repairs" \
-  "spawn: refused: the session came up in mode 'default' and not 'auto' (model a-model): the host ignores the mode asked for this model; bind the tier to another model, or pass --permission-mode acceptEdits for an agent that only edits" \
+  "spawn: refused: the session came up in mode 'default' and not 'auto' (model a-model): the host ignores the mode asked for this model; bind the tier to another model, or pass --permission-mode acceptEdits for a worker that only edits" \
   "$(refusal auto default a-model)"
 check "with no model argument the refusal says so" \
-  "spawn: refused: the session came up in mode 'default' and not 'auto' (model the host default): the host ignores the mode asked for this model; bind the tier to another model, or pass --permission-mode acceptEdits for an agent that only edits" \
+  "spawn: refused: the session came up in mode 'default' and not 'auto' (model the host default): the host ignores the mode asked for this model; bind the tier to another model, or pass --permission-mode acceptEdits for a worker that only edits" \
   "$(refusal auto default "")"
 
 # A refusal path that ends on a traceback is never an answer: `run()` catches nothing, so a
@@ -9636,11 +9636,11 @@ NEUTRALPS="$WORK/ps-neutralcaller.txt"; AGENTPS="$WORK/ps-agentcaller.txt"
 printf '/dev/ttys900 claude --name Audit neutre : f\n' > "$NEUTRALPS"
 printf '/dev/ttys900 claude --name Agent: f\n' > "$AGENTPS"
 check "a wake from a session named otherwise is refused before any tab exists, the orchestrator's still goes" "1|0|1|0" \
-  "$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")|$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c '^launch=')|$(orchp "$AGENTPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an agent never wakes an orchestrator")|$(orchp "$ORCHPS" --title 'Orch: x' --wake --model a-model --effort high >/dev/null 2>&1; echo $?)"
+  "$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")|$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c '^launch=')|$(orchp "$AGENTPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "a worker never wakes an orchestrator")|$(orchp "$ORCHPS" --title 'Orch: x' --wake --model a-model --effort high >/dev/null 2>&1; echo $?)"
 WORKPS="$WORK/ps-workcaller.txt"
 printf '/dev/ttys900 claude --name Work: f\n' > "$WORKPS"
 check "a Work: caller's wake is an agent's, never read as an auditor's" "1|0" \
-  "$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an agent never wakes an orchestrator")|$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")"
+  "$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "a worker never wakes an orchestrator")|$(orchp "$WORKPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's")"
 # A coordinator opened by hand and renamed carries a readable name that is not `Coord: `;
 # only its own record places it on the tty. The auditor guard reads that record too.
 RENSTATE="$WORK/orchstate-renamed"; mkdir -p "$RENSTATE/chains"
@@ -9656,7 +9656,7 @@ check "the refusal names what the caller is not, whatever its name, and the tail
 check "an auditor named otherwise opens no orchestrator tab as a successor either" "1" \
   "$(orchp "$NEUTRALPS" --title 'Orch: x' --successor | grep -c "Audit neutre : f")"
 check "an auditor's --open is refused, as an agent's is" "1|1" \
-  "$(orchp "$AUDPS" --title 'Orch: x' --open >/dev/null 2>&1; echo $?)|$(orchp "$AUDPS" --title 'Orch: x' --open | grep -c 'an agent never opens an orchestrator')"
+  "$(orchp "$AUDPS" --title 'Orch: x' --open >/dev/null 2>&1; echo $?)|$(orchp "$AUDPS" --title 'Orch: x' --open | grep -c 'a worker never opens an orchestrator')"
 check "while the auditor's own successor is launched" "0|Audit: f" \
   "$(orchp "$AUDPS" --successor >/dev/null 2>&1; echo $?)|$(orchp "$AUDPS" --successor | sed -n 's/^name=//p')"
 
@@ -9708,7 +9708,7 @@ pchain '{"tab_id":"2","tty":"/dev/ttys802","owner":"S-OWN"}'
 printf '{"tab_id":"4","tty":"/dev/ttys804","owner":"S-DEAD"}\n' > "$WORK/placestate/chains/ttys016.jsonl"
 res=$(pprobe '1:S-OWN:801,2:S-AG:802,3:S-OTHER:803,4:S-AG4:804' list)
 check "list names the ended orchestrator of an orphaned agent, on a line no row reader takes for a row" \
-  "orphan: /dev/ttys804 (w1/t4) is an agent of the orchestrator on /dev/ttys016, which has ended|4|0" \
+  "orphan: /dev/ttys804 (w1/t4) is a worker of the orchestrator on /dev/ttys016, which has ended|4|0" \
   "$(sfield "$res" rows | tr '~' '\n' | grep '^orphan:')|$(sfield "$res" rows | tr '~' '\n' | grep -c '^w1/t')|$(sfield "$res" rows | tr '~' '\n' | grep '^orphan:' | grep -c ' | ')"
 
 res=$(ORCHESTRATOR_BACKEND=api ORCHESTRATOR_STATE_DIR="$WORK/placestate" ORCHESTRATOR_SELF_TTY=/dev/ttys801 \
@@ -11002,7 +11002,7 @@ check "a successor spawned from a home session is a window of that session under
   "$out|$(calls | grep -F '[new-window]')|$(asked)"
 check "the chain is handed over keyed on the successor's pane: its tty's file, the successor's tmux owner, never an app id" \
   "{\"tab_id\": \"tmux:$TSOCK:@1\", \"tty\": \"/dev/ttys901\", \"owner\": \"tmux:$TSOCK:%4\"}|{\"tab_id\": \"tmux:$TSOCK:@2\", \"tty\": \"/dev/ttys902\", \"owner\": \"tmux:$TSOCK:%4\"}|0|1" \
-  "$(paste -sd'|' "$TSTATE/chains/ttys903.jsonl")|$(chainf | grep -c .)|$(grep -c 'chain of 2 agent(s) handed to the successor on /dev/ttys903' "$WORK/tsucc.err")"
+  "$(paste -sd'|' "$TSTATE/chains/ttys903.jsonl")|$(chainf | grep -c .)|$(grep -c 'chain of 2 worker(s) handed to the successor on /dev/ttys903' "$WORK/tsucc.err")"
 rm -f "$TR/iterm-asked"
 
 # The coordinator and an auditor run in a home server of their own, like an orchestrator (the
@@ -12925,7 +12925,7 @@ agent_home
 res=$(LIFE_PS="$WORK/life-ps-agent" life ok '["close","--tty","/dev/ttys970","--expect-title","Orch: w"]')
 check "closing a home tab whose server runs an agent keeps the server with no flag: it is never disarmed, window 0 alone is killed, never the server" "0|0|1|0|1" \
   "$(sfield "$res" exit)|$(hcalls | grep -cF '[set-hook][-gu]')|$(hcalls | grep -cF '[killw][-t][home:0]')|$(hcalls | grep -cF '[kill-server]')|$(hcalls | grep -cE "$KILLS")"
-check "and says the server is kept, the tab that shows it now, then each agent with its attach line" "closed 1 session on /dev/ttys970|home: kept the server orch-abcdef12 for 1 agent(s), session abcdef12-3456-4789-8abc-def012345678, shown on /dev/ttys983|agent: Agent: m1a on /dev/ttys962: $HR/tmux -L orch-abcdef12 attach -t home:1" \
+check "and says the server is kept, the tab that shows it now, then each agent with its attach line" "closed 1 session on /dev/ttys970|home: kept the server orch-abcdef12 for 1 worker(s), session abcdef12-3456-4789-8abc-def012345678, shown on /dev/ttys983|worker: Agent: m1a on /dev/ttys962: $HR/tmux -L orch-abcdef12 attach -t home:1" \
   "$(sfield "$res" OUT)"
 check "and a new tab is opened right of the old one, proved and made an owner beside it before window 0 is killed" "1|@home-owners][ /dev/ttys970 /dev/ttys983 ],killw" \
   "$(sfield "$res" calls | tr ',' '\n' | grep -c '^create beside /dev/ttys970 right Agent: m1a$')|$(hcalls | grep -oE "@home-owners\]\[ /dev/ttys970 /dev/ttys983 \]|$KILLS" | paste -sd, -)"
@@ -12973,7 +12973,7 @@ check "panes tmux cannot list refuse it too, the server not ended" "1|0|1" \
 agent_home
 res=$(LIFE_PS="$WORK/life-ps-agent" LIFE_TRANSCRIPT=1 life ok "$(rot_args /dev/ttys970 'Orch: w')")
 check "a rotation of a home tab whose server runs an agent is refused before the replacement is created" "1|0|0|1" \
-  "$(sfield "$res" exit)|$(sfield "$res" calls | tr ',' '\n' | grep -c '^create ')|$(hcalls | grep -c 'kill-server')|$(sfield "$res" ERR | grep -c 'rotate: refused: the home server orch-abcdef12 still runs 1 agent(s)')"
+  "$(sfield "$res" exit)|$(sfield "$res" calls | tr ',' '\n' | grep -c '^create ')|$(hcalls | grep -c 'kill-server')|$(sfield "$res" ERR | grep -c 'rotate: refused: the home server orch-abcdef12 still runs 1 worker(s)')"
 
 # An iTerm tab's title is rewritten by a working host: a rotation of a tab goes without
 # --expect-title, and says so; given one, it says nothing.
@@ -14036,12 +14036,12 @@ rm -f "$CSTORE/s-alpha.tmp-1-abcdef"
 # (hooks/unattended.ts): its line, said the same way; none from a dead one, one with none, or a
 # broken row.
 CSESS="$CCFG/claude-orchestrator/store/sessions"; mkdir -p "$CSESS"
-printf '%s\n' '{"role":"orchestrator","name":"Orch: alpha","pid":"100","updated_at":"t","unattended":{"at":"t","line":"PR délaissées : o/app#9 (sans agent depuis 2026-10-14T09:00Z)","prs":[],"unread":[]}}' > "$CSESS/s-alpha"
-printf '%s\n' '{"role":"orchestrator","name":"Orch: gone","pid":"999","updated_at":"t","unattended":{"at":"t","line":"PR délaissées : o/app#3 (sans agent depuis ?)","prs":[],"unread":[]}}' > "$CSESS/s-gone"
+printf '%s\n' '{"role":"orchestrator","name":"Orch: alpha","pid":"100","updated_at":"t","unattended":{"at":"t","line":"PR délaissées : o/app#9 (sans worker depuis 2026-10-14T09:00Z)","prs":[],"unread":[]}}' > "$CSESS/s-alpha"
+printf '%s\n' '{"role":"orchestrator","name":"Orch: gone","pid":"999","updated_at":"t","unattended":{"at":"t","line":"PR délaissées : o/app#3 (sans worker depuis ?)","prs":[],"unread":[]}}' > "$CSESS/s-gone"
 printf '%s\n' '{"role":"orchestrator","name":"Orch: beta","pid":"101","updated_at":"t","unattended":{"at":"t","line":null,"prs":[],"unread":[]}}' > "$CSESS/s-beta"
 printf 'not json\n' > "$CSESS/s-broken"
 check "facts shows a live orchestrator's unattended pull requests, and none of a dead one, one with none or a broken row" \
-  "unattended Orch: alpha | PR délaissées : o/app#9 (sans agent depuis 2026-10-14T09:00Z)" \
+  "unattended Orch: alpha | PR délaissées : o/app#9 (sans worker depuis 2026-10-14T09:00Z)" \
   "$(cfacts facts 2>/dev/null | grep '^unattended ')"
 rm -rf "$CSESS"
 

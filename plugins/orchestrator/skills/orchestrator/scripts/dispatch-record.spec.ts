@@ -195,7 +195,7 @@ test('blocker and note: set at open or later on an open row, checked against the
 test('a defect row with no agent takes no measure blocker, at open or later; with an agent or a date it is taken', async () => {
   await withGoals()
   const r = rec()
-  const refusal = /a defect row with no agent takes no `measure` blocker.*until <ISO UTC time>.*got: measure p95/
+  const refusal = /a defect row with no worker takes no `measure` blocker.*until <ISO UTC time>.*got: measure p95/
   for (const klass of ['defect', 'fix', 'bugfix']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'measure p95']), refusal, klass)
   // A refused open writes no row.
   assert.equal(existsSync(r), false)
@@ -696,17 +696,17 @@ test('a pull request put to work on another agent keeps the one before it on its
   await withGoals()
   const r = rec()
   await cli(['open', r, '--class', 'c', '--tier', 'deep'])
-  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: versioning']), '0|acme/app#12 en cours (agent Agent: versioning)\n|')
-  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: review 12 r1']), '0|acme/app#12 en cours (agent Agent: review 12 r1)\n|')
+  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: versioning']), '0|acme/app#12 en cours (worker Agent: versioning)\n|')
+  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: review 12 r1']), '0|acme/app#12 en cours (worker Agent: review 12 r1)\n|')
   const held = readFileSync(r, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>).find(line => line['pr'] === 12)
   assert.deepEqual([held?.['agent'], held?.['earlier']], ['Agent: review 12 r1', ['Agent: versioning']])
   // The implementer put on another pull request no longer works on the first one.
-  assert.equal(await cli(['pr', r, 'acme/app#13', '--working', 'Agent: versioning']), '0|acme/app#13 en cours (agent Agent: versioning)\n|')
+  assert.equal(await cli(['pr', r, 'acme/app#13', '--working', 'Agent: versioning']), '0|acme/app#13 en cours (worker Agent: versioning)\n|')
   const moved = readFileSync(r, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>).find(line => line['pr'] === 12)
   assert.deepEqual([moved?.['agent'], moved?.['earlier']], ['Agent: review 12 r1', undefined])
   // A wait set on another pull request moves nobody.
-  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: versioning']), '0|acme/app#12 en cours (agent Agent: versioning)\n|')
-  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: review 12 r2']), '0|acme/app#12 en cours (agent Agent: review 12 r2)\n|')
+  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: versioning']), '0|acme/app#12 en cours (worker Agent: versioning)\n|')
+  assert.equal(await cli(['pr', r, 'acme/app#12', '--working', 'Agent: review 12 r2']), '0|acme/app#12 en cours (worker Agent: review 12 r2)\n|')
   await cli(['pr', r, 'acme/app#13', '--waiting', 'Agent: versioning'])
   const waited = readFileSync(r, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>).find(line => line['pr'] === 12)
   assert.deepEqual(waited?.['earlier'], ['Agent: versioning', 'Agent: review 12 r1'])
@@ -718,10 +718,10 @@ test('a pull request\'s line in the ledger: set, kept beside the rows, archived 
   await cli(['open', r, '--class', 'c', '--tier', 'deep'])
   assert.equal(await cli(['pr', r]), '1||ERROR: pr: a pull request <owner/name>#<n> is required\n')
   assert.equal(await cli(['pr', r, 'acme/app#x', '--working', 'Agent: a']), '1||ERROR: pr: a pull request <owner/name>#<n> is required, got: acme/app#x\n')
-  assert.equal(await cli(['pr', r, 'acme/app#7']), '1||ERROR: pr: give one of --working "<agent>", --waiting "<what>" or --parked "<the operator\'s words, dated>"\n')
-  assert.equal(await cli(['pr', r, 'acme/app#7', '--working', 'Agent: a', '--parked', 'later']), '1||ERROR: pr: give one of --working "<agent>", --waiting "<what>" or --parked "<the operator\'s words, dated>"\n')
+  assert.equal(await cli(['pr', r, 'acme/app#7']), '1||ERROR: pr: give one of --working "<worker>", --waiting "<what>" or --parked "<the operator\'s words, dated>"\n')
+  assert.equal(await cli(['pr', r, 'acme/app#7', '--working', 'Agent: a', '--parked', 'later']), '1||ERROR: pr: give one of --working "<worker>", --waiting "<what>" or --parked "<the operator\'s words, dated>"\n')
   assert.equal(await cli(['pr', r, 'acme/app#7', '--waiting', ' ']), '1||ERROR: pr: --waiting needs its text\n')
-  assert.equal(await cli(['pr', r, 'acme/app#7', '--working', 'Agent: a']), '0|acme/app#7 en cours (agent Agent: a)\n|')
+  assert.equal(await cli(['pr', r, 'acme/app#7', '--working', 'Agent: a']), '0|acme/app#7 en cours (worker Agent: a)\n|')
   assert.equal(await cli(['pr', r, 'acme/app#8', '--waiting', 'la CI']), '0|acme/app#8 attend la CI depuis 2026-11-08T10:11Z\n|')
   assert.equal(await cli(['pr', r, 'acme/app#7', '--parked', 'plus tard, 2026-11-08']), "0|acme/app#7 mise en attente par l'opérateur\n|")
   const text = readFileSync(r, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)

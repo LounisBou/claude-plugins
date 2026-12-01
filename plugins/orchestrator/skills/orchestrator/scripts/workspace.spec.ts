@@ -1234,15 +1234,15 @@ test('sweep: a checkout whose orchestrator and agent are gone is pushed and remo
   registry(w, [], new Set())
   const before = readFileSync(ledgerPath(join(dir, 'root')), 'utf8')
   const dry = await bare(w, 'sweep', '--dry-run')
-  const gone = '(no live orchestrator or agent)'
+  const gone = '(no live orchestrator or worker)'
   assert.deepEqual(dry.out.split('\n').filter(l => l !== ''), [
-    `would delete ${ahead}: no live orchestrator or agent, after pushing feat/ahead`,
+    `would delete ${ahead}: no live orchestrator or worker, after pushing feat/ahead`,
     `kept ${dirty}: the tree is dirty ${gone}`,
-    `would delete ${done}: no live orchestrator or agent`,
+    `would delete ${done}: no live orchestrator or worker`,
     `kept ${local}: commits on no remote branch, and no origin to push them to ${gone}`,
-    `kept ${moved}: commits past origin/feat/moved, a branch the origin holds: only its agent moves it ${gone}`,
+    `kept ${moved}: commits past origin/feat/moved, a branch the origin holds: only its worker moves it ${gone}`,
     `kept ${main_}: commits on main, a long-lived branch the sweep never pushes ${gone}`,
-    `would delete ${pin}: no live orchestrator or agent`,
+    `would delete ${pin}: no live orchestrator or worker`,
   ])
   assert.equal(readFileSync(ledgerPath(join(dir, 'root')), 'utf8'), before)
   assert.throws(() => g(join(dir, 'proj.git'), 'rev-parse', '--verify', '-q', 'refs/heads/feat/ahead'))
@@ -1250,14 +1250,14 @@ test('sweep: a checkout whose orchestrator and agent are gone is pushed and remo
   const tip = g(ahead, 'rev-parse', 'HEAD')
   const r = await bare(w, 'sweep')
   assert.equal(r.code, 0, r.err)
-  assert.ok(r.err.includes(`workspace: ledger: ${dirty} stays: the tree is dirty (orchestrator Orch: Maker, agent none)\n`), r.err)
+  assert.ok(r.err.includes(`workspace: ledger: ${dirty} stays: the tree is dirty (orchestrator Orch: Maker, worker none)\n`), r.err)
   assert.deepEqual(r.out.split('\n').filter(l => l !== '' && !l.startsWith(`deleted ${join(dir, 'host')}`)), [
     `pushed feat/ahead of ${ahead}`,
     `deleted ${ahead}`,
     `kept ${dirty}: the tree is dirty ${gone}`,
     `deleted ${done}`,
     `kept ${local}: commits on no remote branch, and no origin to push them to ${gone}`,
-    `kept ${moved}: commits past origin/feat/moved, a branch the origin holds: only its agent moves it ${gone}`,
+    `kept ${moved}: commits past origin/feat/moved, a branch the origin holds: only its worker moves it ${gone}`,
     `kept ${main_}: commits on main, a long-lived branch the sweep never pushes ${gone}`,
     `deleted ${pin}`,
   ])
@@ -1266,7 +1266,7 @@ test('sweep: a checkout whose orchestrator and agent are gone is pushed and remo
   assert.deepEqual(lines(w).map(e => [e.path, e.reason]), [
     [dirty, 'the tree is dirty'],
     [local, 'commits on no remote branch, and no origin to push them to'],
-    [moved, 'commits past origin/feat/moved, a branch the origin holds: only its agent moves it'],
+    [moved, 'commits past origin/feat/moved, a branch the origin holds: only its worker moves it'],
     [main_, 'commits on main, a long-lived branch the sweep never pushes'],
   ])
   assert.deepEqual(archived().map(a => [a['path'], a['end']]), [[ahead, 'pushed and removed'], [done, 'removed'], [pin, 'removed']])
@@ -1310,13 +1310,13 @@ test('sweep: an agent working in a checkout keeps it and is named on its line; a
   // A dry run adopts nothing and closes nothing.
   const ledgerBefore = readFileSync(ledgerPath(root), 'utf8')
   const dry = await bare(w, 'sweep', '--dry-run')
-  assert.ok(dry.out.includes(`would delete ${b}: no live orchestrator or agent`), dry.out)
+  assert.ok(dry.out.includes(`would delete ${b}: no live orchestrator or worker`), dry.out)
   assert.equal(readFileSync(ledgerPath(root), 'utf8'), ledgerBefore)
   assert.deepEqual(archived(), [])
   const listed = await bare(w, 'ledger')
   assert.deepEqual(listed.out.split('\n').filter(l => l !== ''), [
-    `${a} | ${join(dir, 'proj.git')} | main | orchestrator none | agent Agent: worker (live) | `,
-    `${ghost.path} | - | x | orchestrator none | agent none | `,
+    `${a} | ${join(dir, 'proj.git')} | main | orchestrator none | worker Agent: worker (live) | `,
+    `${ghost.path} | - | x | orchestrator none | worker none | `,
     `${b} | no line: the next sweep adopts it`,
   ])
   const r = await bare(w, 'sweep')
@@ -1371,10 +1371,10 @@ test('sweep: an adoption never overwrites a line written since the ledger was re
   // The ledger names each owner live or gone, and the reason a checkout stays.
   changeEntryOf(a, e => ({ ...e, orchestrator: 'Orch: Gone', agent: 'Agent: past', reason: 'the tree is dirty' }))
   const listed = (await bare(w, 'ledger')).out.split('\n').find(l => l.startsWith(`${a} |`))
-  assert.equal(listed, `${a} | ${join(dir, 'proj.git')} | main | orchestrator Orch: Gone (gone) | agent Agent: past (gone) | the tree is dirty`)
+  assert.equal(listed, `${a} | ${join(dir, 'proj.git')} | main | orchestrator Orch: Gone (gone) | worker Agent: past (gone) | the tree is dirty`)
   changeEntryOf(a, e => ({ ...e, orchestrator: 'Orch: Maker' }))
   registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
-  assert.ok((await bare(w, 'ledger')).out.includes(`${a} | ${join(dir, 'proj.git')} | main | orchestrator Orch: Maker (live) | agent Agent: past (gone) |`))
+  assert.ok((await bare(w, 'ledger')).out.includes(`${a} | ${join(dir, 'proj.git')} | main | orchestrator Orch: Maker (live) | worker Agent: past (gone) |`))
 })
 
 test('keep: a checkout closed with --keep-checkout is never ended by the sweep once its orchestrator and agent are gone; only a delete ends it; every deletion names its maker', async () => {
@@ -1452,7 +1452,7 @@ test('a clone with a pin open on it is kept by delete and by the sweep, whoever 
   registry(w, [{ pid: 51, name: 'Agent: reader', cwd: p }], new Set([51]))
   const held = await bare(w, 'sweep')
   assert.deepEqual(held.out.split('\n').filter(l => l !== '' && !l.startsWith(`deleted ${join(dir, 'host')}`)), [
-    `kept ${c}: a pin is open on it: ${p} (no live orchestrator or agent)`,
+    `kept ${c}: a pin is open on it: ${p} (no live orchestrator or worker)`,
     `kept ${p}: agent Agent: reader works in it`,
   ])
   assert.equal(lineOf(w, c)?.reason, `a pin is open on it: ${p}`)
@@ -1461,7 +1461,7 @@ test('a clone with a pin open on it is kept by delete and by the sweep, whoever 
   registry(w, [], new Set())
   const pinGone = await bare(w, 'sweep')
   assert.deepEqual(pinGone.out.split('\n').filter(l => l !== '' && !l.startsWith(`deleted ${join(dir, 'host')}`)), [
-    `kept ${c}: a pin is open on it: ${p} (no live orchestrator or agent)`,
+    `kept ${c}: a pin is open on it: ${p} (no live orchestrator or worker)`,
     `deleted ${p}`,
   ])
   const done = await bare(w, 'sweep')
@@ -1541,7 +1541,7 @@ test('a pin is taken as orphan only once its clone is shown removed by workspace
   changeEntryOf(b, e => ({ ...e, agent: 'Agent: elsewhere' }))
   registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }, { pid: 71, name: 'Agent: elsewhere', cwd: '/elsewhere' }], new Set([41, 71]))
   const held = (await bare(w, 'sweep')).out.split('\n')
-  assert.ok(held.includes(`kept ${b}: its clone is gone, kept while its agent Agent: elsewhere lives`), held.join('\n'))
+  assert.ok(held.includes(`kept ${b}: its clone is gone, kept while its worker Agent: elsewhere lives`), held.join('\n'))
   assert.ok(held.some(l => l.startsWith(`kept ${a}: its source worktree entry is gone, but its clone ${moved} was not removed by workspace.sh`)), held.join('\n'))
   assert.ok(held.some(l => l.startsWith(`kept ${unknown}: its source worktree entry is gone, but its clone ${join(dir, 'unmounted', 'clone')} was not removed by workspace.sh`)), held.join('\n'))
   assert.ok(existsSync(a) && existsSync(b) && existsSync(unknown))
@@ -1636,12 +1636,12 @@ test('a checkout kept for lack of an owner is said again each day, with the date
   w.clock += 2 * HOUR
   const first = await bare(w, 'sweep')
   const at = lineOf(w, dirty)?.reason_at
-  assert.ok(first.err.includes(`workspace: ledger: ${dirty} stays: the tree is dirty (orchestrator Orch: Maker, agent none)\n`), first.err)
+  assert.ok(first.err.includes(`workspace: ledger: ${dirty} stays: the tree is dirty (orchestrator Orch: Maker, worker none)\n`), first.err)
   w.clock += HOUR
   assert.ok(!(await bare(w, 'sweep')).err.includes('ledger:'), 'said once a day')
   w.clock += 24 * HOUR
   const again = await bare(w, 'sweep')
-  assert.ok(again.err.includes(`workspace: ledger: ${dirty} still stays since ${at}: the tree is dirty (orchestrator Orch: Maker, agent none)\n`), again.err)
+  assert.ok(again.err.includes(`workspace: ledger: ${dirty} still stays since ${at}: the tree is dirty (orchestrator Orch: Maker, worker none)\n`), again.err)
   assert.equal(lineOf(w, dirty)?.reason_at, at)
   assert.ok(!(await bare(w, 'sweep')).err.includes('ledger:'))
   // A dry run says nothing and writes nothing; a date that does not read is said and mended.
@@ -1705,11 +1705,11 @@ test('sweep: while its orchestrator lives, a checkout whose agent spoke last ove
   spoke(ahead, w.clock - 61 * MINUTE)
   spoke(done, w.clock - HOUR)
   spoke(fresh, w.clock - HOUR + 1000)
-  const window = `kept ${fresh}: resume window: its agent spoke last 59 min ago, \`spawn --resume\` takes it until 60 min`
+  const window = `kept ${fresh}: resume window: its worker spoke last 59 min ago, \`spawn --resume\` takes it until 60 min`
   const dry = await bare(w, 'sweep', '--dry-run')
   assert.deepEqual(said(dry.out), [
-    `would delete ${ahead}: its agent gone past the resume window, after pushing feat/ahead`,
-    `would delete ${done}: its agent gone past the resume window`,
+    `would delete ${ahead}: its worker gone past the resume window, after pushing feat/ahead`,
+    `would delete ${done}: its worker gone past the resume window`,
     window,
   ], dry.err)
   assert.ok(existsSync(ahead) && existsSync(done))
@@ -1731,18 +1731,18 @@ test('sweep: past the resume window every safety rule still holds, and the kept 
   g(stashed, 'stash', '-q')
   for (const c of made) spoke(c, w.clock - 2 * HOUR)
   w.cwds = lsofOf(join(held, 'sub'))
-  const why = '(its agent gone past the resume window)'
+  const why = '(its worker gone past the resume window)'
   const swept = await bare(w, 'sweep')
   assert.deepEqual(said(swept.out), [
     `kept ${dirty}: the tree is dirty ${why}`,
     `kept ${held}: a live process has its working directory inside ${why}`,
     `kept ${local}: commits on no remote branch, and no origin to push them to ${why}`,
-    `kept ${moved}: commits past origin/feat/moved, a branch the origin holds: only its agent moves it ${why}`,
+    `kept ${moved}: commits past origin/feat/moved, a branch the origin holds: only its worker moves it ${why}`,
     `kept ${stashed}: a stash is held ${why}`,
   ], swept.err)
   assert.ok(made.every(c => existsSync(c)))
   assert.equal(lineOf(w, dirty)?.reason, 'the tree is dirty')
-  assert.ok(swept.err.includes(`workspace: ledger: ${dirty} stays: the tree is dirty (orchestrator Orch: Maker, agent none)\n`), swept.err)
+  assert.ok(swept.err.includes(`workspace: ledger: ${dirty} stays: the tree is dirty (orchestrator Orch: Maker, worker none)\n`), swept.err)
   // A registry that cannot be read ends nothing.
   rmSync(join(dir, 'home', '.claude', 'sessions'), { recursive: true, force: true })
   assert.ok((await bare(w, 'sweep')).out.includes(`kept ${dirty}: the session registry cannot be read\n`))
@@ -1782,38 +1782,38 @@ test('sweep: the resume window holds a checkout whoever else is gone, its pull r
   w.clock += 10 * MINUTE
   spoke(c, w.clock)
   const young = await ws(w, 'sweep')
-  assert.deepEqual(said(young.out), [`kept ${c}: resume window: its agent spoke last 0 min ago, \`spawn --resume\` takes it until 60 min`], young.err)
+  assert.deepEqual(said(young.out), [`kept ${c}: resume window: its worker spoke last 0 min ago, \`spawn --resume\` takes it until 60 min`], young.err)
   registry(w, [], new Set())
   w.clock += 59 * MINUTE
-  assert.match((await ws(w, 'sweep')).out, new RegExp(`^kept ${c}: resume window: its agent spoke last 59 min ago`, 'm'))
+  assert.match((await ws(w, 'sweep')).out, new RegExp(`^kept ${c}: resume window: its worker spoke last 59 min ago`, 'm'))
   w.clock += MINUTE
-  assert.deepEqual(said((await ws(w, 'sweep', '--dry-run')).out), [`would delete ${c}: no live orchestrator or agent`])
+  assert.deepEqual(said((await ws(w, 'sweep', '--dry-run')).out), [`would delete ${c}: no live orchestrator or worker`])
 })
 
 test('sweep: the last turn is the newest the host keeps on either plan, read as the launcher reads it; the window follows ORCHESTRATOR_RESUME_WITHIN', async () => {
   const { w, made } = await longLived([['a', 'pushed']])
   const a = made[0] as string
   const dry = async (): Promise<string> => said((await bare(w, 'sweep', '--dry-run')).out)[0] ?? ''
-  const gone = `would delete ${a}: its agent gone past the resume window`
+  const gone = `would delete ${a}: its worker gone past the resume window`
   spoke(a, w.clock - 2 * HOUR)
   assert.equal(await dry(), gone)
   // A resume on the second plan, or under the caller's own configuration directory, spoke since.
   const bis = join(dir, 'home', '.claude-bis', 'projects') // the second plan's CLAUDE_CONFIG_DIR
   spoke(a, w.clock - 5 * MINUTE, bis, 's-bis')
-  assert.match(await dry(), new RegExp(`^kept ${a}: resume window: its agent spoke last 5 min ago`))
+  assert.match(await dry(), new RegExp(`^kept ${a}: resume window: its worker spoke last 5 min ago`))
   rmSync(bis, { recursive: true })
   w.deps = { ...w.deps, env: { ...w.deps.env, CLAUDE_CONFIG_DIR: join(dir, 'config') } }
   registry(w, [], new Set())
   mkdirSync(join(dir, 'config', 'sessions'), { recursive: true })
   spoke(a, w.clock - 7 * MINUTE, join(dir, 'config', 'projects'), 's-config')
-  assert.match(await dry(), /resume window: its agent spoke last 7 min ago/)
+  assert.match(await dry(), /resume window: its worker spoke last 7 min ago/)
   // The override of the projects folder is the only one read, and the window's is the launcher's.
   const only = join(dir, 'only')
   spoke(a, w.clock - 20 * MINUTE, only)
   w.deps = { ...w.deps, env: { ...w.deps.env, ORCHESTRATOR_PROJECTS_DIR: only, ORCHESTRATOR_RESUME_WITHIN: '600' } }
-  assert.equal(await dry(), `would delete ${a}: no live orchestrator or agent`)
+  assert.equal(await dry(), `would delete ${a}: no live orchestrator or worker`)
   w.deps = { ...w.deps, env: { ...w.deps.env, ORCHESTRATOR_RESUME_WITHIN: '1800' } }
-  assert.match(await dry(), /resume window: its agent spoke last 20 min ago, `spawn --resume` takes it until 30 min$/)
+  assert.match(await dry(), /resume window: its worker spoke last 20 min ago, `spawn --resume` takes it until 30 min$/)
   w.deps = { ...w.deps, env: { ...w.deps.env, ORCHESTRATOR_RESUME_WITHIN: 'an hour' } }
   assert.match(await dry(), /takes it until 60 min$/)
 })

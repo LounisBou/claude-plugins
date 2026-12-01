@@ -63,11 +63,11 @@ export const TAKEN_OVER_TEXT = 'Your takeover is done and this session now runs 
 
 // The prompt that wakes a successor the launcher found already in a home session: its takeover is done
 // there, and its turn ended on the announcement with nothing of its own yet to start the next one.
-export const TAKEN_OVER_HOME_TEXT = 'Your takeover is done and this session already runs in its home session. Go on to step 4 of your takeover, unless your takeover turn already did it: dispatch every open row with no agent that the phase rules allow, or declare the wait naming what you wait on.'
+export const TAKEN_OVER_HOME_TEXT = 'Your takeover is done and this session already runs in its home session. Go on to step 4 of your takeover, unless your takeover turn already did it: dispatch every open row with no worker that the phase rules allow, or declare the wait naming what you wait on.'
 
 // The prompt that wakes a successor whose move did not happen (the launcher kept it for another reason, or the move failed):
 // its turn ended on the announcement and nothing of its own is there yet to start the next one.
-export const TAKEN_OVER_STAYED_TEXT = 'Your takeover is done but this session stays in its tab: the move into a home session did not happen. Go on to step 4 of your takeover, unless your takeover turn already did it: dispatch every open row with no agent that the phase rules allow, or declare the wait naming what you wait on.'
+export const TAKEN_OVER_STAYED_TEXT = 'Your takeover is done but this session stays in its tab: the move into a home session did not happen. Go on to step 4 of your takeover, unless your takeover turn already did it: dispatch every open row with no worker that the phase rules allow, or declare the wait naming what you wait on.'
 
 // The roles a rename moves into a home session of their own: every session the operator names runs in
 // tmux, and none outlives its last tab of this machine (his order, 2026-11-27).

@@ -78,7 +78,7 @@ test('agents shares the columns of status, its unmeasured agents kept', () => {
     'sessions/short': row({ name: 'Agent: x', context_percent: 5 }),
   }
   expect(agentsText(rows, [{ name: 'Agent: waiting', status: null }]).split('\n')).toEqual([
-    'Implementer agents (3), most urgent first:',
+    'Workers (3), most urgent first:',
     '  name                        role           context  last measured',
     '  Agent: a-long-session-name  worker             85%  now               past the gate',
     '  Agent: x                    worker              5%  now',
@@ -97,7 +97,7 @@ test('agents keeps the implementer agents alone and says so when none runs', () 
   expect(text).not.toContain('unnamed')
   expect(agentsText({
     'sessions/coord': row({ role: 'coordinator', name: 'Coord: main' }),
-  })).toBe('Implementer agents: none running.')
+  })).toBe('Workers: none running.')
 })
 
 test('a dispatch row is one JSON line, and a line that is no row is no row', () => {
@@ -279,8 +279,8 @@ test('the module hooks every form of the four commands and registers on nothing 
     ['command.run', { command: 'orchestrator:orchestrator-sleeping' }],
     ['command.run', { command: 'orchestrator:sleeping' }],
     ['command.run', { command: 'orchestrator-sleeping' }],
-    ['command.run', { command: 'orchestrator:orchestrator-agents' }],
-    ['command.run', { command: 'orchestrator:agents' }],
+    ['command.run', { command: 'orchestrator:orchestrator-workers' }],
+    ['command.run', { command: 'orchestrator:workers' }],
   ])
 })
 
@@ -440,23 +440,23 @@ test('status reads no temporary file as a row: a write in flight is no second se
 
 test('agents answers the agent rows alone', async () => {
   const { registrations } = mounted()
-  const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-agents')!
+  const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-workers')!
   const fx = fakeDollar()
   fx.files.set(`${SESSIONS}/agent`, JSON.stringify(row({ role: 'worker', name: 'Agent: belt-p3' })) + '\n')
   fx.files.set(`${SESSIONS}/coord`, JSON.stringify(row({ role: 'coordinator', name: 'Coord: main' })) + '\n')
-  const answer = await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })
+  const answer = await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-workers', args: '' })
   expect(answer).toEqual({ text: [
-    'Implementer agents (1), most urgent first:',
+    'Workers (1), most urgent first:',
     '  name            role    context  last measured',
     '  Agent: belt-p3  worker      30%  now',
   ].join('\n') })
   const bare = fakeDollar()
-  expect(await agents.handler(bare.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })).toEqual({ text: 'Implementer agents: none running.' })
+  expect(await agents.handler(bare.dollar, { command: 'orchestrator:orchestrator-workers', args: '' })).toEqual({ text: 'Workers: none running.' })
 })
 
 test('agents lists a live agent no measure has written yet, beside the measured ones', async () => {
   const { registrations } = mounted()
-  const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-agents')!
+  const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-workers')!
   const fx = fakeDollar()
   const HOSTS = `${HOME}/.claude/sessions`
   fx.files.set(`${SESSIONS}/s-measured`, JSON.stringify(row({ role: 'worker', name: 'Agent: belt-p3' })) + '\n')
@@ -470,9 +470,9 @@ test('agents lists a live agent no measure has written yet, beside the measured 
   fx.files.set(`${HOSTS}/105.json`, 'caught mid-write')
   fx.files.set(`${HOSTS}/notes.txt`, 'not a record')
   fx.alive = ['101', '102', '103', '105']
-  const answer = await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })
+  const answer = await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-workers', args: '' })
   expect(answer).toEqual({ text: [
-    'Implementer agents (2), most urgent first:',
+    'Workers (2), most urgent first:',
     '  name                role    context  last measured',
     '  Agent: belt-p3      worker      30%  now',
     '  Agent: alert lists  worker     busy  not measured yet',
@@ -480,8 +480,8 @@ test('agents lists a live agent no measure has written yet, beside the measured 
   // The same agent alone, before its first measure: never « none running ».
   fx.files.delete(`${SESSIONS}/s-measured`)
   fx.alive = ['102']
-  expect(await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })).toEqual({ text: [
-    'Implementer agents (1), most urgent first:',
+  expect(await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-workers', args: '' })).toEqual({ text: [
+    'Workers (1), most urgent first:',
     '  name                role    context  last measured',
     '  Agent: alert lists  worker     busy  not measured yet',
   ].join('\n') })
@@ -511,13 +511,13 @@ test('status keeps the live rows beside a dead pid, and every row when ps fails'
 
 test('agents still lists an agent in its first turn when ps fails', async () => {
   const { registrations } = mounted()
-  const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-agents')!
+  const agents = registrations.find(r => r.matcher?.['command'] === 'orchestrator:orchestrator-workers')!
   const fx = fakeDollar()
   fx.files.set(`${HOME}/.claude/sessions/102.json`, JSON.stringify({ sessionId: 's-first-turn', name: 'Agent: first turn', status: 'busy' }))
   fx.alive = ['102']
   fx.psFails = true
-  expect(await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-agents', args: '' })).toEqual({ text: [
-    'Implementer agents (1), most urgent first:',
+  expect(await agents.handler(fx.dollar, { command: 'orchestrator:orchestrator-workers', args: '' })).toEqual({ text: [
+    'Workers (1), most urgent first:',
     '  name               role    context  last measured',
     '  Agent: first turn  worker     busy  not measured yet',
   ].join('\n') })
@@ -624,7 +624,7 @@ async function assertRejects(work: Promise<unknown>): Promise<void> {
 // needed: no model turn, no markdown body, the answer is the handler's own.
 const ENGINE_ANSWERS: [command: string, text: string][] = [
   ['orchestrator-status', 'Live sessions: none measured yet.'],
-  ['orchestrator-agents', 'Implementer agents: none running.'],
+  ['orchestrator-workers', 'Workers: none running.'],
   ['orchestrator-sleeping', 'Sleeping orchestrators: none.'],
   ['orchestrator-progress', 'no dispatch record registered'],
 ]
