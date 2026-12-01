@@ -73,6 +73,10 @@ export function parseLeftEntry(o: Record<string, unknown>): { entry: RoundEntry;
   return { entry: { ...entry, ...parseChoices(entry.question) }, machine }
 }
 
+// The address of an owner's machine reached over ssh: its label in the machine file. Any other
+// address a replica holds is a session's.
+export const SSH_ADDRESS = /^ssh:([a-z0-9_-]{1,64})$/
+
 // The lines of a question asked with `ask` (question.ts) written into its owner's inbox: `reply`,
 // the operator's answer or the coordinator's withdrawal given on the replica's machine, its `seq`
 // the replica's when given; and `[module-q-ack]`, the acknowledgment of the owner's object read at

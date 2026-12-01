@@ -2395,6 +2395,39 @@ test('after a successor\'s move, a close with another answer still fails the one
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
 })
 
+test('the same choice given again while the question is reopened is delivered when its owner applies the first one', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  const first = inboxFiles(sender).length
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first', new Date(Date.now() + 1000))
+  const again = objectAt(coordinator, id).answer.at
+  expect(inboxFiles(sender).length).toBe(first + 1)
+  await readInbox(sender.dollar)
+  expect(objectAt(sender, id).answer.at === again).toBe(false)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
+test('the same words settled in the asker\'s tab before the pane\'s reply is read deliver it: no « already answered »', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await settle(sender.dollar, { id, outcome: 'answered-here', text: 'B : acme/app#2 first', author: null, work: null })
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: 'B : acme/app#2 first', by: 'tab' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+})
+
+test('another choice given while the question is reopened still reads already answered when its owner applies the first one', async () => {
+  const { sender, coordinator, id } = await movedBeforeRead()
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first', new Date(Date.now() + 1000))
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 3, answer: { text: 'B : acme/app#2 first' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
+})
+
 test('an answer whose writes were all refused leaves its question answerable here again once its owner pushes it open', async () => {
   const { sender, coordinator, remote, id } = await askedAcross()
   await pullRemoteAsked(coordinator.dollar)
@@ -2799,4 +2832,47 @@ test('a row the pull cannot store, its lock held, is said once, and the next pul
   coordinator.files.delete(`${PULLED_ROW}.lock`)
   await pullAgain(coordinator, 1)
   expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt' })
+})
+
+
+// --- his answer given in a third session's tab, across two machines --------------------------------
+
+const AUDIT_ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-audit`
+const IN_AUDIT = { tab: 'Audit: method', at: '2026-11-14T15:02:00Z' }
+const HIS_IN_AUDIT = `B — given by him in ${IN_AUDIT.tab}'s tab at ${IN_AUDIT.at}`
+
+// The auditor of a machine settles `id` with his « B » given in its tab; the machine's own session after it.
+async function settledByAuditor(fx: ReturnType<typeof fake>, id: string) {
+  fx.files.set(AUDIT_ROW, JSON.stringify({ ...JSON.parse(fx.files.get(ROW) ?? fx.files.get(COORD_ROW)!), role: 'auditor', name: IN_AUDIT.tab }) + '\n')
+  const was = fx.dollar.session.id
+  fx.dollar.session.id = async () => 's-audit'
+  try {
+    return await settle(fx.dollar, { id, outcome: 'answered-here', text: 'B', author: null, work: null, given: IN_AUDIT })
+  } finally {
+    fx.dollar.session.id = was
+  }
+}
+
+const settledNotices = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => s.text.startsWith('[module] Settled'))
+
+test('a third tab\'s close on the owner\'s machine tells the coordinator elsewhere that was shown the question, once, naming the tab', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  expect((await settledByAuditor(sender, id)).isError).toBeUndefined()
+  for (const again of [1, 2]) await pullRemoteAsked(coordinator.dollar, Date.now() + again * PULL_EVERY_MS)
+  expect(settledNotices(coordinator).map(s => s.text)).toEqual([expect.stringContaining(`Settled in ${IN_AUDIT.tab}'s tab`)])
+})
+
+test('a replica read over ssh closed from a third tab goes into its owner\'s inbox at once, whatever the coordinator here', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  coordinator.files.delete(RECORD)
+  const closed = await settledByAuditor(coordinator, id)
+  expect(closed.result).toContain('on its machine now')
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 1 })
+  // The line carries his words, the tab and the time to its owner.
+  const lines = inboxFiles(sender).map(p => parseQ(sender.files.get(p)!)?.event)
+  expect(lines).toEqual([{ kind: 'reply', reply: expect.objectContaining({ status: 'answered', text: HIS_IN_AUDIT, by: 'coordinator', settler: IN_AUDIT.tab }) }])
 })

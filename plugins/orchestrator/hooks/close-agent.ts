@@ -11,6 +11,7 @@ import { messageOf, type FsEntry, type Host } from './host.ts'
 import { configDir, logLine } from './module-io.ts'
 import { parseWaitRecord, storeOf, waitKey } from './supervision.ts'
 import { readOr } from './unattended.ts'
+import { unpushedOf } from './unpushed.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process'>
 
@@ -64,11 +65,13 @@ export async function closeFacts($: Held, a: ToClose): Promise<CloseFacts> {
   const host = await hostOf($, a.session)
   if (host === null || typeof host.cwd !== 'string' || host.cwd === '') return { kind: 'later', why: 'no host record of its session read', stuck: true }
   if (host.status === 'busy') return { kind: 'later', why: 'its host is busy', stuck: true }
-  const run = (argv: string[]) => $.process.run(argv, { timeoutMs: READ_BOUND_MS, cwd: host.cwd as string }).catch(() => null)
-  const [status, unpushed] = await Promise.all([run(['git', 'status', '--porcelain']), run(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes'])])
-  if (status?.exitCode !== 0 || unpushed?.exitCode !== 0) return { kind: 'later', why: `its checkout ${host.cwd} unread`, stuck: true }
+  const run = (argv: readonly string[]) => $.process.run(argv, { timeoutMs: READ_BOUND_MS, cwd: host.cwd as string }).catch(() => null)
+  const [status, counted] = await Promise.all([run(['git', 'status', '--porcelain']), run(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes'])])
+  const unread: CloseFacts = { kind: 'later', why: `its checkout ${host.cwd} unread`, stuck: true }
+  if (status?.exitCode !== 0 || counted?.exitCode !== 0) return unread
+  const ahead = await unpushedOf(run, Number(String(counted.stdout ?? '').trim()))
+  if (ahead === null) return unread
   const dirty = String(status.stdout ?? '').split('\n').filter(line => line.trim() !== '').length
-  const ahead = Number(String(unpushed.stdout ?? '').trim())
   if (dirty === 0 && ahead === 0) return { kind: 'close' }
   return { kind: 'refused', why: `tree not clean in ${host.cwd} (${dirty} paths changed, ${Number.isFinite(ahead) ? ahead : '?'} commits unpushed)` }
 }

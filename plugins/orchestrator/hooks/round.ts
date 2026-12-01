@@ -28,8 +28,9 @@ export type RoundChoice = Choice   // letter: one of 'A' to 'E'
 // What the operator typed in the sender's tab (`by: 'tab'`) is kept in `typed`, cut at 500 characters
 // with the cut said (tabText in supervision.ts); `text` keeps the reason. A question answered
 // from the record before it reached him repeats that answer, `record` naming the question that
-// holds it (question.ts).
-export type RoundAnswer = { text: string; by: 'pane' | 'coordinator' | 'tab' | 'sender' | 'message'; at: string; author?: string; evidence?: string; typed?: string; record?: string }
+// holds it (question.ts). His answer given in a third session's tab names that session in `tab`,
+// his words alone in `typed` (settle.ts).
+export type RoundAnswer = { text: string; by: 'pane' | 'coordinator' | 'tab' | 'sender' | 'message'; at: string; author?: string; evidence?: string; typed?: string; record?: string; tab?: string }
 export type RoundEntry = {
   id: string                    // `${sanitised session id}-${fingerprint(wait)}`, its wait unmarked, sanitised as supervision.ts sanitises store ids
   from: string                  // the sender's name (what relayText puts after « reply with SendMessage to: »), the answer's address when `session` is not live here

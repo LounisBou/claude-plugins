@@ -17,9 +17,9 @@ import { dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host } from './host.ts'
 import { askedAsEntry, parseAsked, readAsked, type Asked } from './question.ts'
 import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readSessions, refreshLeftRow, selfOf, sessionKey, tellSettled } from './supervision.ts'
-import { parseQ, parseQAck, qAckLine, qReplyLine, type QAck, type QReply } from './remote-round.ts'
-import { readInboxLines, sendOverSsh, SSH_ADDRESS, TODO_INBOX_DIR } from './remote-pull.ts'
-import { settledMessage } from './settle.ts'
+import { parseQ, parseQAck, qAckLine, qReplyLine, SSH_ADDRESS, type QAck, type QReply } from './remote-round.ts'
+import { readInboxLines, sendOverSsh, TODO_INBOX_DIR } from './remote-pull.ts'
+import { givenFields, settledMessage } from './settle.ts'
 import { parseTodoLine, takeTodoLine, takeWaiting, whoAmI } from './todo.ts'
 
 // The nouns the replicas and the replies hold: the supervision's.
@@ -190,9 +190,12 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       const dropped = unheard && asked.status === 'open' && held!.answer !== null
         ? { text: held!.answer.text, at: held!.answer.at } : undefined
       const given = held?.answer ?? held?.delivery?.dropped
-      // Closed by its owner with another answer while the one given here was on its way: that one lost.
-      const lost = settles && asked.status !== 'open' && !(asked.answer?.at === given?.at && asked.answer?.text === given?.text)
-      const applied = settles && !lost && asked.status !== 'open' && ssh
+      // Closed by its owner with other words while the answer given here was on its way: that one lost.
+      // The same words given twice differ by their `at`, and the owner applies whichever it reads first.
+      const lost = settles && asked.status !== 'open' && asked.answer?.text !== given?.text
+      // By session, the owner's acknowledgment says it, but a close the replica cannot send back (its
+      // asker's own) leaves no send to be acknowledged: it settles the answer itself.
+      const applied = settles && !lost && asked.status !== 'open' && (ssh || !REPLICA_ANSWERS.includes(asked.answer?.by ?? ''))
       const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
         : applied ? delivered(held!.delivery!) : dropped ? { ...held!.delivery!, dropped } : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked
@@ -202,7 +205,8 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
         ...(delivery !== undefined ? { delivery } : {}),
       }
       seen.written = next
-      seen.closed = held?.status === 'open' && next.status !== 'open' && !REPLICA_ANSWERS.includes(next.answer?.by ?? '') ? next : null
+      // A pushed answer naming a tab closes a replica shown as open: it is told, whatever its `by` says of where it was given.
+      seen.closed = held?.status === 'open' && next.status !== 'open' && (next.answer?.tab !== undefined || !REPLICA_ANSWERS.includes(next.answer?.by ?? '')) ? next : null
       return `${JSON.stringify(next)}\n`
     })
   } catch (err) {
@@ -217,7 +221,8 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
   const done = seen.closed
   if (done !== null && done.answer !== null && await closesItself($, done.id)) {
     const text = done.status === 'withdrawn' ? `withdrawn: ${done.answer.text}` : done.answer.text
-    await tellSettled($, [{ entry: askedAsEntry(done), answer: { text, by: done.answer.by, at: done.answer.at } }])
+    const { by, at, tab } = done.answer
+    await tellSettled($, [{ entry: askedAsEntry(done), answer: { text, by, at, ...(tab !== undefined ? { tab } : {}) } }])
   }
   if (seen.written !== null) {
     await logLine($, 'question', `the replica of ${asked.id} from ${asked.sender.machine} now at ${asked.seq}`)
@@ -298,7 +303,7 @@ export async function receiveReply($: Held, id: string, reply: QReply): Promise<
       // The coordinator's machine held the question at its seq, which stands as its replica's state,
       // so that its close is read there at the next pull.
       const replica = entry.replica ?? { seq: entry.seq, state: 'acked' as const, attempts: 0, at: new Date().toISOString() }
-      seen.applied = { ...rest, replica, status: reply.status, answer: { text: reply.text, by: reply.by, at: reply.at, settler: reply.settler }, seq: entry.seq + 1 }
+      seen.applied = { ...rest, replica, status: reply.status, answer: { text: reply.text, by: reply.by, at: reply.at, settler: reply.settler, ...givenFields(reply.text) }, seq: entry.seq + 1 }
       return `${JSON.stringify(seen.applied)}\n`
     })
   } catch (err) {
@@ -406,7 +411,7 @@ export async function resendReplies($: Held, now: number = Date.now()): Promise<
       await updateOver(storeIo($), await pathOf($, entry.id), current => {
         const read = current === undefined ? null : parseAsked(current)
         written = read?.delivery?.state === delivery.state && read.delivery.attempts === delivery.attempts
-        const kept = delivery.tried === undefined ? {} : { tried: delivery.tried }
+        const kept = { ...(delivery.tried === undefined ? {} : { tried: delivery.tried }), ...givenSeq(delivery) }
         return written ? `${JSON.stringify({ ...read, delivery: { state: 'failed', at: new Date().toISOString(), attempts: delivery.attempts, reason, ...kept } })}\n` : undefined
       })
       if (!written) continue
@@ -421,6 +426,11 @@ export async function resendReplies($: Held, now: number = Date.now()): Promise<
 // The failure of an answer none of whose writes reached its owner's inbox (read at a call:
 // supervision.ts, which holds ANSWER_SENDS, imports this file).
 const noAcknowledgment = (): string => `no acknowledgment after ${ANSWER_SENDS} sends`
+
+// The seq a replica's answer was given at (settle.ts), kept by a delivery rebuilt for it.
+function givenSeq(was: NonNullable<Asked['delivery']>): { seq?: number } {
+  return was.seq === undefined ? {} : { seq: was.seq }
+}
 
 // A delivery written delivered, the refusal it kept dropped, as an acknowledgment writes it.
 function delivered(was: NonNullable<Asked['delivery']>): NonNullable<Asked['delivery']> {
