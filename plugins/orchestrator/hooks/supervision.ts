@@ -28,22 +28,22 @@ import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, 
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { commandsDirOf, isBare, isOwnCopy } from './short-names.ts'
 import {
-  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions, parseWithdrawal,
+  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
   confirmsTakeover,
 } from './relay.ts'
-import { receiveAsked, receiveAskedAck, receiveReply, receiveReplyAck, rearmResend, resendReplies } from './remote-asked.ts'
-import { PULL_BOUND_MS, pullRemoteAsked } from './remote-pull.ts'
+import { armInboxDue, resendReplies } from './remote-asked.ts'
+import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
 import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
-  remoteRowOf, rowIsNews, rowSent, parseRowSent, rowText, deliveryOf, isPeerOrigin, isMarked, parseRemoteRow, type Fleet,
-  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, OLD_REMOTE_ROWS_DIR, homeOf, learntOf, parseLearnt, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, cleanBlocks, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, UNREACHED_RETRY_MS,
-  senderKey, parseSender, isHello, HELLO_LINE, REMOTE_SENDERS_DIR, ROWS_LEFT_DIR, rowLeftName, type RemoteSender,
-  type RemoteRow, type LearntSuccessor, type Delivery,
+  remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
+  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
+  ROWS_LEFT_DIR, rowLeftName,
+  type RemoteRow, type LearntSuccessor,
 } from './remote-row.ts'
-import { qAskLine, qAnswerLine, qAckLine, parseQ, parseQAck, isQ, isQAck, joinLines, splitLines, seqOf, type QAck, type QEvent } from './remote-round.ts'
+import { leftEntry, parseLeftEntry } from './remote-round.ts'
 import { newViewsMemory, syncViews } from './remote-view.ts'
 import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
 import { deckOf, deckText, deckIsNews, DECK_FILE, DECK_VERSION, type Deck, type DeckUsage } from './deck.ts'
@@ -1666,14 +1666,6 @@ async function shownToCoordinator($: Host<'env' | 'fs'>, id: string): Promise<bo
 // The reason an entry withdrawn by the operator's prompt in its sender's own tab records.
 const TAB_ANSWER = "answered in the sender's own tab"
 
-// Two questions are the same when their text is, whatever the spacing between the words.
-const sameQuestion = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
-
-// Two entries of one session are twins when either was moved to it at a succession and they ask
-// the same question; a blank question is no question, so it never makes two entries twins.
-const areTwins = (a: RoundEntry, b: RoundEntry): boolean =>
-  (a.movedFrom !== undefined || b.movedFrom !== undefined) && a.question.trim() !== '' && sameQuestion(a.question, b.question)
-
 // An entry settled in the pane or at its sender's turn end, closed by the module itself when the
 // coordinator on this machine was shown it: the answer it was closed with.
 export type Settled = { entry: RoundEntry; answer: RoundAnswer }
@@ -1797,8 +1789,7 @@ function stopWake(wake: WakeMemory): void {
 }
 
 // One reading: the questions just due, the answers to send again to another machine, the remote
-// rounds read over ssh (remote-pull.ts), the hellos
-// not delivered yet (announceCoordinator), then the remote views. A failure of any is one log line,
+// rounds read over ssh (remote-pull.ts), then the remote views. A failure of any is one log line,
 // and the next reading still comes. A timer no longer the one armed reads nothing. A session not
 // told yet is asked first, bounded as a start asks it: one told no coordinator ends the chain, one
 // still untold reads nothing and is asked again at the next reading, and one that ended while it
@@ -1832,18 +1823,12 @@ async function wakeTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
     await logLine($, 'supervision', `round resend: ${messageOf(err)}`)
   }
   // The questions of the orchestrators on another machine, read over ssh whatever account they run on,
-  // bounded as the hellos are: an unreachable machine holds no wake.
+  // bounded: an unreachable machine holds no wake.
   try {
     const pulled = await withDeadline(signal => pullRemoteAsked($, Date.now(), signal), PULL_BOUND_MS)
     if (isDegradedPass(pulled)) await logLine($, 'supervision', `round pull: did not finish within ${PULL_BOUND_MS} ms`)
   } catch (err) {
     await logLine($, 'supervision', `round pull: ${messageOf(err)}`)
-  }
-  try {
-    const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
-    if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
-  } catch (err) {
-    await logLine($, 'supervision', `hello: ${messageOf(err)}`)
   }
   try {
     await syncViews($, await readRemoteRows($), views, { discover: true, listHomes: true })
@@ -1990,10 +1975,10 @@ export function olderQuestionText(id: string, done: 'not entered' | 'withdrawn')
 }
 
 // Each open operator entry of an older release still in the round, read in the coordinator's own
-// session: withdrawn through closeRound, by the coordinator, then its sender told — a session of
-// this machine by a message, one of another machine by an answer on the line its ask came by,
-// which clears its wait there. Written before it is told, so a notice is never sent twice; a
-// notice not delivered, or a failure, is one log line.
+// session: withdrawn through closeRound, by the coordinator, then its sender told when it runs on
+// this machine, by a message; one of another machine is sent nothing, no line going there but by
+// the inbox, which its release does not read. Written before it is told, so a notice is never sent
+// twice; a notice not delivered, or a failure, is one log line.
 async function withdrawOlder($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, round: readonly { path: string; entry: RoundEntry }[]): Promise<void> {
   for (const { path, entry } of round) {
     if (entry.kind !== 'operator' || entry.status !== 'open') continue
@@ -2007,10 +1992,8 @@ async function withdrawOlder($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
       }, me, at)
       if (closed === null || 'error' in closed) continue
       await logLine($, 'supervision', `round: an operator question of an older release withdrawn: ${entry.id}`)
-      const origin = entry.origin
-      const sent = origin
-        ? await $.session.send({ to: origin.address, text: qAnswerLine(entry.id, entry.since, 'withdrawn', at, text) })
-        : await $.session.send({ to: { sessionId: entry.session }, text: `[module] ${text}` })
+      if (entry.origin) continue
+      const sent = await $.session.send({ to: { sessionId: entry.session }, text: `[module] ${text}` })
       if (!sent?.isDelivered) await logLine($, 'supervision', `round: the withdrawal of ${entry.id} was not delivered: ${sent?.reason ?? 'no answer'}`)
     } catch (err) {
       await logLine($, 'supervision', `round: ${entry.id}: ${messageOf(err)}`)
@@ -2080,9 +2063,8 @@ let wake: WakeMemory = { timer: null, generation: 0, told: false }
 // The remote views' retries, lines said and homes seen (remote-view.ts), for the module's life.
 const views = newViewsMemory()
 
-/** The remote views' and the hellos' memory forgotten, as at a module load. */
+/** The remote views' memory forgotten, as at a module load. */
 export function forgetViews(): void {
-  hellos.clear()
   views.backoff.clear()
   views.said.clear()
   views.homes.clear()
@@ -2096,7 +2078,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -2126,11 +2108,7 @@ export function registerWake(on: On<Held>): void {
       // A start not told in time is untold: its reading asks again.
       const self = await withDeadline(recordedCoordinator($), RELAY_BOUND_MS)
       if (isDegradedPass(self)) await logLine($, 'supervision', `round wake: did not finish within ${RELAY_BOUND_MS} ms`)
-      else if (typeof self === 'object') {
-        await reconcilePaneRecord($)
-        const told = await withDeadline(announceCoordinator($), RELAY_BOUND_MS)
-        if (isDegradedPass(told)) await logLine($, 'supervision', `hello: did not finish within ${RELAY_BOUND_MS} ms`)
-      }
+      else if (typeof self === 'object') await reconcilePaneRecord($)
       else if (self === 'untold') await logLine($, 'supervision', UNTOLD_LINE)
       armFor($, wake, isDegradedPass(self) ? 'untold' : self)
     } catch (err) {
@@ -2143,15 +2121,15 @@ export function registerWake(on: On<Held>): void {
   })
 }
 
-// The retries' timers are the module's memory: at each start, a reload's too, an orchestrator's row
-// is sent if it is news (a send that fails arms its retry), and a question this session asked whose
-// push still awaits its resend arms that timer, so a session that takes no turn is still heard.
+// The timers are the module's memory: at each start, a reload's too, an orchestrator's row is left
+// for the pull, and a session with a reason to read its inbox arms that timer, so a session that
+// takes no turn is still heard.
 export function registerRetries(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     try {
       const sessionId = await $.session.id()
-      await rearmResend($, sessionId)
-      const sent = await withDeadline(sendRow($, sessionId), RELAY_BOUND_MS)
+      await armInboxDue($, sessionId)
+      const sent = await withDeadline(leaveOwnRow($, sessionId), RELAY_BOUND_MS)
       if (isDegradedPass(sent)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
     } catch (err) {
       await logLine($, 'supervision', `retries: ${messageOf(err)}`)
@@ -2326,6 +2304,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const ended = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
       await deleteSession($, sessionId)
       await forgetLeftRow($, ended?.name)
+      await leaveProposal($, sessionId, null)
       await recordPaneClosed($)
     } catch (err) {
       // The end is never held on the store's own failure; it is said.
@@ -2375,9 +2354,6 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
   on('turn.complete', {}, async ($, e, next) => {
-    // What this turn's end has to tell a coordinator on another machine goes in one message,
-    // sent whatever the reads before it did.
-    const outbox: Outgoing[] = []
     try {
       // A turn the person interrupted is his; any other end is read, a stop the host wrote included.
       if (!e.agentId && e.reason !== 'aborted' && e.isAborted !== true) {
@@ -2388,20 +2364,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         if (isDegradedPass(back)) await logLine($, 'supervision', `succession held: not taken back within ${RELAY_BOUND_MS} ms`)
         const declared = { wait: declarations.current(), handedOver: declarations.handedOver(sessionId) }
         const held = { turn: relayMemory.turns }
-        const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }, outbox), RELAY_BOUND_MS)
+        const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }), RELAY_BOUND_MS)
         if (isDegradedPass(done)) await logLine($, 'supervision', `relay: session ${sessionId}'s try 1 ${UNFINISHED}`)
-        // The wait just written is what the pane shows: the row follows it, when it is news.
-        const queued = await withDeadline(sendRow($, sessionId, outbox), RELAY_BOUND_MS)
-        if (isDegradedPass(queued)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
+        // The wait just written is what the pane shows: the row left for the pull follows it.
+        const left = await withDeadline(leaveOwnRow($, sessionId), RELAY_BOUND_MS)
+        if (isDegradedPass(left)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
       }
     } catch (err) {
       await logLine($, 'supervision', `relay: ${messageOf(err)}`)
-    }
-    try {
-      const sent = await withDeadline(flushOutbox($, outbox), RELAY_BOUND_MS)
-      if (isDegradedPass(sent)) await logLine($, 'supervision', `send: did not finish within ${RELAY_BOUND_MS} ms`)
-    } catch (err) {
-      await logLine($, 'supervision', `send: ${messageOf(err)}`)
     }
     // The wait the relay just wrote, or none, is what the window's tab shows.
     if (!e.agentId) await showTurnEnd($)
@@ -2466,29 +2436,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
 
-  // A peer's delivery, read before it is queued. A marked row (remote-row.ts) is written to
-  // the store and consumed: no model reads it, on either side; so are a remote orchestrator's
-  // ask, entered in the coordinator's round, its acknowledgment, and the acknowledgment of an
-  // answer sent back (remote-round.ts), by the event line. That answer reaches the sender's model as its readable part alone, its marked line taken out. A coordinator's message
-  // teaches this machine its address, for the relay and the row when the coordinator runs
-  // elsewhere; a successor's « takeover confirmed » teaches an orchestrator who holds its open
-  // questions once it hands over or ends. Anything else passes through untouched.
-  // A message of several marked lines (a remote orchestrator's turn end, flushOutbox) is read line
-  // by line, each as a delivery of its own: every one of them is the module's, consumed, and what
-  // a line would pass on to a model is dropped.
+  // A peer's delivery, read before it is queued. Between machines the module sends nothing by peer:
+  // the pull and the inbox carry its lines (remote-pull.ts), and a machine line an earlier release
+  // still sends is consumed, read by no model. A successor's « takeover confirmed » teaches an
+  // orchestrator who holds its open questions once it hands over or ends. Anything else passes
+  // through untouched.
   on('session.receive', {}, async ($, e, next) => {
-    const delivery = !e.agentId && isPeerOrigin(e.origin) && typeof e.text === 'string' ? deliveryOf(e.text) : null
-    const lines = delivery ? splitLines(delivery.body) : null
-    if (!delivery || !lines) {
-      const read = await readDelivery($, e, declarations)
-      return isPassed(read) ? next(read.passed) : read
-    }
-    for (const line of lines) {
-      // A line that is not consumed reaches no model.
-      const read = await readDelivery($, { ...e, text: e.text.replace(delivery.body, () => line) }, declarations)
-      if (isPassed(read)) await logLine($, 'supervision', `receive: a line of a message of several was not the module's, dropped (${line.length} characters)`)
-    }
-    return { consumed: 'orchestrator: a message of several marked lines, read' }
+    const read = await readDelivery($, e, declarations)
+    return isPassed(read) ? next(read.passed) : read
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
@@ -3046,17 +3001,15 @@ type RelayArgs = { answer: string; turnId: unknown; inFlight: readonly string[] 
 // sends marks the wait relayed, so a later one finds it relayed and sends nothing; once a turn has
 // started since the held end, a try writes no wait of its own and sends no key this module already
 // delivered (relayMemory). Bounded per try by the caller at the first, by RELAY_BOUND_MS at the
-// next, a try past it going on; the first try's outbox is the caller's to flush, a later one's here.
-async function relayTurnEndTried($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, args: RelayArgs,
-  outbox: Outgoing[], attempt = 1): Promise<void> {
+// next, a try past it going on.
+async function relayTurnEndTried($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, args: RelayArgs, attempt = 1): Promise<void> {
   const sessionId = await $.session.id().catch(() => 'unknown')
   let why: string | null
   try {
-    why = await relayTurnEnd($, args.answer, args.turnId, args.inFlight, args.reason, args.declared, outbox, args.held)
+    why = await relayTurnEnd($, args.answer, args.turnId, args.inFlight, args.reason, args.declared, args.held)
   } catch (err) {
     why = `session ${sessionId}: ${messageOf(err)}`
   }
-  if (attempt > 1) await flushOutbox($, outbox).catch((err: unknown) => logLine($, 'supervision', `send: session ${sessionId}: ${messageOf(err)}`))
   if (why === null) return
   const tries = RELAY_RETRY_MS.length + 1
   const wait = RELAY_RETRY_MS[attempt - 1]
@@ -3066,7 +3019,7 @@ async function relayTurnEndTried($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pr
   }
   try {
     $.clock.after(wait, async () => {
-      const done = await withDeadline(relayTurnEndTried($, args, [], attempt + 1), RELAY_BOUND_MS)
+      const done = await withDeadline(relayTurnEndTried($, args, attempt + 1), RELAY_BOUND_MS)
       if (isDegradedPass(done)) await logLine($, 'supervision', `relay: session ${sessionId}'s try ${attempt + 1} ${UNFINISHED}`)
     })
   } catch (err) {
@@ -3107,9 +3060,9 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
 }
 
 // A turn's end, read and reported. The role comes from the session's row (the measure's
-// walk named it), else from a walk of its own. An orchestrator's machine line goes to the
-// coordinator: an entry of its round when it runs on this machine, a message when it runs
-// on another; an agent's status line to its orchestrator, found in the launcher's chains or
+// walk named it), else from a walk of its own. An orchestrator's closing proposal goes to the
+// coordinator: an entry of its round when it runs on this machine, else a file left for the pull
+// of its machine (leaveProposal), with the row; an agent's status line to its orchestrator, found in the launcher's chains or
 // else in the orchestrator its launch recorded (orchestratorOn), never in the turn's text; any
 // other role, nothing.
 // No line: a wait the session carried is cleared; an orchestrator sends nothing, an agent's
@@ -3130,7 +3083,7 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
 // orchestrator found, the send refused), for relayTurnEndTried; null when nothing is left to send.
 // Each agent branch that sends nothing on purpose says so in one line.
 export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, answer: string, turnId: unknown, inFlight: readonly string[] | null = null, reason: string = 'answer',
-  declared: { wait: DeclaredWait | null; handedOver: boolean } = { wait: null, handedOver: false }, outbox: Outgoing[] = [], held: HeldTurnEnd = { turn: relayMemory.turns }): Promise<string | null> {
+  declared: { wait: DeclaredWait | null; handedOver: boolean } = { wait: null, handedOver: false }, held: HeldTurnEnd = { turn: relayMemory.turns }): Promise<string | null> {
   const sessionId = await $.session.id()
   // The deliveries counted when this try starts: one of its state made since, by another try, is its own.
   const seq = relayMemory.seq
@@ -3171,6 +3124,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (successor) await handOver($, sessionId, successor)
   if (!wait && orchestrating) {
     if (before?.waiting) await writeWait($, sessionId, { ...clearedWait(before), relayed, relayed_id: relayedId, name, pid })
+    if (!movedOn(held)) await leaveProposal($, sessionId, null)
     return null
   }
   // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there.
@@ -3179,6 +3133,9 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     ? { ...waitPatch(before, wait, new Date().toISOString()), ...(unanswered === undefined ? {} : { unanswered }) }
     : before?.waiting ? clearedWait(before) : null
   if (patch && !movedOn(held)) await writeWait($, sessionId, { ...patch, relayed, relayed_id: relayedId, name, pid })
+  if (orchestrating && !movedOn(held)) {
+    await leaveProposal($, sessionId, wait?.kind === 'done' && patch ? roundEntry(sessionId, name, wait, patch.waiting_since!, new Date().toISOString()) : null)
+  }
   if (orchestrating && wait?.kind === 'operator') return null
   if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
   const key = wait ? fingerprint(wait) : noStatusKey(turnId, answer)
@@ -3203,28 +3160,10 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     await writeWait($, sessionId, { ...patch, relayed: key, name, pid })
     return null
   }
-  const to = orchestrating
-    ? coordinator?.to ?? null
-    : await orchestratorOn($, tty, name, 'relay')
-  if (!to) return orchestrating ? null : `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
-  // A coordinator on another machine is sent the entry itself, to enter in its round: the wait
-  // holds it as pending until the acknowledgment, which keeps the fingerprint (receiveAck). The
-  // pending mark is written before the send, so an acknowledgment arriving as it returns finds it.
-  if (orchestrating && wait && patch) {
-    const entry = roundEntry(sessionId, name, wait, patch.waiting_since!, new Date().toISOString())
-    await writeWait($, sessionId, { ...patch, relayed, relayed_id: relayedId, pending: entry.id, pending_key: key, name, pid })
-    const item: Outgoing = {
-      to: coordinator!, line: qAskLine(entry, await machineOf($)),
-      settle: async sent => {
-        if (sent?.isDelivered) return
-        await logLine($, 'supervision', `relay: not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`)
-        const now = await readWait($, sessionId)
-        if (now && now.pending === entry.id) await writeWait($, sessionId, { ...now, pending: null, pending_key: null })
-      },
-    }
-    outbox.push(item)
-    return null
-  }
+  // A coordinator elsewhere reads the proposal and the row this machine left for its pull: nothing is sent.
+  if (orchestrating) return null
+  const to = await orchestratorOn($, tty, name, 'relay')
+  if (!to) return `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
   /*
    * The figure is the host's own at this turn's end: the row is written by the measure, which
    * runs after the turn ends, so it still holds the turn before's figure (a gate crossed in this
@@ -3247,12 +3186,6 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     ? factsLine(await readDeliveryFacts((argv, timeoutMs) => $.process.run(argv, { timeoutMs: timeoutMs ?? FACTS_BOUND_MS, cwd: checkout }), whole, keptGate($)))
     : null
   const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts) : noStatusText(name, context, answer)
-  if (orchestrating) {
-    const sent = await sendToCoordinator($, coordinator!, text)
-    if (sent?.isDelivered) await markRelayed($, sessionId, patch ?? before ?? {}, key, name, pid, held)
-    else await logLine($, 'supervision', `relay: not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`)
-    return null
-  }
   // Checked and taken with no wait between: two tries of one state never both send it. One that
   // finds it being sent tries again later; one that finds it delivered since it started sends nothing.
   if ((relayMemory.sent.get(key) ?? 0) > seq) return nothing('this state was relayed already')
@@ -3339,35 +3272,6 @@ async function handOver($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
   const done = await withDeadline(moveToSuccessor($, sessionId, successor), RELAY_BOUND_MS)
   if (isDegradedPass(done)) await logLine($, 'supervision', `round: did not finish within ${RELAY_BOUND_MS} ms`)
   else await tellSettled($, done, until)
-}
-
-// The held question's entry in the round: that session's open operator question with the same
-// start and the same blocks, marked withdrawn, answered in its own tab, or closed so when the
-// coordinator was shown it (the entries to tell it of), with what the operator typed (`held.said`).
-// With it, every open entry of that session twin to one of those (areTwins: one of the two moved to
-// it at a succession, `movedFrom`, the same question, spacing aside) is settled the same way: the successor
-// asking again what its predecessor asked keeps the predecessor's wait start and its own wording
-// of the blocks, so only the question's text recognises the two as one (the operator's report of
-// 2026-11-10). A moved entry that asks another question stays open. None found, nothing is written and the
-// log says so; one that cannot be written throws, and the next typed prompt tries again, and so
-// does the turn's end.
-async function withdrawEntry($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, name: string, held: { blocks: string; since: string | null; said?: string }): Promise<Settled[]> {
-  const settled: Settled[] = []
-  const open = (await readRound($)).filter(({ entry }) => entry.session === sessionId && entry.kind === 'operator' && entry.status === 'open')
-  const direct = open.filter(({ entry }) => entry.since === held.since && entry.blocks === held.blocks)
-  const twins = open.filter(({ entry }) => !direct.some(found => found.entry.id === entry.id) && direct.some(found => areTwins(found.entry, entry)))
-  for (const { path, entry } of [...direct, ...twins]) {
-    const at = new Date().toISOString()
-    const closed = await closesItself($, entry.id)
-    const answer: RoundAnswer = { text: closed ? `withdrawn: ${TAB_ANSWER}` : TAB_ANSWER, by: 'tab', at, ...(held.said ? { typed: held.said } : {}) }
-    // Read again under the lock: an answer the pane wrote meanwhile stands.
-    const written = await changeEntry($, path, current =>
-      current && current.status === 'open' && current.session === sessionId ? { ...current, status: closed ? 'closed' : 'withdrawn', answer } : null)
-    if (!written) await logLine($, 'supervision', `round: ${entry.id} was settled meanwhile, left as it is`)
-    else if (closed) settled.push({ entry, answer })
-  }
-  if (direct.length === 0) await logLine($, 'supervision', `round: no open entry matched for ${name} since ${held.since ?? '?'}`)
-  return settled
 }
 
 // A question's « other answer » forgotten: its field and its note to answer in the session.
@@ -3569,19 +3473,17 @@ function deliveryOfEntry(d: unknown, remote: boolean): RoundDelivery | null | un
   return { state, at, attempts, ...(isText(answerAt) ? { answerAt } : {}), ...(reason !== undefined ? { reason } : {}) }
 }
 
-// Where an orchestrator's reports go: the coordinator registered on this machine first
-// (coordinator.sh's record), else the one a peer delivery taught this machine — its
-// address as the envelope gave it, else its name. Null when neither names one. A name recorded
+// Where an orchestrator's reports go: the coordinator registered on this machine (coordinator.sh's
+// record); null when none is, a coordinator elsewhere reading what this machine leaves for its
+// pull (remote-pull.ts). A name recorded
 // without its reference may be another session's too, one the host keeps for its remote control
 // say, and the host refuses a send to a name several carry: the coordinator on this machine is
 // then addressed by the session id the host's registry gives it.
 export type CoordinatorTo = string | { sessionId: string }
-export async function coordinatorAddress($: Host<'env' | 'fs'>): Promise<{ to: CoordinatorTo; name: string; local: boolean } | null> {
+export async function coordinatorAddress($: Host<'env' | 'fs'>): Promise<{ to: CoordinatorTo; name: string; local: true } | null> {
   const recordText = String(await $.fs.read(`${await stateDir($)}/coordinator.json`).catch(() => ''))
   const local = coordinatorOf(recordText)
-  if (local) return { to: REFERENCED.test(local) ? local : (await registeredSession($, local, recordText)) ?? local, name: local, local: true }
-  const learnt = parseLearnt(String(await $.fs.read(`${await storeOf($)}/coordinator-learnt`).catch(() => '')))
-  return learnt ? { to: learnt.from ?? learnt.name, name: learnt.name, local: false } : null
+  return local ? { to: REFERENCED.test(local) ? local : (await registeredSession($, local, recordText)) ?? local, name: local, local: true } : null
 }
 
 // A name that carries its session's reference, « Coord: ops [abc] »: no other session has it.
@@ -3617,27 +3519,6 @@ async function registeredSession($: Host<'env' | 'fs'>, name: string, recordText
   return chosen.length === 1 && only ? { sessionId: only.sessionId } : null
 }
 
-// A send to the coordinator. An address a peer delivery taught that refuses — a bridge whose
-// session ended when the coordinator handed over to a successor of its name — is forgotten before
-// the same text goes to the name, so the acknowledgment that answers it teaches the new address
-// (learnCoordinator): the name alone is the coordinator, whatever session holds it now.
-export type Coordinator = { to: CoordinatorTo; name: string; local: boolean }
-export async function sendToCoordinator($: Host<'clock' | 'env' | 'fs' | 'process' | 'session'>, coordinator: Coordinator, text: string): Promise<SessionSendResult> {
-  const sent = await sendTo($, coordinator.to, text)
-  if (sent?.isDelivered || coordinator.local || coordinator.to === coordinator.name) return sent
-  await forgetAddress($, coordinator)
-  const named = await sendTo($, coordinator.name, text)
-  return named?.isDelivered ? named : { isDelivered: false, reason: `${sent?.reason ?? 'no answer'}; by its name: ${named?.reason ?? 'no answer'}` }
-}
-
-// The learnt address forgotten while the file still holds that very one: an address learnt since stays.
-async function forgetAddress($: Host<'clock' | 'env' | 'fs' | 'process'>, coordinator: Coordinator): Promise<void> {
-  const path = `${await storeOf($)}/coordinator-learnt`
-  const known = parseLearnt(String(await $.fs.read(path).catch(() => '')))
-  if (!known || known.name !== coordinator.name || known.from === null || known.from !== coordinator.to) return
-  await writeAtomic($, path, JSON.stringify({ ...known, from: null, at: new Date().toISOString() }) + '\n')
-}
-
 // A name the host refuses as several sessions' is sent once more to the one the refusal places on
 // this machine, by its reference, when it names exactly one.
 async function sendTo($: Host<'session'>, to: CoordinatorTo, text: string): Promise<SessionSendResult> {
@@ -3648,21 +3529,9 @@ async function sendTo($: Host<'session'>, to: CoordinatorTo, text: string): Prom
   return here.length === 1 && only !== undefined && only !== to ? $.session.send({ to: only, text }) : sent
 }
 
-
-
 // A recipient as a log line names it.
 function addressLabel(to: CoordinatorTo): string {
   return typeof to === 'string' ? to : `session ${to.sessionId}`
-}
-
-// `forgotten`: taught only when the address of a coordinator of that name was forgotten, by any of
-// its deliveries, its acknowledgments among them; any other coordinator's message teaches always.
-async function learnCoordinator($: Host<'clock' | 'env' | 'fs' | 'process'>, learnt: { name: string; from: string | null; at: string }, forgotten = false): Promise<void> {
-  const path = `${await storeOf($)}/coordinator-learnt`
-  const known = parseLearnt(String(await $.fs.read(path).catch(() => '')))
-  if (known && known.name === learnt.name && known.from === learnt.from) return
-  if (forgotten && !(known && known.name === learnt.name && known.from === null)) return
-  await writeAtomic($, path, JSON.stringify(learnt) + '\n')
 }
 
 // A successor's « takeover confirmed », recorded by an orchestrator only, over any successor
@@ -3755,19 +3624,14 @@ async function pullRequestsOf($: Host<'env' | 'fs'>, sessionId: string, row: Ses
   return capPrs([...await prsOf($, sessionId, row.repo), ...(row.unattended?.open ?? []).filter(prShaped)])
 }
 
-// An orchestrator's row, for a coordinator on another machine when it is news
-// (remote-row.ts): a coordinator on this machine reads the store itself, and none known
-// is nobody to send to. Each reading is left under its data root first (leaveRow), for a coordinator
-// no send reaches, one learnt or not. It is sent at a turn's end, with the figures the host has at that
-// instant, in the turn's one message (flushOutbox); what was sent is kept only once delivered, a
-// failure is one log line, and the next turn's end, or the retry it arms, sends it again.
-// `refused` is the reason of the send a retry follows: the same one is not said again.
-export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, outbox?: Outgoing[], refused?: string): Promise<void> {
+// An orchestrator's row, for a coordinator on another machine (remote-row.ts): left under its data
+// root (leaveRow), where that machine's pull reads it, at each turn's end and start with the figures
+// the host has at that instant. A coordinator on this machine reads the store itself.
+export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string): Promise<void> {
   const store = await storeOf($)
   const read = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))
   if (read?.role !== 'orchestrator') return
-  const to = await coordinatorAddress($)
-  if (to?.local) return
+  if ((await coordinatorAddress($))?.local) return
   const prs = await pullRequestsOf($, sessionId, read)
   const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
   const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
@@ -3777,30 +3641,11 @@ export async function sendRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   const measured = { ...read, updated_at: new Date().toISOString(), ...(fill ? { context_tokens: fill.tokens, context_percent: fill.percent, window: fill.window } : {}) }
   // The home server it runs in travels too: the coordinator's machine opens its view (remote-view.ts).
   const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')))
-  if (!row) return
-  await leaveRow($, row)
-  if (!to) return
-  const now = Date.now()
-  const path = `${store}/${rowKey(sessionId)}`
-  if (!rowIsNews(row, parseRowSent(String(await $.fs.read(path).catch(() => ''))), now)) return
-  const item: Outgoing = {
-    to, line: rowText(row),
-    settle: async sent => {
-      if (sent?.isDelivered) {
-        await writeAtomic($, path, JSON.stringify(rowSent(row, now)) + '\n')
-        return
-      }
-      const reason = sent?.reason ?? 'no answer'
-      armRowRetry($, sessionId, reason)
-      if (reason !== refused) await logLine($, 'supervision', `row: not delivered to ${to.name}: ${reason}`)
-    },
-  }
-  if (outbox) outbox.push(item)
-  else await flushOutbox($, [item])
+  if (row) await leaveRow($, row)
 }
 
 // The row left where the coordinator's machine reads it over ssh (remote-pull.ts). A write that
-// fails is one log line: the push still goes.
+// fails is one log line: the next turn's end leaves it again.
 async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, row: RemoteRow): Promise<void> {
   const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(row.name)}`
   await writeAtomic($, path, JSON.stringify(row) + '\n').catch((err: unknown) => logLine($, 'supervision', `row: not left for the pull: ${messageOf(err)}`))
@@ -3820,6 +3665,78 @@ export async function refreshLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' |
   if (left === null || now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
   await writeAtomic($, path, JSON.stringify({ ...left, updated_at: new Date(now).toISOString() }) + '\n')
     .catch((err: unknown) => logLine($, 'supervision', `row: the left row not stamped again: ${messageOf(err)}`))
+}
+
+/*
+ * The closing proposal of a session whose coordinator is not on this machine, left under its data
+ * root for that coordinator's pull (remote-pull.ts), one file per entry: written while its wait is
+ * the proposal, and every other file of the session's removed, so that none is left once its wait
+ * is no longer one. A coordinator on this machine reads its round: nothing is left. A write that
+ * fails is one log line.
+ */
+async function leaveProposal($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, entry: RoundEntry | null): Promise<void> {
+  if ((await coordinatorAddress($))?.local) return
+  const dir = `${await dataDir($)}/${ENTRIES_LEFT_DIR}`
+  const own = `${sessionId.replace(/[^A-Za-z0-9._-]/g, '_')}-`
+  const kept = entry === null ? null : `${entry.id}.json`
+  for (const file of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (file.kind !== 'file' || !file.name.startsWith(own) || file.name === kept) continue
+    await $.process.run(['rm', '-f', `${dir}/${file.name}`], { timeoutMs: 5000 }).catch(() => null)
+  }
+  if (entry === null) return
+  await writeAtomic($, `${dir}/${kept}`, JSON.stringify(leftEntry(entry, await machineOf($))) + '\n')
+    .catch((err: unknown) => logLine($, 'supervision', `relay: the closing proposal not left for the pull: ${messageOf(err)}`))
+}
+
+// The entries left on another machine this module said it enters nowhere, each said once.
+const refusedEntries = new Set<string>()
+
+/*
+ * A closing proposal an orchestrator of another machine left for the pull (leaveProposal), entered
+ * in this round with where it came from, and the pane and deck drawn again. The same proposal read
+ * again, its wait's start unchanged, is never entered twice, whatever became of it since. One that
+ * is no closing proposal of this release's shape is said once and entered nowhere.
+ */
+export async function enterLeftEntry($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, machine: string, object: Record<string, unknown>): Promise<void> {
+  const left = parseLeftEntry(object)
+  if (left === null || left.entry.kind !== 'done') {
+    const key = `${machine}:${String(object['id'])}`
+    if (!refusedEntries.has(key)) await logLine($, 'supervision', `round: an entry left on ${machine} is no closing proposal this module reads (${String(object['id']).slice(0, 80)}): entered nowhere`)
+    refusedEntries.add(key)
+    return
+  }
+  const path = roundPath(await dataDir($), left.entry.id)
+  // Its entry settled and archived (round-archive) is the same proposal still: never entered again.
+  const archived = [path, ...ARCHIVE_DIRS.map(dir => path.replace(/\/([^/]+)$/, `/${dir}/$1`))]
+  for (const at of archived) {
+    if (parseRoundEntry(String(await $.fs.read(at).catch(() => '')))?.since === left.entry.since) return
+  }
+  await changeEntry($, path, () => ({ ...left.entry, origin: { machine: left.machine, address: sshAddress(machine) } }))
+  await logLine($, 'supervision', `round: entered from ${left.machine}: ${left.entry.id}`)
+  await refreshDeck($)
+  $.ui.invalidate('ui.render')
+}
+
+// Where round-archive moves a settled entry, under the round: closed and answered, then withdrawn.
+const ARCHIVE_DIRS = ['archive', 'archive/withdrawn']
+
+// The words a closing proposal its sender took back is withdrawn with.
+export const TAKEN_BACK = 'its sender took it back'
+
+/*
+ * The closing proposals of `machine` entered here and still open whose file is no longer left there
+ * (`left`, the ids its pull read whole): taken back by their sender (leaveProposal), at a turn that
+ * no longer waits on them or at its session's end, so withdrawn by it, as one on this machine is, and
+ * told to the coordinator here when it was shown them. Each once: a withdrawn entry is no longer open.
+ */
+export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, machine: string, left: ReadonlySet<string>): Promise<void> {
+  const from = sshAddress(machine)
+  const gone = (entry: RoundEntry) => entry.status === 'open' && entry.kind === 'done' && entry.origin?.address === from && !left.has(entry.id)
+  const sessions = new Set((await readRound($)).filter(({ entry }) => gone(entry)).map(({ entry }) => entry.session))
+  for (const session of sessions) {
+    await tellSettled($, await withdrawStale($, session, null, TAKEN_BACK, entry => !gone(entry)), Date.now() + RELAY_BOUND_MS)
+  }
+  if (sessions.size > 0) $.ui.invalidate('ui.render')
 }
 
 // The row an orchestrator left for the pull goes at its session end, unless a live session of that
@@ -3843,27 +3760,6 @@ export async function keepRemoteRow($: Host<'clock' | 'env' | 'fs' | 'process'>,
   })
 }
 
-// One retry of a row that reached nobody, UNREACHED_RETRY_MS on, armed once at a time; it reads the
-// row again, and arms the next one when that send fails too.
-let rowRetryArmed = false
-function armRowRetry($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, refused: string): void {
-  if (rowRetryArmed) return
-  try {
-    $.clock.after(UNREACHED_RETRY_MS, async () => {
-      rowRetryArmed = false
-      await sendRow($, sessionId, undefined, refused).catch((err: unknown) => logLine($, 'supervision', `row: ${messageOf(err)}`))
-    })
-    rowRetryArmed = true
-  } catch {
-    // A host with no timer: the next turn's end sends it again.
-  }
-}
-
-/** The row's retry forgotten, as at a module load: the next failed send arms one. */
-export function forgetRowRetry(): void {
-  rowRetryArmed = false
-}
-
 // The context fill as the host states it at this instant, none when it states none.
 async function hostFill($: Host<'session'>): Promise<{ tokens: number; percent: number; window: number } | null> {
   try {
@@ -3875,284 +3771,12 @@ async function hostFill($: Host<'session'>): Promise<{ tokens: number; percent: 
   }
 }
 
-// What a turn's end has to tell the coordinator on another machine: each line, the coordinator it
-// goes to, and what is done once the send answered. One turn is one message, its lines in order
-// (remote-round.ts splitLines), so the coordinator's phone shows one delivery for it.
-export type Outgoing = { to: Coordinator; line: string; settle: (sent: SessionSendResult) => Promise<void> }
-
-export async function flushOutbox($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, outbox: readonly Outgoing[]): Promise<void> {
-  const [first] = outbox
-  if (!first) return
-  const sent = await sendToCoordinator($, first.to, joinLines(outbox.map(item => item.line))).catch((err: unknown): SessionSendResult => ({ isDelivered: false, reason: messageOf(err) }))
-  // One item's settling that throws leaves the others' to run: a delivered row is still recorded.
-  for (const item of outbox) await item.settle(sent).catch((err: unknown) => logLine($, 'supervision', `send: ${messageOf(err)}`))
-}
-
-// A remote orchestrator's ask (remote-round.ts), consumed whatever it holds. In the coordinator's
-// session alone, one that passes every check is entered in the round with where it came from, and
-// acknowledged to its sender. The same entry sent again, its wait's start unchanged, is never
-// entered twice, whatever became of it since: it is acknowledged again, its first acknowledgment
-// having been lost. Anything else is one log line.
-async function receiveAsk($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, delivery: Delivery, asked: { entry: RoundEntry; machine: string } | null): Promise<{ consumed: string }> {
-  const from = peerAddress(delivery)
-  if (!asked || !from) {
-    await logLine($, 'supervision', `receive: a remote question was refused (${delivery.body.length} characters${from ? '' : ', no sender address'})`)
-    return { consumed: 'orchestrator: a malformed remote question, refused' }
-  }
-  // The line is the module's own: whatever throws below, it is consumed, never passed to a model.
-  let step = 'the role read'
-  try {
-    if (await ownRole($) !== 'coordinator') {
-      await logLine($, 'supervision', `receive: a remote question reached a session that is no coordinator: ${asked.entry.id}`)
-      return { consumed: 'orchestrator: a remote question for no coordinator, dropped' }
-    }
-    // An older machine's question, asked by its machine line: this release enters none, no pane
-    // would draw it. It is answered by the line it came by, which clears the sender's wait and
-    // tells its model to ask it with ask; never acknowledged as entered.
-    if (asked.entry.kind !== 'done') {
-      await logLine($, 'supervision', `receive: an operator question from ${asked.machine} refused, its release asks by its machine line: ${asked.entry.id}`)
-      step = 'the refusal'
-      const at = new Date().toISOString()
-      const readable = olderQuestionText(asked.entry.id, 'not entered')
-      const sent = await $.session.send({ to: from, text: qAnswerLine(asked.entry.id, asked.entry.since, 'refused', at, readable) })
-      if (!sent?.isDelivered) await logLine($, 'supervision', `receive: the refusal of ${asked.entry.id} was not delivered to ${from}: ${sent?.reason ?? 'no answer'}`)
-      return { consumed: 'orchestrator: a remote operator question of an older release, refused' }
-    }
-    step = 'the entry read'
-    const path = roundPath(await dataDir($), asked.entry.id)
-    const known = parseRoundEntry(String(await $.fs.read(path).catch(() => '')))
-    if (known?.since !== asked.entry.since) {
-      const entry: RoundEntry = { ...asked.entry, origin: { machine: asked.machine, address: from } }
-      step = 'the entry write'
-      await changeEntry($, path, () => entry)
-      await logLine($, 'supervision', `round: entered from ${asked.machine}: ${entry.id}`)
-      step = 'the deck refresh'
-      await refreshDeck($)
-      step = 'the pane redraw'
-      $.ui.invalidate('ui.render')
-    }
-    step = 'the acknowledgment'
-    const sent = await $.session.send({ to: from, text: qAckLine({ id: asked.entry.id, seq: seqOf(asked.entry.since), of: 'ask' }) })
-    if (!sent?.isDelivered) await logLine($, 'supervision', `receive: the acknowledgment of ${asked.entry.id} was not delivered to ${from}: ${sent?.reason ?? 'no answer'}`)
-  } catch (err) {
-    await logLine($, 'supervision', `receive: a remote question failed at ${step} (${asked.entry.id}): ${messageOf(err)}`)
-  }
-  return { consumed: 'orchestrator: a remote question, entered' }
-}
-
-// A coordinator's acknowledgment, consumed whatever it holds: the one of the entry this session's
-// wait holds as pending, and of the very ask it holds (the same start), keeps its fingerprint, as
-// a delivery's, and clears it. An older ask's, late, matches nothing: the newer one stays pending
-// and is sent again. The wait is read again just before, a turn's end may have written it. Any
-// other is one log line.
-async function receiveAck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, ack: QAck | null): Promise<{ consumed: string }> {
-  let step = 'the wait read'
-  try {
-    const sessionId = await $.session.id()
-    const now = ack === null ? null : await readWait($, sessionId)
-    if (ack === null || !now || now.pending !== ack.id || !now.waiting_since || seqOf(now.waiting_since) !== ack.seq || typeof now.pending_key !== 'string') {
-      await logLine($, 'supervision', `receive: an acknowledgment ${ack === null ? 'was refused' : `of ${ack.id} matches no pending question`}`)
-      return { consumed: 'orchestrator: an acknowledgment, dropped' }
-    }
-    step = 'the wait write'
-    await writeWait($, sessionId, { ...now, relayed: now.pending_key, relayed_id: now.pending, pending: null, pending_key: null })
-  } catch (err) {
-    await logLine($, 'supervision', `receive: an acknowledgment failed at ${step}${ack ? ` (${ack.id})` : ''}: ${messageOf(err)}`)
-    return { consumed: 'orchestrator: an acknowledgment, failed' }
-  }
-  return { consumed: 'orchestrator: an acknowledgment, recorded' }
-}
-
-// The coordinator's answer to this session's question (remote-round.ts), the marked line consumed
-// whatever happens. One that parses is taken when the wait's entry is that very one, of the same
-// start — acknowledged (`relayed_id`), or still pending, its ask's acknowledgment lost: the wait
-// forgets its fingerprint, as forgetRelayed does on the coordinator's machine, its pending ask, and
-// its start, so the same wait asked again is a new ask, of a new start (waitPatch), entered again.
-// It is acknowledged to the address it came from, and its readable line is passed to the model, the
-// one part a model reads. The last one taken is kept (answeredKey): the same answer sent again, its
-// acknowledgment lost, is acknowledged again and passed nowhere. A throw is one log line and the
-// readable line still passes. A refused one is one log line, passed nowhere, never acknowledged.
-async function receiveAnswer($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, delivery: Delivery, answer: { id: string } & Extract<QEvent, { kind: 'answer' }>): Promise<{ consumed: string } | { readable: string }> {
-  let step = 'the wait read'
-  try {
-    const sessionId = await $.session.id()
-    const taken = `${await storeOf($)}/${answeredKey(sessionId)}`
-    const last = parseAnswered(String(await $.fs.read(taken).catch(() => '')))
-    const again = last?.id === answer.id && last.since === answer.since
-    // Settled first in this session's own tab: the answer that crossed it is not applied.
-    const already = again && last.by === 'tab'
-    const now = again ? null : await readWait($, sessionId)
-    if (now && now.waiting_since === answer.since && (now.relayed_id === answer.id || now.pending === answer.id)) {
-      step = 'the wait write'
-      await writeWait($, sessionId, { ...now, waiting_since: null, relayed: null, relayed_id: null, pending: null, pending_key: null })
-      step = 'the answer record'
-      await writeAtomic($, taken, JSON.stringify({ id: answer.id, since: answer.since }) + '\n')
-    }
-    step = 'the acknowledgment'
-    const from = peerAddress(delivery)
-    if (!from) await logLine($, 'supervision', `receive: the answer to ${answer.id} came with no sender address, not acknowledged`)
-    else {
-      const ack = qAckLine({ id: answer.id, seq: seqOf(answer.since), of: 'answer', ...(already ? { already: true as const } : {}) })
-      const sent = await $.session.send({ to: from, text: ack })
-      if (!sent?.isDelivered) await logLine($, 'supervision', `receive: the acknowledgment of the answer to ${answer.id} was not delivered to ${from}: ${sent?.reason ?? 'no answer'}`)
-    }
-    if (already) return { consumed: 'orchestrator: an answer to a question answered in its tab first, said already answered' }
-    if (again) return { consumed: 'orchestrator: an answer received already, acknowledged again' }
-  } catch (err) {
-    await logLine($, 'supervision', `receive: an answer failed at ${step} (${answer.id}): ${messageOf(err)}`)
-  }
-  return { readable: answer.readable }
-}
-
-// The last answer taken, as answeredKey's file holds it: null when it holds no id and start.
-function parseAnswered(text: string): { id: string; since: string; by?: 'tab' } | null {
-  try {
-    const read: unknown = JSON.parse(text)
-    if (!isRecord(read)) return null
-    const [id, since] = [read['id'], read['since']]
-    return isText(id) && isText(since) ? { id, since, ...(read['by'] === 'tab' ? { by: 'tab' as const } : {}) } : null
-  } catch {
-    return null
-  }
-}
-
-// A remote sender's acknowledgment of the answer sent to it, consumed whatever it holds: the
-// entry of that id and start, its answer pending, sent or failed, is acknowledged and closed, and
-// the pane drawn again. Any other is one log line.
-async function receiveAnswerAck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'ui'>, ack: QAck | null): Promise<{ consumed: string }> {
-  let step = 'the entry read'
-  try {
-    if (!ack) {
-      await logLine($, 'supervision', "receive: an answer's acknowledgment was refused")
-      return { consumed: "orchestrator: an answer's acknowledgment, refused" }
-    }
-    const path = roundPath(await dataDir($), ack.id)
-    const entry = parseRoundEntry(String(await $.fs.read(path).catch(() => '')))
-    const state = entry?.delivery?.state
-    if (!entry?.origin || !entry.delivery || seqOf(entry.since) !== ack.seq || (state !== 'pending' && state !== 'sent' && state !== 'failed')) {
-      await logLine($, 'supervision', `receive: an answer's acknowledgment of ${ack.id} matches no answer sent`)
-      return { consumed: "orchestrator: an answer's acknowledgment, dropped" }
-    }
-    step = 'the entry write'
-    await changeEntry($, path, now => {
-      if (!now?.delivery || now.delivery.state !== entry.delivery!.state) return null
-      const { reason: _reason, ...delivery } = now.delivery
-      // Answered first in its sender's tab: the pane says so, as it says an answer not delivered.
-      if (ack.already) return { ...now, status: 'closed', delivery: { ...delivery, state: 'failed', at: new Date().toISOString(), reason: ALREADY_ANSWERED } }
-      return { ...now, status: 'closed', delivery: { ...delivery, state: 'acked', at: new Date().toISOString() } }
-    })
-    step = 'the pane redraw'
-    $.ui.invalidate('ui.render')
-  } catch (err) {
-    await logLine($, 'supervision', `receive: an answer's acknowledgment failed at ${step}${ack ? ` (${ack.id})` : ''}: ${messageOf(err)}`)
-  }
-  return { consumed: "orchestrator: an answer's acknowledgment, recorded" }
-}
-
-// An event line's acknowledgment (remote-round.ts), dispatched by the event it takes.
-async function receiveQAck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, ack: QAck | null, from: string | null, fromName: string | null): Promise<{ consumed: string }> {
-  if (ack?.of === 'asked') return receiveAskedAck($, from, ack)
-  if (ack?.of === 'reply') return receiveReplyAck($, from, fromName, ack)
-  return ack?.of === 'answer' ? receiveAnswerAck($, ack) : receiveAck($, ack)
-}
-
 // What the pane says of an answer its sender's tab had settled first.
 export const ALREADY_ANSWERED = 'already answered in its own tab'
 
-// A peer's address as its envelope gave it, when it is one a send can reach.
-function peerAddress(delivery: Delivery): string | null {
-  return delivery.from && delivery.from.length <= 200 && /^(?:uds|bridge):\S+$/.test(delivery.from) ? delivery.from : null
-}
-
-// This session's role, by the name its row carries, else by a walk of its own.
-
-async function ownRole($: Host<'env' | 'fs' | 'process' | 'session'>): Promise<SessionRow['role']> {
-  const sessionId = await $.session.id()
-  const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
-  if (row?.name) return roleOf(row.name)
-  const walked = await walkWithinBound($, sessionId)
-  return walked.known ? roleOf(walked.name) : null
-}
-
-// The coordinator's hello (HELLO_LINE), for the module's life: each remote orchestrator whose row
-// this machine received, by its name and the address it came from, `told` once a hello to it was
-// delivered or a row came from it since the module loaded (it addresses this session already), else
-// the reason its last hello failed, so that a failure that repeats is logged once.
-const hellos = new Map<string, string>()
-const HELLO_TOLD = 'told'
-const helloKey = (sender: RemoteSender) => `${sender.name}\n${sender.from}`
-
-// Each remote orchestrator not told yet that the coordinator is here is told, so that its module
-// learns the address this session answers at: at the start of the recorded coordinator and at each
-// reading of its round, which a coordinator started by hand reaches once it is recorded. One idle
-// however long is told too, and a hello not delivered is sent again at the next reading.
-async function announceCoordinator($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>): Promise<void> {
-  const dir = `${await storeOf($)}/${REMOTE_SENDERS_DIR}`
-  const entries: { name: string; kind: string }[] = await $.fs.list(dir).catch(() => [])
-  for (const entry of entries.slice(0, REMOTE_READ_CAP)) {
-    if (!entry || entry.kind !== 'file' || isTemporary(entry.name)) continue
-    const sender = parseSender(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
-    if (!sender || hellos.get(helloKey(sender)) === HELLO_TOLD) continue
-    const sent = await $.session.send({ to: sender.from, text: HELLO_LINE }).catch((err: unknown): SessionSendResult => ({ isDelivered: false, reason: messageOf(err) }))
-    if (sent?.isDelivered) {
-      hellos.set(helloKey(sender), HELLO_TOLD)
-      continue
-    }
-    const reason = sent?.reason ?? 'no answer'
-    if (hellos.get(helloKey(sender)) !== reason) await logLine($, 'supervision', `hello: ${sender.name} was not told at ${sender.from}: ${reason}: sent again at the next reading`)
-    hellos.set(helloKey(sender), reason)
-  }
-}
-
-// A marked delivery: consumed whatever it holds — the marker is the module's own, never a
-// message for the model — and written as a remote row only when it passes every check.
-async function receiveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, body: string, from: string | null = null): Promise<{ consumed: string }> {
-  const row = parseRemoteRow(body)
-  if (!row) {
-    await logLine($, 'supervision', `receive: a marked row was refused (${body.length} characters)`)
-    return { consumed: 'orchestrator: a malformed supervision row, refused' }
-  }
-  try {
-    await keepRemoteRow($, row)
-  } catch (err) {
-    // The lock stayed held, or the write failed: the next row the sender sends is stored instead.
-    await logLine($, 'supervision', `receive: a remote row of ${row.name} was not stored: ${messageOf(err)}`)
-    return { consumed: 'orchestrator: a supervision row, not stored' }
-  }
-  // Where it came from, for the coordinator's word at its next start (announceCoordinator).
-  if (from) {
-    const sender: RemoteSender = { name: row.name, from, at: new Date().toISOString() }
-    hellos.set(helloKey(sender), HELLO_TOLD)
-    await writeAtomic($, `${await storeOf($)}/${senderKey(row.name)}`, JSON.stringify(sender) + '\n')
-      .catch((err: unknown) => logLine($, 'supervision', `receive: the address of ${row.name} was not kept: ${messageOf(err)}`))
-  }
-  return { consumed: 'orchestrator: a supervision row, stored' }
-}
-
-// A remote orchestrator's withdrawal (withdrawalText): the fast path to what its next row says. In
-// the coordinator's session alone, the open entry of that sender with that start and those blocks is
-// settled as answered in its tab; any other is a message nobody needs: nothing is open, nothing
-// changes. Only the peer whose address the entry came from (origin.address) can withdraw it, and
-// the words the message quotes are a peer's, never the operator's consent: they are not passed on.
-// Consumed whatever it holds, the line being the module's own.
-async function receiveWithdrawal($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, withdrawal: NonNullable<ReturnType<typeof parseWithdrawal>>, from: string | null): Promise<{ consumed: string } | null> {
-  if (await ownRole($) !== 'coordinator') return null
-  try {
-    const blocks = cleanBlocks(withdrawal.blocks)
-    for (const { entry } of await readRound($)) {
-      if (entry.status !== 'open' || entry.kind !== 'operator' || !entry.origin || entry.origin.address !== from || entry.from !== withdrawal.name || entry.since !== withdrawal.since || entry.blocks !== blocks) continue
-      await tellSettled($, await withdrawEntry($, entry.session, entry.from, { blocks, since: entry.since }), Date.now() + RELAY_BOUND_MS)
-    }
-    $.ui.invalidate('ui.render')
-  } catch (err) {
-    await logLine($, 'supervision', `receive: a withdrawal failed (${withdrawal.name}): ${messageOf(err)}`)
-  }
-  return { consumed: 'coordinator: a remote withdrawal, applied' }
-}
-
 // The rows received from other machines, each checked again as it is read; only a dead one
 // (isDeadRow) is removed, and one this release cannot read stays, never returned. A row met not live
-// is read again under the lock its writer takes (receiveRow), and removed only when it is dead then:
+// is read again under the lock its writer takes (keepRemoteRow), and removed only when it is dead then:
 // a sender's newer row landing between the first read and the removal, or a read that failed once,
 // never loses a live row. The old directory's rows come after (readOldRemoteRows).
 const REMOTE_READ_CAP = 64
@@ -4390,11 +4014,11 @@ async function refreshDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
   }
 }
 
-// The deck and the remote coordinator's row said again, for a change of the session's row that no turn end made
+// The deck and the row left for a remote coordinator said again, for a change of the session's row that no turn end made
 // (the module's tick, ledger.ts): bounded, and never a failure of the caller's.
 export async function refreshRowAndDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string): Promise<void> {
   try {
-    const sent = await withDeadline(sendRow($, sessionId), RELAY_BOUND_MS)
+    const sent = await withDeadline(leaveOwnRow($, sessionId), RELAY_BOUND_MS)
     if (isDegradedPass(sent)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
   } catch (err) {
     await logLine($, 'supervision', `row: ${messageOf(err)}`)
@@ -4740,58 +4364,15 @@ async function repoRead($: Host<'process'>): Promise<string | null | undefined> 
 // A peer's delivery as the module reads it (the session.receive handler of `register`): the result
 // of a line the module consumes, or `{ passed }` with the event a model is to read.
 async function readDelivery($: Held, e: Events['session.receive'], declarations: Declarations): Promise<unknown> {
-  let passed = e
   try {
     if (!e.agentId && isPeerOrigin(e.origin) && typeof e.text === 'string') {
       const delivery = deliveryOf(e.text)
-      const learnt = learntOf(delivery, Date.now())
-      // A write that fails here is one log line: the marked lines below are still consumed.
-      if (learnt) await learnCoordinator($, learnt, true).catch((err: unknown) => logLine($, 'supervision', `receive: ${messageOf(err)}`))
-      if (isQAck(delivery.body)) return await receiveQAck($, parseQAck(delivery.body), peerAddress(delivery), delivery.fromName)
-      const q = isQ(delivery.body) ? parseQ(delivery.body) : null
-      // A question asked with `ask` crossing machines (remote-asked.ts): its owner's push, taken
-      // by the coordinator alone, and the reply given on its replica, which its asker's model reads.
-      if (q?.event.kind === 'asked' || q?.event.kind === 'reply') {
-        const from = peerAddress(delivery)
-        if (!from) {
-          await logLine($, 'supervision', `receive: a remote ${q.event.kind} of ${q.id} came with no sender address, refused`)
-          return { consumed: `orchestrator: a remote ${q.event.kind} with no sender address, refused` }
-        }
-        if (q.event.kind === 'asked') {
-          if (await ownRole($) === 'coordinator') return await receiveAsked($, from, q.event.object)
-          await logLine($, 'supervision', `receive: a remote question asked with ask reached a session that is no coordinator: ${q.id}`)
-          return { consumed: 'orchestrator: a remote question asked with ask for no coordinator, dropped' }
-        }
-        const received = await receiveReply($, from, q.id, q.seq, q.event.reply)
-        if ('consumed' in received) return received
-        const at = e.text.indexOf(delivery.body)
-        passed = { ...e, text: at < 0 ? received.readable : e.text.slice(0, at) + received.readable + e.text.slice(at + delivery.body.length) }
-      } else if (q?.event.kind === 'answer') {
-        const received = await receiveAnswer($, delivery, { id: q.id, ...q.event })
-        if ('consumed' in received) return received
-        // The marked first line out, the readable answer in its place, the envelope kept.
-        const at = e.text.indexOf(delivery.body)
-        passed = { ...e, text: at < 0 ? received.readable : e.text.slice(0, at) + received.readable + e.text.slice(at + delivery.body.length) }
-      } else if (isQ(delivery.body)) {
-        return await receiveAsk($, delivery, q && q.event.kind === 'ask' ? { entry: q.event.entry, machine: q.event.machine } : null)
+      // A machine line sent by a module of an earlier release: the pull and the inbox carry them now,
+      // and what that release sends by peer alone (a question, an answer) reaches nothing here.
+      if (EARLIER_LINE.test(delivery.body)) {
+        await logLine($, 'supervision', `receive: a machine line of an earlier release from ${delivery.fromName ?? delivery.from ?? 'no sender'}, dropped, entered nowhere: no peer line is read now, and the pull carries what its machine leaves only once it runs this release (${delivery.body.trim().slice(0, 40)})`)
+        return { consumed: 'orchestrator: a machine line of an earlier release, dropped' }
       }
-      const withdrawal = parseWithdrawal(delivery.body)
-      if (withdrawal) {
-        const received = await receiveWithdrawal($, withdrawal, peerAddress(delivery))
-        if (received) return received
-      }
-      // A coordinator that started again: its address is learnt, the line is the module's own.
-      if (isHello(delivery.body)) {
-        if (learnt) await learnCoordinator($, learnt)
-        return { consumed: learnt ? 'orchestrator: the coordinator\'s new address, learnt' : 'orchestrator: a coordinator line from no coordinator, dropped' }
-      }
-      if (isMarked(delivery.body)) {
-        const received = await receiveRow($, delivery.body, peerAddress(delivery))
-        // A remote orchestrator's row is one of the deck's keys.
-        await refreshDeck($)
-        return received
-      }
-      if (learnt) await learnCoordinator($, learnt)
       const successor = successorOf(delivery, Date.now())
       // Under his hold, a « takeover confirmed » hands nothing over: no successor is learnt.
       const refused = successor !== null && (await heldSuccessions($, await $.session.id())).length > 0
@@ -4807,8 +4388,12 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
   } catch (err) {
     await logLine($, 'supervision', `receive: ${messageOf(err)}`)
   }
-  return { passed }
+  return { passed: e }
 }
+
+// The heads of the lines earlier releases send between machines by peer: rows, question events and
+// their acknowledgments, and the coordinator's hello. None reaches a model.
+const EARLIER_LINE = /^\s*\[module-(?:row|q|q-ack|coordinator)\] /
 
 function isPassed(read: unknown): read is { passed: Events['session.receive'] } {
   return typeof read === 'object' && read !== null && 'passed' in read

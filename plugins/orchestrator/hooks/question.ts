@@ -31,7 +31,7 @@ import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRound
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Fields, type Me, type Plan, type SettleRequest } from './settle.ts'
 import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { armInboxDue, readInbox, replicate, resendReplicas, sendReply } from './remote-asked.ts'
+import { armInboxDue, awaitAnswer, readInbox, sendReply } from './remote-asked.ts'
 
 type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'ui' | 'prompt'>
 
@@ -76,18 +76,17 @@ export type Asked = AskFields & {
   answer: AskedAnswer | null
   /**
    * The answer's trip to its asker: on the owner's machine, delivered or failed; on a replica, its
-   * answer given here on its way to the owner (pending, then sent), delivered once acknowledged. A
-   * replica's last send, refused: the address that refused it, and its refusals in a row; the
-   * addresses it was sent to, none of them taken again once it failed; sent again after a failure;
-   * failed, then cleared by the operator in the pane, drawn and sent no more. `dropped`: the answer
+   * answer given here on its way to the owner (pending, then written into its inbox), delivered once
+   * its close is read; the refusal of its last write. `refused`, `tried` and `again` are an earlier
+   * release's, read and kept. Failed, then cleared by the operator in the pane, drawn and written no
+   * more. `dropped`: the answer
    * given here that an open push took off a replica after the failure, whose words its close is
-   * compared with. `seq`: the replica's when its answer was given; an acknowledgment below it is an
-   * earlier answer's.
+   * compared with.
    */
   delivery?: { state: 'pending' | 'sent' | 'delivered' | 'failed'; at: string; attempts: number; reason?: string; refused?: { to: string; sends: number }; tried?: string[]; again?: true; cleared?: string; dropped?: { text: string; at: string }; seq?: number }
-  /** A replica (remote-asked.ts): the owner's machine, and the address its last push came from, or the one the host's listing gave since. */
+  /** A replica (remote-asked.ts): the owner's machine, and the address its last read came from (`ssh:<machine>`). */
   origin?: { machine: string; address: string }
-  /** On the owner's machine: the push of this `seq` to the coordinator on another machine, and how it went; `unreached`, its last send reached nobody. */
+  /** On the owner's machine: the `seq` the coordinator's machine acknowledged reading (`acked`); `sent`, `failed` and `unreached` are an earlier release's push state, read and kept. */
   replica?: { seq: number; state: 'sent' | 'acked' | 'failed'; attempts: number; at: string; reason?: string; unreached?: true }
   /** The session it was asked by, before a succession moved it to its successor. */
   movedFrom?: string
@@ -339,7 +338,7 @@ async function changeAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
       await logLine($, 'question', `${entry.id} not changed: ${messageOf(err)}`)
     }
   }
-  for (const entry of changed) await replicate($, entry)
+  for (const entry of changed) await awaitAnswer($, entry)
   for (const session of new Set(changed.filter(entry => entry.status !== 'open').map(entry => entry.sender.session))) await settleWindow($, session)
   return changed
 }
@@ -648,7 +647,7 @@ async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 's
     return refuse(`the question could not be stored (${messageOf(err)}); nothing was shown to the operator, ask again.`)
   }
   if (taken) return refuse(`a question with the id ${entry.id} is already in the round; ask again.`)
-  await replicate($, entry)
+  await awaitAnswer($, entry)
   // The ✋ is the question's: the asker's window shows it while the question is open.
   await setSessionWindow($, entry.sender.session, 'asks')
   if (record?.answer) {
@@ -800,8 +799,7 @@ export async function closeRound(
       : refused === null ? `The answer goes to ${done.asker.name} on its machine now.` : `Not delivered yet to ${done.asker.name} (${refused}): the round's next readings send it again, or say it failed.`)
   }
   if (done.deliver === 'held') said.push(`Not sent: only a coordinator's send reaches ${done.asker.name} on its machine, and no coordinator runs here. The answer waits on this replica for a coordinator's round wake, and the question stays open on its machine until then.`)
-  // A replica is never pushed (replicate returns at once).
-  if (done.deliver !== 'remote' && asked !== null) await replicate($, asked)
+  if (done.deliver !== 'remote' && asked !== null) await awaitAnswer($, asked)
   return { plan: done, said }
 }
 
@@ -944,15 +942,10 @@ export function register(on: On<Held>): void {
     } catch (err) {
       await logLine($, 'question', `claimed: ${messageOf(err)}`)
     }
-    // The answers the coordinator's machine wrote here over ssh, before the pushes they may answer;
-    // its timer armed again, for a session whose name or question its start did not know yet.
+    // The answers the coordinator's machine wrote here over ssh; its timer armed again, for a
+    // session whose name or question its start did not know yet.
     await readInbox($)
     await armInboxDue($).catch(err => logLine($, 'question', `inbox: ${messageOf(err)}`))
-    try {
-      await resendReplicas($)
-    } catch (err) {
-      await logLine($, 'question', `pushes: ${messageOf(err)}`)
-    }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'question', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)

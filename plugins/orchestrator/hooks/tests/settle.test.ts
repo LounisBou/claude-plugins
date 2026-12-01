@@ -630,15 +630,15 @@ test('a tab opens no other close: an agent settles nothing, a closing proposal s
   expect(m.sent).toEqual([])
 })
 
-test('a replica of another machine answered in a third tab is closed there, and the reply to its owner carries his words, the tab and the time', async () => {
+test('a replica of another machine answered in a third tab is closed there with his words, the tab and the time, and no session is sent it', async () => {
   const m = thirdTab()
   const id = await asked(m)
   m.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...entryOf(m, id), origin: { machine: 'bench-mac', address: 'bridge:peer' } }))
   m.sent.length = 0
   expect((await settle(m.auditor, request(id, { text: 'B', given: GIVEN }), AT)).isError).toBeUndefined()
   expect(entryOf(m, id)).toMatchObject({ status: 'answered', seq: 1, answer: { text: HIS, tab: AUDIT, by: 'coordinator' }, delivery: { state: 'sent', attempts: 1 } })
-  expect(m.sent.map(s => s.to)).toEqual(['bridge:peer'])
-  expect(parseQ(m.sent[0]!.text)?.event).toEqual({ kind: 'reply', reply: { status: 'answered', text: HIS, by: 'coordinator', at: AT.toISOString(), settler: AUDIT } })
+  // The reply is a line of its owner's inbox, written over ssh (relay.test.ts): no session is sent it.
+  expect(m.sent).toEqual([])
 })
 
 test('a replica closed from a third tab tells the coordinator here that was shown it, and a coordinator closing one is told nothing', async () => {
