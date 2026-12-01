@@ -7,6 +7,8 @@
 // reads the figure through the gauge's own module memory — mounted after it,
 // the row would carry one measure behind.
 import { register as registerAudit } from './audit.ts'
+import { register as registerAuditorWatch } from './auditor-watch.ts'
+import { register as registerAuditorWake } from './auditor-wake.ts'
 import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
 import { register as registerSuccessionQuiet } from './succession-quiet.ts'
@@ -66,6 +68,8 @@ export function register(on: On<Mod>): void {
   registerLensIds(on)
   registerCommands(on)
   registerCommandsEnd(on)
+  registerAuditorWatch(on)
+  registerAuditorWake(on)
   registerNaming(on)
   registerShortCommands(on)
   registerLedger(on)

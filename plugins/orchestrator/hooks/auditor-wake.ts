@@ -1,0 +1,171 @@
+// hooks/auditor-wake.ts
+// The module's wake of a watching auditor (its watch record, stop-gate.ts, says whom it watches;
+// auditor-watch.ts writes the operator's stop in it).
+// In an auditor's session one timer reads the audited orchestration in this machine's files, never
+// the forge: the round's questions, the store's rows and the host's records of the orchestrator and
+// its agents, its dispatch records. What auditor-causes.ts finds due goes as one wake, and what was
+// told is kept in the store with the session. The launcher's listing, read for a defect alone, is
+// the same rule the orchestrator's own turn end names its defects by.
+import { unstaffedDefects, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+import { defectFindings, idleFinding, openWork, parseMemory, questionFindings, toSay, wakeText, type Rest } from './auditor-causes.ts'
+import { readName } from './guards.ts'
+import { readAsked } from './question.ts'
+import { hostRecordOf, roleOf } from './session-name.ts'
+import { launcherOf } from '../core/orchestration.ts'
+import { listing, liveNames, orchestrationOf, watchedIn, watchRecordPath } from './stop-gate.ts'
+import { chainAgents, parseSessionRow, pidsAsked, sessionKey, sessionRole, storeOf, watchedKey, type SessionRow } from './supervision.ts'
+import { linesOf, projectRecords } from './unattended.ts'
+import { configDir, dataDir, logLine, writeAtomic } from './module-io.ts'
+import { messageOf, type Host, type On } from './host.ts'
+
+// The nouns the wake holds.
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool' | 'ui' | 'settings'>
+
+export const WATCH_TICK_MS = 5 * 60_000
+/** An auditor in a turn of its own, or a reading that failed, is read again this soon. */
+export const WATCH_RETRY_MS = 60_000
+const LIST_MS = 20_000
+
+const read = async ($: Host<'fs'>, path: string): Promise<string> => String(await $.fs.read(path).catch(() => ''))
+
+type Orchestrator = { sessionId: string; row: SessionRow; tty: string; config: string; rest: Rest }
+
+// The live sessions that bear the audited orchestrator's name, two during a succession: each store
+// row whose pid's host record, in the row's own configuration directory, is that session's.
+async function orchestratorsOf($: Held, own: string): Promise<Orchestrator[]> {
+  const dir = `${await storeOf($)}/sessions`
+  const found: Orchestrator[] = []
+  for (const file of await $.fs.list(dir).catch(() => [])) {
+    if (file.kind !== 'file' || file.name.includes('.tmp-')) continue
+    const row = parseSessionRow(await read($, `${dir}/${file.name}`))
+    if (row?.role !== 'orchestrator' || orchestrationOf(row.name) !== own || !row.pid || !row.tty) continue
+    const config = row.config || await configDir($)
+    const record = hostRecordOf(await read($, `${config}/sessions/${row.pid}.json`))
+    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${file.name}`) continue
+    found.push({ sessionId: record.sessionId, row, tty: row.tty, config, rest: { status: record.status, since: record.since } })
+  }
+  return found
+}
+
+// Each orchestrator and the agents of its chain; null when one of the reads failed, since an agent
+// left out could be the one at work.
+async function restsOf($: Held, orchestrators: readonly Orchestrator[]): Promise<Rest[] | null> {
+  const failed: string[] = []
+  const unread = (what: string): void => { failed.push(what) }
+  const rests: Rest[] = []
+  for (const one of orchestrators) {
+    const agents = await chainAgents($, one.tty, one.row.chain_owner ?? null, { config: one.config, pidsOn: pidsAsked($, unread) }, unread)
+    rests.push(one.rest, ...agents.map(agent => ({ status: agent.status, since: agent.since })))
+  }
+  if (failed.length === 0) return rests
+  await logLine($, 'auditor-wake', `rest not judged: ${failed.join('; ')}`)
+  return null
+}
+
+async function recordsOf($: Held, orchestrators: readonly Orchestrator[], own: string): Promise<{ texts: string[]; lines: LedgerLine[] }> {
+  const state = await dataDir($)
+  const records = new Map<string, { text: string; lines: LedgerLine[] }>()
+  for (const one of orchestrators) {
+    for (const record of await linesOf($, await projectRecords($, state, one.sessionId, own), own)) records.set(record.path, record)
+  }
+  const all = [...records.values()]
+  return { texts: all.map(record => record.text), lines: all.flatMap(record => record.lines) }
+}
+
+// The defect rows nobody is on, the launcher's listing read only when a row may be one; null when it is unread.
+async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[] }, now: number): Promise<ReadyRow[] | null> {
+  if (unstaffedDefects({ ...records, live: new Set(), now }).length === 0) return []
+  const listed = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: LIST_MS }).catch(() => null)
+  if (listed?.exitCode === 0) return unstaffedDefects({ ...records, live: liveNames(listing(String(listed.stdout ?? ''))), now })
+  await logLine($, 'auditor-wake', "defects not read: the launcher's listing unread")
+  return null
+}
+
+/*
+ * One reading, and how long until the next. Nothing is read for a session that is no auditor or
+ * watches no one, which the operator's stop makes it. An auditor in a turn of its own is read again
+ * a minute later. A wake the host drops throws before anything is marked told.
+ */
+export async function watchTick($: Held, now: number = Date.now()): Promise<number> {
+  const sessionId = await $.session.id()
+  const { tty, pid, name } = await readName($, '', sessionId)
+  if (tty === null || roleOf(name) !== 'auditor') return WATCH_TICK_MS
+  const audited = watchedIn(await read($, watchRecordPath(await dataDir($), tty)))
+  const own = orchestrationOf(audited)
+  if (audited === null || own === null) return WATCH_TICK_MS
+  if (pid && hostRecordOf(await read($, `${await configDir($)}/sessions/${pid}.json`))?.status === 'busy') return WATCH_RETRY_MS
+  const path = `${await storeOf($)}/${watchedKey(sessionId)}`
+  const memory = parseMemory(await read($, path))
+  const findings = questionFindings(await readAsked($), audited, now)
+  let seen = memory.seen
+  const orchestrators = await orchestratorsOf($, own)
+  if (orchestrators.length === 0) await logLine($, 'auditor-wake', `${audited}: no live session read here, its rest and defects not judged`)
+  else {
+    const records = await recordsOf($, orchestrators, own)
+    const rests = await restsOf($, orchestrators)
+    const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines), now)
+    if (rest !== null) findings.push(rest)
+    const defects = await defectsOf($, records, now)
+    if (defects !== null) {
+      const standing = defectFindings(defects, memory.seen, now)
+      findings.push(...standing.findings)
+      seen = standing.seen
+    }
+  }
+  const { due, told } = toSay(findings, memory.told, now)
+  if (due.length > 0) {
+    const taken: unknown = await $.prompt.submit({ text: wakeText(audited, due) })
+    if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
+    await logLine($, 'auditor-wake', `woken on ${due.map(finding => finding.key).join(', ')}`)
+  }
+  await writeAtomic($, path, `${JSON.stringify({ told, seen })}\n`)
+  return WATCH_TICK_MS
+}
+
+/** The one timer armed, and the session it was armed for. */
+type Arming = { armed: { sessionId: string; timer: unknown } | null }
+
+// One timer, armed again after each reading, so a slow one never overlaps the next.
+function arm($: Held, memory: Arming, sessionId: string, delay: number): void {
+  const mine = { sessionId, timer: undefined as unknown }
+  memory.armed = mine
+  mine.timer = $.clock.after(delay, async () => {
+    if (memory.armed !== mine) return
+    let next = WATCH_RETRY_MS
+    try {
+      next = await watchTick($)
+    } catch (err) {
+      await logLine($, 'auditor-wake', messageOf(err))
+    }
+    if (memory.armed === mine) arm($, memory, sessionId, next)
+  })
+}
+
+// Armed at the start too: a module reloaded under a resting auditor sees no turn end of its own.
+async function armAuditor($: Held, memory: Arming): Promise<void> {
+  try {
+    const sessionId = await $.session.id()
+    if (memory.armed?.sessionId === sessionId || await sessionRole($, sessionId) !== 'auditor') return
+    arm($, memory, sessionId, WATCH_TICK_MS)
+  } catch (err) {
+    await logLine($, 'auditor-wake', `not armed: ${messageOf(err)}`)
+  }
+}
+
+export function register(on: On<Held>): void {
+  const memory: Arming = { armed: null }
+  on('session.start', {}, async ($, e, next) => {
+    await armAuditor($, memory)
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'auditor-wake', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+  on('turn.complete', {}, async ($, e, next) => {
+    if (!e.agentId) await armAuditor($, memory)
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'auditor-wake', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+}

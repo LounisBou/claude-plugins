@@ -33,7 +33,7 @@ Python launcher.
 | File | Root | Writers | Discipline |
 |---|---|---|---|
 | `store/sessions/<id>` | module | the session's own hooks (measure, usage); any reader removes a dead row | one writer, one rename |
-| `store/gates/<id>`, `store/successors/<id>` | module | the session's own hooks | one writer, one rename |
+| `store/gates/<id>`, `store/successors/<id>`, `store/watched/<id>` | module | the session's own hooks | one writer, one rename |
 | `store/rows/<id>`, `store/answered/<id>` | module | written by earlier releases only (a row's last send, an answer taken by peer); removed with the session's row | none of this release writes them |
 | `store/remote-rows/<name>` | module | the coordinator's pull (`keepRemoteRow`), which keeps a row read over ssh only when newer than the one held; any reader removes a row whose update time is read and past a day, and leaves one it cannot read | one rename under `<name>.lock`; a reader removes a row met stale only after reading it again, still stale, under that lock |
 | `left-rows/<name>.json` | data | the orchestrator's own hooks, at each turn's end and start (`leaveOwnRow`), unless the coordinator runs on this machine; removed at its session end when no live session of that name runs (`forgetLeftRow`); stamped again on the inbox timer once older than `ROW_REFRESH_MS` (`refreshLeftRow`) | replaced whole, one rename; read over ssh by the coordinator's pull (`hooks/remote-pull.ts`) |
@@ -44,6 +44,8 @@ Python launcher.
 | `store/remote/<name>` | module | sessions of the earlier releases; read only, for a name `store/remote-rows/` has no file of, while its row is within a day | none of this release writes or removes it |
 | `round/<id>.json` | data | the hooks of every session (sender, pane, delivery, successor move); the coordinator's `settle` (hooks too), `round-archive` and `succession.sh takeover` | read-modify-write under the entry's lock |
 | `store/waits/<id>` | module | the session's own relay; the coordinator's hooks and its `settle`, forgetting a fingerprint | under the file's lock; a write merged with what another process changed since this one read it (`mergeWait`) |
+| `auditors/<tty>.json` | data | the launcher, at an auditor given a tab: its placement (`session`, `launcher`), which `move` reads | replaced whole, one rename |
+| `auditors/<tty>.watch.json` | data | the launcher at every auditor spawn, on its host's tty (`audited`, copied to a successor with `stopped`); the auditor's own hooks, adding `stopped` at the operator's command | the launcher: one rename, before the session's first turn; the hooks: under core's lock |
 | `chains/<tty>.jsonl` | data | every launcher process (spawn, close, move, takeover) | read-modify-write under the chain's lock (`chain_change`), a unique temporary name |
 | `round-woken.json` | data | the coordinator's hooks (two at a succession) | ids added under the file's lock, the list read again first |
 | `store/coordinator-learnt` | module | written by earlier releases only: the last coordinator a peer message taught | read by no route of this release |

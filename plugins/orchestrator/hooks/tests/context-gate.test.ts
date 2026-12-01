@@ -35,6 +35,11 @@ test('an auditor with work in hand past the gate goes on, and hands over only on
   expect(roleLine('auditor')).not.toContain('succeed')
 })
 
+test('an auditor past the gate with its report to write goes on watching after it, never told to stop', () => {
+  expect(roleLine('auditor')).toContain('write the one report with what you have read, then go on watching.')
+  expect(roleLine('auditor')).not.toContain('and stop')
+})
+
 test("the auditor's brief is named openably, from any cwd", () => {
   // An auditor's cwd is the audited repo, not the checkout, so the line carries
   // the plugin root the host sets; a trailing slash on the root changes nothing.

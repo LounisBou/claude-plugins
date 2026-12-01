@@ -1,0 +1,125 @@
+// hooks/tests/auditor-causes.test.ts
+// What wakes a watching auditor, over plain values: a question of its orchestrator left open, the
+// whole orchestration at rest with open work, a defect with no agent nor date; each said once, then
+// again an hour later while it stands.
+import { expect, test } from 'claude-code/testing'
+import {
+  DEFECT_MS, IDLE_MS, QUESTION_MS, REMIND_MS,
+  defectFindings, idleFinding, openWork, parseMemory, questionFindings, toSay, wakeText,
+} from '../auditor-causes.ts'
+import { parseAsked, type Asked } from '../question.ts'
+import { ledgerLineOf } from '../../core/pr-ledger.ts'
+
+const NOW = Date.parse('2026-12-01T10:00:00Z')
+const ago = (ms: number) => new Date(NOW - ms).toISOString()
+
+const asked = (over: Record<string, unknown> = {}): Asked => {
+  const entry = parseAsked(JSON.stringify({
+    v: 2, id: 'q-1', sender: { session: 's-orch', name: 'Orch: billing [a1]', role: 'orchestrator', machine: 'box' },
+    subject: 'a third round', context: 'c', ask: 'Which?', choices: [], recommended: null, why: null,
+    blocks: 'the merge', status: 'open', at: ago(QUESTION_MS), answer: null, seq: 1, ...over,
+  }))
+  if (entry === null) throw new Error('no asked entry')
+  return entry
+}
+
+// --- a question left open -------------------------------------------------------------------
+
+test('a question of the audited orchestrator wakes once open for the bound, not before', () => {
+  const found = questionFindings([asked()], 'Orch: billing', NOW)
+  expect(found.map(f => f.key)).toEqual(['question:q-1'])
+  for (const part of ['q-1', 'a third round', '15 min']) expect(found[0]?.text).toContain(part)
+  expect(questionFindings([asked({ at: ago(QUESTION_MS - 1000) })], 'Orch: billing', NOW)).toEqual([])
+})
+
+test('no wake for another orchestration\'s question, a settled one, one he claimed in its tab, or another machine\'s replica', () => {
+  const others = [
+    asked({ sender: { session: 's', name: 'Orch: other', role: 'orchestrator', machine: 'box' } }),
+    asked({ status: 'answered' }),
+    asked({ claimed: { typed: 'A', at: ago(0) } }),
+    asked({ origin: { machine: 'far', address: 'x' } }),
+  ]
+  expect(questionFindings(others, 'Orch: billing', NOW)).toEqual([])
+})
+
+// --- the orchestration at rest --------------------------------------------------------------
+
+const idle = (since: number) => ({ status: 'idle' as const, since })
+
+test('the orchestration at rest wakes once every session has been idle for the bound, with open work', () => {
+  const found = idleFinding([idle(NOW - 2 * IDLE_MS), idle(NOW - IDLE_MS)], ['row 3', 'acme/app#5'], NOW)
+  expect(found?.key).toBe(`idle:${NOW - IDLE_MS}`)
+  for (const part of ['20 min', 'row 3', 'acme/app#5']) expect(found?.text).toContain(part)
+})
+
+test('no rest while one session is busy, rested too shortly, unread or with no instant; none without open work, nor with no session read', () => {
+  const old = idle(NOW - 2 * IDLE_MS)
+  expect(idleFinding([old, { status: 'busy', since: NOW - 2 * IDLE_MS }], ['row 3'], NOW)).toBeNull()
+  expect(idleFinding([old, idle(NOW - IDLE_MS + 1000)], ['row 3'], NOW)).toBeNull()
+  expect(idleFinding([old, { status: null, since: NOW - 2 * IDLE_MS }], ['row 3'], NOW)).toBeNull()
+  expect(idleFinding([old, { status: 'idle' }], ['row 3'], NOW)).toBeNull()
+  expect(idleFinding([old], [], NOW)).toBeNull()
+  expect(idleFinding([], ['row 3'], NOW)).toBeNull()
+})
+
+test('open work is an open row with an agent and an open pull request line; a deferred or closed row and a parked line are none', () => {
+  const rows = [
+    { id: 1, state: 'open', agent: 'Agent: one' },
+    { id: 2, state: 'open' },
+    { id: 3, state: 'closed', agent: 'Agent: three' },
+    { id: 4, state: 'open', agent: 'Agent: four', deferred: 'later, 2026-11-30' },
+  ].map(row => JSON.stringify(row)).join('\n')
+  const lines = [
+    ledgerLineOf({ repo: 'acme/app', pr: 5, status: 'waiting', on: 'CI' }, new Date(NOW)),
+    ledgerLineOf({ repo: 'acme/app', pr: 6, status: 'parked', ruling: 'not now' }, new Date(NOW)),
+  ]
+  expect(openWork([`${rows}\nnot json`], lines)).toEqual(['row 1', 'acme/app#5'])
+})
+
+// --- a defect nobody is on ------------------------------------------------------------------
+
+const DEFECT = { id: 12, keyword: 'LOSTWAKE', subject: 'a wake is lost' }
+
+test('a defect wakes only if still there the bound after its first reading', () => {
+  const first = defectFindings([DEFECT], {}, NOW)
+  expect(first.findings).toEqual([])
+  expect(defectFindings([DEFECT], first.seen, NOW + DEFECT_MS - 1000).findings).toEqual([])
+  const later = defectFindings([DEFECT], first.seen, NOW + DEFECT_MS)
+  expect(later.findings.map(f => f.key)).toEqual(['defect:12:LOSTWAKE'])
+  expect(later.findings[0]?.text).toContain('LOSTWAKE (row 12)')
+})
+
+test('a defect that left and came back starts its bound again', () => {
+  const first = defectFindings([DEFECT], {}, NOW)
+  const gone = defectFindings([], first.seen, NOW + 1000)
+  expect(gone.seen).toEqual({})
+  expect(defectFindings([DEFECT], gone.seen, NOW + DEFECT_MS).findings).toEqual([])
+})
+
+// --- once per key, then an hourly reminder --------------------------------------------------
+
+test('a finding is said once, again an hour later while it stands; a key told long ago is forgotten', () => {
+  const finding = { key: 'question:q-1', text: 't' }
+  const first = toSay([finding], {}, NOW)
+  expect(first.due).toEqual([finding])
+  expect(toSay([finding], first.told, NOW + REMIND_MS - 1000).due).toEqual([])
+  expect(toSay([finding], first.told, NOW + REMIND_MS).due).toEqual([finding])
+  expect(toSay([], first.told, NOW + REMIND_MS).told).toEqual({})
+})
+
+test('a finding that vanishes for one reading is not said again within the hour', () => {
+  const finding = { key: 'defect:12:LOSTWAKE', text: 't' }
+  const first = toSay([finding], {}, NOW)
+  const missed = toSay([], first.told, NOW + 1000)
+  expect(toSay([finding], missed.told, NOW + 2000).due).toEqual([])
+})
+
+test('the wake names the orchestrator, every finding, and asks that each be sent to it in the turn', () => {
+  const text = wakeText('Orch: billing', [{ key: 'a', text: 'first one' }, { key: 'b', text: 'second one' }])
+  for (const part of ['[module]', 'Orch: billing', 'first one', 'second one', 'in this turn']) expect(text).toContain(part)
+})
+
+test('what was told and first seen reads back; anything else reads as nothing', () => {
+  expect(parseMemory(JSON.stringify({ told: { a: 1, b: 'x' }, seen: { c: 2 } }))).toEqual({ told: { a: 1 }, seen: { c: 2 } })
+  for (const text of ['', 'no json', '[]', '{"told":3}']) expect(parseMemory(text)).toEqual({ told: {}, seen: {} })
+})

@@ -58,15 +58,13 @@ by type, time in gates against producing); **the previous proposals** (each acce
 « keep » or « undo »); **the proposals**, each with the figure that
 will check it next time.
 
-## 4. The end
+## 4. After the report
 
-Tell the operator, in this tab, and the session that launched you, the report's path, verdict and cost. Then
-answer his questions and keep watching (§2); a question of yours for him is one `ask` call. The session that launched you closes this tab on his word; if you succeed, your successor's too.
+Tell the operator, in this tab, and the session that launched you, the report's path, verdict and cost.
+Then watch the orchestrator you audit (§2) until he types `/orchestrator:audit-stop` here: the module wakes you
+on what it leaves standing, so run no watch of your own for it; a question of yours for him is one `ask` call.
 
-Kept on to watch something, you watch through one background command that ends only on a
-finding (`until <a check that prints a line>; do sleep 600; done`), never a check in your own turns.
-
-Kept on past the report, at your gate you tell him, go on and succeed only on his word, by the
+At your gate you tell him, go on and succeed only on his word, by the
 « Standing context » of `{{SUCCESSION_TEMPLATE}}`, read then, its placeholders being: the launcher
 `{{ITERM_AGENT_SH}}`, `brief.sh` `{{BRIEF_SH}}`, the repository `{{REPOSITORY}}`, the report
 {{REPORT_PATH}}.
