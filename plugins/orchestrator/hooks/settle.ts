@@ -93,7 +93,7 @@ export function planAsked(entry: Fields, request: SettleRequest, me: Me, at: str
   // A replica (remote-asked.ts) is settled by its owner: the answer goes there, its seq the owner's.
   if (entry['origin'] !== undefined) {
     return {
-      entry: { ...entry, status: answered ? 'answered' : 'withdrawn', answer, delivery: { state: 'pending', at, attempts: 0 } },
+      entry: { ...entry, status: answered ? 'answered' : 'withdrawn', answer, delivery: { state: 'pending', at, attempts: 0, seq: Number(entry['seq'] ?? 0) } },
       asker: { ...asker, remote: true }, deliver: 'remote', answeredBy: null, answerWords: request.text, relayed: false, told: false,
     }
   }
@@ -165,7 +165,7 @@ export function planPane(entry: Fields, text: string, me: Me, at: string): Plan 
     { entry: written, asker, deliver, answeredBy: deliver === 'remote' ? null : 'pane', answerWords: text, relayed: false, told: false }
   )
   return entry['origin'] !== undefined
-    ? close({ ...entry, status: 'answered', answer, delivery: { state: 'pending', at, attempts: 0 } }, 'remote')
+    ? close({ ...entry, status: 'answered', answer, delivery: { state: 'pending', at, attempts: 0, seq: Number(entry['seq'] ?? 0) } }, 'remote')
     : close({ ...entry, status: 'answered', answer, seq: Number(entry['seq'] ?? 0) + 1 }, asker.session !== '' && asker.session === me.session ? 'own' : 'now')
 }
 

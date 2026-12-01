@@ -81,9 +81,10 @@ export type Asked = AskFields & {
    * addresses it was sent to, none of them taken again once it failed; sent again after a failure;
    * failed, then cleared by the operator in the pane, drawn and sent no more. `dropped`: the answer
    * given here that an open push took off a replica after the failure, whose words its close is
-   * compared with.
+   * compared with. `seq`: the replica's when its answer was given; an acknowledgment below it is an
+   * earlier answer's.
    */
-  delivery?: { state: 'pending' | 'sent' | 'delivered' | 'failed'; at: string; attempts: number; reason?: string; refused?: { to: string; sends: number }; tried?: string[]; again?: true; cleared?: string; dropped?: { text: string; at: string } }
+  delivery?: { state: 'pending' | 'sent' | 'delivered' | 'failed'; at: string; attempts: number; reason?: string; refused?: { to: string; sends: number }; tried?: string[]; again?: true; cleared?: string; dropped?: { text: string; at: string }; seq?: number }
   /** A replica (remote-asked.ts): the owner's machine, and the address its last push came from, or the one the host's listing gave since. */
   origin?: { machine: string; address: string }
   /** On the owner's machine: the push of this `seq` to the coordinator on another machine, and how it went; `unreached`, its last send reached nobody. */
@@ -189,11 +190,12 @@ function deliveryOf(read: unknown): Asked['delivery'] | null {
   const [at, attempts] = [read['at'], read['attempts']]
   const extra = texts(read, ['reason', 'cleared'] as const)
   const refused = read['refused'] === undefined ? undefined : refusedOf(read['refused'])
-  const tried = read['tried']
+  const [tried, seq] = [read['tried'], read['seq']]
   if (tried !== undefined && !(Array.isArray(tried) && tried.every(isText))) return null
+  if (seq !== undefined && !isCount(seq)) return null
   const dropped = read['dropped'] === undefined ? undefined : droppedOf(read['dropped'])
   return state !== undefined && isText(at) && isCount(attempts) && extra !== null && refused !== null && dropped !== null
-    ? { state, at, attempts, ...extra, ...(refused !== undefined ? { refused } : {}), ...(tried !== undefined ? { tried } : {}), ...(read['again'] === true ? { again: true as const } : {}), ...(dropped !== undefined ? { dropped } : {}) }
+    ? { state, at, attempts, ...extra, ...(refused !== undefined ? { refused } : {}), ...(tried !== undefined ? { tried } : {}), ...(read['again'] === true ? { again: true as const } : {}), ...(dropped !== undefined ? { dropped } : {}), ...(seq !== undefined ? { seq } : {}) }
     : null
 }
 

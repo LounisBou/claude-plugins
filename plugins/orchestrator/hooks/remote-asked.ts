@@ -494,9 +494,10 @@ export async function receiveReplyAck($: Held, from: string | null, fromName: st
         && !(from !== null && fromName !== null && !DELIVERY_ADDRESS.test(now.origin.address) && bare(fromName) === bare(now.sender.name))
       if (foreign) return undefined
       const state = now?.delivery?.state
-      // A failure said « already answered » stays: the owner's close held other words, so a plain
-      // acknowledgment after it is an earlier reply's.
+      // A failure said « already answered » stays: the owner's close held other words.
       if (now === null || now.origin === undefined || (state !== 'pending' && state !== 'sent' && state !== 'failed') || (state === 'failed' && now.delivery!.reason === ALREADY_ANSWERED && !ack.already)) return undefined
+      // A question reopened takes its next answer at a newer seq: the first one's acknowledgment is not its own.
+      if (ack.seq < (now.delivery!.seq ?? 0)) return undefined
       const { reason: _reason, refused: _refused, ...delivery } = now.delivery!
       taken = true
       const at = new Date().toISOString()
@@ -623,7 +624,7 @@ export async function sendReply($: Replying, id: string, at?: string): Promise<s
   const refusal = reason === null ? {} : { reason, refused: { to, sends: was.refused?.to === to ? was.refused.sends + 1 : 1 } }
   const delivery = {
     state: 'sent' as const, at: new Date().toISOString(), attempts: moved ? 1 : Math.min(was.attempts + 1, ANSWER_SENDS), ...refusal,
-    tried: [...tried], ...(was.again ? { again: true as const } : {}),
+    tried: [...tried], ...(was.again ? { again: true as const } : {}), ...givenSeq(was),
   }
   try {
     await updateOver(storeIo($), path, current => {
@@ -665,7 +666,7 @@ export async function resendReplies($: Replying, now: number = Date.now()): Prom
       await updateOver(storeIo($), await pathOf($, entry.id), current => {
         const read = current === undefined ? null : parseAsked(current)
         written = read?.delivery?.state === delivery.state && read.delivery.attempts === delivery.attempts
-        const kept = delivery.tried === undefined ? {} : { tried: delivery.tried }
+        const kept = { ...(delivery.tried === undefined ? {} : { tried: delivery.tried }), ...givenSeq(delivery) }
         return written ? `${JSON.stringify({ ...read, delivery: { state: 'failed', at: new Date().toISOString(), attempts: delivery.attempts, reason, ...kept } })}\n` : undefined
       })
       if (!written) continue
@@ -693,7 +694,7 @@ async function sendAgain($: Replying, entry: Asked): Promise<void> {
     const read = current === undefined ? null : parseAsked(current)
     const was = read?.delivery
     written = was?.state === 'failed' && was.at === delivery.at && was.cleared === undefined
-    return written ? `${JSON.stringify({ ...read, delivery: { state: 'pending', at: new Date().toISOString(), attempts: 0, tried: was!.tried ?? [origin.address], again: true } })}\n` : undefined
+    return written ? `${JSON.stringify({ ...read, delivery: { state: 'pending', at: new Date().toISOString(), attempts: 0, tried: was!.tried ?? [origin.address], again: true, ...givenSeq(was!) } })}\n` : undefined
   })
   if (!written) return
   await logLine($, 'question', `the answer to ${entry.id} is sent again to ${entry.sender.name} on ${origin.machine}, at ${live}`)
@@ -711,6 +712,11 @@ async function sendLine($: Host<'env' | 'fs' | 'process' | 'session'>, to: strin
   if (!SSH_ADDRESS.test(to)) return $.session.send({ to, text })
   const reason = await sendOverSsh($, to, text, id)
   return reason === null ? { isDelivered: true } : { isDelivered: false, reason }
+}
+
+// The seq a replica's answer was given at, kept by every delivery rebuilt for it.
+function givenSeq(was: NonNullable<Asked['delivery']>): { seq?: number } {
+  return was.seq === undefined ? {} : { seq: was.seq }
 }
 
 // A delivery written delivered, the refusal it kept dropped, as an acknowledgment writes it.
