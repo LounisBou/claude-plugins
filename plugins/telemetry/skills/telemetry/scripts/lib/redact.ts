@@ -271,9 +271,18 @@ export const PATTERNS: readonly Pattern[] = [
   },
 ]
 
-/** The patterns of the operator's ~/.env: its values, and assignments of its keys. */
+// A key that names who logs in, not what proves it: its value alone is no secret, and an account
+// name is also an organisation's, so hiding it everywhere erased every repository of that owner
+// (`[REDACTED:env]fr/<repo>`, 676 events of one machine in a day). Its assignment is still hidden.
+const LOGIN_KEY = /(?:^|_)(?:LOGIN|USER|USERNAME)$/i
+
+/**
+ * The patterns of the operator's ~/.env: its values, and assignments of its keys. The value of a
+ * login key is hidden only where another key holds the same value.
+ */
 export function envPatterns(secrets: EnvSecrets): Pattern[] {
-  const values = [...secrets.values()].filter(value => value.length >= ENV_VALUE_MIN).sort((a, b) => b.length - a.length)
+  const hidden = new Set([...secrets].filter(([key]) => !LOGIN_KEY.test(key)).map(([, value]) => value))
+  const values = [...hidden].filter(value => value.length >= ENV_VALUE_MIN).sort((a, b) => b.length - a.length)
   const keys = [...secrets].filter(([key, value]) => value.length >= ENV_VALUE_MIN && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)).map(([key]) => key)
   const patterns: Pattern[] = []
   if (values.length > 0) patterns.push(byRegex('env', new RegExp(values.map(escape).join('|'), 'g')))

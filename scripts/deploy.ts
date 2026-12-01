@@ -347,33 +347,41 @@ function repointAll(host: Host, dir: string, config: string): void {
   if (failures.length > 0) throw new Error(`${failures.join('; ')}: run npm run deploy again`)
 }
 
-/** The status bar's launcher in a tree, and where the bar's installer puts its copy in a configuration directory. */
-const LAUNCHER_IN_TREE = join('plugins', 'statusbar', 'statusline', 'launcher.sh')
-const LAUNCHER_IN_CONFIG = join('statusbar', 'statusline.sh')
+/**
+ * The status bar's files in a tree, and where the bar's installer puts its copy of each in a configuration
+ * directory: the launcher `settings.json` runs, and the script it falls back on when it finds no installed plugin.
+ */
+const BAR_COPIES = [
+  { what: 'launcher', tree: join('plugins', 'statusbar', 'statusline', 'launcher.sh'), config: join('statusbar', 'statusline.sh') },
+  { what: 'fallback', tree: join('plugins', 'statusbar', 'statusline', 'statusline.sh'), config: join('statusbar', 'statusline-core.sh') },
+] as const
 
 /**
- * Writes the launcher of the tree at `dir` over the copy the status bar's installer left in each configuration
- * directory sharing the plugins, where that copy exists and differs: `settings.json` runs the copy, which no
- * plugin update reaches. Written through a link to its target, atomically, mode 755; a file already equal is
+ * Writes the launcher and the fallback script of the tree at `dir` over the copies the status bar's installer
+ * left in each configuration directory sharing the plugins, where a copy exists and differs: `settings.json`
+ * runs the launcher's copy, which no plugin update reaches, and the fallback's was left at the version of the
+ * installer's last run. Written through a link to its target, atomically, mode 755; a file already equal is
  * not rewritten. One failing configuration is told on stderr and does not hold back the others.
  */
 function refreshLaunchers(paths: Paths, dir: string, io: Io): void {
-  try {
-    const wanted = readText(join(dir, LAUNCHER_IN_TREE))
-    if (wanted === undefined) return
-    for (const config of sharingConfigs(paths.config)) {
-      try {
-        const copy = realOf(join(config, LAUNCHER_IN_CONFIG))
-        if (copy === undefined || readText(copy) === wanted) continue
-        writeAtomic(copy, wanted, 0o755)
-        chmodSync(copy, 0o755)
-        io.out(`deploy: refreshed the status line launcher ${copy}`)
-      } catch (error) {
-        io.err(`deploy: the status line launcher of ${config} was not refreshed: ${error instanceof Error ? error.message : String(error)}`)
+  for (const { what, tree, config: place } of BAR_COPIES) {
+    try {
+      const wanted = readText(join(dir, tree))
+      if (wanted === undefined) continue
+      for (const config of sharingConfigs(paths.config)) {
+        try {
+          const copy = realOf(join(config, place))
+          if (copy === undefined || readText(copy) === wanted) continue
+          writeAtomic(copy, wanted, 0o755)
+          chmodSync(copy, 0o755)
+          io.out(`deploy: refreshed the status line ${what} ${copy}`)
+        } catch (error) {
+          io.err(`deploy: the status line ${what} of ${config} was not refreshed: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
+    } catch (error) {
+      io.err(`deploy: the status line ${what} was not refreshed: ${error instanceof Error ? error.message : String(error)}`)
     }
-  } catch (error) {
-    io.err(`deploy: the status line launcher was not refreshed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 

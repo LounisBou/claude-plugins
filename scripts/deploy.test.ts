@@ -102,6 +102,7 @@ function fake(now = Date.UTC(2026, 0, 20)): Fake {
         if (self.launcher !== undefined) {
           mkdirSync(join(into, 'plugins', 'statusbar', 'statusline'), { recursive: true })
           writeFileSync(join(into, 'plugins', 'statusbar', 'statusline', 'launcher.sh'), self.launcher)
+          writeFileSync(join(into, 'plugins', 'statusbar', 'statusline', 'statusline.sh'), `core of ${self.launcher}`)
         }
       },
       smoke: dir => {
@@ -321,6 +322,21 @@ describe('the status line launcher', () => {
     assert.equal(statSync(copy).mode & 0o777, 0o755)
     assert.equal(readFileSync(join(config, 'settings.json'), 'utf8'), '{"statusLine":{}}')
     assert.deepEqual(box.out.filter(line => line.includes('launcher')), [`deploy: refreshed the status line launcher ${realpathSync(copy)}`])
+  })
+
+  // Seen 2026-11-30 on three machines: the fallback copy differed from the shipped script from its line 185 on.
+  it('has its fallback script replaced the same way, where the installer left one', () => {
+    const box = sandbox()
+    const config = box.env['CLAUDE_CONFIG_DIR'] ?? ''
+    installedLauncher(config, 'new\n')
+    const core = join(config, 'statusbar', 'statusline-core.sh')
+    writeFileSync(core, 'stale\n', { mode: 0o644 })
+    const f = fake()
+    f.launcher = 'new\n'
+    assert.equal(deploy(box, f.host), 0)
+    assert.equal(readFileSync(core, 'utf8'), 'core of new\n')
+    assert.equal(statSync(core).mode & 0o777, 0o755)
+    assert.deepEqual(box.out.filter(line => line.includes('status line')), [`deploy: refreshed the status line fallback ${realpathSync(core)}`])
   })
 
   it('is left alone in a configuration where the bar is not installed, and settings.json is never written', () => {
