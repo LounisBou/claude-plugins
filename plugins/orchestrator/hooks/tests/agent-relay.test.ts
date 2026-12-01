@@ -1527,6 +1527,36 @@ test('a stop in the transcript whose first try read no name is sent once after a
   expect(fx.sent.map(s => s.text)).toEqual([STOPPED])
 })
 
+// Set aside at the merge of the retried relay, 2026-11-28: a first read that failed was read again after a new turn,
+// and that turn's own stop left twice, once under each turn's key.
+test("a stop whose first read failed is not read again after a new turn: that turn's own stop leaves once", async () => {
+  const chains = mounted()
+  const fx = retrying({ walk: 'agent' })
+  const tail = stopInTranscript(fx)
+  const { process } = fx.dollar
+  const run = process.run
+  let refuse = true
+  let unread = true
+  process.run = async (argv, init) => {
+    if (unread && argv[0] === 'tail') {
+      unread = false
+      throw new Error('tail refused')
+    }
+    if (refuse && argv[0] === 'sh' && argv[2] === 'ps -o ppid=,tty= -p $$') {
+      refuse = false
+      throw new Error(`still running after ${init?.timeoutMs} ms`)
+    }
+    return run(argv, init)
+  }
+  await drive(chains, 'turn.complete', fx.dollar, { reason: 'error', isAborted: false, turnId: 'turn-9' })
+  expect(fx.sent).toEqual([])
+  await drive(chains, 'turn.start', fx.dollar, {})
+  tail.text = `${JSON.stringify({ type: 'assistant', isApiErrorMessage: true, message: { model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded.' }] } })}\n`
+  await drive(chains, 'turn.complete', fx.dollar, { reason: 'error', isAborted: false, turnId: 'turn-10' })
+  while (await fx.fire()) { /* every try left */ }
+  expect(fx.sent.map(s => s.text)).toEqual([`[module] ${AGENT} stopped: API error — 529 Overloaded.`])
+})
+
 test('a try of a state another try delivered while it read its facts sends nothing', async () => {
   const chains = mounted()
   const fx = retrying()
