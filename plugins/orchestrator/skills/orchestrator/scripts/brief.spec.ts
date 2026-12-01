@@ -78,7 +78,7 @@ test('phase: the brief is printed from the row, the plan and the spec goals.md n
   const brief = readFileSync(path, 'utf8')
   assert.ok(brief.startsWith('# app — Phase 2: the routes\n'))
   assert.ok(!/^Mode:/m.test(brief), 'no mode line')
-  for (const part of ['Row: 2 API: routes — note: reuse the router\n', `Spec: \`${w.spec}\`\n`, `Plan: \`${w.plan}\``, `Checkout: \`${w.worktree}\``,
+  for (const part of ['Row: 2 API: routes — note: reuse the router\n', `Spec: \`${w.spec}\`\n`, `Plan: \`${w.plan}\` — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.\n`, `Checkout: \`${w.worktree}\``,
     'Branch: `feat/routes`, from `origin/main`, which stood at abc123def456', 'Tier: standard\n', `Orchestrator: \`${ORCH}\``, `Report: ${join(w.briefs, 'report-routes.md')}\n`])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
   assert.ok(!brief.includes('Scope from the orchestrator'))
@@ -87,6 +87,25 @@ test('phase: the brief is printed from the row, the plan and the spec goals.md n
   assert.ok(!brief.includes('orchestrator:lens'), 'no lens reader in the brief')
   assert.deepEqual(lintOf(brief), [])
   assert.ok(brief.length < 5000, `a short brief: ${brief.length} characters`)
+})
+
+// His decision of 2026-12-01: the scope of a correction is the defect reported, nothing more. A few-line fix had been given
+// a plan of five rules and grew to about 323 lines.
+test('phase without --plan: a reported defect is dispatched on its row alone, with no plan and no spec owed', () => {
+  const w = world({ 'rev-parse --short=12 origin/main': 'abc123def456' })
+  writeFileSync(join(w.briefs, 'goals.md'), '# Goals\n')
+  const args = ['phase', '--record', w.record, '--row', '2', '--worktree', w.worktree, '--branch', 'fix/routes', '--orchestrator', ORCH, '--out', join(w.briefs, 'fix.md'), '--repo', 'acme/app']
+  assert.equal(w.run(...args), 0)
+  const brief = readFileSync(join(w.briefs, 'fix.md'), 'utf8')
+  assert.ok(brief.startsWith('# app — API: routes\n'))
+  for (const part of ['Row: 2 API: routes — note: reuse the router\n', 'Spec: none\n',
+    'Plan: none — the row is your whole scope: the defect it names, its fix and the test that fails without the fix, nothing beyond.\n', 'Read the row, the repository\'s own instructions'])
+    assert.ok(brief.includes(part), `the brief holds ${part}`)
+  assert.ok(!/\{\{[A-Z_]+\}\}/.test(brief))
+  assert.deepEqual(lintOf(brief), [])
+  // A heading of a plan that is not given is refused.
+  assert.equal(w.run(...args.slice(0, -4), '--out', join(w.briefs, 'fix2.md'), '--phase', 'Phase 2'), 2)
+  assert.equal(w.err.at(-1), 'brief: phase: --phase names a heading of --plan, and none is given\n')
 })
 
 test('phase: the scope, the base and the spec given replace what the state says', () => {

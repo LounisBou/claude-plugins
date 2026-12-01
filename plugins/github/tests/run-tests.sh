@@ -2444,6 +2444,20 @@ gate8 shape "$PULL8" '{"state":"success","statuses":[{"context":"ci/legacy","sta
 check "pr-gate answers repo, pr, state, draft, head, labels, commits and ci" \
   "acme/thing 12 open False $GATEHEAD Not Ready|bug 3 SUCCESS 2" \
   "$(gh8 pr-gate 12 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["repo"], d["pr"], d["state"], d["draft"], d["head"], "|".join(d["labels"]), d["commits"], d["ci"]["result"], d["ci"]["total"])')"
+check "pr-gate answers the lines the diff changes, and none when the pull request says no size" "37|absent" \
+  "$(gate8 size "${PULL8%\}},\"additions\":30,\"deletions\":7}" '{"state":"success","statuses":[]}' '{"total_count":0,"check_runs":[]}'; gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["changed"])')|$(gate8 shape "$PULL8" '{"state":"success","statuses":[{"context":"ci/legacy","state":"success"}]}' '{"total_count":1,"check_runs":[{"name":"test","status":"completed","conclusion":"success"}]}'; gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("changed", "absent"))')"
+# Seen 2026-12-01 on 18 pull requests of one project: tests were more than half of each diff, and a line count that held
+# them let one of the 18 into the light lane. The size the gate reads is the diff outside its tests and lock files.
+PULL8BIG="${PULL8%\}},\"additions\":300,\"deletions\":20,\"changed_files\":4}"
+gate8 files "$PULL8BIG" '{"state":"success","statuses":[]}' '{"total_count":0,"check_runs":[]}'
+printf '%s' '[{"filename":"src/a.ts","additions":40,"deletions":5},{"filename":"tests/unit/a.test.ts","additions":150,"deletions":5},{"filename":"src/a.spec.ts","additions":50,"deletions":5},{"filename":"bun.lock","additions":60,"deletions":5}]' > "$F8/GET_repos_acme_thing_pulls_12_files__per_page=100.json"
+check "pr-gate counts a diff past the light lane's lines outside its tests and lock files" "45" \
+  "$(gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["changed"])')"
+gate8 nofiles "$PULL8BIG" '{"state":"success","statuses":[]}' '{"total_count":0,"check_runs":[]}'
+check "pr-gate counts the diff whole when its files cannot be read, or are not all listed" "320|320" \
+  "$(gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["changed"])')|$(printf '%s' '[{"filename":"src/a.ts","additions":40,"deletions":5}]' > "$F8/GET_repos_acme_thing_pulls_12_files__per_page=100.json"; gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["changed"])')"
+gate8 shape "$PULL8" '{"state":"success","statuses":[{"context":"ci/legacy","state":"success"}]}' '{"total_count":1,"check_runs":[{"name":"test","status":"completed","conclusion":"success"}]}'
+gh8 pr-gate 12 > /dev/null
 check "pr-gate makes four reads, the check runs and the Actions runs a full page" \
   "GET /repos/acme/thing/pulls/12|GET /repos/acme/thing/commits/$GATEHEAD/status|GET /repos/acme/thing/commits/$GATEHEAD/check-runs?per_page=100|GET /repos/acme/thing/actions/runs?head_sha=$GATEHEAD&per_page=100" \
   "$(python3 -c 'import json,sys; print("|".join(json.loads(l)["method"] + " " + json.loads(l)["path"] for l in open(sys.argv[1])))' "$F8/sent.jsonl")"

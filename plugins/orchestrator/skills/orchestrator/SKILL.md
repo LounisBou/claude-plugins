@@ -53,7 +53,7 @@ row ending in a pull request.
 6. **Read how an agent works, not only what it says.** The module relays its questions,
    blockers, dialogs, deliveries, gate crossings and long busy turns: act on each; one that needs no action gets no reply. An agent's question or stop is yours; the operator's own, or a dialog whose cause you cannot remove, is his. An agent busy past its bound: read its tree and judge it — progress or churn, how near its gate, the work queued behind it. Real load on a shared machine is stopped at once. Once a pull request merges, wherever it was merged, the module's line names what its agent still holds and the open rows whose blocker or note names it: tell each one's agent in the same turn. A conflict with the base or a check failed at the head (named) is told the same way, once per head: tell that agent to rebase (`references/rebase.md`) or fix the check.
 7. **The fill is measured, never estimated.** Read `/orchestrator:status` before you
-   dispatch. An agent past the gate gets no new phase: rotate it.
+   dispatch. An agent past the gate finishes what it holds and gets no new phase.
 8. **Kill what you start, delete what you build**; what the launcher did not close is proved with `ps` and `ls`. No date or hour is typed from memory: paste
    `date -u +%FT%TZ` or the event's timestamp.
 9. **A question never stops you** (`method:lifecycle`). Launch everything else, before and
@@ -76,7 +76,7 @@ Each file is one moment's: read the file or files the moment names, and no other
 | Planning the phases | `references/phases.md` |
 | Dispatching a row, choosing a tier | `references/brief.md` |
 | Spawning, dispatching, verifying, standing down, closing an agent | `references/agents.md` |
-| Rotating an agent past its gate | `references/rotation.md` |
+| Replacing an agent the host stopped, or stuck | `references/rotation.md` |
 | Handing over | `/orchestrator:succeed`, then `references/succession-predecessor.md` |
 | Taking over | the text `succession.sh takeover` prints, nothing else |
 | His word to stop or hold a succession, either tab | at once `<base>/scripts/succession.sh hold "<his words>"`, then what it prints |

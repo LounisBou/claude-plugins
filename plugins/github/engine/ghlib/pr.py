@@ -3,6 +3,7 @@
 import base64
 import binascii
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -542,6 +543,40 @@ def pr_checks(args):
     }
 
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "readiness.json"), encoding="utf-8") as _fh:
+    _LIGHT = json.load(_fh)["light"]
+_LIGHT_APART = [re.compile(pattern) for pattern in _LIGHT["apart"]]
+# The most files GitHub lists for a pull request on one page: one with more is counted whole.
+_PR_FILES_PAGE = 100
+
+
+def _light_changed(owner, name, pull):
+    """The lines a pull request's diff changes, additions and deletions together, as the light lane of
+    core's readiness contract counts them (`light`): outside its tests and lock files. A diff that fits
+    whole is counted whole, with no further read; a larger one is read file by file, one page. Counted
+    whole too when it holds more files than a page or the files cannot be read. None when the pull
+    request says no size."""
+    additions, deletions = pull.get("additions"), pull.get("deletions")
+    if not isinstance(additions, int) or not isinstance(deletions, int):
+        return None
+    total = additions + deletions
+    files = pull.get("changed_files")
+    if total <= _LIGHT["lines"] or not isinstance(files, int) or files > _PR_FILES_PAGE:
+        return total
+    try:
+        listed = http.rest("GET", "/repos/%s/%s/pulls/%s/files?per_page=%d" % (owner, name, pull.get("number"), _PR_FILES_PAGE))
+    except errors.GhError:
+        return total
+    if not isinstance(listed, list) or len(listed) != files:
+        return total
+    counted = 0
+    for entry in listed:
+        path = str(entry.get("filename") or "")
+        if not any(apart.search(path) for apart in _LIGHT_APART):
+            counted += int(entry.get("additions") or 0) + int(entry.get("deletions") or 0)
+    return counted
+
+
 def pr_gate(args):
     owner, name = repo.owner_repo()
     try:
@@ -574,6 +609,9 @@ def pr_gate(args):
             "ci": _gate_ci(owner, name, pull, sha, statuses, (runs or {}).get("check_runs") or [], reads),
         }
     )
+    changed = _light_changed(owner, name, pull)
+    if changed is not None:
+        gate["changed"] = changed
     # GitHub's mergeability of the head against its base, as the pull request answers it: null while GitHub computes it.
     # Carried only when the answer holds the field, so an answer without it is not read as still computing.
     for key in ("mergeable", "mergeable_state"):

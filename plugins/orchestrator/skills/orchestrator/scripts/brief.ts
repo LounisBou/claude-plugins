@@ -64,8 +64,8 @@ export const NOTES_CAP = 4000
 /** The flags each command takes: required, then optional. */
 const FLAGS: Record<Command, { readonly required: readonly string[]; readonly optional: readonly string[]; readonly paths: readonly string[] }> = {
   phase: {
-    required: ['record', 'row', 'plan', 'worktree', 'branch', 'orchestrator', 'out'],
-    optional: ['base', 'spec', 'report', 'scope', 'repo', 'phase'],
+    required: ['record', 'row', 'worktree', 'branch', 'orchestrator', 'out'],
+    optional: ['plan', 'base', 'spec', 'report', 'scope', 'repo', 'phase'],
     paths: ['record', 'plan', 'worktree', 'out', 'report'],
   },
   rotation: {
@@ -202,12 +202,15 @@ function phaseValues(f: Fields, deps: Deps): Values {
   const found = openRow(f)
   if ('error' in found) return found
   const row = found.row
-  const plan = readText(f['plan'] ?? '')
+  // A defect the operator reported is dispatched on its row alone: no plan, and then no spec is owed.
+  const planned = f['plan'] !== undefined
+  const plan = planned ? readText(f['plan'] ?? '') : ''
   if (plan === undefined) return { error: `no plan file at ${f['plan']}` }
+  if (!planned && f['phase'] !== undefined) return { error: '--phase names a heading of --plan, and none is given' }
   const section = f['phase'] === undefined ? undefined : sectionOf(plan, f['phase'])
   if (f['phase'] !== undefined && section === undefined) return { error: `no heading of ${f['plan']} holds « ${f['phase']} »` }
   const spec = f['spec'] ?? goalsValue(readText(goalsFileOf(f['record'] ?? '')), 'spec')
-  if (spec === '') return { error: `--spec is required: no goals.md beside ${f['record']} names one` }
+  if (planned && spec === '') return { error: `--spec is required: no goals.md beside ${f['record']} names one` }
   const worktree = f['worktree'] ?? ''
   if (!existsSync(worktree)) return { error: `no checkout at ${worktree}` }
   const base = f['base'] ?? 'origin/main'
@@ -217,7 +220,7 @@ function phaseValues(f: Fields, deps: Deps): Values {
   const report = f['report'] ?? join(dirname(out), `report-${basename(out)}`)
   const taken = reportTaken(report, '--report')
   if (taken !== undefined) return { error: taken }
-  const title = section?.heading.replace(HEADING, '$2') ?? /^# +(.+)$/m.exec(plan)?.[1]?.trim() ?? (label || basename(f['plan'] ?? ''))
+  const title = section?.heading.replace(HEADING, '$2') ?? /^# +(.+)$/m.exec(plan)?.[1]?.trim() ?? (label || basename(f['plan'] ?? '') || `row ${f['row']}`)
   // The phase's section and the spec's sections it cites are named, so the agent reads those and not both files whole.
   const cited = section === undefined ? [] : citedSections(section.text, readText(spec) ?? '')
   return {
@@ -225,9 +228,11 @@ function phaseValues(f: Fields, deps: Deps): Values {
     TITLE: title,
     ROW_ID: f['row'] ?? '',
     ROW: `${f['row']} ${label}${note}`,
-    SPEC: `\`${spec}\`${cited.length === 0 ? '' : `, ${cited.map(where).join('; ')}`}`,
-    PLAN: `\`${f['plan'] ?? ''}\`${section === undefined ? '' : `, ${where(section)}`}`,
-    READ: section === undefined ? 'the spec, the plan' : cited.length === 0 ? 'the plan\'s section above, the spec by the sections it names' : 'the plan\'s section and the spec\'s sections above',
+    SPEC: spec === '' || spec === 'none' ? 'none' : `\`${spec}\`${cited.length === 0 ? '' : `, ${cited.map(where).join('; ')}`}`,
+    PLAN: planned
+      ? `\`${f['plan'] ?? ''}\`${section === undefined ? '' : `, ${where(section)}`} — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.`
+      : 'none — the row is your whole scope: the defect it names, its fix and the test that fails without the fix, nothing beyond.',
+    READ: !planned ? 'the row' : section === undefined ? 'the spec, the plan' : cited.length === 0 ? 'the plan\'s section above, the spec by the sections it names' : 'the plan\'s section and the spec\'s sections above',
     SCOPE: f['scope'] === undefined ? '' : `Scope from the orchestrator: ${f['scope']}\n`,
     WORKTREE: worktree,
     BRANCH: f['branch'] ?? '',

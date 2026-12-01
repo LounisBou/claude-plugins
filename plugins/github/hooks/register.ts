@@ -34,7 +34,7 @@ import { isCatchable, observe, OBSERVED, REFUSED, type Refused } from './observe
 import {
   acceptanceOriginRefusal, latestReview, unpinnedMergeRefusal, passOverFailRefusal, reviewAccepted, NOT_READY, PRUNE_DAYS, PRUNE_EVERY_MS, READY, STDIN_REFUSAL, autoMergeRefusal, bashActs, bashPushes,
   carriesReady, ciOnlyMissing, ciUndraft, gateUndraft, ciUndraftLine, createdPr, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
-  gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
+  gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, lightExcuses, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
   kindRefusal, recordKindFor, toolAct, unnamedRepoRefusal, unreadablePrRefusal, unverifiedRefusal,
   COMPUTING_ITEM, LIGHT_CI_ABSENT, computesRepo, namesGhRepo,
@@ -1164,10 +1164,12 @@ async function readPlan($: Mod, repo: string, pr: number): Promise<CheckPlan | u
   }
 }
 
-// The kinds that stand without a record at the head: those the plan excuses, and E2E under the operator's exemption.
+// The kinds that stand without a record at the head: those the plan excuses, E2E under the operator's exemption, and the
+// review and the E2E of a pull request in the light lane.
 async function excusedOf($: Mod, gate: Gate): Promise<Excused> {
   const exempt = await e2eExemptionOf($, gate)
-  return { ...(exempt ? { e2e: exempt } : {}), ...planExcuses(await readPlan($, gate.repo, Number(gate.pr))) }
+  const plan = await readPlan($, gate.repo, Number(gate.pr))
+  return { ...lightExcuses(plan !== undefined, gate), ...(exempt ? { e2e: exempt } : {}), ...planExcuses(plan) }
 }
 
 type Readiness = { gate?: Gate; missing: string[]; carried?: Carried[]; error?: string }

@@ -5,7 +5,7 @@
 // session, and answers the calls.
 
 import { ACCEPTANCE, accepts, isAcceptance, KINDS, kindFor, parsePrRecord, producersOf, SCRIPTED, type Kind, type PrRecord } from '../core/pr-record.ts'
-import { carriesAcross, heldBy, missingEvidence, type Holder } from '../core/readiness.ts'
+import { carriesAcross, heldBy, LIGHT_LINES, missingEvidence, type Holder } from '../core/readiness.ts'
 import { gitSubcommand, innerLine, readCommands, simpleCommands } from '../core/shell.ts'
 import type { Excused } from './check-plan.ts'
 import { IDLE_MAX_MS } from './reconcile.ts'
@@ -54,6 +54,8 @@ export type Gate = {
   // GitHub's mergeability of the head against its base: false or dirty when it conflicts, null while GitHub computes it.
   mergeable?: boolean | null
   mergeable_state?: string
+  // The lines its diff changes, additions and deletions together, as the light lane counts them: outside its tests and lock files.
+  changed?: number
   // Its base branch, and whether that base is the head branch of another open pull request.
   base?: string
   stacked?: boolean
@@ -619,6 +621,17 @@ export function missingItems(gate: Gate, files: RecordFile[], sha?: string, excu
   return missing
 }
 
+/**
+ * The light lane of core's readiness contract: with no check plan, a pull request whose diff changes at most LIGHT_LINES
+ * lines outside its tests owes no review and no E2E, its automatic tests alone. None where the repository has no CI, or the
+ * size is unread.
+ */
+export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci'>): Excused {
+  if (planned || typeof gate.changed !== 'number' || gate.changed > LIGHT_LINES || gate.ci.result === NO_CI) return {}
+  const why = 'light lane: ' + gate.changed + ' changed lines outside tests, at most ' + LIGHT_LINES + ', and no check plan'
+  return { review: why, e2e: why }
+}
+
 // An item of missingItems that names a record absent at the head: no run, no verdict, nothing that failed.
 const ABSENT_RECORD = new RegExp('^(?:' + KINDS.join('|') + '): no record at [0-9a-f]+$')
 
@@ -794,7 +807,7 @@ export function ciUndraftLine(repo: string, pr: number): string {
 export function gateReadyLine(repo: string, pr: number, head: string, accepted?: string, excused: Excused = {},
   carried: Carried[] = [], ciText = 'green CI'): string {
   return 'github: ' + repo + '#' + pr + ' Ready at ' + head7(head)
-    + ': ' + (accepted ? reviewAcceptedLine(accepted) : 'a clean review') + ', '
+    + ': ' + (accepted ? reviewAcceptedLine(accepted) : excused.review ? 'no review needed (' + excused.review + ')' : 'a clean review') + ', '
     + (excused.norms ? 'no norms check needed (' + excused.norms + '), ' : '')
     + (excused.e2e ? 'no E2E needed (' + excused.e2e + ')' : 'passed E2E') + ' and ' + ciText + ' hold at its head'
     + (carried.length > 0 ? ' (' + carriedText(carried) + ').' : '.')
