@@ -73,6 +73,16 @@ test('env: every value of the env file, and every assignment of its keys', () =>
   assert.deepEqual(out.hits, ['env', 'env'])
 })
 
+// Seen 2026-12-01: an account name of ~/.env is also an organisation's, and every repository of that owner read
+// `[REDACTED:env]fr/<repo>` in the events (676 on one machine that day).
+test('env: the value of a login key is no secret alone, its assignment and a password equal to it still are', () => {
+  const secrets = parseEnvFile('BOX_LOGIN=acmecorp1\nBOX_USER=deployer1\nBOX_PASSWORD=hunter2hunter2\n')
+  const out = redactText('repo acmecorp1fr/tool by deployer1; BOX_LOGIN=acmecorp1 BOX_PASSWORD=x hunter2hunter2', secrets)
+  assert.equal(out.text, 'repo acmecorp1fr/tool by deployer1; [REDACTED:env] [REDACTED:env] [REDACTED:env]')
+  const same = parseEnvFile('BOX_LOGIN=acmecorp1\nBOX_PASSWORD=acmecorp1\n')
+  assert.equal(redactText('acmecorp1fr/tool', same).text, '[REDACTED:env]fr/tool')
+})
+
 test('env: a value shorter than the floor is kept, so common words survive', () => {
   assert.equal(ENV_VALUE_MIN, 8)
   assert.equal(envPatterns(new Map([['FLAG', 'true']])).length, 0)

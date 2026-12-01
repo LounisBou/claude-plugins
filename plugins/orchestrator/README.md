@@ -236,8 +236,8 @@ narrow for every tab shows those around the current one, and the wheel anywhere 
 marker, selects the tab before or after. `C-b C-b`
 sends a Ctrl-B to the program in the pane. Closing the tab ends the server,
 the orchestrator and every agent, once the tab's client is attached; a successor a
-takeover moved into window 0 ends the same way. The
-auditor and the coordinator stay iTerm2 tabs.
+takeover moved into window 0 ends the same way. An
+auditor is the window right of its orchestrator's, and the coordinator runs in a home server of its own.
 
 A home server refuses every client's `kill-window`, `kill-pane`, `kill-session` and `unlink-window`, so a view ends nothing; known limitation: the host's tmux backend for teammates closes its panes with `kill-pane`, refused there too.
 
