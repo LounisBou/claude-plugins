@@ -72,6 +72,10 @@ const LOCK_STALE_MS = 60000
 // costs one ssh per bound, never a tab per tick.
 export const VIEW_RETRY_MS = 30000
 export const VIEW_RETRY_CAP_MS = 10 * 60 * 1000
+// A view that ended as soon as it opened, this many times in a row, is opened no more: each opening
+// is a tab that appears and goes on the operator's screen. Seen 2026-12-01: 68 tabs in nine hours for
+// one home server no client could attach to, its machine's tmux upgraded under it.
+export const VIEW_OPENINGS = 3
 
 export type Machines = ReadonlyMap<string, string>
 
@@ -113,9 +117,19 @@ function readArgv(dest: string, command: string): string[] {
   return [SSH, ...SSH_OPTIONS, '-o', 'ConnectTimeout=10', dest, `zsh -lc "${command}"`]
 }
 
-// Whether the home server still runs: has-session starts nothing on the remote.
+// Whether the home server still runs: has-session starts nothing on the remote. Then the machine's
+// tmux and the server's own version, a line each: a client of one version may not attach to a server
+// of another.
 export function checkArgv(dest: string, socket: string): string[] {
-  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION}`)
+  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
+}
+
+/** What a check's answer says of the two versions when they differ: the server's, then the machine's. */
+export function versionsApart(stdout: string): string | undefined {
+  const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean)
+  const client = lines.find(line => line.startsWith('tmux '))?.slice('tmux '.length)
+  const server = lines.filter(line => !line.startsWith('tmux ')).at(-1)
+  return client !== undefined && server !== undefined && client !== server ? `its server runs tmux ${server} and the machine's tmux is ${client}` : undefined
 }
 
 // The home servers a machine runs, each socket name on a line: every `orch-*` tmux server of the
@@ -323,7 +337,8 @@ export function wantedViews(rows: readonly ViewHome[], machines: Machines, socke
 }
 
 // When each home server's next try may come: its tries since a live view was last seen.
-export type Backoff = Map<string, { tries: number; nextAt: number }>
+// opened: the openings since a live view of it was last seen; versions: what its last check read of two versions apart.
+export type Backoff = Map<string, { tries: number; nextAt: number; opened?: number; versions?: string }>
 
 export type ViewPlan = { reuse: Wanted[]; check: Wanted[]; close: LiveView[] }
 
@@ -331,7 +346,7 @@ export type ViewPlan = { reuse: Wanted[]; check: Wanted[]; close: LiveView[] }
 // of it is closed, so there is never two. A live view is kept while its ssh lives, whether a row
 // still wants it or not: a server that ends ends its view itself, and a row past its stale bound
 // says nothing of an orchestrator idle that long. A wanted server without a live view, its retry
-// bound passed, is checked and opened.
+// bound passed, is checked and opened, unless its view ended as soon as it opened VIEW_OPENINGS times.
 export function planViews(wanted: readonly Wanted[], live: readonly LiveView[], backoff: Backoff, now: number): ViewPlan {
   const plan: ViewPlan = { reuse: [], check: [], close: [] }
   const kept = new Set<string>()
@@ -342,15 +357,27 @@ export function planViews(wanted: readonly Wanted[], live: readonly LiveView[], 
   }
   for (const view of wanted) {
     if (kept.has(viewKey(view))) plan.reuse.push(view)
-    else if ((backoff.get(viewKey(view))?.nextAt ?? 0) <= now) plan.check.push(view)
+    else if (!endsAtOnce(backoff, viewKey(view)) && (backoff.get(viewKey(view))?.nextAt ?? 0) <= now) plan.check.push(view)
   }
   return plan
+}
+
+/** Whether a view was opened VIEW_OPENINGS times with no live view seen since. */
+export function endsAtOnce(backoff: Backoff, key: string): boolean {
+  return (backoff.get(key)?.opened ?? 0) >= VIEW_OPENINGS
 }
 
 // One more try that showed no live view: the next one waits twice as long, up to the cap.
 export function tried(backoff: Backoff, key: string, now: number): void {
   const tries = (backoff.get(key)?.tries ?? 0) + 1
-  backoff.set(key, { tries, nextAt: now + Math.min(VIEW_RETRY_MS * 2 ** (tries - 1), VIEW_RETRY_CAP_MS) })
+  backoff.set(key, { ...backoff.get(key), tries, nextAt: now + Math.min(VIEW_RETRY_MS * 2 ** (tries - 1), VIEW_RETRY_CAP_MS) })
+}
+
+/** One more opening of a view, with what its check read of two versions apart. */
+export function openedOnce(backoff: Backoff, key: string, versions: string | undefined): void {
+  const entry = backoff.get(key) ?? { tries: 0, nextAt: 0 }
+  const { versions: _former, ...rest } = entry
+  backoff.set(key, { ...rest, opened: (entry.opened ?? 0) + 1, ...(versions === undefined ? {} : { versions }) })
 }
 
 // The module's memory of the views: the retries, the lines already said, each said once while
@@ -431,6 +458,11 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   }
   const plan = planViews(wanted, liveViews(String(ps.stdout ?? ''), shape), memory.backoff, now)
   for (const view of plan.reuse) memory.backoff.delete(viewKey(view))
+  for (const view of wanted) {
+    if (plan.reuse.includes(view) || !endsAtOnce(memory.backoff, viewKey(view))) continue
+    const versions = memory.backoff.get(viewKey(view))?.versions
+    await sayOnce($, memory, `the view of ${view.socket} (${view.name}) on ${view.dest} ended as soon as it opened, ${VIEW_OPENINGS} times${versions ? `: ${versions}, and a client of one cannot attach to the other until that server starts again` : ''}: it is opened no more`)
+  }
   for (const view of plan.close) {
     // The view's ssh ends, and the client with it: the remote session is detached, never ended.
     const killed = await $.process.run(['kill', '-TERM', view.pid], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
@@ -577,6 +609,7 @@ async function openChecked($: ViewHost, path: string, view: Wanted, homeTtys: re
   // never move the operator's screen names one that opens nothing.
   const osascript = (await $.env.get('ORCHESTRATOR_OSASCRIPT')) || 'osascript'
   const opened = await $.process.run([osascript, '-e', openScript(path, homeTtys)], { timeoutMs: OPEN_TIMEOUT_MS }).catch(() => null)
+  if (opened?.exitCode === 0) openedOnce(memory.backoff, viewKey(view), versionsApart(String(checked.stdout ?? '')))
   await logLine($, 'views', opened?.exitCode === 0
     ? `opened a view of ${view.socket} (${view.name}) on ${view.dest}`
     : `iTerm2 did not open the view of ${view.socket} on ${view.dest}${opened?.stderr ? `: ${String(opened.stderr).trim().slice(0, 200)}` : ''}`)

@@ -231,7 +231,7 @@ function phaseValues(f: Fields, deps: Deps): Values {
     SPEC: spec === '' || spec === 'none' ? 'none' : `\`${spec}\`${cited.length === 0 ? '' : `, ${cited.map(where).join('; ')}`}`,
     PLAN: planned
       ? `\`${f['plan'] ?? ''}\`${section === undefined ? '' : `, ${where(section)}`} — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.`
-      : 'none — the row is your whole scope: the defect it names, its fix and the test that fails without the fix, nothing beyond.',
+      : 'none — the row is your whole scope: the defect it names, its fix and the one test that fails without the fix. No other test, message, rename or refactor.',
     READ: !planned ? 'the row' : section === undefined ? 'the spec, the plan' : cited.length === 0 ? 'the plan\'s section above, the spec by the sections it names' : 'the plan\'s section and the spec\'s sections above',
     SCOPE: f['scope'] === undefined ? '' : `Scope from the orchestrator: ${f['scope']}\n`,
     WORKTREE: worktree,

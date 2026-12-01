@@ -11,6 +11,7 @@ import {
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
+  endsAtOnce, versionsApart, VIEW_OPENINGS,
 } from '../remote-view.ts'
 import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowText, type RemoteRow } from '../remote-row.ts'
 import { lockRun, logLineOf } from './fakes.ts'
@@ -53,6 +54,8 @@ type World = {
   duringProbe?: (files: Map<string, string>) => void
   // The destinations whose probe and listing throw, as a run past its bound does.
   throws?: Set<string>
+  // What the check of each socket prints after has-session: the machine's tmux, then the server's version.
+  versions?: Record<string, string>
 }
 
 function fake(world: Partial<World> = {}, file: string | null = machines(), env: Record<string, string> = {}, shared?: Map<string, string>) {
@@ -114,7 +117,7 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
           if (w.rejects === socket) throw new Error('timed out')
           if (w.unreachable.has(dest)) return { exitCode: 255, stdout: '', stderr: 'timeout' }
           if (!w.servers.has(`${dest}|${socket}`)) return { exitCode: 1, stdout: '', stderr: 'no server running' }
-          return ok
+          return { ...ok, stdout: w.versions?.[socket] ?? '' }
         }
         if (argv[0] === 'mv') {
           if (w.failWrite && argv[3]!.includes(w.failWrite)) return { exitCode: 1, stdout: '', stderr: 'denied' }
@@ -151,7 +154,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
   expect(argv[argv.length - 2]).toBe('izno')
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
-  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home"`)
+  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
   expect(launchScript('me@minitech', SOCKET, 'Orch: far')).toBe(`#!/bin/sh\nprintf '\\033]0;%s\\007' 'Orch: far'\nexec ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}\n`)
   expect(viewCommand(SOCKET)).not.toMatch(/tmux (?!-L)/)
 })
@@ -159,7 +162,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
   expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home"`])
-  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home"`])
+  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
 })
 
 test('the machine file maps labels to destinations, and refuses what is no destination', () => {
@@ -251,6 +254,32 @@ test('a view that dropped is opened again on the next tick its bound allows, and
   fx.world.live = []
   await syncViews(fx.dollar, [row()], memory, { now: NOW + 62000 })
   expect(opens(fx.runs).length).toBe(2)
+})
+
+// Seen 2026-12-01: IznoServer's tmux was upgraded to 3.8 under a home server started with 3.4, no client could attach
+// any more, and the coordinator opened a tab that closed at once 68 times in nine hours, one each ten minutes.
+test('a view that ends as soon as it opens is opened three times, then no more, the two versions said once', async () => {
+  const fx = fake({ versions: { [SOCKET]: 'tmux 3.8\n3.4\n' } })
+  const memory = newViewsMemory()
+  let now = NOW
+  for (let tick = 0; tick < 8; tick++, now += VIEW_RETRY_CAP_MS) await syncViews(fx.dollar, [row()], memory, { now })
+  expect(opens(fx.runs).length).toBe(VIEW_OPENINGS)
+  expect(fx.logged.filter(line => line.includes('ended as soon as it opened')).length).toBe(1)
+  expect(fx.logged.find(line => line.includes('ended as soon as it opened'))).toContain(`the view of ${SOCKET} (Orch: far) on izno ended as soon as it opened, 3 times: its server runs tmux 3.4 and the machine's tmux is 3.8, and a client of one cannot attach to the other until that server starts again: it is opened no more`)
+  // A live view of it seen again forgets the count: dropped later, it is opened again.
+  fx.world.live = [psLine(50, 'izno', SOCKET)]
+  await syncViews(fx.dollar, [row()], memory, { now })
+  fx.world.live = []
+  await syncViews(fx.dollar, [row()], memory, { now: now + 1000 })
+  expect(opens(fx.runs).length).toBe(VIEW_OPENINGS + 1)
+})
+
+test('the two versions of a check are told apart only when both are read and differ', () => {
+  expect(versionsApart('tmux 3.8\n3.4\n')).toBe("its server runs tmux 3.4 and the machine's tmux is 3.8")
+  for (const same of ['tmux 3.4\n3.4\n', 'tmux 3.4\n', '3.4\n', '']) expect(versionsApart(same)).toBeUndefined()
+  // Openings with no versions apart stop the same way, with no cause to say.
+  expect(endsAtOnce(new Map([['k', { tries: 3, nextAt: 0, opened: VIEW_OPENINGS }]]), 'k')).toBe(true)
+  expect(endsAtOnce(new Map([['k', { tries: 9, nextAt: 0, opened: VIEW_OPENINGS - 1 }]]), 'k')).toBe(false)
 })
 
 test('an opening the table does not show yet is not opened again before its bound', async () => {

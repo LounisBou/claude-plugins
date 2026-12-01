@@ -99,7 +99,7 @@ test('phase without --plan: a reported defect is dispatched on its row alone, wi
   const brief = readFileSync(join(w.briefs, 'fix.md'), 'utf8')
   assert.ok(brief.startsWith('# app — API: routes\n'))
   for (const part of ['Row: 2 API: routes — note: reuse the router\n', 'Spec: none\n',
-    'Plan: none — the row is your whole scope: the defect it names, its fix and the test that fails without the fix, nothing beyond.\n', 'Read the row, the repository\'s own instructions'])
+    'Plan: none — the row is your whole scope: the defect it names, its fix and the one test that fails without the fix. No other test, message, rename or refactor.\n', 'Read the row, the repository\'s own instructions'])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(brief))
   assert.deepEqual(lintOf(brief), [])

@@ -13,7 +13,7 @@ A defect he reports needs none of this: its row is dispatched at once, the defec
 - **Defects reported together are one row**, one agent and one pull request, whatever their number; so are open rows on the same files.
 - **One kind of change per phase.** A conversion (move, rename, extract) is proved by « nothing observable changed »; a behaviour change is proved by « the behaviour changed, and a test drives it ». A phase that mixes them cannot be proved either way. Split when the diff mixes natures; never over-split: each PR stays coherent and green alone.
 - **One writer per checkout, and a checkout per phase.** A phase runs in a clone `workspace.sh create` makes for it, so the orchestrator's own checkout is never lent out. Reviews are read-only and may overlap with anything.
-- **Corrective phases**: after any review, fixups on that phase's branch with a narrow prompt naming the kept index entries. Never widen scope; new scope is the user's decision.
+- **Corrective phases**: after any review, fixups on that phase's branch with a narrow prompt naming the kept index entries.
 - Last phase = final verification: spec-conformity pass section by section, the proofs the check plan requires over the whole diff (github's `check-plan.ts`), and every row of `goals.md` ticked on its artifact.
 
 ### Stacks
