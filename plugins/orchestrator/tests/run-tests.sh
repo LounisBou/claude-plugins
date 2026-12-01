@@ -7200,6 +7200,13 @@ except SystemExit as exc:
 " 2>/dev/null)
 check "a hold ends a takeover's wait for the predecessor's handed over" "exit 3 after 1 poll(s)" "$res"
 
+# A session born before a node upgrade keeps the versioned node it was handed, which the upgrade removed:
+# the chain writes then run on the node of PATH (seen 2026-12-02 after `brew upgrade node`).
+STALE="$WORK/stale-node"; mkdir -p "$STALE"
+printf 'console.log(JSON.stringify({ran: true}))\n' > "$STALE/answer.ts"
+check "a removed inherited node falls back to the node on PATH" "{'ran': True}" \
+  "$(ORCHESTRATOR_ADAPTER_NODE="$STALE/gone/bin/node" ipy "print(ia.node_answer('$STALE/answer.ts', ('go',)))" 2>&1)"
+
 # A close of a succession's predecessor, a tab's successor closing it: his hold, said while the
 # close waits on the text in the box or once that wait is over, keeps the tab. And the close of a tab
 # that shows a home server records the succession as over.
