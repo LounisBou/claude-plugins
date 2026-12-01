@@ -6358,6 +6358,17 @@ def owned(clients, owners):
     except SystemExit: return 'refused:%d' % len(seen)
     return 'returned'
 print('|'.join([owned('/dev/ttys811\n/dev/ttys097\n', ' /dev/ttys811 \n'), owned('/dev/ttys811\n/dev/ttys812\n', ' /dev/ttys811 /dev/ttys812 \n')]))" "$ROOT/skills/iterm-agents/scripts" 2>/dev/null)"
+# A home no tab shows, told from tmux alone: no owner listed, and no client, or the caller over ssh.
+check "a home is tabless with no owner and no client, or with clients for a caller over ssh; an owner or a local client keeps it a tab's" \
+  "|-|orch-abcdef12|orch-abcdef12" \
+  "$("$py" -c "$HOMEPANE
+import os
+def tabless(owners, clients, ssh):
+    ia.tmux_call = lambda args, env=None: types.SimpleNamespace(returncode=0, stdout=owners if 'show-options' in args else clients, stderr='')
+    os.environ.pop('SSH_CONNECTION', None)
+    if ssh: os.environ['SSH_CONNECTION'] = '10.0.0.1 1 10.0.0.2 22'
+    return ia.tabless_home('/dev/ttys950')[0]
+print('|'.join([tabless(' /dev/ttys811 \n', '', False), tabless('', '/dev/ttys811\n', False) or '-', tabless('', '/dev/ttys811\n', True), tabless('', '', False)]))" "$ROOT/skills/iterm-agents/scripts" 2>&1)"
 check "a pane whose server lists no owner, armed the old way, goes on with its one client" "closed:/dev/ttys811" \
   "$("$py" -c "$HOMEPANE
 $CLOSEPANE
