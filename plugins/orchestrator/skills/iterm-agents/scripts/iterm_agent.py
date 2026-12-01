@@ -4023,13 +4023,41 @@ def home_socket(session_id):
     return HOME_SOCKET_PREFIX + re.sub(r"[^0-9A-Za-z]", "", session_id)[:8]
 
 
+# Where launchd keeps the ssh agent's socket of the user's login, on the systems that have one.
+AGENT_SOCKETS = ("/var/run/com.apple.launchd.*/Listeners", "/private/tmp/com.apple.launchd.*/Listeners")
+
+
+def agent_socket(env=None, patterns=AGENT_SOCKETS):
+    """The socket of the ssh agent the windows of a home server reach, or "": the launcher's
+    own, unless it runs over ssh, whose agent is forwarded and ends with that connection; else
+    the newest one launchd keeps for this user's login."""
+    env = os.environ if env is None else env
+    own = env.get("SSH_AUTH_SOCK", "")
+    if own and not env.get("SSH_CONNECTION") and os.path.exists(own):
+        return own
+    found = []
+    for pattern in patterns:
+        for path in glob.glob(pattern):
+            try:
+                made = os.stat(path)
+            except OSError:
+                continue
+            if made.st_uid == os.getuid():
+                found.append((made.st_mtime, path))
+    return max(found)[1] if found else ""
+
+
 def home_env():
     """The environment a home server starts with, and so every window it makes: the
-    operator's own variables and this plugin's settings, the suite's stand-ins left out."""
+    operator's own variables, the ssh agent of his login and this plugin's settings, the suite's
+    stand-ins left out."""
     env = {k: v for k, v in os.environ.items()
            if k not in NESTING_ENV
            and (k in HOME_ENV_KEPT or (k.startswith("ORCHESTRATOR_") and k not in HOME_ENV_DROPPED))}
     env["TERM"] = "xterm-256color"
+    agent = agent_socket()
+    if agent:
+        env["SSH_AUTH_SOCK"] = agent
     return env
 
 
@@ -5680,6 +5708,15 @@ def cmd_home_reload(_args):
             failed += 1
             continue
         print("home-reload: %s reloaded %s" % (socket, HOME_CONF))
+        agent = agent_socket()
+        if agent:
+            # A server started without the agent, or whose session lost it to a client attached
+            # over ssh: its next windows reach it again.
+            try:
+                tmux_call(["-L", socket, "set-environment", "-g", "SSH_AUTH_SOCK", agent, ";",
+                           "set-environment", "-t", HOME_SESSION, "-u", "SSH_AUTH_SOCK"])
+            except TmuxError as exc:
+                print("home-reload: %s keeps its ssh agent variable: %s" % (socket, exc))
     if failed:
         sys.exit(1)
 
