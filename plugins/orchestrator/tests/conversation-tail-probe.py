@@ -353,6 +353,7 @@ _, bare = carried([
     {"type": "user", "timestamp": at(7), "message": {"content": "<command-name>/reload-plugins</command-name>\n<command-message>reload-plugins</command-message>\n<command-args></command-args>"}},
     {"type": "user", "timestamp": at(6), "isMeta": True, "message": {"content": "<command-name>/W-SKILL</command-name>"}},
     {"type": "user", "timestamp": at(5), "message": {"content": "W-NO-ORIGIN"}},
+    {"type": "user", "timestamp": at(4), "origin": {"kind": "plugin", "name": "orchestrator"}, "message": {"content": "<command-name>/W-PLUGIN-COMMAND</command-name>"}},
 ], "wordsbare")
 out("words_bare", "|".join(item["text"] for item in bare))
 path, sent = carried([user(5, "BIG-A " + "w" * 9000 + " BIG-Z"), "not json"], "wordsbig")
