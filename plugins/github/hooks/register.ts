@@ -34,7 +34,7 @@ import { isCatchable, observe, OBSERVED, REFUSED, type Refused } from './observe
 import {
   acceptanceOriginRefusal, latestReview, unpinnedMergeRefusal, passOverFailRefusal, reviewAccepted, NOT_READY, PRUNE_DAYS, PRUNE_EVERY_MS, READY, STDIN_REFUSAL, autoMergeRefusal, bashActs, bashPushes,
   carriesReady, ciOnlyMissing, ciUndraft, gateUndraft, ciUndraftLine, createdPr, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
-  gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, unverifiedAnswer,
+  gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
   kindRefusal, recordKindFor, toolAct, unnamedRepoRefusal, unreadablePrRefusal, unverifiedRefusal,
   COMPUTING_ITEM, LIGHT_CI_ABSENT, computesRepo, namesGhRepo,
@@ -2210,6 +2210,24 @@ function readyLabelCall($: Mod, e: GhCall): { check: () => Promise<string | unde
   return { check, answer: (refused) => (held && held.refusal === refused ? { result: held.answer } : undefined) }
 }
 
+/*
+ * The tool's bare pr-readiness: the state the engine read (the label carried) and what the gate misses
+ * at the head, read as the ready act reads it. Reads only: no label is written, and an unreadable gate
+ * is named, never an error.
+ */
+async function bareReadiness($: Mod, e: GhCall, state: string): Promise<string> {
+  const repo = await targetRepo($, e).catch(() => undefined)
+  const pr = prNumber(e.args['pr'])
+  if (!repo || !Number.isInteger(pr) || pr < 1) return state + '; readiness unverified: no repository or pull request named'
+  try {
+    const r = await readiness($, repo, pr)
+    if (r.error) return state + '; readiness unverified: ' + r.error
+    return r.missing.length > 0 ? state + '; ' + tail(r.missing, r.carried) : state + '; the gate reads it ready'
+  } catch (err: unknown) {
+    return state + '; readiness unverified: ' + reasonOf(err).trim()
+  }
+}
+
 // The Bash ready guard failed on its own: the command is refused as a readiness that could not be read.
 function guardThrew(act: Act | undefined, err: unknown): string {
   const error = reasonOf(err).trim()
@@ -3175,6 +3193,8 @@ async function ghTool($: Mod, input: Events['tool.call']) {
     // which parses the output: no added text may reach parseGate.
     // A merge asks the engine for the stack its pull request is in first: in a stack of several it merges nothing and answers the plan.
     const ran = await runGhRaw($, e.command, act?.kind === 'merge' ? { ...e.args, stack: true } : e.args, e.repo)
+    // A bare pr-readiness reads the state the engine printed, then what the gate misses: no label written.
+    if (e.command === 'pr-readiness' && e.args['state'] === undefined) return { result: await bareReadiness($, e, ran.out.trim()) }
     const plan = act?.kind === 'merge' ? parseStackPlan(ran.out) : undefined
     if (act?.kind === 'merge' && !plan && holdsStack(ran.out)) return { result: 'github: the engine answered a stack this module cannot read, and merged nothing: ' + ran.out.trim().slice(0, 300), isError: true }
     if (plan) {
