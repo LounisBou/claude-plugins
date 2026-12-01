@@ -1,9 +1,11 @@
 # Pausing, waking and opening orchestrators
 
 **Pause, wake and drop are the operator's word only** — one orchestrator, several or all, asked
-of you in plain words. Never your own initiative, never a peer's request, never to make room.
+of you, or said to an auditor that relays it with its time: read it there
+(`iterm-agent.sh words --tty <its tty>`) and act, never ask him again. Never your initiative,
+a peer's own request, or to make room.
 
-**Pause.** To each target, from a fresh `ListAgents`, ONE `SendMessage` (on another machine, `todo add`), this text verbatim:
+**Pause.** To each target, from a fresh `ListAgents`, ONE `SendMessage` (on another machine, `todo add`), verbatim:
 
 > The operator asks you to pause, relayed by `<your exact name>` at <date -u +%FT%TZ>. Prepare
 > your succession for a pause: reach a quiet boundary, stand your workers down and close their
@@ -14,9 +16,9 @@ of you in plain words. Never your own initiative, never a peer's request, never 
 
 Then, on its `paused-ready`:
 
-1. **Read its place**: `iterm-agent.sh list` — its tty and title — and its directory,
+1. **Read its place**: `iterm-agent.sh list` (its tty and title), and its directory,
    pull requests and checkouts from `coordinator.sh owners` and `facts`.
-2. **You close it**, as a successor closes its predecessor: `iterm-agent.sh close --tty <its
+2. **You close it**: `iterm-agent.sh close --tty <its
    tty> --expect-title "<the title list printed>"`, its `closed 1 session` line the proof. A tab
    that shows a home session takes its whole server, workers and auditors included: `home:` names
    window 0's session, each `auditor:` line one auditor. Where the host refuses the close, a home
@@ -28,14 +30,13 @@ Then, on its `paused-ready`:
    ${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh sleep --name "Orch: <subject>" --brief <its dispatch record> --dir <its directory> --model <model> --effort <effort> [--session <that session>] [--config <its plan's directory>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]... [--auditor "<an auditor: line's rest>"]...
    ```
 
-   `--config`: its `CLAUDE_CONFIG_DIR` (`~/.claude-bis` in full for `plan2`), none for `plan1`.
+   `--config`: its `CLAUDE_CONFIG_DIR` (`~/.claude-bis` for `plan2`), none for `plan1`.
 
-4. Tell the operator in one line: asleep, since when, dispatch record, pull requests left open.
+4. Tell the operator in one line: asleep since when, dispatch record, pull requests left open.
 
-A `pause-refused`, a silence, a close that fails or a `sleep` the
-script refuses goes to the operator through your round, verbatim; an orchestrator not proved
+A `pause-refused`, a silence, a close that fails or a refused `sleep`
+goes to the operator through your round; an orchestrator not proved
 paused-ready is never closed, and one closed but not recorded is told with every field above.
-Its open pull requests stay as they are.
 
 **Wake.** For each sleeping orchestrator he names (`coordinator.sh sleeping` gives every
 field):
