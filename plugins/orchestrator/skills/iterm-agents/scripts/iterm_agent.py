@@ -1573,8 +1573,29 @@ def api_ready():
             raise Unreachable(
                 "iTerm2 did not answer a version request within %ds (%s)"
                 % (PROBE_TIMEOUT, reason), diagnose_app())
+        api_cookie()
         _api_probe["ok"] = True
     return sys.modules["iterm2"]
+
+
+def api_cookie():
+    """Ask for the API's cookie under OUR deadline, and hand it to the library.
+
+    An app that answers `version` can still leave the cookie request unanswered: over ssh it
+    shows its consent on that machine's screen and waits, and the library's own `osascript`
+    waited with it, forever. The library skips its request when ITERM2_COOKIE is set."""
+    auth = sys.modules["iterm2"].auth
+    if os.environ.get("ITERM2_COOKIE") or auth.applescript_auth_disabled():
+        return
+    status, text = osascript_run('tell %s to request cookie and key for app named %s'
+                                 % (auth._applescript_target(), as_quote(str(auth.get_script_name()))))
+    parts = text.split(" ") if status == "ok" else []
+    if len(parts) != 2:
+        raise Unreachable(
+            "iTerm2 answered a version request but not the API's cookie request within %ds "
+            "(%s): it may be waiting for a consent on its own screen, which no ssh session sees"
+            % (PROBE_TIMEOUT, text if status == "error" else status))
+    os.environ["ITERM2_COOKIE"], os.environ["ITERM2_KEY"] = parts
 
 
 def served_by(what, rungs):
