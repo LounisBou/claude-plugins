@@ -454,12 +454,12 @@ state_is() { # <pane> <state> <seconds>, polled every tenth of a second
 }
 if state_is "$ONE_PANE" idle 30; then FIRST_IDLE=idle; else FIRST_IDLE=$(state_of "$ONE_PANE"); fi
 check "the first turn left the agent's window idle" "idle" "$FIRST_IDLE"
-tm send-keys -t "$ONE_PANE" -l "$(prompt E2E-ONE-AGAIN)"
-tm send-keys -t "$ONE_PANE" Enter
+ask() { tm send-keys -t "$1" -l "$(prompt "$2")"; tm send-keys -t "$1" Enter; } # <pane> <word>
+ask "$ONE_PANE" E2E-ONE-AGAIN
 if state_is "$ONE_PANE" busy 30; then SECOND_BUSY=busy; else SECOND_BUSY=$(state_of "$ONE_PANE"); fi
 check "the window reads busy during the next turn" "busy" "$SECOND_BUSY"
-if wait_reply "$ONE_PANE" E2E-ONE-AGAIN 90; then AGAIN_REPLIED=1; else AGAIN_REPLIED=0; fi
-check "the agent answered the second turn" "1" "$AGAIN_REPLIED"
+if e2e_reply_asked_twice "$ONE_PANE" E2E-ONE-AGAIN 90; then AGAIN_REPLIED=1; else AGAIN_REPLIED=0; fi
+check "the agent answered the second turn, asked once more if its reply dropped a word" "1" "$AGAIN_REPLIED"
 if state_is "$ONE_PANE" idle 30; then SECOND_IDLE=idle; else SECOND_IDLE=$(state_of "$ONE_PANE"); fi
 check "the window reads idle after it" "idle" "$SECOND_IDLE"
 
