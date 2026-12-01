@@ -3,14 +3,14 @@
 // says whether the turn waits on the operator or reports its work done. An agent's turn ends the same way on its status line, reported to its
 // orchestrator instead, and its gate crossing too (supervision.ts). The wait lands in the session's store row (supervision.ts), where the
 // pane, /orchestrator:status and the coordinator's facts read it, and once in the
-// coordinator's hands: an entry of its round when it runs on this machine (round.ts), one
-// report sent when it runs on another — the question as the answer carried it, or
-// the closing proposal. Without this, an orchestrator that asked the operator in its
+// coordinator's hands: an entry of its round when it runs on this machine (round.ts), the
+// closing proposal left for its pull when it runs on another (supervision.ts leaveProposal).
+// Without this, an orchestrator that asked the operator in its
 // own tab looked stopped from outside, and the coordinator spent two full turns
 // asking it why. When the operator types in the orchestrator's own tab and the turn he
-// started ends on another line, its entry is marked withdrawn, or the coordinator elsewhere is
-// sent one withdrawal, and the fingerprint is forgotten, so the same question asked again is
-// relayed again. Pure on
+// started ends on another line, its entry is marked withdrawn, or the proposal left for the
+// coordinator elsewhere is taken back, which its pull withdraws, and the fingerprint is
+// forgotten, so the same question asked again is relayed again. Pure on
 // purpose: the handler holds the $ (the engine fences it to the file that received it) and
 // passes its reads in here.
 import { blocksNothing, waitLine, type DeclaredWait } from './stop-gate.ts'
@@ -357,23 +357,6 @@ export function openQuestions(prior: RelayedWait | null): HeldQuestion[] | null 
   if (typeof prior?.blocks !== 'string' || prior.blocks === '') return null
   const held = heldQuestion(prior) ?? heldQuestion({ ...prior, relayed: prior?.pending_key ?? null })
   return held && held.since !== null ? [{ since: held.since, blocks: held.blocks }] : []
-}
-
-// The report that the operator answered in the orchestrator's own tab: a report, never an
-// order, and nothing is to be sent back.
-export function withdrawalText(name: string, blocks: string, since: string | null, said?: string): string {
-  const words = said ? ` (he typed: "${said.replace(/\s*\n\s*/g, ' ')}")` : ''
-  return `[module] ${name} withdraws its question for the operator since ${since ?? '?'} — blocks: ${blocks}\n`
-    + `the operator answered it in ${name}'s own tab${words}: nothing to send back`
-}
-
-// A withdrawal as withdrawalText wrote it, read back by the coordinator's module: who withdraws,
-// the wait's start (null for « ? »), what it blocks and the words the operator typed, when kept.
-const WITHDRAWAL = /^\[module\] (.+?) withdraws its question for the operator since (\S+) — blocks: (.*)\nthe operator answered it in .*'s own tab(?: \(he typed: "(.*)"\))?: nothing to send back$/
-export function parseWithdrawal(body: string): { name: string; since: string | null; blocks: string; said: string | null } | null {
-  const matched = WITHDRAWAL.exec(body.trim())
-  if (!matched) return null
-  return { name: matched[1] ?? '', since: matched[2] === '?' ? null : matched[2] ?? null, blocks: matched[3] ?? '', said: matched[4] ?? null }
 }
 
 // An agent's measure crossing the gate its session runs under, the one line sent to its

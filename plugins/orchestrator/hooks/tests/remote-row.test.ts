@@ -1,20 +1,18 @@
 // hooks/tests/remote-row.test.ts
 // An orchestrator's row carried to a coordinator on another machine (remote-row.ts, wired
-// in supervision.ts): sent on a wait change and on a band crossing, never on a repeat,
-// refreshed at most once per bound, addressed to the coordinator a peer delivery taught
-// when none is registered here; received silently — a marked delivery consumed and
-// written, an unmarked one passed, a malformed or oversized one refused — and drawn in
-// the pane, stale rows dropped, a live local row beating a remote one.
+// in supervision.ts): left under its data root for the pull at each turn's end, sent to nobody,
+// none left when the coordinator runs on this machine; read by the pull — a malformed or
+// oversized one refused — kept under the store's lock, and drawn in the pane, stale rows
+// dropped, a live local row beating a remote one.
 import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
   ROW_MARKER, ROW_REFRESH_MS, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
-  prsInFlight, rowIsNews, rowSent, UNREACHED_RETRY_MS, HELLO_LINE, parseSender, type RemoteRow,
+  prsInFlight, type RemoteRow,
 } from '../remote-row.ts'
-import { paneRows, sendRow, readRemoteRows, forgetRowRetry, type SessionRow } from '../supervision.ts'
+import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { fingerprint } from '../relay.ts'
-import { parseQ } from '../remote-round.ts'
 import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun, type SessionSendResult } from '../../core/host.ts'
@@ -25,7 +23,8 @@ const HOME = '/tmp/h'
 const STORE = `${HOME}/.claude/claude-orchestrator/store`
 const ROW = `${STORE}/sessions/s-one`
 const WAIT = `${STORE}/waits/s-one`
-const SENT = `${STORE}/rows/s-one`
+// Where the row is left for the pull of the coordinator's machine (remote-pull.ts).
+const LEFT = `${HOME}/.claude/claude-orchestrator/left-rows/Orch__belt.json`
 const LEARNT = `${STORE}/coordinator-learnt`
 const RECORD = `${HOME}/.claude/claude-orchestrator/coordinator.json`
 const COORD_FROM = 'bridge:session_01AbCdEf'
@@ -119,24 +118,15 @@ function fake(over: { learnt?: boolean; local?: boolean; refuseAddress?: boolean
   return { dollar, files, sent, logged, mtimes, later }
 }
 
+// The row left for the pull, as its reader reads it.
+function leftText(fx: { files: Map<string, string> }): string {
+  return ROW_MARKER + (fx.files.get(LEFT) ?? '').trim()
+}
+
 function mounted() {
   return capture<World>(register)
 }
 
-async function receive(chains: ReturnType<typeof mounted>, dollar: World, text: string, kind = 'peer') {
-  const queued: string[] = []
-  const handlers = hooksOn(chains, 'session.receive')
-  const run = async (i: number, ev: Events['session.receive']): Promise<unknown> => {
-    const hook = handlers[i]
-    if (hook === undefined) {
-      queued.push(ev.text)
-      return { text: ev.text }
-    }
-    return hook.handler(dollar, ev, x => run(i + 1, x))
-  }
-  const result = fieldsOf(await run(0, { origin: { kind, plugin: 'orchestrator' }, text }))
-  return { result, queued }
-}
 
 const envelope = (body: string, name = 'Orch: belt', from = 'bridge:session_02Xy') =>
   `<cross-session-message from="${from}" from-name="${name}" from-mode="prompting">\n${body}\n</cross-session-message>`
@@ -167,110 +157,54 @@ function thirteenRowText(row: RemoteRow): string {
   return ROW_MARKER + JSON.stringify(thirteen)
 }
 
-// --- the send --------------------------------------------------------------------------
+// --- the row left for the pull ---------------------------------------------------------
 
-test('the row goes to the learnt coordinator once, and a repeat sends nothing', async () => {
+test('the row is left for the pull with the pane\'s fields alone, and sent to nobody', async () => {
   const fx = fake()
-  await sendRow(fx.dollar, 's-one')
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(1)
-  expect(fx.sent[0]!.to).toBe(COORD_FROM)
-  expect(fx.sent[0]!.text.startsWith(ROW_MARKER)).toBe(true)
-  const row = parseRemoteRow(fx.sent[0]!.text)!
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(fx.sent).toEqual([])
+  expect(leftText(fx).startsWith(ROW_MARKER)).toBe(true)
+  const row = parseRemoteRow(leftText(fx))!
   expect(row.name).toBe('Orch: belt')
   expect(row.machine).toBe('bench-mac')
   // Only the pane's fields, the repository and its pull requests travel: no path, no tty, no pid, no model.
   expect(row.repo).toBe('acme/app')
-  expect(fx.sent[0]!.text).not.toContain('ttys3')
-  expect(fx.sent[0]!.text).not.toContain('a-model')
+  expect(leftText(fx)).not.toContain('ttys3')
+  expect(leftText(fx)).not.toContain('a-model')
   expect([...fx.files.keys()].some(p => p.includes('.tmp-'))).toBe(false)
 })
 
-test('an orchestrator in a home server sends its home once: a repeat is no news', async () => {
+test('an orchestrator in a home server leaves its home with its row', async () => {
   const fx = fake({ tmux: '/private/tmp/tmux-501/orch-cdc52505,123,0' })
-  await sendRow(fx.dollar, 's-one')
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(1)
-  expect(parseRemoteRow(fx.sent[0]!.text)!.home).toBe('orch-cdc52505')
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))!.home).toBe('orch-cdc52505')
 })
 
-test('a wait change is sent, and so is a band crossing; a move inside the band is not', async () => {
+test('the row left follows the wait and the fill at each leave', async () => {
   const fx = fake()
-  await sendRow(fx.dollar, 's-one')
-  fx.files.set(ROW, storeRow({ context_percent: 24, context_tokens: 240000 }))
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(1)
+  await leaveOwnRow(fx.dollar, 's-one')
   fx.files.set(ROW, storeRow({ context_percent: 27, context_tokens: 270000 }))
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(2)
   fx.files.set(WAIT, JSON.stringify({ waiting: 'operator', blocks: 'phase 3', waiting_since: new Date().toISOString(), relayed: null, name: 'Orch: belt', pid: '501' }) + '\n')
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(3)
-  expect(parseRemoteRow(fx.sent[2]!.text)!.waiting).toBe('operator')
-  expect(parseRemoteRow(fx.sent[2]!.text)!.blocks).toBe('phase 3')
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(3)
+  await leaveOwnRow(fx.dollar, 's-one')
+  const row = parseRemoteRow(leftText(fx))!
+  expect([row.waiting, row.blocks, row.context_percent]).toEqual(['operator', 'phase 3', 27])
+  expect(fx.sent).toEqual([])
 })
 
-test('with nothing new, the row is refreshed once the bound has passed, not before', async () => {
-  const fx = fake()
-  await sendRow(fx.dollar, 's-one')
-  const last = JSON.parse(fx.files.get(SENT)!)
-  fx.files.set(SENT, JSON.stringify({ ...last, sent_at: new Date(Date.now() - ROW_REFRESH_MS + 60000).toISOString() }))
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(1)
-  fx.files.set(SENT, JSON.stringify({ ...last, sent_at: new Date(Date.now() - ROW_REFRESH_MS - 1000).toISOString() }))
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(2)
-})
-
-test('a coordinator on this machine reads the store itself: no row is sent', async () => {
+test('a coordinator on this machine reads the store itself: no row is left', async () => {
   const fx = fake({ local: true })
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.length).toBe(0)
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect([fx.files.has(LEFT), fx.sent]).toEqual([false, []])
 })
 
-test('no coordinator known: nothing is sent; an address that refuses falls back to the name', async () => {
-  const none = fake({ learnt: false })
-  await sendRow(none.dollar, 's-one')
-  expect(none.sent.length).toBe(0)
-  const fx = fake({ refuseAddress: true })
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.map(s => s.to)).toEqual(['Coord: ops'])
+test('no coordinator known here: the row is left all the same, for a coordinator elsewhere whose pull reads this machine', async () => {
+  const fx = fake({ learnt: false })
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))!.name).toBe('Orch: belt')
+  expect(fx.sent).toEqual([])
 })
 
-test('a row the coordinator did not take is sent again by its own timer: a session waiting on the operator, ending no turn, is still heard', async () => {
-  forgetRowRetry()
-  const fx = fake()
-  const reachable = fx.dollar.session.send
-  const UNREACHED = 'No agent named \'Coord: ops\' is reachable.'
-  fx.dollar.session.send = async () => ({ isDelivered: false, reason: UNREACHED })
-  const since = new Date().toISOString()
-  fx.files.set(WAIT, JSON.stringify({ waiting: 'operator', blocks: 'phase 3', waiting_since: since, relayed: null, name: 'Orch: belt', pid: '501' }) + '\n')
-  await sendRow(fx.dollar, 's-one')
-  // A second failure while the retry is armed arms no second one.
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.later.map(t => t.ms)).toEqual([UNREACHED_RETRY_MS])
-  const said = () => fx.logged.filter(l => l.includes('row: not delivered')).length
-  // The address that refused is forgotten at the first send: the first retry's refusal, by the name alone, may differ.
-  await fx.later[0]!.fn()
-  const before = said()
-  await fx.later[1]!.fn()
-  expect(fx.later.length).toBe(3)
-  // A retry refused as the send before it was is not said again.
-  expect(said()).toBe(before)
-  expect(fx.files.has(SENT)).toBe(false)
-  fx.dollar.session.send = reachable
-  await fx.later[2]!.fn()
-  expect(fx.sent.length).toBe(1)
-  const row = parseRemoteRow(fx.sent[0]!.text)!
-  expect([row.waiting, row.blocks, row.waiting_since]).toEqual(['operator', 'phase 3', since])
-  expect(fx.files.has(SENT)).toBe(true)
-  // Delivered: no other retry.
-  expect(fx.later.length).toBe(3)
-})
-
-test('the wait relay uses the learnt coordinator when none is registered here', async () => {
+test('a turn end with no coordinator here leaves its closing proposal and its row for the pull, and sends nothing', async () => {
   const chains = mounted()
   const fx = fake()
   DECLARATIONS.turnStarted()
@@ -278,122 +212,40 @@ test('the wait relay uses the learnt coordinator when none is registered here', 
   for (const hook of hooksOn(chains, 'turn.complete')) {
     await hook.handler(fx.dollar, { answer: 'Everything merged.', reason: 'answer', isAborted: false, turnId: 't' }, async e => e)
   }
-  // One message carries the entry and the row, one line each: a turn's end is one message.
-  expect(fx.sent.length).toBe(1)
-  expect(fx.sent[0]!.to).toBe(COORD_FROM)
-  const [report, rowLine, ...rest] = fx.sent[0]!.text.split('\n')
-  expect(rest).toEqual([])
-  expect((parseQ(report!)!.event as { entry: { kind: string; blocks: string | null } }).entry).toMatchObject({ kind: 'done', blocks: null })
-  expect(parseRemoteRow(rowLine!)!.waiting).toBe('done')
+  expect(fx.sent).toEqual([])
+  const left = [...fx.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-entries/`)).map(([, text]) => JSON.parse(text))
+  expect(left.map(entry => [entry.kind, entry.blocks])).toEqual([['done', null]])
+  expect(parseRemoteRow(leftText(fx))!.waiting).toBe('done')
 })
 
-test('the row a turn end sends carries the pull requests of the record that turn end reads, with no earlier turn to have published them', async () => {
+test('the row a turn end leaves carries the pull requests of the record that turn end reads, with no earlier turn to have published them', async () => {
   const chains = mounted()
   const fx = fake({ record: true })
   DECLARATIONS.turnStarted()
   for (const hook of hooksOn(chains, 'turn.complete')) {
     await hook.handler(fx.dollar, { answer: 'Waiting.', reason: 'answer', isAborted: false, turnId: 't' }, async e => e)
   }
-  expect(fx.sent.length).toBe(1)
-  const rowLine = fx.sent[0]!.text.split('\n').find(line => line.startsWith(ROW_MARKER))
-  expect(parseRemoteRow(rowLine ?? '')?.prs).toEqual(['acme/app#8'])
+  expect(parseRemoteRow(leftText(fx))?.prs).toEqual(['acme/app#8'])
 })
 
-test('sendRow lists the record\'s open pull requests its row published, beside those its watches cover', async () => {
+test('leaveOwnRow lists the record\'s open pull requests its row published, beside those its watches cover', async () => {
   const fx = fake()
   fx.files.set(ROW, storeRow({ unattended: { at: 'T', line: null, prs: [], unread: [], open: ['acme/web#2', 'acme/app#8'] } }))
   fx.files.set(`${HOME}/.claude/claude-orchestrator/ci-watch/acme_app-pr3.log`, '')
   fx.files.set(`${HOME}/.claude/claude-orchestrator/ci-watch/acme_app-pr3.log.session`, 's-one\n')
-  await sendRow(fx.dollar, 's-one')
-  expect(parseRemoteRow(fx.sent[0]!.text)?.prs).toEqual(['acme/app#3', 'acme/app#8', 'acme/web#2'])
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))?.prs).toEqual(['acme/app#3', 'acme/app#8', 'acme/web#2'])
 })
 
-test('a turn that changes nothing the coordinator holds sends nothing, and the next one that changes it sends once', async () => {
-  const chains = mounted()
-  const fx = fake()
-  const endTurn = async () => {
-    DECLARATIONS.turnStarted()
-    for (const hook of hooksOn(chains, 'turn.complete')) {
-      await hook.handler(fx.dollar, { answer: 'Waiting.', reason: 'answer', isAborted: false, turnId: 't' }, async e => e)
-    }
-  }
-  await endTurn()
-  expect(fx.sent.length).toBe(1)
-  await endTurn()
-  await endTurn()
-  expect(fx.sent.length).toBe(1)
-  fx.files.set(ROW, storeRow({ context_percent: 31, context_tokens: 310000 }))
-  await endTurn()
-  expect(fx.sent.length).toBe(2)
-})
-
-test('the fill a turn end sends is the host\'s own, not the store row\'s one turn old', async () => {
+test('the fill a row is left with is the host\'s own, not the store row\'s one turn old', async () => {
   const fx = fake()
   fx.dollar.session.usage = async () => ({ context: { tokens: 400000, window: 1000000, percent: 40 } })
-  await sendRow(fx.dollar, 's-one')
-  const row = parseRemoteRow(fx.sent[0]!.text)!
+  await leaveOwnRow(fx.dollar, 's-one')
+  const row = parseRemoteRow(leftText(fx))!
   expect([row.context_percent, row.context_tokens]).toEqual([40, 400000])
 })
 
-test('a row sent ten minutes ago is not sent again; one older than half the stale bound is refreshed', () => {
-  const now = Date.now()
-  const row = remote()
-  expect(rowIsNews(row, rowSent(row, now - 10 * 60 * 1000 - 1000), now)).toBe(false)
-  expect(rowIsNews(row, rowSent(row, now - REMOTE_STALE_AFTER_MS / 2 - 1000), now)).toBe(true)
-})
-
 // --- the receive -----------------------------------------------------------------------
-
-test('a coordinator message teaches its address; a message from anyone else does not', async () => {
-  const chains = mounted()
-  const fx = fake({ learnt: false })
-  const other = await receive(chains, fx.dollar, envelope('hello', 'Orch: peer'))
-  expect(other.queued.length).toBe(1)
-  expect(fx.files.has(LEARNT)).toBe(false)
-  const from = await receive(chains, fx.dollar, envelope('your next step', 'Coord: ops', COORD_FROM))
-  expect(from.queued).toEqual([envelope('your next step', 'Coord: ops', COORD_FROM)])
-  const learnt = JSON.parse(fx.files.get(LEARNT)!)
-  expect([learnt.name, learnt.from]).toEqual(['Coord: ops', COORD_FROM])
-  // A person's own prompt, even shaped as one, teaches nothing.
-  fx.files.delete(LEARNT)
-  await receive(chains, fx.dollar, envelope('x', 'Coord: evil', 'bridge:session_x'), 'bridge')
-  expect(fx.files.has(LEARNT)).toBe(false)
-})
-
-test('a marked delivery is consumed and written as a remote row; an unmarked one passes untouched', async () => {
-  const chains = mounted()
-  const fx = fake()
-  const marked = await receive(chains, fx.dollar, envelope(rowText(remote())))
-  expect(typeof marked.result?.['consumed']).toBe('string')
-  expect(marked.queued.length).toBe(0)
-  expect(JSON.parse(fx.files.get(`${STORE}/remote-rows/Orch__far`)!).name).toBe('Orch: far')
-  const bare = await receive(chains, fx.dollar, rowText(remote({ name: 'Orch: bare' })))
-  expect(bare.queued.length).toBe(0)
-  expect(fx.files.has(`${STORE}/remote-rows/Orch__bare`)).toBe(true)
-  const plain = await receive(chains, fx.dollar, envelope('a [module-row] mention inside a sentence'))
-  expect(plain.queued).toEqual([envelope('a [module-row] mention inside a sentence')])
-})
-
-test('a message of several marked lines is read line by line, each consumed and written', async () => {
-  const chains = mounted()
-  const fx = fake()
-  const batch = [rowText(remote({ name: 'Orch: one' })), rowText(remote({ name: 'Orch: two', context_percent: 30 }))].join('\n')
-  const { result, queued } = await receive(chains, fx.dollar, envelope(batch, 'Orch: one'))
-  expect(typeof result?.['consumed']).toBe('string')
-  expect(queued.length).toBe(0)
-  expect(JSON.parse(fx.files.get(`${STORE}/remote-rows/Orch__one`)!).name).toBe('Orch: one')
-  expect(JSON.parse(fx.files.get(`${STORE}/remote-rows/Orch__two`)!).context_percent).toBe(30)
-})
-
-test('a message that mixes a marked line with other text is no batch: refused whole, nothing written', async () => {
-  const chains = mounted()
-  const fx = fake()
-  const mixed = `${rowText(remote({ name: 'Orch: one' }))}\nplease read this`
-  const { result, queued } = await receive(chains, fx.dollar, envelope(mixed, 'Orch: one'))
-  expect(typeof result?.['consumed']).toBe('string')
-  expect(queued.length).toBe(0)
-  expect(fx.files.has(`${STORE}/remote-rows/Orch__one`)).toBe(false)
-})
 
 for (const [label, body] of [
   ['not JSON', `${ROW_MARKER}{oops`],
@@ -404,41 +256,10 @@ for (const [label, body] of [
   // Valid JSON, valid fields: only the size cap refuses it.
   ['oversized', rowText(remote()).replace('{', `{${' '.repeat(ROW_TEXT_CAP)}`)],
 ] as const) {
-  test(`a marked delivery that is malformed (${label}) is refused: consumed, nothing written`, async () => {
-    const chains = mounted()
-    const fx = fake()
-    const { result, queued } = await receive(chains, fx.dollar, envelope(body))
-    expect(typeof result?.['consumed']).toBe('string')
-    expect(queued.length).toBe(0)
-    expect([...fx.files.keys()].some(p => p.startsWith(`${STORE}/remote-rows/`))).toBe(false)
-    expect(fx.logged.some(l => l.includes('receive: a marked row was refused'))).toBe(true)
+  test(`a row that is malformed (${label}) is refused by its reader`, () => {
+    expect(parseRemoteRow(body)).toBeNull()
   })
 }
-
-test('a row received keeps where it came from, for the coordinator\'s word at its next start', async () => {
-  const chains = mounted()
-  const fx = fake()
-  await receive(chains, fx.dollar, envelope(rowText(remote()), 'Orch: far', 'bridge:session_02Xy'))
-  const sender = parseSender(fx.files.get(`${STORE}/remote-senders/Orch__far`)!)
-  expect(sender).toMatchObject({ name: 'Orch: far', from: 'bridge:session_02Xy' })
-  // Kept with the time it came, a date read back.
-  expect(Math.abs(Date.now() - Date.parse(sender!.at))).toBeLessThan(60000)
-})
-
-test('a coordinator that started again is learnt from its word: the line consumed, the next row sent to its new address', async () => {
-  const chains = mounted()
-  const fx = fake()
-  const { result, queued } = await receive(chains, fx.dollar, envelope(HELLO_LINE, 'Coord: ops', 'bridge:session_09New'))
-  expect(typeof result?.['consumed']).toBe('string')
-  expect(queued.length).toBe(0)
-  await sendRow(fx.dollar, 's-one')
-  expect(fx.sent.map(sent => sent.to)).toEqual(['bridge:session_09New'])
-  // The same line from no coordinator teaches nothing.
-  const other = fake()
-  await receive(mounted(), other.dollar, envelope(HELLO_LINE, 'Orch: someone', 'bridge:session_0Bad'))
-  await sendRow(other.dollar, 's-one')
-  expect(other.sent.map(sent => sent.to)).toEqual([COORD_FROM])
-})
 
 test('the envelope is read for its sender, and a text without one is its own body', () => {
   expect(deliveryOf(envelope('hi', 'Coord: ops', COORD_FROM))).toEqual({ from: COORD_FROM, fromName: 'Coord: ops', body: 'hi' })
@@ -464,9 +285,8 @@ test('a live local row beats a remote one of the same name', () => {
 })
 
 test('a received row is read back from the store, and a stale one is swept as it is met', async () => {
-  const chains = mounted()
   const fx = fake()
-  await receive(chains, fx.dollar, envelope(rowText(remote())))
+  await keepRemoteRow(fx.dollar, remote())
   const read = await readRemoteRows(fx.dollar)
   expect(read.map(r => r.name)).toEqual(['Orch: far'])
   fx.files.set(`${STORE}/remote-rows/Orch__old`, JSON.stringify(remote({ name: 'Orch: old', updated_at: '2020-01-01T00:00:00.000Z' })))
@@ -477,9 +297,8 @@ test('a received row is read back from the store, and a stale one is swept as it
 // `store/remote/` is what the earlier releases read, removing a row they cannot read: a received row
 // is kept where none of them looks. That directory is still read, never changed, for what they hold.
 test('a received row is written outside the directory the earlier releases read, and that one is only read', async () => {
-  const chains = mounted()
   const fx = fake()
-  await receive(chains, fx.dollar, envelope(rowText(remote())))
+  await keepRemoteRow(fx.dollar, remote())
   expect([...fx.files.keys()].filter(path => path.startsWith(`${STORE}/remote/`))).toEqual([])
   expect(fx.files.has(`${STORE}/remote-rows/Orch__far`)).toBe(true)
   const earlier = `${STORE}/remote/Orch__other`
@@ -623,7 +442,6 @@ test('a live row whose read fails once is not swept', async () => {
 })
 
 test('a received row is written under the lock the sweep takes, and the lock is no row', async () => {
-  const chains = mounted()
   const fx = fake()
   const path = `${STORE}/remote-rows/Orch__far`
   fx.files.set(`${path}.lock`, '1\n')
@@ -636,7 +454,7 @@ test('a received row is written under the lock the sweep takes, and the lock is 
     return out
   }
   fx.dollar.clock = { ...fx.dollar.clock, sleep: async () => undefined }
-  await receive(chains, fx.dollar, envelope(rowText(remote())))
+  await keepRemoteRow(fx.dollar, remote())
   expect(polled).toBe(2)
   expect(JSON.parse(fx.files.get(path)!).name).toBe('Orch: far')
   fx.files.set(`${path}.lock`, '1\n')
@@ -644,19 +462,16 @@ test('a received row is written under the lock the sweep takes, and the lock is 
   expect(fx.files.has(`${path}.lock`)).toBe(true)
 })
 
-test('a received row whose lock stays held is consumed, with one log line, and never reaches the model', async () => {
-  const chains = mounted()
+test('a row whose lock stays held is not stored: the keep fails (the pull says it and stores it at its next reading: relay.test.ts)', async () => {
   const fx = fake()
   const path = `${STORE}/remote-rows/Orch__far`
   // Another writer holds the row's lock past every try.
   fx.files.set(`${path}.lock`, '1\n')
   fx.mtimes.set(`${path}.lock`, Date.now())
   fx.dollar.clock = { ...fx.dollar.clock, sleep: async () => undefined }
-  const { result, queued } = await receive(chains, fx.dollar, envelope(rowText(remote())))
-  expect(typeof result?.['consumed']).toBe('string')
-  expect(queued.length).toBe(0)
+  const failed = await keepRemoteRow(fx.dollar, remote()).then(() => false, () => true)
+  expect(failed).toBe(true)
   expect(fx.files.has(path)).toBe(false)
-  expect(fx.logged.filter(l => l.includes('receive: a remote row of Orch: far was not stored:')).length).toBe(1)
 })
 
 test('the row out of a store row: an orchestrator only, its waits only when shown', () => {
@@ -688,7 +503,7 @@ test('a remote orchestrator waiting on the operator stays drawn for hours; past 
 const CI_WATCH = `${HOME}/.claude/claude-orchestrator/ci-watch`
 const ME = 's-one'
 
-// The row a turn end sends names its session's account and live agent count, read from the session's own facts: its
+// The row left for the pull names its session's account and live agent count, read from the session's own facts: its
 // configuration directory, its tty's chain, and the process table.
 const PLAN2 = [HOME, '.claude'].join('/') + '-bis'
 function senderFacts(ps: string | 'fails') {
@@ -699,18 +514,18 @@ function senderFacts(ps: string | 'fails') {
   return fx
 }
 
-test('the row a turn end sends carries its session\'s account and live agent count', async () => {
+test('the row left for the pull carries its session\'s account and live agent count', async () => {
   const fx = senderFacts('900 S+ ttys002\n901 S+ ttys003\n')
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(1)
-  const row = parseRemoteRow(fx.sent[0]!.text)!
+  await leaveOwnRow(fx.dollar, ME)
+  expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
+  const row = parseRemoteRow(leftText(fx))!
   expect([row.account, row.agents]).toEqual(['plan 2', 1])
 })
 
-test('a process listing that fails sends the account and no count', async () => {
+test('a process listing that fails leaves the account and no count', async () => {
   const fx = senderFacts('fails')
-  await sendRow(fx.dollar, ME)
-  const row = parseRemoteRow(fx.sent[0]!.text)!
+  await leaveOwnRow(fx.dollar, ME)
+  const row = parseRemoteRow(leftText(fx))!
   expect([row.account, row.agents]).toEqual(['plan 2', null])
 })
 
@@ -799,17 +614,7 @@ for (const [label, repo] of [['a path', '/srv/x'], ['a space', 'acme app'], ['no
   })
 }
 
-test('a change of repository or pull requests is news, and a sent record without the fields is news once', () => {
-  const now = Date.now()
-  const row = remote({ repo: 'acme/app', prs: ['acme/app#7'] })
-  expect(rowIsNews(row, rowSent(remote({ repo: 'acme/app' }), now), now)).toBe(true)
-  expect(rowIsNews(row, rowSent(row, now), now)).toBe(false)
-  expect(rowIsNews(remote({ repo: 'acme/other', prs: ['acme/app#7'] }), rowSent(row, now), now)).toBe(true)
-  const before = { band: 2, waiting: null, blocks: null, sent_at: new Date(now).toISOString() }
-  expect(rowIsNews(row, before, now)).toBe(true)
-})
-
-test('the row sent carries the pull requests this session watches, read from the ci-watch directory', async () => {
+test('the row left carries the pull requests this session watches, read from the ci-watch directory', async () => {
   const fx = fake()
   fx.files.set(`${CI_WATCH}/acme_app-pr7.log`, '')
   fx.files.set(`${CI_WATCH}/acme_app-pr7.log.session`, `${ME}\n`)
@@ -817,33 +622,33 @@ test('the row sent carries the pull requests this session watches, read from the
   fx.files.set(`${CI_WATCH}/acme_app-pr8.log.session`, 'S-OTHER\n')
   fx.files.set(`${CI_WATCH}/here-pr3.log`, '')
   fx.files.set(`${CI_WATCH}/here-pr3.log.session`, `${ME}\n`)
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(1)
-  const row = parseRemoteRow(fx.sent[0]!.text)!
+  await leaveOwnRow(fx.dollar, ME)
+  expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
+  const row = parseRemoteRow(leftText(fx))!
   expect(row.repo).toBe('acme/app')
   expect(row.prs).toEqual(['acme/app#3', 'acme/app#7'])
 })
 
-test('a watch armed later sends the row again at once, with its pull request added', async () => {
+test('a watch armed later is in the row left at the next leave, with its pull request added', async () => {
   const fx = fake()
   fx.files.set(`${CI_WATCH}/acme_app-pr7.log`, '')
   fx.files.set(`${CI_WATCH}/acme_app-pr7.log.session`, `${ME}\n`)
-  await sendRow(fx.dollar, ME)
+  await leaveOwnRow(fx.dollar, ME)
   fx.files.set(`${CI_WATCH}/acme_app-pr9.log`, '')
   fx.files.set(`${CI_WATCH}/acme_app-pr9.log.session`, `${ME}\n`)
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(2)
-  expect(parseRemoteRow(fx.sent[1]!.text)!.prs).toEqual(['acme/app#7', 'acme/app#9'])
+  await leaveOwnRow(fx.dollar, ME)
+  expect(fx.sent).toEqual([])
+  expect(parseRemoteRow(leftText(fx))!.prs).toEqual(['acme/app#7', 'acme/app#9'])
 })
 
 test('a ci-watch directory that cannot be read means no pull request, never a failure', async () => {
   const fx = fake()
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(1)
-  expect(parseRemoteRow(fx.sent[0]!.text)!.prs).toEqual([])
+  await leaveOwnRow(fx.dollar, ME)
+  expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
+  expect(parseRemoteRow(leftText(fx))!.prs).toEqual([])
 })
 
-test('a ci-watch listing that rejects, not only a missing directory, means no pull request and the row is still sent', async () => {
+test('a ci-watch listing that rejects, not only a missing directory, means no pull request and the row is still left', async () => {
   const fx = fake()
   fx.files.set(`${CI_WATCH}/acme_app-pr7.log`, '')
   fx.files.set(`${CI_WATCH}/acme_app-pr7.log.session`, `${ME}\n`)
@@ -852,31 +657,30 @@ test('a ci-watch listing that rejects, not only a missing directory, means no pu
     if (dir === CI_WATCH) throw new Error('EACCES: permission denied')
     return list(dir)
   }
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(1)
-  expect(parseRemoteRow(fx.sent[0]!.text)!.prs).toEqual([])
+  await leaveOwnRow(fx.dollar, ME)
+  expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
+  expect(parseRemoteRow(leftText(fx))!.prs).toEqual([])
 })
 
-test('a store row whose repository is not the receiver\'s shape is sent with none', async () => {
+test('a store row whose repository is not the receiver\'s shape is left with none', async () => {
   const fx = fake()
   fx.files.set(ROW, storeRow({ repo: '/srv/app' }))
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(1)
-  expect(parseRemoteRow(fx.sent[0]!.text)!.repo).toBeNull()
+  await leaveOwnRow(fx.dollar, ME)
+  expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
+  expect(parseRemoteRow(leftText(fx))!.repo).toBeNull()
 })
 
 test('a received row keeps its repository and pull requests, and an old row is stored with none', async () => {
-  const chains = mounted()
   const fx = fake()
-  await receive(chains, fx.dollar, envelope(rowText(remote({ name: 'Orch: far', repo: 'acme/app', prs: ['acme/app#7'] }))))
-  await receive(chains, fx.dollar, envelope(oldRowText(remote({ name: 'Orch: old' }))))
+  await keepRemoteRow(fx.dollar, remote({ name: 'Orch: far', repo: 'acme/app', prs: ['acme/app#7'] }))
+  await keepRemoteRow(fx.dollar, parseRemoteRow(oldRowText(remote({ name: 'Orch: old' })))!)
   const stored = JSON.parse(fx.files.get(`${STORE}/remote-rows/Orch__far`)!)
   expect([stored.repo, stored.prs]).toEqual(['acme/app', ['acme/app#7']])
   const old = JSON.parse(fx.files.get(`${STORE}/remote-rows/Orch__old`)!)
   expect([old.repo, old.prs]).toEqual([null, []])
 })
 
-test('twenty maximum-length pull requests: the row is cut from the end to fit the cap, sent, and parses', async () => {
+test('twenty maximum-length pull requests: the row is cut from the end to fit the cap, left, and parses', async () => {
   const fx = fake()
   const slugs: string[] = []
   for (let i = 0; i < PRS_CAP; i++) {
@@ -886,10 +690,10 @@ test('twenty maximum-length pull requests: the row is cut from the end to fit th
     fx.files.set(`${CI_WATCH}/${log}`, '')
     fx.files.set(`${CI_WATCH}/${log}.session`, `${ME}\n`)
   }
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(1)
-  expect(fx.sent[0]!.text.length).toBeLessThanOrEqual(ROW_TEXT_CAP)
-  const row = parseRemoteRow(fx.sent[0]!.text)!
+  await leaveOwnRow(fx.dollar, ME)
+  expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
+  expect(leftText(fx).length).toBeLessThanOrEqual(ROW_TEXT_CAP)
+  const row = parseRemoteRow(leftText(fx))!
   expect(row).not.toBeNull()
   expect(row.prs.length).toBeGreaterThan(0)
   expect(row.prs.length).toBeLessThan(PRS_CAP)
@@ -913,9 +717,9 @@ test('past 256 listed entries, the newest watches are still read and a base log 
   fx.files.set(`${CI_WATCH}/acme_app-pr1000.log.session`, `${ME}\n`)
   fx.mtimes.set(`${CI_WATCH}/acme_app-pr1001.log`, 4000)
   fx.mtimes.set(`${CI_WATCH}/acme_app-pr1000.log`, 5000)
-  await sendRow(fx.dollar, ME)
-  expect(fx.sent.length).toBe(1)
-  expect(parseRemoteRow(fx.sent[0]!.text)!.prs).toEqual(['acme/app#1000'])
+  await leaveOwnRow(fx.dollar, ME)
+  expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
+  expect(parseRemoteRow(leftText(fx))!.prs).toEqual(['acme/app#1000'])
 })
 
 // --- the questions a row holds open ------------------------------------------------------
@@ -923,16 +727,15 @@ test('past 256 listed entries, the newest watches are still read and a base log 
 const FIRST_HELD = { since: '2026-11-14T10:00:00.000Z', blocks: 'phase 3' }
 const HELD = [FIRST_HELD]
 
-test('the row sent says the question the wait file vouches for, delivered or sent and not acknowledged', async () => {
+test('the row left says the question the wait file vouches for, delivered or sent and not acknowledged', async () => {
   const fx = fake()
   const wait = { waiting: 'operator', blocks: 'phase 3', waiting_since: FIRST_HELD.since, name: 'Orch: belt', pid: '501' }
   fx.files.set(WAIT, JSON.stringify({ ...wait, relayed: fingerprint({ kind: 'operator', blocks: 'phase 3', question: '' }) }) + '\n')
-  await sendRow(fx.dollar, 's-one')
-  expect(parseRemoteRow(fx.sent[0]!.text)!.held).toEqual(HELD)
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))!.held).toEqual(HELD)
   fx.files.set(WAIT, JSON.stringify({ ...wait, relayed: null, pending: 'x', pending_key: fingerprint({ kind: 'operator', blocks: 'phase 3', question: '' }) }) + '\n')
-  fx.files.set(SENT, JSON.stringify({ ...JSON.parse(fx.files.get(SENT)!), held: [] }))
-  await sendRow(fx.dollar, 's-one')
-  expect(parseRemoteRow(fx.sent[1]!.text)!.held).toEqual(HELD)
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))!.held).toEqual(HELD)
 })
 
 test('a session that works on while its question stays held says so: its wait cleared, the question still listed', async () => {
@@ -940,8 +743,8 @@ test('a session that works on while its question stays held says so: its wait cl
   const wait = { waiting: null, last_waiting: 'operator', blocks: 'phase 3', waiting_since: FIRST_HELD.since, name: 'Orch: belt', pid: '501',
     relayed: fingerprint({ kind: 'operator', blocks: 'phase 3', question: '' }) }
   fx.files.set(WAIT, JSON.stringify(wait) + '\n')
-  await sendRow(fx.dollar, 's-one')
-  const row = parseRemoteRow(fx.sent[0]!.text)!
+  await leaveOwnRow(fx.dollar, 's-one')
+  const row = parseRemoteRow(leftText(fx))!
   expect([row.waiting, row.held]).toEqual([null, HELD])
 })
 
@@ -949,20 +752,11 @@ test('a question withdrawn says none held; a wait that vouches for nothing says 
   const fx = fake()
   const wait = { waiting: null, last_waiting: 'operator', blocks: 'phase 3', waiting_since: FIRST_HELD.since, name: 'Orch: belt', pid: '501', relayed: null }
   fx.files.set(WAIT, JSON.stringify(wait) + '\n')
-  await sendRow(fx.dollar, 's-one')
-  expect(parseRemoteRow(fx.sent[0]!.text)!.held).toEqual([])
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))!.held).toEqual([])
   fx.files.set(WAIT, JSON.stringify({ ...wait, waiting: 'done', blocks: null, last_waiting: null }) + '\n')
-  await sendRow(fx.dollar, 's-one')
-  expect(parseRemoteRow(fx.sent[1]!.text)!.held).toBeNull()
-})
-
-test('the questions held changing is news at once, whatever the session is doing', () => {
-  const now = Date.now()
-  const row = remote({ held: HELD })
-  expect(rowIsNews(row, rowSent(row, now), now)).toBe(false)
-  expect(rowIsNews(remote({ held: [] }), rowSent(row, now), now)).toBe(true)
-  const { held: _held, ...unheld } = rowSent(row, now)
-  expect(rowIsNews(row, unheld, now)).toBe(true)
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))!.held).toBeNull()
 })
 
 test('the row of 0.60 and the older ones are read as no word on the questions held, never as none held', () => {
@@ -1002,12 +796,3 @@ test('an account of the wrong shape, or an agent count that is no whole number, 
   expect(parseRemoteRow(rowText(remote({ account: 'plan 2', agents: -1 })))).toBeNull()
 })
 
-test('an account or an agent count that changes is news at once, and a sent record without them is news once', () => {
-  const now = Date.parse('2026-11-27T17:00:00.000Z')
-  const row = remote({ account: 'plan 2', agents: 2 })
-  const sent = rowSent(row, now)
-  expect(rowIsNews(row, sent, now)).toBe(false)
-  expect(rowIsNews(remote({ account: 'plan 2', agents: 3 }), sent, now)).toBe(true)
-  expect(rowIsNews(remote({ account: 'plan 1', agents: 2 }), sent, now)).toBe(true)
-  expect(rowIsNews(row, { band: sent.band, waiting: null, blocks: null, sent_at: sent.sent_at }, now)).toBe(true)
-})

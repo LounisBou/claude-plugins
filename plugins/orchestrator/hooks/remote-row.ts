@@ -1,25 +1,20 @@
 // hooks/remote-row.ts
 // An orchestrator's store row, carried to a coordinator on another machine. The pane
 // and /orchestrator:status read the local store alone, so an orchestrator whose session
-// runs elsewhere never showed. Its module sends the row as one marked line, and the
-// coordinator's module takes that line out of the delivery before any model reads it:
-// the row lands in the coordinator's store (`remote-rows/<name>`), and no turn on either side
-// spends a token on it. Sent at a turn's end, and again by a timer while it was not delivered, only
-// when what the pane shows changed since the last send — the wait, the fill crossing a band, the
-// pull requests, the questions held — in the one message that turn's end sends (remote-round.ts joinLines). Pure on purpose: the
-// handlers hold the $ (supervision.ts) and pass their reads in here.
+// runs elsewhere never showed. Its module leaves the row under its data root at each turn's end
+// (`left-rows/<name>.json`), the coordinator's machine reads it there over ssh (remote-pull.ts),
+// and the row lands in the coordinator's store (`remote-rows/<name>`): no turn on either side
+// spends a token on it. Pure on purpose: the handlers hold the $ (supervision.ts) and pass their
+// reads in here.
 import { roleOf } from './session-name.ts'
 import { watchNumberOf } from '../core/orchestration.ts'
 import { isTemporary } from '../core/store-io.ts'
 import type { SessionRow } from './supervision.ts'
 import { confirmsTakeover, type HeldQuestion, type WaitKind } from './relay.ts'
 
-// The line's fixed head: what the receiver keys on, and nothing a person or a model
+// The row's fixed head, which its reader checks (parseRemoteRow): nothing a person or a model
 // writes by chance.
 export const ROW_MARKER = '[module-row] '
-
-// The fill is reported by band: a crossing is news, a point is not.
-export const ROW_BAND_PERCENT = 5
 
 // How long a remote row is drawn after its last reading. It carries no pid, so its
 // session's life cannot be read; an orchestrator waiting on the operator takes no turn and
@@ -27,14 +22,8 @@ export const ROW_BAND_PERCENT = 5
 // The pane's age says how old the reading is.
 export const REMOTE_STALE_AFTER_MS = 24 * 60 * 60 * 1000
 
-// How long after a send that reached nobody the module tries again, a row's or an open question's:
-// a session waiting on the operator ends no turn, and the host reaches only the sessions of its own
-// account, so a coordinator not yet moved to it is out of reach for as long as that lasts.
-export const UNREACHED_RETRY_MS = 2 * 60 * 1000
-
-// A row whose content did not change is sent again, at a turn's end, only once its last send is
-// half the stale bound old: a live orchestrator whose state holds still is never dropped as stale,
-// and none sends a message that tells the coordinator nothing new within hours.
+// A row left for the pull is stamped again once it is half the stale bound old (supervision.ts
+// refreshLeftRow): a live orchestrator whose state holds still is never dropped as stale.
 export const ROW_REFRESH_MS = REMOTE_STALE_AFTER_MS / 2
 
 // The receiver's caps: a line past them is refused whole, never cut.
@@ -120,11 +109,6 @@ const PRS_FIELDS = [...OLD_FIELDS, 'repo', 'prs'] as const
 const FIELDS = [...PRS_FIELDS, 'held'] as const
 const ACCOUNT_FIELDS = [...FIELDS, 'account', 'agents'] as const
 const HOME_FIELDS = [...ACCOUNT_FIELDS, 'home'] as const
-
-// What was last sent (`rows/<id>`, beside the wait file): the deduplication key. A record
-// written before the repository and the pull requests were carried has neither field, nor one
-// written before the account and the agent count.
-export type RowSent = { band: number; waiting: string | null; blocks: string | null; repo?: string | null; prs?: string[]; held?: HeldQuestion[] | null; account?: string | null; agents?: number | null; home?: string | null; sent_at: string }
 
 // A session's account and live agent count as a remote row carries them (supervision.ts fleetOf).
 export type Fleet = { account: string | null; agents: number | null }
@@ -217,43 +201,6 @@ function prOf(slug: string, n: string, repo: string | null): string | null {
   return prShaped(pr) ? pr : null
 }
 
-// Whether this row is news against what was last sent: a new wait (kind or blocks), a new
-// repository or pull request list, the fill in another band, or the refresh bound passed.
-// Nothing sent yet: news; a record that carries neither repository nor pull requests, or no word on
-// the questions held: news once. The questions held changing is news at the turn's end that changed
-// them, so the coordinator's round follows within one turn.
-export function rowIsNews(row: RemoteRow, last: RowSent | null, now: number): boolean {
-  if (!last) return true
-  if (last.band !== bandOf(row.context_percent)) return true
-  if ((last.waiting ?? null) !== row.waiting || (last.blocks ?? null) !== row.blocks) return true
-  if (last.prs === undefined || (last.repo ?? null) !== row.repo || JSON.stringify(last.prs) !== JSON.stringify(row.prs)) return true
-  if (last.held === undefined || JSON.stringify(last.held) !== JSON.stringify(row.held)) return true
-  if (last.account === undefined || last.agents === undefined || last.account !== row.account || last.agents !== row.agents) return true
-  if ((last.home ?? null) !== (row.home ?? null)) return true
-  const at = Date.parse(last.sent_at)
-  return !Number.isFinite(at) || now - at >= ROW_REFRESH_MS
-}
-
-export function bandOf(percent: number): number {
-  return Math.floor(percent / ROW_BAND_PERCENT)
-}
-
-export function rowSent(row: RemoteRow, now: number): RowSent {
-  return {
-    band: bandOf(row.context_percent), waiting: row.waiting, blocks: row.blocks,
-    repo: row.repo, prs: row.prs, held: row.held, account: row.account, agents: row.agents, home: row.home ?? null, sent_at: new Date(now).toISOString(),
-  }
-}
-
-export function parseRowSent(text: string): RowSent | null {
-  try {
-    const sent = JSON.parse(text) as RowSent
-    return sent && typeof sent === 'object' && typeof sent.band === 'number' ? sent : null
-  } catch {
-    return null
-  }
-}
-
 export function rowText(row: RemoteRow): string {
   return ROW_MARKER + JSON.stringify(row)
 }
@@ -276,15 +223,10 @@ export function deliveryOf(text: string): Delivery {
 }
 
 // The deliveries a peer sends: another session's message, its model's or its module's.
-// A person's own prompt, a relay's webhook or a routine is never read as a row, and
-// never teaches a coordinator's address.
+// A person's own prompt, a relay's webhook or a routine is never read as one.
 export function isPeerOrigin(origin: unknown): boolean {
   const kind = (origin as { kind?: unknown } | null)?.kind
   return kind === 'peer' || kind === 'peer-send-message' || kind === 'unclassified'
-}
-
-export function isMarked(body: string): boolean {
-  return body.trimStart().startsWith(ROW_MARKER)
 }
 
 // The receiver's whole check: the marker, the cap, the exact field set (the fifteen with or without the
@@ -380,42 +322,21 @@ export function remoteKey(name: string): string {
   return `${REMOTE_ROWS_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
-// Where an orchestrator leaves its row, under its data root, one file per name: no send crosses
-// accounts, so the coordinator's machine reads it there over ssh (remote-pull.ts).
+// Where the pull keeps, one file per name, that a session's row was once read on another machine:
+// `{ "name", "machine", "at" }`, the first reading's. Kept past its row: a request for that name, its
+// row gone stale or dead, waits for the pull that reads its row again, never a message (todo.ts).
+export const REMOTE_SEEN_DIR = 'remote-seen'
+
+export function seenKey(name: string): string {
+  return `${REMOTE_SEEN_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+// Where an orchestrator leaves its row, under its data root, one file per name: the coordinator's
+// machine reads it there over ssh (remote-pull.ts).
 export const ROWS_LEFT_DIR = 'left-rows'
 
 export function rowLeftName(name: string): string {
   return `${name.replace(/[^A-Za-z0-9._-]/g, '_')}.json`
-}
-
-// Where the coordinator keeps the address each remote row came from, beside the rows, one file per
-// sender: `{ "name", "from", "at" }`. A restarted coordinator says it is there to each (HELLO_LINE).
-export const REMOTE_SENDERS_DIR = 'remote-senders'
-
-export function senderKey(name: string): string {
-  return `${REMOTE_SENDERS_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
-}
-
-export type RemoteSender = { name: string; from: string; at: string }
-
-export function parseSender(text: string): RemoteSender | null {
-  try {
-    const o = JSON.parse(text) as Record<string, unknown>
-    const { name, from, at } = o
-    return typeof name === 'string' && typeof from === 'string' && /^(?:uds|bridge):\S{1,200}$/.test(from) && typeof at === 'string' ? { name, from, at } : null
-  } catch {
-    return null
-  }
-}
-
-// The coordinator's line at its start to each remote orchestrator whose row it holds: its envelope
-// teaches the remote module the coordinator's new address (learntOf), so that a restart cuts no
-// row nor question. The module consumes it; an older release learns from it the same way, then
-// shows it.
-export const HELLO_LINE = '[module-coordinator] the coordinator is here'
-
-export function isHello(body: string): boolean {
-  return body.trim() === HELLO_LINE
 }
 
 // A remote row as a store row the pane draws: no pid, so it is judged by its stamp alone
@@ -461,17 +382,6 @@ export function isDeadRow(text: string, now: number, staleAfterMs: number): bool
   return typeof updated === 'string' && now - Date.parse(updated) > staleAfterMs
 }
 
-// The coordinator a session learnt from a peer delivery (`store/coordinator-learnt`): the
-// sender's address as the envelope gave it, and its name.
-export type LearntCoordinator = { name: string; from: string | null; at: string }
-
-export function learntOf(delivery: Delivery, now: number): LearntCoordinator | null {
-  const name = delivery.fromName?.trim() ?? ''
-  if (!name || name.length > NAME_CAP || roleOf(name) !== 'coordinator') return null
-  const from = delivery.from && delivery.from.length <= 200 && /^(?:uds|bridge):\S+$/.test(delivery.from) ? delivery.from : null
-  return { name, from, at: new Date(now).toISOString() }
-}
-
 // The successor an orchestrator learnt from its « takeover confirmed » (`store/successors/<id>`):
 // its name, its address as the envelope gave it, and its session id when this machine's
 // registry names it alone.
@@ -490,15 +400,6 @@ export function parseSuccessor(text: string): LearntSuccessor | null {
   try {
     const s = JSON.parse(text) as LearntSuccessor
     return s && typeof s.name === 'string' && roleOf(s.name) === 'orchestrator' && (s.session === null || typeof s.session === 'string') ? s : null
-  } catch {
-    return null
-  }
-}
-
-export function parseLearnt(text: string): LearntCoordinator | null {
-  try {
-    const l = JSON.parse(text) as LearntCoordinator
-    return l && typeof l.name === 'string' && roleOf(l.name) === 'coordinator' ? l : null
   } catch {
     return null
   }
