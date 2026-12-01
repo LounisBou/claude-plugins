@@ -81,6 +81,7 @@ import { configDir, setting, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
 import { readText, update } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
+import { PIN_PR_FILE } from '../../../hooks/unpushed.ts'
 import { isEntry, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
@@ -1054,7 +1055,7 @@ export async function pin(ctx: Context, argv: readonly string[]): Promise<void> 
     const gd = await gitOut(ctx, target, ['rev-parse', '--absolute-git-dir'])
     try {
       if (gd === undefined) throw new Error('no git dir')
-      writeFileSync(join(gd, 'workspace-pr'), `${pr}\n`)
+      writeFileSync(join(gd, PIN_PR_FILE), `${pr}\n`)
     } catch {
       await unpin(`cannot record pull request ${pr}`)
     }
@@ -1290,7 +1291,7 @@ export async function decide(s: Sweep, real: string): Promise<Verdict> {
     const gd = (await gitOut(ctx, real, ['rev-parse', '--absolute-git-dir'])) ?? ''
     let rec = ''
     try {
-      if (gd !== '') rec = readFileSync(join(gd, 'workspace-pr'), 'utf8').replace(/[^0-9]/g, '')
+      if (gd !== '') rec = readFileSync(join(gd, PIN_PR_FILE), 'utf8').replace(/[^0-9]/g, '')
     } catch {
       rec = ''
     }

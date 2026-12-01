@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { run, type Ran, type Run, type RunOptions } from './lib/process.ts'
 import type { FilePr } from '../../../hooks/pr-file-format.ts'
+import { falseClaims, readDeliveryFacts } from '../../../hooks/relay.ts'
 import { main as brief } from './brief.ts'
 import {
   archivePath, bareName, callerOf, ledgerPath, ledgerText, liveSessions, makerOf, parseEntry, parseLedger, type WorkspaceEntry,
@@ -1844,4 +1845,55 @@ test('past the hour, a correction\'s checkout is made again from the pushed bran
   w.clock += 2 * HOUR
   assert.match((await bare(w, 'sweep')).out, new RegExp(`^kept ${old}: pull requests unreadable`, 'm'))
   assert.ok(existsSync(old))
+})
+
+/*
+ * A review's pin as it is made: the pull request's head pushed from elsewhere, which the source never fetched as a
+ * branch, so `pin --pr` brings the commit through FETCH_HEAD and no remote-tracking ref holds it.
+ */
+async function reviewPin(): Promise<{ src: string; pinned: string; head: string }> {
+  const src = pushed('review')
+  const other = join(dir, 'author')
+  execFileSync('git', ['clone', '-q', join(dir, 'review.git'), other])
+  g(other, 'checkout', '-q', '-b', 'fix/pr')
+  writeFileSync(join(other, 'pr.txt'), 'pr\n')
+  g(other, 'add', '-A')
+  g(other, 'commit', '-q', '-m', 'Pr')
+  g(other, 'push', '-q', 'origin', 'fix/pr', 'HEAD:refs/pull/5/head')
+  const head = g(other, 'rev-parse', 'HEAD')
+  const made = await ws(world(), 'pin', src, 'r1', head, '--pr', '5')
+  assert.equal(made.code, 0, made.err)
+  return { src, pinned: made.out.trim(), head }
+}
+
+// The module's delivery facts read with real git in `cwd`; gh answers nothing, so only the checkout is read.
+const deliveryIn = (cwd: string) => readDeliveryFacts(async argv => {
+  if (argv[0] === 'gh') return { exitCode: 1, stdout: '' }
+  const [command = '', ...rest] = argv
+  const done = await run([command, ...rest], { cwd })
+  return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
+}, 'status: done', async () => null)
+
+test('a review pin at the pushed head of its pull request counts nothing unpushed, though no remote-tracking ref holds it', async () => {
+  const { src, pinned, head } = await reviewPin()
+  assert.equal(g(src, 'for-each-ref', '--contains', head, 'refs/remotes'), '', 'the case: no remote-tracking ref holds the head')
+  const facts = await deliveryIn(pinned)
+  assert.deepEqual([facts.head, facts.dirty, facts.unpushed], [head, 0, 0])
+  assert.deepEqual(falseClaims(facts), [])
+})
+
+test('a commit made on a review pin, which no remote holds, still reads unpushed', async () => {
+  const { pinned } = await reviewPin()
+  writeFileSync(join(pinned, 'local.txt'), 'local\n')
+  g(pinned, 'add', '-A')
+  g(pinned, 'commit', '-q', '-m', 'Local')
+  const facts = await deliveryIn(pinned)
+  assert.ok((facts.unpushed ?? 0) > 0, `unpushed read ${facts.unpushed}`)
+  assert.deepEqual(falseClaims(facts), ['commits unpushed'])
+})
+
+test("a review pin whose pull request's head cannot be read on the remote is unread, never said unpushed or pushed", async () => {
+  const { src, pinned } = await reviewPin()
+  g(src, 'remote', 'set-url', 'origin', join(dir, 'gone.git'))
+  assert.equal((await deliveryIn(pinned)).unpushed, null)
 })

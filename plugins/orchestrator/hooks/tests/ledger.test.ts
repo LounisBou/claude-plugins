@@ -54,6 +54,8 @@ type Over = {
   // What `git status --porcelain` prints in an agent's checkout, and how many commits `git rev-list` counts unpushed.
   dirty?: string
   unpushed?: number
+  // A checkout that is a pin of pull request `pr` at `head`; `remote`, the head the origin gives for it (null: unread).
+  pin?: { pr: number; head: string; remote: string | null }
   // The orchestrator's chain owner (`own` when not given; null, none), and whether its chain file fails to read.
   owner?: string | null
   chainFails?: boolean
@@ -143,6 +145,13 @@ function fake(over: Over = {}) {
         }
         if (argv[0] === 'python3') gateRuns.push([...argv])
         if (argv[0] === 'git' && argv[1] === 'status') return { exitCode: 0, stdout: over.dirty ?? '', stderr: '' }
+        if (over.pin !== undefined) {
+          const answered = (stdout: string) => ({ exitCode: 0, stdout: `${stdout}\n`, stderr: '' })
+          if (argv.join(' ') === 'git rev-parse --git-path workspace-pr') return answered('/src/.git/worktrees/pin/workspace-pr')
+          if (argv.join(' ') === 'cat /src/.git/worktrees/pin/workspace-pr') return answered(`${over.pin.pr}`)
+          if (argv.join(' ') === 'git rev-parse HEAD') return answered(over.pin.head)
+          if (argv.join(' ') === `git ls-remote origin refs/pull/${over.pin.pr}/head`) return over.pin.remote === null ? { exitCode: 128, stdout: '', stderr: 'fatal: unreachable' } : answered(`${over.pin.remote}\trefs/pull/${over.pin.pr}/head`)
+        }
         if (argv[0] === 'git' && argv[1] === 'rev-list') return { exitCode: 0, stdout: `${over.unpushed ?? 0}\n`, stderr: '' }
         if (argv[0] === 'bash' && argv[2] === 'cost' && over.costFails) return { exitCode: 1, stdout: '', stderr: 'ERROR: cost: could not measure session s-p17' }
         if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
@@ -1828,6 +1837,39 @@ test('a review session whose pin has changes or unpushed commits is left open an
   await woke.settle()
   expect([closes(world.runs), owedOf('s-orch')]).toEqual([[], []])
   expect((await prWake(world.dollar, new Set())).lines).toEqual([])
+})
+
+// A review's pin, whose commits no remote-tracking ref holds: git counts one, the origin says what the pull request's head is.
+const PINNED = 'a'.repeat(40)
+const pinAt = (remote: string | null) => reviewWorld({ unpushed: 1, pin: { pr: 17, head: PINNED, remote } })
+
+test('a review session whose pin is at the head the origin gives for its pull request is closed, no remote-tracking ref needed', async () => {
+  drainOwed()
+  const world = pinAt(PINNED)
+  await owe(world)
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(world.runs), owedOf('s-orch')]).toEqual([[], ['--tty /dev/ttys000 --expect-title Agent: review 17 r1'], []])
+})
+
+test('a review session whose pin holds a commit the pull request\'s head is not stays open, told once', async () => {
+  drainOwed()
+  const world = pinAt('b'.repeat(40))
+  await owe(world)
+  const woke = await prWake(world.dollar, new Set())
+  expect(woke.lines).toEqual(['[module] Agent: review 17 r1 (acme/app#17 0123456): left open: tree not clean in /work/review-17-r1 (0 paths changed, 1 commits unpushed).'])
+  await woke.settle()
+  expect(closes(world.runs)).toEqual([])
+})
+
+test('a review session whose pull request\'s head the origin does not give is not closed, and its close stays owed', async () => {
+  drainOwed()
+  const world = pinAt(null)
+  await owe(world)
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([closes(world.runs), owedOf('s-orch').length]).toEqual([[], 1])
+  drainOwed()
 })
 
 test('a review session of another orchestration is never closed: its tab is on no chain of this one, and what another session owes is that session\'s', async () => {
