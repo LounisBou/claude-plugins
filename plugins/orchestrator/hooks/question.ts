@@ -64,7 +64,7 @@ export type AskFields = {
 }
 
 /** How a question asked here was settled (settle.ts): the answer or the reason, who settled it, when, and the message's author. */
-export type AskedAnswer = { text: string; by: 'tab' | 'pane' | 'coordinator' | 'sender' | 'message'; at: string; settler: string; author?: string; record?: string }
+export type AskedAnswer = { text: string; by: 'tab' | 'pane' | 'coordinator' | 'sender' | 'message'; at: string; settler: string; author?: string; record?: string; typed?: string; tab?: string }
 
 /** One question in the round, as `ask` writes it, then as `settle` closes it, its answer's trip to its asker in `delivery`. */
 export type Asked = AskFields & {
@@ -177,7 +177,7 @@ function answerOf(read: unknown): AskedAnswer | null | undefined {
   if (!isRecord(read)) return undefined
   const by = ANSWER_BYS.find(known => known === read['by'])
   const [text, at, settler] = [read['text'], read['at'], read['settler']]
-  const extra = texts(read, ['author', 'record'] as const)
+  const extra = texts(read, ['author', 'record', 'typed', 'tab'] as const)
   return by !== undefined && isText(text) && isText(at) && isText(settler) && extra !== null ? { text, by, at, settler, ...extra } : undefined
 }
 
@@ -959,7 +959,7 @@ export function registerSettle(on: On<Held>): void {
         name: SETTLE_TOOL,
         isDeferred: false,
         description: 'Closes a question of the round by its id; one asked with ask is sent its answer at once. '
-          + 'outcome: `answered-here` (he answered in this tab; answer: his words or letter), `answered-by-message` (his answer to your own question reached you by a message; answer, and author: that session), '
+          + 'outcome: `answered-here` (he answered in this tab; answer: his words or letter; for another session\'s question he answered in a tab, this one or that of a peer that quoted him and named it, add tab: that session, and given_at: when, ISO UTC), `answered-by-message` (his answer to your own question reached you by a message; answer, and author: that session), '
           + '`withdrawn` (reason: the evidence, or what made it moot). work: the work his answer asks, in his words, recorded as a to-do of the asker, '
           + 'with who takes it or what it waits on as todo add takes them (row, agent, or waits_on, why, until and deadline). '
           + 'For an orchestrator, a coordinator or an auditor.',
@@ -971,6 +971,8 @@ export function registerSettle(on: On<Held>): void {
             answer: { type: 'string' },
             reason: { type: 'string' },
             author: { type: 'string' },
+            tab: { type: 'string' },
+            given_at: { type: 'string' },
             work: { type: 'string' },
             row: { type: 'integer' },
             agent: { type: 'string' },
