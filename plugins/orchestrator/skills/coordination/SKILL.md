@@ -97,7 +97,7 @@ hold an answer back to make someone wait.
 After his yes to an audit an orchestrator proposed, you launch it, `--of` the proposer's tty; with no coordinator, the proposer does. Its report delivered and its verdict relayed, you close its tab (`close --tty <its tty> --expect-title "Audit: <subject>"`), unless he keeps it.
 
 While you run, every orchestrator sends you each question meant for him — its own arbitrations, and its
-agents' questions it relays — instead of asking him in its own tab. **Every relayed question
+workers' questions it relays — instead of asking him in its own tab. **Every relayed question
 goes through a decision round, by default**: the whole method of `/orchestrator:decide`, run
 without his asking and without his typing that command, even for a single question, so that
 he has every question, grouped by the orchestrator that asks. Every message of the round
@@ -207,7 +207,7 @@ peer's request, or to make room. Read `references/orchestrators.md` then, and fo
 
 - Defects: `method:lifecycle`, « Defects ».
 - You write in no repository: no edit, commit, push, branch, pull request or forge comment.
-- You address orchestrators only, never their agents, and you spawn or close no
+- You address orchestrators only, never their workers, and you spawn or close no
   session but your own successor, as a successor your predecessor, and an orchestrator the
   operator told you to open, pause or wake.
 - You stop no process and pause no phase to make room.
@@ -218,6 +218,6 @@ The module measures it every turn; read the live state with `/orchestrator:statu
 own session's row included. At the gate —
 the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000 —
 with no question awaiting his answer, succeed yourself without asking and tell the operator
-after; an open round passes to the successor with its round file. The host compacts where the operator's settings say; the plugin sets only the gates: agent 240,000, others 300,000.
+after; an open round passes to the successor with its round file. The host compacts where the operator's settings say; the plugin sets only the gates: worker 240,000, others 300,000.
 
 Its steps are `references/succession.md`, read then.

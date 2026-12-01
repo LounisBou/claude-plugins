@@ -1,6 +1,6 @@
 # Review thresholds
 
-Read before dispatching a review or comments round, before a verdict on a delivery, before you record a round or tell the operator a pull request is ready, and before a rebase. The evidence review is owed on every agent-produced pull request, small ones included; the norms check is on demand (`norms: required` in the check plan).
+Read before dispatching a review or comments round, before a verdict on a delivery, before you record a round or tell the operator a pull request is ready, and before a rebase. The evidence review is owed on every worker-produced pull request, small ones included; the norms check is on demand (`norms: required` in the check plan).
 
 ## Thresholds a verdict never crosses
 

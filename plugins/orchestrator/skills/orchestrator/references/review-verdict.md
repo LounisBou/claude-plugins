@@ -10,7 +10,7 @@ For each delivery, the review session runs 1 to 11 and 13; 12 and 14 are yours:
 3. Domain artifacts field-by-field against the spec, including checking house patterns the spec may have missed (spec omissions are findings against the spec).
 4. Grep the diff and commit log for what the workflow artifacts policy forbids (`references/standing-rules.md`, standing rules).
 5. Norms: read one core file and one test file for them only where the plan requires `norms` (github's `check-plan.ts` says what a plan requires); otherwise no norms reading.
-6. Re-derive the agent's proofs: a verification procedure the agent invented may have a hole (e.g. a schema diff that also captures pre-existing drift, so demand differential baselines).
+6. Re-derive the worker's proofs: a verification procedure it invented may have a hole (e.g. a schema diff that also captures pre-existing drift, so demand differential baselines).
 7. **Treat claimed command output as a claim — cleanup claims included.** Re-run the one command whose result decides the verdict, or check the artifact directly. Internal consistency of a report proves nothing.
 8. **Verify literal domain values the plan supplied.** Field names, numeric bounds, enumerated catalogues: check them against the authoritative source, not against the plan.
 9. **A norms file can be aspirational.** Before accepting a norms finding, check whether existing code contradicts it: a rule the codebase widely violates is a convention question for the user, not a defect in the new diff. Enforce it on new code, do not manufacture findings from it.
@@ -26,4 +26,4 @@ For each delivery, the review session runs 1 to 11 and 13; 12 and 14 are yours:
 
 ### The verdict message
 
-Verdict message back: the row's level 1, approved decisions, said explicitly, and answers to every question the agent flagged. Approve or dispatch a correction pointing at the index; never silently accept.
+Verdict message back: the row's level 1, approved decisions, said explicitly, and answers to every question the worker flagged. Approve or dispatch a correction pointing at the index; never silently accept.

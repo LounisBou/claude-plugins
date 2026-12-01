@@ -1,6 +1,6 @@
 # {{PROJECT}} — resume brief for row {{ROW_ID}}: {{TITLE}}
 
-You are the ROTATION agent, replacing an implementer whose context grew too large. Its work is on the branch; nothing you need lives in its memory.
+You are the ROTATION worker, replacing a worker whose context grew too large. Its work is on the branch; nothing you need lives in its memory.
 
 Phase brief: `{{PHASE_BRIEF}}`, binding in full (reading, scope, rules, delivery). This brief adds state, printed from the dispatch record and git.
 

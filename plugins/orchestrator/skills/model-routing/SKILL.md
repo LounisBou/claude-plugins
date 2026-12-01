@@ -1,6 +1,6 @@
 ---
 name: model-routing
-description: Use when this session is about to dispatch another one — an implementer, a review collector and its lenses, a comments agent, a search subagent, a successor — and must choose the model/effort pair that closes the work in one round at the least cost, however small the job; a general question about the capability tiers, with nothing to dispatch, is not one.
+description: Use when this session is about to dispatch another one — an implementer, a review collector and its lenses, a comments worker, a search subagent, a successor — and must choose the model/effort pair that closes the work in one round at the least cost, however small the job; a general question about the capability tiers, with nothing to dispatch, is not one.
 ---
 
 # Model routing
@@ -13,11 +13,11 @@ description: Use when this session is about to dispatch another one — an imple
 
 ## Pairs, tiers and the map
 
-A dispatch runs on a **pair** `<alias>/<effort>`: a family alias and an effort, one of `low`, `medium`, `high`, `xhigh`, `max`. `spawn --model <alias> --effort <level>` sets it; `--model` without `--effort` is refused, and so is an agent given neither `--tier` nor `--model` (decision 3 of `docs/agent-dispatches.md`). Three tiers name capability: `deep`, `standard`, `light`. Their binding is the operator's, in `<state dir>/models.json`, a model alone (`"a-model"`) or a pair (`{"model": "a-model", "effort": "medium"}`); `iterm-agent.sh resolve-tier <tier>` prints `<model>` or `<model>/<effort>`. `spawn --tier` takes the effort from `--effort`, else from the map, else the effort the plugin ships for the tier — `deep` medium, `standard` high, `light` medium. **Read your map before dispatching a wave.** An unbound tier is not an error (the host applies its default model, the tier's effort still typed): when the work needs it, pick the model you judge fit — `--model <name> --effort <level>`, or the host's default on purpose — write the choice and its reason in the brief, and tell the operator in one line at the spawn. The map is his and binds every project: a binding the mode check refuses is put to him. A pair `pick` returns for one class or one project goes in the brief and the record, never in `models.json`, which the module keeps from your writes.
+A dispatch runs on a **pair** `<alias>/<effort>`: a family alias and an effort, one of `low`, `medium`, `high`, `xhigh`, `max`. `spawn --model <alias> --effort <level>` sets it; `--model` without `--effort` is refused, and so is a worker given neither `--tier` nor `--model` (decision 3 of `docs/agent-dispatches.md`). Three tiers name capability: `deep`, `standard`, `light`. Their binding is the operator's, in `<state dir>/models.json`, a model alone (`"a-model"`) or a pair (`{"model": "a-model", "effort": "medium"}`); `iterm-agent.sh resolve-tier <tier>` prints `<model>` or `<model>/<effort>`. `spawn --tier` takes the effort from `--effort`, else from the map, else the effort the plugin ships for the tier — `deep` medium, `standard` high, `light` medium. **Read your map before dispatching a wave.** An unbound tier is not an error (the host applies its default model, the tier's effort still typed): when the work needs it, pick the model you judge fit — `--model <name> --effort <level>`, or the host's default on purpose — write the choice and its reason in the brief, and tell the operator in one line at the spawn. The map is his and binds every project: a binding the mode check refuses is put to him. A pair `pick` returns for one class or one project goes in the brief and the record, never in `models.json`, which the module keeps from your writes.
 
 **A tier or a pair names a family alias, never a versioned identifier**; the launcher warns on a versioned binding.
 
-**A session nobody watches runs in the operator's decision mode**, which the launcher checks on the transcript, refusing a spawn that came up in another. A binding the host does not run in that mode is fixed by a rebind, or by `--permission-mode acceptEdits` for an agent of a few edits and allow-listed commands. Name the mode in the brief where you name the pair.
+**A session nobody watches runs in the operator's decision mode**, which the launcher checks on the transcript, refusing a spawn that came up in another. A binding the host does not run in that mode is fixed by a rebind, or by `--permission-mode acceptEdits` for a worker of a few edits and allow-listed commands. Name the mode in the brief where you name the pair.
 
 ## Where the pair comes from
 
@@ -57,7 +57,7 @@ The floor `pick` lands on when no table names the class: the class's tier, throu
 | A conversion phase (move, rename, extract) | `conversion-phase` | `standard` | « nothing observable changed »: the suite judges |
 | A corrective phase on a findings list | `corrective` | `standard` | the gate and a reader at its head: the diff, the decisive tests |
 | The fix of a defect | `defect` | `standard` | the test suite, then the review round |
-| A review collector, a comments agent | `review-collector`, `comments` | `standard` | its line, by you; a comments agent's tree too |
+| A review collector, a comments worker | `review-collector`, `comments` | `standard` | its line, by you; a comments worker's tree too |
 | The review lenses, dispatched as the subagent type `orchestrator:lens` | `review-lens` | `standard` | the collector |
 | The screenshot audit of a pull request, dispatched as the subagent type `orchestrator:screenshots` | `screenshot-audit` | `standard` | you, on a capture in doubt |
 | Read-only search subagents | `search` | `light` | they locate; they never judge |
@@ -92,8 +92,8 @@ A pull request's rounds are its check plan's `review` max.
 
 Triggers, each a thing you have read:
 
-- the agent STOPs twice on the same ambiguity;
-- the agent crosses the context gate without a single push.
+- the worker STOPs twice on the same ambiguity;
+- the worker crosses the context gate without a single push.
 
 An escalation IS a rotation — fresh session, resume brief, one notch up the class's ladder, the brief carrying the evidence that triggered it. **Never de-escalate inside a phase**: a drop applies to the next dispatch of that class.
 

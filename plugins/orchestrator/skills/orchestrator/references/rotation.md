@@ -2,21 +2,21 @@
 
 ## Context rotation
 
-The module says when a gate trips; this is what you do then. A gate notice for an agent with work left gets your stand-down in the same turn.
+The module says when a gate trips; this is what you do then. A gate notice for a worker with work left gets your stand-down in the same turn.
 
-Rotation = a **resume brief** for a fresh session, printed from the state, never typed. The stand-down asks the agent to finish the unit in hand, stop, and answer two lines: what is in flight, the decisions taken (a message to your own agent carries no `notify_when_idle`: its reply wakes you). On its answer — or at once, with neither line, when it is gone (ended by the host or by an error) — print the brief:
+Rotation = a **resume brief** for a fresh session, printed from the state, never typed. The stand-down asks the worker to finish the unit in hand, stop, and answer two lines: what is in flight, the decisions taken (a message to your own worker carries no `notify_when_idle`: its reply wakes you). On its answer — or at once, with neither line, when it is gone (ended by the host or by an error) — print the brief:
 
 ```
 brief.sh rotation --record <dispatch record> --row <id> --phase-brief <its phase brief> --worktree <its checkout> --orchestrator "<your name [ref]>" --tty <its tty> --title "<its title>" --out <briefs dir>/<row>-r<n>.md [--plan <plan> --phase "<heading>"] [--report <its report path>] [--in-flight "<line>"] [--decisions "<line>"]
 ```
 
-It fills branch, head, the commits landed since the base, what is uncommitted, the last verdict, the plan's open items and the old report from the row and git, and says the line to run (`spawn` for an agent already gone, `rotate` otherwise); you neither read nor retype the brief, the launcher lints it. A swept checkout is made again first, as the refusal says. Below the threshold, prefer REUSING the same agent session across phases: it keeps the interfaces it built in mind and a continuation prompt costs a fraction of a cold start — « reuse » names an agent with a NEXT phase to start now; a tab kept in case is a forbidden standing-by tab. The same rule applies to you: hand over before degrading.
+It fills branch, head, the commits landed since the base, what is uncommitted, the last verdict, the plan's open items and the old report from the row and git, and says the line to run (`spawn` for a worker already gone, `rotate` otherwise); you neither read nor retype the brief, the launcher lints it. A swept checkout is made again first, as the refusal says. Below the threshold, prefer REUSING the same worker session across phases: it keeps the interfaces it built in mind and a continuation prompt costs a fraction of a cold start — « reuse » names a worker with a NEXT phase to start now; a tab kept in case is a forbidden standing-by tab. The same rule applies to you: hand over before degrading.
 
-**Execute the rotation yourself where the platform allows** (macOS + iTerm2): run that printed line, its lines the proof, after the agent stood down (« Safety order for a live rotation » of `orchestrator:iterm-agents`). Without such tooling, stop and say why.
+**Execute the rotation yourself where the platform allows** (macOS + iTerm2): run that printed line, its lines the proof, after the worker stood down (« Safety order for a live rotation » of `orchestrator:iterm-agents`). Without such tooling, stop and say why.
 
-## An agent the host stopped
+## A worker the host stopped
 
-`[module] <agent> stopped: …` (the host's limit text, or an API error) means the host ended the agent's turn itself: it sits idle and answers nothing until the reset, whatever it had running. Do not wait on its reply: rotate it onto a fresh session from its pushed branch, on its own tier (never a lower one). An API error that leaves its tab answering: send it one prompt to resume first.
+`[module] <worker> stopped: …` (the host's limit text, or an API error) means the host ended the worker's turn itself: it sits idle and answers nothing until the reset, whatever it had running. Do not wait on its reply: rotate it onto a fresh session from its pushed branch, on its own tier (never a lower one). An API error that leaves its tab answering: send it one prompt to resume first.
 
 ## Your own context (the orchestrator is not exempt)
 
