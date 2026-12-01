@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Use when this session must supervise workers running in separate sessions instead of writing code itself — multi-phase builds delivered as stacked PRs, per-phase worker prompts, evidence-based reviews, corrective follow-ups, worker context rotation, and shared-machine resource discipline.
+description: Use when this session must supervise workers running in separate sessions — multi-phase builds delivered as stacked PRs, per-phase worker prompts, evidence-based reviews, corrective follow-ups, worker context rotation, and shared-machine resource discipline.
 ---
 
 # Orchestrator
@@ -27,9 +27,15 @@ row ending in a pull request.
 
 ## The principles
 
-1. **Never implement, not even through a subagent of your own.** Implementers are sessions
-   you spawn with `orchestrator:iterm-agents`, one brief per phase, one writer per checkout.
-   Your subagents only search, read-only.
+1. **A correction of a few lines is yours, written at once**: at most 30 lines changed outside
+   tests, in files no running agent writes. In its own checkout (`workspace.sh create`): the
+   fix, the one test that fails without it, that test run, the push, the merge on green CI where
+   the repository is in auto-merge, its proof in real use, then one line to him: the defect, the
+   pull request. No agent, brief, plan or relay. Past 30 lines, where it would beat an agent, ask him once a session (`ask`) and go on: unanswered is no, and the correction
+   goes to an agent; his yes holds for the session, kept in his words for your successor
+   (`todo add`). His order, the fast lane or its end, at any size, comes before the bound.
+   The rest goes to implementers you spawn with `orchestrator:iterm-agents`, one brief per
+   phase, one writer per checkout; your subagents only search, read-only.
 2. **Verify on the artifact, never on a report.** « Written », « green » and « repaired » are
    claims until the repository, the process table or the running artifact reads clean, the
    measurement that found a fault taken again. A delivery is read by its review session and
@@ -53,7 +59,7 @@ row ending in a pull request.
 6. **Read how a worker works, not only what it says.** The module relays its questions,
    blockers, dialogs, deliveries, gate crossings and long busy turns: act on each; one that needs no action gets no reply. A worker's question or stop is yours; the operator's own, or a dialog whose cause you cannot remove, is his. A worker busy past its bound: read its tree and judge it — progress or churn, how near its gate, the work queued behind it. Real load on a shared machine is stopped at once. Once a pull request merges, wherever it was merged, the module's line names what its worker still holds and the open rows whose blocker or note names it: tell each one's worker in the same turn. A conflict with the base or a check failed at the head (named) is told the same way, once per head: tell that worker to rebase (`references/rebase.md`) or fix the check.
 7. **The fill is measured, never estimated.** Read `/orchestrator:status` before you
-   dispatch. A worker past the gate gets no new phase: rotate it.
+   dispatch. A worker past the gate finishes what it holds and gets no new phase.
 8. **Kill what you start, delete what you build**; what the launcher did not close is proved with `ps` and `ls`. No date or hour is typed from memory: paste
    `date -u +%FT%TZ` or the event's timestamp.
 9. **A question never stops you** (`method:lifecycle`). Launch everything else, before and
@@ -76,7 +82,7 @@ Each file is one moment's: read the file or files the moment names, and no other
 | Planning the phases | `references/phases.md` |
 | Dispatching a row, choosing a tier | `references/brief.md` |
 | Spawning, dispatching, verifying, standing down, closing a worker | `references/agents.md` |
-| Rotating a worker past its gate | `references/rotation.md` |
+| Replacing a worker the host stopped, or stuck | `references/rotation.md` |
 | Handing over | `/orchestrator:succeed`, then `references/succession-predecessor.md` |
 | Taking over | the text `succession.sh takeover` prints, nothing else |
 | His word to stop or hold a succession, either tab | at once `<base>/scripts/succession.sh hold "<his words>"`, then what it prints |

@@ -1,6 +1,6 @@
 # Review thresholds
 
-Read before dispatching a review or comments round, before a verdict on a delivery, before you record a round or tell the operator a pull request is ready, and before a rebase. The evidence review is owed on every worker-produced pull request, small ones included; the norms check is on demand (`norms: required` in the check plan).
+Read before dispatching a review or comments round, before a verdict on a delivery, before you record a round or tell the operator a pull request is ready, and before a rebase. A pull request in the light lane (core's readiness contract: no check plan, a diff within its lines) owes no review and no E2E: set it no plan and launch no round, the gate puts `Ready` on its green CI. A small one gets a plan only for a named risk (security, data, money, an irreversible act). The evidence review is owed on every other agent-produced pull request; the norms check is on demand (`norms: required` in the check plan).
 
 ## Thresholds a verdict never crosses
 
@@ -10,6 +10,6 @@ They hold at every step of the loop, whatever the rest of this file adds.
 
 **Ready is the github ready gate's, at the current head** (`method:lifecycle`, « Done means ready »): you never declare it. The gate puts `Ready` (a record, or the call `ci-watch.sh`'s green line ends with: run it), and `pr-readiness <n> ready` names what is missing. `Ready` on: in auto-merge you merge; outside it, tell the operator « ready ».
 
-## Depth vs scope
+## Scope
 
-- **Depth vs scope**: completing an ordered fix on its adjacent case (same rule, same class of failure) is YOUR call and belongs in the same corrective phase. New functional scope is the USER's call: relay, never decide. **Arbitrations are relayed with their context**: what the thing is on the screen or in the data, the two readings, and what each costs — never a bare identifier.
+- **The scope of a correction is the defect reported, nothing more.** An adjacent case, whoever finds it, is a new row, never added to the correction in hand. New functional scope is the USER's call: relay, never decide. **Arbitrations are relayed with their context**: what the thing is on the screen or in the data, the two readings, and what each costs — never a bare identifier.

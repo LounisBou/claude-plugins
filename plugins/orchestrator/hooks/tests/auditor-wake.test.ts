@@ -1,0 +1,217 @@
+// hooks/tests/auditor-wake.test.ts
+// The module's wake of a watching auditor over a faked $: the orchestrator it audits read in this
+// machine's files (the round's questions, the store's rows and the host's records, the dispatch
+// record), one wake for what is due, nothing once the operator stopped the watch.
+import { expect, test } from 'claude-code/testing'
+import { WATCH_RETRY_MS, WATCH_TICK_MS, register as registerAuditorWake, watchTick } from '../auditor-wake.ts'
+import { DEFECT_MS, IDLE_MS, QUESTION_MS, REMIND_MS } from '../auditor-causes.ts'
+import { deleteSession } from '../supervision.ts'
+import { logLineOf, lockRun } from './fakes.ts'
+import { capture, hooksOn, hostOf } from '../../core/capture.ts'
+import type { Host, Noun } from '../../core/host.ts'
+
+type World = Host<Noun>
+
+const HOME = '/tmp/watch-home'
+const DATA = `${HOME}/.claude/claude-orchestrator`
+const SESSIONS = `${HOME}/.claude/sessions`
+const RECORD = '/briefs/billing/dispatch-record.jsonl'
+const WATCH = `${DATA}/auditors/ttys001.watch.json`
+const TOLD = `${DATA}/store/watched/s-me`
+const NOW = Date.parse('2026-12-01T10:00:00Z')
+const LONG_AGO = NOW - 3 * REMIND_MS
+
+const question = (at: number) => JSON.stringify({
+  v: 2, id: 'q-orch-1', sender: { session: 's-orch', name: 'Orch: billing', role: 'orchestrator', machine: 'box' },
+  subject: 'a third round', context: 'c', ask: 'Which?', choices: [], recommended: null, why: null,
+  blocks: 'the merge', status: 'open', at: new Date(at).toISOString(), answer: null, seq: 1,
+})
+const hostRecord = (sessionId: string, name: string, status: string, since: number) =>
+  JSON.stringify({ sessionId, name, status, statusUpdatedAt: since })
+const storeRow = (role: string, name: string, extra: Record<string, unknown>) =>
+  JSON.stringify({ role, name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(), ...extra })
+const ROW = { id: 3, state: 'open', label: 'LOSTWAKE: a wake is lost', blocker: 'none' }
+
+type Options = {
+  me?: string; mine?: 'idle' | 'busy'; watch?: Record<string, unknown> | null
+  orchestrator?: 'idle' | 'busy'; agent?: 'idle' | 'busy' | null; since?: number
+  rows?: object[]; asked?: number; launcher?: 'unread'; drop?: boolean
+}
+
+function world(options: Options = {}) {
+  const me = options.me ?? 'Audit: billing'
+  const since = options.since ?? NOW
+  const agent = options.agent === undefined ? 'busy' : options.agent
+  const files = new Map<string, string>([
+    [`${SESSIONS}/501.json`, hostRecord('s-me', me, options.mine ?? 'idle', NOW)],
+    [`${DATA}/store/sessions/s-me`, storeRow('auditor', me, { pid: '501', tty: 'ttys001' })],
+    [`${DATA}/store/sessions/s-orch`, storeRow('orchestrator', 'Orch: billing', { pid: '601', tty: 'ttys002', chain_owner: 'w1' })],
+    [`${SESSIONS}/601.json`, hostRecord('s-orch', 'Orch: billing', options.orchestrator ?? 'idle', since)],
+    [`${DATA}/chains/ttys002.jsonl`, agent === null ? '' : `${JSON.stringify({ tab_id: 't', tty: '/dev/ttys003', owner: 'w1' })}\n`],
+    [`${SESSIONS}/701.json`, hostRecord('s-agent', 'Agent: one', agent ?? 'idle', since)],
+    [`${DATA}/records/s-orch`, `${RECORD}\n`],
+    [`${RECORD}.owner`, 'Orch: billing\n'],
+    [RECORD, (options.rows ?? []).map(row => `${JSON.stringify(row)}\n`).join('')],
+  ])
+  if (options.watch !== null) files.set(WATCH, JSON.stringify(options.watch ?? { tty: '/dev/ttys001', audited: 'Orch: billing' }))
+  if (options.asked !== undefined) files.set(`${DATA}/round/q-orch-1.json`, question(options.asked))
+  const prompts: string[] = []
+  const runs: string[][] = []
+  const logs: string[] = []
+  const dropped = { next: options.drop === true }
+  const dollar = hostOf({
+    plugin: { root: '/plugins/orch' },
+    env: { get: async (key: string) => (key === 'HOME' ? HOME : key === 'ORCHESTRATOR_HOST_CLI' ? 'hostcli' : undefined) },
+    session: { id: async () => 's-me' },
+    clock: { sleep: async () => undefined, after: () => ({ cancel: () => undefined }) },
+    prompt: { submit: async ({ text }: { text: string }) => { prompts.push(text); return dropped.next ? { drop: 'busy' } : undefined } },
+    fs: {
+      read: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return files.get(p)! },
+      write: async (p: string, text: string) => { files.set(p, text) },
+      stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { kind: 'file' as const, size: files.get(p)!.length, mtimeMs: NOW } },
+      exists: async (p: string) => files.has(p),
+      list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
+        .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false })),
+    },
+    process: {
+      run: async (argv: readonly string[]) => {
+        const log = logLineOf(argv)
+        if (log !== null) { logs.push(log); return { exitCode: 0, stdout: '', stderr: '' } }
+        const lock = lockRun(argv, files)
+        if (lock !== null) return lock
+        runs.push([...argv])
+        const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '' })
+        // The walk of the session's own name: its tty, then the host process on it.
+        if (argv[0] === 'sh' && String(argv[2]).startsWith('ps -o ppid=')) return ok('1 ttys001\n')
+        if (argv[0] === 'sh' && String(argv[2]).startsWith('command -v')) return { exitCode: 1, stdout: '', stderr: '' }
+        if (argv[0] === 'ps' && argv[2] === 'ttys001') return ok('  501 hostcli\n')
+        if (argv[0] === 'ps' && argv[2] === 'ttys003') return ok('701\n')
+        if (argv[0] === 'bash' && argv[2] === 'list') {
+          if (options.launcher === 'unread') return { exitCode: 1, stdout: '', stderr: 'no terminal' }
+          return ok(agent === null ? '' : 'w1/t1 | /dev/ttys003 | ✳ Agent: one | Agent: one\n')
+        }
+        if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
+        if (argv[0] === 'rm') for (const p of argv.slice(2)) files.delete(p)
+        return ok('')
+      },
+    },
+  })
+  return { dollar, files, prompts, runs, logs, dropped }
+}
+
+// --- one spec per cause ----------------------------------------------------------------------
+
+test('a question of the audited orchestrator open for the bound wakes the auditor once, then again an hour later', async () => {
+  const { dollar, prompts } = world({ asked: NOW - QUESTION_MS })
+  expect(await watchTick(dollar, NOW)).toBe(WATCH_TICK_MS)
+  expect(prompts).toHaveLength(1)
+  for (const part of ['[module]', 'Orch: billing', 'q-orch-1', 'a third round']) expect(prompts[0]).toContain(part)
+  await watchTick(dollar, NOW + WATCH_TICK_MS)
+  expect(prompts).toHaveLength(1)
+  await watchTick(dollar, NOW + REMIND_MS)
+  expect(prompts).toHaveLength(2)
+})
+
+test('the orchestrator and its agents all idle for the bound with an open row wakes the auditor', async () => {
+  const { dollar, prompts } = world({ agent: 'idle', since: NOW - IDLE_MS, rows: [{ id: 4, state: 'open', label: 'x', agent: 'Agent: one' }] })
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const part of ['all idle for 20 min', 'row 4']) expect(prompts[0]).toContain(part)
+})
+
+test('no rest is said while an agent or the orchestrator is busy', async () => {
+  for (const busy of [{ agent: 'busy' as const }, { agent: 'idle' as const, orchestrator: 'busy' as const }]) {
+    const { dollar, prompts } = world({ ...busy, since: LONG_AGO, rows: [{ id: 4, state: 'open', label: 'x', agent: 'Agent: one' }] })
+    await watchTick(dollar, NOW)
+    expect(prompts).toEqual([])
+  }
+})
+
+test('a defect with no agent nor date wakes the auditor once it stands the bound after its first reading', async () => {
+  const { dollar, prompts } = world({ agent: null, orchestrator: 'busy', rows: [{ ...ROW, class: 'defect' }] })
+  await watchTick(dollar, NOW)
+  expect(prompts).toEqual([])
+  await watchTick(dollar, NOW + DEFECT_MS)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('defect LOSTWAKE (row 3)')
+})
+
+test('what is due together is told in one wake', async () => {
+  const { dollar, prompts } = world({ asked: NOW - QUESTION_MS, agent: 'idle', since: LONG_AGO, rows: [{ id: 4, state: 'open', label: 'x', agent: 'Agent: gone' }] })
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const part of ['q-orch-1', 'all idle', 'row 4']) expect(prompts[0]).toContain(part)
+})
+
+// --- when nothing is told ---------------------------------------------------------------------
+
+test('a stopped watch, an auditor with no watch record, and a session that is no auditor are told nothing', async () => {
+  for (const options of [
+    { watch: { tty: '/dev/ttys001', audited: 'Orch: billing', stopped: '2026-12-01T09:00:00Z' } },
+    { watch: null },
+    { me: 'Orch: billing' },
+  ]) {
+    const { dollar, prompts, files } = world({ asked: LONG_AGO, ...options })
+    expect(await watchTick(dollar, NOW)).toBe(WATCH_TICK_MS)
+    expect(prompts).toEqual([])
+    expect(files.has(TOLD)).toBe(false)
+  }
+})
+
+test('an auditor in a turn of its own is read again a minute later, nothing told', async () => {
+  const { dollar, prompts } = world({ mine: 'busy', asked: LONG_AGO })
+  expect(await watchTick(dollar, NOW)).toBe(WATCH_RETRY_MS)
+  expect(prompts).toEqual([])
+})
+
+test('a wake the host drops marks nothing: it is told at the next reading', async () => {
+  const { dollar, prompts, dropped } = world({ asked: LONG_AGO, drop: true })
+  await expect(watchTick(dollar, NOW)).rejects.toThrow('dropped')
+  dropped.next = false
+  await watchTick(dollar, NOW + WATCH_RETRY_MS)
+  expect(prompts).toHaveLength(2)
+})
+
+test('an unread listing names no defect and keeps the first reading of each', async () => {
+  const kept = { told: {}, seen: { 'defect:3:LOSTWAKE': NOW - DEFECT_MS } }
+  const { dollar, files, prompts, logs } = world({ agent: null, orchestrator: 'busy', launcher: 'unread', rows: [{ ...ROW, class: 'defect' }] })
+  files.set(TOLD, JSON.stringify(kept))
+  await watchTick(dollar, NOW)
+  expect(prompts).toEqual([])
+  expect(JSON.parse(files.get(TOLD)!).seen).toEqual(kept.seen)
+  expect(logs.some(line => line.includes('listing unread'))).toBe(true)
+})
+
+test('with no live orchestrator of the audited name, its questions are still told and the log says the rest is unread', async () => {
+  const { dollar, files, prompts, logs } = world({ asked: LONG_AGO, agent: null, since: LONG_AGO, rows: [{ id: 4, state: 'open', label: 'x', agent: 'Agent: one' }] })
+  files.delete(`${SESSIONS}/601.json`)
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).not.toContain('all idle')
+  expect(logs.some(line => line.includes('no live session'))).toBe(true)
+})
+
+// --- the timer and what it keeps --------------------------------------------------------------
+
+test('the watch is armed once at an auditor\'s turn end, reads again after each reading; no other session arms it', async () => {
+  const turnEnd = hooksOn(capture<World>(registerAuditorWake), 'turn.complete').at(-1)!.handler
+  const { dollar } = world()
+  const armed: { ms: number; run: () => unknown }[] = []
+  dollar.clock.after = (ms: number, run: () => unknown) => { armed.push({ ms, run }); return { cancel: () => undefined } }
+  await turnEnd(dollar, {}, async () => undefined)
+  await turnEnd(dollar, {}, async () => undefined)
+  expect(armed.map(one => one.ms)).toEqual([WATCH_TICK_MS])
+  await armed[0]!.run()
+  expect(armed.map(one => one.ms)).toEqual([WATCH_TICK_MS, WATCH_TICK_MS])
+  const other = world({ me: 'Orch: billing' }).dollar
+  const none: number[] = []
+  other.clock.after = (ms: number) => { none.push(ms); return { cancel: () => undefined } }
+  await hooksOn(capture<World>(registerAuditorWake), 'turn.complete').at(-1)!.handler(other, {}, async () => undefined)
+  expect(none).toEqual([])
+})
+
+test('what was told goes with the session\'s row', async () => {
+  const { dollar, runs } = world()
+  await deleteSession(dollar, 's-me')
+  expect(runs.some(argv => argv[0] === 'rm' && argv.includes(TOLD))).toBe(true)
+})

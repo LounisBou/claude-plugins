@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { main as recordMain } from './dispatch-record.ts'
 import { flightPath, holdPath, parseHold } from '../../../hooks/succession-hold.ts'
+import type { Sent } from './lib/operator-words.ts'
 import { agentLine, answerMeaning, briefOf, closeVerb, filePrs, HOME_STEP, STAY_TURN, movesHome, deckOpen, fallOf, carryTodos, fill, homePanes, homeAgentsOf, liveAgents, main, notInstalled, objectiveOf, oneLine, openRows, ownersOf, parseArgs, parseList, projectOf, projectSheet, readyNote, roundOpen, roundSettled, rowLines, rowOfBrief, takeOwnership, TEMPLATE, todoStray, toApply, withHomeAgents, type Artifacts, type HomePane, type ListedRow, type LiveAgent } from './succession.ts'
 
 let dir = ''
@@ -39,7 +40,7 @@ function deckOf(orchestrators: object[]): object {
 }
 
 /** A machine whose state holds open what an orchestration in flight holds, and no succession brief anywhere. */
-function world(over: { rows?: string; deck?: object; round?: object[]; todo?: string; goals?: string | null; prs?: Record<string, string>; windows?: Record<string, number>; listed?: ListedRow[]; homes?: HomePane[]; movesHome?: boolean; readyHead?: (repo: string, pr: number) => string | undefined } = {}) {
+function world(over: { rows?: string; deck?: object; round?: object[]; todo?: string; goals?: string | null; prs?: Record<string, string>; windows?: Record<string, number>; listed?: ListedRow[]; homes?: HomePane[]; movesHome?: boolean; words?: Sent; readyHead?: (repo: string, pr: number) => string | undefined } = {}) {
   const journaled: unknown[] = []
   const state = join(dir, 'state')
   const briefs = join(dir, 'briefs', 'belt')
@@ -74,7 +75,7 @@ function world(over: { rows?: string; deck?: object; round?: object[]; todo?: st
   const err: string[] = []
   const io = { out: (t: string) => { out.push(t) }, err: (t: string) => { err.push(t) } }
   const prs = over.prs ?? { 'acme/app#12': 'MERGED' }
-  const run = (...argv: string[]) => main(['takeover', record, ...argv], env, io, { cwd: dir, now: () => NOW, prState: (repo, pr) => prs[`${repo}#${pr}`], paneWindow: tty => over.windows?.[tty], list: () => over.listed, homes: () => over.homes ?? [], ...(over.readyHead === undefined ? {} : { readyHead: over.readyHead }), journal: event => { journaled.push(event) }, movesHome: over.movesHome ?? false })
+  const run = (...argv: string[]) => main(['takeover', record, ...argv], env, io, { cwd: dir, now: () => NOW, prState: (repo, pr) => prs[`${repo}#${pr}`], paneWindow: tty => over.windows?.[tty], list: () => over.listed, homes: () => over.homes ?? [], words: () => over.words ?? [], ...(over.readyHead === undefined ? {} : { readyHead: over.readyHead }), journal: event => { journaled.push(event) }, movesHome: over.movesHome ?? false })
   return { state, briefs, record, out, err, run, journaled, text: () => out.join('') }
 }
 
@@ -82,13 +83,28 @@ test('takeover prints the fixed instructions filled from the state, and writes n
   const w = world()
   assert.equal(w.run('--tty', '/dev/ttys009'), 0)
   const text = w.text()
-  assert.ok(text.startsWith('# Orchestrator succession brief — belt\n\n# Instructions\n'))
+  assert.ok(text.startsWith('# Orchestrator succession brief — belt\n\n## His words, first\n'))
+  assert.ok(text.includes('\n\nHe sent it no message.\n\n# Instructions\n'))
   assert.ok(text.includes('You are the SUCCESSOR ORCHESTRATOR of `Orch: belt`.'))
   assert.ok(text.includes(`State directory: \`${w.state}\``))
   assert.match(text, /iterm-agents\/scripts\/iterm-agent\.sh close --tty \/dev\/ttys009 --expect-title "Orch: belt"/)
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(text), 'every placeholder filled')
   // Nothing about it is written beside the record: the brief is the output, never a file.
   assert.deepEqual(['succession-brief.md', 'state.md'].filter(f => existsSync(join(w.briefs, f))), [])
+})
+
+test('a takeover prints first what the operator sent the predecessor, word for word, and what he sent the one before it', () => {
+  const first = world({ words: [{ at: '2026-11-15T08:00:00Z', text: 'no succession before the end of our tests' }] })
+  assert.equal(first.run('--tty', '/dev/ttys009'), 0)
+  assert.ok(first.text().indexOf('] no succession before the end of our tests\n') < first.text().indexOf('# Instructions'))
+  // The next successor's predecessor heard something else: both reach it, the older one from the state.
+  const second = world({ words: [{ at: '2026-11-15T09:30:00Z', text: 'go on' }] })
+  assert.equal(second.run('--tty', '/dev/ttys010'), 0)
+  assert.match(second.text(), /\] no succession before the end of our tests\n\[[^\]]+\] go on\n\n# Instructions/)
+  // A session woken with no predecessor reads the state alone.
+  const woken = world()
+  assert.equal(woken.run(), 0)
+  assert.match(woken.text(), /\] no succession before the end of our tests\n\[[^\]]+\] go on\n/)
 })
 
 test('a takeover from the state alone: a state file, an earlier succession brief or a handover note left anywhere around the record changes nothing of the print', () => {
@@ -1281,6 +1297,20 @@ test('hold tells the predecessor of a flight to close its successor and stay, an
   assert.ok(stands.includes('stand down'))
   assert.ok(!stands.includes('close --tty'))
   assert.match(stands, /succession\.sh hold "annulé"/)
+})
+
+test('a hold that keeps the predecessor tells it to re-arm what it stopped, and to read it again before speaking of it', () => {
+  const keeps = held(world()).say('s-predecessor', 'hold', 'annulé').out
+  for (const word of ['Re-arm', 'Monitor', 'ci-watch.sh', 'cron', 'loop']) assert.ok(keeps.includes(word), word)
+  assert.ok(keeps.includes('read again what it watched'))
+})
+
+test('a successor that stands down, or a hold with no flight in the air, tells no one to re-arm', () => {
+  assert.ok(!held(world()).say('s-successor', 'hold', 'annulé').out.includes('Re-arm'))
+  for (const flight of [null, { ...FLIGHT, landed: true }]) {
+    const out = held(world(), flight).say('s-successor', 'hold', 'stop').out
+    assert.ok(!out.includes('Re-arm'), out)
+  }
 })
 
 test('hold with no succession in flight, or one that landed, closes and stands down no one', () => {

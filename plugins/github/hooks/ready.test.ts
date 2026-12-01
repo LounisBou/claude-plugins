@@ -2,7 +2,7 @@
 // which branch, and what a pull request misses at its head.
 import { expect, test } from 'claude-code/testing'
 import {
-  bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
+  bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
   recordKindFor, producerSlug, kindRefusal, autoMergeRefusal, notReadyRefusal, labelMove, stackedCi, supersedes,
   type Gate, type RecordFile,
 } from './ready.ts'
@@ -163,6 +163,23 @@ test('a stacked pull request with a check running is not ready when its light CI
   // A failed check blocks as before, and is named once.
   expect(missingItems(gate({ stacked: true, base: 'feat-a' }, { result: 'FAILURE', failed: ['lint'], running: 1, total: 2 }), ALL, undefined, {}, [], undefined, 'off'))
     .toEqual(['CI failed: lint'])
+})
+
+// His decision of 2026-12-01: a small correction leaves on its automatic tests alone, with no review and no check plan.
+test('the light lane: with no check plan, a diff within the contract\'s lines is ready on its green CI alone', () => {
+  const small = gate({ changed: 200 })
+  const light = lightExcuses(false, small)
+  expect(light).toEqual({ review: 'light lane: 200 changed lines outside tests, at most 200, and no check plan', e2e: 'light lane: 200 changed lines outside tests, at most 200, and no check plan' })
+  expect(missingItems(small, [], undefined, light)).toEqual([])
+  expect(gateReadyLine('acme/thing', 12, HEAD, undefined, light)).toContain('Ready at 0123456: no review needed (light lane: 200 changed lines outside tests, at most 200, and no check plan), no E2E needed (light lane')
+  // Its CI is still owed, and a review that failed at the head still blocks.
+  expect(missingItems(gate({ changed: 200 }, { result: 'PENDING', running: 1 }), [], undefined, light)).toEqual(['CI still running'])
+  expect(missingItems(small, [record('review', 'fail')], undefined, light)).toEqual(['review: fail at 0123456 by p-review'])
+  // A larger diff, a size unread, a check plan, or a repository with no CI: no light lane.
+  expect(lightExcuses(false, gate({ changed: 201 }))).toEqual({})
+  expect(lightExcuses(false, gate())).toEqual({})
+  expect(lightExcuses(true, small)).toEqual({})
+  expect(lightExcuses(false, gate({ changed: 3 }, { result: 'NONE', total: 0 }))).toEqual({})
 })
 
 test('a repository with no CI configured is ready on its other conditions, and the Ready line says so', () => {

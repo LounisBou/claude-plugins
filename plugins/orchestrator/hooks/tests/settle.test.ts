@@ -10,6 +10,8 @@ import { todoPath } from '../todo-format.ts'
 import { waitKey } from '../supervision.ts'
 import { entryFingerprint, type RoundEntry } from '../round.ts'
 import { logLineOf, lockRun } from './fakes.ts'
+import { parseRoundQuestion } from '../../core/round-question.ts'
+import { parseQ } from '../remote-round.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import { fieldsOf, type Host, type Noun, type ToolSpec } from '../../core/host.ts'
 
@@ -127,7 +129,7 @@ test('the tool is registered with flat fields, for every main session but an age
   expect(registered.map(spec => spec.name)).toEqual(['settle'])
   const settleHook = hooksOn(hooks, 'tool.call').filter(h => h.matcher?.['tool'] === 'mcp__orchestrator__settle').at(-1)!
   const call = async (dollar: World, e: Record<string, unknown>) => await settleHook.handler(dollar, e, async () => undefined) as Out
-  expect(Object.keys(fieldsOf(registered[0]?.inputSchema?.['properties']) ?? {}).sort()).toEqual(['agent', 'answer', 'author', 'deadline', 'id', 'outcome', 'reason', 'row', 'until', 'waits_on', 'why', 'work'])
+  expect(Object.keys(fieldsOf(registered[0]?.inputSchema?.['properties']) ?? {}).sort()).toEqual(['agent', 'answer', 'author', 'deadline', 'given_at', 'id', 'outcome', 'reason', 'row', 'tab', 'until', 'waits_on', 'why', 'work'])
   const id = await asked(m)
   expect((await call(m.asker, { id, outcome: 'answered-here', answer: 'A', agentId: 'a-1' })).isError).toBe(true)
   expect((await call(m.asker, { id, outcome: 'answered-here', answer: 'A' })).isError).toBeUndefined()
@@ -535,4 +537,129 @@ test('a replica of another machine is its owner\'s: no stand-in settles it, what
   const refused = planAsked(entry, request('q-r'), me, AT.toISOString(), false, false)
   expect('error' in refused && refused.error).toContain("only it, or the coordinator, settles it")
   expect('error' in planAsked({ ...entry, origin: undefined }, request('q-r'), me, AT.toISOString(), false, false)).toBe(false)
+})
+
+// --- his answer given in a third session's tab ----------------------------------------------------
+
+const AUDIT = 'Audit: method'
+const GIVEN = { tab: AUDIT, at: '2026-11-14T15:02:00Z' }
+const HIS = `B — given by him in ${AUDIT}'s tab at ${GIVEN.at}`
+
+// The two-session machine with an auditor named, and a coordinator here recorded as running.
+function thirdTab() {
+  const m = machine()
+  m.files.set(`${SESSIONS}/s-audit`, row('auditor', AUDIT))
+  m.files.set(`${MODULE}/coordinator.json`, JSON.stringify({ name: COORD, tty: '/dev/ttys009' }))
+  return { ...m, auditor: m.as('s-audit') }
+}
+
+test('a call carries tab and given_at together, with answered-here alone', () => {
+  expect(parseSettle({ id: 'q-1', outcome: 'answered-here', answer: 'B', tab: ` ${AUDIT} `, given_at: GIVEN.at })).toEqual({ request: request('q-1', { text: 'B', given: GIVEN }) })
+  // Empty fields are no tab.
+  expect(parseSettle({ id: 'q-1', outcome: 'answered-here', answer: 'B', tab: '', given_at: '' })).toEqual({ request: request('q-1', { text: 'B' }) })
+  for (const over of [
+    { tab: AUDIT }, { given_at: GIVEN.at }, { tab: AUDIT, given_at: 'this evening' }, { tab: AUDIT, given_at: '2026-11-14T15:02:00' },
+    { tab: AUDIT, given_at: '2026-13-40T15:02:00Z' }, { tab: 'Audit: x\nAudit: y', given_at: GIVEN.at },
+  ]) {
+    const parsed = parseSettle({ id: 'q-1', outcome: 'answered-here', answer: 'B', ...over })
+    expect('error' in parsed && parsed.error).toMatch(/tab is the session/)
+  }
+  for (const other of [{ outcome: 'withdrawn', reason: 'moot' }, { outcome: 'answered-by-message', answer: 'B', author: AUDIT }]) {
+    const parsed = parseSettle({ id: 'q-1', ...other, tab: AUDIT, given_at: GIVEN.at })
+    expect('error' in parsed && parsed.error).toMatch(/go with answered-here/)
+  }
+})
+
+test('the auditor in whose tab he answered settles an orchestrator\'s question once: its asker is sent his words, the tab and the time, and the coordinator shown it is told', async () => {
+  const m = thirdTab()
+  const id = await asked(m)
+  m.files.set(`${MODULE}/round-listed.json`, JSON.stringify([id]))
+  const answer = await settle(m.auditor, request(id, { text: 'B', given: GIVEN }), AT)
+  expect(answer.isError).toBeUndefined()
+  expect(entryOf(m, id)).toMatchObject({ status: 'answered', answer: { text: HIS, typed: 'B', tab: AUDIT, by: 'coordinator', settler: AUDIT, at: AT.toISOString() }, delivery: { state: 'delivered' } })
+  expect(m.sent.filter(s => JSON.stringify(s.to).includes('s-ask')).map(s => s.text))
+    .toEqual([`[module] The operator answered your question ${id} « ${QUESTION.subject} » (blocks: acme/app#1) through ${AUDIT} at ${AT.toISOString()} — ${HIS}`])
+  expect(m.sent.filter(s => !JSON.stringify(s.to).includes('s-ask')).map(s => s.text))
+    .toEqual([expect.stringMatching(new RegExp(`^\\[module\\] Settled in ${AUDIT}'s tab: .*\\(entry ${id}\\) — answered there\\. Already closed`))])
+  // The letter other plugins read stays the one he gave.
+  expect(parseRoundQuestion(entryOf(m, id))?.answer?.letter).toBe('B')
+  const again = await settle(m.coordinator, request(id, { text: 'A' }), AT)
+  expect([again.isError, again.result]).toEqual([true, `${id} is answered already: nothing to settle.`])
+  expect(m.sent.length).toBe(2)
+})
+
+test('a session a peer quoted him to, the peer naming its tab, settles with that tab: the coordinator, told nothing of its own close, and an orchestrator with a coordinator live', async () => {
+  const m = thirdTab()
+  m.files.set(`${SESSIONS}/s-other`, row('orchestrator', 'Orch: other [a1b2c3]'))
+  const [held, others] = [await asked(m), await asked(m)]
+  m.files.set(`${MODULE}/round-listed.json`, JSON.stringify([held]))
+  expect((await settle(m.coordinator, request(held, { text: 'B', given: GIVEN }), AT)).isError).toBeUndefined()
+  expect(entryOf(m, held)).toMatchObject({ status: 'answered', answer: { text: HIS, tab: AUDIT, settler: COORD } })
+  expect(m.sent.map(s => s.to)).toEqual([{ sessionId: 's-ask' }])
+  expect((await settle(m.as('s-other'), request(others, { text: 'B', given: GIVEN }), AT)).isError).toBeUndefined()
+  expect(entryOf(m, others)).toMatchObject({ status: 'answered', answer: { text: HIS, tab: AUDIT, settler: 'Orch: other [a1b2c3]' } })
+})
+
+test('without his words\' tab and time a relayed answer settles nothing, and each refusal says how his answer in a tab is closed', async () => {
+  const m = thirdTab()
+  const id = await asked(m)
+  for (const [who, input] of [
+    [m.coordinator, request(id, { outcome: 'answered-by-message', author: AUDIT })],
+    [m.auditor, request(id)],
+  ] as const) {
+    const refused = await settle(who, input, AT)
+    expect(refused.isError).toBe(true)
+    expect(refused.result).toContain('answered-here with tab and given_at')
+  }
+  // A withdrawal is no answer of his: its refusal offers no tab.
+  expect((await settle(m.auditor, request(id, { outcome: 'withdrawn', text: 'moot' }), AT)).result).not.toContain('given_at')
+  expect(entryOf(m, id).status).toBe('open')
+  expect(m.sent).toEqual([])
+})
+
+test('a tab opens no other close: an agent settles nothing, a closing proposal stays the coordinator\'s, and an asker\'s own question takes none', async () => {
+  const m = thirdTab()
+  m.files.set(`${SESSIONS}/s-agent`, row('agent', 'Agent: worker [a1b2c3]'))
+  m.files.set(`${ROUND}/r-1.json`, JSON.stringify(relayed()))
+  const id = await asked(m)
+  expect((await settle(m.as('s-agent'), request(id, { given: GIVEN }), AT)).isError).toBe(true)
+  expect((await settle(m.auditor, request('r-1', { given: GIVEN }), AT)).isError).toBe(true)
+  const own = await settle(m.asker, request(id, { given: GIVEN }), AT)
+  expect([own.isError, own.result]).toEqual([true, expect.stringContaining('your own question takes no tab')])
+  expect([entryOf(m, id).status, entryOf(m, 'r-1').status]).toEqual(['open', 'open'])
+  expect(m.sent).toEqual([])
+})
+
+test('a replica of another machine answered in a third tab is closed there with his words, the tab and the time, and no session is sent it', async () => {
+  const m = thirdTab()
+  const id = await asked(m)
+  m.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...entryOf(m, id), origin: { machine: 'bench-mac', address: 'bridge:peer' } }))
+  m.sent.length = 0
+  expect((await settle(m.auditor, request(id, { text: 'B', given: GIVEN }), AT)).isError).toBeUndefined()
+  expect(entryOf(m, id)).toMatchObject({ status: 'answered', seq: 1, answer: { text: HIS, tab: AUDIT, by: 'coordinator' }, delivery: { state: 'sent', attempts: 1 } })
+  // The reply is a line of its owner's inbox, written over ssh (relay.test.ts): no session is sent it.
+  expect(m.sent).toEqual([])
+})
+
+test('a replica closed from a third tab tells the coordinator here that was shown it, and a coordinator closing one is told nothing', async () => {
+  const m = thirdTab()
+  const [other, own] = [await asked(m), await asked(m)]
+  for (const id of [other, own]) m.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...entryOf(m, id), origin: { machine: 'bench-mac', address: 'bridge:peer' } }))
+  m.files.set(`${MODULE}/round-listed.json`, JSON.stringify([other, own]))
+  const notices = () => m.sent.filter(s => s.text.startsWith('[module] Settled')).map(s => s.text)
+  await settle(m.coordinator, request(own, { text: 'B', given: GIVEN }), AT)
+  expect(notices()).toEqual([])
+  await settle(m.auditor, request(other, { text: 'B', given: GIVEN }), AT)
+  expect(notices()).toEqual([expect.stringMatching(new RegExp(`^\\[module\\] Settled in ${AUDIT}'s tab: .*\\(entry ${other}\\)`))])
+})
+
+test('a closing proposal takes no tab, from the coordinator as from its own sender: nothing is closed without saying where and when', async () => {
+  const m = thirdTab()
+  m.files.set(`${ROUND}/r-1.json`, JSON.stringify(relayed()))
+  for (const who of [m.coordinator, m.asker]) {
+    const refused = await settle(who, request('r-1', { text: 'B', given: GIVEN }), AT)
+    expect([refused.isError, refused.result]).toEqual([true, expect.stringContaining('takes no tab')])
+  }
+  expect(entryOf(m, 'r-1').status).toBe('open')
+  expect(m.sent).toEqual([])
 })

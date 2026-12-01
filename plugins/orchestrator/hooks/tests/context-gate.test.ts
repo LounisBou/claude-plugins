@@ -12,7 +12,7 @@ type Prompt = Events['prompt.submit']
 
 test('each role gets its own line, verbatim from the shell gate', () => {
   expect(roleLine('orchestrator')).toBe('Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.')
-  expect(roleLine('worker')).toBe('Finish the unit in progress, end your turn on your status line, and stop; no new phase is dispatched to you.')
+  expect(roleLine('worker')).toBe('Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.')
   expect(roleLine('coordinator')).toContain('skills/coordination/SKILL.md')
   expect(roleLine('coordinator', '/plugins/orch-root')).toContain('/plugins/orch-root/skills/coordination/SKILL.md')
   expect(roleLine('auditor')).toContain('auditor-succession-brief.md')
@@ -33,6 +33,11 @@ test('an auditor with work in hand past the gate goes on, and hands over only on
   // succeed, each successor spent a third of its room on the takeover and reached the gate in turn.
   expect(roleLine('auditor')).toContain('go on; hand over only on his word')
   expect(roleLine('auditor')).not.toContain('succeed')
+})
+
+test('an auditor past the gate with its report to write goes on watching after it, never told to stop', () => {
+  expect(roleLine('auditor')).toContain('write the one report with what you have read, then go on watching.')
+  expect(roleLine('auditor')).not.toContain('and stop')
 })
 
 test("the auditor's brief is named openably, from any cwd", () => {

@@ -180,37 +180,35 @@ test('add to the caller\'s own name records once and sends nothing', async () =>
   expect(sent).toEqual([])
 })
 
-test('add to a session on another machine sends the message and says it is not recorded there', async () => {
+test('add to a session on another machine sends nothing: the request is kept waiting for the pull, recorded in no list here', async () => {
   const remote = JSON.stringify({ name: 'Orch: elsewhere', role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null, waiting_since: null, updated_at: new Date().toISOString(), machine: 'iznoserver', repo: null, prs: [], held: null })
   const { dollar, files, sent } = world({ files: { [`${MODULE}/store/remote-rows/Orch__elsewhere`]: remote } })
   const answered = await call(dollar, { action: 'add', words: 'rebase it', said_at: SAID, to: 'Orch: elsewhere [ref-3]' })
-  expect(answered.isError).toBe(undefined)
-  expect(answered.result).toContain('not recorded there')
-  expect(sent.map(message => message.to)).toEqual(['Orch: elsewhere [ref-3]'])
-  expect(sent[0]?.text).toContain('rebase it')
+  expect(answered.result).toContain('Kept waiting for Orch: elsewhere [ref-3]')
+  expect(sent).toEqual([])
   expect([...files.keys()].filter(path => path.startsWith(LISTS))).toEqual([])
 })
 
-test('add to a session whose row is still in the earlier releases\' directory is only sent, and a row a day old there names no machine', async () => {
+test('add to a session whose row is still in the earlier releases\' directory is kept waiting and sent nothing, and a row a day old there names no machine', async () => {
   const at = (updated_at: string) => JSON.stringify({ name: 'Orch: elsewhere', role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null, waiting_since: null, updated_at, machine: 'iznoserver', repo: null, prs: [], held: null })
   const path = `${MODULE}/store/remote/Orch__elsewhere`
   const { dollar, files, sent } = world({ files: { [path]: at(new Date().toISOString()) } })
   const answered = await call(dollar, { action: 'add', words: 'rebase it', said_at: SAID, to: 'Orch: elsewhere [ref-3]' })
-  expect(answered.result).toContain('not recorded there')
-  expect(sent).toHaveLength(1)
+  expect(answered.result).toContain('Kept waiting for Orch: elsewhere [ref-3]')
+  expect(sent).toEqual([])
   expect([...files.keys()].filter(file => file.startsWith(LISTS))).toEqual([])
   const dead = world({ files: { [path]: at('2020-01-01T00:00:00.000Z') } })
   await call(dead.dollar, { action: 'add', words: 'rebase it', said_at: SAID, to: 'Orch: elsewhere' })
   expect(listOf(dead.files, 'Orch: elsewhere')).toHaveLength(1)
 })
 
-test('add to a coordinator whose address a peer taught, on another machine, is also only sent', async () => {
+test('add to a coordinator a peer once taught, on another machine, is recorded here and left for its pull, sent nothing', async () => {
   const learnt = JSON.stringify({ name: 'Coord: far', from: 'bridge:session_01', at: 'T' })
   const { dollar, files, sent } = world({ files: { [`${MODULE}/store/coordinator-learnt`]: learnt + '\n' } })
   const answered = await call(dollar, { action: 'add', words: 'look', to: 'Coord: far' })
-  expect(answered.result).toContain('not recorded there')
-  expect(sent).toHaveLength(1)
-  expect([...files.keys()].filter(path => path.startsWith(LISTS))).toEqual([])
+  expect(answered.result).toContain('Left under this machine\'s data root for the pull of its coordinator\'s machine')
+  expect(sent).toEqual([])
+  expect(listOf(files, 'Coord: far').map(item => item.words)).toEqual(['look'])
 })
 
 test('done closes an item with its outcome; drop and defer take his words; list shows what is open', async () => {
@@ -344,6 +342,16 @@ test('declare_wait refuses done while an item is open, and deferred while one he
   const deferred = await declare(dollar, { kind: 'deferred', blocks: '1 items' })
   expect(deferred.isError).toBe(true)
   expect(deferred.result).toContain('1 (ship it)')
+})
+
+test('a stop on his order is declared with items open: no to-do holds it', async () => {
+  const { declare, declarations } = declarer()
+  const { dollar } = world()
+  await call(dollar, { action: 'add', words: 'ship it' })
+  expect((await declare(dollar, { kind: 'stopped' })).isError).toBe(true)
+  const stopped = await declare(dollar, { kind: 'stopped', blocks: '« tu arrêtes » 10:44' })
+  expect(stopped).toEqual({ result: 'Wait declared: waiting: stopped on his order — « tu arrêtes » 10:44. End the turn now.' })
+  expect(declarations.current()).toEqual({ kind: 'stopped', blocks: '« tu arrêtes » 10:44' })
 })
 
 test('an item he put off holds a done but takes a deferred wait; a closed one holds nothing', async () => {

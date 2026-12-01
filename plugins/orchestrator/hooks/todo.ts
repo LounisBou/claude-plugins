@@ -6,19 +6,21 @@
 // The model judges that a request is one and records it; code keeps the list, under the store's lock, and
 // holds the session's « done » while an item is open (the declared wait and the
 // coordinator's end). A request for another session is written into that session's list first, then
-// sent, in one call: no relay goes out unrecorded. A session on another machine is written the
-// request into its machine's inbox over ssh when its row came from a mapped machine, its module
-// recording it there (carryOverSsh); else it is only sent the message, and told so.
+// sent, in one call: no relay goes out unrecorded. A session on another machine is sent nothing: the
+// request is written into its machine's inbox over ssh when its row came from a mapped machine, its
+// module recording it there (carryOverSsh), else kept waiting for that row. A coordinator not
+// registered here is written its list here, and the request left under this machine's data root for
+// the pull of its machine (leaveLine).
 import { updateOver } from '../core/store-io.ts'
 import {
   addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
   isImageList, parseTodoItem, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
-import { coordinatorAddress, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
+import { coordinatorAddress, machineOf, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
-import { parseRemoteRow, parseSender, REMOTE_ROWS_DIR, REMOTE_SENDERS_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
-import { inboxFilesDir, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
+import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
+import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
 import { messageOf, type Host, type On, type Timer } from './host.ts'
@@ -123,10 +125,11 @@ const shown = (item: TodoItem): string => {
 }
 
 // How a session is known to run on another machine: its row read here (`row`, the earlier releases'
-// directory included), its address a remote sender left here (`sender`: its row past the stale bound,
-// or refused across accounts), or the coordinator a peer taught this machine. Null for a session with
-// a row on this machine, whatever else is said, and for one never seen from another machine.
-async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordinator' | null> {
+// directory included), or its name once read there by the pull, its row gone since (`seen`). Null for
+// a session with a row on this machine, whatever else is said, and for one never seen from another
+// machine. A coordinator not registered here may run on either: `unregistered`, whatever other
+// coordinator is registered here.
+async function remoteOf($: Held, to: string): Promise<'row' | 'seen' | 'unregistered' | null> {
   const holder = holderOf(to)
   const store = await storeOf($)
   let remote: string[] = []
@@ -141,14 +144,24 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordi
     }
   }
   if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return 'row'
-  const coordinator = await coordinatorAddress($)
-  if (coordinator !== null && !coordinator.local && holderOf(coordinator.name) === holder) return 'coordinator'
-  for (const entry of await $.fs.list(`${store}/${REMOTE_SENDERS_DIR}`).catch(() => [])) {
+  for (const entry of await $.fs.list(`${store}/${REMOTE_SEEN_DIR}`).catch(() => [])) {
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
-    const sender = parseSender(String(await $.fs.read(`${store}/${REMOTE_SENDERS_DIR}/${entry.name}`).catch(() => '')))
-    if (sender && holderOf(sender.name) === holder) return 'sender'
+    const seen = parseSeen(String(await $.fs.read(`${store}/${REMOTE_SEEN_DIR}/${entry.name}`).catch(() => '')))
+    if (seen !== null && holderOf(seen) === holder) return 'seen'
   }
-  return null
+  const coordinator = await coordinatorAddress($)
+  const registered = coordinator !== null && holderOf(coordinator.name) === holder
+  return roleOf(to) === 'coordinator' && !registered ? 'unregistered' : null
+}
+
+// The name a record of REMOTE_SEEN_DIR keeps, or null.
+function parseSeen(text: string): string | null {
+  try {
+    const name = (JSON.parse(text) as Record<string, unknown>)['name']
+    return typeof name === 'string' && name.trim() !== '' ? name : null
+  } catch {
+    return null
+  }
 }
 
 // The message a recorded request travels as: his words, when he said them, who carried them, the item's number.
@@ -181,18 +194,16 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     return 'error' in made ? refuse(made.error) : { result: `Recorded as to-do ${made.item.id} in your list.` }
   }
   const remote = await remoteOf($, to)
-  if (remote !== null) {
-    // The write's own id, repeated by every retry of it: its holder records it once (takeTodoLine).
-    const write = { ...set, ref: `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}` }
-    const carried = remote === 'row' ? await carryOverSsh($, to, write) : `no row of ${holderOf(to)} is read here`
-    if (typeof carried !== 'string') return carried
-    // A send that throws is a send refused: the request is kept waiting all the same.
-    const sent = await $.session.send({ to, text: messageOfRequest(null, set, now) })
-      .catch((err: unknown) => ({ isDelivered: false as const, reason: `the send threw: ${messageOf(err)}` }))
-    if (sent.isDelivered) return { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
-    if (remote !== 'coordinator') return keepWaiting($, to, write, carried, now)
-    return refuse(`Not sent to ${to} (${sent.reason}); not recorded there: it runs on another machine.`)
+  // The write's own id, repeated by every retry of it: its holder records it once (takeTodoLine).
+  const write = { ...set, ref: `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}` }
+  if (remote === 'row') {
+    // Written into its inbox over ssh; no route yet, it is kept waiting for the pull that reads its row.
+    const carried = await carryOverSsh($, to, write)
+    return typeof carried === 'string' ? keepWaiting($, to, write, carried, now) : carried
   }
+  // Its row gone since: kept waiting for the pull that reads it again, sent to nobody.
+  if (remote === 'seen') return keepWaiting($, to, write, `no current row of ${holderOf(to)} is read here`, now)
+  if (remote === 'unregistered') return leaveForCoordinator($, to, write, now)
   // The list first, the message after: a send that fails leaves the item written.
   const made = await writeTodos($, to, text => addTodo(text, set, now))
   if ('error' in made) return refuse(made.error)
@@ -206,6 +217,26 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   }
   if (sent.isDelivered) return { result: `Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, and sent.` }
   return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: ${sent.reason}. The next session of that name reads the list; send it the words again if it must know now.`)
+}
+
+/*
+ * A request for a coordinator not registered on this machine, which may run on this one or on another
+ * whatever account: written in its list here and left under this machine's data root for the pull of
+ * its machine, both with the write's id, which records it once; no message is sent, a send by name
+ * reaching another machine. Images refuse it before anything is written: a line left carries none,
+ * and the request added again without them is then recorded once.
+ */
+async function leaveForCoordinator($: Held, to: string, write: TodoAdd & { ref: string }, now: Date): Promise<Answer> {
+  if ((write.images ?? []).length > 0) {
+    return refuse(`Not recorded: ${to} is not registered on this machine, so the request goes by a line left for the pull of its machine; a line left there carries no image, and his images stay on ${await machineOf($)}. Add it again without them, saying in its words where they are.`)
+  }
+  const made = await writeTodos($, to, text => addTodo(text, write, now))
+  if ('error' in made) return refuse(made.error)
+  const failed = await leaveLine($, to, todoLine(to, write), write.ref)
+  const left = failed === null
+    ? 'Left under this machine\'s data root for the pull of its coordinator\'s machine: recorded there only once that pull reads this machine; nothing here confirms it.'
+    : `Not left for the pull of its machine: ${failed}.`
+  return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: it is not registered on this machine, and no message goes to another machine. ${left}`)
 }
 
 // --- a request carried to a session on another machine over ssh (remote-pull.ts) ------------------
@@ -255,8 +286,8 @@ async function remoteRowOfHolder($: Held, holder: string): Promise<RemoteRow | n
 
 // A request for a session whose row was read over ssh from a mapped machine is written into the inbox
 // of the root that row was read under, its images copied beside it first: its module records it in
-// that session's list and tells it. Else why not (no route yet, or the write failed): the caller sends
-// it as a message, and keeps it waiting when that is refused.
+// that session's list and tells it. Else why not (no route yet, or the write failed): the caller
+// keeps it waiting for the pull that reads its row.
 async function carryOverSsh($: Held, to: string, set: TodoAdd): Promise<Answer | string> {
   const row = await remoteRowOfHolder($, holderOf(to))
   if (row === null) return `no row of ${holderOf(to)} is read here`

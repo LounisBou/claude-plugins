@@ -29,8 +29,10 @@ const READ_BOUND_MS = 5000
 const REFUSED = 'succession refused: '
 
 /** The refusal's line: whose deliveries wait, and what ends the wait. */
+// It offers no close: offered one (seen 2026-12-01), an orchestrator closed three agents whose deliveries waited and
+// handed over 43 s after the first refusal, none of them judged.
 export const refusalText = (agents: readonly string[]): string =>
-  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), answer it with SendMessage or close it, then spawn again.`
+  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), or answer it with SendMessage on what it delivered, then spawn again. Closing an agent to pass leaves its delivery unjudged to your successor: judge it first.`
 
 /** Whether a deny is this guard's. */
 export const isQuietRefusal = (deny: string): boolean => deny.startsWith(REFUSED)

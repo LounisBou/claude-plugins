@@ -27,7 +27,7 @@ below, and the `args` object holds the subcommand's arguments.
 | `pr-panel` | `[--reconcile]` | The open PRs, newest first (at most 100), for the `/prs` pane, in one GraphQL query: `[{"number", "title", "url", "draft", "comments", "ci", "failed"}]`, `ci` (`SUCCESS`, `FAILURE`, `PENDING`, `?`) from the head's status check rollup, not the gate's reading. `--reconcile`: the reconciler's, `{"viewer", "rows", "rate"}` |
 | `pr-status` | `<pr>` | Five lines (`pr-summary`): state, mergeable, head, labels, checks. `--json` or a `--format`: the full pull request |
 | `pr-checks` | `<pr>` | Verdict, counts, failed and skipped names (`checks-summary`); `--json`: commit status and check runs |
-| `pr-gate` | `<pr> [--head-only]` | `{"repo", "pr", "state", "draft", "head", "labels", "commits", "mergeable", "mergeable_state" (`null` while computed), "ci": {"result", "failed", "running", "skipped", "total", "checks"}}`, the reads the ready guard decides on (below). `--head-only`: the first six fields, one read |
+| `pr-gate` | `<pr> [--head-only]` | `{"repo", "pr", "state", "draft", "head", "labels", "commits", "changed", "mergeable", "mergeable_state" (`null` while computed), "ci": {"result", "failed", "running", "skipped", "total", "checks"}}`, the reads the ready guard decides on (below). `--head-only`: the first six fields, one read |
 | `pr-fingerprint` | `<pr> <head> [--count K] [--merges]` | `{"head", "commits", "fingerprint"}` of the PR's K (default: all) commits ending at that head, by first parents, no merge; `--merges` adds `diff` (the PR's diff and its file modes), alone at a merge |
 | `pr-diff` | `<pr>` | Unified diff as plain text |
 | `pr-files` | `<pr>` | Totals, a line per changed path (`files-summary`); `--json`: with the patches, paginated |
@@ -102,8 +102,8 @@ head; the request carries no `event`, which keeps the review pending.
 | `pr-update` | `<pr> [--title T] [--body-file P] [--base B] [--state open\|closed]` | Change a PR's fields; answers `pr-lines`, `--json` the PR. Like `pr-create`, refuses a title or body breaking a `writing/` rule, naming it |
 | `pr-ready` | `<pr> [--for-ci]` | Mark a draft ready, its labels untouched (« Guards »). `--for-ci`: out of draft only for its CI, with `Not Ready` put on it |
 | `pr-draft` | `<pr>` | Back to draft, its labels untouched |
-| `pr-readiness` | `<pr> <ready\|not-ready>` | Put `Ready` or `Not Ready` and take the other off, creating the labels when missing (a PR already carrying the label reads nothing); prints the state, `(unchanged)` when nothing changed. `ready` only when the gate reads it ready, else the label carried and `Missing: …` |
-| `labels-ensure` | | Create `Ready` and `Not Ready` when missing, any case. One line per label, `created <name>` or `present <name>`, with ` #<colour>` when not the house colour |
+| `pr-readiness` | `<pr> [ready\|not-ready]` | Put that label, taking the other off, creating missing labels (a carried one reads nothing); prints the state, `(unchanged)` if nothing changed. `ready` only when the gate reads it ready, else `Missing: …`. No state: read-only, prints the state carried and what is missing. |
+| `labels-ensure` | | Create `Ready` and `Not Ready` when missing, any case. One line per label: `created <name>` or `present <name>`, ` #<colour>` when not the house colour |
 | `label-add` | `<pr> <label>...` | Add labels |
 | `label-remove` | `<pr> <label>` | Remove one label — GitHub deletes one per call |
 | `reviewer-add` / `reviewer-remove` | `<pr> <user>...` | Request or drop reviewers |
@@ -203,10 +203,9 @@ rule and the JSON has `images`, one `{url, path, reused, title}` per file.
 - The guard reads the PR's head from GitHub (`pr-gate`) and lists `<root>/<owner>/<name>/<head>/`; a record at another sha counts only when carried (below).
 - Per kind, the latest `at` decides: a later `fail` overrides an earlier `pass`. A file that does not parse, or whose `repo`, `head` or `pr` disagree with its path or the PR, is skipped, named in the refusal when a kind is missing or not accepted.
 - What a record lets pass and what is owed: core's `pr-record.ts` (`accepts`) and `readiness.ts` (`missingEvidence`).
-- The check plan and the E2E exemption (below) stand for the kinds they excuse, a `waived` at an earlier head for later ones while newest; named in `Ready`; a `fail` holds.
+- The check plan, the E2E exemption (below) and the light lane (no plan and a small diff, `readiness.ts`) stand for the kinds they excuse, a `waived` at an earlier head for later ones while newest; named in `Ready`; a `fail` holds.
 - A kind missing at the head takes its latest accepted record across earlier heads of the same commit count and `pr-fingerprint` (`<kind> carried from <head7>`). A head with a merge of the base goes by `diff`.
 - Otherwise a moved head voids every record; one of an unpushed commit counts once that sha is on the PR.
-- Pruning: once a day at `session.start`, `<head>` directories and fingerprints untouched for 90 days go.
 
 ### The producers
 

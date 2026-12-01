@@ -440,6 +440,16 @@
       ],
       "unknown": "refuse"
     },
+    "words": {
+      "options": [
+        {
+          "flag": "--tty",
+          "dest": "tty",
+          "kind": "value"
+        }
+      ],
+      "unknown": "refuse"
+    },
     "bench-open": {
       "options": [
         {

@@ -3,20 +3,21 @@
 // says whether the turn waits on the operator or reports its work done. An agent's turn ends the same way on its status line, reported to its
 // orchestrator instead, and its gate crossing too (supervision.ts). The wait lands in the session's store row (supervision.ts), where the
 // pane, /orchestrator:status and the coordinator's facts read it, and once in the
-// coordinator's hands: an entry of its round when it runs on this machine (round.ts), one
-// report sent when it runs on another — the question as the answer carried it, or
-// the closing proposal. Without this, an orchestrator that asked the operator in its
+// coordinator's hands: an entry of its round when it runs on this machine (round.ts), the
+// closing proposal left for its pull when it runs on another (supervision.ts leaveProposal).
+// Without this, an orchestrator that asked the operator in its
 // own tab looked stopped from outside, and the coordinator spent two full turns
 // asking it why. When the operator types in the orchestrator's own tab and the turn he
-// started ends on another line, its entry is marked withdrawn, or the coordinator elsewhere is
-// sent one withdrawal, and the fingerprint is forgotten, so the same question asked again is
-// relayed again. Pure on
+// started ends on another line, its entry is marked withdrawn, or the proposal left for the
+// coordinator elsewhere is taken back, which its pull withdraws, and the fingerprint is
+// forgotten, so the same question asked again is relayed again. Pure on
 // purpose: the handler holds the $ (the engine fences it to the file that received it) and
 // passes its reads in here.
 import { blocksNothing, waitLine, type DeclaredWait } from './stop-gate.ts'
 import { chainTtyOf, parseChain } from '../core/chain-entries.ts'
 import { machineLine, reportStatus } from '../core/method.ts'
 import { repoOfOrigin } from './pr-file-format.ts'
+import { lineOf, unpushedOf } from './unpushed.ts'
 import type { SessionRow } from './supervision.ts'
 import { cutAt, shorten, VERDICT_LIMIT, verdictOf } from '../core/verdict.ts'
 
@@ -38,11 +39,11 @@ export type WaitKind = Wait['kind']
 
 // The wait an orchestrator's turn declared (declare_wait, wait.ts), as the relay carries it: a wait
 // on the operator with what it blocks, or done, the question being the turn's answer. Neither is
-// the ending on work the operator deferred (his ruling recorded), nor a wait on the operator that
-// blocks nothing: he is asked nothing, so nothing is entered, sent or kept. No declaration: no
+// the ending on work the operator deferred (his ruling recorded), nor a stop on his order, nor a
+// wait on the operator that blocks nothing: he is asked nothing, so nothing is entered, sent or kept. No declaration: no
 // wait, whatever the answer's last line says.
 export function declaredWait(declared: DeclaredWait | null, answer: string): Wait | null {
-  if (declared === null || declared.kind === 'deferred') return null
+  if (declared === null || declared.kind === 'deferred' || declared.kind === 'stopped') return null
   const question = answer.trim()
   if (declared.kind === 'done') return { kind: 'done', question }
   if (blocksNothing(waitLine(declared))) return null
@@ -106,7 +107,7 @@ export type CiState = 'green' | 'failing' | 'pending' | 'none' | 'unread'
 export type DeliveryFacts = {
   /** Paths `git status --porcelain` lists; null unread. */
   dirty: number | null
-  /** Commits of HEAD on no remote branch; null unread. */
+  /** Commits of HEAD no remote holds (unpushed.ts); null unread. */
   unpushed: number | null
   head: string | null
   /** The pull request gh reads, the one the verdict line names or else the branch's; null unread. `ciWhy` says why `ci` is unread. */
@@ -147,8 +148,6 @@ export function keptCi(text: string | null, head: string): { ci: CiState; why?: 
   const ci = typeof result === 'string' ? GATE_CI.get(result) : undefined
   return ci ? { ci } : { ci: 'unread', why: 'the gate reading kept has no CI result' }
 }
-
-const lineOf = (done: Awaited<ReturnType<FactsRun>>): string | null => (done && done.exitCode === 0 ? String(done.stdout ?? '').trim() : null)
 
 const countOf = (text: string | null): number | null => (text !== null && /^\d+$/.test(text) ? Number(text) : null)
 
@@ -200,13 +199,16 @@ export async function readDeliveryFacts(run: FactsRun, report: string, kept: Kep
   const [status, head, unpushed, delivery] = await Promise.all([
     quiet(['git', 'status', '--porcelain']),
     quiet(['git', 'rev-parse', 'HEAD']),
-    quiet(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']),
+    quiet(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']).then(done => {
+      const count = countOf(lineOf(done))
+      return count === null ? null : unpushedOf(quiet, count)
+    }),
     deliveryView(quiet, named),
   ])
   const porcelain = status && status.exitCode === 0 ? String(status.stdout ?? '') : null
   return {
     dirty: porcelain === null ? null : porcelain.split('\n').filter(line => line.trim() !== '').length,
-    unpushed: countOf(lineOf(unpushed)),
+    unpushed,
     head: lineOf(head) || null,
     ...await pullRequestOf(delivery.view, kept),
     claimed: named ? { pr: named.pr, head: named.head } : null,
@@ -357,23 +359,6 @@ export function openQuestions(prior: RelayedWait | null): HeldQuestion[] | null 
   return held && held.since !== null ? [{ since: held.since, blocks: held.blocks }] : []
 }
 
-// The report that the operator answered in the orchestrator's own tab: a report, never an
-// order, and nothing is to be sent back.
-export function withdrawalText(name: string, blocks: string, since: string | null, said?: string): string {
-  const words = said ? ` (he typed: "${said.replace(/\s*\n\s*/g, ' ')}")` : ''
-  return `[module] ${name} withdraws its question for the operator since ${since ?? '?'} — blocks: ${blocks}\n`
-    + `the operator answered it in ${name}'s own tab${words}: nothing to send back`
-}
-
-// A withdrawal as withdrawalText wrote it, read back by the coordinator's module: who withdraws,
-// the wait's start (null for « ? »), what it blocks and the words the operator typed, when kept.
-const WITHDRAWAL = /^\[module\] (.+?) withdraws its question for the operator since (\S+) — blocks: (.*)\nthe operator answered it in .*'s own tab(?: \(he typed: "(.*)"\))?: nothing to send back$/
-export function parseWithdrawal(body: string): { name: string; since: string | null; blocks: string; said: string | null } | null {
-  const matched = WITHDRAWAL.exec(body.trim())
-  if (!matched) return null
-  return { name: matched[1] ?? '', since: matched[2] === '?' ? null : matched[2] ?? null, blocks: matched[3] ?? '', said: matched[4] ?? null }
-}
-
 // An agent's measure crossing the gate its session runs under, the one line sent to its
 // orchestrator once per crossing: the figures, never an instruction.
 export function gateText(name: string, tokens: number, percent: number): string {
@@ -381,10 +366,11 @@ export function gateText(name: string, tokens: number, percent: number): string 
 }
 
 // The same crossing said to the agent itself, in its own session, once per crossing: it cannot
-// read its own figure, so the stand-down starts from this line, not from its brief alone.
+// read its own figure. The crossing stops no work in hand (the operator's decision of 2026-12-01: an
+// agent was cut at a quarter of its window in the middle of an urgent correction).
 export function gateSelfText(tokens: number, percent: number): string {
   return `[module] Your context is ${tokens.toLocaleString('en-US')} (${percent}%): you are at your context gate. `
-    + 'Finish the unit in hand, then stop and give your orchestrator two lines: what is in flight, the decisions taken.'
+    + 'Go on with the work you hold until it is delivered; you get no new row after it.'
 }
 
 // The deduplication key of an agent's turn that ended without its status line, kept in the

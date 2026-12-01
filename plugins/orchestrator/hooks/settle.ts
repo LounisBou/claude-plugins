@@ -8,6 +8,7 @@
 // lock, then journals his answer and tells the asker, is question.ts's `closeRound`: the host's `$`
 // cannot be handed through this strict file, which imports no file that is not.
 
+import { SSH_ADDRESS } from './remote-round.ts'
 import { TODO_OWNER_FIELDS } from './todo-format.ts'
 
 export const SETTLE_TOOL = 'settle'
@@ -15,11 +16,29 @@ export const SETTLE_TOOL = 'settle'
 export const OUTCOMES = ['answered-here', 'answered-by-message', 'withdrawn'] as const
 export type Outcome = typeof OUTCOMES[number]
 
+/** Where and when he gave an answer: the session in whose tab, and the instant, ISO UTC. */
+export type Given = { tab: string; at: string }
+
 /**
  * One call, validated: the entry, how it ends, his answer or the reason, the message's author, the work it
- * asks, and, when given, who takes that work or what it waits on, as the todo tool reads them.
+ * asks, and, when given, who takes that work or what it waits on, as the todo tool reads them, and the
+ * tab he answered another session's question in.
  */
-export type SettleRequest = { id: string; outcome: Outcome; text: string; author: string | null; work: string | null; owner?: Record<string, unknown> }
+export type SettleRequest = { id: string; outcome: Outcome; text: string; author: string | null; work: string | null; owner?: Record<string, unknown>; given?: Given }
+
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/
+const IN_A_TAB = 'His answer given in a tab, yours or that of a peer that quoted him and named it, is closed by answered-here with tab and given_at.'
+
+// An answer of his given in a tab, as its text words it: the tab and the time reach its asker on
+// any machine by the text alone, a reply between machines carrying no other field for them.
+const givenText = (words: string, given: Given): string => `${words} — given by him in ${given.tab}'s tab at ${given.at}`
+const GIVEN_TEXT = /^([\s\S]+) — given by him in ([^\r\n]+)'s tab at \d{4}-\d{2}-\d{2}T[\d:.]+Z$/
+
+/** What an answer received as givenText words it keeps beside its text: his words alone and the tab; nothing for any other text. */
+export function givenFields(said: string): { typed?: string; tab?: string } {
+  const [, typed, tab] = GIVEN_TEXT.exec(said) ?? []
+  return typed !== undefined && tab !== undefined ? { typed, tab } : {}
+}
 
 /** The session that settles. */
 export type Me = { session: string; name: string; role: string }
@@ -42,8 +61,13 @@ export function parseSettle(e: Record<string, unknown>): { request: SettleReques
   if (e['work'] !== undefined && typeof e['work'] !== 'string') return { error: 'work is a string: the work his answer asks, in his words.' }
   const work = outcome === 'withdrawn' ? null : text(e['work'])
   if (outcome === 'withdrawn' && text(e['work']) !== null) return { error: 'a withdrawn question asks no work.' }
+  const [tab, givenAt] = [text(e['tab']), text(e['given_at'])]
+  const inTab = tab !== null || givenAt !== null
+  if (inTab && outcome !== 'answered-here') return { error: 'tab and given_at go with answered-here: an answer of his given in a tab.' }
+  const given = tab !== null && !/[\r\n]/.test(tab) && givenAt !== null && UTC_INSTANT.test(givenAt) && Number.isFinite(Date.parse(givenAt)) ? { tab, at: givenAt } : null
+  if (inTab && given === null) return { error: 'tab is the session in whose tab he gave his answer, on one line, and given_at when he gave it, ISO UTC (2026-12-01T09:00:00Z): both or neither.' }
   const owner = Object.fromEntries(TODO_OWNER_FIELDS.filter(field => e[field] !== undefined).map(field => [field, e[field]]))
-  return { request: { id, outcome, text: said, author: outcome === 'answered-by-message' ? author : null, work, ...(work !== null && Object.keys(owner).length > 0 ? { owner } : {}) } }
+  return { request: { id, outcome, text: said, author: outcome === 'answered-by-message' ? author : null, work, ...(work !== null && Object.keys(owner).length > 0 ? { owner } : {}), ...(given !== null ? { given } : {}) } }
 }
 
 /** Who asked a question and where its answer goes: its session, its name, and whether it came from another machine. */
@@ -55,9 +79,11 @@ export type Plan = {
   asker: Asker
   /**
    * The answer sent to its asker now, submitted to the closing session's own turn when it is the
-   * asker (`own`, which no message reaches), or sent to its owner's machine from a replica.
+   * asker (`own`, which no message reaches), or sent to its owner's machine from a replica. A replica
+   * whose owner is reached by session takes a reply from its coordinator alone: closed by another, its
+   * answer is the coordinator's wake to carry (`carried`, one live here), or waits for one (`held`).
    */
-  deliver: 'now' | 'own' | 'remote' | null
+  deliver: 'now' | 'own' | 'remote' | 'carried' | 'held' | null
   /** Who answered as the operator, whose answer the journal records; null when no answer of his is recorded. */
   answeredBy: 'pane' | 'coordinator' | 'tab' | null
   /** The words of his answer, as the journal reads them. */
@@ -74,27 +100,37 @@ const RELAY_TAB = "answered in the sender's own tab"
 // coordinator here that was shown it (`shown`) is told when its asker settles it, so the question
 // leaves its conversation too. With no coordinator live (`coordinatorLive`, true when it cannot be
 // told), the machine-wide decide stands in for it: an orchestrator settles another session's open
-// question answered-here, the operator's words typed in its tab, and nothing else of another's.
+// question answered-here, the operator's words typed in its tab. Beside those, his answer given in a
+// tab (`request.given`: the closing session's, or that of a peer that quoted him and named it) lets any
+// session `settle` serves close another's question, a replica included: the answer's text says the tab
+// and the time, so they reach its asker on any machine, and `typed` keeps his words alone.
 export function planAsked(entry: Fields, request: SettleRequest, me: Me, at: string, shown = false, coordinatorLive = true): Plan | { error: string } {
   const sender = fields(entry['sender'])
   const asker: Asker = { session: String(sender?.['session'] ?? ''), name: String(sender?.['name'] ?? ''), remote: false }
   if (entry['status'] !== 'open') return { error: `${request.id} is ${String(entry['status'])} already: nothing to settle.` }
   const own = asker.session === me.session
+  const { given } = request
+  if (own && given !== undefined) return { error: `${request.id} is yours: your own question takes no tab; settle it answered-here, or answered-by-message.` }
   // A replica (`origin`) is its owner's: its answer travels to a coordinator there, never to a stand-in's.
   const standsIn = !own && !coordinatorLive && me.role === 'orchestrator' && request.outcome === 'answered-here' && entry['origin'] === undefined
-  if (!own && me.role !== 'coordinator' && !standsIn) {
+  if (!own && me.role !== 'coordinator' && !standsIn && given === undefined) {
     const recorded = me.role === 'orchestrator' && request.outcome === 'answered-here' ? ' A coordinator is recorded live (or its record cannot be judged): it is its alone until `coordinator.sh clear` removes a stale record.' : ''
-    return { error: `${request.id} is ${asker.name}'s question: only it, or the coordinator, settles it.${recorded}` }
+    const how = request.outcome === 'withdrawn' ? '' : ` ${IN_A_TAB}`
+    return { error: `${request.id} is ${asker.name}'s question: only it, or the coordinator, settles it.${recorded}${how}` }
   }
-  if (!own && request.outcome === 'answered-by-message') return { error: 'an answer that reached you by message settles your own question only; his answer in your tab is answered-here.' }
+  if (!own && request.outcome === 'answered-by-message') return { error: `an answer that reached you by message settles your own question only; his answer in your tab is answered-here. ${IN_A_TAB}` }
   const by = request.outcome === 'answered-by-message' ? 'message' : !own ? 'coordinator' : request.outcome === 'withdrawn' ? 'sender' : 'tab'
-  const answer = { text: request.text, by, at, settler: me.name, ...(request.author !== null ? { author: request.author } : {}) }
+  const words = given === undefined ? { text: request.text }
+    : { text: givenText(request.text, given), typed: request.text, tab: given.tab }
+  const answer = { ...words, by, at, settler: me.name, ...(request.author !== null ? { author: request.author } : {}) }
   const answered = request.outcome !== 'withdrawn'
+  const told = (own || given !== undefined) && shown && me.role !== 'coordinator'
   // A replica (remote-asked.ts) is settled by its owner: the answer goes there, its seq the owner's.
   if (entry['origin'] !== undefined) {
+    const carried = me.role !== 'coordinator' && !SSH_ADDRESS.test(String(fields(entry['origin'])?.['address'] ?? ''))
     return {
-      entry: { ...entry, status: answered ? 'answered' : 'withdrawn', answer, delivery: { state: 'pending', at, attempts: 0 } },
-      asker: { ...asker, remote: true }, deliver: 'remote', answeredBy: null, answerWords: request.text, relayed: false, told: false,
+      entry: { ...entry, status: answered ? 'answered' : 'withdrawn', answer, delivery: { state: 'pending', at, attempts: 0, seq: Number(entry['seq'] ?? 0) } },
+      asker: { ...asker, remote: true }, deliver: !carried ? 'remote' : coordinatorLive ? 'carried' : 'held', answeredBy: null, answerWords: request.text, relayed: false, told,
     }
   }
   return {
@@ -105,14 +141,15 @@ export function planAsked(entry: Fields, request: SettleRequest, me: Me, at: str
     answeredBy: !answered || request.outcome === 'answered-by-message' ? null : (own || standsIn) && me.role !== 'coordinator' ? 'tab' : 'coordinator',
     answerWords: request.text,
     relayed: false,
-    told: own && shown && me.role !== 'coordinator',
+    told,
   }
 }
 
 // The close of an entry the relay wrote, a closing proposal: its sender settles its own open entry
 // (closed when the coordinator here was shown it, which is then told); the coordinator closes any
-// entry not closed yet, and no answer goes back to its sender.
+// entry not closed yet, and no answer goes back to its sender. It records no tab: one given is refused.
 export function planRelayed(entry: Fields, request: SettleRequest, me: Me, at: string, shown: boolean): Plan | { error: string } {
+  if (request.given !== undefined) return { error: `${request.id} is a closing proposal: it takes no tab and records none; settle it without tab and given_at.` }
   const origin = fields(entry['origin'])
   const asker: Asker = { session: String(entry['session'] ?? ''), name: String(entry['from'] ?? ''), remote: origin !== null }
   const open = entry['status'] === 'open'
@@ -165,7 +202,7 @@ export function planPane(entry: Fields, text: string, me: Me, at: string): Plan 
     { entry: written, asker, deliver, answeredBy: deliver === 'remote' ? null : 'pane', answerWords: text, relayed: false, told: false }
   )
   return entry['origin'] !== undefined
-    ? close({ ...entry, status: 'answered', answer, delivery: { state: 'pending', at, attempts: 0 } }, 'remote')
+    ? close({ ...entry, status: 'answered', answer, delivery: { state: 'pending', at, attempts: 0, seq: Number(entry['seq'] ?? 0) } }, 'remote')
     : close({ ...entry, status: 'answered', answer, seq: Number(entry['seq'] ?? 0) + 1 }, asker.session !== '' && asker.session === me.session ? 'own' : 'now')
 }
 

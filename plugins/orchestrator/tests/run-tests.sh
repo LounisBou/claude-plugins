@@ -4272,7 +4272,7 @@ check "a command planted under a skill's name falls the check, and names it" "co
 # not know is one whose short name nobody chose; one of the other kind the table names is doubled.
 # The pane has one command, for both roles (rule 229 of the rules
 # review, the operator's ruling of 2026-11-04: « B, Ne garder que /orchestrator:supervision »).
-COMMAND_NAMES='audit:orchestrator-audit coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping supervision:orchestrator-supervision uninstall:orchestrator-uninstall'
+COMMAND_NAMES='audit:orchestrator-audit audit-stop:orchestrator-audit-stop coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping supervision:orchestrator-supervision uninstall:orchestrator-uninstall'
 short_names_wrong() {  # <commands dir> <table>: one line per command named, unnamed, unknown or doubled
   local pair f stem listed
   for f in "$1"/*.md; do
@@ -4294,7 +4294,7 @@ check "no command carries a name, and the table gives each its short name" "" \
   "$(short_names_wrong "$ROOT/commands" "$ROOT/short-names.tsv")"
 SNCMDS="$WORK/short-name-commands"; mkdir -p "$SNCMDS"; cp "$ROOT"/commands/*.md "$SNCMDS"/
 awk 'NR == 2 { print "name: orchestrator-status" } { print }' "$ROOT/commands/status.md" > "$SNCMDS/status.md"
-cp "$ROOT/commands/sleeping.md" "$SNCMDS/stray.md"; { grep -v '^orchestrator-audit' "$ROOT/short-names.tsv"; printf 'orchestrator-status\tstatus\n'; } > "$WORK/short-names.tsv"
+cp "$ROOT/commands/sleeping.md" "$SNCMDS/stray.md"; { grep -v "^orchestrator-audit$(printf '\t')" "$ROOT/short-names.tsv"; printf 'orchestrator-status\tstatus\n'; } > "$WORK/short-names.tsv"
 check "a command with a name, one the table does not know, one it lost and one it doubles fail the check" "unknown:audit|named:status|doubled:status|unknown:stray|missing:audit" \
   "$(short_names_wrong "$SNCMDS" "$WORK/short-names.tsv" | paste -sd'|' -)"
 check "the pane has one command, the coordinator's copy gone from the commands and the table" "no|0" \
@@ -7196,6 +7196,19 @@ print(ia.await_handover('/dev/ttys966'))" 2>&1)
 check "a takeover waits for the predecessor's handed over, or an idle transcript, and says which" \
   "False|True|1|1|True|1" \
   "$(printf '%s\n' "$res" | sed -n 1p)|$(printf '%s\n' "$res" | sed -n 2p)|$(printf '%s\n' "$res" | grep -c '^takeover: « handed over » read on ')|$(printf '%s\n' "$res" | grep -c '^takeover: no « handed over » on .*; its transcript was idle 30[0-9]s$')|$(printf '%s\n' "$res" | sed -n 5p)|$(printf '%s\n' "$res" | grep -c '^takeover: no transcript of the session on /dev/ttys966 was found: no « handed over » read$')"
+# What he sent the session on a tty, as the launcher prints it for a takeover: one JSON line.
+WORDSJ="$WORK/words-transcript.jsonl"
+printf '%s\n' '{"type":"user","timestamp":"2026-11-20T10:00:00.000Z","origin":{"kind":"human"},"promptSource":"typed","message":{"content":"stop and listen"}}' > "$WORDSJ"
+res=$(ipy "
+import argparse
+ia.rotated_session = lambda tty: 's-pred'
+ia.transcript_of_session = lambda sid: '$WORDSJ'
+ia.cmd_words(argparse.Namespace(tty='/dev/ttys966'))
+ia.transcript_of_session = lambda sid: None
+ia.cmd_words(argparse.Namespace(tty='/dev/ttys966'))" 2>&1)
+check "the launcher's words prints what he sent the session on a tty as one JSON line, and says a session with no transcript" \
+  '[{"at": "2026-11-20T10:00:00Z", "text": "stop and listen"}]|1' \
+  "$(printf '%s\n' "$res" | grep '^\[')|$(printf '%s\n' "$res" | grep -c 'words: no transcript of the session on /dev/ttys966 was found')"
 # The end of the operator's conversation is read from the predecessor's transcript, before the
 # kill, and printed under one heading: his own messages only, the replies' text, a window of his
 # last 3 messages or 10 minutes, capped, masked.
@@ -7238,6 +7251,15 @@ check "the launcher's startup prompt is no message of his, a later one of the sa
 check "a name of any length that holds a secret word has its value masked" "0|1" "$(ct_of longname)"
 check "a name with no secret word before an assignment does not hide it: Error:, note:, run:, a colon, an equals sign" "0|5" "$(ct_of prefixed)"
 check "the names are read in linear time" "1" "$(ct_of fast_names)"
+# Seen 2026-12-01: his messages of 9 h 47, 9 h 52 and 10 h 05 were on no to-do list and reached no successor. A
+# takeover carries every message he sent, read from the predecessor's whole transcript.
+check "a takeover carries every message he sent, whole transcript: typed, sent while a turn ran, from his phone, an image named; a message written twice once" \
+  "W-TYPED⏎second line|W-MID-TURN|W-PHONE|W-TWICE|W-TWICE|W-PICTURE⏎[1 image]|token [REDACTED:github-token]" "$(ct_of words)"
+check "each under its time, UTC" "2026-11-20T01:40:00Z" "$(ct_of words_time)"
+check "the launcher's prompt with what a predecessor added, a peer, a plugin, a system prompt, a meta entry, a tool result, an entry with no time and a secret are left out" \
+  "0|0|0|0|0|0|0|0" "$(ct_of words_left)"
+check "a later message in the launcher's words is his" "Read and execute a later brief|8" "$(ct_of words_last)"
+check "a message over 6,000 characters keeps its head and its tail around the transcript line that holds it whole" "1|1|1|1|1" "$(ct_of words_cut)"
 check "his messages totalling over 11,000 characters stay whole under a long reply, within the cap" "1|1|1|1" "$(ct_of near)"
 check "one message of his of 10,500 characters stays whole beside a long reply" "1|1|10516|1" "$(ct_of bigask)"
 check "a cut text is never longer than its room" "998|38|12" "$(ct_of shorten)"
@@ -11538,6 +11560,413 @@ else
   echo "  skip the conf is not loaded: no tmux"
 fi
 
+echo "== iterm-agents: no gesture leaves a home server's pane frozen in copy-mode =="
+# The mouse stays on, so the wheel and a drag open tmux's copy mode on a pane whose program asks
+# for no mouse, and there the display stops while the program runs on: a view the mouse opened ends
+# on the user's gesture, and by itself when it is left at the bottom, where it reads as the live
+# screen. One scrolled back stays as long as someone is attached to read it. A client in a pty of its own is typed the reports a terminal sends, one at a time,
+# each effect waited for. Real throwaway servers under the suite's own tmux directory; a view's
+# watch reads @view_idle, brought down to a second once the conf is loaded.
+case "$(command -v tmux >/dev/null 2>&1 && tmux -V)" in
+  "")
+    skip_case "no gesture leaves a home server's pane frozen in copy-mode" "no tmux" ;;
+  "tmux 2."*|"tmux 3."[0-3]|"tmux 3."[0-3][a-z])
+    skip_case "no gesture leaves a home server's pane frozen in copy-mode" "$(tmux -V): measured from 3.4" ;;
+  *)
+  cat > "$WORK/gclient.py" <<'PY'
+# gclient.py <server> <capture>: a client of its own on the session `home`, in 80x24 (the tab bar
+# is row 24). Each line read is typed to it, escapes decoded, `cut` kills it as a lost link does;
+# what tmux sends its terminal is appended to <capture>.
+import codecs, fcntl, os, pty, struct, sys, termios, threading, time
+
+server, capture = sys.argv[1:3]
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ['TERM'] = 'xterm-256color'
+    os.execvp('tmux', ['tmux', '-u', '-L', server, 'attach', '-t', 'home'])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+
+
+# Read as it comes, as a terminal does: with output waiting, tmux holds a redraw back, and drops a
+# clipboard it sets meanwhile.
+def drain():
+    with open(capture, 'ab', buffering=0) as out:
+        while True:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                return
+            if not data:
+                return
+            out.write(data)
+
+
+threading.Thread(target=drain, daemon=True).start()
+for line in iter(sys.stdin.buffer.readline, b''):
+    if line == b'cut\n':
+        break
+    os.write(fd, codecs.escape_decode(line[:-1])[0])
+    time.sleep(0.05)
+os.kill(pid, 9)
+os.waitpid(pid, 0)
+PY
+  GSRV="suite-gesture-$$"; GCAP="$WORK/gesture.bytes"; GGOT="$WORK/gesture.read"; GPID=''
+  # EDITOR names vi, as an operator's may: tmux then starts with the vi keys, and the conf decides.
+  gsrv() { env -u TMUX -u TMUX_PANE EDITOR=vi VISUAL=vi tmux -u -L "$GSRV" "$@"; }
+  gf() { gsrv display -p -t "${2:-home:one}" "$1" 2>/dev/null; }
+  gmode() { gf '#{pane_in_mode}' "${1:-}"; }
+  gwindow() { gf '#{window_name}' home:; }
+  # gwait <value> <command...>: the command's output once it reads <value>, or what it reads 10 s on.
+  gwait() { local want=$1 got i=0; shift; while got=$("$@"); [ "$got" != "$want" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; printf '%s' "$got"; }
+  gtype() { printf '%s\n' "$1" >&8; }
+  gcut() { [ -n "$GPID" ] || return 0; gtype cut; exec 8>&-; wait "$GPID" 2>/dev/null; GPID=''; }
+  gattach() {
+    : > "$GCAP"; rm -f "$WORK/gesture.in"; mkfifo "$WORK/gesture.in"
+    env -u TMUX -u TMUX_PANE python3 -I "$WORK/gclient.py" "$GSRV" "$GCAP" < "$WORK/gesture.in" >/dev/null 2>&1 &
+    GPID=$!
+    exec 8> "$WORK/gesture.in"
+    local i=0; while { [ -z "$(gsrv list-clients 2>/dev/null)" ] || [ ! -s "$GCAP" ]; } && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+    sleep 0.5
+  }
+  # kill-server returns before the server has closed its socket: a client started at once can
+  # connect to the server going, which never reads it, and no server is left. So its end is
+  # waited for.
+  gstop() {
+    local gpid i=0
+    gpid=$(gsrv display -p '#{pid}' 2>/dev/null)
+    gsrv kill-server 2>/dev/null
+    while [ -n "$gpid" ] && kill -0 "$gpid" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  }
+  # A home server on the conf `$1`, window `one` running `$2`, window `two` beside it, one client.
+  gstart() {
+    gcut; gstop; : > "$GGOT"
+    gsrv -f "$1" new-session -d -s home -n one -x 80 -y 24 "$2" >/dev/null 2>&1
+    gsrv new-window -d -t home: -n two 'sleep 120' 2>/dev/null
+    GIDLE=$(gsrv show-options -gv @view_idle 2>/dev/null)
+    gsrv set-option -g @view_idle 1 2>/dev/null
+    local i=0; while [ -z "$(gsrv capture-pane -p -t home:one 2>/dev/null | tr -d '[:space:]')" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    gattach
+  }
+  # The reports of a terminal in SGR mode: <button> <column> <row>, M a press or a move, m a release.
+  greport() { gtype "\\x1b[<$1;$2;$3${4:-M}"; }
+  gwheelup() { greport 64 "$1" "$2"; greport 64 "$1" "$2"; greport 64 "$1" "$2"; }
+  gwheeldown() { local n; for n in 1 2 3 4 5 6; do greport 65 "$1" "$2"; done; }
+  ghold() { greport 0 "$1" "$2"; greport 32 "$(( ($1 + $3) / 2 ))" "$(( ($2 + $4) / 2 ))"; greport 32 "$3" "$4"; }
+  gdrag() { ghold "$@"; greport 0 "$3" "$4" m; }
+  gclick() { greport "${3:-0}" "$1" "$2"; greport "${3:-0}" "$1" "$2" m; }
+  # Past tmux's double-click time: within it, tmux 3.4 reads a press elsewhere as a second click.
+  gapart() { sleep 0.5; }
+  # What the program writes with no key of the user's: straight onto its own terminal.
+  gwrite() { printf '\r\n%s\r\n' "$1" > "$(gf '#{pane_tty}')"; }
+  # The last text tmux set the client's clipboard to (OSC 52), its first two lines.
+  gclipboard() {
+    python3 -I -c 'import base64, re, sys
+found = re.findall(rb"\x1b\]52;[^;]*;([A-Za-z0-9+/=]+)(?:\x07|\x1b\\)", open(sys.argv[1], "rb").read())
+sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP" | head -n 2 | paste -sd, -
+  }
+  gcopied() { printf '%s|%s' "$(gsrv show-buffer 2>/dev/null | head -n 2 | paste -sd, -)" "$(gclipboard)"; }
+  gdrawn() { LC_ALL=C grep -qaF -- "$1" "$GCAP" && echo drawn || echo "not drawn"; }
+  gread() { paste -sd'|' - < "$GGOT"; }
+  # A program that asks for no mouse, with lines above it to scroll back to. On screen, row 5 reads
+  # 84 and row 22 the marker words; what it is typed is kept.
+  GPLAIN="seq 1 100; echo marker words here; exec cat > '$GGOT'"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  check "a view's watch waits 5 s as the conf sets it, before the suite brings it down" "5" "$GIDLE"
+  gwheelup 10 5
+  check "the wheel scrolls back a pane whose program asks for no mouse" "10" "$(gwait 10 gf '#{scroll_position}')"
+  gwheeldown 10 5
+  check "the wheel brought back to the bottom ends the view" "0" "$(gwait 0 gmode)"
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gtype 'q été\r'
+  check "text typed in a view ends it and reaches the program, a copy-mode key, accents and a space with it" \
+    "0|q été" "$(gwait 'q été' gread >/dev/null; gmode)|$(gread)"
+  case "$(tmux -V)" in
+    "tmux 3.4"*|"tmux 3.5"*)
+      skip_case "a paste in a view ends it and reaches the program" "$(tmux -V) hands a paste over without a key" ;;
+    *)
+      : > "$GGOT"; gwrite "$(printf '\033[?2004h')"
+      gwheelup 10 5; gwait 1 gmode >/dev/null
+      gtype '\x1b[200~pasted\x1b[201~'; gtype '\r'
+      check "a paste in a view ends it and reaches the program" "0|1" \
+        "$(i=0; while ! LC_ALL=C grep -qaF pasted "$GGOT" && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; gmode)|$(LC_ALL=C grep -caF pasted "$GGOT")" ;;
+  esac
+  gwheelup 10 5; gwait 1 gmode >/dev/null
+  gclick 10 5 2
+  check "a right click ends a view" "0" "$(gwait 0 gmode)"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  gdrag 1 5 30 8
+  check "a drag released in the pane copies, to the clipboard of the client's terminal, and ends its view" \
+    "0|84,85|84,85" "$(gwait '84,85|84,85' gcopied >/dev/null; gmode)|$(gcopied)"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gdrag 1 10 20 12
+  check "a drag in a view scrolled back copies what it shows, and ends the view" \
+    "0|79,80|79,80" "$(gwait '79,80|79,80' gcopied >/dev/null; gmode)|$(gcopied)"
+  # Released off the pane it began in: tmux names the key after the place of the release.
+  for gplace in "a tab block:9:24" "the empty end of the tab bar:70:24" "the border between two panes:41:10" "another pane:70:10"; do
+    gstart "$HOMECONF" "$GPLAIN"
+    case "$gplace" in
+      *border*|*another*) gsrv split-window -h -d -t home:one 'sleep 120' 2>/dev/null; sleep 0.3 ;;
+    esac
+    IFS=: read -r gname gcol grow <<< "$gplace"
+    gdrag 1 5 "$gcol" "$grow"
+    check "a drag released on $gname copies and ends its view" "0|84,85|84,85" \
+      "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode home:one.0)|$(gcopied)"
+  done
+
+  gstart "$HOMECONF" "$GPLAIN"
+  ghold 1 5 30 8; gwait 1 gmode >/dev/null
+  sleep 3
+  gquiet=$(gmode)
+  gwrite LATE-QUESTION
+  check "a drag whose release never arrives stays while it hides nothing, and ends once the program writes" \
+    "1|0|drawn" "$gquiet|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gwrite LATE-QUESTION
+  sleep 4
+  gstayed="$(gmode)|$(gf '#{scroll_position}')|$(gdrawn LATE-QUESTION)"
+  gtype 'x'
+  check "a view scrolled back in a pane that writes stays where it is, until the user's own gesture" \
+    "1|10|not drawn|0|drawn" "$gstayed|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
+  # One notch of the wheel opens a view without leaving the bottom.
+  gnotch() { greport 64 10 5; }
+  gstart "$HOMECONF" "$GPLAIN"
+  gnotch; gwait 1 gmode >/dev/null
+  sleep 3
+  gquiet="$(gmode)|$(gf '#{scroll_position}')"
+  gwrite LATE-QUESTION
+  check "a view the wheel left at the bottom stays while it hides nothing, and ends once the program writes" \
+    "1|0|0|drawn" "$gquiet|$(gwait 0 gmode)|$(gwait drawn gdrawn LATE-QUESTION)"
+  gstart "$HOMECONF" "$GPLAIN"
+  ghold 1 5 2 8; gwait 1 gmode >/dev/null
+  gwrite LATE-QUESTION
+  for gn in 9 10 11 12 13 14 15 16 17 18; do sleep 0.35; greport 32 2 "$gn"; done
+  check "a drag still moving at the bottom stays, though the program writes" "1" "$(gmode)"
+  # A second view, opened before the first one's watch has run again: that watch must end nothing.
+  # A view's watch first runs @view_idle after it opens, here 6 s: the first view's would end the
+  # second one 3 s before its time.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv set-option -g @view_idle 6
+  gnotch; gwait 1 gmode >/dev/null
+  gtype 'x'; gwait 0 gmode >/dev/null
+  sleep 3
+  gnotch; gwait 1 gmode >/dev/null
+  gwrite LATE-QUESTION
+  sleep 4.5
+  check "the watch of an earlier view does not end the next one before its own time" "1|0" "$(gmode)|$(gwait 0 gmode)"
+  # Nor the keyboard's copy mode entered before that watch has run again: two of its steps would.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv set-option -g @view_idle 3
+  gnotch; gwait 1 gmode >/dev/null
+  gtype 'x'; gwait 0 gmode >/dev/null
+  gtype '\x02['
+  gopened=$(gwait 1 gmode)
+  gwrite LATE-QUESTION
+  sleep 7
+  check "the watch of a view just ended does not end the keyboard's copy mode entered after it" "1|1" "$gopened|$(gmode)"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  ghold 1 5 30 8
+  gopened=$(gwait 1 gmode)
+  gcut
+  check "a client that goes in the middle of a gesture, as a cut remote view, leaves no view open" \
+    "1|0" "$gopened|$(gwait 0 gmode)"
+  # A second client, as a remote view beside the local one.
+  gother() {
+    rm -f "$WORK/gesture.other"; mkfifo "$WORK/gesture.other"
+    env -u TMUX -u TMUX_PANE python3 -I "$WORK/gclient.py" "$GSRV" "$WORK/gesture.other.bytes" < "$WORK/gesture.other" >/dev/null 2>&1 &
+    GOTHER=$!
+    exec 9> "$WORK/gesture.other"
+    gwait 2 gclients >/dev/null; sleep 0.5
+  }
+  gotherleaves() { printf 'cut\n' >&9; exec 9>&-; wait "$GOTHER" 2>/dev/null; gwait 1 gclients >/dev/null; sleep 1; }
+  gclients() { gsrv list-clients 2>/dev/null | grep -c .; }
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gother; gotherleaves
+  gkept="$(gmode)|$(gf '#{scroll_position}')"
+  gcut
+  check "a client that leaves while another stays ends no view scrolled back, and the last one to leave does" \
+    "1|10|0" "$gkept|$(gwait 0 gmode)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gother
+  printf '%s\n' '\x1b[<0;1;5M' '\x1b[<32;15;6M' '\x1b[<32;30;8M' >&9
+  gopened=$(gwait 1 gmode)
+  gotherleaves
+  check "a client cut in the middle of a gesture, another one staying, leaves no view open at the bottom" \
+    "1|0" "$gopened|$(gwait 0 gmode)"
+  # The terminal losing the focus and getting it back is no gesture on the view. The program here
+  # asks for focus events, as the host does, and is still told of both.
+  gstart "$HOMECONF" "printf '\033[?1004h'; $GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gtype '\x1b[O'; sleep 1
+  gaway="$(gmode)|$(gf '#{scroll_position}')"
+  gtype '\x1b[I'; sleep 1
+  gback="$(gmode)|$(gf '#{scroll_position}')"
+  gtype 'typed\r'
+  check "the terminal losing and regaining the focus leaves a view scrolled back where it is, and the next key still ends it" \
+    "1|10|1|10|0|typed" "$gaway|$gback|$(i=0; while ! LC_ALL=C grep -qaF typed "$GGOT" && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; gmode)|$(LC_ALL=C grep -aoF typed "$GGOT" | head -n 1)"
+
+  # The launcher arms a home server with hooks of its own on the same two events.
+  gattach
+  ghooks() { gsrv show-hooks -g 2>/dev/null | grep -oE '^client-(attached|detached)\[[0-9]+\]' | paste -sd' ' -; }
+  gtmux() { ipy "ia.tmux_call(['-L', '$GSRV'] + $1)" >/dev/null 2>&1; }
+  gtmux "ia.home_arm_words(['/dev/ttys999'])"
+  garmed=$(ghooks)
+  gsrv source-file "$HOMECONF" 2>/dev/null
+  greread=$(ghooks)
+  gtmux "ia.HOME_DISARM"
+  check "the launcher's arm, the conf read again and the disarm keep both client-detached hooks apart" \
+    "client-attached[0] client-detached[0] client-detached[100]|client-attached[0] client-detached[0] client-detached[100]|client-detached[100]" \
+    "$garmed|$greread|$(ghooks)"
+
+  # Two panes of one window, both in a view: the keys of a view are the window's option.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'seq 1 100; exec cat' 2>/dev/null; sleep 0.5
+  gwheelup 10 5; gwheelup 70 5
+  gboth=$(gwait 1 gmode home:one.1; gmode home:one.0)
+  gwheeldown 70 5
+  gended=$(gwait 0 gmode home:one.1)
+  gclick 10 5
+  gtype 'still mine\r'
+  check "once one of two views of a window ends, text typed in the other still ends it and reaches its program" \
+    "11|0|0|still mine" "$gboth|$gended|$(gwait 'still mine' gread >/dev/null; gmode home:one.0)|$(gread)"
+  # The keyboard's own copy mode, after a mouse view of the same window: its keys are tmux's emacs
+  # ones, and no watch ends it.
+  gtype '\x02['
+  gopened=$(gwait 1 gmode home:one.0)
+  gtype 'x'
+  gwrite LATE-QUESTION
+  sleep 3
+  gheld=$(gmode home:one.0)
+  gtype 'q'
+  check "the keyboard's copy mode keeps its own keys, and stays until it is left" "1|1|0" \
+    "$gopened|$gheld|$(gwait 0 gmode home:one.0)"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'sleep 120' 2>/dev/null; sleep 0.3
+  gclick 70 5
+  gpane=$(gwait 1 gf '#{pane_index}')
+  gapart; gclick 10 5
+  gwait 0 gf '#{pane_index}' >/dev/null
+  gwheelup 10 5; gwait 1 gmode home:one.0 >/dev/null
+  gapart; gclick 9 24
+  check "a click selects the pane clicked, and a click on a tab block its window, from a view too" \
+    "1|two" "$gpane|$(gwait two gwindow)"
+  # The gestures below land on a pane, a border or a tab whose pane is in a view: tmux reads them
+  # in the view's own table, where each one needs a binding of its own.
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gsrv select-window -t home:two; gwait two gwindow >/dev/null
+  gapart; gclick 3 24
+  check "a click on the tab of a window whose pane is in a view selects that window" "one" "$(gwait one gwindow)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gapart; gclick 3 24 2
+  check "a right click on the tab bar ends a view" "0|one" "$(gwait 0 gmode)|$(gwindow)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  greport 65 3 24
+  gdown=$(gwait two gwindow)
+  gsrv select-window -t home:one; gwait one gwindow >/dev/null
+  greport 64 3 24
+  check "the wheel on the tab bar moves to the next and the previous window from a view" "two|two" "$gdown|$(gwait two gwindow)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv set-buffer 'middle pasted'
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gclick 10 5 1; gtype '\r'
+  check "a middle click in a view ends it and pastes tmux's buffer to the program" "middle pasted|0" \
+    "$(gwait 'middle pasted' gread)|$(gmode)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gnotch; gwait 1 gmode >/dev/null
+  gclick 2 22; gclick 2 22; gclick 2 22
+  check "a triple click in a view copies the line, and ends the view" "marker words here|marker words here|0" \
+    "$(gwait 'marker words here|marker words here' gcopied)|$(gwait 0 gmode)"
+  # Two panes side by side, the left one in a view, the right one active.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'seq 1 100; exec cat' 2>/dev/null; sleep 0.5
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' home:one.0 >/dev/null
+  gsrv select-pane -t home:one.1
+  greport 0 41 10
+  gselected=$(gwait 0 gf '#{pane_index}')
+  greport 32 30 10; greport 32 25 10; greport 0 25 10 m
+  check "a press on the border beside a view selects its pane, and a drag of it resizes the panes" "0|24" \
+    "$gselected|$(gwait 24 gf '#{pane_width}' home:one.0)"
+  # A drag released on the tab of its own window, whose pane is the view's: the view's table.
+  gstart "$HOMECONF" "$GPLAIN"
+  gdrag 1 5 3 24
+  check "a drag released on the tab of its own window copies and ends its view" "0|84,85|84,85" \
+    "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode)|$(gcopied)"
+  # The bar's empty end and a border are read in the table of the pane they stand for: the active
+  # one for the bar, another client may have changed it during the drag, and the left one for a
+  # border, which a drag from the right pane leaves out of the view.
+  gstart "$HOMECONF" "$GPLAIN"
+  gsrv split-window -h -d -t home:one 'sleep 120' 2>/dev/null; sleep 0.3
+  ghold 1 5 30 8; gwait 1 gmode home:one.0 >/dev/null
+  gsrv select-pane -t home:one.1
+  greport 0 70 24 m
+  check "a drag released on the tab bar once another pane is active copies and ends its view" "0|84,85|84,85" \
+    "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode home:one.0)|$(gcopied)"
+  gstart "$HOMECONF" "sleep 120"
+  gsrv split-window -h -d -t home:one "$GPLAIN" 2>/dev/null; sleep 0.5
+  greport 0 42 5; greport 32 44 8; greport 32 41 10; greport 0 41 10 m
+  check "a drag from the right pane released on the border copies and ends its view" "0|84,85|84,85" \
+    "$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode home:one.1)|$(gcopied)"
+  # A program on the alternate screen that asks for no mouse, as a pager does, and one that asks
+  # for the mouse on the normal screen: the wheel is theirs, no view opens.
+  gstart "$HOMECONF" "printf '\033[?1049h'; $GPLAIN"
+  gwheelup 10 5; sleep 1
+  galt=$(gmode)
+  gstart "$HOMECONF" "printf '\033[?1000h\033[?1006h'; $GPLAIN"
+  gwheelup 10 5; sleep 1
+  check "the wheel opens no view on the alternate screen, nor for a program that asks for the mouse" "0|0" "$galt|$(gmode)"
+  gstart "$HOMECONF" "$GPLAIN"
+  gclick 2 22; gclick 2 22
+  gdouble=$(gwait 'marker|marker' gcopied)
+  gafter=$(gwait 0 gmode)
+  gapart
+  gclick 2 22; gclick 2 22; gclick 2 22
+  check "a double click copies the word and a triple click the line, and neither leaves a view" \
+    "marker|marker|0|marker words here|marker words here|0" \
+    "$gdouble|$gafter|$(gwait 'marker words here|marker words here' gcopied)|$(gwait 0 gmode)"
+
+  gstart "$HOMECONF" "$GPLAIN"
+  gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
+  gclick 1 12; gclick 1 12
+  check "a double click in a view scrolled back copies the word it shows, and ends the view" "81|0" \
+    "$(gwait 81 gsrv show-buffer 2>/dev/null)|$(gwait 0 gmode)"
+
+  # A program that asks for the mouse, as the host's fullscreen layout does, is passed every report,
+  # the release included after an earlier drag whose own never came.
+  printf '%s\n' 'import os, sys, tty' 'tty.setraw(0)' \
+    'with open(sys.argv[1], "wb", buffering=0) as log:' \
+    '    os.write(1, b"\x1b[?1049h\x1b[?1003h\x1b[?1006hready")' \
+    '    while True:' '        log.write(os.read(0, 4096))' > "$WORK/mousey.py"
+  gstart "$HOMECONF" "exec python3 -I '$WORK/mousey.py' '$WORK/mousey.log'"
+  gsrv set-option -g @drag_pane "$(gf '#{pane_id}')"
+  gwheelup 10 5; gdrag 3 6 30 8; gapart; gclick 9 24
+  gshown=$(gwait two gwindow)
+  check "a program that asks for the mouse is still passed the wheel and the whole drag, its pane in no mode" \
+    "two|0|wheel|press|motion|release" \
+    "$gshown|$(gmode)|$(for seen in 'wheel:<64;10;5M' 'press:<0;3;6M' 'motion:<32;30;8M' 'release:<0;30;8m'; do
+      LC_ALL=C grep -qaF -- "${seen#*:}" "$WORK/mousey.log" 2>/dev/null && echo "${seen%%:*}" || echo "no ${seen%%:*}"; done | paste -sd'|' -)"
+
+  # home-reload: a server already running, its bindings tmux's own, reads the conf.
+  printf 'set -g mouse on\n' > "$WORK/mouse-only.conf"
+  gstart "$WORK/mouse-only.conf" "$GPLAIN"
+  gsrv source-file "$HOMECONF" 2>/dev/null
+  gsrv set-option -g @view_idle 1
+  gdrag 1 5 9 24
+  gdragged=$(gwait '84,85|84,85' gcopied >/dev/null; gwait 0 gmode)
+  gnotch; gwait 1 gmode >/dev/null
+  gwrite LATE-QUESTION
+  check "a running server that reads the conf again ends its views from then on" "0|0" "$gdragged|$(gwait 0 gmode)"
+  gcut
+  gsrv kill-server 2>/dev/null ;;
+esac
+
 echo "== iterm-agents: a home server refuses its clients' kills =="
 # Closing a view's tab, iTerm2 can be answered « Terminate », which sends kill-window, kill-pane or
 # kill-session to the server: a home server refuses them from its creation (home.conf), and
@@ -11835,6 +12264,31 @@ import iterm_agent as ia
 e = ia.home_env()
 print(','.join(k for k in ('CLAUDECODE', 'ITERM_SESSION_ID', 'ORCHESTRATOR_HOST_ARGV', 'ORCHESTRATOR_SELF_TTY') if k in e) or 'none')")"
 
+# Seen 2026-12-01: a home server started with no ssh agent, and a session a remote view's attach had
+# taken it from: every window opened after had none, and a deployment failed on it.
+AGSOCK="$WORK/agent-sock"; mkdir -p "$AGSOCK/login.one" "$AGSOCK/login.two"; : > "$AGSOCK/own"; : > "$AGSOCK/login.one/Listeners"; sleep 1; : > "$AGSOCK/login.two/Listeners"
+check "the server's ssh agent is the launcher's own, the login's newest when the launcher runs over ssh or has none, and none where there is none" \
+  "$AGSOCK/own|$AGSOCK/login.two/Listeners|$AGSOCK/login.two/Listeners|$AGSOCK/login.two/Listeners||1|0" \
+  "$("$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import os
+import iterm_agent as ia
+found = ('$AGSOCK/login.*/Listeners', '$AGSOCK/absent.*/Listeners')
+print('|'.join([
+    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/own'}, found),
+    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/own', 'SSH_CONNECTION': '10.0.0.1 1 10.0.0.2 22'}, found),
+    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/gone'}, found),
+    ia.agent_socket({}, found),
+    ia.agent_socket({}, ('$AGSOCK/absent.*/Listeners',)),
+]))
+os.environ['SSH_AUTH_SOCK'] = '$AGSOCK/own'
+ia.agent_socket.__defaults__ = (None, found)
+print(int(ia.home_env().get('SSH_AUTH_SOCK') == '$AGSOCK/own'))
+os.environ.pop('SSH_AUTH_SOCK')
+ia.agent_socket.__defaults__ = (None, ())
+print(int('SSH_AUTH_SOCK' in ia.home_env()))" | paste -sd'|' -)"
+check "a client's attach leaves the server's ssh agent alone, and still tells a client over ssh" "0|1" \
+  "$(grep '^set -g update-environment' "$ROOT/skills/iterm-agents/tmux/home.conf" | grep -c 'SSH_AUTH_SOCK\|SSH_AGENT_PID')|$(grep '^set -g update-environment' "$ROOT/skills/iterm-agents/tmux/home.conf" | grep -c 'SSH_CONNECTION')"
 # A second account (CLAUDE_CONFIG_DIR) is the session's own: the server is started with it, so the
 # resume in window 0 and every window an agent is spawned in read the same account. The plan is
 # read on the session's own process: the suite's stand-in gives it the account the session runs on.
@@ -13534,7 +13988,7 @@ SNMARK='installed-by: claude-orchestrator'
 SNH="$WORK/home-short"; mkdir -p "$SNH/.claude"; stub_venv "$SNH"
 SND="$SNH/.claude/commands"
 snout=$(inst "$SNH" 2>&1)
-check "the installer writes one command per short name, each marked as the plugin's" "7|7|7" \
+check "the installer writes one command per short name, each marked as the plugin's" "8|8|8" \
   "$(ls "$SND" 2>/dev/null | wc -l | tr -d ' ')|$(grep -lx "$SNMARK" "$SND"/*.md 2>/dev/null | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c 'short command written: ')"
 check "each copy is its plugin command, the plugin root spelled out and the marker after the opening line" "" \
   "$(diff <(sed "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g" "$ROOT/commands/sleeping.md" | awk -v m="$SNMARK" 'NR == 2 { print m } { print }') "$SND/orchestrator-sleeping.md" 2>&1)"
@@ -13548,7 +14002,7 @@ check "the pane's short name carries the file's own body, and no coordinator cop
 # An update: a copy written by an earlier version names that version's root; it is rewritten.
 sed -i.bak "s#$ROOT#/old/plugin/root#g" "$SND/coordinator.md"; rm -f "$SND"/*.bak
 snout=$(inst "$SNH" 2>&1)
-check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|6" \
+check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|7" \
   "$(grep -c '/old/plugin/root' "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c 'short command rewritten: .*coordinator.md')|$(printf '%s\n' "$snout" | grep -c 'short command up to date: ')"
 # The operator's own file of the same name: kept as written, said, and skipped.
 printf -- '---\ndescription: my own coordinator\n---\nmine\n' > "$SND/coordinator.md"
@@ -13556,15 +14010,15 @@ snout=$(inst "$SNH" 2>&1)
 check "an operator's file of the same name is never overwritten, and the installer says so" "mine|1" \
   "$(tail -1 "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c "kept: $SND/coordinator.md is not this plugin's")"
 snout=$(uninst "$SNH" 2>&1)
-check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|6" \
+check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|7" \
   "$(ls "$SND")|$(printf '%s\n' "$snout" | grep -c 'short command removed: ')"
 SNDRY="$WORK/home-short-dry"; mkdir -p "$SNDRY/.claude"
 snout=$(inst "$SNDRY" --dry-run 2>&1)
-check "a dry run lists each short command and writes none" "none|7" \
+check "a dry run lists each short command and writes none" "none|8" \
   "$([ -d "$SNDRY/.claude/commands" ] && echo written || echo none)|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command written: ')"
 stub_venv "$SNDRY"; inst "$SNDRY" >/dev/null 2>&1
 snout=$(uninst "$SNDRY" --dry-run 2>&1)
-check "an uninstall dry run lists the copies and removes none" "7|7" \
+check "an uninstall dry run lists the copies and removes none" "8|8" \
   "$(ls "$SNDRY/.claude/commands" | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command removed: ')"
 # The shell file, through the real scripts under a fake HOME, once per shell: install adds the
 # one line to that shell's profile and a copy beside the state, a second install changes
@@ -15293,12 +15747,31 @@ E2E_NAMES=$(e2e_plugin_args "$ROOT" "$WORK/e2e-copies" && printf '%s\n' "${E2E_P
 check "the E2E host loads the module and each plugin its manifest depends on, from this repository" \
   "orchestrator,$(jq -r '[.dependencies[].name] | join(",")' "$ROOT/.claude-plugin/plugin.json")" "$E2E_NAMES"
 e2e_plugin_args "$ROOT" "$WORK/e2e-copies"
-check "each of them is passed to the host as a --plugin-dir folder, the dependencies as copies outside the repository" "yes|2" \
+check "each of them is passed to the host as a --plugin-dir folder, the module under test and its dependencies as copies outside the repository" "yes|3" \
   "$([ "$(printf '%s\n' "${E2E_PLUGIN_ARGS[@]}" | grep -c '^--plugin-dir$')" -eq $(( ${#E2E_PLUGIN_ARGS[@]} / 2 )) ] && echo yes || echo no)|$(printf '%s\n' "${E2E_PLUGIN_ARGS[@]}" | grep -c "^$WORK/e2e-copies/")"
 mkdir -p "$WORK/e2e-dep/.claude-plugin"
 echo '{"name":"lonely","dependencies":[{"name":"absent","marketplace":"acme"}]}' > "$WORK/e2e-dep/.claude-plugin/plugin.json"
 check "a dependency that is no sibling folder refuses, never a host that loads nothing" "1|refused: the plugin depends on 'absent'" \
   "$(e2e_plugin_args "$WORK/e2e-dep" "$WORK/e2e-copies" 2>"$WORK/e2e-dep.err"; echo $?)|$(cut -c1-39 "$WORK/e2e-dep.err")"
+# tmux-e2e.sh loaded the plugin under test in place: a host writes into each folder it loads, and a
+# run left the checkout an ignored typings link into its removed sandbox, on which a copy that
+# follows links and the plugin's own typecheck fall (2026-12-01).
+mkdir -p "$WORK/e2e-tree/plugins/under/.claude-plugin" "$WORK/e2e-tree/plugins/dep/.claude-plugin"
+echo '{"name":"under","dependencies":[{"name":"dep","marketplace":"acme"}]}' > "$WORK/e2e-tree/plugins/under/.claude-plugin/plugin.json"
+echo '{"name":"dep"}' > "$WORK/e2e-tree/plugins/dep/.claude-plugin/plugin.json"
+e2e_tree() { (cd "$WORK/e2e-tree/plugins" && find . | sort | paste -sd' ' -); }
+E2E_TREE=$(e2e_tree)
+e2e_plugin_args "$WORK/e2e-tree/plugins/under" "$WORK/e2e-tree/copies"
+for d in "${E2E_PLUGIN_ARGS[@]}"; do
+  [ "$d" = --plugin-dir ] && continue
+  mkdir -p "$d/.claude-plugin/types/dep" && ln -sf "$d/../dep/index.d.ts" "$d/.claude-plugin/types/dep/index.d.ts" && : > "$d/tsconfig.json"
+done
+check "what a host writes in the folders it is passed leaves the checkout as it was, the plugin under test's folder included" \
+  "$E2E_TREE" "$(e2e_tree)"
+check "the folder a run takes its scripts from is the copy its host loads first" \
+  "$WORK/e2e-tree/copies/under|$WORK/e2e-tree/copies/under" "${E2E_PLUGIN_ROOT:-}|${E2E_PLUGIN_ARGS[1]}"
+check "tmux-e2e.sh and pane-e2e.sh run from that copy, and tmux-e2e.sh's host loads no folder of the checkout" "1|1|1|0" \
+  "$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/tmux-e2e.sh")|$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/pane-e2e.sh")|$(grep -c '^exec .*--setting-sources project\$PLUGIN_DIRS ' "$ROOT/tests/tmux-e2e.sh")|$(grep -c -- '--plugin-dir "\$ROOT"' "$ROOT/tests/tmux-e2e.sh")"
 E2E_HEAD=$' ▐▛███▛█   Claude Code v9.9.9\n▝▜██████▀  Model 1 · Claude %s\n ▝▝   ▝▝   /tmp/x'
 banner() { printf "$E2E_HEAD" "$1"; }
 check "a subscription banner is accepted whatever its plan: Max, Ultra, Pro, Team" "0|0|0|0" \
@@ -15311,6 +15784,45 @@ check "ORCHESTRATOR_E2E_PLAN, when set, names the one plan accepted" "0|1" \
   "$(e2e_banner_ok Claude Ultra "$(banner Ultra)"; echo $?)|$(e2e_banner_ok Claude Max "$(banner Ultra)"; echo $?)"
 check "pane-e2e.sh starts both of its hosts with the module's dependencies, and names no plan by default" "2|0|0" \
   "$(grep -c '"\${E2E_PLUGIN_ARGS\[@\]}" --name' "$ROOT/tests/pane-e2e.sh")|$(grep -c -- '--plugin-dir "\$ROOT"' "$ROOT/tests/pane-e2e.sh")|$(grep -c 'ORCHESTRATOR_E2E_PLAN:-Max' "$ROOT/tests/pane-e2e.sh")"
+
+# tmux-e2e.sh's second turn fell on a reply that dropped a word: haiku answered « e2e-again » for the
+# words « e2e one again », in a turn over within a second (2026-12-01). The pane stands in for the
+# host's: the first turn's reply is on it already, itself a cut of the second's word, and each turn
+# asked adds its prompt then what it shows: reply lines, an error's line or nothing.
+ASKED_PROMPT='❯ Reply with these words joined by hyphens: e2e one again. Do not use any tool.'
+asked_twice() { # <state of the window at the wait's end> <what a turn shows>...: `<exit>|<asked again>|<retry lines>`
+  (
+    state=$1; shift
+    shown=("$@"); screen=$'⏺ e2e-one\n'"$ASKED_PROMPT"$'\n'"$1"; turns=0
+    screen_of() { printf '%s\n' "$screen"; }
+    wait_reply() { screen_of "$1" | grep -qi "^⏺.*$2"; }
+    state_is() { [ "$state" = "$2" ]; }
+    ask() { turns=$((turns + 1)); screen="$screen"$'\n'"$ASKED_PROMPT"$'\n'"${shown[$turns]:-}"; }
+    e2e_reply_asked_twice %1 E2E-ONE-AGAIN 90 > "$WORK/e2e-asked.out"; rc=$?
+    echo "$rc|$turns|$(grep -c 'asked once more' "$WORK/e2e-asked.out")"
+  )
+}
+check "a turn ended on a reply that drops a word is asked once more, said on the output, and the word then read" \
+  "0|1|1" "$(asked_twice idle '⏺ e2e-again' '⏺ e2e-one-again')"
+check "a reply carrying the word is not asked again" "0|0|0" "$(asked_twice idle '⏺ e2e-one-again')"
+check "two replies without the word fall: never a third ask, never a looser word" \
+  "1|1|1" "$(asked_twice idle '⏺ e2e-again' '⏺ e2e-again' '⏺ e2e-one-again')"
+check "a turn still running at the end of the wait is not asked again, whatever its reply holds so far" \
+  "1|0|0" "$(asked_twice busy '⏺ e2e-one' '⏺ e2e-one-again')"
+check "a turn that ended with no reply falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '' '⏺ e2e-one-again')"
+check "a turn that ended on an error's line falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '  ⎿  API Error: 529 overloaded_error' '⏺ e2e-one-again')"
+check "a reply ending on other words, a refusal among them, falls, never asked again" \
+  "1|0|0" "$(asked_twice idle $'⏺ e2e-again\n⏺ I cannot do that.' '⏺ e2e-one-again')"
+check "a reply with a word missing and the others out of order falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '⏺ again-e2e' '⏺ e2e-one-again')"
+check "the word whole is no dropped word, and without the turn's prompt no reply is read as its own" "1|1" \
+  "$(printf '%s\n⏺ e2e-one-again\n' "$ASKED_PROMPT" | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)|$(printf '⏺ e2e-again\n' | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)"
+check "a reply to an earlier asking of the same words is not read as the latest one's" "1" \
+  "$(printf '%s\n⏺ e2e-again\n%s\n' "$ASKED_PROMPT" "$ASKED_PROMPT" | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)"
+check "tmux-e2e.sh waits for its second turn through that wait" "1" \
+  "$(grep -c '^if e2e_reply_asked_twice "\$ONE_PANE" E2E-ONE-AGAIN 90; then' "$ROOT/tests/tmux-e2e.sh")"
 
 echo
 [ -n "$failed" ] && printf '%s' "$failed"

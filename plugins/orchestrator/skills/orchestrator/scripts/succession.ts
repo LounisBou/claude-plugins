@@ -28,7 +28,11 @@
 // row closed or missing; the project sheet from `goals.md` (objective, spec, open goals and their plan)
 // and the merged pull requests not installed.
 //
-// The print carries the meaning, never his words: a row's ruling and note are one line, a quotation
+// The print opens on his words: every message he sent the predecessor, read from its transcript by the
+// launcher, and those of the day before it kept under the orchestration's name (lib/operator-words.ts),
+// word for word and above the instructions, which they outrank.
+//
+// Below them the print carries the meaning, not his words again: a row's ruling and note are one line, a quotation
 // of his replaced by the id of the round entry or to-do item that holds it; a note several rows share
 // is printed once, naming them; an answer his asker already received (typed in its tab, or delivered)
 // is not printed, one still to apply is one line of its letter or first sentence under its id; the
@@ -69,6 +73,7 @@ import { isEntry, processIo, type Io } from './lib/process.ts'
 import { GoalsFault, namedGoals, parseGoals } from './lib/goals-file.ts'
 import { goalsFileOf, ownerFileOf } from './lib/record-paths.ts'
 import { archiveSettled } from './lib/round-archive.ts'
+import { sentOn, wordsSection, type Sent } from './lib/operator-words.ts'
 import { holderOf, openTodos, todoItems, todoPath } from '../../../hooks/todo-format.ts'
 import { askedKey } from '../../../hooks/asked-key.ts'
 import { holdsOf, readyHeadsOf } from '../../../hooks/ready-agent.ts'
@@ -940,6 +945,8 @@ export interface Deps {
   readonly journal?: Journal
   /** Whether this session's tab becomes its home session when the takeover's turn ends; read by `movesHome` when absent. */
   readonly movesHome?: boolean
+  /** What the operator sent the session on a tty (default: the launcher's `words`). */
+  readonly words?: (tty: string) => Sent
 }
 
 /**
@@ -1058,7 +1065,7 @@ const closeLine = (tty: string, name: string): string => `\`bash ${LAUNCHER} clo
 export function holdText(name: string, hold: Hold, flight: Flight | undefined, session: string): string {
   const stands = `succession held for ${name}: ${heldBy(hold)}. Kept apart from the to-do list, it stands until \`${join(here, 'succession.sh')} release "<his words>"\`; meanwhile no session spawns a successor or closes its predecessor.`
   if (keepsOn(hold, flight, session)) {
-    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with ${closeLine(flight?.to ?? '', name)}; your workers come back to you. Tell him in one line.`
+    return `${stands}\nYou stay the orchestrator. Your successor on ${flight?.to} is cancelled: send it no « handed over », and close it now with ${closeLine(flight?.to ?? '', name)}; your workers come back to you. Re-arm now each watch of yours you stopped since you spawned it (a Monitor, a background \`ci-watch.sh\`, a cron, a loop), and read again what it watched before you speak of it. Tell him in one line.`
   }
   if (standsDown(hold, flight, session)) return `${stands}\n${standDownText(hold)}`
   return `${stands}\nNo successor is in flight: whoever orchestrates now goes on, and spawns no successor. Tell him in one line.`
@@ -1176,6 +1183,7 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
   const close = closeVerb(parsed.tty, deps.paneWindow ?? tmuxWindow)
   const moves = deps.movesHome ?? movesHome(env)
   const text = fill(template, {
+    HIS_WORDS: wordsSection(stateRoot(env), name, parsed.tty, deps.words ?? (tty => sentOn(LAUNCHER, tty, env)), now),
     PROJECT: project,
     PREDECESSOR_NAME_PATTERN: name,
     AGENT_NAME_PATTERN: 'Work: <subject>',

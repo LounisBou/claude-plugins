@@ -924,6 +924,12 @@ function archivePr(ctx: Context, args: readonly string[]): void {
     if (archived) return say(ctx, `already archived ${key}`)
     die(ctx, `pr-archive: ${key} has no line in ${ctx.record}`)
   }
+  // The module closes a pull request's agent from its line once it is merged or closed, then archives the line itself.
+  // Archived by hand at the merge (seen 2026-11-30, three times), the line was gone before the module read the merge,
+  // and its agent stayed open 86 to 150 minutes.
+  if (line.status === 'working') {
+    die(ctx, `pr-archive: ${key} is still worked on by ${line.agent ?? 'an agent'}: the module closes that agent once the pull request is merged or closed, then archives the line itself. Leave it.`)
+  }
   try {
     update(archiveOf(ctx.record), current => withArchived(current ?? '', [line], ctx.deps.now()))
     update(ctx.record, current => withoutLines(current ?? '', [key]))

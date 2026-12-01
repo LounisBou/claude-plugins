@@ -4,7 +4,7 @@ You are the implementer of row {{ROW_ID}} of the dispatch record. You implement;
 
 Row: {{ROW}}
 Spec: {{SPEC}}
-Plan: {{PLAN}} — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.
+Plan: {{PLAN}}
 {{SCOPE}}Checkout: `{{WORKTREE}}`, a clone made for this row: `origin` is the real remote; nothing outside it is yours to write.
 Branch: `{{BRANCH}}`, from `{{BASE}}`, which stood at {{BASE_HEAD}} when this brief was printed.
 Tier: {{TIER}}
@@ -18,7 +18,7 @@ Read {{READ}}, the repository's own instructions (its quality gate, its workflow
 - Something outside the plan's scope seems needed: STOP and ask the orchestrator.
 - Never edit an existing test's assertion to make it pass: a test or the spec that looks wrong is reported, and you STOP.
 {{CHECK_RULES}}
-- The quality gate runs on the final head, its exit code read; a scoped run covers the tests of every file touched, and a signature, constructor or service change runs the full gate.
+- On the final head, run the tests of the files you touched, their exit code read: the full suite is CI's, and yours only on a signature, constructor or service change.
 - A long suite runs in its tool call (`set -o pipefail`, piped to `tail`, `timeout: 600000`).
 - Scratch lives in your host's scratchpad, which stays there: files named literally, nothing removed, never `rm` on a variable path; a repository file is restored with `git checkout` or `git restore`.
 - No writing or reviewing delegates: read-only search subagents only.

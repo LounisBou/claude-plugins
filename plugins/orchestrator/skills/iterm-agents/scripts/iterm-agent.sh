@@ -94,6 +94,9 @@
 #     predecessor's « handed over » on its transcript, or ORCHESTRATOR_TAKEOVER_IDLE seconds
 #     (300) of an idle transcript, and prints which; then the window 0 is killed and proved
 #     gone, and the successor's window moved to index 0
+#   iterm-agent.sh words --tty /dev/ttysNNN
+#     every message the operator sent the session on that tty, from its transcript, one JSON line
+#     (`[{"at", "text"}]`, masked): what a takeover prints first
 #   iterm-agent.sh restart [--check]
 #     the registered coordinator's: iTerm2 stopped (SIGKILL) and started again, every session it
 #     shows kept (iterm_restart.py). Prints what it read, then the report's lines, « DEFECT » the
@@ -111,9 +114,10 @@
 #   iterm-agent.sh pair
 #     the calling session's model and effort now, read on its transcript:
 #     `model=<model> effort=<level>`, or exit 1 and the reason
-#   iterm-agent.sh close --tty /dev/ttysNNN [--expect-title <substring>] [--keep-checkout]
-#     a tab that shows a home session ends its whole server first, every window of it proved
-#     gone, and prints `home: ended the server <name> …, session <id>` after its first line
+#   iterm-agent.sh close --tty /dev/ttysNNN [--expect-title <substring>] [--keep-checkout] [--end-agents]
+#     a tab that shows a home session closes window 0 and keeps the server for the agents still
+#     running (`home: kept the server <name> …`); with none, or with --end-agents, the whole server
+#     ends first, every window of it proved gone (`home: ended the server <name> …, session <id>`)
 #     window 0 of a home session is closed only by takeover: close refuses it, before any kill
 #   iterm-agent.sh move --tty /dev/ttysNNN (--left-of <tty> | --right-of <tty> | --right-of self | --leftmost)
 #   iterm-agent.sh rotate --old-tty /dev/ttysNNN [--expect-title <s>] <spawn options...>

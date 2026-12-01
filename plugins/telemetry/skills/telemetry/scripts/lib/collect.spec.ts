@@ -129,7 +129,7 @@ test('tool_call: an error and a refusal keep their message, the first paragraph,
 
 test('tool_call: a declared wait names its kind, only a kind of the contract; another call names none', () => {
   const wait = (kind: unknown) => toolEvents(AT, S, { ...(F('tool.call.round') as object), kind }, F('result.ok'), undefined, 2)[0]?.['wait_kind']
-  assert.deepEqual(['operator', 'done', 'deferred'].map(wait), ['operator', 'done', 'deferred'])
+  assert.deepEqual(['operator', 'done', 'deferred', 'stopped'].map(wait), ['operator', 'done', 'deferred', 'stopped'])
   assert.equal(wait('other'), undefined)
   assert.equal(wait(7), undefined)
   assert.equal(toolEvents(AT, S, { ...(F('tool.call.mcp') as object), kind: 'done' }, F('result.ok'), undefined, 2)[0]?.['wait_kind'], undefined)

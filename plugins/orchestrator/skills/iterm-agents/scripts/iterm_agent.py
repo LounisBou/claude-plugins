@@ -2263,6 +2263,72 @@ def auditor_record_write(tty, session, launcher):
     write_json(auditor_record_path(tty), {"tty": tty, "session": session, "launcher": launcher})
 
 
+def watch_record_path(tty):
+    """The watch of the auditor whose host runs on `tty` (the module's auditor-watch.ts reads it,
+    and adds the operator's `stopped`): not the placement record above, which is its tab's."""
+    return os.path.join(AUDITORS_DIR, os.path.basename(tty) + ".watch.json")
+
+
+def watch_link(of, own, successor):
+    """What an auditor's spawn records of its watch: `audited`, the orchestrator `--of` (`of`) or
+    the caller (`own`) runs, named without its reference. A successor carries its predecessor's
+    record, its name and the operator's stop with it. Empty when there is no orchestrator to watch."""
+    if successor:
+        try:
+            with open(watch_record_path(own)) as fh:
+                record = json.load(fh)
+        except (OSError, ValueError):
+            return {}
+        record = record if isinstance(record, dict) else {}
+        return {key: record[key] for key in ("audited", "auditor", "stopped") if record.get(key)}
+    tty = own if (of or "self") == "self" else role_host_tty(of)
+    name = session_name_on(tty) if tty else None
+    if not name or name == UNREADABLE_NAME or title_role(name) != ORCH:
+        return {}
+    return {"audited": re.sub(r" \[[0-9A-Za-z]+\]\Z", "", current_name(name.strip()))}
+
+
+def stopped_before(auditor, audited):
+    """The operator's stop of the watch `auditor` held on `audited`, as the newest record of the
+    two says it: a session resumed, on whatever tty, keeps it. None when it was never stopped."""
+    newest = None
+    try:
+        names = os.listdir(AUDITORS_DIR)
+    except OSError:
+        return None
+    for name in names:
+        if not name.endswith(".watch.json"):
+            continue
+        path = os.path.join(AUDITORS_DIR, name)
+        try:
+            with open(path) as fh:
+                record = json.load(fh)
+            written = os.path.getmtime(path)
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("auditor") == auditor \
+                and record.get("audited") == audited and (newest is None or written > newest[0]):
+            newest = (written, record.get("stopped"))
+    return newest[1] if newest and isinstance(newest[1], str) and newest[1] else None
+
+
+def remember_watch(tty, of, own, successor, auditor="", resumed=False):
+    """Write the watch of the auditor just made on `tty`, under its name `auditor`. Every auditor
+    spawn writes it, an empty one too, so a recycled tty never keeps an earlier audit's; a session
+    resumed keeps the stop he gave it. Nothing here ends the launch."""
+    try:
+        link = watch_link(of, own, successor)
+        if link.get("audited") and not successor and auditor:
+            link["auditor"] = auditor
+            stopped = stopped_before(auditor, link["audited"]) if resumed else None
+            if stopped:
+                link["stopped"] = stopped
+        write_json(watch_record_path(tty), {"tty": tty, **link})
+    except Exception as exc:
+        print("spawn: the watch of the auditor on %s could not be recorded: %s"
+              % (tty, " ".join(str(exc).split()) or type(exc).__name__), file=sys.stderr)
+
+
 def auditor_placed_by(tty, session, launcher):
     """Whether the auditor on `tty` is one `launcher` placed. `session` None is a dry run,
     which has no app to ask: the record is then read on the tty alone."""
@@ -4023,13 +4089,41 @@ def home_socket(session_id):
     return HOME_SOCKET_PREFIX + re.sub(r"[^0-9A-Za-z]", "", session_id)[:8]
 
 
+# Where launchd keeps the ssh agent's socket of the user's login, on the systems that have one.
+AGENT_SOCKETS = ("/var/run/com.apple.launchd.*/Listeners", "/private/tmp/com.apple.launchd.*/Listeners")
+
+
+def agent_socket(env=None, patterns=AGENT_SOCKETS):
+    """The socket of the ssh agent the windows of a home server reach, or "": the launcher's
+    own, unless it runs over ssh, whose agent is forwarded and ends with that connection; else
+    the newest one launchd keeps for this user's login."""
+    env = os.environ if env is None else env
+    own = env.get("SSH_AUTH_SOCK", "")
+    if own and not env.get("SSH_CONNECTION") and os.path.exists(own):
+        return own
+    found = []
+    for pattern in patterns:
+        for path in glob.glob(pattern):
+            try:
+                made = os.stat(path)
+            except OSError:
+                continue
+            if made.st_uid == os.getuid():
+                found.append((made.st_mtime, path))
+    return max(found)[1] if found else ""
+
+
 def home_env():
     """The environment a home server starts with, and so every window it makes: the
-    operator's own variables and this plugin's settings, the suite's stand-ins left out."""
+    operator's own variables, the ssh agent of his login and this plugin's settings, the suite's
+    stand-ins left out."""
     env = {k: v for k, v in os.environ.items()
            if k not in NESTING_ENV
            and (k in HOME_ENV_KEPT or (k.startswith("ORCHESTRATOR_") and k not in HOME_ENV_DROPPED))}
     env["TERM"] = "xterm-256color"
+    agent = agent_socket()
+    if agent:
+        env["SSH_AUTH_SOCK"] = agent
     return env
 
 
@@ -4423,8 +4517,12 @@ HOME_DETACHED_HOOK = (
     '"set -sF %s \\"#{s/ #{hook_client} / :%s}\\" ; '
     'if -F \\"#{||:#{m/r:[^ ],#{%s}},#{==:#{exit-unattached},0}}\\" \\"\\" kill-server"'
     % (HOME_OWNERS, HOME_OWNERS, HOME_OWNERS, HOME_OWNERS))
-# The arm suspended, a restart's alone: no hook, no owner, and the option off.
-HOME_DISARM = ["set-hook", "-gu", "client-attached", ";", "set-hook", "-gu", "client-detached",
+# The arm writes and removes these two indices alone: set with no index, a hook empties every other
+# one, and home.conf keeps its own client-detached beside the arm's.
+HOME_ATTACHED = "client-attached[0]"
+HOME_DETACHED = "client-detached[0]"
+# The arm suspended, a restart's alone: no hook of the arm, no owner, and the option off.
+HOME_DISARM = ["set-hook", "-gu", HOME_ATTACHED, ";", "set-hook", "-gu", HOME_DETACHED,
                ";", "set-option", "-s", HOME_OWNERS, "", ";",
                "set-option", "-s", "exit-unattached", "off"]
 
@@ -4433,8 +4531,8 @@ def home_arm_words(owners):
     """The tmux words that arm a home server for `owners`, one call: the owners, the hooks, and
     the option, which also ends at once a server no client is attached to."""
     return ["set-option", "-s", HOME_OWNERS, " %s " % " ".join(owners), ";",
-            "set-hook", "-g", "client-attached", HOME_ATTACHED_HOOK, ";",
-            "set-hook", "-g", "client-detached", HOME_DETACHED_HOOK, ";",
+            "set-hook", "-g", HOME_ATTACHED, HOME_ATTACHED_HOOK, ";",
+            "set-hook", "-g", HOME_DETACHED, HOME_DETACHED_HOOK, ";",
             "set-option", "-s", "exit-unattached", "on"]
 
 
@@ -5676,6 +5774,15 @@ def cmd_home_reload(_args):
             failed += 1
             continue
         print("home-reload: %s reloaded %s" % (socket, HOME_CONF))
+        agent = agent_socket()
+        if agent:
+            # A server started without the agent, or whose session lost it to a client attached
+            # over ssh: its next windows reach it again.
+            try:
+                tmux_call(["-L", socket, "set-environment", "-g", "SSH_AUTH_SOCK", agent, ";",
+                           "set-environment", "-t", HOME_SESSION, "-u", "SSH_AUTH_SOCK"])
+            except TmuxError as exc:
+                print("home-reload: %s keeps its ssh agent variable: %s" % (socket, exc))
     if failed:
         sys.exit(1)
 
@@ -7076,6 +7183,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if line:
             print(line)
         remember_auditor(ITERM, made["tab_tty"], own)
+    if args.auditor or auditor_successor:
+        # Before the verification too: the auditor's first turn end reads it.
+        remember_watch(new_tty, args.of, own, auditor_successor, stable_title(args.title or ""), bool(args.resume))
     if unplaced and not DRY_RUN:
         print(unplaced)
         misplaced = 1
@@ -7324,6 +7434,20 @@ def cmd_screen(args):
             term = TmuxTerminal(server)
     for line in term.screen(args.tty, args.lines) or []:
         print(line)
+
+
+def cmd_words(args):
+    """`words --tty <tty>`: every message the operator sent the session on `tty`, read from its
+    transcript, as one JSON line a takeover prints from (conversation_tail.words_masked)."""
+    if not args.tty:
+        die("words: --tty is required")
+    path = transcript_on(args.tty)
+    if not path:
+        die("words: no transcript of the session on %s was found" % args.tty)
+    try:
+        print(json.dumps(conversation_tail.words_masked(path), ensure_ascii=False))
+    except OSError as exc:
+        die("words: the transcript %s cannot be read (%s)" % (path, exc.__class__.__name__))
 
 
 def cmd_verify(args):
@@ -7712,7 +7836,7 @@ def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time,
 SUCCESSION_QUIET = int(os.environ.get("ORCHESTRATOR_SUCCESSION_QUIET", "180"))
 SUCCESSION_NOTICE = int(os.environ.get("ORCHESTRATOR_SUCCESSION_NOTICE", "60"))
 # The origins a transcript gives a prompt of his: typed at the terminal, or through the bridge.
-OPERATOR_ORIGINS = ("human", "composer", "bridge")
+OPERATOR_ORIGINS = conversation_tail.WORD_ORIGINS
 # A prompt queued while a turn runs is written at once as an `enqueue` with no origin, and as an
 # attachment only when the turn takes it: the host's own messages there are one wrapping tag.
 QUEUED_WRAPPER = re.compile(r"^\s*<([A-Za-z][\w-]*)[\s>][\s\S]*</\1>\s*$")
@@ -9541,6 +9665,7 @@ COMMANDS = {
     "home": cmd_home, "home-release": cmd_home_release, "takeover": cmd_takeover,
     "home-watch": cmd_home_watch, "pair": cmd_pair, "bench-open": cmd_bench_open,
     "home-reload": cmd_home_reload, "restart": cmd_restart, "resume-line": cmd_resume_line,
+    "words": cmd_words,
 }
 
 

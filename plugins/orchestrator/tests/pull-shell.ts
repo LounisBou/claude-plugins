@@ -68,7 +68,24 @@ put(join(shared, 'left-rows', 'Orch__far.json'), `${JSON.stringify({
   name: 'Orch: far', role: 'orchestrator', context_tokens: 1000, context_percent: 10, window: 10000, waiting: null, blocks: null, waiting_since: null,
   updated_at: new Date().toISOString(), machine: 'Far', repo: null, prs: [], held: null, account: null, agents: null,
 })}\n`)
+// The closing proposal an orchestrator of the far machine left under the shared root (supervision.ts leaveProposal).
+const ENTRY_ID = 's-far-12-abcd1234'
+put(join(shared, 'left-entries', `${ENTRY_ID}.json`), `${JSON.stringify({
+  id: ENTRY_ID, from: 'Orch: far', session: 's-far', kind: 'done', since: '2026-11-30T10:00:00.000Z', blocks: null, question: "Everything merged: it's \"done\" $HOME",
+  choices: [], recommendation: null, status: 'open', at: '2026-11-30T10:00:00.000Z', answer: null, machine: 'Far',
+})}\n`)
 put(join(coordHome, '.claude', 'claude-orchestrator', 'remote-machines.json'), JSON.stringify({ version: 1, machines: { far: DEST } }))
+// A request an orchestrator of the far machine left for the coordinator (remote-pull.ts leaveLine),
+// and the coordinator's own row, which makes it the request's holder here.
+const LEFT_LINE = join(shared, 'left-lines', '1-abc.line')
+put(LEFT_LINE, `[module-todo] ${JSON.stringify({ to: 'Coord: ops', words: "row 621's \"review\" $HOME", said_at: '2026-11-30', from: 'Orch: far', ref: '1-abc' })}\n`)
+// A second one under the data root elsewhere: one removal takes both paths.
+const MOVED_LINE = join(moved, 'left-lines', '2-def.line')
+put(MOVED_LINE, `[module-todo] ${JSON.stringify({ to: 'Coord: ops', words: 'the second line', said_at: '2026-11-30', from: 'Orch: far', ref: '2-def' })}\n`)
+put(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'sessions', 's-coord'), `${JSON.stringify({
+  role: 'coordinator', name: 'Coord: ops', pid: '501', repo: null, context_percent: 20, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: new Date().toISOString(),
+})}\n`)
+const told: string[] = []
 
 // ssh to `far-dest` as its server runs it: the words after the destination joined by spaces, handed
 // to the user's shell with `-c`, the standard input forwarded.
@@ -114,6 +131,7 @@ function hostAt(home: string) {
     session: { id: async () => 's-coord', send: async () => ({ isDelivered: false, reason: 'no session send in this spec' }) },
     clock: { sleep: async (ms: number) => { await new Promise(r => setTimeout(r, ms)) }, after: () => ({ cancel: () => undefined }), now: async () => Date.now() },
     ui: { invalidate: () => undefined },
+    prompt: { submit: async (input: { text: string }) => { told.push(input.text) } },
   })
 }
 
@@ -149,6 +167,24 @@ try {
       return null
     }
   })()
+  const list = (() => {
+    try {
+      return readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'todo', 'Coord: ops.jsonl'), 'utf8')
+    } catch {
+      return ''
+    }
+  })()
+  check(`${shell}: the pull records each line left for the coordinator, and tells it once`, list.includes("row 621's") && list.includes('the second line') && told.length === 2, { list, told, logged })
+  check(`${shell}: the lines taken are removed under each root`, !existsSync(LEFT_LINE) && !existsSync(MOVED_LINE), [readdirSync(dirname(LEFT_LINE)), readdirSync(dirname(MOVED_LINE))])
+  const entered = (() => {
+    try {
+      return JSON.parse(readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'round', `${ENTRY_ID}.json`), 'utf8')) as Record<string, unknown>
+    } catch {
+      return null
+    }
+  })()
+  check(`${shell}: the pull enters the closing proposal an orchestrator left there, its words whole`,
+    entered?.['kind'] === 'done' && entered['question'] === "Everything merged: it's \"done\" $HOME" && (entered['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { entered, logged })
   check(`${shell}: the pull stores the row an orchestrator left there`, row?.['name'] === 'Orch: far' && row['machine'] === 'Far', { row, logged })
   // Each push's acknowledgment lands in the inbox of the root its question was read under.
   const sharedInbox = inboxOf(shared)
