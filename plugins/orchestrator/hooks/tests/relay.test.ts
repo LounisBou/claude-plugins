@@ -3043,7 +3043,8 @@ test('a to-do from an orchestrator on another account to its coordinator, every 
   const { sender, coordinator, ssh } = acrossAccounts()
   const prompted = promptsOf(coordinator)
   const added = await callTodo(sender.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
-  expect(added).toEqual({ result: expect.stringContaining('Left under this machine\'s data root for the pull of its coordinator\'s machine') })
+  expect(added).toEqual({ result: expect.stringContaining('Left under this machine\'s data root for the pull of its coordinator\'s machine'), isError: true })
+  expect(coordListOf(sender).map(item => item.words)).toEqual(['row 621 is ready for review'])
   expect(leftLines(sender).length).toBe(1)
   await pullRemoteAsked(coordinator.dollar)
   expect(coordListOf(coordinator)).toMatchObject([{ id: 1, state: 'open', words: 'row 621 is ready for review', from: 'Orch: belt' }])
@@ -3087,14 +3088,17 @@ test('a to-do for the coordinator registered on this machine, its send refused, 
   expect(leftLines(fx)).toEqual([])
 })
 
-test('a to-do for a coordinator of this machine, learnt from its socket address and no longer registered, is recorded here and left for no pull', async () => {
+test('a to-do for a coordinator of this machine, learnt from its socket address, no longer registered, and its address forgotten by a refused row, is recorded here once and told as no success', async () => {
+  forgetRowRetry()
   const fx = fake({ coordinator: null, send: 'refuse' })
   fx.files.set(LEARNT, JSON.stringify({ name: 'Coord: ops [abc]', from: 'uds:/tmp/claude-peers/777.sock', at: 'T' }) + '\n')
+  // The row's send to that address is refused: the module forgets the address (from: null).
+  await sendRow(fx.dollar, 's-one')
+  expect(JSON.parse(fx.files.get(LEARNT)!).from).toBe(null)
   const added = await callTodo(fx.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
-  expect(added.isError).toBe(true)
-  expect(added.result).not.toContain('pull')
+  expect(added).toEqual({ result: expect.stringContaining('Recorded as to-do 1 in the list of Coord: ops, but not sent'), isError: true })
+  expect(added.result).toContain('nothing here confirms it')
   expect(coordListOf(fx).map(item => item.words)).toEqual(['row 621 is ready for review'])
-  expect(leftLines(fx)).toEqual([])
 })
 
 test('a to-do with images for a coordinator no send reaches is not left, and the answer says the images stay here', async () => {

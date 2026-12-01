@@ -8,8 +8,8 @@
 // coordinator's end). A request for another session is written into that session's list first, then
 // sent, in one call: no relay goes out unrecorded. A session on another machine is written the
 // request into its machine's inbox over ssh when its row came from a mapped machine, its module
-// recording it there (carryOverSsh); a request for the coordinator on another machine whose send is
-// refused is left under this machine's data root, where its machine's pull reads it (leaveLine).
+// recording it there (carryOverSsh). A coordinator not registered here is written its list here, and
+// a refused send also leaves it under this machine's data root, for the pull of its machine (leaveLine).
 import { updateOver } from '../core/store-io.ts'
 import {
   addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
@@ -124,11 +124,11 @@ const shown = (item: TodoItem): string => {
 }
 
 // How a session is known to run on another machine: its row read here (`row`, the earlier releases'
-// directory included), its address a remote sender left here (`sender`: its row past the stale bound,
-// or refused across accounts), or the coordinator a peer taught this machine. Null for a session with
-// a row on this machine, whatever else is said, and for one never seen from another machine;
-// `unlearnt` for a coordinator neither registered, learnt nor seen here, which may run on either.
-async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordinator' | 'unlearnt' | null> {
+// directory included), or its address a remote sender left here (`sender`: its row past the stale
+// bound, or refused across accounts). Null for a session with a row on this machine, whatever else
+// is said, and for one never seen from another machine. A coordinator not registered here may run on
+// either, whatever address it was learnt from: `learnt` when a peer taught it, `unlearnt` when none did.
+async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'learnt' | 'unlearnt' | null> {
   const holder = holderOf(to)
   const store = await storeOf($)
   let remote: string[] = []
@@ -144,9 +144,7 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordi
   }
   if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return 'row'
   const coordinator = await coordinatorAddress($)
-  // A coordinator learnt from a socket address (`uds:`) runs on this machine, registered or not.
-  const learntHere = typeof coordinator?.to === 'string' && coordinator.to.startsWith('uds:')
-  if (coordinator !== null && !coordinator.local && !learntHere && holderOf(coordinator.name) === holder) return 'coordinator'
+  if (coordinator !== null && !coordinator.local && holderOf(coordinator.name) === holder) return 'learnt'
   for (const entry of await $.fs.list(`${store}/${REMOTE_SENDERS_DIR}`).catch(() => [])) {
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
     const sender = parseSender(String(await $.fs.read(`${store}/${REMOTE_SENDERS_DIR}/${entry.name}`).catch(() => '')))
@@ -160,13 +158,13 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'sender' | 'coordi
  * (remote-pull.ts leaveLine), and what the answer says of it. A line left carries no image: one
  * with images is not left, and the answer says they stay here.
  */
-async function leftForPull($: Held, to: string, write: TodoAdd & { ref: string }): Promise<{ left: boolean; said: string }> {
+async function leftForPull($: Held, to: string, write: TodoAdd & { ref: string }): Promise<string> {
   if ((write.images ?? []).length > 0) {
-    return { left: false, said: `Not left for the pull of its machine: a line left there carries no image, and his images stay on ${await machineOf($)}; add it again without them, saying in its words where they are.` }
+    return `Not left for the pull of its machine: a line left there carries no image, and his images stay on ${await machineOf($)}; add it again without them, saying in its words where they are.`
   }
   const failed = await leaveLine($, to, todoLine(to, write), write.ref)
-  if (failed !== null) return { left: false, said: `Not left for the pull of its machine: ${failed}.` }
-  return { left: true, said: 'Left under this machine\'s data root for the pull of its coordinator\'s machine: recorded there only once that pull reads this machine; nothing here confirms it.' }
+  if (failed !== null) return `Not left for the pull of its machine: ${failed}.`
+  return 'Left under this machine\'s data root for the pull of its coordinator\'s machine: recorded there only once that pull reads this machine; nothing here confirms it.'
 }
 
 // The message a recorded request travels as: his words, when he said them, who carried them, the item's number.
@@ -201,21 +199,25 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   const remote = await remoteOf($, to)
   // The write's own id, repeated by every retry of it: its holder records it once (takeTodoLine).
   const write = { ...set, ref: `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}` }
-  if (remote !== null && remote !== 'unlearnt') {
+  if (remote === 'learnt') {
+    // Sent first, as to a session of another machine; refused, it is written here and left for a pull.
+    const sent = await $.session.send({ to, text: messageOfRequest(null, set, now) })
+      .catch((err: unknown) => ({ isDelivered: false as const, reason: `the send threw: ${messageOf(err)}` }))
+    if (sent.isDelivered) return { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
+    const made = await writeTodos($, to, text => addTodo(text, write, now))
+    return refuse(`${'error' in made ? `Not recorded here (${made.error})` : `Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}`}, but not sent: ${sent.reason}. ${await leftForPull($, to, write)}`)
+  }
+  if (remote === 'row' || remote === 'sender') {
     const carried = remote === 'row' ? await carryOverSsh($, to, write) : `no row of ${holderOf(to)} is read here`
     if (typeof carried !== 'string') return carried
     // A send that throws is a send refused: the request is kept waiting all the same.
     const sent = await $.session.send({ to, text: messageOfRequest(null, set, now) })
       .catch((err: unknown) => ({ isDelivered: false as const, reason: `the send threw: ${messageOf(err)}` }))
     if (sent.isDelivered) return { result: `Sent to ${to}; not recorded there: it runs on another machine, so no list of its own was written.` }
-    if (remote !== 'coordinator') return keepWaiting($, to, write, carried, now)
-    // The coordinator's machine reads it here at its pull, whatever account each runs on.
-    const left = await leftForPull($, to, write)
-    if (left.left) return { result: `Not sent to ${to} (${sent.reason}). ${left.said}` }
-    return refuse(`Not sent to ${to} (${sent.reason}); not recorded there. ${left.said}`)
+    return keepWaiting($, to, write, carried, now)
   }
   // The list first, the message after: a send that fails leaves the item written. A coordinator
-  // that may run on another machine is written with the id its pull records it once by.
+  // that may run on another machine is written with the id its pull records it once by, there too.
   const made = await writeTodos($, to, text => addTodo(text, remote === 'unlearnt' ? write : set, now))
   if ('error' in made) return refuse(made.error)
   // A send that throws is a send that failed: the item is written, and the model must be told so, or it retries and duplicates it.
@@ -227,8 +229,8 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}; the send failed: ${messageOf(err)}`)
   }
   if (sent.isDelivered) return { result: `Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, and sent.` }
-  // A coordinator neither registered nor learnt here may run on another machine: the line is left for its pull too.
-  const left = remote === 'unlearnt' ? ` ${(await leftForPull($, to, write)).said}` : ''
+  // A coordinator not registered here may run on another machine, whatever account: the line is left for its pull too.
+  const left = remote === 'unlearnt' ? ` ${await leftForPull($, to, write)}` : ''
   return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: ${sent.reason}. The next session of that name reads the list; send it the words again if it must know now.${left}`)
 }
 
