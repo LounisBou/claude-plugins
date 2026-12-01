@@ -7196,6 +7196,19 @@ print(ia.await_handover('/dev/ttys966'))" 2>&1)
 check "a takeover waits for the predecessor's handed over, or an idle transcript, and says which" \
   "False|True|1|1|True|1" \
   "$(printf '%s\n' "$res" | sed -n 1p)|$(printf '%s\n' "$res" | sed -n 2p)|$(printf '%s\n' "$res" | grep -c '^takeover: « handed over » read on ')|$(printf '%s\n' "$res" | grep -c '^takeover: no « handed over » on .*; its transcript was idle 30[0-9]s$')|$(printf '%s\n' "$res" | sed -n 5p)|$(printf '%s\n' "$res" | grep -c '^takeover: no transcript of the session on /dev/ttys966 was found: no « handed over » read$')"
+# What he sent the session on a tty, as the launcher prints it for a takeover: one JSON line.
+WORDSJ="$WORK/words-transcript.jsonl"
+printf '%s\n' '{"type":"user","timestamp":"2026-11-20T10:00:00.000Z","origin":{"kind":"human"},"promptSource":"typed","message":{"content":"stop and listen"}}' > "$WORDSJ"
+res=$(ipy "
+import argparse
+ia.rotated_session = lambda tty: 's-pred'
+ia.transcript_of_session = lambda sid: '$WORDSJ'
+ia.cmd_words(argparse.Namespace(tty='/dev/ttys966'))
+ia.transcript_of_session = lambda sid: None
+ia.cmd_words(argparse.Namespace(tty='/dev/ttys966'))" 2>&1)
+check "the launcher's words prints what he sent the session on a tty as one JSON line, and says a session with no transcript" \
+  '[{"at": "2026-11-20T10:00:00Z", "text": "stop and listen"}]|1' \
+  "$(printf '%s\n' "$res" | grep '^\[')|$(printf '%s\n' "$res" | grep -c 'words: no transcript of the session on /dev/ttys966 was found')"
 # The end of the operator's conversation is read from the predecessor's transcript, before the
 # kill, and printed under one heading: his own messages only, the replies' text, a window of his
 # last 3 messages or 10 minutes, capped, masked.
