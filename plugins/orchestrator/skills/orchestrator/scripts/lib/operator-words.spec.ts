@@ -63,7 +63,7 @@ test('the section puts his words first, says a read that failed, and reads no tt
   assert.ok(woken.endsWith('\n\nHe sent it no message.'))
 })
 
-// Seen 2026-12-01: his two answers in the pane to Orch: Claude plugins' questions were missing from its successor's brief.
+// Seen 2026-12-01: his two answers in the pane to an orchestrator's questions were missing from its successor's brief.
 test('his answers to the session\'s questions are his words, with their question; another session\'s and a withdrawn one are not', () => {
   mkdirSync(join(dir, 'round'))
   const entry = (file: string, fields: object): void => writeFileSync(join(dir, 'round', `${file}.json`), JSON.stringify(fields))
