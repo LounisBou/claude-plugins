@@ -7196,6 +7196,19 @@ print(ia.await_handover('/dev/ttys966'))" 2>&1)
 check "a takeover waits for the predecessor's handed over, or an idle transcript, and says which" \
   "False|True|1|1|True|1" \
   "$(printf '%s\n' "$res" | sed -n 1p)|$(printf '%s\n' "$res" | sed -n 2p)|$(printf '%s\n' "$res" | grep -c '^takeover: « handed over » read on ')|$(printf '%s\n' "$res" | grep -c '^takeover: no « handed over » on .*; its transcript was idle 30[0-9]s$')|$(printf '%s\n' "$res" | sed -n 5p)|$(printf '%s\n' "$res" | grep -c '^takeover: no transcript of the session on /dev/ttys966 was found: no « handed over » read$')"
+# What he sent the session on a tty, as the launcher prints it for a takeover: one JSON line.
+WORDSJ="$WORK/words-transcript.jsonl"
+printf '%s\n' '{"type":"user","timestamp":"2026-11-20T10:00:00.000Z","origin":{"kind":"human"},"promptSource":"typed","message":{"content":"stop and listen"}}' > "$WORDSJ"
+res=$(ipy "
+import argparse
+ia.rotated_session = lambda tty: 's-pred'
+ia.transcript_of_session = lambda sid: '$WORDSJ'
+ia.cmd_words(argparse.Namespace(tty='/dev/ttys966'))
+ia.transcript_of_session = lambda sid: None
+ia.cmd_words(argparse.Namespace(tty='/dev/ttys966'))" 2>&1)
+check "the launcher's words prints what he sent the session on a tty as one JSON line, and says a session with no transcript" \
+  '[{"at": "2026-11-20T10:00:00Z", "text": "stop and listen"}]|1' \
+  "$(printf '%s\n' "$res" | grep '^\[')|$(printf '%s\n' "$res" | grep -c 'words: no transcript of the session on /dev/ttys966 was found')"
 # The end of the operator's conversation is read from the predecessor's transcript, before the
 # kill, and printed under one heading: his own messages only, the replies' text, a window of his
 # last 3 messages or 10 minutes, capped, masked.
@@ -7238,6 +7251,15 @@ check "the launcher's startup prompt is no message of his, a later one of the sa
 check "a name of any length that holds a secret word has its value masked" "0|1" "$(ct_of longname)"
 check "a name with no secret word before an assignment does not hide it: Error:, note:, run:, a colon, an equals sign" "0|5" "$(ct_of prefixed)"
 check "the names are read in linear time" "1" "$(ct_of fast_names)"
+# Seen 2026-12-01: his messages of 9 h 47, 9 h 52 and 10 h 05 were on no to-do list and reached no successor. A
+# takeover carries every message he sent, read from the predecessor's whole transcript.
+check "a takeover carries every message he sent, whole transcript: typed, sent while a turn ran, from his phone, an image named; a message written twice once" \
+  "W-TYPED⏎second line|W-MID-TURN|W-PHONE|W-TWICE|W-TWICE|W-PICTURE⏎[1 image]|token [REDACTED:github-token]" "$(ct_of words)"
+check "each under its time, UTC" "2026-11-20T01:40:00Z" "$(ct_of words_time)"
+check "the launcher's prompt with what a predecessor added, a peer, a plugin, a system prompt, a meta entry, a tool result, an entry with no time and a secret are left out" \
+  "0|0|0|0|0|0|0|0" "$(ct_of words_left)"
+check "a later message in the launcher's words is his" "Read and execute a later brief|8" "$(ct_of words_last)"
+check "a message over 6,000 characters keeps its head and its tail around the transcript line that holds it whole" "1|1|1|1|1" "$(ct_of words_cut)"
 check "his messages totalling over 11,000 characters stay whole under a long reply, within the cap" "1|1|1|1" "$(ct_of near)"
 check "one message of his of 10,500 characters stays whole beside a long reply" "1|1|10516|1" "$(ct_of bigask)"
 check "a cut text is never longer than its room" "998|38|12" "$(ct_of shorten)"

@@ -7399,6 +7399,20 @@ def cmd_screen(args):
         print(line)
 
 
+def cmd_words(args):
+    """`words --tty <tty>`: every message the operator sent the session on `tty`, read from its
+    transcript, as one JSON line a takeover prints from (conversation_tail.words_masked)."""
+    if not args.tty:
+        die("words: --tty is required")
+    path = transcript_on(args.tty)
+    if not path:
+        die("words: no transcript of the session on %s was found" % args.tty)
+    try:
+        print(json.dumps(conversation_tail.words_masked(path), ensure_ascii=False))
+    except OSError as exc:
+        die("words: the transcript %s cannot be read (%s)" % (path, exc.__class__.__name__))
+
+
 def cmd_verify(args):
     if not args.tty:
         die("verify: --tty is required")
@@ -7785,7 +7799,7 @@ def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time,
 SUCCESSION_QUIET = int(os.environ.get("ORCHESTRATOR_SUCCESSION_QUIET", "180"))
 SUCCESSION_NOTICE = int(os.environ.get("ORCHESTRATOR_SUCCESSION_NOTICE", "60"))
 # The origins a transcript gives a prompt of his: typed at the terminal, or through the bridge.
-OPERATOR_ORIGINS = ("human", "composer", "bridge")
+OPERATOR_ORIGINS = conversation_tail.WORD_ORIGINS
 # A prompt queued while a turn runs is written at once as an `enqueue` with no origin, and as an
 # attachment only when the turn takes it: the host's own messages there are one wrapping tag.
 QUEUED_WRAPPER = re.compile(r"^\s*<([A-Za-z][\w-]*)[\s>][\s\S]*</\1>\s*$")
@@ -9614,6 +9628,7 @@ COMMANDS = {
     "home": cmd_home, "home-release": cmd_home_release, "takeover": cmd_takeover,
     "home-watch": cmd_home_watch, "pair": cmd_pair, "bench-open": cmd_bench_open,
     "home-reload": cmd_home_reload, "restart": cmd_restart, "resume-line": cmd_resume_line,
+    "words": cmd_words,
 }
 
 
