@@ -8197,7 +8197,7 @@ def tmux_out(args, what):
     calls.append(' '.join(args))
     return os.environ['SCREEN']
 ia.tmux_out = tmux_out
-def close_home_tab(tty, socket, expect, listed, end_agents):
+def close_home_tab(tty, socket, expect, listed, end_agents, tabless=False):
     calls.append('end ' + socket)
     print('closed 1 session on ' + tty)
 ia.close_home_tab = close_home_tab
