@@ -336,7 +336,9 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       // Closed by its owner with other words while the answer given here was on its way: that one lost.
       // The same words given twice differ by their `at`, and the owner applies whichever it reads first.
       const lost = settles && asked.status !== 'open' && asked.answer?.text !== given?.text
-      const applied = settles && !lost && asked.status !== 'open' && ssh
+      // By session, the owner's acknowledgment says it, but a close the replica cannot send back (its
+      // asker's own) leaves no send to be acknowledged: it settles the answer itself.
+      const applied = settles && !lost && asked.status !== 'open' && (ssh || !REPLICA_ANSWERS.includes(asked.answer?.by ?? ''))
       const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
         : applied ? delivered(held!.delivery!) : dropped ? { ...held!.delivery!, dropped } : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked

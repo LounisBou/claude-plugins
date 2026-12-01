@@ -1554,6 +1554,42 @@ test('the same words settled in the asker\'s tab before the pane\'s reply arrive
   expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
 })
 
+// By session messages: B answered on the replica, its owner's own close alone reaching here. The
+// replica then holds that close, which it cannot send back: no later send can be acknowledged.
+for (const [what, ownerReadsReply] of [['the reply line is lost', false], ['the reply\'s acknowledgment alone is lost', true]] as const) {
+  for (const [words, state, reason] of [
+    ['B : acme/app#2 first', 'delivered', undefined],
+    ['A : acme/app#1 first', 'failed', 'already answered in its own tab'],
+  ] as const) {
+    test(`its owner closed in its tab with « ${words} » and ${what}: the close pushed by session settles B as ${state}`, async () => {
+      const { chains, sender, coordinator, id } = await askedRemotely()
+      await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+      await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first', new Date(Date.now() - 1000))
+      await settle(sender.dollar, { id, outcome: 'answered-here', text: words, author: null, work: null })
+      if (ownerReadsReply) await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+      await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+      await unacknowledged(coordinator, id)
+      expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: words, by: 'tab' }, delivery: { state } })
+      expect(objectAt(coordinator, id).delivery.reason).toBe(reason)
+      expect(replies(coordinator).length).toBe(1)
+    })
+  }
+}
+
+test('an applied reply whose acknowledgment alone is lost is sent again after the close pushed by session, and delivered by the next one', async () => {
+  const { chains, sender, coordinator, id } = await askedRemotely()
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
+  ageDelivery(coordinator, id)
+  await resendReplies(coordinator.dollar)
+  expect(replies(coordinator).length).toBe(2)
+  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', replies(coordinator).at(-1)!.text))
+  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', qAcks(sender, 'reply').at(-1)!.text))
+  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
+})
+
 // By session messages: A answered on the replica, its line not read before its sends ran out, then its
 // owner's question pushed open again at a newer seq, and B answered here, in the pane unless `give`.
 async function anotherOnReopened(give = async (coordinator: ReturnType<typeof fake>, id: string): Promise<unknown> =>
