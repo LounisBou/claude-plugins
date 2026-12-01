@@ -10936,6 +10936,15 @@ for how in wake open; do
   check "and a --$how still makes its orchestrator a home shown in a tab right of it" "0|1|1" \
     "$(printf '%s' "$out" | grep -c 'outside its home session')|$(printf '%s' "$out" | grep -c '^home_server=orch-')|$(printf '%s' "$out" | grep -c '^home_tab=right of self$')"
 done
+# Seen 2026-12-01: an orchestrator of another machine could not be woken from the operator's,
+# the app there answering no script run over ssh. With --no-tab the home is made and no tab is
+# asked, from a line no session's tty runs (a shell over ssh), which a wake otherwise refuses.
+out=$(ORCHESTRATOR_DRY_RUN=1 outside_raw "$OUTORCH" --dir "$WORK" --wake --no-tab --title "Orch: woken" --model a-model --effort high --prompt p)
+check "a --wake --no-tab makes its orchestrator a home no tab shows, the app never asked" "1|1|none" \
+  "$(printf '%s' "$out" | grep -c '^home_server=orch-')|$(printf '%s' "$out" | grep -c '^home_tab=none$')|$(asked)"
+out=$(ORCHESTRATOR_DRY_RUN=1 SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' outside_raw '/dev/ttys800 -zsh' --dir "$WORK" --wake --no-tab --title "Orch: woken" --model a-model --effort high --prompt p 2>&1)
+check "and a shell over ssh, no session on its tty, wakes one with --no-tab and is refused without it" "1|1" \
+  "$(printf '%s' "$out" | grep -c '^home_tab=none$')|$(ORCHESTRATOR_DRY_RUN=1 SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' outside_raw '/dev/ttys800 -zsh' --dir "$WORK" --wake --title "Orch: woken" --model a-model --effort high --prompt p 2>&1 | grep -c "a worker never wakes an orchestrator")"
 out=$(ORCHESTRATOR_DRY_RUN=1 outside "$OUTORCH")
 check "and its dry run of an agent prints the launch, as before" "0|1|none" \
   "$(printf '%s' "$out" | grep -c 'outside its home session')|$(printf '%s' "$out" | grep -c '^launch=')|$(asked)"

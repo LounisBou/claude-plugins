@@ -4031,12 +4031,18 @@ HOME_ENV_DROPPED = ("ORCHESTRATOR_DRY_RUN", "ORCHESTRATOR_SELF_TTY", "ORCHESTRAT
 # server no tab shows.
 TEST_MARK = "ORCHESTRATOR_TEST_RUN"
 _no_tab_said = []
+# A wake or an open asked with --no-tab: the launch of an orchestrator on a machine nobody sits
+# at, run there over ssh, where the app answers no script. Its home server is made and the app
+# is never asked; the view of it opens from the operator's machine.
+_no_tab_asked = []
 
 
 def home_no_tab():
-    """Whether a move, a wake or an open makes its server and no tab: asked for by
-    ORCHESTRATOR_HOME_NO_TAB and allowed by the test marker. The variable without the marker
-    is ignored, with one line on stderr."""
+    """Whether a move, a wake or an open makes its server and no tab: asked on the line
+    (`spawn --wake --no-tab`), or by ORCHESTRATOR_HOME_NO_TAB, allowed by the test marker. The
+    variable without the marker is ignored, with one line on stderr."""
+    if _no_tab_asked:
+        return True
     if not os.environ.get("ORCHESTRATOR_HOME_NO_TAB"):
         return False
     if os.environ.get(TEST_MARK):
@@ -4265,13 +4271,72 @@ def tmux_on(socket, args, what):
     return tmux_out(["-L", socket] + list(args), what)
 
 
+# How long a home server started by a job of the graphic session is waited for.
+GRAPHIC_START = 15
+
+
+def graphic_new_session(socket, args, env):
+    """Start the home server `socket` from this user's graphic session, for a launch run over
+    ssh. A server started in the ssh session reads no keychain, and its host comes up logged
+    out (measured 2026-12-01: « Not logged in », the same account logged in from a job of
+    `gui/<uid>`). One launchd job of that domain runs tmux's new-session and is removed; the
+    server it started stays. The finished call, as `tmux_call` gives one, or a TmuxError."""
+    import plistlib
+    import shutil
+    refuse_server_outside_test(socket)
+    domain = "gui/%d" % os.getuid()
+    label = "orchestrator.home.%s" % socket
+    plist, said = state_file_path("home", socket, "plist"), state_file_path("home", socket, "err")
+    os.makedirs(os.path.dirname(plist), exist_ok=True)
+    with open(plist, "wb") as fh:
+        plistlib.dump({"Label": label, "RunAtLoad": True, "AbandonProcessGroup": True,
+                       "ProgramArguments": [shutil.which(TMUX_BIN) or TMUX_BIN, "-u"] + list(args),
+                       "EnvironmentVariables": env, "StandardErrorPath": said,
+                       "StandardOutPath": said}, fh)
+    try:
+        try:
+            loaded = subprocess.run(["launchctl", "bootstrap", domain, plist],
+                                    capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise TmuxError("launchctl could not be run (%s)" % type(exc).__name__)
+        if loaded.returncode != 0:
+            raise TmuxError("no job could be started in this user's graphic session (launchctl "
+                            "bootstrap %s: %s): nobody is logged in at this machine's screen, "
+                            "and a server started over ssh reads no keychain, so its host "
+                            "would come up logged out" % (domain, tmux_refusal(loaded)))
+        deadline, up = time.time() + GRAPHIC_START, False
+        while not up and time.time() < deadline:
+            up = tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0
+            if not up:
+                time.sleep(0.3)
+        subprocess.run(["launchctl", "bootout", "%s/%s" % (domain, label)],
+                       capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+        try:
+            with open(said, errors="replace") as fh:
+                words = fh.read()
+        except OSError:
+            words = ""
+        return subprocess.CompletedProcess(args, 0 if up else 1, "", words if words.strip() else
+                                           "the server did not come up in %ds" % GRAPHIC_START)
+    finally:
+        for path in (plist, said):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
 def make_home(socket, title, cwd, program, what):
     """Start the home server `socket` with its session, window 0 named `title` running
     `program` in `cwd`; the tty of window 0. A server already there is refused by tmux
-    itself (its session already exists), and the death says so."""
+    itself (its session already exists), and the death says so. A home no tab shows, made
+    over ssh, starts from the graphic session (`graphic_new_session`)."""
+    argv = ["-L", socket, "-f", HOME_CONF, "new-session", "-d", "-s",
+            HOME_SESSION, "-n", title, "-c", cwd, program]
     try:
-        done = tmux_call(["-L", socket, "-f", HOME_CONF, "new-session", "-d", "-s",
-                          HOME_SESSION, "-n", title, "-c", cwd, program], env=home_env())
+        done = (graphic_new_session(socket, argv, home_env())
+                if _no_tab_asked and os.environ.get("SSH_CONNECTION")
+                else tmux_call(argv, env=home_env()))
     except TmuxError as exc:
         die("%s: tmux new-session: %s" % (what, exc))
     if done.returncode != 0:
@@ -6737,7 +6802,13 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     brief_prompt = getattr(args, "brief_prompt", "")
     lint_verdict = getattr(args, "lint_verdict", "")
     start_brief = getattr(args, "start_brief", "")
-    if args.open_:
+    if getattr(args, "no_tab", False):
+        _no_tab_asked.append(True)
+    # A line run over ssh on a tty no session holds is a coordinator's or an orchestrator's of
+    # another machine: its name is not read here, and it makes a home no tab shows.
+    remote_caller = (bool(_no_tab_asked) and bool(os.environ.get("SSH_CONNECTION"))
+                     and not opener_name())
+    if args.open_ and not remote_caller:
         caller = opener_name()
         if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE)):
             die("spawn: refused: --open is a coordinator's or an orchestrator's, and this "
@@ -6762,7 +6833,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                 "('%s'): it opens no orchestrator tab with --wake or an Orch title, and "
                 "--open is a coordinator's or an orchestrator's; its only successor is its "
                 "own audit session, --successor without --title" % caller[:40])
-    if args.wake:
+    if args.wake and not remote_caller:
         # --open's caller rule, after the auditor's own refusal above has had its say.
         caller = opener_name()
         if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE)):
@@ -6841,6 +6912,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if anchor in ("self", own) and own and (coord_name_on(own) or registered_coord_on(own)):
             die("spawn: refused: the coordinator's own tab is not an orchestrator's: an "
                 "auditor it launches takes --of <the audited orchestrator's tty>")
+    elif (args.wake or args.open_) and _no_tab_asked:
+        # No tab shows the server: there is no place to give it, and the app is never asked.
+        side, anchor = "right", ""
     elif args.wake or args.open_:
         side, anchor = "right", "self"
     elif args.coordinator_successor:
@@ -7084,7 +7158,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             print("home_server=%s" % socket)
             print("home_conf=%s" % plugin_path(HOME_CONF))
             print("home_window0=%s" % title)
-            print("home_tab=%s" % ("first of the window" if anchor == "leftmost"
+            print("home_tab=%s" % ("none" if _no_tab_asked
+                                   else "first of the window" if anchor == "leftmost"
                                    else "%s of %s" % (side, "self" if anchor == own else anchor)
                                    if anchor else "where the app puts it"))
         elif caller_home:

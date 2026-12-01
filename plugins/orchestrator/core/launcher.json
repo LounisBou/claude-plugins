@@ -126,6 +126,11 @@
           "kind": "flag"
         },
         {
+          "flag": "--no-tab",
+          "dest": "no_tab",
+          "kind": "flag"
+        },
+        {
           "flag": "--open",
           "dest": "open_",
           "kind": "flag"

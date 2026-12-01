@@ -14,7 +14,7 @@ a peer's own request, or to make room.
 > model=<model> effort=<effort>`, the last two the values `iterm-agent.sh pair` prints for you. Spawn no successor and do not close yourself: I close your tab.
 > If you cannot, or `iterm-agent.sh pair` exits 1, reply `pause-refused <reason>`.
 
-Then, on its `paused-ready`:
+Then, on its `paused-ready` (none in five minutes: read its screen):
 
 1. **Read its place**: `iterm-agent.sh list` (its tty and title), and its directory,
    pull requests and checkouts from `coordinator.sh owners` and `facts`.
@@ -49,8 +49,7 @@ The record's model and effort go together, or neither (`effort none` passes neit
 session's transcript holds, else on the record's, else on the host's default, never one
 you ask the operator for.
 
-`--wake` makes a home session of its own, the orchestrator in its window 0; with the
-record's session the same conversation resumes.
+With the record's session the same conversation resumes. An orchestrator of another machine: this line with `--no-tab`, run there by its installed path (`ssh <machine> 'zsh -lc "…"'`): no tab, its view opens here.
 `--plan` wakes it on that plan, a fresh conversation when it is not the one it slept on (`auto`: more room, else the sleeper's); `--trust` if that plan never opened its directory.
 Offer him that move when `facts` shows its plan nearly full.
 The spawn's success line is its proof. Then each `auditor` of the record, the last first:
@@ -70,17 +69,16 @@ moved to `abandoned/` beside it, the pull requests, branches and checkouts left 
 answering that he should. Its brief comes first, a file the new orchestrator reads
 on the machine it runs on.
 
-On this machine, open it yourself, right of your tab, in no chain, under remote control:
+On this machine, open it yourself, right of your tab:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <its directory> --permission-mode auto --prompt "Read and execute <brief path>"
 ```
 
 Run it alone, never chained, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
-(a model alone is refused), the host's default for the session applying otherwise — his to
-change, never yours — and `--trust` for a checkout prepared for it. The orchestrator
+(a model alone is refused), else the host's default, and `--trust` for a checkout prepared for it. The orchestrator
 opens without the tools no session has called; `--keep-tool <name>` and `--drop-tool <name>`
-change that set for this one (`iterm-agent.sh tools` lists what exists and what each costs). On the spawn's success line, announce yourself to it.
+change that set for this one (`iterm-agent.sh tools` lists them). On the spawn's success line, announce yourself to it.
 
 **Remote views are the module's**, opened within a minute: `hooks-module.log` (`views |`) says why one is not. Asked to reopen one, read him that line, never open one by hand.
 
