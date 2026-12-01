@@ -45,31 +45,29 @@ field):
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --wake --title "Orch: <subject>" [--model <model> --effort <effort>] [--resume <its session>] [--plan 1|2|auto] --dir <its directory> --permission-mode auto --prompt 'Load the skill orchestrator:orchestrator, then, from its working directory (no cd), run <the base directory that skill load printed>/scripts/succession.sh takeover <its dispatch record> and execute what it prints. You wake from a pause: your predecessor is gone; skip the takeover handshake.'
 ```
 
-The record's model and effort go together, or neither: a record a pause wrote before an
-effort was required (`effort none`) passes neither. The wake runs on the pair the resumed
-session's transcript holds, else on the record's, else on the host's default — never one
+The record's model and effort go together, or neither (`effort none` passes neither). The wake runs on the pair the resumed
+session's transcript holds, else on the record's, else on the host's default, never one
 you ask the operator for.
 
 `--wake` makes a home session of its own, the orchestrator in its window 0; with the
 record's session the same conversation resumes.
 `--plan` wakes it on that plan, a fresh conversation when it is not the one it slept on (`auto`: more room, else the sleeper's); `--trust` if that plan never opened its directory.
-Offer him that move, a pause then this wake, when `facts` shows its plan nearly full.
+Offer him that move when `facts` shows its plan nearly full.
 The spawn's success line is its proof. Then each `auditor` of the record, the last first:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --auditor --of <the tty the wake printed> --title "<its name>" --resume <its session> --dir <its dir> --permission-mode auto --prompt 'Your orchestrator woke: go on, and tell the operator what you still owe him.'
 ```
 
-then `coordinator.sh wake-done --name "Orch: <subject>"`, and announce yourself to it as to
-any newcomer. A spawn that fails keeps the record, and the operator is told.
+then `coordinator.sh wake-done --name "Orch: <subject>"`, and announce yourself to it. A spawn that fails keeps the record, and the operator is told.
 
 **Drop** is his `/orchestrator-sleeping drop <name>`: the record removed, its dispatch record
 moved to `abandoned/` beside it, the pull requests, branches and checkouts left to him.
 
 ## Opening an orchestrator
 
-**On his order only**, a new orchestration on a subject he names, you open it: you never
-answer that he should do it himself. Its brief comes first, a file the new orchestrator reads
+**On his order only**, a new orchestration on a subject he names, you open it, never
+answering that he should. Its brief comes first, a file the new orchestrator reads
 on the machine it runs on.
 
 On this machine, open it yourself, right of your tab, in no chain, under remote control:
@@ -78,12 +76,13 @@ On this machine, open it yourself, right of your tab, in no chain, under remote 
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <its directory> --permission-mode auto --prompt "Read and execute <brief path>"
 ```
 
-Run it alone, never chained to another command and with nothing before it, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
+Run it alone, never chained, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
 (a model alone is refused), the host's default for the session applying otherwise — his to
 change, never yours — and `--trust` for a checkout prepared for it. The orchestrator
 opens without the tools no session has called; `--keep-tool <name>` and `--drop-tool <name>`
-change that set for this one (`iterm-agent.sh tools` lists what exists and what each costs). On the spawn's success line, announce yourself to it
-as to any newcomer.
+change that set for this one (`iterm-agent.sh tools` lists what exists and what each costs). On the spawn's success line, announce yourself to it.
+
+**Remote views are the module's**, opened within a minute: `hooks-module.log` (`views |`) says why one is not. Asked to reopen one, read him that line, never open one by hand.
 
 On another machine, `todo add` to that machine's orchestrator (the one he named, else one
 there): his order verbatim and dated, the brief's path and that same command. It
