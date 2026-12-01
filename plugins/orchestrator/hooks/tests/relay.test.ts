@@ -2864,6 +2864,27 @@ test('a third tab\'s close on the owner\'s machine tells the coordinator elsewhe
   expect(settledNotices(coordinator).map(s => s.text)).toEqual([expect.stringContaining(`Settled in ${IN_AUDIT.tab}'s tab`)])
 })
 
+test('the same words closed from a third tab on the owner\'s machine deliver the answer given in the pane: no « already answered »', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B')
+  expect((await settledByAuditor(sender, id)).isError).toBeUndefined()
+  await readInbox(sender.dollar)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: HIS_IN_AUDIT, typed: 'B' }, delivery: { state: 'delivered' } })
+  expect(objectAt(coordinator, id).delivery.reason).toBe(undefined)
+  // Other words closed there still say so.
+  const other = await askedAcross()
+  await pullRemoteAsked(other.coordinator.dollar)
+  await readInbox(other.sender.dollar)
+  await answerAskedFromPane(other.coordinator.dollar, other.id, 'A')
+  await settledByAuditor(other.sender, other.id)
+  await readInbox(other.sender.dollar)
+  await pullRemoteAsked(other.coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(other.coordinator, other.id).delivery).toMatchObject({ state: 'failed', reason: ALREADY_ANSWERED })
+})
+
 test('a replica read over ssh closed from a third tab goes into its owner\'s inbox at once, whatever the coordinator here', async () => {
   const { sender, coordinator, id } = await askedAcross()
   await pullRemoteAsked(coordinator.dollar)
