@@ -6469,6 +6469,27 @@ check "a wedged app fails the preflight as a timeout, not as an error" "False ti
 check "a refusing app fails the preflight as an error" "False error" \
   "$(ORCHESTRATOR_OSASCRIPT="$IBIN/osascript-broken" ipy \
      "print('%s %s' % ia.app_responsive())")"
+# Over ssh the app answers `version` and leaves the cookie request waiting on a consent on its
+# own screen: the library's unbounded osascript waited with it, and `list` never ended.
+printf '#!/bin/bash\ns=$(cat)\ncase "$s" in *"request cookie"*) sleep 60;; *) echo 3.7.0;; esac\n' > "$IBIN/osascript-nocookie"
+printf '#!/bin/bash\ns=$(cat)\ncase "$s" in *"request cookie"*) echo "c00k1e k3y";; *) echo 3.7.0;; esac\n' > "$IBIN/osascript-cookie"
+chmod +x "$IBIN"/osascript-*
+# The suite has no iterm2 module: a stand-in carrying the three helpers of its auth module.
+IFAKE="import types; m = types.ModuleType('iterm2'); m.auth = types.SimpleNamespace(applescript_auth_disabled=lambda: False, _applescript_target=lambda: 'application \\\"iTerm2\\\"', get_script_name=lambda: 'iterm_agent.py'); sys.modules['iterm2'] = m"
+check "an app that answers version but not the cookie request ends in a sentence, no osascript left" "cookie|0" \
+  "$(ITERM2_COOKIE= ORCHESTRATOR_OSASCRIPT="$IBIN/osascript-nocookie" ORCHESTRATOR_PROBE_TIMEOUT=2 ipy "
+import subprocess
+$IFAKE
+try:
+    ia.api_ready(); print('entered')
+except ia.Unreachable as exc:
+    print('cookie' if 'cookie request' in str(exc) else str(exc), end='|')
+print(subprocess.run(['pgrep','-f','$IBIN/[o]sascript-nocookie'],capture_output=True,text=True).stdout.count('\n'))" 2>&1)"
+check "the cookie asked under the launcher's deadline is handed to the library" "c00k1e k3y" \
+  "$(ITERM2_COOKIE= ITERM2_KEY= ORCHESTRATOR_OSASCRIPT="$IBIN/osascript-cookie" ipy "
+import os
+$IFAKE
+ia.api_cookie(); print(os.environ['ITERM2_COOKIE'], os.environ['ITERM2_KEY'])" 2>&1)"
 
 # The sample is the only reading that tells « busy » from « wedged in a modal loop », and the
 # modal loop is the one an operator clears with one keystroke. The stack below is the real
