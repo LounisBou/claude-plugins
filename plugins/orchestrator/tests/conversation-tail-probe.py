@@ -341,6 +341,12 @@ out("words", "|".join(texts[:5] + texts[5:7]))
 out("words_time", sent[0]["at"])
 out("words_left", has(json.dumps(sent), "auditor-takeover", "W-PEER", "W-META", "W-PLUGIN", "W-SYSTEM", "W-TOOL", "W-NO-TIME", GH))
 out("words_last", "%s|%d" % (texts[-1], len(texts)))
+# A slash command he typed is the line he typed, not the host's wrapper around it.
+_, typed = carried([
+    user(9, "<command-message>orchestrator:coordinator-decide</command-message>\n<command-name>/orchestrator:coordinator-decide</command-name>"),
+    user(8, "<command-name>/orchestrator:succeed</command-name>\n            <command-message>orchestrator:succeed</command-message>\n            <command-args>now, on my order</command-args>"),
+], "wordscommand")
+out("words_command", "|".join(item["text"] for item in typed))
 path, sent = carried([user(5, "BIG-A " + "w" * 9000 + " BIG-Z"), "not json"], "wordsbig")
 out("words_cut", "%s|%d|%s" % (has(sent[0]["text"], "BIG-A", "BIG-Z", "characters cut, whole at line 1 of " + path),
                               1 if len(sent[0]["text"]) < 6200 else 0, len(sent)))

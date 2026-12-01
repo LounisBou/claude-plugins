@@ -33,6 +33,7 @@ CUT = " […] "
 
 FENCE = re.compile(r"```.*?```", re.S)
 COMMAND_NAME = re.compile(r"<command-name>\s*([^<\s]+)\s*</command-name>")
+COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 # The origins that are not the operator's own typing.
 OPERATOR_ORIGIN = "human"
 
@@ -410,6 +411,12 @@ def typed_text(entry):
             or holder.get("promptSource") == "system" or holder.get("isMeta"):
         return None
     text = parts_text(content).strip()
+    named = COMMAND_NAME.search(text)
+    if named:
+        # A slash command he typed is kept as the line he typed, its name and its words: the
+        # host's wrapper around it is none of his words (seen in a takeover's brief, 2026-12-01).
+        given = COMMAND_ARGS.search(text)
+        text = ("/" + named.group(1).lstrip("/") + " " + (given.group(1).strip() if given else "")).strip()
     images = sum(1 for part in content if isinstance(part, dict) and part.get("type") == "image") \
         if isinstance(content, list) else 0
     if images:
