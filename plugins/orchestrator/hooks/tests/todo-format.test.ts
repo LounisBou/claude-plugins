@@ -116,7 +116,7 @@ test('keeps the images he gave with his words, and prints them on one line', () 
   expect(parseTodoItem({ ...plain.item, images: 'a.png' })).toBe(undefined)
 })
 
-test('writes a Work: holder\'s former shape the current way', () => {
-  expect(holderOf('Work : x [abc]')).toBe('Work: x')
-  expect(holderOf('Work:x')).toBe('Work: x')
+test('writes the former shape of a holder under the former prefix the current way, its prefix kept', () => {
+  expect(holderOf('Agent : x [abc]')).toBe('Agent: x')
+  expect(holderOf('Agent:x')).toBe('Agent: x')
 })

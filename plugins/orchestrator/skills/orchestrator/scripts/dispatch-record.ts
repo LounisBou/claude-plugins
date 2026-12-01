@@ -39,7 +39,7 @@ const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `
 const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ') ? BLOCKER.test(blocker) && untilOf(blocker) !== undefined : BLOCKER.test(blocker))
 // A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
 const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && isDefectClass(klass) && (typeof agent !== 'string' || agent === '')
-const PARKED_DEFECT = 'a defect row with no agent takes no `measure` blocker: put an agent on it in this turn, the measure its first phase (its blocker `none`), or, the machine too loaded or the measure one in service, give it its date, `until <ISO UTC time>`'
+const PARKED_DEFECT = 'a defect row with no worker takes no `measure` blocker: put a worker on it in this turn, the measure its first phase (its blocker `none`), or, the machine too loaded or the measure one in service, give it its date, `until <ISO UTC time>`'
 // The writes of the pull request ledger (core's pr-ledger.ts): lines of the record that are no rows.
 const LEDGER_WRITES = new Set(['pr', 'pr-archive'])
 const GOAL_WRITES = new Set(['init', 'plan', 'met', 'rule-out', 'defer', 'reopen'])
@@ -890,7 +890,7 @@ function setPr(ctx: Context, args: readonly string[]): void {
   const { repo, pr } = prOf(ctx, 'pr', args[0] ?? '')
   const found = options(ctx, 'pr', args.slice(1), ['--working', '--review', '--waiting', '--parked'])
   const only = found.length === 1 ? found[0] : undefined
-  if (only === undefined) die(ctx, 'pr: give one of --working "<agent>", --waiting "<what>" or --parked "<the operator\'s words, dated>"')
+  if (only === undefined) die(ctx, 'pr: give one of --working "<worker>", --waiting "<what>" or --parked "<the operator\'s words, dated>"')
   const [flag, value] = only
   if (value.trim() === '') die(ctx, `pr: ${flag} needs its text`)
   const detail = value.trim()
@@ -995,7 +995,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `agent: row ${id} is not open`)
     if (truthy(rowOf(ctx, id)['deferred'])) die(ctx, `agent: row ${id} is deferred: undefer it first`)
     const name = args[0] ?? ''
-    if (args.length !== 1 || parseSessionName(name)?.role !== 'agent') die(ctx, `agent: give the session's name, one argument, \`Agent: <subject>\`, got: ${args.join(' ')}`)
+    if (args.length !== 1 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
     return rewrite(ctx, id, row => { row['agent'] = name })
   }
   // defer: the operator ruled « later » on an open row: it stays open, with his words and a revisit date.

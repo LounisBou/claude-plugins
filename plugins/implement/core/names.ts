@@ -4,21 +4,19 @@
 // another language reads the same shape from NAMES_CONTRACT (`names.json` in each plugin's copy).
 // A name is written `Orch: billing`; the former `Orch : billing`, a blank before the colon, still
 // reads as the same name: sessions started before the change carry it until they restart. A role
-// may be read under a second prefix (ALSO): every decision is taken on the role, never on the word.
+// is also read under its former prefix (FORMER_PREFIXES), which records, archives and running
+// sessions carry: every decision is taken on the role, never on the word.
 
 /** The role each prefix names, in the order a listing shows them. */
-export const ROLES = { Orch: 'orchestrator', Coord: 'coordinator', Audit: 'auditor', Agent: 'agent' } as const
+export const ROLES = { Orch: 'orchestrator', Coord: 'coordinator', Audit: 'auditor', Work: 'worker' } as const
 
-/**
- * The prefixes read beside ROLES's, each naming one of its roles: every reader takes them, and no
- * writer writes them yet.
- */
-export const ALSO = { Work: 'agent' } as const
+/** The prefixes read beside ROLES's, each naming one of its roles: every reader takes them. */
+export const FORMER_PREFIXES = { Agent: 'worker' } as const
 
 /** The stored role values read beside ROLES's own, each meaning one of its roles. */
-const ALSO_VALUES = { worker: 'agent' } as const
+const FORMER_VALUES = { agent: 'worker' } as const
 
-const READ = { ...ROLES, ...ALSO } as const
+const READ = { ...ROLES, ...FORMER_PREFIXES } as const
 
 export type Prefix = keyof typeof READ
 export type Role = (typeof ROLES)[keyof typeof ROLES]
@@ -32,12 +30,12 @@ export interface SessionName {
 const SUBJECT = '\\S(?:.{0,23}\\S)?'
 
 /** The shape as data, for a reader in another language. */
-export const NAMES_CONTRACT = { version: 1, roles: ROLES, also: ALSO, subject: SUBJECT } as const
+export const NAMES_CONTRACT = { version: 2, roles: ROLES, former: FORMER_PREFIXES, subject: SUBJECT } as const
 
 const PREFIXES = Object.keys(READ).join('|')
 const SHAPE = new RegExp(`^(${PREFIXES}) ?: (${SUBJECT})$`, 'u')
 const PREFIX = new RegExp(`^(${PREFIXES}) ?:`, 'u')
-const FORMER = new RegExp(`^(${PREFIXES}) : `, 'u')
+const SPACED = new RegExp(`^(${PREFIXES}) : `, 'u')
 
 function isPrefix(value: string): value is Prefix {
   return Object.hasOwn(READ, value)
@@ -79,9 +77,9 @@ export function comparableName(name: string): string {
   return name.replace(PREFIX, (whole, prefix: string) => (isPrefix(prefix) ? `${prefixesOf(READ[prefix])[0]}:` : whole))
 }
 
-/** A role as stored: a value of ALSO_VALUES is the role it means, any other is given back. */
+/** A role as stored: a value of FORMER_VALUES is the role it means, any other is given back. */
 export function currentRole(value: string): string {
-  return Object.hasOwn(ALSO_VALUES, value) ? ALSO_VALUES[value as keyof typeof ALSO_VALUES] : value
+  return Object.hasOwn(FORMER_VALUES, value) ? FORMER_VALUES[value as keyof typeof FORMER_VALUES] : value
 }
 
 /** The name of a session of `prefix`'s role about `subject`; throws when the subject does not fit. */
@@ -93,7 +91,7 @@ export function sessionName(prefix: Prefix, subject: string): string {
 
 /** A name of the former shape, `Orch : x`, written the current way, `Orch: x`; any other name as given. */
 export function currentSessionName(name: string): string {
-  return name.replace(FORMER, '$1: ')
+  return name.replace(SPACED, '$1: ')
 }
 
 const ORCH: Prefix = 'Orch'

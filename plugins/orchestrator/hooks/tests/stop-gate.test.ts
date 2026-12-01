@@ -665,7 +665,7 @@ test('in a turn the round wake opened, the last declared wait still stands: the 
 
 test('a turn the round wake did not open ends the standing wait, a module wake that brings news among them', async () => {
   const opened = [
-    '[module] acme/app#1 merged', '[module] acme/app#1 en anomalie (sans agent depuis 10:00) — reattach an agent, refresh its wait, or ask',
+    '[module] acme/app#1 merged', '[module] acme/app#1 en anomalie (sans worker depuis 10:00) — reattach a worker, refresh its wait, or ask',
     '[module] acme/app#1 is Ready now: the Ready gate passes at its head.', '[module] A to-do of your list is due:', 'a report', '',
   ]
   for (const text of opened) {
@@ -1036,7 +1036,7 @@ test('an open pull request entering the anomaly wakes the orchestrator once; not
   await stop(handlers['classic.Stop'], w.dollar, stopEvent({}))
   await w.timers.shift()!.fire()
   // Agent: nine is no running agent: the pull request is in anomaly, told once.
-  expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans agent depuis 2026-11-15T07:00Z) — reattach an agent, refresh its wait, or ask'])
+  expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans worker depuis 2026-11-15T07:00Z) — reattach a worker, refresh its wait, or ask'])
   expect(w.timers.map(t => t.ms)).toEqual([60_000])
   await w.timers.shift()!.fire()
   expect(w.submitted.length).toBe(1)
@@ -1081,7 +1081,7 @@ test('a wake dropped before a reload is not kept as told: the reloaded module te
   await tickAfterReload(w)
   expect(w.submitted).toEqual([])
   await tickAfterReload(w)
-  expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans agent depuis 2026-11-15T07:00Z) — reattach an agent, refresh its wait, or ask'])
+  expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans worker depuis 2026-11-15T07:00Z) — reattach a worker, refresh its wait, or ask'])
 })
 
 test('a close that fails after the wake is kept with what was told: a module reloaded then still says it', async () => {
@@ -1204,7 +1204,7 @@ test('with no ledger line, an idle agent of its own done on a closed row arms th
   await stop(handlers['classic.Stop'], closed.dollar, stopEvent({}))
   expect(closed.timers.map(t => t.ms)).toEqual([0])
   await closed.timers.shift()!.fire()
-  expect(closed.submitted).toEqual(['[module] row 8 (rec) is closed: its agent Agent: idle-p3 is done: the module closes it now (session s-idle, resumable within the hour).'])
+  expect(closed.submitted).toEqual(['[module] row 8 (rec) is closed: its worker Agent: idle-p3 is done: the module closes it now (session s-idle, resumable within the hour).'])
   expect(closed.ran.filter(l => l.startsWith(`bash ${LAUNCHER} close`))).toEqual([`bash ${LAUNCHER} close --tty /dev/ttys003 --expect-title Agent: idle-p3`])
 })
 
@@ -1438,7 +1438,7 @@ test('a due sweep logs what it pushed and the reason a checkout stays when first
     stampMtimeMs: OLD_STAMP,
     sweep: {
       exitCode: 0,
-      stdout: 'pushed feat/x of /tmp/h/work/repo/x\ndeleted /tmp/h/work/repo/x\nkept /tmp/h/work/repo/y: the tree is dirty (no live orchestrator or agent)\n',
+      stdout: 'pushed feat/x of /tmp/h/work/repo/x\ndeleted /tmp/h/work/repo/x\nkept /tmp/h/work/repo/y: the tree is dirty (no live orchestrator or worker)\n',
       stderr: 'workspace: ledger: /tmp/h/work/repo/y stays: the tree is dirty (orchestrator Orch: P, agent none)\nworkspace: other\n',
     },
   })

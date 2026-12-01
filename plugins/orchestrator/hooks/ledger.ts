@@ -86,7 +86,7 @@ function htmlUrlOf(answer: string): string | null {
 // an agent's orchestrator found as the relay finds it; null for any other session.
 async function orchestrationOfSession($: Held, sessionId: string, row: { role: string | null; name: string | null; tty?: string | null }): Promise<{ id: string; name: string | null } | null> {
   if (row.role === 'orchestrator') return { id: sessionId, name: row.name }
-  if (row.role !== 'agent' || !row.name) return null
+  if (row.role !== 'worker' || !row.name) return null
   const to = await orchestratorOn($, row.tty ?? null, row.name, 'ledger')
   if (to === null) return null
   const store = await storeOf($)
@@ -138,7 +138,7 @@ export async function writeLine($: Held, pr: { repo: string; pr: number }, now: 
   const belongs = await orchestrationOfSession($, sessionId, row)
   if (belongs === null) {
     const launched = String((await $.env.get('ORCHESTRATOR_REPORTS_TO')) ?? '').trim()
-    if (row.role === 'agent' && launched !== '') await logLine($, 'ledger', `no line for ${key}: ${row.name ?? sessionId} was launched for ${launched}, and no orchestrator answers for it`)
+    if (row.role === 'worker' && launched !== '') await logLine($, 'ledger', `no line for ${key}: ${row.name ?? sessionId} was launched for ${launched}, and no orchestrator answers for it`)
     return
   }
   const records = await ownRecords($, await dataDir($), belongs.id, belongs.name)
@@ -160,7 +160,7 @@ export async function writeLine($: Held, pr: { repo: string; pr: number }, now: 
   }
   const wrote = await updateOver(storeIo($), first, current =>
     current === undefined || held(current) ? undefined : withLine(current, ledgerLineOf({ repo: pr.repo, pr: pr.pr, status: 'working', agent }, now)))
-  await logLine($, 'ledger', wrote === undefined ? `no line for ${key}: ${first} gone or given one meanwhile` : `the line of ${key} written in ${first}, its agent ${agent}`)
+  await logLine($, 'ledger', wrote === undefined ? `no line for ${key}: ${first} gone or given one meanwhile` : `the line of ${key} written in ${first}, its worker ${agent}`)
 }
 
 // Whether a reference (`name#7`, `owner/name#7`) names the merged pull request; with no repository
@@ -198,7 +198,7 @@ export function waitingRows(text: string, merged: { repo: string | null; pr: num
 export function mergeRelayLine(merged: { repo: string | null; pr: number }, rows: readonly { id: number; label: string; agent: string | null }[]): string | null {
   if (rows.length === 0) return null
   const named = rows.map(row => `row ${row.id}${row.label === '' ? '' : ` « ${row.label} »`}${row.agent === null ? '' : ` (${row.agent})`}`)
-  return `[module] ${merged.repo ?? ''}#${merged.pr} merged; open rows waiting on it: ${named.join(', ')}. Tell each one's agent now.`
+  return `[module] ${merged.repo ?? ''}#${merged.pr} merged; open rows waiting on it: ${named.join(', ')}. Tell each one's worker now.`
 }
 
 /*
@@ -458,7 +458,7 @@ type Chain = { ttys: ReadonlySet<string> } | { kind: 'refused' | 'later'; why: s
 async function chainTtys($: Held): Promise<Chain> {
   const owner = await chainOwner($)
   if (!owner) {
-    await logLine($, 'ledger', 'no chain owner (ITERM_SESSION_ID, or TMUX and TMUX_PANE, unset): no agent is closed')
+    await logLine($, 'ledger', 'no chain owner (ITERM_SESSION_ID, or TMUX and TMUX_PANE, unset): no worker is closed')
     return { kind: 'refused', why: 'this session has no chain owner (ITERM_SESSION_ID, or TMUX and TMUX_PANE, unset)' }
   }
   const tty = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(await $.session.id())}`))?.tty
@@ -503,8 +503,8 @@ async function handedChain($: Held): Promise<Chain> {
   if (ttys.size > 0) return { ttys }
   const learnt = parseSuccessor(await readOr($, `${store}/${successorKey(id)}`))
   if (learnt !== null && Date.now() - Date.parse(learnt.at) < HANDED_MS) return { kind: 'later', why: 'its chain was handed to a successor whose chain is not read yet' }
-  await logLine($, 'ledger', learnt === null ? 'no chain file and no successor: no agent is on a chain of this orchestration'
-    : `no chain file, and the chain of the successor learnt at ${learnt.at} unread past ${HANDED_MS / 1000} s: no agent is on a chain of this orchestration`)
+  await logLine($, 'ledger', learnt === null ? 'no chain file and no successor: no worker is on a chain of this orchestration'
+    : `no chain file, and the chain of the successor learnt at ${learnt.at} unread past ${HANDED_MS / 1000} s: no worker is on a chain of this orchestration`)
   return { ttys }
 }
 
@@ -545,7 +545,7 @@ async function sessionOf($: Held, agent: string, tty?: string): Promise<string |
   for (const entry of await $.fs.list(`${store}/sessions`).catch((): FsEntry[] => [])) {
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
     const held = parseSessionRow(await readOr($, `${store}/sessions/${entry.name}`))
-    if (held?.role !== 'agent' || (held.name ?? '').replace(REFERENCED, '').trim() !== agent) continue
+    if (held?.role !== 'worker' || (held.name ?? '').replace(REFERENCED, '').trim() !== agent) continue
     if (tty !== undefined && bareTty(held.tty ?? '') !== bareTty(tty)) continue
     if (found === undefined || held.updated_at > found.at) found = { id: entry.name, at: held.updated_at }
   }
@@ -557,8 +557,8 @@ async function sessionOf($: Held, agent: string, tty?: string): Promise<string |
  * with, as a merge does: its agent named to rebase it (references/rebase.md), or none on it.
  */
 export function conflictLine(c: { repo: string; pr: number; base: string; agent?: string | undefined; session?: string | undefined }): string {
-  const who = c.agent === undefined ? 'no agent on it, put one to rebase it'
-    : `its agent ${c.agent}${c.session === undefined ? '' : ` (session ${c.session})`}, rebase it`
+  const who = c.agent === undefined ? 'no worker on it, put one to rebase it'
+    : `its worker ${c.agent}${c.session === undefined ? '' : ` (session ${c.session})`}, rebase it`
   return `[module] ${prKey(c.repo, c.pr)} is conflicting with its base ${c.base === '' ? '?' : c.base}: ${who} (references/rebase.md).`
 }
 
@@ -653,9 +653,9 @@ const waitText = (on: string | undefined): string => (on ?? '').replace(/[\u0000
  */
 export function ciFailingLine(c: { repo: string; pr: number; head: string; failed: readonly string[]; agent?: string | undefined; session?: string | undefined; waits?: string | undefined }): string {
   const wait = waitText(c.waits)
-  const who = c.agent !== undefined ? `dis-le à son agent ${c.agent}${c.session === undefined ? '' : ` (session ${c.session})`}`
+  const who = c.agent !== undefined ? `dis-le à son worker ${c.agent}${c.session === undefined ? '' : ` (session ${c.session})`}`
     : wait !== '' ? `attend ${wait}`
-    : 'personne n\'y travaille, mets-y un agent'
+    : 'personne n\'y travaille, mets-y un worker'
   return `[module] ${prKey(c.repo, c.pr)} CI en échec à ${c.head.slice(0, 7)} : ${checksText(c.failed)} ; ${who}.`
 }
 
@@ -669,7 +669,7 @@ const anomalyKey = (u: Unattended): string => u.conflict ? `${prKey(u.repo, u.pr
 
 // The line a pull request entering the anomaly wakes its orchestrator with.
 export function anomalyLine(u: Unattended): string {
-  return `[module] ${prKey(u.repo, u.pr)} en anomalie (${u.conflict ? 'en conflit' : `sans agent depuis ${minuteOf(u.since)}`}) — reattach an agent, refresh its wait, or ask`
+  return `[module] ${prKey(u.repo, u.pr)} en anomalie (${u.conflict ? 'en conflit' : `sans worker depuis ${minuteOf(u.since)}`}) — reattach a worker, refresh its wait, or ask`
 }
 
 /*

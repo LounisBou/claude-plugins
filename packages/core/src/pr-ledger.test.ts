@@ -143,7 +143,7 @@ describe('the pull request ledger', () => {
   })
 
   it('says each status in the operator\'s words', () => {
-    assert.equal(statusText(line()), 'en cours (agent Agent: seven)')
+    assert.equal(statusText(line()), 'en cours (worker Agent: seven)')
     assert.equal(statusText(line({ status: 'waiting', on: 'la CI', agent: undefined })), 'attend la CI depuis 2026-11-14T10:00Z')
     assert.equal(statusText(line({ status: 'parked', ruling: 'plus tard', agent: undefined })), "mise en attente par l'opérateur")
   })
@@ -188,10 +188,10 @@ describe('an unattended pull request', () => {
   it('is said on the anomaly line, absent when there is none, and the repositories the forge did not answer are said unknown', () => {
     assert.equal(unattendedLine([], []), null)
     const list = [{ repo: 'acme/app', pr: 7, since: AT }, { repo: 'acme/app', pr: 9, since: null }]
-    assert.equal(unattendedLine(list, []), 'En anomalie : acme/app#7 (sans agent depuis 2026-11-14T10:00Z), acme/app#9 (sans agent depuis ?)')
+    assert.equal(unattendedLine(list, []), 'En anomalie : acme/app#7 (sans worker depuis 2026-11-14T10:00Z), acme/app#9 (sans worker depuis ?)')
     assert.equal(unattendedLine([], ['acme/lib']), 'En anomalie : inconnues pour acme/lib (forge illisible)')
     assert.equal(unattendedLine(list.slice(0, 1), ['acme/lib', 'acme/web'], () => '11:00'),
-      'En anomalie : acme/app#7 (sans agent depuis 11:00) ; inconnues pour acme/lib, acme/web (forge illisible)')
+      'En anomalie : acme/app#7 (sans worker depuis 11:00) ; inconnues pour acme/lib, acme/web (forge illisible)')
   })
 
   it('ends the lines of the pull requests no longer open, in the repositories the forge answered for', () => {
@@ -291,8 +291,8 @@ describe('an unattended pull request', () => {
     })
 
     it('names a row with no keyword as such, and only its agent can hold it', () => {
-      assert.equal(readyRowsLine(ready(rowText({ label: undefined }))), 'Sujets prêts sans agent : no keyword (ligne 12)')
-      assert.equal(readyRowsLine(ready(rowText({ label: ': no word' }), { live: ['Agent: tokendrift'] })), 'Sujets prêts sans agent : no word (ligne 12)')
+      assert.equal(readyRowsLine(ready(rowText({ label: undefined }))), 'Sujets prêts sans worker : no keyword (ligne 12)')
+      assert.equal(readyRowsLine(ready(rowText({ label: ': no word' }), { live: ['Agent: tokendrift'] })), 'Sujets prêts sans worker : no word (ligne 12)')
       assert.deepEqual(ready(rowText({ label: undefined, agent: 'Agent: tokendrift' }), { live: ['Agent: tokendrift [a1b2c3]'] }), [])
     })
 
@@ -342,13 +342,13 @@ describe('an unattended pull request', () => {
       assert.equal(readyRowsLine([]), null)
       assert.equal(
         readyRowsLine([{ id: 12, keyword: 'TOKENDRIFT', subject: 'the context fills, then drifts' }, { id: 13, keyword: 'GATEFIX', subject: 'a gate' }]),
-        'Sujets prêts sans agent : the context fills, then drifts (ligne 12) ; a gate (ligne 13)',
+        'Sujets prêts sans worker : the context fills, then drifts (ligne 12) ; a gate (ligne 13)',
       )
     })
 
     it('names a row whose label has no subject by its keyword', () => {
-      assert.equal(readyRowsLine([{ id: 12, keyword: 'TOKENDRIFT', subject: '' }]), 'Sujets prêts sans agent : TOKENDRIFT (ligne 12)')
-      assert.equal(readyRowsLine(ready(rowText({ label: 'TOKENDRIFT' }))), 'Sujets prêts sans agent : TOKENDRIFT (ligne 12)')
+      assert.equal(readyRowsLine([{ id: 12, keyword: 'TOKENDRIFT', subject: '' }]), 'Sujets prêts sans worker : TOKENDRIFT (ligne 12)')
+      assert.equal(readyRowsLine(ready(rowText({ label: 'TOKENDRIFT' }))), 'Sujets prêts sans worker : TOKENDRIFT (ligne 12)')
     })
 
     it('puts the deferred rows whose date has come to the operator as a question, on a line of their own', () => {
@@ -356,7 +356,7 @@ describe('an unattended pull request', () => {
       assert.equal(readyRowsLine([due]), "Sujets différés à leur date de réexamen : answer the learning questions (ligne 14) — à demander à l'opérateur : relancer ou abandonner")
       assert.equal(
         readyRowsLine([{ id: 12, keyword: 'TOKENDRIFT', subject: 'the context fills' }, due]),
-        "Sujets prêts sans agent : the context fills (ligne 12)\nSujets différés à leur date de réexamen : answer the learning questions (ligne 14) — à demander à l'opérateur : relancer ou abandonner",
+        "Sujets prêts sans worker : the context fills (ligne 12)\nSujets différés à leur date de réexamen : answer the learning questions (ligne 14) — à demander à l'opérateur : relancer ou abandonner",
       )
     })
 
@@ -482,7 +482,7 @@ describe('what waits on the operator, and what is in anomaly', () => {
     ]
     assert.equal(unattendedLine(list, ['acme/lib']), [
       'Attend ton geste : acme/app#4 (Ready), acme/app#5 (en pause), acme/app#6 (attend ton merge depuis 2026-11-14T10:00Z)',
-      'En anomalie : acme/app#7 (sans agent depuis 2026-11-14T10:00Z) ; inconnues pour acme/lib (forge illisible)',
+      'En anomalie : acme/app#7 (sans worker depuis 2026-11-14T10:00Z) ; inconnues pour acme/lib (forge illisible)',
     ].join('\n'))
     // A newline in a wait's words never breaks the line.
     assert.equal(unattendedLine([{ repo: 'acme/app', pr: 6, since: AT, waits: { why: 'record', on: 'ton merge\nEn anomalie : x' } }], []),
@@ -510,7 +510,7 @@ describe('what waits on the operator, and what is in anomaly', () => {
       { anomaly: false, label: 'Attend', text: 'app#7', wraps: false, on: 'ton merge de la PR', time: '11:00' },
       { anomaly: false, label: '', text: 'app#8', wraps: false, on: '?', time: '11:00' },
       { anomaly: true, label: 'En conflit', text: 'app#11 · app#12', wraps: true },
-      { anomaly: true, label: 'Sans agent', text: 'app#9', wraps: false, time: '11:00' },
+      { anomaly: true, label: 'Sans worker', text: 'app#9', wraps: false, time: '11:00' },
       { anomaly: true, label: '', text: 'app#10', wraps: false, time: '11:00' },
       { anomaly: true, label: 'Inconnues', text: 'acme/web (forge illisible)', wraps: true },
     ])
@@ -561,6 +561,6 @@ describe('an open defect row nobody is on', () => {
     const rows = unstaffedDefects({ texts: [rowText() + rowText({ id: 13, label: 'E2EBG: a run refused' })], lines: [], live: new Set(), now: NOW })
     const said = defectRowsLine(rows) ?? ''
     assert.equal(said.split('\n').length, 1)
-    assert.ok(said.startsWith('Défauts sans agent ni date : ORPHANTEST (ligne 12) ; E2EBG (ligne 13) — '), said)
+    assert.ok(said.startsWith('Défauts sans worker ni date : ORPHANTEST (ligne 12) ; E2EBG (ligne 13) — '), said)
   })
 })

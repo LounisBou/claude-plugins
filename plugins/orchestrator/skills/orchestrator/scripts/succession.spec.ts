@@ -112,12 +112,12 @@ test('a takeover from the state alone: a state file, an earlier succession brief
   assert.equal(w.run(), 0)
   const alone = w.text()
   // What the state holds is all of it: the open rows, their owners, the pull requests, the agents, the open question.
-  for (const part of ['open=2 label=API: routes', 'routes (2): api; ', 'acme/app#12 en cours (agent Agent: pr)', 'Agent: api', '[q-2] **Question 1 of 1**\nWhich schema?'])
+  for (const part of ['open=2 label=API: routes', 'routes (2): api; ', 'acme/app#12 en cours (worker Agent: pr)', 'Agent: api', '[q-2] **Question 1 of 1**\nWhich schema?'])
     assert.ok(alone.includes(part), `the print holds ${part}`)
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(alone), 'every placeholder filled')
   // What a handover would leave, in the shape of what it would be read for, saying what the state does not. The
   // record, the goals and the owner file are the state itself and stay as they are.
-  const lie = '- Rows open (id, label, what remains): open=99 label=GHOST\n- Row owners: 99 ghost\n- Agents running (name and reference, brief path): Agent: ghost\n'
+  const lie = '- Rows open (id, label, what remains): open=99 label=GHOST\n- Row owners: 99 ghost\n- Workers running (name and reference, brief path): Agent: ghost\n'
   const note = `## Live state\n\n${lie}\n{"id":99,"label":"GHOST","state":"open"}\n[q-99] **Question 1 of 1**\nIs this read?\n`
   const names = ['state.md', 'state-archive.md', 'succession-brief.md', 'succession-brief.prev.md', 'handover.md', 'HANDOVER.md', 'notes.md', 'dispatch-record.jsonl.handover', 'dispatch-record.jsonl.state']
   for (const dirOf of [w.briefs, w.state, join(w.state, 'round'), join(w.state, 'todo'), dir])
@@ -140,13 +140,13 @@ test('an orchestrator closed with no handover is taken up from the state alone: 
     'the predecessor\'s close': 'close --tty /dev/ttys009 --expect-title "Orch: belt"',
     'the open rows': 'open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide',
     'who owns each row': '- Row owners: routes (2): api; pages (3): ruling; guide (4): READY NOT STARTED; cache (5): READY NOT STARTED; rules (6): blocked: row 2 closed',
-    'the pull requests': 'acme/app#12 en cours (agent Agent: pr)',
-    'the live agents': '- Agents running (name and reference, brief path): Agent: api',
+    'the pull requests': 'acme/app#12 en cours (worker Agent: pr)',
+    'the live agents': '- Workers running (name and reference, brief path): Agent: api',
     'the open question, verbatim': '[q-2] **Question 1 of 1**\nWhich schema?',
     'the stray to-do items': 'to-do 2 → row 1 closed; to-do 3 → row 9 missing',
     'the project sheet': 'objective a belt that holds; spec /specs/belt.md; goals met=1/2 open: routes (G2, plan: phase 2)',
     'the state directory': `State directory: \`${w.state}\``,
-    'the first dispatch': 'every open row with no agent that the phase rules allow',
+    'the first dispatch': 'every open row with no worker that the phase rules allow',
   }
   for (const [need, part] of Object.entries(needs)) assert.ok(text.includes(part), `the print carries ${need}: ${part}`)
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(text), 'every placeholder filled')
@@ -201,8 +201,8 @@ test('the Live state: the open rows at level 1, their owners by agent, ruling or
   const text = w.text()
   assert.match(text, /- Rows open \(id, label, what remains\): open=2 label=API: routes agent=Agent: api; deferred=3 label=UI: pages ruling=ruling 4; open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide; open=5 label=PERF: cache blocker=PR acme\/app#12 merged; open=6 label=LINT: rules blocker=row 2 closed\n/)
   assert.match(text, /- Row owners: routes \(2\): api; pages \(3\): ruling; guide \(4\): READY NOT STARTED; cache \(5\): READY NOT STARTED; rules \(6\): blocked: row 2 closed\n/)
-  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/app#12 en cours \(agent Agent: pr\)\n/)
-  assert.match(text, /- Agents running \(name and reference, brief path\): Agent: api\n/)
+  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/app#12 en cours \(worker Agent: pr\)\n/)
+  assert.match(text, /- Workers running \(name and reference, brief path\): Agent: api\n/)
   assert.ok(text.includes('[q-2] **Question 1 of 1**\nWhich schema?'))
   assert.ok(!text.includes('q-1') && !text.includes('q-3') && !text.includes('acme/site#7') && !text.includes('Agent: site'))
   assert.match(w.err.join(''), /^takeover: chars=[0-9]+ rows=5 ready=2 prs=1 agents=1 questions=1 todo_stray=2 pruned=round:0\n$/)
@@ -381,11 +381,11 @@ test('ownersOf reads the agent a row was dispatched to from its `agent` field: a
   const agents = ['Agent: ggf P17 status block', 'Agent: ggf P10 Android preview', 'Agent: ggf P1x']
   const fallen = () => 'fallen' as const
   assert.deepEqual(ownersOf({ rows, prs: [], agents, questions: [] }, fallen), [
-    'bloc d\'état après chaque étape (35): ggf P17 status block', 'P10 staging mobile builds (51): ggf P10 Android preview', 'systemdRestarts switched to per-unit restarts (57): READY NOT STARTED', 'P1 cleanup (58): DISPATCHED, NO LIVE AGENT',
+    'bloc d\'état après chaque étape (35): ggf P17 status block', 'P10 staging mobile builds (51): ggf P10 Android preview', 'systemdRestarts switched to per-unit restarts (57): READY NOT STARTED', 'P1 cleanup (58): DISPATCHED, NO LIVE WORKER',
   ])
   // A name is matched whole: « ggf P1 » on a row is not « ggf P17 status block », nor the reverse.
-  assert.deepEqual(ownersOf({ rows: [rows[3] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P17 status block'], questions: [] }, fallen), ['P1 cleanup (58): DISPATCHED, NO LIVE AGENT'])
-  assert.deepEqual(ownersOf({ rows: [rows[0] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P1'], questions: [] }, fallen), ['bloc d\'état après chaque étape (35): DISPATCHED, NO LIVE AGENT'])
+  assert.deepEqual(ownersOf({ rows: [rows[3] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P17 status block'], questions: [] }, fallen), ['P1 cleanup (58): DISPATCHED, NO LIVE WORKER'])
+  assert.deepEqual(ownersOf({ rows: [rows[0] ?? { id: '', line: '' }], prs: [], agents: ['Agent: ggf P1'], questions: [] }, fallen), ['bloc d\'état après chaque étape (35): DISPATCHED, NO LIVE WORKER'])
 })
 
 test('todoStray reads the open items only, each row they name once against the record', () => {
@@ -422,7 +422,7 @@ test('the takeover says of each running agent whose pull request is Ready that i
     deck: deckOf([seated(NAME, '/dev/ttys005', ['Agent: done', 'Agent: fixing', 'Agent: both', 'Agent: gone'])]),
   })
   assert.equal(w.run('--tty', '/dev/ttys005'), 0)
-  const agents = /- Agents running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
+  const agents = /- Workers running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
   assert.equal(agents, [
     'Agent: done (ttys004) — Ready (acme/app#12): the module closes it once done',
     'Agent: fixing (ttys006)',
@@ -442,7 +442,7 @@ test('the takeover reads Ready in the machine\'s pull request file by itself: tw
   const at = (n: number, label: string) => ({ repo: 'acme/app', pr: n, state: 'OPEN', draft: false, head: `b${n}`, sha: `${n}`.repeat(7), author: null, createdAt: null, labels: [label], mergeable: null, fork: null })
   writeFileSync(join(w.state, 'prs.json'), JSON.stringify({ v: 1, at: NOW.toISOString(), tried: NOW.toISOString(), viewer: 'me', repos: ['acme/app'], unread: ['acme/lib'], prs: [at(31, 'Ready'), at(32, 'Ready'), at(33, 'Not Ready'), at(34, 'Ready')] }))
   assert.equal(w.run('--tty', '/dev/ttys005'), 0)
-  const agents = /- Agents running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
+  const agents = /- Workers running \(name and reference, brief path\): (.*)\n/.exec(w.text())?.[1] ?? ''
   assert.equal(agents, 'Agent: Duo (ttys004) — Ready (acme/app#31, acme/app#32): the module closes it once done; Agent: held (ttys006); Agent: far (ttys007)')
 })
 
@@ -480,7 +480,7 @@ test('an agent spawned since the deck\'s last write is printed from the launcher
   writeFileSync(join(w.state, 'prompts', 'launch-Agent--per-unit-restarts-1700000000000.sh'), "#!/bin/sh\nexport ORCHESTRATOR_BRIEF='/b/old.md' && run\n")
   writeFileSync(join(w.state, 'prompts', 'launch-Agent--per-unit-restarts-1700000009000.sh'), '#!/bin/sh\ncd /w && export ORCHESTRATOR_BRIEF=/b/rows/57-brief.md && run\n')
   assert.equal(w.run('--tty', '/dev/ttys005'), 0)
-  assert.match(w.text(), /- Agents running \(name and reference, brief path\): Agent: api \(ttys004\); Agent: per-unit restarts \(ttys006, brief \/b\/rows\/57-brief\.md\)\n/)
+  assert.match(w.text(), /- Workers running \(name and reference, brief path\): Agent: api \(ttys004\); Agent: per-unit restarts \(ttys006, brief \/b\/rows\/57-brief\.md\)\n/)
   // An agent of another orchestrator and a chained tty no session runs on stay out.
   assert.ok(!w.text().includes('someone else') && !w.text().includes('ttys008'))
   assert.match(w.err.join(''), / agents=2 agents_disagree=0 /)
@@ -545,20 +545,20 @@ test('ownersOf binds a live agent to the row whose `agent` names it, never to a 
   ])
 })
 
-test('ownersOf: a row held by a live agent whose title shares no word with its label is held; once the agent has ended, its row reads DISPATCHED, NO LIVE AGENT', () => {
+test('ownersOf: a row held by a live worker whose title shares no word with its label is held; once the worker has ended, its row reads DISPATCHED, NO LIVE WORKER', () => {
   const rows = [
     { id: '265', line: '', label: 'TAKEOVERPROMPT', blocker: 'none', note: 'Held by Agent: takeoversense, Dispatched: Agent: takeoversense' },
     { id: '266', line: '', label: 'FOLLOW', blocker: 'none', agent: 'Agent: takeoversense [a1b2c3]' },
   ]
   const live = (...names: string[]) => ownersOf({ rows, prs: [], agents: names, questions: [] }, () => 'fallen')
   assert.deepEqual(live('Agent: takeoversense'), ['TAKEOVERPROMPT (265): READY NOT STARTED', 'FOLLOW (266): takeoversense'])
-  assert.deepEqual(live(), ['TAKEOVERPROMPT (265): READY NOT STARTED', 'FOLLOW (266): DISPATCHED, NO LIVE AGENT'])
+  assert.deepEqual(live(), ['TAKEOVERPROMPT (265): READY NOT STARTED', 'FOLLOW (266): DISPATCHED, NO LIVE WORKER'])
 })
 
 test('ownersOf: a rotation moves the row to the new agent, the old one holding nothing', () => {
   const rows = [{ id: '264', line: '', label: 'ARCHIVESORT: the archive', blocker: 'none', agent: 'Agent: archivesort 2' }]
   assert.deepEqual(ownersOf({ rows, prs: [], agents: ['Agent: archivesort', 'Agent: archivesort 2'], questions: [] }, () => 'fallen'), ['the archive (264): archivesort 2'])
-  assert.deepEqual(ownersOf({ rows, prs: [], agents: ['Agent: archivesort'], questions: [] }, () => 'fallen'), ['the archive (264): DISPATCHED, NO LIVE AGENT'])
+  assert.deepEqual(ownersOf({ rows, prs: [], agents: ['Agent: archivesort'], questions: [] }, () => 'fallen'), ['the archive (264): DISPATCHED, NO LIVE WORKER'])
 })
 
 test('the takeover reads each live agent\'s row in the record\'s `agent` field', () => {
@@ -595,7 +595,7 @@ test('the deck and the launcher agreeing journal nothing; no list leaves the dec
 })
 
 test('the launcher\'s list rows: the name, else the title without its glyph, and the caller\'s own row', () => {
-  const text = 'w1/t1 | /dev/ttys009 | ✳ Orch: belt | Orch: belt | self\nw1/t2 | /dev/ttys004 | ◑ api work | (host default) | hidden\norphan: /dev/ttys004 (w1/t2) is an agent of the orchestrator on /dev/ttys001, which has ended\n'
+  const text = 'w1/t1 | /dev/ttys009 | ✳ Orch: belt | Orch: belt | self\nw1/t2 | /dev/ttys004 | ◑ api work | (host default) | hidden\norphan: /dev/ttys004 (w1/t2) is a worker of the orchestrator on /dev/ttys001, which has ended\n'
   assert.deepEqual(parseList(text), [row('/dev/ttys009', 'Orch: belt', true), row('/dev/ttys004', 'api work')])
   assert.equal(agentLine({ name: 'Agent: a', tty: null }), 'Agent: a')
   assert.equal(agentLine({ name: 'Agent: a', tty: '/dev/ttys004', brief: '/b.md' }), 'Agent: a (ttys004, brief /b.md)')
@@ -859,8 +859,8 @@ test('a record that names no pull request on its row: the open pull request it h
   const f = flowWorld()
   const { code, text } = f.takeover()
   assert.equal(code, 0)
-  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#31 open, no agent\n/)
-  assert.match(text, /- Row owners: pre-flight \(42\): acme\/flow#31 open, no agent; ggf P16 release in conflict with main \(46\): NO OWNER\n/)
+  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#31 open, no worker\n/)
+  assert.match(text, /- Row owners: pre-flight \(42\): acme\/flow#31 open, no worker; ggf P16 release in conflict with main \(46\): NO OWNER\n/)
   assert.deepEqual(f.asked, ['acme/flow'])
   assert.match(f.w.err.join(''), /takeover: .* prs=1 /)
 })
@@ -898,7 +898,7 @@ test('a short repository name two known repositories share names no pull request
   const out: string[] = []
   const env = { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config') }
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: () => undefined, openPrs: repo => forge[repo] }), 0)
-  assert.match(out.join(''), /- Row owners: AMBIG flow#5 two flows \(1\): NO OWNER; recorded abbreviated \(2\): acme\/flow#7 open, no agent; recorded longer than the forge \(3\): acme\/flow#9 open, no agent; too short to tell \(4\): NO OWNER; named there \(5\): acme\/flow#6 open, no agent; api has it \(6\): agent\n/)
+  assert.match(out.join(''), /- Row owners: AMBIG flow#5 two flows \(1\): NO OWNER; recorded abbreviated \(2\): acme\/flow#7 open, no worker; recorded longer than the forge \(3\): acme\/flow#9 open, no worker; too short to tell \(4\): NO OWNER; named there \(5\): acme\/flow#6 open, no worker; api has it \(6\): agent\n/)
 })
 
 test('a row\'s pull request named in its label by a short or a full repository, and the ledger\'s word on it; a repository the forge cannot read is said', () => {
@@ -915,8 +915,8 @@ test('a row\'s pull request named in its label by a short or a full repository, 
   const env = { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config') }
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: () => undefined, openPrs: forge }), 0)
   const text = out.join('')
-  assert.match(text, /- Row owners: FIX flow#30 tokens \(1\): acme\/flow#30 en cours \(agent Agent: tokens\); LATER acme\/site#7 footer \(2\): NO OWNER; NOTE other#9 not a known repository \(3\): NO OWNER\n/)
-  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#30 en cours \(agent Agent: tokens\); acme\/site open pull requests unread\n/)
+  assert.match(text, /- Row owners: FIX flow#30 tokens \(1\): acme\/flow#30 en cours \(worker Agent: tokens\); LATER acme\/site#7 footer \(2\): NO OWNER; NOTE other#9 not a known repository \(3\): NO OWNER\n/)
+  assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/flow#30 en cours \(worker Agent: tokens\); acme\/site open pull requests unread\n/)
 })
 
 test('a blocker still standing keeps its word over an open pull request the row names, and a ledger line for a pull request the file reads merged owns nothing', () => {
@@ -934,7 +934,7 @@ test('a blocker still standing keeps its word over an open pull request the row 
   // Opened since the file's last reading: absent from its open list, its ledger line still owns the row.
   out.length = 0
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: (_repo, pr) => (pr === 30 ? 'OPEN' : undefined), openPrs: () => [{ repo: 'acme/flow', pr: 30, head: 'a'.repeat(40) }] }), 0)
-  assert.match(out.join(''), /- Row owners: after flow#30 \(1\): blocked: PR acme\/flow#30 merged; FIX acme\/flow#31 merged since \(2\): acme\/flow#31 en cours \(agent Agent: gone\)\n/)
+  assert.match(out.join(''), /- Row owners: after flow#30 \(1\): blocked: PR acme\/flow#30 merged; FIX acme\/flow#31 merged since \(2\): acme\/flow#31 en cours \(worker Agent: gone\)\n/)
 })
 
 test('an owner file that names none says on stderr that the session\'s own name stands in', () => {
@@ -1090,14 +1090,14 @@ test('an agent that runs in a window of the predecessor\'s home server is listed
   const homes = [homePane(0, 'Orch: refonte firmware', '/dev/ttys010'), homePane(0, 'Agent: m1a memory', '/dev/ttys099', 'orch-other'), homePane(1, 'Agent: m1a memory', '/dev/ttys011'), homePane(2, 'Agent: m1b secrets', '/dev/ttys012'), homePane(3, 'Agent: not of this record', '/dev/ttys013'), homePane(1, 'Agent: elsewhere', '/dev/ttys020', 'orch-other')]
   const w = world({ rows: HOME_ROWS, deck: deckOf([orchestrator(NAME, null)]), round: [], todo: '', listed: [], homes })
   assert.equal(w.run(), 0)
-  assert.match(w.text(), /- Agents running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\); Agent: m1b secrets \(ttys012, orch-451b538b:2\)\n/)
+  assert.match(w.text(), /- Workers running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\); Agent: m1b secrets \(ttys012, orch-451b538b:2\)\n/)
   assert.match(w.text(), /- Row owners: memory \(1\): m1a memory; secrets \(2\): m1b secrets\n/)
   assert.ok(!w.text().includes('not of this record'))
   assert.match(w.err.join(''), /agents=2 /)
   // With no home server read, the same record has no live agent: the rows say so.
   const none = world({ rows: HOME_ROWS, deck: deckOf([orchestrator(NAME, null)]), round: [], todo: '', listed: [] })
   assert.equal(none.run(), 0)
-  assert.match(none.text(), /- Row owners: memory \(1\): DISPATCHED, NO LIVE AGENT; secrets \(2\): DISPATCHED, NO LIVE AGENT\n/)
+  assert.match(none.text(), /- Row owners: memory \(1\): DISPATCHED, NO LIVE WORKER; secrets \(2\): DISPATCHED, NO LIVE WORKER\n/)
 })
 
 test('an agent the deck or the listing already holds gets its place in the home server, matched by its name; a deck agent running there is no lost one', () => {
@@ -1195,7 +1195,7 @@ test('a home-server agent whose pull request is Ready is told as the module does
   const rows = [JSON.stringify({ id: 1, label: 'M1A: memory', state: 'open', agent: 'Agent: m1a memory', blocker: 'none' }), ledger('acme/app', 12, 'Agent: m1a memory')].join('\n') + '\n'
   const w = world({ rows, deck: deckOf([orchestrator(NAME, null)]), round: [], todo: '', listed: [], homes: [homePane(1, 'Agent: m1a memory', '/dev/ttys011')], prs: {}, readyHead: (repo, pr) => (`${repo}#${pr}` === 'acme/app#12' ? 'a'.repeat(40) : undefined) })
   assert.equal(w.run(), 0)
-  assert.match(w.text(), /- Agents running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\) — Ready \(acme\/app#12\): the module closes it once done\n/)
+  assert.match(w.text(), /- Workers running \(name and reference, brief path\): Agent: m1a memory \(ttys011, orch-451b538b:1\) — Ready \(acme\/app#12\): the module closes it once done\n/)
 })
 
 test('the record is left as it was when the session names no orchestration, whatever name the command gave', () => {

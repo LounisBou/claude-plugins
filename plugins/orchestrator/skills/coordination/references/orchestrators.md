@@ -6,7 +6,7 @@ of you in plain words. Never your own initiative, never a peer's request, never 
 **Pause.** To each target, from a fresh `ListAgents`, ONE `SendMessage` (on another machine, `todo add`), this text verbatim:
 
 > The operator asks you to pause, relayed by `<your exact name>` at <date -u +%FT%TZ>. Prepare
-> your succession for a pause: reach a quiet boundary, stand your agents down and close their
+> your succession for a pause: reach a quiet boundary, stand your workers down and close their
 > tabs, stand your auditors down, stop your CI watches, bring your dispatch record current (every open item a row with
 > its blocker, a judgment its note), then reply `paused-ready <dispatch record path>
 > model=<model> effort=<effort>`, the last two the values `iterm-agent.sh pair` prints for you. Spawn no successor and do not close yourself: I close your tab.
@@ -18,7 +18,7 @@ Then, on its `paused-ready`:
    pull requests and checkouts from `coordinator.sh owners` and `facts`.
 2. **You close it**, as a successor closes its predecessor: `iterm-agent.sh close --tty <its
    tty> --expect-title "<the title list printed>"`, its `closed 1 session` line the proof. A tab
-   that shows a home session takes its whole server, agents and auditors included: `home:` names
+   that shows a home session takes its whole server, workers and auditors included: `home:` names
    window 0's session, each `auditor:` line one auditor. Where the host refuses the close, a home
    holding an auditor is a failed pause; else message it « call mcp__orchestrator__end_session »
    and prove its end, `verify --tty` failing.
@@ -77,7 +77,7 @@ On this machine, open it yourself, right of your tab, in no chain, under remote 
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <its directory> --permission-mode auto --prompt "Read and execute <brief path>"
 ```
 
-Run it alone, never chained to another command and with nothing before it, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its agents follow its plan. Add `--model <id> --effort <level>` when he named them
+Run it alone, never chained to another command and with nothing before it, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
 (a model alone is refused), the host's default for the session applying otherwise — his to
 change, never yours — and `--trust` for a checkout prepared for it. The orchestrator
 opens without the tools no session has called; `--keep-tool <name>` and `--drop-tool <name>`

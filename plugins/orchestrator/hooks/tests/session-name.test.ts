@@ -21,11 +21,11 @@ const isReader = (value: unknown): value is Reader => { const fields = fieldsOf(
 
 test('the role is the prefix of the name', () => {
   expect(roleOf('Orch: payments')).toBe('orchestrator')
-  expect(roleOf('Agent: belt-p3')).toBe('agent')
+  expect(roleOf('Agent: belt-p3')).toBe('worker')
   expect(roleOf('Audit: 1712')).toBe('auditor')
   expect(roleOf('Coord: main')).toBe('coordinator')
   expect(roleOf('Orch: claude-orchestrator')).toBe('orchestrator')
-  expect(roleOf('Agent: belt-p3')).toBe('agent')
+  expect(roleOf('Work: belt-p3')).toBe('worker')
   expect(roleOf('Orchestra : x')).toBeNull()
   expect(roleOf('a plain session')).toBeNull()
   expect(roleOf('')).toBeNull()

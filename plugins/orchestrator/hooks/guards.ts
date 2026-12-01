@@ -64,7 +64,7 @@ export function roleLine(role: string, root = ''): string {
   // plugin's checkout names a file the model cannot open.
   switch (role) {
     case 'orchestrator': return 'Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.'
-    case 'agent': return 'Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.'
+    case 'worker': return 'Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.'
     case 'auditor': return `Report not written, or nothing the operator gave you after it: write the one report with what you have read, then go on watching. Work he gave you after the report still in hand: tell him this height and go on; hand over only on his word — ${auditorBrief(root)}.`
     case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
     default: return ''
@@ -483,7 +483,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         return next(e)
       }
       const role = roleOf(name)
-      if (!role || role === 'agent') return next(e)
+      if (!role || role === 'worker') return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
       // Nothing but an agent of its own could wake it. A host that lists no tasks says nothing of them.
@@ -552,7 +552,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       tick.watch = (await ledgerOf()).length > 0 || await fileWanted($, state, Date.now()) || hasOwed(sessionId)
         || await quietly($, async () => onClosedRow($, agents.map(agent => agent.label), await recordsOf()), until, false)
       if (busyNow.length > 0 || tick.watch) armTick($, tick, 0)
-      await logLine($, 'guards', `stop gate: tick ${busyNow.length > 0 || tick.watch ? 'armed' : 'not armed'}: watch ${tick.watch} (${(await ledgerOf()).length} ledger lines), ${busyNow.length} busy agents, pid ${pid}`)
+      await logLine($, 'guards', `stop gate: tick ${busyNow.length > 0 || tick.watch ? 'armed' : 'not armed'}: watch ${tick.watch} (${(await ledgerOf()).length} ledger lines), ${busyNow.length} busy workers, pid ${pid}`)
       // What the pull requests read of each idle agent say its window should show (over, or Ready: done).
       const read: { tty: string; pr: { state: string; ready?: boolean | undefined } }[] = []
       for (const agent of agents) {

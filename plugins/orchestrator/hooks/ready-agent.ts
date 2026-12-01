@@ -26,7 +26,7 @@ export function holdsOf(kept: readonly LedgerLine[], isAgent: (agent: string) =>
  * to be told. `what` is what the pull request did.
  */
 export function agentLine(a: { key: string; what: string; agent: string; session?: string | undefined; holds?: readonly string[]; open?: string; waits?: string }): string {
-  const head = `[module] ${a.key} ${a.what}: its agent ${a.agent}`
+  const head = `[module] ${a.key} ${a.what}: its worker ${a.agent}`
   const holds = a.holds ?? []
   if (holds.length > 0) return `${head} still holds ${holds.join(', ')}; tell it.`
   if (a.open !== undefined) return `${head} left open: ${a.open}.`

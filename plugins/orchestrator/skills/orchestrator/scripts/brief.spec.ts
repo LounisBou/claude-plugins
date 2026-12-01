@@ -204,7 +204,7 @@ test('rotation: the resume brief is printed from the row and git, with the open 
   const brief = readFileSync(path, 'utf8')
   for (const part of ['# app — resume brief for row 2: API: routes\n', 'Branch: `feat/routes`, from `origin/main`, which stood at abc123def456 when this brief was printed; head fed321fed321.',
     'Landed since the base: \n  - fed321f feat: GET routes\n  - 1111111 feat: router\n', 'Uncommitted when printed: \n  - M src/routes.ts\n',
-    'In flight, as the agent stood down said it: POST handler half written, uncommitted\n', 'Last gate: fail at fed321fed321 — two findings\n', `Last report of the agent replaced: \`${report}\`\n`,
+    'In flight, as the worker stood down said it: POST handler half written, uncommitted\n', 'Last gate: fail at fed321fed321 — two findings\n', `Last report of the worker replaced: \`${report}\`\n`,
     `The open items of \`${w.plan}\`, section « ## P2 routes », lines 3–7:\n  - GET\n  - POST\n\n`, 'keep the router\'s error type', 'Tier: standard\n', `**\`${ORCH}\`**`])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
   assert.ok(!brief.includes('pages'))
@@ -216,8 +216,8 @@ test('rotation for an agent gone: nothing of its own, the brief says what git an
   const w = world()
   assert.equal(rotation(w), 0)
   const brief = readFileSync(join(w.briefs, 'routes-r1.md'), 'utf8')
-  for (const part of ['Landed since the base: none\n', 'Uncommitted when printed: none\n', 'In flight, as the agent stood down said it: nothing said', 'Last gate: none recorded\n',
-    'Last report of the agent replaced: none\n', 'the phase brief\'s plan, less what Landed lists.', 'none beyond the phase brief'])
+  for (const part of ['Landed since the base: none\n', 'Uncommitted when printed: none\n', 'In flight, as the worker stood down said it: nothing said', 'Last gate: none recorded\n',
+    'Last report of the worker replaced: none\n', 'the phase brief\'s plan, less what Landed lists.', 'none beyond the phase brief'])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
   writeFileSync(w.plan, '# Phase 2\n\nRoutes.\n')
   assert.equal(rotation(w, '--plan', w.plan), 0)
@@ -481,7 +481,7 @@ test('rotation: a report derived from --out that already exists is refused, nami
   const taken = join(w.briefs, 'report-routes-r1.md')
   writeFileSync(taken, 'report of an older round')
   assert.equal(rotation(w), 2)
-  assert.equal(w.err.join(''), `brief: rotation: ${taken} already exists, and the agent would overwrite it: pass --new-report <a new path>\n`)
+  assert.equal(w.err.join(''), `brief: rotation: ${taken} already exists, and the worker would overwrite it: pass --new-report <a new path>\n`)
   assert.equal(readFileSync(taken, 'utf8'), 'report of an older round')
   const fresh = join(w.briefs, 'report-routes-r2.md')
   assert.equal(rotation(w, '--new-report', fresh), 0)
@@ -493,7 +493,7 @@ test('rotation: a --new-report equal to the replaced agent\'s --report is refuse
   const old = join(w.briefs, 'report-routes.md')
   writeFileSync(old, 'old report')
   assert.equal(rotation(w, '--report', old, '--new-report', old), 2)
-  assert.equal(w.err.join(''), `brief: rotation: ${old} is the report of the agent replaced: pass --new-report <a new path>\n`)
+  assert.equal(w.err.join(''), `brief: rotation: ${old} is the report of the worker replaced: pass --new-report <a new path>\n`)
   writeFileSync(join(w.briefs, 'taken.md'), 'taken')
   assert.equal(rotation(w, '--report', old, '--new-report', join(w.briefs, 'taken.md')), 2)
   assert.match(w.err.join(''), /taken\.md already exists/)
@@ -504,7 +504,7 @@ test('phase: a report derived from --out that already exists is refused, naming 
   const taken = join(w.briefs, 'report-routes.md')
   writeFileSync(taken, 'report of an older round')
   assert.equal(w.phase(), 2)
-  assert.equal(w.err.join(''), `brief: phase: ${taken} already exists, and the agent would overwrite it: pass --report <a new path>\n`)
+  assert.equal(w.err.join(''), `brief: phase: ${taken} already exists, and the worker would overwrite it: pass --report <a new path>\n`)
   assert.equal(readFileSync(taken, 'utf8'), 'report of an older round')
   assert.equal(w.phase('--report', join(w.briefs, 'report-routes-2.md')), 0)
 })

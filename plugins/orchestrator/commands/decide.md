@@ -3,13 +3,13 @@ description: Run a decision round over the open questions
 allowed-tools: Read, Write, Edit, ListAgents, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/dispatch-record.sh:*), Bash(git:*), Bash(gh:*), Bash(ls:*), Bash(date:*), AskUserQuestion
 ---
 
-Run a DECISION ROUND with the user. Use it when an agent has sent a STOP that is the
+Run a DECISION ROUND with the user. Use it when a worker has sent a STOP that is the
 user's to decide, when an entry in the project's register or plan carries a proposed
 owner or a proposed reading, when a review returned an arbitration, or when the user
 says « one question at a time ». The user arbitrates scope; you decide nothing of theirs.
 
 **The operator's time is the scarce thing.** A round is a WAVE: the questions follow one another,
-each ruling relayed to its agent at once. A question never stops the rest of the work
+each ruling relayed to its worker at once. A question never stops the rest of the work
 (`method:lifecycle`, « Questions to the operator »): everything else is launched, verified and
 merged meanwhile.
 
@@ -23,11 +23,11 @@ His answer there is his ruling (step 4). Each question is also written in full i
 
 ## 1. Collect first, then announce the count
 
-Read every pending arbitration before the first question: the agents' STOPs
+Read every pending arbitration before the first question: the workers' STOPs
 (their messages — never answered from your own judgment), the entries marked proposed
 or to ratify in the project's dispatch rows, register and plan, the findings of the last
 review that need an owner. Then verify each item STILL OPEN on its own artifact — the pull
-request's state and merge, the branch head, the file, the agent's last message — and the
+request's state and merge, the branch head, the file, the worker's last message — and the
 premise its question assumes: how the project ships, which branch or environment is the
 target, what that target already holds. A row or a register says what was true when
 written; the user's own merge or close most often settles a question behind it. Collect wide: add the questions the next steps will need from him — a choice the next phase's brief must name, a premise its plan assumes — so that
@@ -63,7 +63,7 @@ with one `ask` call and
 What the question blocks goes on as `method:lifecycle` says, on the recommended option or, for an
 exception it names, waiting. A partial or ambiguous answer gets ONE clarifying line, not a new
 question.
-Everything else goes on: agents' reports and idle notices are acted on as they arrive, and
+Everything else goes on: workers' reports and idle notices are acted on as they arrive, and
 such a turn ends on no wait, the open question waking you with its answer.
 The question stays open in the round, not repeated in later messages. A
 fact that changes a question still to come updates it before it is presented.
@@ -78,7 +78,7 @@ fact that changes a question still to come updates it before it is presented.
    `dispatch-record.sh defer <record> <id>` (a row, its blocker first set to its revisit date, `until <ISO UTC time>`) or `dispatch-record.sh goals <record> defer <G>`
    (a goal) with `--ruling "<his words, dated>"`, never left open as a question; the turn then
    declares `declare_wait({kind: "deferred", blocks: "<n> items"})`, which asks him nothing.
-3. Relay it at once, showing nothing of it, to the agent whose STOP it answers, if any — `SendMessage`,
+3. Relay it at once, showing nothing of it, to the worker whose STOP it answers, if any — `SendMessage`,
    the ruling verbatim, dated (`date -u +%FT%TZ`, pasted), « the operator ruled » — and its
    round entry records the `delivery`.
 4. Launch what the ruling unblocks, then present the next question IN FULL (step 2) at the
@@ -96,12 +96,12 @@ purpose because it is written. Never re-argue a question inside another one.
 
 1. Check every ruling's round entry records its `delivery`, and relay one that does not as step 4 says.
 2. Draw the consequences not yet drawn: briefs amended, directives corrected in the same
-   move, agents relaunched, sessions spawned.
-3. Collect again (step 1): the questions the consequences raise, the agents' STOPs, a
+   move, workers relaunched, sessions spawned.
+3. Collect again (step 1): the questions the consequences raise, the workers' STOPs, a
    premise a launch found false. If any is open and he is still there,
    announce « Wave 2: M questions, back to back. » and present its first question in this
    same turn.
 4. When no question is left: in one short list, each ruling's round entry,
-   which agent was told, what was launched — and the round ends.
+   which worker was told, what was launched — and the round ends.
 
 $ARGUMENTS

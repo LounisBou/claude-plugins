@@ -114,7 +114,7 @@ describe('deadline', () => {
 describe('names', () => {
   it('reads the role and subject of each shape', () => {
     assert.deepEqual(parseSessionName('Orch: billing'), { role: 'orchestrator', subject: 'billing' })
-    assert.deepEqual(parseSessionName('Agent: P3 cache'), { role: 'agent', subject: 'P3 cache' })
+    assert.deepEqual(parseSessionName('Agent: P3 cache'), { role: 'worker', subject: 'P3 cache' })
     assert.equal(parseSessionName('Coord: x')?.role, 'coordinator')
     assert.equal(parseSessionName('Audit: y')?.role, 'auditor')
   })
@@ -146,48 +146,53 @@ describe('names', () => {
     assert.equal(roleOf('Orch: payments'), 'orchestrator')
     assert.equal(roleOf('Coord : main'), 'coordinator')
     assert.equal(roleOf('Audit:x'), 'auditor')
-    assert.equal(roleOf(`Agent: ${'a'.repeat(40)}`), 'agent')
+    assert.equal(roleOf(`Agent: ${'a'.repeat(40)}`), 'worker')
     for (const name of ['Orchestra : x', 'a plain session', ' Orch: x', '', null]) assert.equal(roleOf(name), null, String(name))
   })
 
   it('publishes the shape as data: the roles in a listing\'s order and the subject\'s pattern', () => {
-    assert.equal(NAMES_CONTRACT.version, 1)
-    assert.deepEqual(Object.keys(NAMES_CONTRACT.roles), ['Orch', 'Coord', 'Audit', 'Agent'])
+    assert.equal(NAMES_CONTRACT.version, 2)
+    assert.deepEqual(Object.keys(NAMES_CONTRACT.roles), ['Orch', 'Coord', 'Audit', 'Work'])
     const subject = new RegExp(`^${NAMES_CONTRACT.subject}$`, 'u')
     assert.ok(subject.test('a'.repeat(25)))
     for (const text of ['', ' x', 'x ', 'a'.repeat(26)]) assert.equal(subject.test(text), false, text)
   })
 
-  it('reads a Work: name as an agent\'s, a blank before the colon or not', () => {
-    assert.deepEqual(parseSessionName('Work: P3 cache'), { role: 'agent', subject: 'P3 cache' })
+  it('reads a Work: name as a worker\'s, a blank before the colon or not', () => {
+    assert.deepEqual(parseSessionName('Work: P3 cache'), { role: 'worker', subject: 'P3 cache' })
     assert.deepEqual(parseSessionName('Work : P3 cache'), parseSessionName('Work: P3 cache'))
-    assert.equal(roleOf(`Work: ${'a'.repeat(40)}`), 'agent')
+    assert.equal(roleOf(`Work: ${'a'.repeat(40)}`), 'worker')
     assert.equal(sessionName('Work', 'P3 cache'), 'Work: P3 cache')
     assert.equal(currentSessionName('Work : x'), 'Work: x')
     for (const name of ['Work:x', 'Work: ', 'Worker: x']) assert.equal(parseSessionName(name), null, name)
   })
 
-  it('lists the prefixes read for a role, the written one first', () => {
-    assert.deepEqual(prefixesOf('agent'), ['Agent', 'Work'])
+  it('lists the prefixes read for a role, the written one first, and publishes the former one', () => {
+    assert.deepEqual(prefixesOf('worker'), ['Work', 'Agent'])
     assert.deepEqual(prefixesOf('orchestrator'), ['Orch'])
-    assert.deepEqual(NAMES_CONTRACT.also, { Work: 'agent' })
+    assert.deepEqual(NAMES_CONTRACT.former, { Agent: 'worker' })
   })
 
   it('takes a role\'s prefix off its names alone', () => {
-    assert.equal(withoutPrefix('Agent: x [abc123]', 'agent'), 'x [abc123]')
-    assert.equal(withoutPrefix('Work : x', 'agent'), 'x')
-    for (const name of ['Orch: x', 'x', ' Agent: x']) assert.equal(withoutPrefix(name, 'agent'), name, name)
+    assert.equal(withoutPrefix('Agent: x [abc123]', 'worker'), 'x [abc123]')
+    assert.equal(withoutPrefix('Work : x', 'worker'), 'x')
+    for (const name of ['Orch: x', 'x', ' Agent: x']) assert.equal(withoutPrefix(name, 'worker'), name, name)
   })
 
   it('compares two names of one role and subject as one, whichever prefix each carries', () => {
     assert.equal(comparableName('Work: Demo Bugs'), comparableName('Agent: Demo Bugs'))
-    assert.equal(comparableName('Work : Demo Bugs'), 'Agent: Demo Bugs')
+    assert.equal(comparableName('Agent : Demo Bugs'), 'Work: Demo Bugs')
     for (const name of ['Orch: x', 'a plain session', 'Bugs : demo']) assert.equal(comparableName(name), name, name)
   })
 
-  it('reads the stored role worker as the agent role, any other value as given', () => {
-    assert.equal(currentRole('worker'), 'agent')
-    for (const value of ['agent', 'orchestrator', 'other', 'constructor', '']) assert.equal(currentRole(value), value, value)
+  it('reads the former stored role agent as the worker role, any other value as given', () => {
+    assert.equal(currentRole('agent'), 'worker')
+    for (const value of ['worker', 'orchestrator', 'other', 'constructor', '']) assert.equal(currentRole(value), value, value)
+  })
+
+  it('keeps a former Agent: name as it is, a name being its session\'s address', () => {
+    assert.equal(currentSessionName('Agent : x [abc123]'), 'Agent: x [abc123]')
+    assert.equal(currentSessionName('Agent: x'), 'Agent: x')
   })
 
   it('writes a name of the former shape the current way, its reference kept, any other name as given', () => {

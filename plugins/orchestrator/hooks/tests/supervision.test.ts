@@ -167,8 +167,8 @@ test('two sessions writing at once keep both rows', async () => {
   // can read, overwrite or lose the other's row, whatever the interleaving.
   const { dollar } = fakeDollar()
   await Promise.all([
-    writeSession(dollar, 'first', { role: 'agent', context_percent: 40 }),
-    writeSession(dollar, 'second', { role: 'agent', context_percent: 55 }),
+    writeSession(dollar, 'first', { role: 'worker', context_percent: 40 }),
+    writeSession(dollar, 'second', { role: 'worker', context_percent: 55 }),
   ])
   const rows = await readSessions(dollar)
   expect(rows['sessions/first']?.context_percent).toBe(40)
@@ -177,7 +177,7 @@ test('two sessions writing at once keep both rows', async () => {
 
 test('a session end removes its row, the file with it', async () => {
   const { dollar, files } = fakeDollar()
-  await writeSession(dollar, 'gone', { role: 'agent', context_percent: 10 })
+  await writeSession(dollar, 'gone', { role: 'worker', context_percent: 10 })
   await deleteSession(dollar, 'gone')
   expect((await readSessions(dollar))['sessions/gone']).toBeUndefined()
   expect(files.has(`${SESSIONS}/gone`)).toBe(false)
@@ -186,7 +186,7 @@ test('a session end removes its row, the file with it', async () => {
 test('a patch merges into the row it finds, and the write stamps it', async () => {
   const { dollar } = fakeDollar()
   await writeSession(dollar, 's', {
-    role: 'agent', name: 'Agent: one', context_percent: 30,
+    role: 'worker', name: 'Agent: one', context_percent: 30,
     context_tokens: 30000, window: 100000, model: 'a-model', busy: false,
   })
   await writeSession(dollar, 's', { context_percent: 55 })
@@ -202,7 +202,7 @@ test('a row lives while its host pid does, however long since its last measure',
   const { dollar, files } = fakeDollar({ alive: ['501'] })
   const long = new Date(Date.now() - 5 * 3600000).toISOString()
   await writeSession(dollar, 'waiting', { role: 'orchestrator', pid: '501', updated_at: long })
-  await writeSession(dollar, 'crashed', { role: 'agent', pid: '502', updated_at: new Date().toISOString() })
+  await writeSession(dollar, 'crashed', { role: 'worker', pid: '502', updated_at: new Date().toISOString() })
   files.set(`${SESSIONS}/ended`, '')
   const rows = await readSessions(dollar)
   expect(rows['sessions/waiting']).toBeDefined()
@@ -283,9 +283,9 @@ test('the store reads one listing with each process state and tty, and drops the
   const stale = new Date(Date.now() - 9 * 3600000).toISOString()
   await writeSession(dollar, 'live', { role: 'orchestrator', name: 'Orch: live', pid: '501', tty: '/dev/ttys001' })
   await writeSession(dollar, 'ghost', { role: 'orchestrator', name: 'Orch: ghost', pid: '56717', tty: '/dev/ttys014', updated_at: stale })
-  await writeSession(dollar, 'zombie', { role: 'agent', name: 'Agent: zombie', pid: '602', tty: '/dev/ttys002' })
-  await writeSession(dollar, 'tty-lost', { role: 'agent', name: 'Agent: lost', pid: '603', tty: '/dev/ttys003' })
-  await writeSession(dollar, 'tty-gone', { role: 'agent', name: 'Agent: gone', pid: '604', tty: '/dev/ttys014' })
+  await writeSession(dollar, 'zombie', { role: 'worker', name: 'Agent: zombie', pid: '602', tty: '/dev/ttys002' })
+  await writeSession(dollar, 'tty-lost', { role: 'worker', name: 'Agent: lost', pid: '603', tty: '/dev/ttys003' })
+  await writeSession(dollar, 'tty-gone', { role: 'worker', name: 'Agent: gone', pid: '604', tty: '/dev/ttys014' })
   const rows = await readSessions(dollar)
   expect(Object.keys(rows)).toEqual(['sessions/live'])
   for (const id of ['ghost', 'zombie', 'tty-lost', 'tty-gone']) expect([id, files.has(`${SESSIONS}/${id}`)]).toEqual([id, false])
@@ -293,8 +293,8 @@ test('the store reads one listing with each process state and tty, and drops the
 
 test('a row written before rows carried a pid: older than one hour is dropped, a fresh one kept', async () => {
   const { dollar } = fakeDollar()
-  await writeSession(dollar, 'old', { role: 'agent', updated_at: new Date(Date.now() - 3600000 - 5000).toISOString() })
-  await writeSession(dollar, 'new', { role: 'agent' })
+  await writeSession(dollar, 'old', { role: 'worker', updated_at: new Date(Date.now() - 3600000 - 5000).toISOString() })
+  await writeSession(dollar, 'new', { role: 'worker' })
   const rows = await readSessions(dollar)
   expect(rows['sessions/old']).toBeUndefined()
   expect(rows['sessions/new']).toBeDefined()
@@ -319,7 +319,7 @@ test('an absent, empty or unparseable row file is no row', async () => {
 // file beside it, then one rename, so a reader never meets a row caught mid-write.
 test('the row is written to a temporary file beside it, then renamed into place', async () => {
   const { dollar, files, ran } = fakeDollar()
-  await writeSession(dollar, 's', { role: 'agent', name: 'Agent: one' })
+  await writeSession(dollar, 's', { role: 'worker', name: 'Agent: one' })
   const moves = ran.filter(line => line.startsWith('mv '))
   expect(moves.length).toBe(1)
   expect(new RegExp(`^mv -f ${SESSIONS}/s\\.tmp-\\d+-[0-9a-z]+ ${SESSIONS}/s$`).test(moves[0] ?? '')).toBe(true)
@@ -329,7 +329,7 @@ test('the row is written to a temporary file beside it, then renamed into place'
 
 test('a rename that fails leaves the row as it was, and its temporary file removed', async () => {
   const fx = fakeDollar()
-  await writeSession(fx.dollar, 's', { role: 'agent', name: 'Agent: one' })
+  await writeSession(fx.dollar, 's', { role: 'worker', name: 'Agent: one' })
   const before = fx.files.get(`${SESSIONS}/s`)
   const real = fx.dollar.process.run
   fx.dollar.process.run = async (argv: readonly string[]) => argv[0] === 'mv' ? { exitCode: 1, stdout: '', stderr: 'refused' } : real(argv)
@@ -348,7 +348,7 @@ test('a rename that fails leaves the row as it was, and its temporary file remov
 // and never removed by a reader — removing a writer's temporary file fails its rename.
 test('a temporary file beside the rows is no row, and the read leaves a fresh one in place', async () => {
   const { dollar, files } = fakeDollar({ alive: ['501'] })
-  await writeSession(dollar, 'live', { role: 'agent', name: 'Agent: live', pid: '501' })
+  await writeSession(dollar, 'live', { role: 'worker', name: 'Agent: live', pid: '501' })
   files.set(`${SESSIONS}/live.tmp-1-abcdef`, files.get(`${SESSIONS}/live`)!)
   files.set(`${SESSIONS}/fresh.tmp-2-abcdef`, '')
   const rows = await readSessions(dollar)
@@ -361,7 +361,7 @@ test('a temporary file a killed writer left beside the rows is removed by the ne
   // A process killed between its write and its rename leaves its temporary file: one older than
   // any write takes is no write in flight, and the read removes it, even when the liveness read fails.
   const { dollar, files, mtimes } = fakeDollar({ psFails: 'exit' })
-  await writeSession(dollar, 'live', { role: 'agent', name: 'Agent: live', pid: '501' })
+  await writeSession(dollar, 'live', { role: 'worker', name: 'Agent: live', pid: '501' })
   files.set(`${SESSIONS}/live.tmp-1-dead`, '{}')
   mtimes.set(`${SESSIONS}/live.tmp-1-dead`, Date.now() - STALE_MS - 1000)
   await readSessions(dollar)
@@ -435,7 +435,7 @@ test('the composed register writes the row the gauge just measured', async () =>
   expect(row.window).toBe(100000)
   expect(row.model).toBe('a-model')
   expect(row.busy).toBe(false)
-  expect(row.role).toBe('agent')
+  expect(row.role).toBe('worker')
   expect(row.name).toBe('Agent: belt-p3')
   expect(row.repo).toBe('me/belt')
   expect(row.pid).toBe('501')
@@ -485,7 +485,7 @@ test('a walk that does not finish keeps the name and role the row already had', 
   const row = (await readSessions(fx.dollar))['sessions/s-one']!
   expect(row.context_percent).toBe(61)
   expect(row.name).toBe('Agent: belt-p3')
-  expect(row.role).toBe('agent')
+  expect(row.role).toBe('worker')
 })
 
 test('without a launch name the row is named by the transcript\'s last rename', async () => {
@@ -498,13 +498,13 @@ test('without a launch name the row is named by the transcript\'s last rename', 
   await drive(chains, 'session.measure', fx.dollar, MEASURED)
   const row = (await readSessions(fx.dollar))['sessions/s-one']!
   expect(row.name).toBe('Agent: renamed')
-  expect(row.role).toBe('agent')
+  expect(row.role).toBe('worker')
 })
 
 test('the end handler removes the row through the store', async () => {
   const chains = mounted(register)
   const fx = fakeDollar()
-  await writeSession(fx.dollar, 's-one', { role: 'agent' })
+  await writeSession(fx.dollar, 's-one', { role: 'worker' })
   await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
   expect(fx.files.has(`${SESSIONS}/s-one`)).toBe(false)
   expect((await readSessions(fx.dollar))['sessions/s-one']).toBeUndefined()
@@ -680,7 +680,7 @@ test('a measure writes the session\'s configuration directory and the owner its 
   expect(row?.chain_owner).toBe('tmux:/tmp/tmux-501/orch-a:%0')
 })
 
-test('a session row stored with the role worker reads as an agent\'s, an unknown role as none', () => {
+test('a session row stored with the former role agent reads as a worker\'s, an unknown role as none', () => {
   const read = (role: unknown) => parseSessionRow(JSON.stringify({ role, updated_at: '2026-11-14T10:00:00Z' }))?.role
-  expect([read('worker'), read('agent'), read('boss'), read(7)]).toEqual(['agent', 'agent', null, null])
+  expect([read('worker'), read('agent'), read('boss'), read(7)]).toEqual(['worker', 'worker', null, null])
 })

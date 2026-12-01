@@ -82,7 +82,7 @@ export function makeEvent(event: EventName, at: number, session: string, fields:
 
 /** The role a session's title gives it. */
 export function roleOf(title: string | undefined, spawned = false): string {
-  if (title === undefined) return spawned ? 'agent' : 'other'
+  if (title === undefined) return spawned ? 'worker' : 'other'
   const parsed = parseSessionName(title)
   if (parsed !== null) return parsed.role
   if (/^review/i.test(title)) return 'reviewer'

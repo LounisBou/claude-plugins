@@ -329,6 +329,14 @@ test('a later turn asks again, the first still open: each turn\'s block reads 1 
   expect(stored(files).length).toBe(2)
 })
 
+test('a question stored with its sender under the former role agent reads as a worker\'s', async () => {
+  const { dollar, files } = world()
+  await ask(dollar, FULL)
+  const first = stored(files)[0]!
+  const read = (role: string) => parseAsked(JSON.stringify({ ...first, sender: { ...first.sender, role } }))?.sender.role
+  expect([read('agent'), read('worker'), read('coordinator')]).toEqual(['worker', 'worker', 'coordinator'])
+})
+
 test('an object ask stored is no entry of the relay\'s, and an entry of the relay\'s is no object of ask\'s', async () => {
   const { dollar, files } = world()
   await ask(dollar, FULL)
@@ -353,7 +361,7 @@ for (const [who, me] of [['an agent', ['agent', 'Agent: a1']], ['a session whose
     const { dollar, files, shown } = world({ me: me as [string, string] | null })
     const answer = await ask(dollar, FULL)
     expect(answer.isError).toBe(true)
-    expect(answer.result).toContain('an agent asks the session that launched it')
+    expect(answer.result).toContain('a worker asks the session that launched it')
     expect(stored(files)).toEqual([])
     expect(shown).toEqual([])
   })

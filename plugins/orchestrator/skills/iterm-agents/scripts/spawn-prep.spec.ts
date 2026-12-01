@@ -58,7 +58,7 @@ describe('a spawn prepared from its line', () => {
       [['--keep-tool', 'X', '--drop-tool', 'X'], /'X' is given to both/],
       [['--gate-tokens', '0'], /--gate-tokens must be a positive integer/],
       [['--left-of', 'a', '--right-of', 'b'], /mutually exclusive/],
-      [['--resident', '--successor'], /--resident marks an agent/],
+      [['--resident', '--successor'], /--resident marks a worker/],
       [['--coordinator-successor', '--tier', 'deep'], /--tier is not a coordinator-successor's/],
       [['--coordinator-successor'], /needs --title "Coord: <subject>"/],
       [['--coordinator-successor', '--title', 'Coord:  x'], /the coordinator's title reads/],

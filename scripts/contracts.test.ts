@@ -254,10 +254,10 @@ describe('session names: core owns the shape, the launcher reads it', () => {
     'sys.path.insert(0, sys.argv[1])',
     'import iterm_agent as ia',
     'roles = ia.NAMES["roles"]',
-    'shape = ia.name_shape(*ia.ROLE_WORDS)',
+    'shape = ia.name_shape(*ia.READ_WORDS)',
     'def read(name):',
     '    found = ia.ROLE_PREFIX.match(name)',
-    '    return [roles[found.group(1)] if found else None, shape.match(ia.current_name(name)) is not None, ia.current_name(name)]',
+    '    return [roles[ia.title_role(name)] if found else None, shape.match(ia.current_name(name)) is not None, ia.current_name(name)]',
     'print(json.dumps([read(name) for name in json.loads(sys.argv[2])]))',
   ].join('\n')
   const launcher = (dir: string, names: readonly string[]): unknown =>
@@ -268,6 +268,7 @@ describe('session names: core owns the shape, the launcher reads it', () => {
       'Orch: billing', 'Coord: main', 'Audit: 1712', 'Agent: P3 cache', 'Orch : billing', 'Agent : x',
       `Orch: ${'a'.repeat(25)}`, `Orch: ${'a'.repeat(26)}`, `Agent: ${'é'.repeat(25)}`, 'Orch:x', 'Orch: ', 'Orch:  x',
       'Orch: x ', 'Orch  : x', 'Orchestra : x', ' Orch: x', 'a plain session', '', 'Coord : ops [abc123]',
+      'Work: P3 cache', 'Work : x', 'Work:x',
     ]
     const core = names.map(name => [roleOf(name), parseSessionName(currentSessionName(name)) !== null, currentSessionName(name)])
     assert.deepEqual(launcher(LAUNCHER.replace(/\/[^/]+$/, ''), names), core)
@@ -287,24 +288,24 @@ describe('session names: core owns the shape, the launcher reads it', () => {
     'print(json.dumps([decided(title, sys.argv[2]) for title in json.loads(sys.argv[3])]))',
   ].join('\n')
 
-  it('takes every decision on a Work: title as on an Agent: one', () => {
+  it('takes every decision on a former Agent: title as on a Work: one', () => {
     const clone = mkdtempSync(join(tmpdir(), 'names-clone-'))
     mkdirSync(join(clone, '.git'))
     // An install record of the test's own: with none, no role has a plugin to turn off.
     const config = mkdtempSync(join(tmpdir(), 'names-config-'))
     mkdirSync(join(config, 'plugins'))
     writeFileSync(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'pr-review@x': [] } }))
-    const titles = ['Agent: x', 'Work: x', 'Work : x', 'Orch: x', 'Worker: x']
-    const [agent, work, former, orchestrator, other] = JSON.parse(execFileSync('python3',
+    const titles = ['Work: x', 'Agent: x', 'Agent : x', 'Orch: x', 'Worker: x']
+    const [work, agent, spaced, orchestrator, other] = JSON.parse(execFileSync('python3',
       ['-I', '-c', DECIDED, LAUNCHER.replace(/\/[^/]+$/, ''), clone, JSON.stringify(titles)], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config } })) as Record<string, unknown>[]
-    assert.deepEqual([agent?.['role'], agent?.['launched'], agent?.['keeps_clone'], agent?.['hosts_chain']], ['Agent', true, true, false])
-    assert.match(String(agent?.['command']), /ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000/)
-    assert.match(String(agent?.['command']), /"pr-review@x":false/)
-    assert.deepEqual(work, { ...agent, current: 'Work: x' })
-    assert.deepEqual([former?.['role'], former?.['current'], former?.['keeps_clone'], former?.['hosts_chain']], ['Agent', 'Work: x', true, false])
+    assert.deepEqual([work?.['role'], work?.['launched'], work?.['keeps_clone'], work?.['hosts_chain']], ['Work', true, true, false])
+    assert.match(String(work?.['command']), /ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000/)
+    assert.match(String(work?.['command']), /"pr-review@x":false/)
+    assert.deepEqual(agent, { ...work, current: 'Agent: x' })
+    assert.deepEqual([spaced?.['role'], spaced?.['current'], spaced?.['keeps_clone'], spaced?.['hosts_chain']], ['Work', 'Agent: x', true, false])
     assert.deepEqual([orchestrator?.['keeps_clone'], orchestrator?.['hosts_chain']], [false, true])
     assert.deepEqual([other?.['role'], other?.['launched'], other?.['keeps_clone'], other?.['hosts_chain']], ['', false, false, true])
-    assert.deepEqual(titles.map(title => roleOf(title) === 'agent'), [true, true, true, false, false])
+    assert.deepEqual(titles.map(title => roleOf(title) === 'worker'), [true, true, true, false, false])
     rmSync(clone, { recursive: true, force: true })
     rmSync(config, { recursive: true, force: true })
   })
@@ -328,26 +329,26 @@ describe('session names: core owns the shape, the launcher reads it', () => {
     return { plugin, scripts }
   }
 
-  it('reads the second prefixes from core\'s data, not from a word of its own', () => {
-    const { plugin, scripts } = launcherTree({ ...NAMES_CONTRACT, also: { Temp: 'agent' } })
+  it('reads the former prefixes from core\'s data, not from a word of its own', () => {
+    const { plugin, scripts } = launcherTree({ ...NAMES_CONTRACT, former: { Temp: 'worker' } })
     const script = [
       'import json, sys',
       'sys.path.insert(0, sys.argv[1])',
       'import iterm_agent as ia',
-      'print(json.dumps([[ia.title_role(t) == ia.AGENT, ia.title_role(t), ia.TITLE_SHAPE.match(t) is not None, ia.current_name(t)] for t in json.loads(sys.argv[2])]))',
+      'print(json.dumps([[ia.title_role(t) == ia.WORKER, ia.title_role(t), ia.TITLE_SHAPE.match(t) is not None, ia.current_name(t)] for t in json.loads(sys.argv[2])]))',
     ].join('\n')
-    assert.deepEqual(JSON.parse(execFileSync('python3', ['-I', '-c', script, scripts, JSON.stringify(['Temp: ab', 'Temp : ab', 'Work: ab'])], { encoding: 'utf8' })), [
-      [true, 'Agent', true, 'Temp: ab'], [true, 'Agent', false, 'Temp: ab'], [false, '', false, 'Work: ab'],
+    assert.deepEqual(JSON.parse(execFileSync('python3', ['-I', '-c', script, scripts, JSON.stringify(['Temp: ab', 'Temp : ab', 'Agent: ab'])], { encoding: 'utf8' })), [
+      [true, 'Work', true, 'Temp: ab'], [true, 'Work', false, 'Temp: ab'], [false, '', false, 'Agent: ab'],
     ])
     rmSync(plugin, { recursive: true, force: true })
   })
 
   it('takes the roles and the subject from core\'s data, not from a copy of its own', () => {
-    const roles = { Lead: 'orchestrator', Desk: 'coordinator', Check: 'auditor', Hand: 'agent' }
+    const roles = { Lead: 'orchestrator', Desk: 'coordinator', Check: 'auditor', Hand: 'worker' }
     assert.deepEqual(Object.values(roles).sort(), Object.values(NAMES_CONTRACT.roles).sort())
     const { plugin, scripts } = launcherTree({ ...NAMES_CONTRACT, roles, subject: '\\S{1,3}' })
     assert.deepEqual(launcher(scripts, ['Lead: abc', 'Hand : ab', 'Desk: abcd', 'Orch: abc']), [
-      ['orchestrator', true, 'Lead: abc'], ['agent', true, 'Hand: ab'], ['coordinator', false, 'Desk: abcd'], [null, false, 'Orch: abc'],
+      ['orchestrator', true, 'Lead: abc'], ['worker', true, 'Hand: ab'], ['coordinator', false, 'Desk: abcd'], [null, false, 'Orch: abc'],
     ])
     rmSync(plugin, { recursive: true, force: true })
   })

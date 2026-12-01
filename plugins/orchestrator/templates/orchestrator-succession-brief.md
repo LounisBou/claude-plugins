@@ -4,7 +4,7 @@
 
 # Instructions
 
-You are the SUCCESSOR ORCHESTRATOR of `{{PREDECESSOR_NAME_PATTERN}}`. `succession.sh takeover` printed this text from the state, read live at this run: the pull requests, rows, agents and questions below are verified; do not read them again. No other file is read for the takeover.
+You are the SUCCESSOR ORCHESTRATOR of `{{PREDECESSOR_NAME_PATTERN}}`. `succession.sh takeover` printed this text from the state, read live at this run: the pull requests, rows, workers and questions below are verified; do not read them again. No other file is read for the takeover.
 
 Every script below is in `{{SCRIPTS}}`, the copy this takeover ran from. A path your predecessor gave is its older version: run the takeover again from your own base directory before anything else.
 
@@ -18,8 +18,8 @@ Every script below is in `{{SCRIPTS}}`, the copy this takeover ran from. A path 
    ```
    Where the host refuses it, message the predecessor « call mcp__orchestrator__end_session », prove its end with `verify --tty` failing, and tell the operator in one line its tab holds only a shell. Show him verbatim what any `conversation:` section leaves pending: questions, commands, explanations.
 2. The questions below, each by its entry, `<id>.json` in the `round/` of `{{DATA_DIR}}`: leave the open ones, apply each answer, and ask again, verbatim, each withdrawn one whose reason names no answer and whose premise still stands: one `ask` per turn, so the first at the end of this turn, the others each after his answer.
-3. Errors read (principle 9 of your skill), then announce in one message: state inherited, predecessor closed, the open rows with no agent, the questions kept or asked again, the Project line's `goals met=m/n open: …`. {{TURN_END}}{{HOME_STEP}}
-4. {{DISPATCH_WHEN}} every open row with no agent that the phase rules allow, dependent ones stacked: each READY NOT STARTED, each NO OWNER once its blocker is set; DISPATCHED, NO LIVE AGENT after reading its pull request. A `blocked:` row waits on its blocker; a « next step » naming several rows is a stack to open, not a queue. The open rows below are the work, each at level 1.
+3. Errors read (principle 9 of your skill), then announce in one message: state inherited, predecessor closed, the open rows with no worker, the questions kept or asked again, the Project line's `goals met=m/n open: …`. {{TURN_END}}{{HOME_STEP}}
+4. {{DISPATCH_WHEN}} every open row with no worker that the phase rules allow, dependent ones stacked: each READY NOT STARTED, each NO OWNER once its blocker is set; DISPATCHED, NO LIVE WORKER after reading its pull request. A `blocked:` row waits on its blocker; a « next step » naming several rows is a stack to open, not a queue. The open rows below are the work, at level 1.
 
 # Source
 
@@ -30,7 +30,7 @@ A judgment on a row is its note, his words in it named by their round entry or t
 - Rows open (id, label, what remains): {{LIVE_ROWS}}
 - Row owners: {{LIVE_OWNERS}}
 - Pull requests open (number, head, where each stands): {{LIVE_PULL_REQUESTS}}
-- Agents running (name and reference, brief path): {{LIVE_AGENTS}}
+- Workers running (name and reference, brief path): {{LIVE_AGENTS}}
 - The operator's open questions, each verbatim (its `Question i of N` block whole), with its round entry id, or `none`: {{LIVE_OPEN_QUESTIONS}}
 - Questions the operator answered, still to apply (round entry, subject: his letter or first sentence; his words are in that entry, read only if the item needs them): {{LIVE_ANSWERED?}}
 - Questions withdrawn, to ask again under step 2 (round entry, reason, question verbatim), or `none`: {{LIVE_REASK}}

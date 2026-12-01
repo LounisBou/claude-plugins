@@ -187,7 +187,7 @@ async function openAsked($: Held): Promise<{ id: string; blocks: string }[]> {
 export const RECORD_READ_MS = 5000
 
 // What a done or a deferred wait is declared with instead when the session waits on its own work.
-export const DECLARE_NOTHING = ' If you are waiting on an agent, a command or a monitor you started, declare nothing: '
+export const DECLARE_NOTHING = ' If you are waiting on a worker, a command or a monitor you started, declare nothing: '
   + 'it wakes you by itself when it ends or answers.'
 
 // What the orchestrator's dispatch record and the goals beside it still hold against a done or a
@@ -290,7 +290,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           + '`operator` (a question the operator must answer; blocks: what it blocks; urgent: true to have it presented at once), '
           + '`done` (every goal met or ruled out), `deferred` (only work the operator deferred is left; blocks: « <n> items »), '
           + '`stopped` (the operator ordered this session to stop; blocks: his words and their time). '
-          + 'A command, monitor, subagent or agent you started wakes you by itself: declare nothing for it. '
+          + 'A command, monitor, subagent or worker you started wakes you by itself: declare nothing for it. '
           + 'An `operator` wait waits on the questions this session asked with `ask`.',
         inputSchema: {
           type: 'object',

@@ -70,7 +70,7 @@ export async function reviewersOf($: Held, pr: number): Promise<{ agent: string;
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
     const held = parseSessionRow(await readOf($, `${store}/sessions/${entry.name}`))
     const agent = (held?.name ?? '').replace(REFERENCED, '').trim()
-    if (held?.role !== 'agent' || agent === '' || found.has(agent)) continue
+    if (held?.role !== 'worker' || agent === '' || found.has(agent)) continue
     const read = await readingOfAgent(agent, prompts, files, path => readOf($, path))
     if (read !== null && read.pr === pr) found.set(agent, read)
   }

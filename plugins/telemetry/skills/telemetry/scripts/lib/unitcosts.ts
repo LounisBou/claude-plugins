@@ -196,18 +196,18 @@ export class UnitCosts {
     })
   }
 
-  /** Sessions of the role `agent`, by day then `tier/effort`. */
+  /** Sessions of the role `worker`, by day then `tier/effort`. */
   private sessionCells(): { cells: Map<string, Map<string, Cell>>; partial: Map<string, number> } {
     const days = new Map<string, Map<string, Cell>>()
     const partial = new Map<string, number>()
     for (const key of this.partial) {
       const [day = '', session = ''] = key.split('|')
-      if (this.facts.get(session)?.role === 'agent') partial.set(day, (partial.get(day) ?? 0) + 1)
+      if (this.facts.get(session)?.role === 'worker') partial.set(day, (partial.get(day) ?? 0) + 1)
     }
     for (const [key, cost] of this.spent) {
       const [day = '', session = ''] = key.split('|')
       const facts = this.facts.get(session)
-      if (facts?.role !== 'agent' || this.partial.has(key)) continue
+      if (facts?.role !== 'worker' || this.partial.has(key)) continue
       const cells = days.get(day) ?? new Map<string, Cell>()
       days.set(day, cells)
       const cell = `${facts.tier ?? UNKNOWN}/${facts.effort ?? UNKNOWN}`

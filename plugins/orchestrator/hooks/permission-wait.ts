@@ -139,7 +139,7 @@ async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: numbe
   let who = 'this session'
   const told = await withDeadline(async (signal: AbortSignal) => {
     const self = await selfOf($, await $.session.id())
-    if (!self.name || roleOf(self.name) !== 'agent') return
+    if (!self.name || roleOf(self.name) !== 'worker') return
     who = self.name
     if (!reminder) {
       let due = true

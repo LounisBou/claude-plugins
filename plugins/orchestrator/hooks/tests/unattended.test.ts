@@ -103,7 +103,7 @@ test('an open pull request of the record with no live agent or a stale wait is u
   const reading = await readUnattended(dollar, 's-orch', NOW)
   expect(reading?.list.map(u => u.pr)).toEqual([8, 9])
   expect(reading?.unread).toEqual([])
-  expect(reading?.line).toBe('En anomalie : acme/app#8 (sans agent depuis 2026-11-14T10:00Z), acme/app#9 (sans agent depuis 2026-11-14T10:50Z)')
+  expect(reading?.line).toBe('En anomalie : acme/app#8 (sans worker depuis 2026-11-14T10:00Z), acme/app#9 (sans worker depuis 2026-11-14T10:50Z)')
 })
 
 test('a pull request whose line names a reviewer since closed is attended while the implementer put on it before still runs', async () => {
@@ -127,7 +127,7 @@ test('a pull request no agent holds is told apart: Ready and On Hold wait on the
   expect(reading?.list.map(u => [u.pr, u.waits?.why])).toEqual([[8, 'hold'], [9, 'ready'], [11, undefined]])
   expect(reading?.line).toBe([
     'Attend ton geste : acme/app#8 (en pause), acme/app#9 (Ready)',
-    'En anomalie : acme/app#11 (sans agent depuis 2026-11-11T08:00Z)',
+    'En anomalie : acme/app#11 (sans worker depuis 2026-11-11T08:00Z)',
   ].join('\n'))
 })
 
@@ -235,7 +235,7 @@ test('only the pull requests its own record has a line for are its: one another 
   own.files.set(RECORD, [line(4, 'working', { agent: 'Agent: four' }), line(5, 'working', { agent: 'Agent: five' })].join('\n') + '\n')
   const reading = await readUnattended(own.dollar, 's-orch', NOW)
   expect(reading?.list.map(u => u.pr)).toEqual([4, 5])
-  expect(reading?.line).toBe('En anomalie : acme/app#4 (sans agent depuis 2026-11-14T10:50Z), acme/app#5 (sans agent depuis 2026-11-14T10:50Z)')
+  expect(reading?.line).toBe('En anomalie : acme/app#4 (sans worker depuis 2026-11-14T10:50Z), acme/app#5 (sans worker depuis 2026-11-14T10:50Z)')
 })
 
 test('only the repositories of the session\'s dispatch record are read, never its checkout\'s own', async () => {
@@ -301,7 +301,7 @@ const readyRecord = (rows: object[]) => `${rows.map(r => JSON.stringify(r)).join
 const ROW = (id: number, label: string, more: Record<string, unknown> = {}) => ({ id, state: 'open', label, blocker: 'none', ...more })
 const READY_ROWS = [
   ROW(21, 'IDLEWORK: nobody on it'),
-  ROW(22, 'FIVEWORK: its agent runs', { agent: 'Agent: fivework' }),
+  ROW(22, 'FIVEWORK: its worker runs', { agent: 'Agent: fivework' }),
   ROW(23, 'LATERWORK: waits', { blocker: 'row 4 closed' }),
   ROW(24, 'PUTOFF: deferred', { deferred: 'later, 2026-11-14' }),
   ROW(25, 'SEVEN: its pull request is open', { agent: 'Agent: seven' }),
@@ -312,12 +312,12 @@ test('an open row with blocker none, no live agent and no open pull request is r
   const { dollar, files } = world()
   files.set(RECORD, readyRecord(READY_ROWS))
   const reading = await readUnattended(dollar, 's-orch', NOW)
-  expect(reading?.ready).toEqual([{ id: 21, keyword: 'IDLEWORK', subject: 'nobody on it' }, { id: 22, keyword: 'FIVEWORK', subject: 'its agent runs' }])
-  expect(reading?.readyLine).toBe('Sujets prêts sans agent : nobody on it (ligne 21) ; its agent runs (ligne 22)')
+  expect(reading?.ready).toEqual([{ id: 21, keyword: 'IDLEWORK', subject: 'nobody on it' }, { id: 22, keyword: 'FIVEWORK', subject: 'its worker runs' }])
+  expect(reading?.readyLine).toBe('Sujets prêts sans worker : nobody on it (ligne 21) ; its worker runs (ligne 22)')
   // The agent of the second row is running: the launcher's listing says it so.
   const { dollar: running, files: again } = world({ launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: fivework | Agent: fivework' })
   again.set(RECORD, readyRecord(READY_ROWS))
-  expect((await readUnattended(running, 's-orch', NOW))?.readyLine).toBe('Sujets prêts sans agent : nobody on it (ligne 21)')
+  expect((await readUnattended(running, 's-orch', NOW))?.readyLine).toBe('Sujets prêts sans worker : nobody on it (ligne 21)')
 })
 
 test('a row whose until time has passed is ready, one before it is not; a measure is never ready', async () => {
@@ -332,10 +332,10 @@ test('a row whose until time has passed is ready, one before it is not; a measur
 })
 
 const DEFECT = (id: number, label: string, more: Record<string, unknown> = {}) => ROW(id, label, { class: 'defect', blocker: 'measure the cause', ...more })
-const DEFECTS_SAID = 'Défauts sans agent ni date : '
+const DEFECTS_SAID = 'Défauts sans worker ni date : '
 
 test('the reading names the open defect rows with no live agent and no date, whatever blocker parks them', async () => {
-  const rows = [DEFECT(41, 'PARKED: nobody on it'), DEFECT(42, 'HELD: its agent runs', { agent: 'Agent: held' }), DEFECT(43, 'DATED: in service', { blocker: 'until 2026-11-14T12:00:00Z' }), ROW(44, 'FEATURE: no defect', { blocker: 'measure the load' })]
+  const rows = [DEFECT(41, 'PARKED: nobody on it'), DEFECT(42, 'HELD: its worker runs', { agent: 'Agent: held' }), DEFECT(43, 'DATED: in service', { blocker: 'until 2026-11-14T12:00:00Z' }), ROW(44, 'FEATURE: no defect', { blocker: 'measure the load' })]
   // No row is ready here: the launcher's listing is read for the defect rows alone.
   const { dollar, files } = world({ launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: held | Agent: held' })
   files.set(RECORD, readyRecord(rows))
@@ -404,7 +404,7 @@ test('the turn end leaves the ready rows beside the unattended pull requests for
   const first = await handlers['prompt.submit'](dollar, { text: 'go', context: ['before'] })
   expect(first.context?.[0]).toBe('before')
   expect(first.context?.[1]).toContain('En anomalie : acme/app#8')
-  expect(first.context?.slice(2)).toEqual(['Sujets prêts sans agent : nobody on it (ligne 21)'])
+  expect(first.context?.slice(2)).toEqual(['Sujets prêts sans worker : nobody on it (ligne 21)'])
   expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toBe(undefined)
   // Nothing ready, nothing unattended: no line at all.
   const { dollar: quiet } = world({ forge: { 'acme/app': JSON.stringify([{ number: 7 }, { number: 6 }]) } })
@@ -417,7 +417,7 @@ test('a change of one of the two lines says that line alone at the next prompt',
   const first = world({ forge: labelled({ 9: ['Ready'] }, [7, 8, 6, 9, 10, 11]), extra: [ELEVEN] })
   await handlers['turn.complete'](first.dollar, { reason: 'answer' })
   const said = (await handlers['prompt.submit'](first.dollar, { text: 'go' })).context
-  expect(said).toEqual(['Attend ton geste : acme/app#9 (Ready)', 'En anomalie : acme/app#8 (sans agent depuis 2026-11-14T10:00Z), acme/app#11 (sans agent depuis 2026-11-11T08:00Z)'])
+  expect(said).toEqual(['Attend ton geste : acme/app#9 (Ready)', 'En anomalie : acme/app#8 (sans worker depuis 2026-11-14T10:00Z), acme/app#11 (sans worker depuis 2026-11-11T08:00Z)'])
   // A new Ready pull request: the anomaly line, unchanged, is not told again.
   const next = world({ forge: labelled({ 9: ['Ready'], 12: ['Ready'] }, [7, 8, 6, 9, 10, 11, 12]), extra: [ELEVEN, line(12, 'working', { agent: 'Agent: twelve' })] })
   await handlers['turn.complete'](next.dollar, { reason: 'answer' })
@@ -499,7 +499,7 @@ test('a changed line is said without the lines that did not change: the ready ro
   }
   expect((await turn())?.length).toBe(1)
   files.set(RECORD, `${files.get(RECORD)}${JSON.stringify(READY_ROWS[0])}\n`)
-  expect(await turn()).toEqual(['Sujets prêts sans agent : nobody on it (ligne 21)'])
+  expect(await turn()).toEqual(['Sujets prêts sans worker : nobody on it (ligne 21)'])
 })
 
 test('a line no prompt has said yet is kept across turn ends, while it still holds, beside what changed since', async () => {
@@ -512,7 +512,7 @@ test('a line no prompt has said yet is kept across turn ends, while it still hol
   const said = (await handlers['prompt.submit'](dollar, { text: 'go' })).context
   expect(said?.length).toBe(2)
   expect(said?.[0]).toContain('En anomalie : acme/app#8')
-  expect(said?.[1]).toBe('Sujets prêts sans agent : nobody on it (ligne 21)')
+  expect(said?.[1]).toBe('Sujets prêts sans worker : nobody on it (ligne 21)')
   // A line that stopped holding before its prompt is not said.
   const { dollar: quiet } = world({ forge: { 'acme/app': JSON.stringify([{ number: 7 }, { number: 6 }]) } })
   await handlers['turn.complete'](dollar, { reason: 'answer' })
@@ -572,7 +572,7 @@ test('declare_wait refuses done and deferred while a pull request is unattended,
   const { dollar: unread, files: unreadFiles } = world({ forge: { 'acme/app': null } })
   closed(unreadFiles)
   expect((await declare(unread, { kind: 'done' })).isError).toBe(undefined)
-  expect(unattendedRefusal('En anomalie : x#1 (sans agent depuis ?)')).toContain('dispatch-record.sh pr <record>')
+  expect(unattendedRefusal('En anomalie : x#1 (sans worker depuis ?)')).toContain('dispatch-record.sh pr <record>')
 })
 
 const closedRows = (files: Map<string, string>) => files.set(RECORD, (files.get(RECORD) ?? '').replace('"state":"open"', '"state":"closed"'))
@@ -651,7 +651,7 @@ test('an operator wait is refused while a row is ready with nobody on it, naming
   for (const input of [{ kind: 'operator', blocks: 'merges acme/app#9; then rows 6 and 11' }, { kind: 'operator' }, { kind: 'operator', blocks: 'the merge', urgent: true }]) {
     const refused = await declare(dollar, input)
     expect(refused.isError).toBe(true)
-    expect(refused.result).toContain('Sujets prêts sans agent : first stacked row (ligne 6) ; second stacked row (ligne 11)')
+    expect(refused.result).toContain('Sujets prêts sans worker : first stacked row (ligne 6) ; second stacked row (ligne 11)')
     expect(refused.result).toContain('Dispatch them now, stacked on the branch heads they need: a merge is never awaited')
     expect(refused.result).toContain('dispatch-record.sh blocker <id> "measure …"')
     expect(declarations.current()).toBe(null)
@@ -675,7 +675,7 @@ test('an operator wait is taken once no row is ready: an agent runs on it, a mea
   }
   expect(await taken([ROW(6, 'SIX: nobody on it')])).toBe(false)
   // An agent the launcher lists running holds the row.
-  expect(await taken([ROW(6, 'SIX: its agent runs', { agent: 'Agent: six' })], 'w1/t1 | /dev/ttys001 | ✳ Agent: six | Agent: six')).toBe(true)
+  expect(await taken([ROW(6, 'SIX: its worker runs', { agent: 'Agent: six' })], 'w1/t1 | /dev/ttys001 | ✳ Agent: six | Agent: six')).toBe(true)
   // A blocker the row carries: a measure never falls, an until still to come, a row another closes.
   expect(await taken([ROW(6, 'SIX: waits on a measure', { blocker: 'measure p95 under 300 ms' })])).toBe(true)
   expect(await taken([ROW(6, 'SIX: waits on a date', { blocker: 'until 2999-01-01T00:00:00Z' })])).toBe(true)
@@ -813,7 +813,7 @@ test('the successor of a held succession is told no line at its next prompt, its
   expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toBe(undefined)
   files.delete(`${MODULE}/succession/Orch: app.hold.json`)
   const said: readonly string[] = (await handlers['prompt.submit'](dollar, { text: 'go' })).context ?? []
-  expect(said.filter(text => text.startsWith('Sujets prêts sans agent : ')).length).toBe(1)
+  expect(said.filter(text => text.startsWith('Sujets prêts sans worker : ')).length).toBe(1)
   expect(said.filter(text => text.startsWith(DEFECTS_SAID)).length).toBe(1)
 })
 
@@ -825,5 +825,5 @@ test('under his hold, the predecessor that keeps the orchestration is still told
   standDown(files)
   const flight = `${MODULE}/succession/Orch: app.flight.json`
   files.set(flight, files.get(flight)!.replace('"s-predecessor"', '"s-orch"'))
-  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toContain('Sujets prêts sans agent : nobody on it (ligne 21)')
+  expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toContain('Sujets prêts sans worker : nobody on it (ligne 21)')
 })

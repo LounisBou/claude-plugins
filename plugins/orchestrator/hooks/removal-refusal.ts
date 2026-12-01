@@ -55,7 +55,7 @@ type Reader = Host<'plugin' | 'env' | 'fs' | 'process' | 'session'>
 async function spawnedAgent($: Reader): Promise<string | null> {
   if (!(await $.env.get('ORCHESTRATOR_SPAWNED'))) return null
   const { name } = await selfOf($, await $.session.id())
-  return roleOf(name) === 'agent' ? name : null
+  return roleOf(name) === 'worker' ? name : null
 }
 
 /**
