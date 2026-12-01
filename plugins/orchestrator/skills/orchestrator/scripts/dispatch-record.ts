@@ -744,7 +744,7 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
  * A row still open, as a successor reads it: deferred with the ruling it waits on, or open; then
  * its blocker when it waits on something, its note of judgment, and the verdict line of its review.
  */
-export function openLine(row: Row): string {
+export function openLine(row: Row, short = false): string {
   const line = truthy(row['deferred'])
     ? `deferred=${text(row['id'])} label=${text(row['label'])} ruling=${text(row['deferred'])}`
     : `open=${text(row['id'])} label=${text(row['label'])}`
@@ -752,7 +752,8 @@ export function openLine(row: Row): string {
   const agent = typeof row['agent'] === 'string' && row['agent'] !== '' ? ` agent=${row['agent']}` : ''
   const note = typeof row['note'] === 'string' && row['note'] !== '' ? ` note=${row['note']}` : ''
   const v = field(row['review'], 'verdict')
-  const verdict = truthy(v) ? ` verdict=${text(field(v, 'result'))}@${text(field(v, 'head')).slice(0, 7)} — ${text(field(v, 'words'))} — findings=${text(or(field(v, 'findings'), 'none'))}` : ''
+  // Short, as a takeover prints it: the verdict's result at its head; its words and findings stay in the record.
+  const verdict = !truthy(v) ? '' : short ? ` verdict=${text(field(v, 'result'))}@${text(field(v, 'head')).slice(0, 7)}` : ` verdict=${text(field(v, 'result'))}@${text(field(v, 'head')).slice(0, 7)} — ${text(field(v, 'words'))} — findings=${text(or(field(v, 'findings'), 'none'))}`
   return `${line}${blocker}${agent}${note}${verdict}`
 }
 
@@ -815,7 +816,7 @@ export function summaryLines(recorded: readonly Row[]): string[] {
     for (const pair of groupBy(g, keyOf).filter(p => p.length >= 3)) lines.push(`promote=${text(pair[0]?.['class'])} ${keyOf(pair[0] ?? {}).replace(/^pair=/, '')}`)
   }
   // The rows still open are work: deferred, in flight, or lost. A successor reads them as such.
-  lines.push(...rows.filter(isOpen).map(openLine))
+  lines.push(...rows.filter(isOpen).map(row => openLine(row)))
   return lines
 }
 
@@ -855,7 +856,7 @@ function summary(ctx: Context, args: readonly string[]): void {
     for (const gone of ids.filter(i => !open.some(row => row['id'] === i))) warn(ctx, `summary: row ${gone} is not open in ${ctx.record}`)
     return
   }
-  for (const line of onlyOpen ? open.map(openLine) : summaryLines(rows)) say(ctx, line)
+  for (const line of onlyOpen ? open.map(row => openLine(row)) : summaryLines(rows)) say(ctx, line)
 }
 
 async function goals(ctx: Context, args: readonly string[]): Promise<void> {

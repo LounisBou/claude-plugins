@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { main as recordMain } from './dispatch-record.ts'
+import { main as recordMain, openLine } from './dispatch-record.ts'
 import { flightPath, holdPath, parseHold } from '../../../hooks/succession-hold.ts'
 import type { Sent } from './lib/operator-words.ts'
 import { agentLine, answerMeaning, briefOf, closeVerb, filePrs, HOME_STEP, STAY_TURN, movesHome, deckOpen, fallOf, carryTodos, fill, homePanes, homeAgentsOf, liveAgents, main, notInstalled, objectiveOf, oneLine, openRows, ownersOf, parseArgs, parseList, projectOf, projectSheet, readyNote, roundOpen, roundSettled, rowLines, rowOfBrief, takeOwnership, TEMPLATE, todoStray, toApply, withHomeAgents, type Artifacts, type HomePane, type ListedRow, type LiveAgent } from './succession.ts'
@@ -1416,4 +1416,20 @@ test('a flight landed on another tty than the takeover\'s leaves the hold refusi
   held(w, { ...FLIGHT, from: '/dev/ttys001', landed: true }).say('s-a', 'hold', 'stop')
   assert.equal(w.run('--tty', '/dev/ttys009'), 3)
   assert.equal(w.text(), '')
+})
+
+// Seen 2026-12-01: 27 open rows printed whole made 20,065 of a takeover brief's 28,383 characters.
+test('an open row prints on one short line: label, blocker and note cut, the verdict its result at its head; the row stays whole for its owners', () => {
+  const label = `LONG: ${'l'.repeat(300)}`
+  const blocker = `measure ${'b'.repeat(300)}`
+  const note = `judged ${'n'.repeat(150)}`
+  const review = { verdict: { result: 'pass', head: 'abcdef1234', words: 'r1 at abcdef1: every mutant falls', findings: '/x/review-index.md' } }
+  const [row] = openRows([{ id: 9, label, state: 'open', blocker, agent: 'Agent: long', note, review }])
+  assert.ok((row?.line.length ?? 0) <= 360, `line of ${row?.line.length}`)
+  assert.match(row?.line ?? '', /^open=9 label=LONG: l+… blocker=measure b+… agent=Agent: long note=judged n+… verdict=pass@abcdef1$/)
+  assert.equal(row?.label, label)
+  assert.equal(row?.blocker, blocker)
+  assert.equal(row?.note, note)
+  assert.match(ownersOf({ rows: row === undefined ? [] : [row], prs: [], agents: [], questions: [] }, () => 'standing')[0] ?? '', /^.+ \(9\): blocked: measure b{40,60}…$/)
+  assert.ok(openLine({ id: 9, label, state: 'open', review }).endsWith('— r1 at abcdef1: every mutant falls — findings=/x/review-index.md'), 'the record\'s own summary keeps the verdict whole')
 })
