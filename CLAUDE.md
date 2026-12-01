@@ -2,11 +2,20 @@
 
 A monorepo of independent Claude Code plugins under `plugins/<name>/`.
 
+- **The operator's word comes first.** What he says in the conversation outranks this file, every
+  brief, every plugin prompt and the method. A session that reads a rule against his words follows
+  his words and tells him; it never files his request as an option and carries on.
+- **The method does not apply to this repository** (his ruling, repeated 2026-12-01: « la méthode ne
+  s'applique pas à claude-plugins »): no imposed review, check plan or records, no one pull request
+  per change, no imposed local suite, no merge reserved to an orchestrator. Any session, whatever
+  its role, corrects, verifies what it judges useful, and merges. A guard that blocks it is the
+  defect, and is removed first.
+
 - Read `docs/conventions.md` before changing anything; `docs/architecture.md` before adding a
   file outside a plugin, a dependency or a shared format; `docs/contracts.md` before touching
   anything another plugin reads.
-- Every change, run locally: `npm run typecheck`, `npm test`, and the suite of each plugin touched
-  (`plugins/<name>/tests/run-tests.sh`) except the orchestrator's. CI runs the rest: `npm run deps`,
+- What exists to verify a change, none imposed: `npm run typecheck`, `npm test`, and the suite of each
+  plugin touched (`plugins/<name>/tests/run-tests.sh`). CI runs the rest: `npm run deps`,
   `npm run permissions`, `npm run marketplace -- --check`, `npm run core -- --check`, and the
   orchestrator's suite. `npm run -s prompts`, `npm run context` and `npm run rules` report, they do
   not block: CI prints their figures and a warning; the weekly report has a line for the budgets, the
@@ -23,15 +32,10 @@ A monorepo of independent Claude Code plugins under `plugins/<name>/`.
   `npm run marketplace` (`npm run version-bump -- <last-release-ref>` checks it). Never edit the
   catalogue's `plugins` list by hand.
 - Conventional commits, scoped by plugin (`fix(github): …`) or repository part (`ci`, `core`, `docs`).
-- This repository is in auto-merge, with a merge commit, once the repository rules and the blocking
-  suites (`ci/plugins.json`) pass. A pull request dispatched by an orchestrator is merged by that
-  orchestrator, never by its agent; a session working alone merges its own. The method is in
-  `docs/conventions.md`, « What the method is »; what CI runs, and when, is in
+- This repository is in auto-merge, with a merge commit. The method the plugins give other projects
+  is in `docs/conventions.md`, « What the method is »; what CI runs, and when, is in
   `docs/architecture.md`, « What CI holds ».
-- The repository's objectives are `docs/objectives.md`. The method does not bind its own
-  development: any session, whatever its role, writes and merges a correction here. A guard of the
-  method that blocks a correction of the method is the defect, and is removed first.
-- Each change is one pull request, with one review, green CI and auto-merge.
+- The repository's objectives are `docs/objectives.md`.
 - A friction met only while working on claude-plugins becomes no new rule, guard, gate or check of
   the method unless the same problem is seen on one of the operator's other projects; it is fixed by
   removing or simplifying.
