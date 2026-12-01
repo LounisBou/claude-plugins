@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import calendar
 import hashlib
 import json
 import os
@@ -417,6 +418,31 @@ def _no_ci(owner, name, pull, statuses, runs, required, unverified):
 
 
 _DRAFT_READ = re.compile(r"pull_request\.draft")
+# How long a pull request stays untouched, with nothing at its head, before its head is read as one no workflow starts on.
+_UNSTARTED_SECONDS = 600
+
+
+def _now():
+    """The clock in seconds, which a fixture run sets (GH_NOW)."""
+    fixed = os.environ.get("GH_NOW") if os.environ.get("GH_FIXTURES") else None
+    return float(fixed) if fixed else time.time()
+
+
+def _unstarted(pull, statuses, runs, required, unverified, suite_runs):
+    """Whether no workflow starts on this head, in a repository that has CI: a pull request out of draft, no check,
+    no status, no Actions run and no check the base requires at its head, and nothing touched it for ten minutes
+    (`updated_at`, which every push moves). Workflows held to other paths never report there (seen 2026-12-01:
+    two pull requests of five in one repository), and the gate waited on them for ever. A draft is left to the
+    gate's own undraft, and a read that failed keeps the wait."""
+    if pull.get("draft") or runs or ((statuses or {}).get("statuses") or []) or required or unverified or suite_runs is None or suite_runs:
+        return False
+    try:
+        updated = time.strptime(str(pull.get("updated_at")), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return _now() - calendar.timegm(updated) >= _UNSTARTED_SECONDS
+
+
 _CALLED_WORKFLOW = re.compile(r"^\s*uses:\s*\./(\.github/workflows/[^\s#'\"]+)", re.M)
 _FAILING = ("failure", "timed_out", "startup_failure", "action_required")
 
@@ -488,7 +514,10 @@ def _gate_ci(owner, name, pull, sha, statuses, runs, reads=None):
     workflows, suite_runs, states, paths = _suite_workflows(owner, name, sha)
     required, unverified = _required_checks(owner, name, _base(pull), reads)
     no_ci = _no_ci(owner, name, pull, statuses, runs, required, unverified)
-    ci = fmt.gate_ci(statuses, runs, bool(pull.get("draft")), workflows, suite_runs, required, unverified, no_ci, states)
+    unstarted = not no_ci and _unstarted(pull, statuses, runs, required, unverified, suite_runs)
+    ci = fmt.gate_ci(statuses, runs, bool(pull.get("draft")), workflows, suite_runs, required, unverified, no_ci or unstarted, states)
+    if unstarted and ci["result"] == "NONE":
+        ci["unstarted"] = True
     # A draft whose only failures are the draft state's own (a job that fails on a draft): said only then, so the other answers are as they were.
     if pull.get("draft") and ci["result"] == "FAILURE" and _draft_failed(owner, name, sha, runs, ci["failed"], paths):
         ci["draft_failed"] = True

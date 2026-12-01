@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Use when this session must supervise implementer agents running in separate sessions — multi-phase builds delivered as stacked PRs, per-phase agent prompts, evidence-based reviews, corrective follow-ups, agent context rotation, and shared-machine resource discipline.
+description: Use when this session must supervise workers running in separate sessions — multi-phase builds delivered as stacked PRs, per-phase worker prompts, evidence-based reviews, corrective follow-ups, worker context rotation, and shared-machine resource discipline.
 ---
 
 # Orchestrator
@@ -40,7 +40,7 @@ row ending in a pull request.
    claims until the repository, the process table or the running artifact reads clean, the
    measurement that found a fault taken again. A delivery is read by its review session and
    the gate: you decide its findings through `mcp__orchestrator__review`, never from the diff. A fact you did not read
-   is not stated; a figure relayed from an agent says « per the agent's report ». A delivery's
+   is not stated; a figure relayed from a worker says « per the worker's report ». A delivery's
    tree, unpushed commits, head against its pull request's and CI come read on its `facts` line:
    never re-checked by hand; a `FALSE CLAIM` there sends the delivery back.
 3. **The operator's word comes first.** Read his message before any tool call and answer
@@ -54,12 +54,12 @@ row ending in a pull request.
    or memory. An item found done is reported done, with its evidence. A
    pull request found merged or closed stops the work on it at once.
 5. **What you can run is yours to run.** Launch, verify, stand down and replace
-   your agents without waiting for him; never hand him a line to paste. What reaches him is
+   your workers without waiting for him; never hand him a line to paste. What reaches him is
    an arbitration, through `orchestrator:decide`; a report to him is a few lines unless he asks more.
-6. **Read how an agent works, not only what it says.** The module relays its questions,
-   blockers, dialogs, deliveries, gate crossings and long busy turns: act on each; one that needs no action gets no reply. An agent's question or stop is yours; the operator's own, or a dialog whose cause you cannot remove, is his. An agent busy past its bound: read its tree and judge it — progress or churn, how near its gate, the work queued behind it. Real load on a shared machine is stopped at once. Once a pull request merges, wherever it was merged, the module's line names what its agent still holds and the open rows whose blocker or note names it: tell each one's agent in the same turn. A conflict with the base or a check failed at the head (named) is told the same way, once per head: tell that agent to rebase (`references/rebase.md`) or fix the check.
+6. **Read how a worker works, not only what it says.** The module relays its questions,
+   blockers, dialogs, deliveries, gate crossings and long busy turns: act on each; one that needs no action gets no reply. A worker's question or stop is yours; the operator's own, or a dialog whose cause you cannot remove, is his. A worker busy past its bound: read its tree and judge it — progress or churn, how near its gate, the work queued behind it. Real load on a shared machine is stopped at once. Once a pull request merges, wherever it was merged, the module's line names what its worker still holds and the open rows whose blocker or note names it: tell each one's worker in the same turn. A conflict with the base or a check failed at the head (named) is told the same way, once per head: tell that worker to rebase (`references/rebase.md`) or fix the check.
 7. **The fill is measured, never estimated.** Read `/orchestrator:status` before you
-   dispatch. An agent past the gate finishes what it holds and gets no new phase.
+   dispatch. A worker past the gate finishes what it holds and gets no new phase.
 8. **Kill what you start, delete what you build**; what the launcher did not close is proved with `ps` and `ls`. No date or hour is typed from memory: paste
    `date -u +%FT%TZ` or the event's timestamp.
 9. **A question never stops you** (`method:lifecycle`). Launch everything else, before and
@@ -81,8 +81,8 @@ Each file is one moment's: read the file or files the moment names, and no other
 |---|---|
 | Planning the phases | `references/phases.md` |
 | Dispatching a row, choosing a tier | `references/brief.md` |
-| Spawning, dispatching, verifying, standing down, closing an agent | `references/agents.md` |
-| Replacing an agent the host stopped, or stuck | `references/rotation.md` |
+| Spawning, dispatching, verifying, standing down, closing a worker | `references/agents.md` |
+| Replacing a worker the host stopped, or stuck | `references/rotation.md` |
 | Handing over | `/orchestrator:succeed`, then `references/succession-predecessor.md` |
 | Taking over | the text `succession.sh takeover` prints, nothing else |
 | His word to stop or hold a succession, either tab | at once `<base>/scripts/succession.sh hold "<his words>"`, then what it prints |

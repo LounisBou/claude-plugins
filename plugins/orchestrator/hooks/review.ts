@@ -3,7 +3,7 @@
 // orchestrator records the verdict for the github ready gate, a pass, a fail, or an acceptance
 // that sets non-critical points aside, each with its reason. The record is github's (core's
 // pr-record.ts): this tool writes it from an orchestrator session, or a pass or a fail from a review
-// session outside an orchestration (implement's /implement:review, `Agent: review <subject>`), the
+// session outside an orchestration (implement's /implement:review, `Work: review <subject>`), the
 // acceptance, the check plan and the row staying the orchestrator's; github checks the rest
 // at the head of the clean checkout it reads: the caller's plugin, a session that did not push
 // that head, and no pass over a failed review there. In place of a verdict, the same tool writes the pull
@@ -15,7 +15,7 @@ import { ACCEPTANCE, acceptanceDetail, DETAIL_MAX } from '../core/pr-record.ts'
 import { AUDIT_CONTRACT, type Decision, type FindingSeverity } from '../core/learning.ts'
 import { parseFindingId, parseLensFindings } from '../core/lens.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS } from '../core/readiness.ts'
-import { isOrchestratorSession, reportsToOrchestrator, sessionNameOf } from './supervision.ts'
+import { isOrchestratorSession, sessionNameOf } from './supervision.ts'
 import { roleOf } from '../core/names.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
@@ -38,19 +38,20 @@ const FINDING = {
   severity: { type: 'string', enum: [...AUDIT_CONTRACT.finding_severities] },
 }
 
-export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Agent: review <subject>`) a pass or a fail: the review round and the scope are theirs.'
+export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Work: review <subject>`) a pass or a fail: the review round and the scope are theirs.'
 
 // A review session's name: an agent whose subject starts with « review », as implement's /implement:review names it.
 export function isReviewSessionName(name: string | null): boolean {
-  return roleOf(name) === 'agent' && /^\S+ ?: review \S/u.test(name ?? '')
+  return roleOf(name) === 'worker' && /^\S+ ?: review \S/u.test(name ?? '')
 }
 
-// Whether a session that is no orchestrator records this verdict: a review session outside an
-// orchestration, a pass or a fail at the head with no row. Inside one, the verdict is the orchestrator's.
+// Whether a session that is no orchestrator records this verdict: a review session, a pass or a fail at
+// the head with no row. Inside an orchestration the verdict is the orchestrator's, and its review session
+// records one only on its word: on a head the orchestrator pushed itself (a fix it wrote, its principle 1),
+// the forge refuses the orchestrator's own verdict, and the fast lane stopped there (seen 2026-12-01).
 async function mayReview($: Held, input: Record<string, unknown>, target: RowTarget | null, session: string): Promise<boolean> {
   if (input['plan'] !== undefined || target !== null || text(input['verdict']) === ACCEPTANCE.result) return false
-  const name = await sessionNameOf($, session)
-  return isReviewSessionName(name) && !(await reportsToOrchestrator($, session, name ?? ''))
+  return isReviewSessionName(await sessionNameOf($, session))
 }
 
 // The needs a plan may give a check, as core's readiness contract lists them.
@@ -166,8 +167,11 @@ export function verdictCall(input: Record<string, unknown>): { tool: string } & 
   if (!Number.isInteger(pr) || pr < 1) return 'pr is the pull request number'
   const repo = text(input['repo']) ? { repo: text(input['repo']) } : {}
   const dir = text(input['dir']) ? { dir: text(input['dir']) } : {}
+  // The pull requests of other repositories that carry the same change: github records the verdict on each (its `companions`).
+  const companions = input['companions'] === undefined ? {} : { companions: input['companions'] }
   const plan = input['plan']
   if (plan !== undefined) {
+    if (input['companions'] !== undefined) return 'companions go with a verdict, never with a plan'
     if (typeof plan !== 'object' || plan === null || Array.isArray(plan)) return 'plan is {"e2e": …, "norms": …, "review": …}'
     return input['verdict'] === undefined ? { tool: RECORD_TOOL, pr, ...repo, ...dir, plan } : 'a plan goes in place of the verdict'
   }
@@ -185,7 +189,7 @@ export function verdictCall(input: Record<string, unknown>): { tool: string } & 
   if (verdict !== 'fail' && input['kept'] !== undefined) return 'kept goes with the verdict fail only: the findings its correction round fixes'
   const set = setAsides.length > 0 ? acceptanceDetail(setAsides) : ''
   const detail = verdict === ACCEPTANCE.result ? set : [text(input['detail']), set].filter(Boolean).join('; ').slice(0, DETAIL_MAX)
-  return { tool: RECORD_TOOL, pr, ...repo, ...dir, kind: ACCEPTANCE.kind, result: verdict, detail }
+  return { tool: RECORD_TOOL, pr, ...repo, ...dir, kind: ACCEPTANCE.kind, result: verdict, detail, ...companions }
 }
 
 // A finding the verdict names: its point and reason for the record's line, and what the audit trail
@@ -299,7 +303,7 @@ export function register(on: On<Held>): void {
       await $.tool.register({
         name: REVIEW_TOOL,
         isDeferred: false,
-        description: 'Records the review round\'s verdict at a pull request\'s head for the github ready gate: pass, fail, or accepted with each point set aside and its reason. From a clean checkout at the head; in an orchestrator session, or a pass or a fail in a review session (`Agent: review <subject>`). A verdict counts a round on the row it names (record and row), else on the row whose label names the pull request. In place of the verdict, plan sets the proofs the pull request owes.',
+        description: 'Records the review round\'s verdict at a pull request\'s head for the github ready gate: pass, fail, or accepted with each point set aside and its reason. From a clean checkout at the head; in an orchestrator session, or a pass or a fail in a review session (`Work: review <subject>`). A verdict counts a round on the row it names (record and row), else on the row whose label names the pull request. In place of the verdict, plan sets the proofs the pull request owes.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -321,6 +325,11 @@ export function register(on: On<Held>): void {
             record: { type: 'string', description: 'with row: the dispatch record\'s absolute path; the verdict, a few words and findings go into that row' },
             row: { type: 'integer', description: 'with record: the row\'s id' },
             findings: { type: 'string', description: 'with record: the absolute path of the review session\'s findings index' },
+            companions: {
+              type: 'array',
+              description: 'the pull requests of other repositories that carry the same change: the verdict is recorded on each, from its own clean checkout at its head',
+              items: { type: 'object', properties: { repo: { type: 'string' }, pr: { type: 'integer' }, dir: { type: 'string' } }, required: ['repo', 'pr', 'dir'] },
+            },
             plan: {
               type: 'object',
               description: 'in place of the verdict: each "<need>" or "<need>: <reason>"; a required review "required: max <n>", its rounds from 1 to ' + REVIEW_ROUNDS.cap + '; the review is never skipped, "one-pass" for a mechanical pull request is one round with no correction round',

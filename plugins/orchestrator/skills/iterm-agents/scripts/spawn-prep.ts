@@ -18,7 +18,7 @@ export { Refused }
 
 /** A name of one of `prefixes`, written the current way: the word, its colon, a blank, the subject. */
 const shapeOf = (...prefixes: string[]): RegExp => new RegExp(`^(${prefixes.join('|')}): ${NAMES_CONTRACT.subject}$`, 'u')
-export const TITLE_SHAPE = shapeOf('Orch', ...prefixesOf('agent'))
+export const TITLE_SHAPE = shapeOf('Orch', ...prefixesOf('worker'))
 export const AUDIT_TITLE_SHAPE = shapeOf('Audit')
 export const COORD_TITLE_SHAPE = shapeOf('Coord')
 /** An auditor's name as read, the strict title or a qualified one: « Audit neutre : <subject> ». */
@@ -70,9 +70,9 @@ export function rotationRefusal(rotate: Options, spawn: Options, unknown: readon
     ['--coordinator-successor', yes(spawn, 'coordinator_successor')], ['--wake', yes(spawn, 'wake')],
     ['--open', yes(spawn, 'open_')], ['--title-free', yes(spawn, 'title_free')],
     ['--no-remote-control', spawn['remote_control'] === false]],
-  flag => `rotate: refused: ${flag} is not a rotation's (a rotation replaces an agent with a titled agent; a successor is spawned with spawn --successor)`)
+  flag => `rotate: refused: ${flag} is not a rotation's (a rotation replaces a worker with a titled worker; a successor is spawned with spawn --successor)`)
   if (spawn['verify'] === false) {
-    refuse("rotate: refused: --no-verify is not a rotation's (the old agent is closed only once its replacement is verified running)")
+    refuse("rotate: refused: --no-verify is not a rotation's (the old worker is closed only once its replacement is verified running)")
   }
   const word = unknown[0]
   if (word !== undefined) refuse(`spawn: unknown option ${word}`)
@@ -113,7 +113,7 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   if (!dir) refuse('spawn: --dir is required')
   if (leftOf && rightOf) refuse('spawn: --left-of and --right-of are mutually exclusive')
   if (resident && (successor || auditor || coordinator)) {
-    refuse("spawn: refused: --resident marks an agent of your chain; a successor, an auditor or a coordinator's successor is written into no chain as an agent")
+    refuse("spawn: refused: --resident marks a worker of your chain; a successor, an auditor or a coordinator's successor is written into no chain as a worker")
   }
   if (coordinator) {
     noneOf([['--successor', successor], ['--auditor', auditor], ['--left-of', !!leftOf], ['--right-of', !!rightOf],
@@ -136,16 +136,18 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
       refuse('spawn: refused: --wake takes the recorded model with its recorded effort, --model <id> --effort <level>, or neither: a wake never guesses the effort, nor the model, its orchestrator ran on')
     }
   }
+  // A home no tab shows is an orchestrator's, made where nobody sits: a wake or an opening run over ssh.
+  if (yes(o, 'no_tab') && !(wake || yes(o, 'open_'))) refuse('spawn: refused: --no-tab goes with --wake or --open: it makes the home server of an orchestrator and asks the app for no tab, for a line run over ssh on a machine nobody sits at')
   const plan = text(o, 'plan')
   if (plan) {
     if (!['1', '2', 'auto'].includes(plan)) refuse(`spawn: refused: --plan is 1, 2 or auto, got '${plan}'`)
     // An auditor's successor types no title: the marker its caller's launch exported lets the line
     // through, and the adapter, which reads the caller's name, refuses any other successor.
     const auditSuccessor = successor && !title && deps.env['ORCHESTRATOR_AUDITOR'] === '1'
-    if (!(open || wake || auditor || coordinator || auditSuccessor || (resume && roleOf(title) === 'agent'))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed agent's resume, an auditor, or the successor of an auditor or of the coordinator: an orchestrator's agents and its successor run on the plan of the session that spawns them")
+    if (!(open || wake || auditor || coordinator || auditSuccessor || (resume && roleOf(title) === 'worker'))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed worker's resume, an auditor, or the successor of an auditor or of the coordinator: an orchestrator's workers and its successor run on the plan of the session that spawns them")
   }
   // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of.
-  if (resume && !wake && !(auditor && of) && (roleOf(title) !== 'agent' || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or an agent's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed agent of the same checkout resumes")
+  if (resume && !wake && !(auditor && of) && (roleOf(title) !== 'worker' || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or a worker's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed worker of the same checkout resumes")
   if (resume && !/^[0-9A-Za-z-]+$/.test(resume)) refuse(`spawn: refused: --resume needs a session id, letters, digits and hyphens, got '${resume}'`)
   if ((open || wake) && !deps.env['ORCHESTRATOR_DRY_RUN'] && (deps.env['ORCHESTRATOR_SELF_TTY'] || deps.env['ORCHESTRATOR_PS_TABLE'])) {
     refuse(`spawn: refused: ${open ? '--open' : '--wake'} reads its caller from the real process table, and ORCHESTRATOR_SELF_TTY or ORCHESTRATOR_PS_TABLE would stand in for it: both are for tests and dry runs`)

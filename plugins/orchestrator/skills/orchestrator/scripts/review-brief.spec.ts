@@ -305,7 +305,9 @@ test('the module reads the round off the real brief: its project, pull request a
   assert.deepEqual(read, { project: 'app', pr: 12, head: '0123456789abcdef0123456789abcdef01234567' })
   assert.equal(isRound(read!, { repo: 'acme/app', pr: 12, head: '0123456789abcdef0123456789abcdef01234567' }), true)
   assert.equal(isRound(read!, { repo: 'acme/app', pr: 13, head: '0123456789abcdef0123456789abcdef01234567' }), false)
-  assert.equal(readingOf(text.replace('You are the REVIEW agent', 'You are the implementer')), null)
+  assert.equal(readingOf(text.replace('You are the REVIEW worker', 'You are the implementer')), null)
+  // A brief printed before « worker » stays to be read.
+  assert.deepEqual(readingOf(text.replace('You are the REVIEW worker', 'You are the REVIEW agent')), read)
 })
 
 /** A checkout on `work`, one commit past `main`: its package.json scripts, then one commit per subject, each writing its file. */

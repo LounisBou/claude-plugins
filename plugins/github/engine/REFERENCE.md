@@ -36,11 +36,11 @@ below, and the `args` object holds the subcommand's arguments.
 | `pr-create` | `--title T [--body-file P] [--base B] [--head H] [--draft]` | Open a PR from the current branch. One line (`pr-created`): `owner/name#N`, URL, head, labels, then `related` and the PRs updated; `--json` the PR. It gets `Not Ready`; a label failure only prints `error:`. Each open PR its `Related PRs` section names gets the new PR added to its own `Related PRs`; one that cannot be updated only prints `error:` |
 | `pr-merge` | `<pr> [--method merge\|squash\|rebase] [--sha SHA]` | Merge a PR, or its whole stack, a draft above it left out with all on it; no `--method`: first allowed, next if refused |
 
-`pr-gate` is the one reading of CI, the ready guard's and the orchestrator's: it reads the PR, then at
-its head the statuses, check runs and Actions runs, and the base's required checks. `state` is `open`,
-`closed` or `merged`, `head` the full sha. `ci.result`: `FAILURE` (`ci.failed`), `PENDING` (nothing reported
-yet, `ci.running`, or `ci.skipped`: a check that proved nothing, or `ci.unverified`: the required checks unread), `SUCCESS`, or `NONE` when the repository has no CI (no active workflow, required check or check on
-the default branch). `ci.checks`: each check counted, its `bucket` (`pass`, `fail`, `pending`, `skipping`)
+`pr-gate` is the one reading of CI: the PR, at
+its head the statuses, check runs and Actions runs, and the base's required checks. `state`: `open`,
+`closed` or `merged`; `head`: the full sha. `ci.result`: `FAILURE` (`ci.failed`), `PENDING` (nothing reported
+yet, `ci.running`, `ci.skipped`: a check that proved nothing, `ci.unverified`: required checks unread), `SUCCESS`, or `NONE` when the repository has no CI (no workflow, required check or check on
+the default branch) or, with `ci.unstarted`, none starts on this head (nothing at it for 10 minutes). `ci.checks`: each check, its `bucket` (`pass`, `fail`, `pending`, `skipping`)
 and `link`. `gh run rerun` of a
 draft-time run skips its jobs again: push a new commit.
 
@@ -215,7 +215,7 @@ Core's `pr-record.ts` declares each kind's producer, the only plugin github writ
 |---|---|---|
 | pr-review `auto-fix-loop` (`hooks/loop.ts`, `verdict`) | review | A `review_only` loop only, from the findings blocks: `pass` when nothing Critical or Important was reported, else `fail` (an unreadable block fails). The fix loop writes none. None on dirty tracked files or with no PR (`record: none — <why>`) |
 | norms `/norms:check` (`hooks/record.ts`, `mcp__norms__check_done`) | norms | `{open, fixed, passed}`: `pass` when `open` is 0, else `fail`, at the head. None on a dirty tree or with no PR |
-| orchestrator `mcp__orchestrator__review` | review | `verdict: pass\|fail\|accepted` from an orchestrator, `pass\|fail` from `Agent: review`, at a clean checkout's head: `accepted` sets each point aside with its reason; no `pass` over a failed review there |
+| orchestrator `mcp__orchestrator__review` | review | `verdict: pass\|fail\|accepted` from an orchestrator, `pass\|fail` from `Work: review`, at a clean checkout's head: `accepted` sets each point aside with its reason; no `pass` over a failed review there |
 | github `mcp__github__light_ci` | tests | « Light CI » below |
 | any session that runs the E2E (`mcp__github__record`, module-only) | e2e | `{pr, repo?, ran, detail?, dir?}` or `{pr, repo?, result: waived\|not-applicable, detail, dir?}`, producer `session-e2e` (below, and « Guards ») |
 
@@ -302,14 +302,13 @@ Not read on that route: an engine script run through a variable, `eval`, `uv run
 `${CLAUDE_PLUGIN_ROOT}/engine/gh.py` (run `python3 "<root>/engine/gh.py" …`), a `gh alias`, a
 script or subprocess running `gh` or the engine, `curl` on the API.
 
-**Records.** Writing under the records root, the E2E exemptions or the check plans goes through, from a
-tool or the shell. A Write or an Edit of the exemptions or the plans is observed (`github.exemption.write`).
+**Records.** Writing under the records root, the E2E exemptions or the check plans goes through. A Write or an Edit of the exemptions or the plans is observed.
 
-`mcp__github__record {pr, repo?, result?, ran?, detail, kind?, dir?}` writes one record
-through `record.py` when the `HEAD` of `dir` (default: the session's directory) is the head `pr-gate`
-reads, its tracked files clean. A session writes `e2e` only. `waived` (E2E or
+`mcp__github__record {pr, repo?, result?, ran?, detail, kind?, dir?, companions?}` writes one record
+when the `HEAD` of `dir` (default: the session's) is the head `pr-gate`
+reads, its tracked files clean; `companions` (`[{repo, pr, dir}]`: the same change elsewhere) get the same record. A session writes `e2e` only. `waived` (E2E or
 norms) and `exempt` rest on his words quoted in `detail` with their date (`YYYY-MM-DD`, a time
-optional), from any channel: « « <his words> », 2026-11-15T08:50Z », and so do `auto-merge-set` and `auto-deploy-set` in `words`.
+optional): « « <his words> », 2026-11-15T08:50Z », and so do `auto-merge-set` and `auto-deploy-set` in `words`.
 
 **Auto-merge and deploy lists.** Writing `auto-merge.json` or `auto-deploy.json` in a plugin's
 data directory with a tool, or a shell command naming `auto-deploy.json` there, is refused: use

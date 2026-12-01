@@ -475,7 +475,7 @@ test('a row whose lock stays held is not stored: the keep fails (the pull says i
 })
 
 test('the row out of a store row: an orchestrator only, its waits only when shown', () => {
-  expect(remoteRowOf(JSON.parse(storeRow({ role: 'agent', name: 'Agent: x' })), 'm')).toBeNull()
+  expect(remoteRowOf(JSON.parse(storeRow({ role: 'worker', name: 'Agent: x' })), 'm')).toBeNull()
   const row = remoteRowOf({ ...JSON.parse(storeRow()), waiting: 'delivered', blocks: 'x' }, 'm.local')!
   expect(row.waiting).toBeNull()
   expect(row.blocks).toBeNull()

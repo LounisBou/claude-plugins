@@ -6,14 +6,14 @@ disable-model-invocation: true
 ---
 
 Run on the operator's word only, in a session HE opened for it. No orchestrator, auditor or
-agent starts a coordinator.
+worker starts a coordinator.
 
 Start the COORDINATOR described in `orchestrator:coordination`. Load that skill first.
 
 Preconditions, verify each before acting:
 
 - this session is none of the plugin's roles: `ListAgents` does not name it `Orch:`,
-  `Agent:` or `Audit:`;
+  `Work:` or `Audit:`;
 - no live coordinator: `${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh lookup`
   prints nothing. A name printed is a coordinator that runs: tell the operator which, and
   stop.

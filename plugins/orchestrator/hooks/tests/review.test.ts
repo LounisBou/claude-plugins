@@ -5,7 +5,7 @@
 // it calls nothing.
 import { expect, test } from 'claude-code/testing'
 import { register } from '../register.ts'
-import { NOT_ORCHESTRATOR, answerLines, countedRow, findingsOf, register as registerReview, rowWords, withIndexIds, wordsOf } from '../review.ts'
+import { NOT_ORCHESTRATOR, answerLines, countedRow, findingsOf, register as registerReview, rowWords, verdictCall, withIndexIds, wordsOf } from '../review.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS } from '../../core/readiness.ts'
 import { logLineOf } from './fakes.ts'
 import { owedOf, settleOwed } from '../review-close.ts'
@@ -243,14 +243,22 @@ for (const [label, input] of [
   })
 }
 
-// An orchestration's agent named like a review session is no review session: the verdict is its orchestrator's.
-test('an `Agent: review` session launched for a live orchestrator is refused, nothing called', async () => {
+// One change split over several repositories: the verdict goes to github with its companions, which records it on each.
+test('a verdict carries its companions to the record, and a plan carries none', () => {
+  const companions = [{ repo: 'acme/infra', pr: 233, dir: '/w/infra' }]
+  expect(verdictCall({ pr: 128, verdict: 'pass', detail: 'read', companions })).toEqual({ tool: 'mcp__github__record', pr: 128, kind: 'review', result: 'pass', detail: 'read', companions })
+  expect(verdictCall({ pr: 128, plan: { review: 'one-pass' }, companions })).toBe('companions go with a verdict, never with a plan')
+})
+
+// Seen 2026-12-01: an orchestrator wrote a fix itself, the forge refused its verdict on a head it had pushed, and its
+// review session could record none. A review session launched for an orchestrator records its own pass or fail.
+test('an `Agent: review` session launched for a live orchestrator records its own fail', async () => {
   const fx = fake('Agent: review 17 r1', { result: 'written' }, {
     env: { ORCHESTRATOR_REPORTS_TO: 'Orch: belt [a1b2c3]' },
     files: { [`${HOME}/.claude/sessions/77.json`]: JSON.stringify({ sessionId: 's-orch', name: 'Orch: belt', startedAt: 1 }) },
   })
-  expect(await handler()(fx.dollar, { pr: 128, verdict: 'fail' })).toEqual({ result: NOT_ORCHESTRATOR, isError: true })
-  expect(fx.calls).toEqual([])
+  expect(await handler()(fx.dollar, { pr: 128, verdict: 'fail', detail: 'one critical at 0123456' })).toEqual({ result: 'written' })
+  expect(fx.calls).toEqual([{ tool: 'mcp__github__record', pr: 128, kind: 'review', result: 'fail', detail: 'one critical at 0123456' }])
 })
 
 for (const name of ['Agent: reviewrecord', 'Agent: demo p3', 'Coord: review x']) {

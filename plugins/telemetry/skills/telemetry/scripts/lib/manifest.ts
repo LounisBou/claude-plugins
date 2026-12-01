@@ -196,7 +196,7 @@ export function buildManifest(input: { day: string; machine: string; text: strin
     events: Object.fromEntries(alphabetical(Object.entries(events), ([name]) => name)),
     sessions: [...sessions].sort(([ida, a], [idb, b]) => a.first.localeCompare(b.first) || ida.localeCompare(idb)).map(([session, s]): SessionEntry => ({
       session,
-      role: s.role ?? (s.spawned ? 'agent' : null),
+      role: s.role ?? (s.spawned ? 'worker' : null),
       title: s.title,
       project: s.project,
       models: [...s.models].sort(),

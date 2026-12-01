@@ -99,7 +99,7 @@ test('the module writes its measure, its row and its log under the data root, no
   const files = new Map([[`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)]])
   const { $, runs } = hostOver(files)
   await writeMeasure($, 's1', { context_tokens: 1, context_window: 2, context_percent: 3, model: 'm', updated_at: 't' })
-  await writeSession($, 's1', { role: 'agent', context_percent: 3 })
+  await writeSession($, 's1', { role: 'worker', context_percent: 3 })
   await logLine($, 'test', 'a line')
   expect(files.has(`${DATA}/measure/s1.json`)).toBe(true)
   expect(files.has(`${DATA}/store/sessions/s1`)).toBe(true)

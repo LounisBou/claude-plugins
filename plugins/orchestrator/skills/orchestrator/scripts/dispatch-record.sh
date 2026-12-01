@@ -14,7 +14,7 @@
 #   dispatch-record.sh undefer <record> <id>
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
-#   dispatch-record.sh agent   <record> <id> "Agent: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
+#   dispatch-record.sh agent   <record> <id> "Work: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
 #   dispatch-record.sh summary <record> [--open [--ids | --label <id>[,<id>...]]]
@@ -39,18 +39,18 @@
 # READY NOT STARTED. A row written without a blocker has none recorded.
 #
 # A row holds its agent: the launcher writes the name of the session it spawns (or rotates in) on the row its
-# brief's `Row:` line names, `agent`; the takeover, the « Sujets prêts sans agent » line and the module's wake
+# brief's `Row:` line names, `agent`; the takeover, the « Sujets prêts sans worker » line and the module's wake
 # read that name against the sessions the launcher lists running, and nothing else. An agent put on another
 # row later is written by `agent`; a session that ends frees its row with no write.
 #
 # A blocker that waits on a moment is `until <ISO UTC time>` (`until 2026-11-15T11:00:00Z`, to the
 # second, `Z` only): it falls once that time has passed, read on the clock by the takeover and by
-# the « Sujets prêts sans agent » line. A blocker that waits on a measure is `measure <what>`
+# the « Sujets prêts sans worker » line. A blocker that waits on a measure is `measure <what>`
 # (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row. A
 # defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, at `open` or `blocker`: it
 # gets an agent, whose first phase is the measure, or a date, `until`, when the machine is too loaded to
 # launch it or the measure is one in service. A row parked before keeps its blocker; the module names it
-# at each turn end (« Défauts sans agent ni date »).
+# at each turn end (« Défauts sans worker ni date »).
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time>`: `defer` refuses a row
 # without one, and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
 # DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.

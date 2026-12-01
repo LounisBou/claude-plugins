@@ -45,7 +45,7 @@ export async function withDeadline<T>(work: ((signal: AbortSignal) => Promise<T>
 // declared and nothing of its own running: what he is asked for is then a question of the round,
 // which the pane shows, never words left in a tab.
 export const NOTHING_WAKES = 'Nothing will wake this session: no wait was declared this turn, and nothing it started is running '
-  + '(no busy agent, background command, monitor or subagent). If you wait on the operator, ask with `ask`, then call '
+  + '(no busy worker, background command, monitor or subagent). If you wait on the operator, ask with `ask`, then call '
   + '`declare_wait` operator. If all is done, call `declare_wait` done. If he ordered you to stop, call `declare_wait` stopped with his words.'
 
 // An auditor's watch record, `<data>/auditors/<tty>.watch.json`, keyed by the tty its host runs on:

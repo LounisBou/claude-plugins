@@ -7,7 +7,7 @@
 // state, which is their own. Written by the orchestrator's hooks module
 // alone, under the store's lock; read by its declared wait, its status command and the
 // coordinator's end (docs/contracts.md).
-import { ALSO, ROLES } from '../core/names.ts'
+import { FORMER_PREFIXES, ROLES } from '../core/names.ts'
 
 /** The version a line carries, and where the lists live under the state directory. */
 export const TODO_CONTRACT = { version: 1, dir: 'todo', suffix: '.jsonl' } as const
@@ -96,7 +96,7 @@ export function todoImagesLine(item: Pick<TodoItem, 'images'>): string | null {
 }
 
 const REFERENCE = / \[[^\]\s]+\]$/
-const ROLE_COLON = new RegExp(`^(${Object.keys({ ...ROLES, ...ALSO }).join('|')}) ?: *`, 'u')
+const ROLE_COLON = new RegExp(`^(${Object.keys({ ...ROLES, ...FORMER_PREFIXES }).join('|')}) ?: *`, 'u')
 
 // The store's directory of the requests kept waiting for a session on another machine, one file per
 // holder (todo.ts keepWaiting), shown in the coordinator's facts.

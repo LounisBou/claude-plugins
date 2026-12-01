@@ -233,7 +233,7 @@ test('context height by role, an orchestrator\'s life and first turn, and the li
   ]
   scratch({ events, measure, record }, config => {
     const out = lines(config)
-    assert.equal(find(out, '1 '), '1 context height: 1 of 4 turns above 200k (25 %), peak 250k; orchestrator 1/2, agent 0/1, other 0/1')
+    assert.equal(find(out, '1 '), '1 context height: 1 of 4 turns above 200k (25 %), peak 250k; orchestrator 1/2, worker 0/1, other 0/1')
     assert.equal(find(out, '2 '), '2 life of an orchestrator session: median 3.0 h over 2 orchestrator sessions (target ≥ 2.0 h)')
     assert.equal(find(out, '3 '), '3 first turn of a new session: median 65k over 2 orchestrator sessions (target ≤ 60k)')
     assert.match(find(out, '4 '), /line median 2\.0 h over 2 \(target ≤ 60 min\)$/)
@@ -608,7 +608,7 @@ test('refusals by guard source: the week\'s refusals of the learning journals, p
   scratch({}, config => {
     const out = lines(config)
     assert.ok(out.includes('  none in the journals for the week'))
-    assert.deepEqual(out.slice(out.indexOf('role          refusals  of them by a plugin') + 1, out.indexOf('role          refusals  of them by a plugin') + 6).map(l => l.trim().split(/\s+/)), [['orchestrator', '0', '0'], ['coordinator', '0', '0'], ['auditor', '0', '0'], ['agent', '0', '0'], ['other', '0', '0']])
+    assert.deepEqual(out.slice(out.indexOf('role          refusals  of them by a plugin') + 1, out.indexOf('role          refusals  of them by a plugin') + 6).map(l => l.trim().split(/\s+/)), [['orchestrator', '0', '0'], ['coordinator', '0', '0'], ['auditor', '0', '0'], ['worker', '0', '0'], ['other', '0', '0']])
   })
 })
 
@@ -639,7 +639,7 @@ test('refusals by role: the five roles, each with its refusals and those of a pl
       ['orchestrator', '2', '1'],
       ['coordinator', '1', '1'],
       ['auditor', '5', '2'],
-      ['agent', '2', '2'],
+      ['worker', '2', '2'],
       ['other', '2', '1'],
     ])
   })
@@ -747,14 +747,14 @@ test('cold rewrites: computed from the calls\' times, per role, by the idle gap\
   events.push(apiCall(S(3), '2026-11-02T09:00:00.000Z', 'r1', 'k1', usageOf(0, 99_000), { role: 'agent' }), apiCall(S(3), '2026-11-02T11:00:00.000Z', 'r2', 'k2', usageOf(0, 99_000)))
   scratch({ events }, config => {
     const line = find(lines(config), 'cold rewrites: ').split(' — ')[0]
-    assert.equal(line, 'cold rewrites: agent 1 of 1 (20k written; <55 min 0 (0k), 55-65 min 0 (0k), >65 min 1 (20k)); orchestrator 4 of 6 (170k written; <55 min 1 (41k), 55-65 min 2 (85k), >65 min 1 (44k))')
+    assert.equal(line, 'cold rewrites: orchestrator 4 of 6 (170k written; <55 min 1 (41k), 55-65 min 2 (85k), >65 min 1 (44k)); worker 1 of 1 (20k written; <55 min 0 (0k), 55-65 min 0 (0k), >65 min 1 (20k))')
   })
 })
 
-test('a session whose calls carry the role worker is counted as an agent\'s', () => {
-  const events = [apiCall(S(2), '2026-11-10T09:00:00.000Z', 'q1', 'n1', usageOf(0, 20_000), { role: 'worker' }), apiCall(S(2), '2026-11-10T10:30:00.000Z', 'q2', 'n2', usageOf(0, 20_000))]
+test('a session whose calls carry the former role agent is counted as a worker\'s', () => {
+  const events = [apiCall(S(2), '2026-11-10T09:00:00.000Z', 'q1', 'n1', usageOf(0, 20_000), { role: 'agent' }), apiCall(S(2), '2026-11-10T10:30:00.000Z', 'q2', 'n2', usageOf(0, 20_000))]
   scratch({ events }, config => {
-    assert.match(find(lines(config), 'cold rewrites: '), /^cold rewrites: agent 1 of 1 \(20k written;/)
+    assert.match(find(lines(config), 'cold rewrites: '), /^cold rewrites: worker 1 of 1 \(20k written;/)
   })
 })
 
@@ -763,7 +763,7 @@ test('cold rewrites: a call read by the live writer and again by a backfill is o
   const second = apiCall(S(1), '2026-11-09T11:00:00.000Z', 'p2', 'm2', usageOf(0, 30_000))
   const within = apiCall(S(1), '2026-11-09T11:00:30.000Z', 'p2', 'm3', usageOf(0, 30_000))
   scratch({ events: [live, live, second, second, within] }, config => {
-    assert.match(find(lines(config), 'cold rewrites: '), /^cold rewrites: agent 1 of 1 \(30k written; <55 min 0 \(0k\), 55-65 min 0 \(0k\), >65 min 1 \(30k\)\)/)
+    assert.match(find(lines(config), 'cold rewrites: '), /^cold rewrites: worker 1 of 1 \(30k written; <55 min 0 \(0k\), 55-65 min 0 \(0k\), >65 min 1 \(30k\)\)/)
   })
   scratch({ events: [live] }, config => {
     assert.match(find(lines(config), 'cold rewrites: '), /^cold rewrites: n\/a — /)

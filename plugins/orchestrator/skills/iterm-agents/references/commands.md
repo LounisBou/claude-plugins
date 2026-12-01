@@ -15,7 +15,7 @@ SCRIPT=${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh
 
 $SCRIPT list
     # w1/t3 | /dev/ttys000 | ✳ chaining the PRs | Orch: plugin family | self
-    # w1/t4 | /dev/ttys004 | ◐ reading the brief | Agent: phase 2
+    # w1/t4 | /dev/ttys004 | ◐ reading the brief | Work: phase 2
     # w1/t5 | /dev/ttys007 | ◐ Chat | (host default) | hidden   ← behind a maximized sibling pane
     # w1/t6 | /dev/ttys011 | tmux client | tmux client of home (orch-…) — displays its windows
     # tab title, then the session's NAME (the host registry's, else its --name; `(host
@@ -24,7 +24,7 @@ $SCRIPT list
     # each listed as a session of its own, and is no session.
 
 $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --effort <low|medium|high|xhigh|max> | --inherit-model) [--permission-mode auto] \
-    --title "Agent: <subject>" --brief <brief-path> --orchestrator "<name [ref]>" [--right-of self | --successor] [--mcp <name>] [--gate-tokens <N>] \
+    --title "Work: <subject>" --brief <brief-path> --orchestrator "<name [ref]>" [--right-of self | --successor] [--mcp <name>] [--gate-tokens <N>] \
     [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
     # --brief lints the brief (skills/orchestrator/scripts/brief-lint.sh) before any tab
     # exists; a finding no longer refuses the spawn — it is printed on stderr as a warning
@@ -38,7 +38,7 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # three is refused before any tab exists (the host writes no transcript before a first
     # prompt, so the session's mode could never be read, §29) — --no-verify does not lift
     # this, a promptless session stays refused whether or not the mode is checked.
-    # --title is `Orch: <subject>` for an orchestrator and its successor, `Agent: <subject>`
+    # --title is `Orch: <subject>` for an orchestrator and its successor, `Work: <subject>`
     # for anything you spawn, the subject at most 25 characters; any other title, or none, is
     # refused unless `--title-free`, under which no title means `agent`.
     # The session's servers are CHOSEN. The launch is strict by default, and carries a file
@@ -68,23 +68,23 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # the predecessor's gate: it carries one only if the option is given. `rotate` forwards it.
     # --keep-tool <name> / --drop-tool <name>: the session's tools are CHOSEN too (§65). Every
     # launched session is started with `--disallowedTools` naming the tools no session has
-    # called: Artifact, SendFeedback, Workflow, ScheduleWakeup and ReportFindings; an `Agent:` title also loses the four
+    # called: Artifact, SendFeedback, Workflow, ScheduleWakeup and ReportFindings; a `Work:` title also loses the four
     # only an orchestrator calls (mcp__orchestrator__review, supervision, settle,
     # declare_wait) and what an implementer never calls (AskUserQuestion, mcp__cloudflare,
     # mcp__bugs-bot, mcp__pr-review); an `Orch:` title also loses the
     # servers it never calls (mcp__cloudflare, mcp__bugs-bot, mcp__norms, mcp__implement, mcp__pr-review)
     # and ReadNotifications; a `Coord:` or `Audit:` title those servers and
     # mcp__orchestrator__review, mcp__github__light_ci and record. --keep-tool removes a name from
-    # that set (a brief that asks for a page keeps Artifact; a review or comments agent keeps
+    # that set (a brief that asks for a page keeps Artifact; a review or comments worker keeps
     # mcp__pr-review, the bugs-bot agent mcp__bugs-bot); --drop-tool adds any tool name or
     # permission pattern to it. Both repeat, take one name each, and are honoured by every path
     # that builds a launch: a plain spawn, --successor, --wake, --open, --auditor and the
     # other special spawns, and `rotate`, which forwards them. Refused before a tab exists:
     # an empty name, and one name given to both options. A kept name the default never removed
     # is harmless. `tools` lists what exists. The dry run prints `tools_removed=` with the set.
-    # The same launch carries the host's cuts in its one --settings: an `Agent:` session
+    # The same launch carries the host's cuts in its one --settings: a `Work:` session
     # loses the away recap and the silent-turn reminder, and its `enabledPlugins` turn off the
-    # plugins an `Agent:` or an `Orch:` never uses (--keep-tool mcp__pr-review keeps pr-review's).
+    # plugins a `Work:` or an `Orch:` never uses (--keep-tool mcp__pr-review keeps pr-review's).
     # Every launched session loses the
     # token countdown, and the account's synced skills (`anthropic-skills:*`) are hidden
     # for it through `syncClaudeAiSkills: false` in that same --settings, which moves nothing
@@ -93,11 +93,11 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # ~/.claude/skills/synced to the trash at its next launch, where in --settings it moves nothing.
     # The host's `enableArtifact` switch is never passed: it also drops
     # the « Scratchpad directory » line the agent briefs rely on.
-    # An agent comes up with remote control off; only a successor comes up under it (§39).
+    # A worker comes up with remote control off; only a successor comes up under it (§39).
     # The spawn then reads the mode the session came up in, on its own transcript, and
     # refuses a session that came up in another one — closing the tab it just made and
     # naming both modes, the model, and the two repairs: rebind the tier, or pass
-    # --permission-mode acceptEdits for an agent that only edits. A transcript that has
+    # --permission-mode acceptEdits for a worker that only edits. A transcript that has
     # not appeared within ORCHESTRATOR_MODE_TIMEOUT (90s) refuses the spawn too, the tab
     # closed the same way, quoting what the tab showed, about 150 s after the launch: a
     # caller's timeout is core's SPAWN_TIMEOUT_MS (180 s). --no-verify skips it, with the
@@ -109,7 +109,7 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # the tty on its last line. `--prompt-file <path>` uses a file you already wrote.
     # The host is the process whose pid has a host registry file, or whose program's
     # basename is ORCHESTRATOR_HOST_CLI's or that of what it resolves to; a session that
-    # wrote its transcript in --dir since the launch has started too. The chain (an agent
+    # wrote its transcript in --dir since the launch has started too. The chain (a worker
     # appended, a successor handed yours) is written only once the session is verified.
     # Every refusal after the tab exists — never started, mode unread or wrong, no tty —
     # closes that tab, prints its tty on stdout and says on stderr whether the close
@@ -122,8 +122,8 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # transcript (its last main-thread request); --tier, --model and --effort are exclusive
     # with it. A succession reads them the same way without it.
     # --model <name> --effort <level> types that pair for this one spawn, exclusive with
-    # --tier: the pair the orchestrator chose. --model without --effort is refused (an
-    # agent's effort is the orchestrator's to name), and so is an agent given neither
+    # --tier: the pair the orchestrator chose. --model without --effort is refused (a
+    # worker's effort is the orchestrator's to name), and so is a worker given neither
     # --tier nor --model.
     # --tier resolves through the operator's map (<state dir>/models.json, or
     # ORCHESTRATOR_TIER_DEEP/_STANDARD/_LIGHT). An unbound tier types no model argument: the
@@ -146,11 +146,11 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     #   whose role word is qualified (`Audit neutre : <subject>`), it takes that name too, comes
     #   up under remote control, keeps your plugin set (the enabledPlugins of your --settings,
     #   with or without a plugin directory) and takes and hands NO chain (chain=none): an
-    #   auditor has none, and written into one it would anchor the orchestrator's next agent.
+    #   auditor has none, and written into one it would anchor the orchestrator's next worker.
     #   There alone --plan 1|2|auto moves it to that plan.
     # --auditor [--of <tty>|self]: the auditor of an orchestrator, `--title "Audit: <subject>"`.
     #   A window of the home of the orchestrator it audits, directly right of window 0, ahead
-    #   of its agents (in no home: a tab LEFT of it): this session, else the tab or window 0
+    #   of its workers (in no home: a tab LEFT of it): this session, else the tab or window 0
     #   --of names (a session that is no orchestrator must name it). A tab is repaired once;
     #   the launch records the auditor as this session's, so `move` places it without --force.
     #   --plan runs it there. --of and --resume <session>: at its orchestrator's wake, on that session's pair.
@@ -161,13 +161,13 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     #   without its effort is refused. Lands immediately right of you, joins no chain (chain=none) and
     #   comes up under remote control under its name. Refuses --successor, --auditor, an
     #   anchor, --title-free, --tier, --inherit-model, --resident and --no-remote-control.
-    # --resume <session>: a closed agent resumed in its checkout (`--dir`, `--title "Agent: <subject>"`, a startup
+    # --resume <session>: a closed worker resumed in its checkout (`--dir`, `--title "Work: <subject>"`, a startup
     #   prompt, its next work): the same conversation, on the model, effort and plan its transcript
     #   names (--tier, --model, --effort, --inherit-model not read; --plan wins, its cache
     #   lost). Refused past the hour its cache lives (`ORCHESTRATOR_RESUME_WITHIN`, in seconds), with no transcript or pair, an account of neither plan or no
-    #   room left on its plan: a fresh agent from `brief.sh rotation` does the work.
+    #   room left on its plan: a fresh worker from `brief.sh rotation` does the work.
     # --open: a new orchestrator opened on the operator's order, by the session that carries
-    #   it out, never by an agent. `--open` comes right after `spawn`. Needs
+    #   it out, never by a worker. `--open` comes right after `spawn`. Needs
     #   --title "Orch: <subject>" without a reference and a prompt (--prompt or --prompt-file).
     #   Its pair is the one the order names, --model <id> --effort <level>, or neither: the
     #   host's default for the session applies. A model alone and an effort alone are refused,
@@ -191,7 +191,7 @@ $SCRIPT close --tty /dev/ttysNNN --expect-title <substring> [--keep-checkout] [-
     # waits for the host CLI to leave the tty, and fails loudly naming what survived.
     # Once the close is proved, the checkout (or pin) it worked in under the workspaces root
     # is deleted: `workspace.sh delete`, never --discard, its host temporary directory
-    # with it; an agent's clone (`--expect-title Agent: …`) stays, unmarked. The outcome
+    # with it; a worker's clone (`--expect-title Work: …`) stays, unmarked. The outcome
     # is on stderr (`close: deleted checkout <path>`, `close: left checkout <path>` or `close: kept
     # checkout <path>: <reason>`); a refused delete never fails the close. --keep-checkout marks it kept:
     # with its owner gone only a `delete` ends it.
@@ -215,7 +215,7 @@ $SCRIPT rotate --dir <workdir> --old-tty <tty> [--trust] [--tier <tier> | --mode
     # title word tells from another.
     # Once the spawn has returned the replacement is never closed: a later failure ends on one
     # `rotate:` line naming the step that ends the old session.
-    # With no pair given, the replacement runs on the ROTATED agent's live model and effort,
+    # With no pair given, the replacement runs on the ROTATED worker's live model and effort,
     # read on its transcript (pair_source=transcript <path>); a tier, or --model with --effort,
     # names the pair (an escalation), typed as given (pair_source=tier <t> or flag). An
     # unreadable pair refuses the rotation.
@@ -223,7 +223,7 @@ $SCRIPT rotate --dir <workdir> --old-tty <tty> [--trust] [--tier <tier> | --mode
     # included. One of --prompt, --prompt-file or --brief is required, as for a spawn.
     # --expect-title is required for a tmux window (refused before the spawn without it), warned
     # for an iTerm tab. --no-verify is refused: the old tab closes only on a verified replacement.
-    # What the old agent's launch line (its host's argv) kept or dropped beyond its role's
+    # What the old worker's launch line (its host's argv) kept or dropped beyond its role's
     # default set is carried to the replacement, said on stderr (`rotate: tools carried …`).
     # --keep-tool, --drop-tool and --keep-synced-skills are forwarded like --mcp; synced
     # skills are given again only with --keep-synced-skills.
@@ -236,12 +236,12 @@ $SCRIPT pair
 $SCRIPT trust prune [--apply]      # entries of the trust record whose directory is gone; --apply removes them
 
 $SCRIPT tools [--transcript <path>]
-    # loaded    | Artifact | 55250 | 12238 | Orch,Coord,Audit,Agent
-    # loaded    | SendFeedback | ? | ? | Orch,Coord,Audit,Agent     ← the reader's own session lacks it
+    # loaded    | Artifact | 55250 | 12238 | Orch,Coord,Audit,Work
+    # loaded    | SendFeedback | ? | ? | Orch,Coord,Audit,Work      ← the reader's own session lacks it
     # deferred  | CronCreate | 10 | 2 | -
     # skills    | superpowers:brainstorming | 330 | 73 | -
     # agent-types | Explore | 520 | 115 | -
-    # skills    | anthropic-skills:pdf | 290 | 64 | Orch,Coord,Audit,Agent
+    # skills    | anthropic-skills:pdf | 290 | 64 | Orch,Coord,Audit,Work
     # mcp       | context7 | 644 | 143 | -
     # What a session on this machine is given, and what each item costs on EVERY call, read
     # from a transcript; nothing is launched. By default the caller's own, found by
@@ -263,7 +263,7 @@ $SCRIPT tools [--transcript <path>]
 
 An orchestrator's tab holds a tmux session of its own, its **home session**, on a server of its own (`-L orch-<id>`, started with the plugin's `skills/iterm-agents/tmux/home.conf` and nothing of the operator's tmux setup). The orchestrator is in window 0, and **the launcher puts an agent where its caller runs**: a caller inside a home session (`$TMUX` set and the session carrying the plugin's mark) gets a window, any other caller a tab. Windows are a placement, not a rung of « When iTerm2 does not answer »: a failed iTerm2 call never falls to tmux, and a tmux that cannot answer inside a pane is a refusal that names the cause. An auditor, a woken or opened orchestrator, and a coordinator's or auditor's successor launched from a tab start in window 0 of a home session of their own; from window 0, that successor is a window `takeover` moves to 0.
 
-- **`spawn`** makes the window with `new-window -d` (the operator's view stays put), named by `-n` with the title, a window not named taking its program's name. It goes last, after window 0, the orchestrator's; `--right-of self` is read as « after my last agent », and a first place or `--left-of` is said to be unsupported there. Its chain entry is `tmux:<socket>:@N`, owned by `tmux:<socket>:%N`.
+- **`spawn`** makes the window with `new-window -d` (the operator's view stays put), named by `-n` with the title, a window not named taking its program's name. It goes last, after window 0, the orchestrator's; `--right-of self` is read as « after my last worker », and a first place or `--left-of` is said to be unsupported there. Its chain entry is `tmux:<socket>:@N`, owned by `tmux:<socket>:%N`.
 - **`list`** prints the home session's windows, one row each, the caller's own marked `self`, then the app's tabs it did not make as windows (an auditor's, for one). **`screen`** reads a window with `capture-pane`.
 - **`close`** kills the window, guarded by `--expect-title` against the window's name, proved gone on the process table (a host still there is sent SIGTERM, then SIGKILL) and the checkout handled, as for a tab. A tty of another tmux session is refused. On a tab that shows a home session it keeps the server while another window runs a host (window 0 killed, kept on a tab of this machine, one `agent:` line each with its attach command); `--end-agents` ends the server and them; a process table or pane list it cannot read refuses, killing nothing. A home session's window 0 is closed only by `takeover`: `close` refuses it, before anything is killed.
 - **`move`** is `move-window`, with the operator's view kept; window 0 is refused as a subject (the caller's own, `--leftmost` or beside a tab, moves its home's tab), as an anchor to place something before, and as `--leftmost`. **`rotate`** spawns, verifies, then closes, as for tabs, after refusing before any spawn what `close` would refuse (window 0 included).

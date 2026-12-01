@@ -28,14 +28,14 @@ test('a session carries its role, models, title, project, cost, span and the poi
     transcript: `projects/-w/${A}.jsonl`,
   })
   assert.deepEqual(m.sessions[1], {
-    session: B, role: 'agent', title: null, project: null, models: ['claude-haiku-5-5'], effort: null,
+    session: B, role: 'worker', title: null, project: null, models: ['claude-haiku-5-5'], effort: null,
     spawned: true, first: '2026-11-13T11:00:00Z', last: '2026-11-13T11:00:00Z', events: 1, turns: null, cost_usd: null, ended: false, transcript: null,
   })
 })
 
-test('a session whose events carry the role worker reads as an agent\'s', () => {
-  const m = manifestOf([ev('10:00:00', 'session_end', A, { role: 'worker' }), ev('10:00:00', 'session_end', B, { role: 'auditor' })])
-  assert.deepEqual(m.sessions.map(s => s.role), ['agent', 'auditor'])
+test('a session whose events carry the former role agent reads as a worker\'s', () => {
+  const m = manifestOf([ev('10:00:00', 'session_end', A, { role: 'agent' }), ev('10:00:00', 'session_end', B, { role: 'auditor' })])
+  assert.deepEqual(m.sessions.map(s => s.role), ['worker', 'auditor'])
 })
 
 test('a session\'s role is unknown, not guessed, when neither its end nor its spawn says it', () => {

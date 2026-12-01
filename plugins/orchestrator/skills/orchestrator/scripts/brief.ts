@@ -6,7 +6,7 @@
 //   brief.sh audit --subject <s> --repository <dir> --briefs <dir> --kind <kind> --words "<his words>"
 //     --question "<text>" [--established "<text>"] [--since <date>] [--reading "<text>"] [--records "<text>"]
 //   brief.sh rotation --record <dispatch record> --row <id> --phase-brief <path> --worktree <dir> --orchestrator "<name [ref]>"
-//     --tty <old agent's tty> --title "<Agent: x>" --out <path> [--base <ref>] [--plan <path> [--phase "<heading>"]]
+//     --tty <old agent's tty> --title "<Work: x>" --out <path> [--base <ref>] [--plan <path> [--phase "<heading>"]]
 //     [--report <the old agent's report>] [--new-report <path>] [--in-flight "<line>"] [--decisions "<line>"] [--repo <owner/name>]
 //   brief.sh auditor-takeover --name "<Audit: x>" --tty <tty> --report <path> --repository <dir>
 //   brief.sh coordinator-takeover --name "<Coord: x>" --tty <tty>
@@ -122,8 +122,8 @@ export interface Deps {
  * replaced agent's own report. Undefined when the path is free. `flag` is the one the operator passes to choose another.
  */
 function reportTaken(path: string, flag: string, replaced?: string): string | undefined {
-  if (path === replaced) return `${path} is the report of the agent replaced: pass ${flag} <a new path>`
-  if (existsSync(path)) return `${path} already exists, and the agent would overwrite it: pass ${flag} <a new path>`
+  if (path === replaced) return `${path} is the report of the worker replaced: pass ${flag} <a new path>`
+  if (existsSync(path)) return `${path} already exists, and the worker would overwrite it: pass ${flag} <a new path>`
   return undefined
 }
 
@@ -195,7 +195,7 @@ const CHECK_RULES = [
 const deliveryOf = (branch: string, base: string, report: string): string => [
   `- Push with one bare command, \`git push -u origin ${branch}\`.`,
   `- Draft pull request on \`${base}\`, opened with the github tool's \`pr-create --draft\`, never \`Ready\`: that is the github ready gate's; its title and description follow the rules that tool shows. Figures once, on the final head. You never watch its checks.`,
-  `- Your turn ends on \`<repo>#<pr> <head7> — <verdict> — blocking: <file:line, …|none> — report: ${report}\`, then the status line. You may be closed when your pull request is Ready: the orchestrator resumes you or starts a fresh agent for later work.`,
+  `- Your turn ends on \`<repo>#<pr> <head7> — <verdict> — blocking: <file:line, …|none> — report: ${report}\`, then the status line. You may be closed when your pull request is Ready: the orchestrator resumes you or starts a fresh worker for later work.`,
 ].join('\n')
 
 function phaseValues(f: Fields, deps: Deps): Values {
@@ -299,7 +299,7 @@ function rotationValues(f: Fields, deps: Deps): Values {
     HEAD: deps.git(worktree, ['rev-parse', '--short=12', 'HEAD']) ?? 'unread',
     LANDED: capped((deps.git(worktree, ['log', '--oneline', '--no-decorate', `${base}..HEAD`]) ?? '').split('\n').filter(line => line !== ''), 30),
     UNCOMMITTED: capped((deps.git(worktree, ['status', '--porcelain']) ?? '').split('\n').filter(line => line.trim() !== ''), 20),
-    IN_FLIGHT: f['in-flight'] ?? 'nothing said: the agent gave no line (gone, or nothing in flight); read the uncommitted files above',
+    IN_FLIGHT: f['in-flight'] ?? 'nothing said: the worker gave no line (gone, or nothing in flight); read the uncommitted files above',
     LAST_GATE: lastGate(row),
     LAST_REPORT: report !== '' && existsSync(report) ? `\`${report}\`` : 'none',
     REMAINING: open.length > 0 ? `The open items of ${scopeAt}:${capped(open, 30)}` : `${scopeAt}, less what Landed lists.`,

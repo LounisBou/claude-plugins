@@ -514,7 +514,7 @@ export async function pushWork(ctx: Context, real: string, dry: boolean): Promis
     // A branch the origin holds may carry an open pull request: its head is moved by its agent,
     // never by a sweep that would publish commits no one asked to.
     if ((await gitRead(ctx, real, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${b}`])).status === 0) {
-      return { pushed: [], reason: `commits past origin/${b}, a branch the origin holds: only its agent moves it` }
+      return { pushed: [], reason: `commits past origin/${b}, a branch the origin holds: only its worker moves it` }
     }
   }
   if (dry) return { pushed: ahead, reason: '' }
@@ -1236,7 +1236,7 @@ export async function ledger(ctx: Context, argv: readonly string[] = []): Promis
     out(ctx, [
       e.path, e.repo === '' ? '-' : e.repo, e.branch === '' ? '-' : e.branch,
       owner('orchestrator', e.orchestrator, namedLive(ctx, e.orchestrator)),
-      owner('agent', agentName, agent !== undefined || namedLive(ctx, agentName)),
+      owner('worker', agentName, agent !== undefined || namedLive(ctx, agentName)),
       e.reason ?? '',
     ].join(' | '))
   }
@@ -1422,7 +1422,7 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   if (orphan !== undefined) {
     if (!orphan.proven) return keep(ctx, real, orphan.why)
     if (young) return keep(ctx, real, 'its clone is gone, kept within its first hour')
-    if (namedLive(ctx, entry.agent)) return keep(ctx, real, `its clone is gone, kept while its agent ${entry.agent ?? ''} lives`)
+    if (namedLive(ctx, entry.agent)) return keep(ctx, real, `its clone is gone, kept while its worker ${entry.agent ?? ''} lives`)
     return sweepOrphanPin(s, d, real)
   }
   const agentLives = namedLive(ctx, entry.agent)
@@ -1440,7 +1440,7 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   if (quiet !== undefined && quiet < window) {
     forget()
     const minutes = (ms: number): number => Math.floor(ms / 60_000)
-    return keep(ctx, real, `resume window: its agent spoke last ${minutes(quiet)} min ago, \`spawn --resume\` takes it until ${minutes(window)} min`)
+    return keep(ctx, real, `resume window: its worker spoke last ${minutes(quiet)} min ago, \`spawn --resume\` takes it until ${minutes(window)} min`)
   }
   const orchestratorLives = namedLive(ctx, entry.orchestrator)
   // A live orchestrator holds a checkout no agent ran in yet (it may spawn into it) and one marked kept.
@@ -1452,7 +1452,7 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   // maker left, minutes after the close that said to keep it. An orchestrator that lives still lets its
   // pull request's end take the checkout (the path above).
   if (entry.kept !== undefined) return keep(ctx, real, `kept since ${entry.kept} by close --keep-checkout: only delete ends it`)
-  return sweepEnded(s, real, entry, orchestratorLives ? 'its agent gone past the resume window' : 'no live orchestrator or agent')
+  return sweepEnded(s, real, entry, orchestratorLives ? 'its worker gone past the resume window' : 'no live orchestrator or worker')
 }
 
 /**
@@ -1497,7 +1497,7 @@ async function sweepEnded(s: Sweep, real: string, entry: WorkspaceEntry, over: s
   const stays = (reason: string): void => {
     const now = ctx.deps.now()
     const at = iso(now)
-    const owners = `(orchestrator ${entry.orchestrator ?? 'unknown'}, agent ${entry.agent ?? 'none'})`
+    const owners = `(orchestrator ${entry.orchestrator ?? 'unknown'}, worker ${entry.agent ?? 'none'})`
     if (!s.dry && entry.reason !== reason) {
       ledgerWrite(ctx, `the reason of ${real}`, () => changeEntry(ctx.root, real, e => ({ ...e, reason, reason_at: at, said: at })))
       // Said when first recorded: the stop gate logs it for whoever reads the module's log.

@@ -91,7 +91,7 @@ test('a guard\'s refusal is written once, as a version 1 refusal, and the refusa
   expect(fx.journal().length).toBe(1)
   expect(event).toEqual({
     v: 1, id: event.id, at: AT, kind: 'refusal', source: { plugin: 'orchestrator', code: 'orchestrator.kill.pattern' },
-    subject: { repo: null, pr: null, head: null }, context: { role: 'agent', mode: null, paths: [], languages: [], session: 'sess-1' },
+    subject: { repo: null, pr: null, head: null }, context: { role: 'worker', mode: null, paths: [], languages: [], session: 'sess-1' },
     evidence: [{ type: 'refusal', code: 'orchestrator.kill.pattern' }], trust: 'computed',
   })
   expect(parseJournalEvent(event)).toEqual(event)

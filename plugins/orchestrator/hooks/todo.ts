@@ -605,7 +605,7 @@ export function register(on: On<Held>): void {
       // An agent carries no list, and the tool's text is about a thousand characters of its context:
       // it is not registered for it. The role is the row's, else the launch name's; a role not known
       // yet (an operator's session, named after its first turn) keeps the tool.
-      if (await roleAtStart($) === 'agent') return next(e)
+      if (await roleAtStart($) === 'worker') return next(e)
       await $.tool.register({
         name: TODO_TOOL,
         isDeferred: false,

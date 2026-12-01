@@ -67,7 +67,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isTextOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string'
 const isFigure = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
-const ROLES: Record<NonNullable<SessionRow['role']>, true> = { orchestrator: true, agent: true, auditor: true, coordinator: true }
+const ROLES: Record<NonNullable<SessionRow['role']>, true> = { orchestrator: true, worker: true, auditor: true, coordinator: true }
 const isRole = (value: unknown): value is NonNullable<SessionRow['role']> => typeof value === 'string' && Object.hasOwn(ROLES, value)
 // Every kind a session's wait takes (relay.ts), the type holding the list whole.
 const WAITS: Record<WaitKind, true> = { operator: true, done: true, delivered: true, blocked: true, question: true, waiting: true }
@@ -93,7 +93,7 @@ function isPrice(value: unknown): value is Price {
 // One row per live session, the store's whole schema. `pid` is the session's host
 // process — the row lives while it does.
 export type SessionRow = {
-  role: 'orchestrator' | 'agent' | 'auditor' | 'coordinator' | null
+  role: 'orchestrator' | 'worker' | 'auditor' | 'coordinator' | null
   name: string | null
   pid?: string | null
   // The session's tty, the walk's: an agent's orchestrator is the chain naming it.
@@ -212,7 +212,7 @@ export function livePids(result: unknown): Map<string, ProcessState> | null {
 // lists, by the role it was opened in. The id's spelling is the shipped type's
 // own contract — letters, digits, `_` and `-`.
 const PANE_ID = 'supervision'
-const PANE_TITLES = { coordinator: 'Sessions', orchestrator: 'Agents' } as const
+const PANE_TITLES = { coordinator: 'Sessions', orchestrator: 'Workers' } as const
 
 // The commands that toggle the pane, as the host hands them to command.run (short-names.ts):
 // the 0.80.0 form of the short name, the plugin's `supervision` file, and the bare short name of
@@ -818,8 +818,8 @@ export function cutLine(text: string, room: number): string {
   return room > 0 && text.length > room ? `${text.slice(0, room - 1)}…` : text
 }
 
-// The width of the label column of the unattended lines (the longest label, « En conflit », and a gap).
-const UNATTENDED_LABEL_COLUMN = 11
+// The width of the label column of the unattended lines (the longest label, « Sans worker », and a gap).
+const UNATTENDED_LABEL_COLUMN = 12
 
 // A line's words as drawn in `room` cells: a group of pull requests as it is, for the host to wrap; one
 // pull request with what it waits on cut to the room left, so that its time, last, stays whole.
@@ -1017,7 +1017,7 @@ async function chainOwnersOf($: Host<'env' | 'fs'>, tty: string): Promise<Set<st
 
 // The figures a fleet reads, `plan 2 · 3 agents`: each one read, joined; none when neither is.
 function fleetText(fleet: Fleet): string {
-  const count = fleet.agents === null || fleet.agents === 0 ? null : `${fleet.agents} agent${fleet.agents === 1 ? '' : 's'}`
+  const count = fleet.agents === null || fleet.agents === 0 ? null : `${fleet.agents} worker${fleet.agents === 1 ? '' : 's'}`
   return [fleet.account, count].filter((part): part is string => part !== null).join(' · ')
 }
 
@@ -1113,7 +1113,7 @@ export async function takeBack($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proc
   const seen = new Set<string>([sessionId])
   for (const tty of held.flatMap(one => [one.flight.from, one.flight.to])) {
     for (const agent of await chainAgents($, tty, null)) {
-      if (seen.has(agent.sessionId) || roleOf(agent.name) !== 'agent') continue
+      if (seen.has(agent.sessionId) || roleOf(agent.name) !== 'worker') continue
       seen.add(agent.sessionId)
       const told = await toldOf($, agent.sessionId)
       if (told !== null && told.session !== sessionId) await tellAgent($, agent, { name, session: sessionId }, keptText(name, sessionId))
@@ -1133,7 +1133,7 @@ async function tellAgentsSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   const told = new Set<string>([sessionId, ...(successor.session ? [successor.session] : [])])
   for (const tty of ttys) {
     for (const agent of await chainAgents($, tty, null)) {
-      if (told.has(agent.sessionId) || roleOf(agent.name) !== 'agent') continue
+      if (told.has(agent.sessionId) || roleOf(agent.name) !== 'worker') continue
       told.add(agent.sessionId)
       if (successor.session !== null && (await toldOf($, agent.sessionId))?.session === successor.session) continue
       await tellAgent($, agent, successor)
@@ -1174,12 +1174,12 @@ async function tellInheritedAgents($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     const owner = await chainOwner($)
     const started = hostRecordOf(String(await $.fs.read(`${config}/sessions/${pid}.json`).catch(() => '')))?.startedAt
     if (!owner || started === undefined) {
-      await logLine($, 'supervision', `successor: inherited agents not read: ${owner ? 'no start in the host record' : 'no chain owner'}`)
+      await logLine($, 'supervision', `successor: inherited workers not read: ${owner ? 'no start in the host record' : 'no chain owner'}`)
       return
     }
     let pending = false
     for (const agent of await chainAgents($, tty, owner)) {
-      if (agent.sessionId === sessionId || roleOf(agent.name) !== 'agent' || agent.startedAt === null || agent.startedAt >= started) continue
+      if (agent.sessionId === sessionId || roleOf(agent.name) !== 'worker' || agent.startedAt === null || agent.startedAt >= started) continue
       const told = await toldOf($, agent.sessionId)
       if (told !== null && (told.session === sessionId || (told.session === '' && told.at >= started))) continue
       if (!(await tellAgent($, agent, { name, session: sessionId }))) pending = true
@@ -2246,10 +2246,10 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // A successor whose pass left an agent untold goes on with it, only while that holds.
         if (walked.known && walked.tty && walked.pid && roleOf(walked.name) === 'orchestrator' && (await inheritOf($, sessionId))?.done === false) {
           const done = await withDeadline(tellInheritedAgents($, sessionId, walked.name!, walked.pid, walked.tty), RELAY_BOUND_MS)
-          if (isDegradedPass(done)) await logLine($, 'supervision', `successor: agents not told within ${RELAY_BOUND_MS} ms`)
+          if (isDegradedPass(done)) await logLine($, 'supervision', `successor: workers not told within ${RELAY_BOUND_MS} ms`)
         }
         // An agent's measure past its gate: its orchestrator told once per crossing.
-        if (walked.known && walked.tty && roleOf(walked.name) === 'agent') {
+        if (walked.known && walked.tty && roleOf(walked.name) === 'worker') {
           const done = await withDeadline(reportGate($, sessionId, walked.name!, walked.tty, reading), RELAY_BOUND_MS)
           if (isDegradedPass(done)) await logLine($, 'supervision', `gate: did not finish within ${RELAY_BOUND_MS} ms`)
         }
@@ -2283,7 +2283,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (!walked.known || !walked.tty || !walked.pid || roleOf(walked.name) !== 'orchestrator') return out
       await writeAtomic($, `${await storeOf($)}/${inheritKey(sessionId)}`, JSON.stringify({ done: false }) + '\n')
       const done = await withDeadline(tellInheritedAgents($, sessionId, walked.name!, walked.pid, walked.tty), RELAY_BOUND_MS)
-      if (isDegradedPass(done)) await logLine($, 'supervision', `successor: agents not told within ${RELAY_BOUND_MS} ms`)
+      if (isDegradedPass(done)) await logLine($, 'supervision', `successor: workers not told within ${RELAY_BOUND_MS} ms`)
     } catch (err) {
       await logLine($, 'supervision', `successor: ${messageOf(err)}`)
     }
@@ -2463,7 +2463,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const { tty, name, pid } = await walkWithinBound($, await $.session.id())
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
-      return { text: 'The supervision pane opens in a coordinator session (« Coord: … »), listing the orchestrators, auditors and coordinators, or in an orchestrator session (« Orch: … »), listing its agents; /orchestrator:status lists the sessions here.' }
+      return { text: 'The supervision pane opens in a coordinator session (« Coord: … »), listing the orchestrators, auditors and coordinators, or in an orchestrator session (« Orch: … »), listing its workers; /orchestrator:status lists the sessions here.' }
     }
     // A toggle: the same command closes the pane it opened (Escape does not —
     // the pane holds no focus), beside the pane's own ✕.
@@ -2580,7 +2580,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const local = store.rows
         const merged = withRemote(local, await readRemoteRows($), Date.now(), REMOTE_STALE_AFTER_MS)
         // Every session of a role but the implementer agents, the pane's own marked as itself.
-        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && row.role !== 'agent')
+        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && row.role !== 'worker')
         const ownKey = sessionKey(await $.session.id())
         blocks = paneRows(Object.fromEntries(supervised)).map(row => (row.key === ownKey ? { ...row, head: `${row.head} (${WORDS.self})` } : row))
         const home = (await $.env.get('HOME') ?? '').replace(/\/+$/, '')
@@ -2615,7 +2615,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // time draws as none, never a held render.
         const views = pane.opened.tty ? await withDeadline(agentViews($, pane.opened.tty), await sideReadBoundMs($)) : []
         rows = isDegradedPass(views) ? [] : agentPaneRows(views)
-        none = isDegradedPass(views) ? 'the agents could not be read in time' : 'no agent running'
+        none = isDegradedPass(views) ? 'the workers could not be read in time' : 'no worker running'
         // Its own pull requests nobody attends, read at its last turn end, above its agents.
         const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(await $.session.id())}`).catch(() => '')))
         ownUnattended = own ? unattendedOfRow(own) : null
@@ -3052,7 +3052,7 @@ export function entersRound(role: string | null): boolean {
 // out of its bound.
 export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<{ row: SessionRow | null; name: string | null; pid: string | null; tty: string | null; late: boolean }> {
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
-  if (row?.role && (row.role !== 'agent' || row.tty)) return { row, name: row.name, pid: row.pid ?? null, tty: row.tty ?? null, late: false }
+  if (row?.role && (row.role !== 'worker' || row.tty)) return { row, name: row.name, pid: row.pid ?? null, tty: row.tty ?? null, late: false }
   const walked = await walkWithinBound($, sessionId)
   return walked.known
     ? { row, name: walked.name, pid: walked.pid ?? row?.pid ?? null, tty: walked.tty ?? row?.tty ?? null, late: false }
@@ -3088,9 +3088,10 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   // The deliveries counted when this try starts: one of its state made since, by another try, is its own.
   const seq = relayMemory.seq
   // The transcript's stop read at the first try that can, before the name, which a later try after
-  // a new turn could no longer find there; a read that failed is read again.
+  // a new turn could no longer find there; a read that failed is read again while no new turn
+  // started: after one, the tail is that turn's, whose own end sends its stop.
   const tailed = reason !== 'answer' || answer.trim() === ''
-  if (tailed && held.stop === undefined) {
+  if (tailed && held.stop === undefined && !movedOn(held)) {
     const read = await stopAtTail($, sessionId)
     if (read !== undefined) held.stop = read
   }
@@ -3098,22 +3099,22 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (!name && late) return `session ${sessionId}'s own name was not read in time`
   const role = roleOf(name)
   const orchestrating = entersRound(role)
-  if (!name || (!orchestrating && role !== 'agent')) {
+  if (!name || (!orchestrating && role !== 'worker')) {
     await logLine($, 'supervision', `relay: ${name ?? `session ${sessionId}`} sends nothing: not an agent`)
     return null
   }
   const nothing = async (why: string) => {
-    if (role === 'agent') await logLine($, 'supervision', `relay: ${name} sends nothing: ${why}`)
+    if (role === 'worker') await logLine($, 'supervision', `relay: ${name} sends nothing: ${why}`)
     return null
   }
-  if (role === 'agent') {
+  if (role === 'worker') {
     const stop = hostStopOf(answer) ?? (tailed ? held.stop ?? null : null)
     if (stop) return relayStop($, sessionId, name, pid, tty, stop, turnId, held)
   }
   if (reason !== 'answer') return nothing(`its turn ended on ${reason}, and no stop was read`)
   // An agent's text goes up held to the verdict limit; an orchestrator's to the coordinator is never cut here.
   const whole = answer
-  if (role === 'agent') answer = heldReport(answer)
+  if (role === 'worker') answer = heldReport(answer)
   const wait = orchestrating ? declaredWait(declared.wait, answer) : parseStatus(answer)
   const before = await readWait($, sessionId)
   const relayed = before?.relayed ?? null
@@ -3128,7 +3129,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     return null
   }
   // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there.
-  const unanswered = role === 'agent' && wait?.kind === 'delivered' ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
+  const unanswered = role === 'worker' && wait?.kind === 'delivered' ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
   const patch = wait
     ? { ...waitPatch(before, wait, new Date().toISOString()), ...(unanswered === undefined ? {} : { unanswered }) }
     : before?.waiting ? clearedWait(before) : null
@@ -3140,7 +3141,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
   const key = wait ? fingerprint(wait) : noStatusKey(turnId, answer)
   let coordinator: Awaited<ReturnType<typeof coordinatorAddress>> = null
-  if (role === 'agent' && movedOn(held) && relayMemory.sent.has(key)) return nothing('this state was relayed already')
+  if (role === 'worker' && movedOn(held) && relayMemory.sent.has(key)) return nothing('this state was relayed already')
   if (relayed === key) {
     // The fingerprint of a question whose entry the coordinator closed (its answer comes by a
     // message, which forgets nothing) or archived blocks nothing: only an entry still open does.
@@ -3305,12 +3306,6 @@ export async function walkedName($: Host<'env' | 'fs' | 'process'>, sessionId: s
 // The role of the session: the name its row holds, else the name its walk reads.
 export async function sessionRole($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<string | null> {
   return roleOf(await sessionNameOf($, sessionId))
-}
-
-// Whether the session reports to a live orchestrator: the launch's record, else its tty's chain (orchestratorOn).
-export async function reportsToOrchestrator($: Host<'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, name: string): Promise<boolean> {
-  const { tty } = await walkWithinBound($, sessionId)
-  return (await orchestratorOn($, tty, name, 'review session')) !== null
 }
 
 // The session's name: the one its row holds, else the one its walk reads, else, from a walk that did not finish, the host record's.
@@ -3888,7 +3883,7 @@ const USAGE_READ_MS = 60 * 1000
 // A transcript not found is looked for again after this long, never on every read: a session's
 // first hook can run before the host has written its transcript.
 export const TRANSCRIPT_RETRY_MS = 60 * 1000
-const USAGE_ROLES: ReadonlySet<string> = new Set(['coordinator', 'orchestrator', 'agent'])
+const USAGE_ROLES: ReadonlySet<string> = new Set(['coordinator', 'orchestrator', 'worker'])
 
 // Starts the read when none runs, and answers the running one: its promise never rejects. A
 // hook never awaits it; a test does, with its own clock.

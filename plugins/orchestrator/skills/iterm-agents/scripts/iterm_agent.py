@@ -188,12 +188,12 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "
     NAMES = json.load(_fh)
 ROLE_WORDS = tuple(NAMES["roles"])
 _WORD = {role: word for word, role in NAMES["roles"].items()}
-ORCH, COORD, AUDIT, AGENT = (_WORD[role] for role in ("orchestrator", "coordinator", "auditor", "agent"))
-# The words read beside those, each standing for the written word of its role: a title carrying
-# one is decided on as that word's, so no decision reads which word it was.
-_ALSO = {word: _WORD[role] for word, role in NAMES["also"].items()}
-READ_WORDS = ROLE_WORDS + tuple(_ALSO)
-AGENT_WORDS = (AGENT,) + tuple(word for word, written in _ALSO.items() if written == AGENT)
+ORCH, COORD, AUDIT, WORKER = (_WORD[role] for role in ("orchestrator", "coordinator", "auditor", "worker"))
+# The former words read beside those, each standing for the written word of its role: a title
+# carrying one is decided on as that word's, so no decision reads which word it was.
+_FORMER_WORD = {word: _WORD[role] for word, role in NAMES["former"].items()}
+READ_WORDS = ROLE_WORDS + tuple(_FORMER_WORD)
+WORKER_WORDS = (WORKER,) + tuple(word for word, written in _FORMER_WORD.items() if written == WORKER)
 # The resume window and the plans' directories, data the checkouts' sweep (workspace.ts) reads too.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "orchestrator",
                        "scripts", "lib", "resume-window.json")) as _fh:
@@ -251,7 +251,7 @@ def name_shape(*words):
     return re.compile(r"^(%s): %s\Z" % ("|".join(words), NAMES["subject"]))
 
 
-# A title reads `Orch: <subject>` or `Agent: <subject>`: two roles, and a subject held to the
+# A title reads `Orch: <subject>` or `Work: <subject>`: two roles, and a subject held to the
 # shape. It is the session's NAME (§24), so it is the operator's format or it is nothing an
 # orchestrator can recognise in a listing — a successor once came up as `steward-successor`
 # because the launcher took whatever was typed (§39). The roles are SHORT and the subject is
@@ -261,7 +261,7 @@ def name_shape(*words):
 # in its own process line, measured live at 366 characters. The title travels through a launch
 # file and back out of the process table, where a second line is not part of a name; a name
 # that reads as empty, or as its trimmed twin, never reaches a listing (§45).
-TITLE_SHAPE = name_shape(ORCH, *AGENT_WORDS)
+TITLE_SHAPE = name_shape(ORCH, *WORKER_WORDS)
 # An auditor's title, and ONLY an auditor's (§52). An auditor reads an orchestrator's method
 # and results; it is neither that orchestrator's successor nor one of its agents, and the
 # operator tells the three apart in his window by the role word. So `Audit:` is accepted
@@ -326,7 +326,7 @@ AGENT_UNUSED = ("AskUserQuestion", "mcp__cloudflare", "mcp__bugs-bot", PR_REVIEW
 # with the one it depends on (implement with superpowers): left on, the host does not load it and
 # counts an error.
 PR_REVIEW_PLUGINS = ("pr-review", "pr-review-toolkit")
-ROLE_PLUGINS_OFF = {AGENT: PR_REVIEW_PLUGINS,
+ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
                     ORCH: PR_REVIEW_PLUGINS + ("superpowers", "implement", "norms")}
 # The host's own switches for what it adds to a session's context on its own. The first is
 # internal and undocumented, the second too: a probe proves each on the host version that
@@ -428,7 +428,7 @@ def mode_refusal(asked, got, model):
     prompt, on the very model that ignored the decision mode (§43)."""
     return ("spawn: refused: the session came up in mode '%s' and not '%s' (model %s): the "
             "host ignores the mode asked for this model; bind the tier to another model, or "
-            "pass --permission-mode acceptEdits for an agent that only edits"
+            "pass --permission-mode acceptEdits for a worker that only edits"
             % (got, asked, model or "the host default"))
 
 
@@ -1492,7 +1492,7 @@ def keeps_clone(path, expect):
     sweep ends it as it ends any. The title is read as the close's guard reads it, its leading
     activity glyph stripped. A review's pin (a worktree: `.git` is a file) and the checkout
     of any other session are deleted at the close."""
-    return title_role(stable_title(expect)) == AGENT and os.path.isdir(os.path.join(path, ".git"))
+    return title_role(stable_title(expect)) == WORKER and os.path.isdir(os.path.join(path, ".git"))
 
 
 def delete_checkout(path):
@@ -2023,7 +2023,7 @@ def chain_host_on(tty, live):
     costs a chain."""
     if tty not in live:
         return False
-    return title_role(session_name_on(tty) or "") != AGENT
+    return title_role(session_name_on(tty) or "") != WORKER
 
 
 def chain_owner_lives(tty, live):
@@ -3392,7 +3392,7 @@ class ItermTerminal(Terminal):
                       % ("leftmost" if place.at == "first" else place.anchor), file=sys.stderr)
             if chain:
                 print("spawn: this rung keeps no chain, so the chain was not updated (the %s "
-                      "was skipped)%s." % (chain, "; your agents stay in your own chain"
+                      "was skipped)%s." % (chain, "; your workers stay in your own chain"
                                            if chain == "transfer" else ""), file=sys.stderr)
             return make()
 
@@ -4031,12 +4031,18 @@ HOME_ENV_DROPPED = ("ORCHESTRATOR_DRY_RUN", "ORCHESTRATOR_SELF_TTY", "ORCHESTRAT
 # server no tab shows.
 TEST_MARK = "ORCHESTRATOR_TEST_RUN"
 _no_tab_said = []
+# A wake or an open asked with --no-tab: the launch of an orchestrator on a machine nobody sits
+# at, run there over ssh, where the app answers no script. Its home server is made and the app
+# is never asked; the view of it opens from the operator's machine.
+_no_tab_asked = []
 
 
 def home_no_tab():
-    """Whether a move, a wake or an open makes its server and no tab: asked for by
-    ORCHESTRATOR_HOME_NO_TAB and allowed by the test marker. The variable without the marker
-    is ignored, with one line on stderr."""
+    """Whether a move, a wake or an open makes its server and no tab: asked on the line
+    (`spawn --wake --no-tab`), or by ORCHESTRATOR_HOME_NO_TAB, allowed by the test marker. The
+    variable without the marker is ignored, with one line on stderr."""
+    if _no_tab_asked:
+        return True
     if not os.environ.get("ORCHESTRATOR_HOME_NO_TAB"):
         return False
     if os.environ.get(TEST_MARK):
@@ -4265,13 +4271,77 @@ def tmux_on(socket, args, what):
     return tmux_out(["-L", socket] + list(args), what)
 
 
+# How long a home server started by a job of the graphic session is waited for.
+GRAPHIC_START = 15
+
+
+def graphic_new_session(socket, args, env):
+    """Start the home server `socket` from this user's graphic session, for a launch run over
+    ssh. A server started in the ssh session reads no keychain, and its host comes up logged
+    out (measured 2026-12-01: « Not logged in », the same account logged in from a job of
+    `gui/<uid>`). One launchd job of that domain runs tmux's new-session and is removed; the
+    server it started stays. The finished call, as `tmux_call` gives one, or a TmuxError."""
+    import plistlib
+    import shutil
+    refuse_server_outside_test(socket)
+    # A server already there is tmux's own refusal on the direct path; here it would answer the
+    # wait below in place of the one asked for (a paused orchestrator whose server was never
+    # ended), so it is said first, in tmux's words.
+    if tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0:
+        return subprocess.CompletedProcess(args, 1, "", "duplicate session: %s" % HOME_SESSION)
+    domain = "gui/%d" % os.getuid()
+    label = "orchestrator.home.%s" % socket
+    plist, said = state_file_path("home", socket, "plist"), state_file_path("home", socket, "err")
+    os.makedirs(os.path.dirname(plist), exist_ok=True)
+    with open(plist, "wb") as fh:
+        plistlib.dump({"Label": label, "RunAtLoad": True, "AbandonProcessGroup": True,
+                       "ProgramArguments": [shutil.which(TMUX_BIN) or TMUX_BIN, "-u"] + list(args),
+                       "EnvironmentVariables": env, "StandardErrorPath": said,
+                       "StandardOutPath": said}, fh)
+    try:
+        try:
+            loaded = subprocess.run(["launchctl", "bootstrap", domain, plist],
+                                    capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise TmuxError("launchctl could not be run (%s)" % type(exc).__name__)
+        if loaded.returncode != 0:
+            raise TmuxError("no job could be started in this user's graphic session (launchctl "
+                            "bootstrap %s: %s): nobody is logged in at this machine's screen, "
+                            "and a server started over ssh reads no keychain, so its host "
+                            "would come up logged out" % (domain, tmux_refusal(loaded)))
+        deadline, up = time.time() + GRAPHIC_START, False
+        while not up and time.time() < deadline:
+            up = tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0
+            if not up:
+                time.sleep(0.3)
+        subprocess.run(["launchctl", "bootout", "%s/%s" % (domain, label)],
+                       capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+        try:
+            with open(said, errors="replace") as fh:
+                words = fh.read()
+        except OSError:
+            words = ""
+        return subprocess.CompletedProcess(args, 0 if up else 1, "", words if words.strip() else
+                                           "the server did not come up in %ds" % GRAPHIC_START)
+    finally:
+        for path in (plist, said):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
 def make_home(socket, title, cwd, program, what):
     """Start the home server `socket` with its session, window 0 named `title` running
     `program` in `cwd`; the tty of window 0. A server already there is refused by tmux
-    itself (its session already exists), and the death says so."""
+    itself (its session already exists), and the death says so. A home no tab shows, made
+    over ssh, starts from the graphic session (`graphic_new_session`)."""
+    argv = ["-L", socket, "-f", HOME_CONF, "new-session", "-d", "-s",
+            HOME_SESSION, "-n", title, "-c", cwd, program]
     try:
-        done = tmux_call(["-L", socket, "-f", HOME_CONF, "new-session", "-d", "-s",
-                          HOME_SESSION, "-n", title, "-c", cwd, program], env=home_env())
+        done = (graphic_new_session(socket, argv, home_env())
+                if _no_tab_asked and os.environ.get("SSH_CONNECTION")
+                else tmux_call(argv, env=home_env()))
     except TmuxError as exc:
         die("%s: tmux new-session: %s" % (what, exc))
     if done.returncode != 0:
@@ -4855,7 +4925,7 @@ def home_agents(what, socket, panes):
     whether an agent lives, so they die saying the server was NOT ended and nothing was killed.
     The names are asked of tmux and are only the words of a line: one it does not give is empty."""
     if panes is None:
-        die("%s: refused: the panes of the home server %s cannot be listed, so whether an agent "
+        die("%s: refused: the panes of the home server %s cannot be listed, so whether a worker "
             "runs beside window 0 is not known: the server was NOT ended and nothing was killed"
             % (what, socket))
     live = []
@@ -4865,7 +4935,7 @@ def home_agents(what, socket, panes):
         try:
             running = host_clis_on(tty, strict=True)
         except Exception as exc:
-            die("%s: refused: the process table cannot be read for %s (%s), so whether an agent "
+            die("%s: refused: the process table cannot be read for %s (%s), so whether a worker "
                 "runs there is not known: the server %s was NOT ended and nothing was killed"
                 % (what, tty, str(exc) or type(exc).__name__, socket))
         if running and not audit_name_on(tty):
@@ -4933,7 +5003,7 @@ def auditor_line(auditor):
 def agent_line(socket, agent):
     """One live agent of a home server, with the command that attaches to its window."""
     index, tty, name = agent
-    return ("agent: %s on %s: %s -L %s attach -t %s:%s"
+    return ("worker: %s on %s: %s -L %s attach -t %s:%s"
             % (name or "(unnamed)", tty, TMUX_BIN, socket, HOME_SESSION, index))
 
 
@@ -4944,7 +5014,7 @@ def refuse_home_agents(what, socket, panes, tty=""):
     Read-only, so a refusal changes nothing."""
     agents = home_agents(what, socket, panes)
     if agents:
-        die("%s: refused: the home server %s still runs %d agent(s) beside window 0: close the "
+        die("%s: refused: the home server %s still runs %d worker(s) beside window 0: close the "
             "tab itself first with close --tty %s, which keeps the server for them (or "
             "--end-agents to end them); nothing was spawned. %s"
             % (what, socket, len(agents), tty or "<its tty>",
@@ -4971,12 +5041,12 @@ def home_heir(socket, tty, agents):
         new, _ = ITERM.create(attach_program(socket, title), title,
                               Place("beside", tty, "right", False), "", made)
     except SystemExit:
-        print("close: the tab its agents would stay on could not be opened; %s" % nothing,
+        print("close: the tab its workers would stay on could not be opened; %s" % nothing,
               file=sys.stderr)
         raise
     if made.get("error") or not new:
         closed = ITERM.close_made(made)
-        die("close: the tab its agents would stay on %s; %s; %s"
+        die("close: the tab its workers would stay on %s; %s; %s"
             % ("failed: %s" % made["error"] if made.get("error") else "returned no tty",
                closed_clause(closed, new), nothing))
     if not client_on(socket, new):
@@ -5037,12 +5107,12 @@ def keep_home(tty, socket, listed):
     while ITERM.find(tty):
         if time.time() >= deadline:
             die("close: window 0 of the home server %s is gone and its host with it, but the "
-                "tab %s did not close: the server stays for its agents; close the tab by hand"
+                "tab %s did not close: the server stays for its workers; close the tab by hand"
                 % (socket, tty))
         time.sleep(0.3)
     CLOSE_DONE.add(tty)
     print("closed 1 session on %s" % tty)
-    print("home: kept the server %s for %d agent(s)%s, shown on %s"
+    print("home: kept the server %s for %d worker(s)%s, shown on %s"
           % (socket, len(agents), ", session %s" % session_id if session_id else "",
              heir or " ".join(others)))
     for agent in agents:
@@ -5299,7 +5369,7 @@ def hand_back(flight):
         if flight["fromOwner"] and flight["toOwner"]:
             moved = chain_transfer(flight["to"], flight["toOwner"], flight["from"],
                                    flight["fromOwner"], merge=True)
-            print("close: the held succession is cancelled: chain of %d agent(s) back on %s"
+            print("close: the held succession is cancelled: chain of %d worker(s) back on %s"
                   % (moved, flight["from"]), file=sys.stderr)
         if flight["fromTab"] and flight["toTab"]:
             chain_repoint_tab(flight["toTab"], flight["fromTab"], flight["from"])
@@ -5872,7 +5942,7 @@ def orphan_lines(listed):
         if not holder:
             continue
         if holder not in live:
-            lines.append("orphan: %s (%s) is an agent of the orchestrator on %s, which has "
+            lines.append("orphan: %s (%s) is a worker of the orchestrator on %s, which has "
                          "ended" % (tty, place, holder))
     return lines
 
@@ -5949,11 +6019,11 @@ def write_prompt_file(prompt, title):
 
 
 def title_role(title):
-    """`Orch`, `Coord`, `Audit` or `Agent`, the written word of the role the title names, else
+    """`Orch`, `Coord`, `Audit` or `Work`, the written word of the role the title names, else
     empty. A qualified auditor's name (« Audit neutre : <subject> ») is an auditor's too."""
     found = ROLE_PREFIX.match(title)
     if found:
-        return _ALSO.get(found.group(1), found.group(1))
+        return _FORMER_WORD.get(found.group(1), found.group(1))
     return AUDIT if AUDIT_NAME_SHAPE.match(title) else ""
 
 
@@ -6004,9 +6074,19 @@ def carried_tools(words, title):
     return ([n for n in default if n not in removed], [n for n in removed if n not in default])
 
 
+# A review session's title: a worker whose subject starts with « review » (hooks/review.ts,
+# isReviewSessionName).
+REVIEW_TITLE = re.compile(r"^\S+ ?: review \S")
+REVIEW_TOOL = "mcp__orchestrator__review"
+
+
 def removed_tools(title, keep=(), drop=()):
     """The default set for this title's role, less what the spawn keeps, plus what it drops;
-    each name once, in the order they were first given."""
+    each name once, in the order they were first given. A review session keeps the review tool:
+    on a head its orchestrator pushed itself, the forge refuses the orchestrator's verdict (a
+    review is made by another session), and the review session records its own pass or fail."""
+    if REVIEW_TITLE.match(title):
+        keep = tuple(keep) + (REVIEW_TOOL,)
     names = [n for n in default_removed(title_role(title)) if n not in keep]
     for name in drop:
         if name not in names:
@@ -6084,7 +6164,7 @@ def host_cuts(role):
     token countdown goes (its figure is not the gate the module measures)."""
     env = {TOTAL_TOKENS_ENV: "off"}
     cuts = {}
-    if role == AGENT:
+    if role == WORKER:
         cuts["awaySummaryEnabled"] = False
         env[SILENT_TURN_ENV] = "0"
     cuts["env"] = env
@@ -6137,7 +6217,7 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
         # The brief the session starts on, measured by the module's gauge at its first measure
         # beside the starting context (the measure file's `start`).
         parts.insert(2, "export ORCHESTRATOR_BRIEF=%s" % shq(brief))
-    if not gate_tokens and title_role(title) == AGENT:
+    if not gate_tokens and title_role(title) == WORKER:
         gate_tokens = AGENT_GATE_TOKENS
     if gate_tokens:
         # The session's own context gate, read from the environment by the module's context
@@ -6704,12 +6784,12 @@ def pair_of_launch(args, auditor_successor, pair_from=""):
         return tier_pair(args.tier, args.effort, args.tier_bound)
     if args.model:
         if not args.effort:
-            die("spawn: refused: --model needs --effort: an agent's effort is the "
+            die("spawn: refused: --model needs --effort: a worker's effort is the "
                 "orchestrator's to name")
         return args.model, args.effort, pair_from or "flag"
     if args.open_:
         return "", "", "host default"
-    die("spawn: refused: an agent needs --tier or --model (with --effort): an agent's model "
+    die("spawn: refused: a worker needs --tier or --model (with --effort): a worker's model "
         "and effort are its orchestrator's to name")
 
 
@@ -6727,11 +6807,17 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     brief_prompt = getattr(args, "brief_prompt", "")
     lint_verdict = getattr(args, "lint_verdict", "")
     start_brief = getattr(args, "start_brief", "")
-    if args.open_:
+    if getattr(args, "no_tab", False):
+        _no_tab_asked.append(True)
+    # A line run over ssh on a tty no session holds is a coordinator's or an orchestrator's of
+    # another machine: its name is not read here, and it makes a home no tab shows.
+    remote_caller = (bool(_no_tab_asked) and bool(os.environ.get("SSH_CONNECTION"))
+                     and not opener_name())
+    if args.open_ and not remote_caller:
         caller = opener_name()
         if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE)):
             die("spawn: refused: --open is a coordinator's or an orchestrator's, and this "
-                "session reads '%s': an agent never opens an orchestrator"
+                "session reads '%s': a worker never opens an orchestrator"
                 % (caller[:40] or "no name"))
     if args.title.startswith(ORCH_ROLE) and not args.open_:
         # --open already refuses every caller but a coordinator or an orchestrator. An
@@ -6742,7 +6828,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         caller = session_name_on(self_tty() or "")
         if caller == UNREADABLE_NAME or (caller and (caller.startswith(ORCH_ROLE + " ")
                                                      or caller.startswith(COORD_ROLE)
-                                                     or title_role(caller) == AGENT
+                                                     or title_role(caller) == WORKER
                                                      or registered_coord_on(self_tty() or ""))):
             caller = None
         if not caller and os.environ.get("ORCHESTRATOR_AUDITOR") == "1":
@@ -6752,12 +6838,12 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                 "('%s'): it opens no orchestrator tab with --wake or an Orch title, and "
                 "--open is a coordinator's or an orchestrator's; its only successor is its "
                 "own audit session, --successor without --title" % caller[:40])
-    if args.wake:
+    if args.wake and not remote_caller:
         # --open's caller rule, after the auditor's own refusal above has had its say.
         caller = opener_name()
         if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE)):
             die("spawn: refused: --wake is a coordinator's or an orchestrator's, and this "
-                "session reads '%s': an agent never wakes an orchestrator"
+                "session reads '%s': a worker never wakes an orchestrator"
                 % (caller[:40] or "no name"))
     # The tier's binding, read by the entry (tier.ts) after the line's refusals.
     args.tier_bound = tuple(getattr(args, "tier_bound", None) or ("", "")) if args.tier else None
@@ -6809,7 +6895,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             die("spawn: refused: the caller's session name '%s' does not read "
                 '"Orch: <subject>"; pass --title "Orch: <subject>"' % title[:40])
     elif not args.auditor and not args.coordinator_successor and not TITLE_SHAPE.match(title):
-        die("spawn: refused: a title reads \"Orch: <subject>\" or \"Agent: <subject>\", "
+        die("spawn: refused: a title reads \"Orch: <subject>\" or \"Work: <subject>\", "
             "the subject at most 25 characters and neither starting nor ending with a "
             "space, got '%s' (pass --title-free for a tab named otherwise)" % title)
     # An orchestrator's succession is what his hold stops, and what a cancel takes back: refused
@@ -6831,6 +6917,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if anchor in ("self", own) and own and (coord_name_on(own) or registered_coord_on(own)):
             die("spawn: refused: the coordinator's own tab is not an orchestrator's: an "
                 "auditor it launches takes --of <the audited orchestrator's tty>")
+    elif (args.wake or args.open_) and _no_tab_asked:
+        # No tab shows the server: there is no place to give it, and the app is never asked.
+        side, anchor = "right", ""
     elif args.wake or args.open_:
         side, anchor = "right", "self"
     elif args.coordinator_successor:
@@ -6887,7 +6976,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         outside = orchestrator_outside_home(own, args.orchestrator)
         if outside:
             die("spawn: refused: this session is an orchestrator ('%s') outside its home "
-                "session, and its agents are windows there, never iTerm2 tabs: if "
+                "session, and its workers are windows there, never iTerm2 tabs: if "
                 "mcp__orchestrator__rename_session was not called in this turn, call it with "
                 "your name, then end the turn: its end moves you into your home session; "
                 "spawn from there; if you are still here after that turn, the move failed: "
@@ -7074,7 +7163,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             print("home_server=%s" % socket)
             print("home_conf=%s" % plugin_path(HOME_CONF))
             print("home_window0=%s" % title)
-            print("home_tab=%s" % ("first of the window" if anchor == "leftmost"
+            print("home_tab=%s" % ("none" if _no_tab_asked
+                                   else "first of the window" if anchor == "leftmost"
                                    else "%s of %s" % (side, "self" if anchor == own else anchor)
                                    if anchor else "where the app puts it"))
         elif caller_home:
@@ -7541,11 +7631,11 @@ def apply_chain_plan(term, own, new, tab_id, effect, resident):
     if not new_owner:
         # A gate that cannot measure lets the launch through and says so.
         print("spawn: the successor's session on %s could not be read, so the chain "
-              "stays with %s; place its next agent with --right-of <last agent tty>."
+              "stays with %s; place its next worker with --right-of <last worker tty>."
               % (new, own), file=sys.stderr)
         return
     n = chain_transfer(own, own_owner, new, new_owner)
-    print("spawn: chain of %d agent(s) handed to the successor on %s" % (n, new),
+    print("spawn: chain of %d worker(s) handed to the successor on %s" % (n, new),
           file=sys.stderr)
     # The caller's own entry in its orchestrator's chain follows the successor.
     _, own_tab_id = term.identity(own)
@@ -8640,12 +8730,12 @@ def cmd_rotate(args):
                         ("--title-free", asked.title_free),
                         ("--no-remote-control", not asked.remote_control)):
         if taken:
-            die("rotate: refused: %s is not a rotation's (a rotation replaces an agent with "
-                "a titled agent; a successor is spawned with spawn --successor)" % flag)
+            die("rotate: refused: %s is not a rotation's (a rotation replaces a worker with "
+                "a titled worker; a successor is spawned with spawn --successor)" % flag)
     # The verification is the rotation's whole guarantee: without it the old agent is closed
     # on a replacement nobody saw start, and a replacement that never started leaves none.
     if not asked.verify:
-        die("rotate: refused: --no-verify is not a rotation's (the old agent is closed only "
+        die("rotate: refused: --no-verify is not a rotation's (the old worker is closed only "
             "once its replacement is verified running)")
     # Nor is the tab it closes the coordinator's or an auditor's: neither is an agent of the
     # caller's, and a rotation that closed one would end an audit nobody ended, or drop the
@@ -8657,14 +8747,14 @@ def cmd_rotate(args):
     if coord:
         if not args.force:
             die("rotate: refused: %s is the coordinator's tab ('%s'): the coordinator is "
-                "not an agent and is not rotated (pass --force to rotate it anyway)"
+                "not a worker and is not rotated (pass --force to rotate it anyway)"
                 % (args.old_tty, coord))
         print("rotate: forced: %s is the coordinator's tab ('%s')" % (args.old_tty, coord),
               file=sys.stderr)
     audit = audit_name_on(host)
     if audit:
         if not args.force:
-            die("rotate: refused: %s is an auditor's tab ('%s'): an auditor is not an agent "
+            die("rotate: refused: %s is an auditor's tab ('%s'): an auditor is not a worker "
                 "and is not rotated (pass --force to rotate it anyway)" % (args.old_tty, audit))
         print("rotate: forced: %s is an auditor's tab ('%s')" % (args.old_tty, audit),
               file=sys.stderr)
@@ -8714,7 +8804,7 @@ def cmd_rotate(args):
         try:
             model, effort, path = read_pair(sid)
         except PairUnreadable as exc:
-            die("rotate: refused: the agent on %s runs on a model and an effort that cannot be "
+            die("rotate: refused: the worker on %s runs on a model and an effort that cannot be "
                 "read (%s); pass --tier, or --model with --effort" % (args.old_tty, exc))
         asked.model, asked.effort = model, effort
         pair_from = "transcript %s" % path
@@ -9399,15 +9489,15 @@ def refuse_stale_resume(session_id):
     path = transcript_of_session(session_id, any_plan=True)
     if path is None:
         die("spawn: refused: no transcript for session %s under %s: nothing to resume, start a "
-            "fresh agent from `brief.sh rotation`" % (session_id, PROJECTS_DIR))
+            "fresh worker from `brief.sh rotation`" % (session_id, PROJECTS_DIR))
     age = time.time() - os.path.getmtime(path)
     if age > RESUME_WITHIN:
         die("spawn: refused: session %s spoke last %d minutes ago, past the hour its cache "
-            "lives: a fresh agent from `brief.sh rotation` costs no more" % (session_id, age // 60))
+            "lives: a fresh worker from `brief.sh rotation` costs no more" % (session_id, age // 60))
 
 
 # What a refused resume says it costs no more than: a fresh agent from the rotation brief.
-FRESH_AGENT = "start a fresh agent from `brief.sh rotation`"
+FRESH_AGENT = "start a fresh worker from `brief.sh rotation`"
 
 
 def organization_of_transcript(path):

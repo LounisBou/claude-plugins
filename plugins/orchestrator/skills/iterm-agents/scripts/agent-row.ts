@@ -112,7 +112,7 @@ export async function recordAgent(request: LauncherRequest, deps: RowDeps): Prom
   const options = spawnOf(request)
   const brief = typeof options?.['start_brief'] === 'string' ? options['start_brief'] : ''
   const title = typeof options?.['title'] === 'string' ? options['title'] : ''
-  if (brief === '' || roleOf(title) !== 'agent') return
+  if (brief === '' || roleOf(title) !== 'worker') return
   const text = deps.read(brief)
   if (text === null) {
     deps.warn(`spawn: warning: ${title} is on no row: its brief ${brief} cannot be read; put it there with dispatch-record.sh agent <record> <id> "${title}"`)

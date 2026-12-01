@@ -45,8 +45,8 @@ test('an agent session costs its turns, per day, by tier and effort; other roles
   assert.equal(out.filter(l => l.includes('$50')).length, 0)
 })
 
-test('a session whose events carry the role worker is an agent\'s', () => {
-  const worker = lines([turn(D1, S(2), 1, { role: 'worker' }), turn(D1, S(3), 2)])
+test('a session whose events carry the former role agent is a worker\'s', () => {
+  const worker = lines([turn(D1, S(2), 1, { role: 'agent' }), turn(D1, S(3), 2)])
   assert.ok(worker.includes('  2026-11-20  deep/xhigh $1.50 (2 sessions)'), worker.join('\n'))
 })
 

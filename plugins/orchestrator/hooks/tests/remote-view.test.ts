@@ -11,7 +11,7 @@ import {
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
-  endsAtOnce, versionsApart, VIEW_OPENINGS,
+  attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS,
 } from '../remote-view.ts'
 import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowText, type RemoteRow } from '../remote-row.ts'
 import { lockRun, logLineOf } from './fakes.ts'
@@ -56,6 +56,8 @@ type World = {
   throws?: Set<string>
   // What the check of each socket prints after has-session: the machine's tmux, then the server's version.
   versions?: Record<string, string>
+  // What the attach tried with no tab answers for a socket, in tmux's words: it ends 1.
+  refuses?: Record<string, string>
 }
 
 function fake(world: Partial<World> = {}, file: string | null = machines(), env: Record<string, string> = {}, shared?: Map<string, string>) {
@@ -117,6 +119,7 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
           if (w.rejects === socket) throw new Error('timed out')
           if (w.unreachable.has(dest)) return { exitCode: 255, stdout: '', stderr: 'timeout' }
           if (!w.servers.has(`${dest}|${socket}`)) return { exitCode: 1, stdout: '', stderr: 'no server running' }
+          if (remote.includes('detach-client')) return w.refuses?.[socket] === undefined ? ok : { exitCode: 1, stdout: `${w.refuses[socket]}\r\nConnection to ${dest} closed.\r\n`, stderr: '' }
           return { ...ok, stdout: w.versions?.[socket] ?? '' }
         }
         if (argv[0] === 'mv') {
@@ -272,6 +275,24 @@ test('a view that ends as soon as it opens is opened three times, then no more, 
   fx.world.live = []
   await syncViews(fx.dollar, [row()], memory, { now: now + 1000 })
   expect(opens(fx.runs).length).toBe(VIEW_OPENINGS + 1)
+})
+
+// The operator, 2026-12-01, of the tab that opened and closed under his eyes: « bug en boucle ! urgence ! ».
+test('two versions apart have the attach tried with no tab: refused, no view is ever opened and it is said once', async () => {
+  const fx = fake({ versions: { [SOCKET]: 'tmux 3.8\n3.4\n' }, refuses: { [SOCKET]: 'open terminal failed: not a terminal' } })
+  const memory = newViewsMemory()
+  let now = NOW
+  for (let tick = 0; tick < 6; tick++, now += VIEW_RETRY_CAP_MS) await syncViews(fx.dollar, [row()], memory, { now })
+  expect(opens(fx.runs)).toEqual([])
+  expect(fx.runs.filter(argv => argv.at(-1)!.includes('detach-client'))).toEqual([attachTryArgv('izno', SOCKET)])
+  expect(attachTryArgv('izno', SOCKET).at(-1)).toBe(`zsh -lc "TERM=xterm-256color tmux -L ${SOCKET} attach -r -f ignore-size -t home \\; detach-client"`)
+  expect(fx.logged.filter(line => line.includes('views |')).map(line => line.split('views | ')[1])).toEqual([
+    `no view of ${SOCKET} (Orch: far) is opened on izno: its server runs tmux 3.4 and the machine's tmux is 3.8, and that client cannot attach to it (open terminal failed: not a terminal) until that server starts again`,
+  ])
+  // Where the attach passes, the view is opened as any other.
+  const passes = fake({ versions: { [SOCKET]: 'tmux 3.8\n3.4\n' } })
+  await syncViews(passes.dollar, [row()], newViewsMemory(), { now: NOW })
+  expect(opens(passes.runs).length).toBe(1)
 })
 
 test('the two versions of a check are told apart only when both are read and differ', () => {

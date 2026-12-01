@@ -41,7 +41,7 @@ describe('birth of a session', () => {
     assert.ok(birth)
     assert.equal(birth.session, 's1')
     assert.equal(birth.at, '2026-11-16T10:00:02Z')
-    assert.equal(birth.role, 'agent')
+    assert.equal(birth.role, 'worker')
     assert.equal(birth.tokens, 1502)
     assert.deepEqual(birth.parts, { instructions: est('i'.repeat(40)) + est('j'.repeat(4)), skills: est(skillLines[0]!) + est(skillLines[1]!) + est(skillLines[2]!), agents: est(agentLines[0]!) + est(agentLines[1]!), mcp: est(mcpBlock), deferred: 2, hooks: 4 })
     assert.equal(birth.shares['orchestrator'], est(skillLines[0]!))
@@ -61,7 +61,7 @@ describe('birth of a session', () => {
   it('gives a session of no known title the role plain, and nothing for a session that never called the model', () => {
     assert.equal(parseBirth('s2', [call('2026-11-16T10:00:00Z', 1, 2, 3)])?.role, 'plain')
     assert.equal(parseBirth('s3', [JSON.stringify({ type: 'custom-title', customTitle: 'a name' }), call('2026-11-16T10:00:00Z', 1, 2, 3)])?.role, 'plain')
-    for (const [title, role] of [['Orch: x', 'orchestrator'], ['Coord: x', 'coordinator'], ['Audit: x', 'auditor'], [`Agent: ${'long '.repeat(10)}`, 'agent']] as const) {
+    for (const [title, role] of [['Orch: x', 'orchestrator'], ['Coord: x', 'coordinator'], ['Audit: x', 'auditor'], [`Agent: ${'long '.repeat(10)}`, 'worker']] as const) {
       assert.equal(parseBirth('s5', [JSON.stringify({ type: 'custom-title', customTitle: title }), call('2026-11-16T10:00:00Z', 1, 2, 3)])?.role, role, title)
     }
     assert.equal(parseBirth('s4', [attachment({ type: 'skill_listing', content: '- a: b' })]), undefined)
@@ -109,9 +109,9 @@ describe('periods and medians', () => {
 
   it('keeps the oldest sessions of each role before the record, those up to the cut, and those after it', () => {
     const births = [
-      born('2026-10-01T00:00:00Z', 'agent', 10), born('2026-10-02T00:00:00Z', 'agent', 20), born('2026-10-03T00:00:00Z', 'agent', 30),
+      born('2026-10-01T00:00:00Z', 'worker', 10), born('2026-10-02T00:00:00Z', 'worker', 20), born('2026-10-03T00:00:00Z', 'worker', 30),
       born('2026-10-01T00:00:00Z', 'orchestrator', 40),
-      born('2026-11-15T00:00:00Z', 'agent', 50), born('2026-11-16T00:00:00Z', 'agent', 60), born('2026-11-16T12:00:00Z', 'agent', 70),
+      born('2026-11-15T00:00:00Z', 'worker', 50), born('2026-11-16T00:00:00Z', 'worker', 60), born('2026-11-16T12:00:00Z', 'worker', 70),
     ]
     const out = periods(births, '2026-11-15T00:00:00Z', '2026-11-16T00:00:00Z', 2)
     assert.deepEqual(out.baseline.map(birth => birth.tokens), [10, 40, 20])
@@ -120,7 +120,7 @@ describe('periods and medians', () => {
   })
 
   it('orders instants, not strings: a time with milliseconds comes before the same second without them', () => {
-    const out = periods([born('2026-11-16T10:00:00.500Z', 'agent', 1), born('2026-11-16T10:00:00Z', 'agent', 2)], '2026-11-16T00:00:00Z', '2026-11-16T10:00:00.250Z', 30)
+    const out = periods([born('2026-11-16T10:00:00.500Z', 'worker', 1), born('2026-11-16T10:00:00Z', 'worker', 2)], '2026-11-16T00:00:00Z', '2026-11-16T10:00:00.250Z', 30)
     assert.deepEqual(out.before.map(birth => birth.tokens), [2])
     assert.deepEqual(out.after.map(birth => birth.tokens), [1])
   })
@@ -136,16 +136,16 @@ describe('periods and medians', () => {
 describe('the report', () => {
   it('sets each period against the others, per role, part and owner, and by day', () => {
     const groups = periods([
-      born('2026-10-01T00:00:00Z', 'agent', 900, 100, { norms: 50, [BARE]: 10, silent: 0 }),
-      born('2026-11-15T10:00:00Z', 'agent', 800, 100, { norms: 40 }),
-      born('2026-11-16T10:00:00Z', 'agent', 700, 200, { norms: 30 }),
+      born('2026-10-01T00:00:00Z', 'worker', 900, 100, { norms: 50, [BARE]: 10, silent: 0 }),
+      born('2026-11-15T10:00:00Z', 'worker', 800, 100, { norms: 40 }),
+      born('2026-11-16T10:00:00Z', 'worker', 700, 200, { norms: 30 }),
       born('2026-11-16T11:00:00Z', 'plain', 600, 0),
     ], '2026-11-15T00:00:00Z', '2026-11-16T00:00:00Z', 30)
     const text = report(groups, '2026-11-16T00:00:00Z', 'the catalogue').join('\n')
     assert.match(text, /^Last deploy of the catalogue: 2026-11-16T00:00:00Z/)
-    assert.match(text, /\| agent \| 900 \(1\) \| 800 \(1\) \| 700 \(1\) \|/)
+    assert.match(text, /\| worker \| 900 \(1\) \| 800 \(1\) \| 700 \(1\) \|/)
     assert.match(text, /\| plain \| — \| — \| 600 \(1\) \|/)
-    assert.match(text, /\| agent \| 800 \(1\) \| 700 \(1\) \| 500 \(1\) \|/)
+    assert.match(text, /\| worker \| 800 \(1\) \| 700 \(1\) \| 500 \(1\) \|/)
     assert.match(text, /\| norms \| 50 \(1\) \| 40 \(1\) \| 15 \(2\) \|/)
     assert.match(text, /\| 2026-11-16 \| 2 \| 550 \| 15 \|/)
     assert.match(text, /\| host prompt, tool schemas, first prompt \| 800 \(1\) \| 700 \(1\) \| 550 \(2\) \|/)
@@ -198,11 +198,11 @@ describe('npm run birth', () => {
     const { code, out } = exec([])
     assert.equal(code, 0)
     assert.match(out, /Last deploy of the catalogue: 2026-11-16T12:00:00Z/)
-    assert.match(out, /\| agent \| 900 \(1\) \| 750 \(2\) \| 600 \(1\) \|/)
+    assert.match(out, /\| worker \| 900 \(1\) \| 750 \(2\) \| 600 \(1\) \|/)
   })
 
   it('measures since the last deploy that changed one plugin, asking git which one', () => {
-    assert.match(exec(['--plugin', 'a']).out, /Last deploy of a: 2026-11-16T09:00:00Z[^]*\| agent \| 900 \(1\) \| 800 \(1\) \| 650 \(2\) \|/)
+    assert.match(exec(['--plugin', 'a']).out, /Last deploy of a: 2026-11-16T09:00:00Z[^]*\| worker \| 900 \(1\) \| 800 \(1\) \| 650 \(2\) \|/)
     assert.match(exec(['--plugin', 'b']).out, /Last deploy of b: 2026-11-16T12:00:00Z/)
     const unchanged = exec(['--plugin', 'c']).out
     assert.match(unchanged, /No deploy of c changed it since the first record/)
@@ -225,7 +225,7 @@ describe('npm run birth', () => {
     assert.match(exec(['--baseline', 'x']).err, /--baseline/)
     assert.equal(exec(['--baseline', '1e1']).code, 1)
     assert.match(exec([]).out, /Sessions: 4 read, 0 without a model call, 0 unreadable/)
-    assert.match(exec(['--baseline', '1']).out, /\| agent \| 900 \(1\)/)
+    assert.match(exec(['--baseline', '1']).out, /\| worker \| 900 \(1\)/)
     const missing = exec(['--state', join(root, 'absent.json')])
     assert.equal(missing.code, 1)
     assert.match(missing.err, /^birth: /)

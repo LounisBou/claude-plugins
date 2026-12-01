@@ -33,7 +33,7 @@
 #     --gate-tokens sets THIS session's context gate, in tokens: the launch exports
 #     ORCHESTRATOR_CONTEXT_GATE_TOKENS beside ORCHESTRATOR_SPAWNED. Absent, nothing is
 #     exported and the default holds. With --brief, the startup prompt also says the gate.
-#     A spawn or a rotation given --brief whose title is `Agent: <subject>` and whose brief names a row
+#     A spawn or a rotation given --brief whose title is `Work: <subject>` and whose brief names a row
 #     (`Row: <id>`, or a rotation brief's « resume brief for row <id> ») writes the agent's name on that row
 #     of the dispatch record, once the agent is verified running (`dispatch-record.sh agent`): the row's
 #     fact of who holds it. The row's pull requests follow it: their ledger lines are set `working` with it
@@ -55,7 +55,9 @@
 #     the caller; --resume brings back its recorded conversation; --plan wakes it on that plan
 #     (a move across plans: its conversation is not resumed there)
 #     (--open makes its home session the same way, the server named after the id it is given)
-#   iterm-agent.sh spawn --dir <path> --title "Agent: <subject>" --tier <tier> --resume <session id> (--prompt <text> | --prompt-file <path>)
+#     --no-tab, with --wake or --open: the home server is made and the app is never asked, for
+#     a line run over ssh on a machine nobody sits at; the view opens from the operator's
+#   iterm-agent.sh spawn --dir <path> --title "Work: <subject>" --tier <tier> --resume <session id> (--prompt <text> | --prompt-file <path>)
 #     a closed agent resumed in its checkout, refused when its last turn is over an hour old
 #   iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <path> [--model <id> --effort <level>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
 #     a new orchestrator opened on the operator's order, by a coordinator or an orchestrator

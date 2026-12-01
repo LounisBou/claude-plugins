@@ -109,7 +109,7 @@ export function lostModuleLines(ctx: Context, sessions: readonly Session[], unre
     if (typeof id !== 'string') continue
     const name = currentSessionName(typeof record?.['name'] === 'string' && record['name'] !== '' ? record['name'] : session.title)
     const role = roleOf(name)
-    if (role === null || role === 'agent') continue
+    if (role === null || role === 'worker') continue
     const path = transcriptOf(config, id)
     if (path === undefined) continue
     let text: string
