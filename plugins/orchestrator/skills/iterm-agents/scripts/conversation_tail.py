@@ -270,9 +270,9 @@ def redact(text, env_path=None):
     return RUN.sub(lambda m: mask("entropy") if random_run(text, m) else m.group(0), text)
 
 
-# The two prompts the launcher starts a session with: the first message of a transcript, typed by
+# The prompts the launcher starts a session with: the first message of a transcript, typed by
 # no one.
-STARTUP = re.compile(r"^(?:Load the skill |Read and execute )")
+STARTUP = re.compile(r"^(?:Load the skill |Read and execute |Run \S+ [\s\S]*?\band execute what it prints\b)")
 
 
 def messages(path):
@@ -379,3 +379,84 @@ def section(path, now, env_path=None):
         HEADING, "\n".join(line for group in groups for line in group))
     # A lone surrogate of the transcript is a valid str and an error on print.
     return text.encode("utf-8", "replace").decode("utf-8")
+
+
+# The origins of what he sends: typed here, through the composer, or from his phone's bridge.
+WORD_ORIGINS = (OPERATOR_ORIGIN, "composer", "bridge")
+# One message past this is a paste: its head and its tail are kept, the cut says where the rest is.
+WORD_CAP = 6000
+# The same message twice within this is one: the host may write a queued prompt both ways.
+TWICE_SECONDS = 300
+
+
+def typed_text(entry):
+    """What the operator sent in a transcript entry, or None: a `user` entry of his, or a prompt
+    he sent while a turn ran, which the host keeps as a `queued_command` attachment only. A peer,
+    a plugin, a notification, a meta entry and a sidechain are not his. An image is named."""
+    if not isinstance(entry, dict) or entry.get("isMeta") or entry.get("isSidechain"):
+        return None
+    if entry.get("type") == "user":
+        holder = entry
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+    elif entry.get("type") == "attachment" and isinstance(entry.get("attachment"), dict) \
+            and entry["attachment"].get("type") == "queued_command":
+        holder = entry["attachment"]
+        content = holder.get("prompt")
+    else:
+        return None
+    origin = holder.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") not in WORD_ORIGINS \
+            or holder.get("promptSource") == "system" or holder.get("isMeta"):
+        return None
+    text = parts_text(content).strip()
+    images = sum(1 for part in content if isinstance(part, dict) and part.get("type") == "image") \
+        if isinstance(content, list) else 0
+    if images:
+        text = (text + "\n" if text else "") + "[%d image%s]" % (images, "" if images == 1 else "s")
+    return text or None
+
+
+def words(path):
+    """`[(moment, line number, text)]`: every message the operator sent in the session of the
+    transcript `path`, whole file, in order, the launcher's startup prompt left out."""
+    found = []
+    first = True
+    with open(path, "rb") as fh:
+        for number, raw in enumerate(fh, 1):
+            if b'"origin"' not in raw:
+                continue
+            try:
+                entry = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            said = typed_text(entry)
+            moment = stamp(entry) if said is not None else None
+            if moment is None:
+                continue
+            if first and STARTUP.match(said):
+                first = False
+                continue
+            first = False
+            if any(text == said and abs((moment - before).total_seconds()) <= TWICE_SECONDS
+                   for before, _, text in found[-3:]):
+                continue
+            found.append((moment, number, said))
+    return found
+
+
+def words_masked(path, env_path=None):
+    """`[{"at", "text"}]`, what a takeover carries of `words`: each message word for word and
+    masked, under its time (ISO, UTC). A message over WORD_CAP keeps its head and its tail around
+    the line of the transcript that holds it whole."""
+    out = []
+    for moment, number, text in words(path):
+        text = redact(text, env_path)
+        if len(text) > WORD_CAP:
+            head = WORD_CAP * 6 // 10
+            text = "%s [… %d characters cut, whole at line %d of %s …] %s" % (
+                text[:head].rstrip(), len(text) - WORD_CAP, number, path,
+                text[len(text) - (WORD_CAP - head):].lstrip())
+        at = moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        out.append({"at": at, "text": text.encode("utf-8", "replace").decode("utf-8")})
+    return out

@@ -1,5 +1,7 @@
 # Orchestrator succession brief — {{PROJECT}}
 
+{{HIS_WORDS}}
+
 # Instructions
 
 You are the SUCCESSOR ORCHESTRATOR of `{{PREDECESSOR_NAME_PATTERN}}`. `succession.sh takeover` printed this text from the state, read live at this run: the pull requests, rows, agents and questions below are verified; do not read them again. No other file is read for the takeover.

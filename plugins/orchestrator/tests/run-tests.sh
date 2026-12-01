@@ -7238,6 +7238,15 @@ check "the launcher's startup prompt is no message of his, a later one of the sa
 check "a name of any length that holds a secret word has its value masked" "0|1" "$(ct_of longname)"
 check "a name with no secret word before an assignment does not hide it: Error:, note:, run:, a colon, an equals sign" "0|5" "$(ct_of prefixed)"
 check "the names are read in linear time" "1" "$(ct_of fast_names)"
+# Seen 2026-12-01: his messages of 9 h 47, 9 h 52 and 10 h 05 were on no to-do list and reached no successor. A
+# takeover carries every message he sent, read from the predecessor's whole transcript.
+check "a takeover carries every message he sent, whole transcript: typed, sent while a turn ran, from his phone, an image named; a message written twice once" \
+  "W-TYPED⏎second line|W-MID-TURN|W-PHONE|W-TWICE|W-TWICE|W-PICTURE⏎[1 image]|token [REDACTED:github-token]" "$(ct_of words)"
+check "each under its time, UTC" "2026-11-20T01:40:00Z" "$(ct_of words_time)"
+check "the launcher's prompt with what a predecessor added, a peer, a plugin, a system prompt, a meta entry, a tool result, an entry with no time and a secret are left out" \
+  "0|0|0|0|0|0|0|0" "$(ct_of words_left)"
+check "a later message in the launcher's words is his" "Read and execute a later brief|8" "$(ct_of words_last)"
+check "a message over 6,000 characters keeps its head and its tail around the transcript line that holds it whole" "1|1|1|1|1" "$(ct_of words_cut)"
 check "his messages totalling over 11,000 characters stay whole under a long reply, within the cap" "1|1|1|1" "$(ct_of near)"
 check "one message of his of 10,500 characters stays whole beside a long reply" "1|1|10516|1" "$(ct_of bigask)"
 check "a cut text is never longer than its room" "998|38|12" "$(ct_of shorten)"
