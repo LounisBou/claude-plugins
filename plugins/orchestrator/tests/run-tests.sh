@@ -15721,25 +15721,40 @@ check "pane-e2e.sh starts both of its hosts with the module's dependencies, and 
 
 # tmux-e2e.sh's second turn fell on a reply that dropped a word: haiku answered « e2e-again » for the
 # words « e2e one again », in a turn over within a second (2026-12-01). The pane stands in for the
-# host's: the first reply is on it already, and each turn asked again adds the next one.
-asked_twice() { # <state of the window at the wait's end> <reply>...: `<exit>|<asked again>|<retry lines>`
+# host's: the first turn's reply is on it already, itself a cut of the second's word, and each turn
+# asked adds its prompt then what it shows: reply lines, an error's line or nothing.
+ASKED_PROMPT='❯ Reply with these words joined by hyphens: e2e one again. Do not use any tool.'
+asked_twice() { # <state of the window at the wait's end> <what a turn shows>...: `<exit>|<asked again>|<retry lines>`
   (
     state=$1; shift
-    replies=("$@"); screen="⏺ $1"; turns=0
-    wait_reply() { printf '%s\n' "$screen" | grep -qi "^⏺.*$2"; }
+    shown=("$@"); screen=$'⏺ e2e-one\n'"$ASKED_PROMPT"$'\n'"$1"; turns=0
+    screen_of() { printf '%s\n' "$screen"; }
+    wait_reply() { screen_of "$1" | grep -qi "^⏺.*$2"; }
     state_is() { [ "$state" = "$2" ]; }
-    ask() { turns=$((turns + 1)); screen="$screen"$'\n'"⏺ ${replies[$turns]:-}"; }
+    ask() { turns=$((turns + 1)); screen="$screen"$'\n'"$ASKED_PROMPT"$'\n'"${shown[$turns]:-}"; }
     e2e_reply_asked_twice %1 E2E-ONE-AGAIN 90 > "$WORK/e2e-asked.out"; rc=$?
     echo "$rc|$turns|$(grep -c 'asked once more' "$WORK/e2e-asked.out")"
   )
 }
 check "a turn ended on a reply that drops a word is asked once more, said on the output, and the word then read" \
-  "0|1|1" "$(asked_twice idle e2e-again e2e-one-again)"
-check "a reply carrying the word is not asked again" "0|0|0" "$(asked_twice idle e2e-one-again)"
+  "0|1|1" "$(asked_twice idle '⏺ e2e-again' '⏺ e2e-one-again')"
+check "a reply carrying the word is not asked again" "0|0|0" "$(asked_twice idle '⏺ e2e-one-again')"
 check "two replies without the word fall: never a third ask, never a looser word" \
-  "1|1|1" "$(asked_twice idle e2e-again e2e-again e2e-one-again)"
-check "a turn still running at the end of the wait is not asked again: a late reply falls" \
-  "1|0|0" "$(asked_twice busy '' e2e-one-again)"
+  "1|1|1" "$(asked_twice idle '⏺ e2e-again' '⏺ e2e-again' '⏺ e2e-one-again')"
+check "a turn still running at the end of the wait is not asked again, whatever its reply holds so far" \
+  "1|0|0" "$(asked_twice busy '⏺ e2e-one' '⏺ e2e-one-again')"
+check "a turn that ended with no reply falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '' '⏺ e2e-one-again')"
+check "a turn that ended on an error's line falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '  ⎿  API Error: 529 overloaded_error' '⏺ e2e-one-again')"
+check "a reply ending on other words, a refusal among them, falls, never asked again" \
+  "1|0|0" "$(asked_twice idle $'⏺ e2e-again\n⏺ I cannot do that.' '⏺ e2e-one-again')"
+check "a reply with a word missing and the others out of order falls, never asked again" \
+  "1|0|0" "$(asked_twice idle '⏺ again-e2e' '⏺ e2e-one-again')"
+check "the word whole is no dropped word, and without the turn's prompt no reply is read as its own" "1|1" \
+  "$(printf '%s\n⏺ e2e-one-again\n' "$ASKED_PROMPT" | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)|$(printf '⏺ e2e-again\n' | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)"
+check "a reply to an earlier asking of the same words is not read as the latest one's" "1" \
+  "$(printf '%s\n⏺ e2e-again\n%s\n' "$ASKED_PROMPT" "$ASKED_PROMPT" | e2e_dropped_a_word E2E-ONE-AGAIN; echo $?)"
 check "tmux-e2e.sh waits for its second turn through that wait" "1" \
   "$(grep -c '^if e2e_reply_asked_twice "\$ONE_PANE" E2E-ONE-AGAIN 90; then' "$ROOT/tests/tmux-e2e.sh")"
 

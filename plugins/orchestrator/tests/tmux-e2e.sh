@@ -459,7 +459,7 @@ ask "$ONE_PANE" E2E-ONE-AGAIN
 if state_is "$ONE_PANE" busy 30; then SECOND_BUSY=busy; else SECOND_BUSY=$(state_of "$ONE_PANE"); fi
 check "the window reads busy during the next turn" "busy" "$SECOND_BUSY"
 if e2e_reply_asked_twice "$ONE_PANE" E2E-ONE-AGAIN 90; then AGAIN_REPLIED=1; else AGAIN_REPLIED=0; fi
-check "the agent answered the second turn, asked once more if it ended without the word" "1" "$AGAIN_REPLIED"
+check "the agent answered the second turn, asked once more if its reply dropped a word" "1" "$AGAIN_REPLIED"
 if state_is "$ONE_PANE" idle 30; then SECOND_IDLE=idle; else SECOND_IDLE=$(state_of "$ONE_PANE"); fi
 check "the window reads idle after it" "idle" "$SECOND_IDLE"
 
