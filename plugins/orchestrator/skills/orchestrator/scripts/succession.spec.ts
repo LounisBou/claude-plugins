@@ -943,7 +943,7 @@ test('an owner file that names none says on stderr that the session\'s own name 
   assert.ok(f.w.err.some(line => line.includes('names no orchestration, using this session\'s: Orch: flow')))
 })
 
-// The takeover carries the meaning of what he said, never his words: they stay in the round and the to-do list, named by id.
+// The takeover's state carries the meaning of what he said, never his words: they stay in the round and the to-do list, named by id; the section of his words above it carries them (operator-words.ts).
 
 test('an answer its asker already received is not printed; one still to apply is one line under its round id, its letter or first sentence', () => {
   const answer = (text: string, by: string, over: Record<string, unknown> = {}) => ({ answer: { text, by, at: '2026-11-15T09:00:00.000Z', settler: 'Coord: general' }, ...over })
@@ -955,7 +955,8 @@ test('an answer its asker already received is not printed; one still to apply is
     asked('q-said', 'free answer', answer('Yes, apply it everywhere. Then drop the old guard and tell me when it is done.', 'coordinator')),
   ] })
   assert.equal(w.run(), 0)
-  const text = w.text()
+  // The state below his words: these carry his answers whole (operator-words.ts), the state only what is to apply.
+  const text = w.text().slice(w.text().indexOf('# Instructions'))
   assert.ok(text.includes('[q-late] pending answer: C\n'))
   assert.ok(text.includes('[q-said] free answer: Yes, apply it everywhere.\n'))
   assert.ok(!text.includes('q-tab') && !text.includes('q-sent') && !text.includes('very long justification') && !text.includes('drop the old guard'))
@@ -1004,7 +1005,7 @@ test('in the takeover a row\'s quotation of his words names the round entry that
   })
   assert.equal(w.run(), 0)
   assert.ok(w.text().includes('note=his C: [words: q-held]'))
-  assert.ok(!w.text().includes('pas de garde'))
+  assert.ok(!w.text().slice(w.text().indexOf('# Instructions')).includes('pas de garde'))
 })
 
 test('a note several rows share is printed once, naming the rows; a note one row holds stays on its row', () => {

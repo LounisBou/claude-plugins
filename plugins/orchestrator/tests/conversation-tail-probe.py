@@ -347,6 +347,15 @@ _, typed = carried([
     user(8, "<command-name>/orchestrator:succeed</command-name>\n            <command-message>orchestrator:succeed</command-message>\n            <command-args>now, on my order</command-args>"),
 ], "wordscommand")
 out("words_command", "|".join(item["text"] for item in typed))
+# The host writes a slash command he types with no origin at all, its caveat as a meta entry (seen 2026-12-01).
+_, bare = carried([
+    {"type": "user", "timestamp": at(7), "isMeta": True, "message": {"content": "<local-command-caveat>W-CAVEAT</local-command-caveat>"}},
+    {"type": "user", "timestamp": at(7), "message": {"content": "<command-name>/reload-plugins</command-name>\n<command-message>reload-plugins</command-message>\n<command-args></command-args>"}},
+    {"type": "user", "timestamp": at(6), "isMeta": True, "message": {"content": "<command-name>/W-SKILL</command-name>"}},
+    {"type": "user", "timestamp": at(5), "message": {"content": "W-NO-ORIGIN"}},
+    {"type": "user", "timestamp": at(4), "origin": {"kind": "plugin", "name": "orchestrator"}, "message": {"content": "<command-name>/W-PLUGIN-COMMAND</command-name>"}},
+], "wordsbare")
+out("words_bare", "|".join(item["text"] for item in bare))
 path, sent = carried([user(5, "BIG-A " + "w" * 9000 + " BIG-Z"), "not json"], "wordsbig")
 out("words_cut", "%s|%d|%s" % (has(sent[0]["text"], "BIG-A", "BIG-Z", "characters cut, whole at line 1 of " + path),
                               1 if len(sent[0]["text"]) < 6200 else 0, len(sent)))

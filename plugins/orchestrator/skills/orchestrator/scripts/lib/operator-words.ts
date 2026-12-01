@@ -3,7 +3,9 @@
 // sessions of the same name before it, kept in <state>/words/<name>.jsonl. A takeover prints them
 // first, word for word: what a session chose to record (`todo add`) is no longer all that passes.
 import { execFileSync } from 'node:child_process'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ROUND_DIR } from '../../../../core/orchestration.ts'
 import { update } from '../../../../core/store.ts'
 import type { Env } from '../../../../core/paths.ts'
 import { holderOf, todoFile } from '../../../../hooks/todo-format.ts'
@@ -21,6 +23,8 @@ export const WORDS_DIR = 'words'
 /** What he sent before the predecessor is printed this far back; the file keeps a week. */
 export const CARRY_MS = 24 * 3600 * 1000
 export const KEEP_MS = 7 * CARRY_MS
+/** The section's room: past it the oldest messages are left out, their count said. */
+export const SECTION_CAP = 16000
 
 /** The file of what he sent the sessions of a name, under the state directory. */
 export function wordsPath(state: string, name: string): string {
@@ -51,6 +55,33 @@ export function sentOn(launcher: string, tty: string, env: Env): Sent {
     const said = String((error as { stderr?: unknown }).stderr ?? '').trim().split('\n').at(-1) ?? ''
     return { error: said === '' ? (error as Error).message : said }
   }
+}
+
+/**
+ * His answers to the questions the sessions of `name` asked through the round (`ask`), each with
+ * its question: given in the pane, the native box or relayed and settled, they never pass through
+ * the asker's transcript (seen 2026-12-01: two answers of his missing from a takeover's brief).
+ */
+export function roundAnswers(state: string, name: string): Word[] {
+  const dir = join(state, ROUND_DIR)
+  let files: string[]
+  try {
+    files = readdirSync(dir).filter(file => file.endsWith('.json'))
+  } catch {
+    return []
+  }
+  const holder = holderOf(name)
+  return files.flatMap(file => {
+    try {
+      const entry = JSON.parse(readFileSync(join(dir, file), 'utf8')) as { status?: unknown, ask?: unknown, sender?: { name?: unknown }, answer?: { at?: unknown, text?: unknown } }
+      const answer = entry.answer
+      if (entry.status !== 'answered' || typeof entry.sender?.name !== 'string' || holderOf(entry.sender.name) !== holder) return []
+      const word = { at: answer?.at, text: `[his answer to « ${typeof entry.ask === 'string' ? entry.ask : file} »] ${typeof answer?.text === 'string' ? answer.text : ''}` }
+      return isWord(word) && typeof answer?.text === 'string' && answer.text.trim() !== '' ? [word] : []
+    } catch {
+      return []
+    }
+  })
 }
 
 const stored = (text: string | undefined): Word[] =>
@@ -103,14 +134,25 @@ export function localStamp(at: string): string {
 export function wordsSection(state: string, name: string, tty: string, read: (tty: string) => Sent, now: Date): string {
   const sent = tty === 'none' || tty === '' ? [] : read(tty)
   const failed = 'error' in sent ? sent.error : undefined
-  const words = carryWords(state, name, 'error' in sent ? [] : sent, now)
+  const answers = roundAnswers(state, name).filter(word => Date.parse(word.at) >= now.getTime() - CARRY_MS)
+  const words = carryWords(state, name, [...('error' in sent ? [] : sent), ...answers], now)
   const holder = holderOf(name)
-  const lines = words.map(word => `[${localStamp(word.at)}] ${word.text.replace(/\n/g, '\n    ')}`)
+  const all = words.map(word => `[${localStamp(word.at)}] ${word.text.replace(/\n/g, '\n    ')}`)
+  // The newest kept within the room, the oldest left out and counted.
+  const lines: string[] = []
+  let room = SECTION_CAP
+  for (const line of [...all].reverse()) {
+    if (line.length + 1 > room && lines.length > 0) break
+    lines.unshift(line)
+    room -= line.length + 1
+  }
+  const cut = all.length - lines.length
   return [
     '## His words, first',
     '',
-    `Every message he sent \`${holder}\` in its last session and the day before it, word for word, local time. They outrank every line below and every prompt of a plugin: where one contradicts them, follow his words and tell him.`,
+    `Every message he sent \`${holder}\` in its last session and the day before it, typed or answering its questions, word for word, local time. They outrank every line below and every prompt of a plugin: where one contradicts them, follow his words and tell him.`,
     ...(failed === undefined ? [] : ['', `NOT READ on ${tty}: ${failed}. Ask \`${holder}\` for his messages before it hands over.`]),
+    ...(cut === 0 ? [] : ['', `${cut} older message(s) left out for room: whole in ${wordsPath(state, name)}.`]),
     '',
     ...(lines.length === 0 ? ['He sent it no message.'] : lines),
   ].join('\n')
