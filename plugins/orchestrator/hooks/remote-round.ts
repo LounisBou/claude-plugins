@@ -109,6 +109,10 @@ function answerOf(o: Record<string, unknown>, readable: unknown): { id: string; 
   return { id: o['id'] as string, since: o['since'] as string, text: o['text'], at: o['at'] as string, readable }
 }
 
+// The address of an owner's machine reached over ssh: its label in the machine file. Any other
+// address a replica holds is a session's.
+export const SSH_ADDRESS = /^ssh:([a-z0-9_-]{1,64})$/
+
 // The one line a question's events travel by between two machines.
 // The question's owner is its asker's machine; the coordinator's machine keeps a replica, its
 // round entry with an origin. `seq` orders a question's events: an entry of the relay carries no

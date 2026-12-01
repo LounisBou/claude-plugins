@@ -64,7 +64,7 @@ export type AskFields = {
 }
 
 /** How a question asked here was settled (settle.ts): the answer or the reason, who settled it, when, and the message's author. */
-export type AskedAnswer = { text: string; by: 'tab' | 'pane' | 'coordinator' | 'sender' | 'message'; at: string; settler: string; author?: string; record?: string }
+export type AskedAnswer = { text: string; by: 'tab' | 'pane' | 'coordinator' | 'sender' | 'message'; at: string; settler: string; author?: string; record?: string; typed?: string; tab?: string }
 
 /** One question in the round, as `ask` writes it, then as `settle` closes it, its answer's trip to its asker in `delivery`. */
 export type Asked = AskFields & {
@@ -178,7 +178,7 @@ function answerOf(read: unknown): AskedAnswer | null | undefined {
   if (!isRecord(read)) return undefined
   const by = ANSWER_BYS.find(known => known === read['by'])
   const [text, at, settler] = [read['text'], read['at'], read['settler']]
-  const extra = texts(read, ['author', 'record'] as const)
+  const extra = texts(read, ['author', 'record', 'typed', 'tab'] as const)
   return by !== undefined && isText(text) && isText(at) && isText(settler) && extra !== null ? { text, by, at, settler, ...extra } : undefined
 }
 
@@ -670,9 +670,10 @@ export async function settle($: Held, request: SettleRequest, now: Date = new Da
   const at = now.toISOString()
   // Read before the lock, the one fact the lock cannot read: whether the coordinator here was shown it.
   const shown = await closesItself($, request.id)
-  // Read only where it can matter: the machine-wide decide is an orchestrator's. A coordinator that
-  // registers between this read and the lock is not seen: the one race, the width of one `ps`.
-  const coordinatorLive = me.role === 'orchestrator' ? await coordinatorRuns($) : true
+  // Read where it can matter, to any session but a coordinator: the machine-wide decide's stand-in, and
+  // a replica's answer only a coordinator's send carries. A coordinator that registers between this read
+  // and the lock is not seen: the one race, the width of one `ps`.
+  const coordinatorLive = me.role === 'coordinator' || await coordinatorRuns($)
   let closed: Awaited<ReturnType<typeof closeRound>>
   try {
     closed = await closeRound($, path, current => {
@@ -790,10 +791,13 @@ export async function closeRound(
     if (told !== null && isRoundAnswer(answer)) await tellSettled($, [{ entry: told, answer }])
   }
   if (done.deliver === 'now') said.push(await deliverSettled($, path, done, at, () => sendSettled($, done, me)))
-  if (done.deliver === 'remote') {
+  if (done.deliver === 'remote' || done.deliver === 'carried') {
     const refused = await sendReply($, String(done.entry['id']))
-    said.push(refused === null ? `The answer goes to ${done.asker.name} on its machine now.` : `Not delivered yet to ${done.asker.name} (${refused}): the round's next readings send it again, or say it failed.`)
+    said.push(done.deliver === 'carried' ? `Only the coordinator's send reaches ${done.asker.name} on its machine: its round wake carries the answer there, or says it failed.`
+      : refused === null ? `The answer goes to ${done.asker.name} on its machine now.` : `Not delivered yet to ${done.asker.name} (${refused}): the round's next readings send it again, or say it failed.`)
   }
+  if (done.deliver === 'held') said.push(`Not sent: only a coordinator's send reaches ${done.asker.name} on its machine, and no coordinator runs here. The answer waits on this replica for a coordinator's round wake, and the question stays open on its machine until then.`)
+  // A replica is never pushed (replicate returns at once).
   if (done.deliver !== 'remote' && asked !== null) await replicate($, asked)
   return { plan: done, said }
 }
@@ -967,7 +971,7 @@ export function registerSettle(on: On<Held>): void {
         name: SETTLE_TOOL,
         isDeferred: false,
         description: 'Closes a question of the round by its id; one asked with ask is sent its answer at once. '
-          + 'outcome: `answered-here` (he answered in this tab; answer: his words or letter), `answered-by-message` (his answer to your own question reached you by a message; answer, and author: that session), '
+          + 'outcome: `answered-here` (he answered in this tab; answer: his words or letter; for another session\'s question he answered in a tab, this one or that of a peer that quoted him and named it, add tab: that session, and given_at: when, ISO UTC), `answered-by-message` (his answer to your own question reached you by a message; answer, and author: that session), '
           + '`withdrawn` (reason: the evidence, or what made it moot). work: the work his answer asks, in his words, recorded as a to-do of the asker, '
           + 'with who takes it or what it waits on as todo add takes them (row, agent, or waits_on, why, until and deadline). '
           + 'For an orchestrator, a coordinator or an auditor.',
@@ -979,6 +983,8 @@ export function registerSettle(on: On<Held>): void {
             answer: { type: 'string' },
             reason: { type: 'string' },
             author: { type: 'string' },
+            tab: { type: 'string' },
+            given_at: { type: 'string' },
             work: { type: 'string' },
             row: { type: 'integer' },
             agent: { type: 'string' },

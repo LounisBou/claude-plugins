@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { planAsked } from '../../../hooks/settle.ts'
 import { BOX_HOW } from './box.ts'
 import { main } from './coordinator.ts'
 import { fixture, type Fixture } from './fixture.ts'
@@ -133,6 +134,21 @@ describe('round --box', () => {
     put(f, { id: 'done', from: 'Orch: d', session: 's-d', kind: 'done', since: '2026-10-18T10:03:00.000Z', question: 'done?', status: 'open' })
     const printed = boxes(f)
     assert.deepEqual([printed.waiting, printed.screens, printed.chat], [[], [], []])
+  })
+
+  it('offers no more, to the coordinator, a question closed by the session in whose tab he answered it, a replica included', () => {
+    const f = fixture()
+    const auditor = { session: 's-audit', name: 'Audit: method', role: 'auditor' }
+    const given = { tab: auditor.name, at: '2026-10-18T10:05:00Z' }
+    for (const open of [asked('here', 1, ['yes', 'no']), asked('there', 2, ['yes', 'no'], { origin: { machine: 'bench', address: 'ssh:bench' } })]) {
+      put(f, open)
+      assert.ok(idsOf(boxes(f)).includes(String(open['id'])))
+      const plan = planAsked(open, { id: String(open['id']), outcome: 'answered-here', text: 'A', author: null, work: null, given }, auditor, '2026-10-18T10:06:00.000Z')
+      assert.ok(!('error' in plan), JSON.stringify(plan))
+      put(f, plan.entry)
+    }
+    const after = boxes(f)
+    assert.deepEqual([idsOf(after), after.waiting, after.chat], [[], [], []])
   })
 
   it('with --mine, holds the questions of the calling session alone', () => {
