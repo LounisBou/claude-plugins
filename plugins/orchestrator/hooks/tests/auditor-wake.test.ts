@@ -146,7 +146,7 @@ test('what is due together is told in one wake', async () => {
 // --- when nothing is told ---------------------------------------------------------------------
 
 test('an auditor in service with no watch record watches the live orchestrator its name says, written as its record once', async () => {
-  for (const me of ['Audit: billing', 'Audit: billing 3', 'Audit: billing 3 [f077c6]']) {
+  for (const me of ['Audit: billing', 'Audit: billing 3', 'Audit: billing 3 [a1b2c3]']) {
     const { dollar, prompts, files, logs } = world({ asked: LONG_AGO, watch: null, me })
     expect(await watchTick(dollar, NOW)).toBe(WATCH_TICK_MS)
     expect(JSON.parse(files.get(WATCH)!)).toEqual({ tty: '/dev/ttys001', audited: 'Orch: billing', auditor: me })
