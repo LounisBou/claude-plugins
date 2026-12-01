@@ -3426,6 +3426,46 @@ print(out.getvalue().strip())" "$1" 2>&1; }
     "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" > "$WORK/ps-aih-noaud.txt"
   check "the close of a home with no auditor, its live agents ended, names no auditor and ends the server" "0|1|0|1" \
     "$(AIHPAUSEPS="$WORK/ps-aih-noaud.txt" AIHENDAGENTS=1 aih_pause none > "$WORK/aih-pause.out"; head -1 "$WORK/aih-pause.out")|$(grep -c "^home: ended the server $AIHSRV" "$WORK/aih-pause.out")|$(grep -c '^auditor: ' "$WORK/aih-pause.out")|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
+  # A home no tab shows (spawn --wake --no-tab, claude-plugins#747), closed by window 0's tty over
+  # ssh: its server is ended from tmux alone, the app never asked (seen 2026-12-01 on izno).
+  aih_notab() { # <SSH_CONNECTION>: the exit code, the app's calls, then the close's output
+    aih_env ORCHESTRATOR_PS_TABLE="$WORK/ps-aih-noaud.txt" SSH_CONNECTION="$1" "$py" -c "
+import contextlib, io, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+asked = []
+class Tab:
+    def __getattr__(self, name):
+        def call(*a, **k):
+            asked.append(name); raise RuntimeError('the app was asked: %s' % name)
+        return call
+m.ITERM = Tab()
+m.cli_pid_on_tty = lambda tty: '10' if tty == '$AIH0' else None
+m.host_registry = lambda pid: {'sessionId': 's-10', 'cwd': '/w/10'} if pid == '10' else None
+m.wait_gone = lambda *a, **k: None
+out, code = io.StringIO(), 0
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    try:
+        m.cmd_close(m.args_of('close', {'tty': '$AIH0', 'expect': 'Orch: x', 'end_agents': True, 'keep_checkout': True}))
+    except BaseException as exc:
+        code = getattr(exc, 'code', None) or 1
+        print(exc)
+print(code)
+print(','.join(asked) or 'no-app')
+print(out.getvalue().strip())" 2>&1; }
+  aih_reset
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/claude --name Agent: one\n%s /opt/x/claude --name Agent: two\n' \
+    "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" > "$WORK/ps-aih-noaud.txt"
+  aih_notab '10.0.0.1 1 10.0.0.2 22' > "$WORK/aih-notab.out"
+  check "a home no tab shows is closed over ssh by window 0's tty, its server ended, the app never asked" \
+    "0|no-app|1|1|1" \
+    "$(sed -n 1p "$WORK/aih-notab.out")|$(sed -n 2p "$WORK/aih-notab.out")|$(grep -c "^closed 1 session on $AIH0\$" "$WORK/aih-notab.out")|$(grep -c "^home: ended the server $AIHSRV and its 3 window(s), session s-10\$" "$WORK/aih-notab.out")|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
+  aih_reset
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/claude --name Agent: one\n%s /opt/x/claude --name Agent: two\n' \
+    "$AIH0" "$(pane_of 1 pane_tty)" "$(pane_of 2 pane_tty)" > "$WORK/ps-aih-noaud.txt"
+  check "its title is read on window 0 and refuses another, the server kept" "1|1|0" \
+    "$(aih_env ORCHESTRATOR_PS_TABLE="$WORK/ps-aih-noaud.txt" SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: other' --end-agents --keep-checkout > "$WORK/aih-notab.out" 2>&1; echo $?)|$(grep -c "titled 'Orch: x', which does not contain 'Orch: other'" "$WORK/aih-notab.out")|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
+  aihsrv kill-server 2>/dev/null
   # The wake resumes each auditor right of window 0 of its woken orchestrator's home, on its
   # session's own pair, past the hour of its cache.
   aih_reset
@@ -6298,11 +6338,12 @@ check "close --tty the pane of window 0 goes on with the tab of the one client t
   "$("$py" -c "$HOMEPANE
 $CLOSEPANE
 print(close())" "$ROOT/skills/iterm-agents/scripts" 2>/dev/null)"
-check "a pane with two clients (both tabs, or one not), one with no client, a client that is no tab, a failing list-clients: refused, nothing closed" \
-  "refused:0|refused:0|refused:0|refused:0|refused:0" \
+# A pane with no client is a home no tab shows: closed from tmux alone (the aih cases above).
+check "a pane with two clients (both tabs, or one not), a client that is no tab, a failing list-clients: refused, nothing closed" \
+  "refused:0|refused:0|refused:0|refused:0" \
   "$("$py" -c "$HOMEPANE
 $CLOSEPANE
-print('|'.join([close(clients='/dev/ttys811\n/dev/ttys812\n'), close(clients='/dev/ttys999\n/dev/ttys811\n'), close(clients=''), close(clients='/dev/ttys999\n'), close(rc=1, clients='')]))" "$ROOT/skills/iterm-agents/scripts" 2>/dev/null)"
+print('|'.join([close(clients='/dev/ttys811\n/dev/ttys812\n'), close(clients='/dev/ttys999\n/dev/ttys811\n'), close(clients='/dev/ttys999\n'), close(rc=1, clients='')]))" "$ROOT/skills/iterm-agents/scripts" 2>/dev/null)"
 # A server that lists its owners is shown by them alone: a view attached over ssh beside its tab
 # does not make the tab untellable, and two owners still are.
 check "a pane whose server lists its owners goes on with the one owner among its clients, a view beside it; two owners are refused" \
@@ -6317,6 +6358,17 @@ def owned(clients, owners):
     except SystemExit: return 'refused:%d' % len(seen)
     return 'returned'
 print('|'.join([owned('/dev/ttys811\n/dev/ttys097\n', ' /dev/ttys811 \n'), owned('/dev/ttys811\n/dev/ttys812\n', ' /dev/ttys811 /dev/ttys812 \n')]))" "$ROOT/skills/iterm-agents/scripts" 2>/dev/null)"
+# A home no tab shows, told from tmux alone: no owner listed, and no client, or the caller over ssh.
+check "a home is tabless with no owner and no client, or with clients for a caller over ssh; an owner or a local client keeps it a tab's" \
+  "|-|orch-abcdef12|orch-abcdef12" \
+  "$("$py" -c "$HOMEPANE
+import os
+def tabless(owners, clients, ssh):
+    ia.tmux_call = lambda args, env=None: types.SimpleNamespace(returncode=0, stdout=owners if 'show-options' in args else clients, stderr='')
+    os.environ.pop('SSH_CONNECTION', None)
+    if ssh: os.environ['SSH_CONNECTION'] = '10.0.0.1 1 10.0.0.2 22'
+    return ia.tabless_home('/dev/ttys950')[0]
+print('|'.join([tabless(' /dev/ttys811 \n', '', False), tabless('', '/dev/ttys811\n', False) or '-', tabless('', '/dev/ttys811\n', True), tabless('', '', False)]))" "$ROOT/skills/iterm-agents/scripts" 2>&1)"
 check "a pane whose server lists no owner, armed the old way, goes on with its one client" "closed:/dev/ttys811" \
   "$("$py" -c "$HOMEPANE
 $CLOSEPANE
@@ -8166,7 +8218,7 @@ def tmux_out(args, what):
     calls.append(' '.join(args))
     return os.environ['SCREEN']
 ia.tmux_out = tmux_out
-def close_home_tab(tty, socket, expect, listed, end_agents):
+def close_home_tab(tty, socket, expect, listed, end_agents, tabless=False):
     calls.append('end ' + socket)
     print('closed 1 session on ' + tty)
 ia.close_home_tab = close_home_tab
