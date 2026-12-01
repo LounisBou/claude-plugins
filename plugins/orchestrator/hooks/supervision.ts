@@ -3088,9 +3088,10 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   // The deliveries counted when this try starts: one of its state made since, by another try, is its own.
   const seq = relayMemory.seq
   // The transcript's stop read at the first try that can, before the name, which a later try after
-  // a new turn could no longer find there; a read that failed is read again.
+  // a new turn could no longer find there; a read that failed is read again while no new turn
+  // started: after one, the tail is that turn's, whose own end sends its stop.
   const tailed = reason !== 'answer' || answer.trim() === ''
-  if (tailed && held.stop === undefined) {
+  if (tailed && held.stop === undefined && !movedOn(held)) {
     const read = await stopAtTail($, sessionId)
     if (read !== undefined) held.stop = read
   }
