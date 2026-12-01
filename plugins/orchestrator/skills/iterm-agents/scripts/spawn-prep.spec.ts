@@ -64,6 +64,7 @@ describe('a spawn prepared from its line', () => {
       [['--coordinator-successor', '--title', 'Coord:  x'], /the coordinator's title reads/],
       [['--title', 'Coord: c'], /a "Coord:" title is the coordinator's/],
       [['--wake', '--tier', 'deep'], /--tier is not a wake's/],
+      [['--no-tab', '--title', 'Work: x'], /--no-tab goes with --wake or --open/],
       [['--wake', '--title', 'Orch: w [ab1]'], /--wake needs the recorded name/],
       [['--wake', '--title', 'Orch: w', '--model', 'm'], /--wake takes the recorded model/],
       [['--resume', 'x'], /--resume is a wake's/],
