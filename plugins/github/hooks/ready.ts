@@ -699,7 +699,7 @@ export function carriedText(carried: Carried[]): string {
   return carried.map((c) => (c.waived ? c.kind + ' waived by the operator (' + c.waived + ')' : c.kind + ' carried from ' + head7(c.from))).join(', ')
 }
 
-const tail = (missing: string[], carried: Carried[] = []) =>
+export const tail = (missing: string[], carried: Carried[] = []) =>
   'Missing: ' + missing.join(', ') + (carried.length > 0 ? '; ' + carriedText(carried) : '')
 
 // Why a GraphQL mutation that may leave draft is refused: the readiness gate needs the pull request named.
