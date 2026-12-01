@@ -435,6 +435,10 @@ export interface Holder {
 }
 
 const LINE_MAX = 200
+const ROW_LABEL_MAX = 80
+const ROW_FIELD_MAX = 100
+// An owner line names its blocker, already on its row: its head is enough.
+const ROW_OWNER_MAX = 60
 const QUOTE_KEY = 40
 const QUOTE_MIN = 8
 
@@ -587,11 +591,13 @@ export function openRows(rows: readonly Row[], holders: readonly Holder[] = []):
     const heads = headsOf(row)
     const meant = typeof row['note'] === 'string' ? oneLine(row['note'], holders) : ''
     const said = typeof row['deferred'] === 'string' && row['deferred'] !== '' ? { deferred: oneLine(row['deferred'], holders) } : {}
-    const printed = { ...row, ...said }
+    // One short line a row (seen 2026-12-01: 27 rows whole made 20,065 of a brief's 28,383 characters): the whole row stays in the record.
+    const printed = { ...row, ...said, label: cut(String(row['label'] ?? ''), ROW_LABEL_MAX), ...(typeof row['blocker'] === 'string' ? { blocker: cut(flat(row['blocker']), ROW_FIELD_MAX) } : {}) }
+    const shortNote = cut(meant, ROW_FIELD_MAX)
     return {
       id: String(row['id']),
-      line: openLine({ ...printed, note: meant }),
-      bare: openLine({ ...printed, note: '' }),
+      line: openLine({ ...printed, note: shortNote }, true),
+      bare: openLine({ ...printed, note: '' }, true),
       ...(meant === '' ? {} : { meant }),
       label: String(row['label'] ?? ''),
       ruling: typeof row['deferred'] === 'string' ? row['deferred'] : '',
@@ -813,7 +819,7 @@ export function ownersOf(open: OpenState, fall: (blocker: string) => Fall = () =
     if (live.length > 0) return `${lead} ${live.map(bareName).join(', ')}`
     // A blocker still standing says why nobody is on the row; once it fell, an open pull request the row holds is its owner.
     const fell = row.blocker === undefined ? undefined : fall(row.blocker)
-    if (fell === 'standing') return `${lead} blocked: ${row.blocker}`
+    if (fell === 'standing') return `${lead} blocked: ${cut(flat(row.blocker ?? ''), ROW_OWNER_MAX)}`
     if ((row.linked ?? []).length > 0) return `${lead} ${(row.linked ?? []).join(', ')}`
     // Dispatched, and its agent gone from the deck: its pull request or branch is read before anyone is sent again.
     if (row.agent !== undefined) return `${lead} DISPATCHED, NO LIVE WORKER`

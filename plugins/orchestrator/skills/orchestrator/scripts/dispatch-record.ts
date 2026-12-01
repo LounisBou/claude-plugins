@@ -744,7 +744,7 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
  * A row still open, as a successor reads it: deferred with the ruling it waits on, or open; then
  * its blocker when it waits on something, its note of judgment, and the verdict line of its review.
  */
-export function openLine(row: Row): string {
+export function openLine(row: Row, short = false): string {
   const line = truthy(row['deferred'])
     ? `deferred=${text(row['id'])} label=${text(row['label'])} ruling=${text(row['deferred'])}`
     : `open=${text(row['id'])} label=${text(row['label'])}`
@@ -752,7 +752,8 @@ export function openLine(row: Row): string {
   const agent = typeof row['agent'] === 'string' && row['agent'] !== '' ? ` agent=${row['agent']}` : ''
   const note = typeof row['note'] === 'string' && row['note'] !== '' ? ` note=${row['note']}` : ''
   const v = field(row['review'], 'verdict')
-  const verdict = truthy(v) ? ` verdict=${text(field(v, 'result'))}@${text(field(v, 'head')).slice(0, 7)} — ${text(field(v, 'words'))} — findings=${text(or(field(v, 'findings'), 'none'))}` : ''
+  // Short, as a takeover prints it: the verdict's result at its head; its words and findings stay in the record.
+  const verdict = !truthy(v) ? '' : short ? ` verdict=${text(field(v, 'result'))}@${text(field(v, 'head')).slice(0, 7)}` : ` verdict=${text(field(v, 'result'))}@${text(field(v, 'head')).slice(0, 7)} — ${text(field(v, 'words'))} — findings=${text(or(field(v, 'findings'), 'none'))}`
   return `${line}${blocker}${agent}${note}${verdict}`
 }
 

@@ -27,7 +27,7 @@ Every script below is in `{{SCRIPTS}}`, the copy this takeover ran from. A path 
 
 A judgment on a row is its note, his words in it named by their round entry or to-do item.
 
-- Rows open (id, label, what remains): {{LIVE_ROWS}}
+- Rows open (id, label, what remains; each one short, whole by `dispatch-record.sh summary {{DISPATCH_RECORD}} --open`): {{LIVE_ROWS}}
 - Row owners: {{LIVE_OWNERS}}
 - Pull requests open (number, head, where each stands): {{LIVE_PULL_REQUESTS}}
 - Workers running (name and reference, brief path): {{LIVE_AGENTS}}
