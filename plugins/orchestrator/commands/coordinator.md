@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 
 Run on the operator's word only, in a session HE opened for it. No orchestrator, auditor or
-agent starts a coordinator.
+worker starts a coordinator.
 
 Start the COORDINATOR described in `orchestrator:coordination`. Load that skill first.
 

@@ -21,7 +21,7 @@ whatever this command printed.
    blocker, note, verdict line) and the goals' plan (`goals <record> status`).
 2. Verify on the artifacts: for every phase the plan names, its branch and PR
    (`gh pr list --state all`), CI state, whether it is merged, reviewed, in
-   fix-up, or not started; the head of `main`; live agents (`ListAgents`); and
+   fix-up, or not started; the head of `main`; live workers (`ListAgents`); and
    each pending decision, still open on its own artifact.
    A row is what was last recorded, the artifacts are what is: where they
    disagree, the artifacts win and the row is CORRECTED in this same
@@ -38,7 +38,7 @@ whatever this command printed.
 5. Present, in this order and nothing else:
    - **Goals** — the goals line of `dispatch-record.sh goals <record> status`.
    - **Done** — phases merged, with PR numbers and what each delivered in one line.
-   - **In flight** — phases with a PR open or an agent writing: agent name,
+   - **In flight** — phases with a PR open or a worker writing: worker name,
      head, review round, what is owed and by whom.
    - **Remaining** — phases not started, in the plan's order, and any phase
      blocked with the reason.
