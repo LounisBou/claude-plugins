@@ -1,23 +1,17 @@
 // hooks/remote-round.ts
-// An orchestrator's question, entered in the round of a coordinator on another machine. The
-// round is the one record of every question (round.ts), and it lives on the coordinator's
-// machine: a remote orchestrator's module sends the entry its turn's end built as one marked
-// line, and the coordinator's module takes that line out of the delivery before any model
-// reads it, as the remote rows are (remote-row.ts), writes the entry with where it came from
-// (`origin`), and acknowledges it by its id. Until that acknowledgment the sender holds the
-// entry as pending in its wait file and sends it again at its next turn's end. The operator's
-// answer from the coordinator's pane travels back the same way: one marked line the sender's
-// module takes out before its model reads it, the readable answer under it the only part passed
-// on, and an acknowledgment by the entry's id. Both trips travel as one event line (`[module-q]`,
-// below) and its acknowledgment. Pure on purpose: the handlers hold the $ (supervision.ts) and
-// pass their reads in here.
+// What crosses between machines about a question, read over ssh by the coordinator's machine
+// (remote-pull.ts) or written there into an owner's inbox: an orchestrator's closing proposal,
+// the entry its turn's end built, left under its data root for the pull (supervision.ts
+// leaveProposal) and entered in the coordinator's round with where it came from (`origin`); and the
+// lines of a question asked with `ask` (remote-asked.ts), its reply and the acknowledgment of a
+// read. Pure on purpose: the handlers hold the $ and pass their reads in here.
 import { cutQuestion, RELAY_CAP } from './relay.ts'
 import { parseChoices } from '../core/method.ts'
 import type { RoundEntry } from './round.ts'
 import { roleOf } from './session-name.ts'
-import { BLOCKS_CAP, cleanBlocks, ROW_MARKER } from './remote-row.ts'
+import { BLOCKS_CAP, cleanBlocks } from './remote-row.ts'
 
-// The receiver's caps on each field: a line past any of them is refused whole, never cut.
+// The receiver's caps on each field: an entry or a line past any of them is refused whole, never cut.
 const NAME_CAP = 120                       // remote-row.ts's own
 const MACHINE_CAP = 64                     // machineLabel's cut
 const STAMP_CAP = 40                       // remote-row.ts's own
@@ -28,32 +22,10 @@ const ID_CAP = SESSION_CAP + 1 + FINGERPRINT_CAP
 // The question as cutQuestion leaves it: the cap, then the cut said with the whole length,
 // a length of up to twelve digits.
 const QUESTION_CAP = cutQuestion('x'.repeat(RELAY_CAP + 1)).length - String(RELAY_CAP + 1).length + 12
-
-// The cap on an ask's object, derived and not guessed: its structure (the entry with every text
-// empty, five choices, the urgent mark, its machine), and every text
-// at its cap six times over — JSON writes one character as six at most (`\u001f`). The
-// choices' texts are parts of the question's lines, so they count once more as the question.
-const SKELETON = JSON.stringify({
-  id: '', from: '', session: '', kind: 'operator', since: '', blocks: '', question: '',
-  choices: 'ABCDE'.split('').map(letter => ({ letter, text: '' })), recommendation: 'A',
-  status: 'open', at: '', answer: null, urgent: true, machine: '',
-}).length
+// JSON writes one character as six at most (`\u001f`).
 const JSON_ESCAPE = 6
-export const ASK_CAP = SKELETON
-  + JSON_ESCAPE * (ID_CAP + NAME_CAP + SESSION_CAP + 2 * STAMP_CAP + BLOCKS_CAP + 2 * QUESTION_CAP + MACHINE_CAP)
 
-// The answer's text as the sender cuts it (cutQuestion): the question's own bound. Its readable
-// rest is paneAnswerText's (supervision.ts): its own words, 97 characters, rounded up, then the
-// answer, what the entry blocks and two stamps.
-const ANSWER_TEXT_CAP = QUESTION_CAP
-const ANSWER_WORDS = 160
-const READABLE_CAP = ANSWER_WORDS + ANSWER_TEXT_CAP + BLOCKS_CAP + 2 * STAMP_CAP
-// The whole answer: its object with every text, the readable rest among them, at its cap six
-// times over.
-export const ANSWER_CAP = JSON.stringify({ id: '', since: '', text: '', at: '', readable: '' }).length
-  + JSON_ESCAPE * (ID_CAP + 2 * STAMP_CAP + ANSWER_TEXT_CAP + READABLE_CAP)
-
-// The fields an ask carries: the entry's as roundEntry builds them, and the sender's machine.
+// The fields a left entry carries: the entry's as roundEntry builds them, and the sender's machine.
 // No `origin`, which only the receiver writes, and no `movedFrom`, which only a succession does.
 // The urgent mark is carried when the entry has it.
 const FIELDS = ['id', 'from', 'session', 'kind', 'since', 'blocks', 'question', 'choices', 'recommendation', 'status', 'at', 'answer', 'machine'] as const
@@ -101,124 +73,40 @@ export function parseLeftEntry(o: Record<string, unknown>): { entry: RoundEntry;
   return { entry: { ...entry, ...parseChoices(entry.question) }, machine }
 }
 
-// The answer's check: an id of an entry's shape, two stamps, a text within its cap, and a
-// readable rest that says something, returned whole, its own lines kept. Anything else is null.
-function answerOf(o: Record<string, unknown>, readable: unknown): { id: string; since: string; text: string; at: string; readable: string } | null {
-  if (typeof readable !== 'string' || readable.trim() === '' || readable.length > READABLE_CAP) return null
-  if (!anId(o['id']) || !stamp(o['since']) || !stamp(o['at'])) return null
-  if (typeof o['text'] !== 'string' || o['text'] === '' || o['text'].length > ANSWER_TEXT_CAP) return null
-  return { id: o['id'] as string, since: o['since'] as string, text: o['text'], at: o['at'] as string, readable }
-}
-
-// The one line a question's events travel by between two machines.
-// The question's owner is its asker's machine; the coordinator's machine keeps a replica, its
-// round entry with an origin. `seq` orders a question's events: an entry of the relay carries no
-// counter, so its seq is its wait's start in milliseconds, a newer ask of the same id a newer
-// start. Two events: `ask`, the asker's entry with its machine, sent to the replica; `answer`, the
-// operator's answer from the pane, sent to the owner, its readable rest the only part a model
-// reads. Each is acknowledged by `[module-q-ack]`, naming the event it takes; `already` says the
-// owner had settled the question first, in its own tab: the answer that crossed it is not applied.
+// The lines of a question asked with `ask` (question.ts) written into its owner's inbox: `reply`,
+// the operator's answer or the coordinator's withdrawal given on the replica's machine, its `seq`
+// the replica's when given; and `[module-q-ack]`, the acknowledgment of the owner's object read at
+// that `seq` (`asked`).
 export const Q_MARKER = '[module-q] '
 export const Q_ACK_MARKER = '[module-q-ack] '
-//
-// A question asked with `ask` (question.ts) travels by the same line, as two more events and their
-// acknowledgments: `asked`, the owner's object whole at its `seq`, sent to the replica at its
-// creation and at each change its owner makes; `reply`, the operator's answer or the coordinator's
-// withdrawal given on the replica's machine, sent to the owner, its `seq` the replica's when given.
-export type QEvent =
-  | { kind: 'ask'; entry: RoundEntry; machine: string }
-  | { kind: 'answer'; since: string; text: string; at: string; readable: string }
-  | { kind: 'asked'; object: Record<string, unknown> }
-  | { kind: 'reply'; reply: QReply }
 export type QReply = { status: 'answered' | 'withdrawn'; text: string; by: 'pane' | 'coordinator'; at: string; settler: string }
-export type QAck = { id: string; seq: number; of: QEvent['kind']; already?: true }
-const Q_KINDS: readonly string[] = ['ask', 'answer', 'asked', 'reply']
+export type QAck = { id: string; seq: number; of: 'asked' }
 
-// An object `ask` made crosses whole: past this many characters its owner sends none and says so.
-export const ASKED_LINE_CAP = 32 * 1024
 // The id `ask` gives (question.ts askId): `q-`, the session's twelve characters, the instant and a random part, in base 36.
 const ASKED_ID_SHAPE = /^q-[A-Za-z0-9_-]{1,12}-[0-9a-z]{1,12}-[0-9a-z]{4}$/
 // A reply's own texts: the answer as the pane's field takes it, a name, a stamp.
 const REPLY_TEXT_CAP = 8000
 
-// The cap on the whole line: the marker, the id and seq around the event, and any event at its cap.
-export const Q_LINE_CAP = Q_MARKER.length + JSON.stringify({ id: '', seq: Number.MAX_SAFE_INTEGER, event: { kind: 'answer', entry: '' } }).length + ID_CAP
-  + Math.max(ASK_CAP, ANSWER_CAP, ASKED_LINE_CAP, JSON_ESCAPE * (REPLY_TEXT_CAP + NAME_CAP + STAMP_CAP))
-const Q_ACK_LINE_CAP = Q_ACK_MARKER.length + JSON.stringify({ id: '', seq: Number.MAX_SAFE_INTEGER, of: 'answer', already: true }).length + ID_CAP
+// The cap on the whole line: the marker, the id and seq around the reply at its cap.
+export const Q_LINE_CAP = Q_MARKER.length + JSON.stringify({ id: '', seq: Number.MAX_SAFE_INTEGER, event: { kind: 'reply', reply: {} } }).length + ID_CAP
+  + JSON_ESCAPE * (REPLY_TEXT_CAP + NAME_CAP + STAMP_CAP)
+const Q_ACK_LINE_CAP = Q_ACK_MARKER.length + JSON.stringify({ id: '', seq: Number.MAX_SAFE_INTEGER, of: 'asked' }).length + ID_CAP
 
-export function seqOf(since: string): number {
-  return Date.parse(since)
-}
-
-export function qAskLine(entry: RoundEntry, machine: string): string {
-  return Q_MARKER + JSON.stringify({ id: entry.id, seq: seqOf(entry.since), event: { kind: 'ask', entry: leftEntry(entry, machine) } })
-}
-
-export function qAnswerLine(id: string, since: string, text: string, at: string, readable: string): string {
-  return Q_MARKER + JSON.stringify({ id, seq: seqOf(since), event: { kind: 'answer', since, text, at, readable } })
-}
-
-/** The owner's object at its seq, sent to the replica; null when it is past the line's cap. */
-export function qAskedLine(object: { id: string; seq: number }): string | null {
-  const text = Q_MARKER + JSON.stringify({ id: object.id, seq: object.seq, event: { kind: 'asked', object } })
-  return text.length > ASKED_LINE_CAP ? null : text
-}
-
-/** The answer or withdrawal given on the replica's machine, sent to the owner, at the seq the replica held. */
+/** The answer or withdrawal given on the replica's machine, written to the owner, at the seq the replica held. */
 export function qReplyLine(id: string, seq: number, reply: QReply): string {
   return Q_MARKER + JSON.stringify({ id, seq, event: { kind: 'reply', reply: { ...reply, text: reply.text.slice(0, REPLY_TEXT_CAP) } } })
 }
 
-// The marked lines a message holds when it carries several, in the order they were sent: a
-// turn's end sends the coordinator one message whatever it has to say (the entry of its wait, its
-// row). Each line is one JSON object on one line; a text that holds any other line is no batch.
-export function joinLines(lines: readonly string[]): string {
-  return lines.join('\n')
-}
-
-export function splitLines(body: string): string[] | null {
-  const lines = body.trim().split('\n')
-  // Only what a turn's end sends: rows and the owner's questions. A reply or an answer is read alone, its readable part passed on.
-  const sendable = (line: string) => line.startsWith(ROW_MARKER) || (line.startsWith(Q_MARKER) && ['ask', 'asked'].includes(parseQ(line)?.event.kind ?? ''))
-  return lines.length > 1 && lines.every(sendable) ? lines : null
-}
-
-export function isQ(body: string): boolean {
-  return body.trimStart().startsWith(Q_MARKER)
-}
-
-export function isQAck(body: string): boolean {
-  return body.trimStart().startsWith(Q_ACK_MARKER)
-}
-
-// The receiver's whole check: the marker, the cap, the three fields, an event of a known kind
-// passing its own check, an ask's id the line's. Anything else is null.
-export function parseQ(body: string): { id: string; seq: number; event: QEvent } | null {
+// The reader's whole check: the marker, the cap, the three fields, a reply passing its own check,
+// an id `ask` gives. Anything else is null.
+export function parseQ(body: string): { id: string; seq: number; event: { kind: 'reply'; reply: QReply } } | null {
   const o = markedObject(body, Q_MARKER, Q_LINE_CAP)
-  if (!o || Object.keys(o).length !== 3 || !(anId(o['id']) || askedId(o['id'])) || !Number.isSafeInteger(o['seq'])) return null
+  if (!o || Object.keys(o).length !== 3 || !askedId(o['id']) || !Number.isSafeInteger(o['seq'])) return null
   const raw = o['event']
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const { kind, ...fields } = raw as Record<string, unknown>
-  let event: QEvent | null = null
-  if (kind === 'ask' && Object.keys(fields).length === 1 && fields['entry'] && typeof fields['entry'] === 'object' && !Array.isArray(fields['entry'])) {
-    const asked = parseLeftEntry(fields['entry'] as Record<string, unknown>)
-    event = asked && { kind, ...asked }
-    if (event && event.entry.id !== o['id']) return null
-  } else if (kind === 'answer' && Object.keys(fields).length === 4) {
-    const { readable, ...rest } = fields
-    const answer = answerOf({ id: o['id'], ...rest }, readable)
-    event = answer && { kind, since: answer.since, text: answer.text, at: answer.at, readable: answer.readable }
-  } else if (kind === 'asked' && askedId(o['id']) && Object.keys(fields).length === 1) {
-    // The object's own fields are checked by its reader (question.ts parseAsked): here its id and seq, the line's.
-    const object = fields['object']
-    if (object && typeof object === 'object' && !Array.isArray(object) && (object as Record<string, unknown>)['id'] === o['id'] && (object as Record<string, unknown>)['seq'] === o['seq']) {
-      event = { kind, object: object as Record<string, unknown> }
-    }
-  } else if (kind === 'reply' && askedId(o['id']) && Object.keys(fields).length === 1) {
-    const reply = replyOf(fields['reply'])
-    event = reply && { kind, reply }
-  }
-  return event ? { id: o['id'] as string, seq: o['seq'] as number, event } : null
+  const reply = kind === 'reply' && Object.keys(fields).length === 1 ? replyOf(fields['reply']) : null
+  return reply ? { id: o['id'] as string, seq: o['seq'] as number, event: { kind: 'reply', reply } } : null
 }
 
 export function qAckLine(ack: QAck): string {
@@ -227,10 +115,8 @@ export function qAckLine(ack: QAck): string {
 
 export function parseQAck(body: string): QAck | null {
   const o = markedObject(body, Q_ACK_MARKER, Q_ACK_LINE_CAP)
-  if (!o || !(anId(o['id']) || askedId(o['id'])) || !Number.isSafeInteger(o['seq']) || !Q_KINDS.includes(String(o['of']))) return null
-  const already = Object.keys(o).length === 4 && o['already'] === true
-  if (Object.keys(o).length !== (already ? 4 : 3)) return null
-  return { id: o['id'] as string, seq: o['seq'] as number, of: o['of'] as QAck['of'], ...(already ? { already: true as const } : {}) }
+  if (!o || Object.keys(o).length !== 3 || !askedId(o['id']) || !Number.isSafeInteger(o['seq']) || o['of'] !== 'asked') return null
+  return { id: o['id'] as string, seq: o['seq'] as number, of: 'asked' }
 }
 
 /** An id `ask` gives: a read from another machine names no other file. */
@@ -248,10 +134,6 @@ function replyOf(v: unknown): QReply | null {
   if (typeof o['text'] !== 'string' || o['text'].trim() === '' || o['text'].length > REPLY_TEXT_CAP) return null
   if (!stamp(o['at']) || !line(o['settler'], NAME_CAP)) return null
   return { status: o['status'], text: o['text'], by: o['by'], at: o['at'] as string, settler: o['settler'] as string }
-}
-
-function anId(v: unknown): boolean {
-  return typeof v === 'string' && v.length <= ID_CAP && ID_SHAPE.test(v)
 }
 
 function spaced(text: string): string {
