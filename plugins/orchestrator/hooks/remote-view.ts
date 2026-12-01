@@ -124,6 +124,13 @@ export function checkArgv(dest: string, socket: string): string[] {
   return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
 }
 
+// The view's attach tried with no tab, where the check read two versions apart: a client of the machine's tmux
+// that attaches read-only, takes no part in the windows' size and detaches at once, on a terminal ssh makes for it.
+// It ends 0 where a view would attach, and otherwise as the view would, with tmux's own words.
+export function attachTryArgv(dest: string, socket: string): string[] {
+  return [SSH, '-tt', ...SSH_OPTIONS, '-o', 'ConnectTimeout=10', dest, `zsh -lc "TERM=xterm-256color tmux -L ${socket} attach -r -f ignore-size -t ${VIEW_SESSION} \\; detach-client"`]
+}
+
 /** What a check's answer says of the two versions when they differ: the server's, then the machine's. */
 export function versionsApart(stdout: string): string | undefined {
   const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean)
@@ -338,7 +345,7 @@ export function wantedViews(rows: readonly ViewHome[], machines: Machines, socke
 
 // When each home server's next try may come: its tries since a live view was last seen.
 // opened: the openings since a live view of it was last seen; versions: what its last check read of two versions apart.
-export type Backoff = Map<string, { tries: number; nextAt: number; opened?: number; versions?: string }>
+export type Backoff = Map<string, { tries: number; nextAt: number; opened?: number; versions?: string; refused?: string }>
 
 export type ViewPlan = { reuse: Wanted[]; check: Wanted[]; close: LiveView[] }
 
@@ -362,9 +369,15 @@ export function planViews(wanted: readonly Wanted[], live: readonly LiveView[], 
   return plan
 }
 
-/** Whether a view was opened VIEW_OPENINGS times with no live view seen since. */
+/** Whether a view was opened VIEW_OPENINGS times with no live view seen since, or its attach refused before any opening. */
 export function endsAtOnce(backoff: Backoff, key: string): boolean {
-  return (backoff.get(key)?.opened ?? 0) >= VIEW_OPENINGS
+  const entry = backoff.get(key)
+  return entry?.refused !== undefined || (entry?.opened ?? 0) >= VIEW_OPENINGS
+}
+
+/** A view whose attach, tried with no tab, was refused: what the check read of the versions, and tmux's own words. */
+export function refusedAttach(backoff: Backoff, key: string, versions: string, words: string): void {
+  backoff.set(key, { ...(backoff.get(key) ?? { tries: 0, nextAt: 0 }), versions, refused: words })
 }
 
 // One more try that showed no live view: the next one waits twice as long, up to the cap.
@@ -460,7 +473,11 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   for (const view of plan.reuse) memory.backoff.delete(viewKey(view))
   for (const view of wanted) {
     if (plan.reuse.includes(view) || !endsAtOnce(memory.backoff, viewKey(view))) continue
-    const versions = memory.backoff.get(viewKey(view))?.versions
+    const { versions, refused } = memory.backoff.get(viewKey(view)) ?? {}
+    if (refused !== undefined) {
+      await sayOnce($, memory, `no view of ${view.socket} (${view.name}) is opened on ${view.dest}: ${versions}, and that client cannot attach to it (${refused}) until that server starts again`)
+      continue
+    }
     await sayOnce($, memory, `the view of ${view.socket} (${view.name}) on ${view.dest} ended as soon as it opened, ${VIEW_OPENINGS} times${versions ? `: ${versions}, and a client of one cannot attach to the other until that server starts again` : ''}: it is opened no more`)
   }
   for (const view of plan.close) {
@@ -604,12 +621,26 @@ async function openChecked($: ViewHost, path: string, view: Wanted, homeTtys: re
     return
   }
   memory.said.delete(ended)
+  // Two versions apart: the attach is tried with no tab first, so a server no client can attach to opens none.
+  const versions = versionsApart(String(checked.stdout ?? ''))
+  if (versions !== undefined) {
+    const probed = await $.process.run(attachTryArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
+    if (!probed || probed.exitCode === 255) {
+      await logLine($, 'views', `${view.dest} could not be reached to try the attach to ${view.socket} (${probed ? 'exit 255' : 'no answer'}): tried again later`)
+      return
+    }
+    if (probed.exitCode !== 0) {
+      const words = `${String(probed.stdout ?? '')}\n${String(probed.stderr ?? '')}`.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '' && !line.startsWith('Connection to '))
+      refusedAttach(memory.backoff, viewKey(view), versions, (words.at(-1) ?? `exit ${probed.exitCode}`).slice(0, 200))
+      return
+    }
+  }
   await writeAtomic($, path, launchScript(view.dest, view.socket, view.name))
   // ORCHESTRATOR_OSASCRIPT, the launcher's own stand-in (iterm_agent.py OSASCRIPT): a run that must
   // never move the operator's screen names one that opens nothing.
   const osascript = (await $.env.get('ORCHESTRATOR_OSASCRIPT')) || 'osascript'
   const opened = await $.process.run([osascript, '-e', openScript(path, homeTtys)], { timeoutMs: OPEN_TIMEOUT_MS }).catch(() => null)
-  if (opened?.exitCode === 0) openedOnce(memory.backoff, viewKey(view), versionsApart(String(checked.stdout ?? '')))
+  if (opened?.exitCode === 0) openedOnce(memory.backoff, viewKey(view), versions)
   await logLine($, 'views', opened?.exitCode === 0
     ? `opened a view of ${view.socket} (${view.name}) on ${view.dest}`
     : `iTerm2 did not open the view of ${view.socket} on ${view.dest}${opened?.stderr ? `: ${String(opened.stderr).trim().slice(0, 200)}` : ''}`)
