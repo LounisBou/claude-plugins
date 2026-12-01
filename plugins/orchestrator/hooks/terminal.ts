@@ -16,7 +16,10 @@
 // came since the last message (the commands typed and their output) is sent to the session as a
 // prompt, which wakes it, once the screen has stood still for one reading. A key typed on the
 // cursor's line sends nothing; a screen that never stands still is sent after a bound; a long
-// output keeps its last lines and says how many were cut. The watch ends with the pane. In tmux
+// output keeps its last lines and says how many were cut. In tmux, while a program other than a
+// shell is in front of the pane (his words: « quand la commande … est terminée »), the session is
+// woken only by a longer stillness or a longer bound, or by the cursor's line come back to one a
+// message already ended on: the prompt of a remote shell or of a REPL. The watch ends with the pane. In tmux
 // the pane carries the mark of the pane that opened it, so the module a reload starts finds it
 // again; iTerm2's split is watched for the life of the module that opened it.
 import { targetOf, TMUX_TIMEOUT_MS, type TabTarget } from './tab-state.ts'
@@ -34,6 +37,14 @@ export const OWNER_OPTION = '@orchestrator-terminal'
 // How often a terminal's screen is read, and how long a screen that keeps moving is held back.
 export const WATCH_TICK_MS = 3000
 export const WATCH_HOLD_MS = 30000
+// The same two while a program runs in the pane: how long its screen must stand still, and how
+// long one that keeps moving (a build, `top`, a followed log) is held back.
+export const WATCH_RUNNING_STILL_MS = 15000
+export const WATCH_RUNNING_HOLD_MS = 300000
+// The cursor lines kept as prompts.
+const PROMPTS_KEPT = 8
+// The programs that are a shell waiting for a command, as tmux names the one in front of a pane.
+const SHELL = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu|pwsh)$/
 // What one message carries of a long output, and of a long line.
 export const WATCH_LINES = 60
 export const WATCH_LINE_CHARS = 400
@@ -62,9 +73,15 @@ export function ownedPanes(stdout: string, owner: string): string[] {
   return stdout.split('\n').map(line => line.trim().split(' ')).filter(([pane, by]) => /^%\d+$/.test(pane ?? '') && by === owner).map(([pane]) => pane!)
 }
 
-// The pane's screen with what scrolled off it, wrapped lines joined.
+// The program in front of the pane on a first line, then the pane's screen with what scrolled off
+// it, wrapped lines joined: one process a reading.
 export function captureArgv(bin: string, socket: string, pane: string): string[] {
-  return [bin, '-S', socket, 'capture-pane', '-p', '-J', '-S', '-500', '-t', pane]
+  return [bin, '-S', socket, 'display-message', '-p', '-t', pane, '#{pane_current_command}', ';', 'capture-pane', '-p', '-J', '-S', '-500', '-t', pane]
+}
+
+/** Whether the program tmux names in front of a pane is one that runs, and no shell waiting for a command. */
+export function runs(command: string): boolean {
+  return command.trim() !== '' && !SHELL.test(command.trim())
 }
 
 // The id iTerm2 gives a session, the part of ITERM_SESSION_ID (`w0t0p0:<id>`) after the colon.
@@ -136,8 +153,13 @@ export function watchText(label: string, lines: readonly string[]): string {
 }
 
 // One watched terminal: how its screen is read (null once it is gone), what was last read, what
-// was last sent, and since when the screen moves.
-export type Watch = { label: string; read: () => Promise<string[] | null>; seen: string[]; sent: string[]; movingSince: number | null; timer: { cancel(): void } | null }
+// was last sent, and since when the screen moves. `running`: whether the last reading found a
+// program in front of the pane; `changedAt`: when the screen last changed; `prompts`: the cursor
+// lines the messages sent at a standstill ended on.
+export type Watch = {
+  label: string; read: () => Promise<string[] | null>; seen: string[]; sent: string[]; movingSince: number | null; timer: { cancel(): void } | null
+  running?: () => boolean; changedAt?: number; prompts?: string[]
+}
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((line, i) => line === b[i])
 
@@ -148,12 +170,19 @@ export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): P
     await $.prompt.submit({ text: `TERMINAL ${watch.label}: the terminal the operator opened beside you is closed.` })
     return 'gone'
   }
+  const running = watch.running?.() ?? false
+  const hold = running ? WATCH_RUNNING_HOLD_MS : WATCH_HOLD_MS
   if (!same(cur, watch.seen)) {
     watch.seen = cur
     watch.movingSince ??= now
-    if (now - watch.movingSince < WATCH_HOLD_MS) return 'quiet'
+    watch.changedAt = now
+    if (now - watch.movingSince < hold) return 'quiet'
   }
   if (watch.movingSince === null) return 'quiet'
+  const held = now - watch.movingSince >= hold
+  const cursor = cur.at(-1) ?? ''
+  // A program runs there and its screen shows no prompt a message ended on: its command is not known to be over.
+  if (running && !held && !(watch.prompts ?? []).includes(cursor) && now - (watch.changedAt ?? now) < WATCH_RUNNING_STILL_MS) return 'quiet'
   watch.movingSince = null
   // Only the cursor's line differs: he is typing a command, and its line comes with its output.
   if (same(cur.slice(0, -1), watch.sent.slice(0, -1))) return 'quiet'
@@ -169,6 +198,7 @@ export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): P
     return 'quiet'
   }
   watch.sent = cur
+  if (!held) watch.prompts = [...(watch.prompts ?? []).filter(line => line !== cursor), cursor].slice(-PROMPTS_KEPT)
   return 'sent'
 }
 
@@ -178,9 +208,19 @@ const memory = { owned: false, cwd: '', watches: new Map<string, Watch>() }
 
 type Read = Watch['read']
 
-async function tmuxScreen($: Held, bin: string, socket: string, pane: string): Promise<string[] | null> {
-  const done = await $.process.run(captureArgv(bin, socket, pane), { timeoutMs: TMUX_TIMEOUT_MS })
-  return done.exitCode === 0 ? screenLines(String(done.stdout ?? '')) : null
+// A tmux pane's reader: its screen, and whether that reading found a program in front of it.
+function tmuxReader($: Held, bin: string, socket: string, pane: string): { read: Read; running: () => boolean } {
+  let command = ''
+  return {
+    read: async () => {
+      const done = await $.process.run(captureArgv(bin, socket, pane), { timeoutMs: TMUX_TIMEOUT_MS })
+      if (done.exitCode !== 0) return null
+      const [first = '', ...screen] = String(done.stdout ?? '').split('\n')
+      command = first
+      return screenLines(screen.join('\n'))
+    },
+    running: () => runs(command),
+  }
 }
 
 async function itermScreen($: Held, id: string): Promise<string[] | null> {
@@ -208,14 +248,15 @@ const PROMPT_TRIES = 6
 const PROMPT_WAIT_MS = 300
 
 // One watch per terminal, one reading at a time. `fresh`: the pane was made just now.
-async function arm($: Held, key: string, label: string, read: Read, fresh = false): Promise<void> {
+async function arm($: Held, key: string, label: string, reader: { read: Read; running?: () => boolean }, fresh = false): Promise<void> {
+  const { read } = reader
   if (memory.watches.has(key)) return
   let first = (await read().catch(() => null)) ?? []
   for (let i = 0; fresh && first.length === 0 && i < PROMPT_TRIES; i++) {
     await $.clock.sleep(PROMPT_WAIT_MS)
     first = (await read().catch(() => null)) ?? []
   }
-  const watch: Watch = { label, read, seen: first, sent: first, movingSince: null, timer: null }
+  const watch: Watch = { label, read, seen: first, sent: first, movingSince: null, timer: null, ...(reader.running ? { running: reader.running } : {}) }
   memory.watches.set(key, watch)
   let busy = false
   watch.timer = $.clock.every(WATCH_TICK_MS, () => {
@@ -233,7 +274,7 @@ async function open($: Held): Promise<string> {
     const pane = lastLine(done.stdout)
     if (done.exitCode !== 0 || !/^%\d+$/.test(pane)) return `No terminal opened: tmux refused the pane (${lastLine(done.stderr) || `exit ${done.exitCode}`}).`
     await $.process.run(markArgv(bin, target, pane), { timeoutMs: TMUX_TIMEOUT_MS })
-    await arm($, pane, pane, () => tmuxScreen($, bin, target.socket, pane), true)
+    await arm($, pane, pane, tmuxReader($, bin, target.socket, pane), true)
     return OPENED
   }
   const id = itermSessionOf(await $.env.get('ITERM_SESSION_ID'))
@@ -242,7 +283,7 @@ async function open($: Held): Promise<string> {
   if (done.exitCode !== 0) return `No terminal opened: iTerm2 refused the split (${lastLine(done.stderr) || `exit ${done.exitCode}`}).`
   const made = /^made (\S+)$/.exec(lastLine(done.stdout))?.[1]
   if (made === undefined) return 'No terminal opened: iTerm2 lists no session of this tab.'
-  await arm($, made, 'of this tab', () => itermScreen($, made), true)
+  await arm($, made, 'of this tab', { read: () => itermScreen($, made) }, true)
   return OPENED
 }
 
@@ -253,7 +294,7 @@ async function watchAgain($: Held): Promise<void> {
   const bin = (await $.env.get('ORCHESTRATOR_TMUX')) || 'tmux'
   const listed = await $.process.run(marksArgv(bin, target.socket), { timeoutMs: TMUX_TIMEOUT_MS })
   if (listed.exitCode !== 0) return
-  for (const pane of ownedPanes(String(listed.stdout ?? ''), target.pane)) await arm($, pane, pane, () => tmuxScreen($, bin, target.socket, pane))
+  for (const pane of ownedPanes(String(listed.stdout ?? ''), target.pane)) await arm($, pane, pane, tmuxReader($, bin, target.socket, pane))
 }
 
 export function register(on: On<Held>): void {
