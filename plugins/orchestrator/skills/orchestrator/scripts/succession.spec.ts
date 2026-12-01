@@ -199,7 +199,7 @@ test('the Live state: the open rows at level 1, their owners by agent, ruling or
   const w = world()
   assert.equal(w.run(), 0)
   const text = w.text()
-  assert.match(text, /- Rows open \(id, label, what remains; each one short, whole by `dispatch-record.sh summary [^`]+ --open`\): open=2 label=API: routes agent=Agent: api; deferred=3 label=UI: pages ruling=ruling 4; open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide; open=5 label=PERF: cache blocker=PR acme\/app#12 merged; open=6 label=LINT: rules blocker=row 2 closed\n/)
+  assert.match(text, /- Rows open \(id, label, what remains\): open=2 label=API: routes agent=Agent: api; deferred=3 label=UI: pages ruling=ruling 4; open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide; open=5 label=PERF: cache blocker=PR acme\/app#12 merged; open=6 label=LINT: rules blocker=row 2 closed\n/)
   assert.match(text, /- Row owners: routes \(2\): api; pages \(3\): ruling; guide \(4\): READY NOT STARTED; cache \(5\): READY NOT STARTED; rules \(6\): blocked: row 2 closed\n/)
   assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/app#12 en cours \(worker Agent: pr\)\n/)
   assert.match(text, /- Workers running \(name and reference, brief path\): Agent: api\n/)
