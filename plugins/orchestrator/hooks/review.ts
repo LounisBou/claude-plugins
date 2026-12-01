@@ -166,8 +166,11 @@ export function verdictCall(input: Record<string, unknown>): { tool: string } & 
   if (!Number.isInteger(pr) || pr < 1) return 'pr is the pull request number'
   const repo = text(input['repo']) ? { repo: text(input['repo']) } : {}
   const dir = text(input['dir']) ? { dir: text(input['dir']) } : {}
+  // The pull requests of other repositories that carry the same change: github records the verdict on each (its `companions`).
+  const companions = input['companions'] === undefined ? {} : { companions: input['companions'] }
   const plan = input['plan']
   if (plan !== undefined) {
+    if (input['companions'] !== undefined) return 'companions go with a verdict, never with a plan'
     if (typeof plan !== 'object' || plan === null || Array.isArray(plan)) return 'plan is {"e2e": …, "norms": …, "review": …}'
     return input['verdict'] === undefined ? { tool: RECORD_TOOL, pr, ...repo, ...dir, plan } : 'a plan goes in place of the verdict'
   }
@@ -185,7 +188,7 @@ export function verdictCall(input: Record<string, unknown>): { tool: string } & 
   if (verdict !== 'fail' && input['kept'] !== undefined) return 'kept goes with the verdict fail only: the findings its correction round fixes'
   const set = setAsides.length > 0 ? acceptanceDetail(setAsides) : ''
   const detail = verdict === ACCEPTANCE.result ? set : [text(input['detail']), set].filter(Boolean).join('; ').slice(0, DETAIL_MAX)
-  return { tool: RECORD_TOOL, pr, ...repo, ...dir, kind: ACCEPTANCE.kind, result: verdict, detail }
+  return { tool: RECORD_TOOL, pr, ...repo, ...dir, kind: ACCEPTANCE.kind, result: verdict, detail, ...companions }
 }
 
 // A finding the verdict names: its point and reason for the record's line, and what the audit trail
@@ -321,6 +324,11 @@ export function register(on: On<Held>): void {
             record: { type: 'string', description: 'with row: the dispatch record\'s absolute path; the verdict, a few words and findings go into that row' },
             row: { type: 'integer', description: 'with record: the row\'s id' },
             findings: { type: 'string', description: 'with record: the absolute path of the review session\'s findings index' },
+            companions: {
+              type: 'array',
+              description: 'the pull requests of other repositories that carry the same change: the verdict is recorded on each, from its own clean checkout at its head',
+              items: { type: 'object', properties: { repo: { type: 'string' }, pr: { type: 'integer' }, dir: { type: 'string' } }, required: ['repo', 'pr', 'dir'] },
+            },
             plan: {
               type: 'object',
               description: 'in place of the verdict: each "<need>" or "<need>: <reason>"; a required review "required: max <n>", its rounds from 1 to ' + REVIEW_ROUNDS.cap + '; the review is never skipped, "one-pass" for a mechanical pull request is one round with no correction round',
