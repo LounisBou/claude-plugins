@@ -1599,6 +1599,33 @@ test('the model records its E2E at the pull request\'s head from a clean checkou
   expect(argv[15]).toContain('guard-session-')
 })
 
+// The operator's yes of 2026-12-01 to one record covering the twin pull requests of a change split over repositories:
+// recorded on one alone, three times in two days, the other stayed Not Ready until he saw it.
+test('a record that names companions is written on each, in the same call, and a companion of a wrong shape writes none', async ($, on) => {
+  const seen = await world($, on, { git: CLEAN, labels: ['Ready'], gitIn: { [REVIEW_DIR]: CLEAN }, tree: { [REVIEW_DIR]: { kind: 'dir', mtimeMs: 1 } } })
+  const out = await $.tool.call({
+    tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', result: 'pass', detail: 'ran the smoke suite',
+    companions: [{ repo: 'acme/infra', pr: 233, dir: REVIEW_DIR }],
+  })
+  // The gate of each is read, its own repository and number named, and the record's two writes follow each read.
+  expect(seen.runs.filter((r) => r.command === 'pr-gate').map((r) => [r.repo, r.args?.['pr']])).toEqual([['acme/thing', 12], ['acme/infra', 233]])
+  expect(seen.runs.filter((r) => String(r.argv[1]).endsWith('/engine/record.py'))).toHaveLength(4)
+  expect(String(out.result).split('\n')[1]).toMatch(/^companion acme\/infra#233: /)
+  expect(String(out.result)).not.toContain('NOT RECORDED')
+  // A companion that is refused is named, and the call fails: the first record stays written.
+  const lost = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', result: 'pass', detail: 'x', companions: [{ repo: 'acme/infra', pr: 233, dir: '/gone' }] })
+  expect(lost.isError).toBe(true)
+  expect(String(lost.result).split('\n')[1]).toBe('companion acme/infra#233: NOT RECORDED: github: dir /gone is not a directory: name the checkout the tests ran in')
+  const before = seen.runs.length
+  for (const companions of [[{ repo: 'acme/infra', pr: 233 }], [{ repo: 'infra', pr: 233, dir: REVIEW_DIR }], 'acme/infra#233']) {
+    const refused = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', result: 'pass', detail: 'x', companions })
+    expect(refused.deny).toContain('companions lists each pull request that carries the same change')
+  }
+  const planned = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', plan: { review: 'one-pass' }, companions: [{ repo: 'acme/infra', pr: 233, dir: REVIEW_DIR }] })
+  expect(planned.deny).toContain('never with a plan or an exemption')
+  expect(seen.runs.length).toBe(before)
+})
+
 // Program goal 8: the E2E result is computed from a run, never taken from the session's word.
 // Program goal 8: the E2E result is computed from a run; one made elsewhere is still written, as stated, and observed.
 test('an E2E pass or fail with no run is written as stated and observed, never refused', async ($, on) => {

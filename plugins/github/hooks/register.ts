@@ -2945,6 +2945,48 @@ async function e2eOutcome($: Mod, run: E2eRun, dir: string | undefined, head: st
   return { result, detail: cut('observed `' + run.ran + '` at ' + head.slice(0, 7) + ', run by this session ' + new Date(seen.at).toISOString().replace(/\.\d+Z$/, 'Z') + ': ' + (seen.ok ? 'succeeded' : 'failed') + tail) }
 }
 
+/** A companion of a record's pull request: the pull request of another repository that carries the same change. */
+export type Companion = { repo: string; pr: number; dir: string }
+
+/** The companions a record names, or the line that says what one lacks. */
+export function companionsOf(raw: unknown): Companion[] | string {
+  if (raw === undefined || raw === null) return []
+  const shape = 'companions lists each pull request that carries the same change: [{"repo": "owner/name", "pr": 12, "dir": "/its/clean/checkout"}]'
+  if (!Array.isArray(raw)) return shape
+  const out: Companion[] = []
+  for (const item of raw) {
+    const repo = isRecord(item) && isText(item['repo']) ? item['repo'].trim() : ''
+    const pr = isRecord(item) ? Number(item['pr']) : NaN
+    const dir = isRecord(item) && isText(item['dir']) ? item['dir'].trim() : ''
+    if (!/^[^/\s]+\/[^/\s]+$/.test(repo) || !Number.isInteger(pr) || pr < 1 || !dir.startsWith('/')) return shape
+    out.push({ repo, pr, dir })
+  }
+  return out
+}
+
+// One change split over several repositories is reviewed and tried once. Its verdict or its E2E is written on the
+// pull request of the call, then on each companion at its own head, in the same call: recorded on one alone (seen
+// three times in two days), the other stayed Not Ready until the operator saw it. A companion's E2E is the same run,
+// made in another checkout, so it is written as stated there. A companion that is refused is named, and the call fails.
+async function recordWithCompanions($: Mod, e: ToolInput, origin: string): Promise<Answer> {
+  const companions = companionsOf(e['companions'])
+  if (typeof companions === 'string') return { deny: 'github: ' + companions }
+  if (companions.length > 0 && (e['plan'] !== undefined || e['exempt'] !== undefined)) return { deny: 'github: companions go with a verdict or an E2E result, never with a plan or an exemption' }
+  const first = await writeRecord($, e, origin)
+  if (companions.length === 0 || first.deny !== undefined || first.isError === true) return first
+  const lines = [String(first.result ?? '')]
+  let refused = false
+  for (const companion of companions) {
+    const { companions: _named, ...call } = e
+    const written = await writeRecord($, { ...call, repo: companion.repo, pr: companion.pr, dir: companion.dir }, origin)
+      .catch((err: unknown): Answer => ({ deny: reasonOf(err) }))
+    const failed = written.deny !== undefined || written.isError === true
+    refused ||= failed
+    lines.push('companion ' + companion.repo + '#' + companion.pr + ': ' + (failed ? 'NOT RECORDED: ' : '') + String(written.deny ?? written.result ?? ''))
+  }
+  return { result: lines.join('\n'), ...(refused ? { isError: true } : {}) }
+}
+
 async function writeRecord($: Mod, e: ToolInput, origin: string): Promise<Answer> {
   const verdict = await $.tool.check({ tool: RECORD_TOOL, input: { pr: e['pr'], repo: e['repo'], kind: e['kind'], result: e['result'], detail: e['detail'], dir: e['dir'], ran: e['ran'] } })
   if (verdict.decision === 'deny') return { deny: verdict.reason || 'refused by a permission rule' }
@@ -3295,6 +3337,11 @@ export function register(on: On<Mod>): void {
               ),
             },
             dir: { type: 'string', description: 'absolute path of that checkout (default: the session\'s directory)' },
+            companions: {
+              type: 'array',
+              description: 'the pull requests of other repositories that carry the same change: the same result is recorded on each, from its own clean checkout at its head',
+              items: { type: 'object', properties: { repo: { type: 'string' }, pr: { type: 'integer' }, dir: { type: 'string' } }, required: ['repo', 'pr', 'dir'] },
+            },
           },
           required: [],
         },
@@ -3425,7 +3472,7 @@ export function register(on: On<Mod>): void {
 
   on('tool.call', { tool: RECORD_TOOL }, async ($, e, next) => {
     try {
-      return await ownCall($, () => writeRecord($, e, String(next?.origin?.plugin ?? 'engine')))
+      return await ownCall($, () => recordWithCompanions($, e, String(next?.origin?.plugin ?? 'engine')))
     } catch (err: unknown) {
       return { result: reasonOf(err), isError: true }
     }
