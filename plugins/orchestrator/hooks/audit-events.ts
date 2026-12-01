@@ -153,8 +153,8 @@ export function githubEvents(stamp: Stamp, call: Readonly<Record<string, unknown
   ]
 }
 
-/** On whom a declared wait waits: the operator for his question or his deferral, nobody once done. */
-const WAIT_ON: Record<WaitKind, 'operator' | null> = { operator: 'operator', deferred: 'operator', done: null }
+/** On whom a declared wait waits: the operator for his question, his deferral or his order to stop, nobody once done. */
+const WAIT_ON: Record<WaitKind, 'operator' | null> = { operator: 'operator', deferred: 'operator', stopped: 'operator', done: null }
 
 export interface WaitSeen {
   readonly kind: WaitKind

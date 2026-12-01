@@ -63,6 +63,7 @@ test('the declared wait is the relay\'s: the operator with what it blocks, or do
   // No declaration is no wait, whatever the answer's last line says; the deferred ending asks him nothing.
   expect(declaredWait(null, answerOf('All merged.', 'waiting: done'))).toBeNull()
   expect(declaredWait({ kind: 'deferred', blocks: 'row 5, G5, G6' }, 'Nothing left to move.')).toBeNull()
+  expect(declaredWait({ kind: 'stopped', blocks: '« tu arrêtes » 10:44' }, 'Stopped.')).toBeNull()
 })
 
 test('the row fields: the wait since now, kept while the same wait lasts', () => {

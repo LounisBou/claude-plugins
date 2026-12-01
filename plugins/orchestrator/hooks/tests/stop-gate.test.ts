@@ -11,6 +11,7 @@ import {
   checkWakeDone, chainEntries, isSuccessorSpawn, hostTasks,
   NOTICE_TTL_MS, busyWake, parseGoalsCheck, goalsPaths, NOTHING_WAKES, type DeclaredWait,
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
+  waitLine,
 } from '../stop-gate.ts'
 import { gateAnnouncement, register as registerGuards } from '../guards.ts'
 import { deleteSession } from '../supervision.ts'
@@ -654,6 +655,31 @@ test('a turn the round wake did not open ends the standing wait, a module wake t
       const { dollar } = fakeDollar({ round: ASKED_ROUND })
       expect([text, (await endTurn(mounted(declarations).handlers, dollar)).block]).toEqual([text, NOTHING_WAKES])
     }
+  }
+})
+
+// Seen 2026-12-01: an orchestrator he had ordered to stop could declare no wait (no question asked, work left, nothing put
+// off), and each of its turns' ends was refused.
+const STOPPED: DeclaredWait = { kind: 'stopped', blocks: '« tu arrêtes » 10:44' }
+
+test('a stop on his order stands through every turn the module opens, and ends on what else reaches the session', async () => {
+  const declarations = new Declarations()
+  declarations.declare(STOPPED)
+  const hears = waitHears(declarations)
+  const { handlers } = mounted(declarations)
+  for (const text of ['[module] acme/app#1 merged', '[module] A to-do of your list is due:', ROUND_WAKE]) {
+    await hears.prompt(OWN_PROMPT)
+    await hears.start(framed(text))
+    expect([text, declarations.current()]).toEqual([text, null])
+    expect([text, (await endTurn(handlers, fakeDollar({}).dollar)).block]).toEqual([text, undefined])
+    expect(declarations.current()).toEqual(STOPPED)
+  }
+  // His word, a peer's line or a delivery its model reads: the stop is to be declared again, or the work taken back.
+  for (const arrives of [() => hears.prompt({ kind: 'composer' }), () => hears.prompt({ kind: 'peer' }), () => hears.receive({ text: 'a report' })]) {
+    declarations.declare(STOPPED)
+    await arrives()
+    await hears.start('reprends')
+    expect((await endTurn(handlers, fakeDollar({}).dollar)).block).toBe(NOTHING_WAKES)
   }
 })
 
@@ -1859,6 +1885,9 @@ test('a declaration is validated: a known kind, and what it blocks where the kin
   expect(parseDeclaration({ kind: 'operator', blocks: '  G3:\n the scope ' }, [{ id: 'q-1', blocks: 'x' }])).toEqual({ wait: { kind: 'operator', blocks: 'G3: the scope', asked: ['q-1'] } })
   expect(parseDeclaration({ kind: 'deferred', blocks: '2 items' })).toEqual({ wait: { kind: 'deferred', blocks: '2 items' } })
   expect(parseDeclaration({ kind: 'done', blocks: 'whatever' })).toEqual({ wait: { kind: 'done', blocks: '' } })
+  expect(parseDeclaration({ kind: 'stopped', blocks: '« tu arrêtes » 10:44' })).toEqual({ wait: { kind: 'stopped', blocks: '« tu arrêtes » 10:44' } })
+  expect(parseDeclaration({ kind: 'stopped' })).toEqual({ error: 'a stopped wait names in blocks his order to stop, in his words, with its time' })
+  expect(waitLine({ kind: 'stopped', blocks: '« tu arrêtes » 10:44' })).toBe('waiting: stopped on his order — « tu arrêtes » 10:44')
   expect(parseDeclaration({ kind: 'operator', blocks: 'G1', urgent: true }, [{ id: 'q-1', blocks: 'x' }])).toEqual({ wait: { kind: 'operator', blocks: 'G1', urgent: true, asked: ['q-1'] } })
   expect(parseDeclaration({ kind: 'operator', blocks: 'G1', urgent: false }, [{ id: 'q-1', blocks: 'x' }])).toEqual({ wait: { kind: 'operator', blocks: 'G1', asked: ['q-1'] } })
   for (const bad of [{}, { kind: 'later' }, { kind: 'operator' }, { kind: 'deferred', blocks: ' ' }, { kind: 'deferred', blocks: 3 }, { kind: 'deferred', blocks: 'x'.repeat(301) }, { kind: 'done', urgent: true }, { kind: 'operator', blocks: 'G1', urgent: 'yes' }]) {
@@ -2067,13 +2096,13 @@ test('a coordinator\'s stop is never held by its list: only its end command is',
 // a monitor, a subagent or an awaited agent of the session is read by the gate, so `declare_wait`
 // is for a question to the operator or the ending alone.
 test('declare_wait takes no tool wait: what the module reads in flight passes with nothing declared', async () => {
-  expect(parseDeclaration({ kind: 'tool', blocks: 'the deploy run' })).toEqual({ error: 'kind is one of operator, done, deferred' })
+  expect(parseDeclaration({ kind: 'tool', blocks: 'the deploy run' })).toEqual({ error: 'kind is one of operator, done, deferred, stopped' })
   const wait = waitMounted()
   const tools: ToolSpec[] = []
   const fx = fakeDollar({})
   fx.dollar.tool = { ...fx.dollar.tool, register: async spec => { tools.push(spec) } }
   await wait['session.start'](fx.dollar, { cwd: '/tmp/h/work/repo' }, through)
-  expect(propertyOf(tools[0], 'kind')?.['enum']).toEqual(['operator', 'done', 'deferred'])
+  expect(propertyOf(tools[0], 'kind')?.['enum']).toEqual(['operator', 'done', 'deferred', 'stopped'])
   expect(tools[0]?.description).not.toContain('`tool`')
   const SUBAGENT = { id: 'a', type: 'subagent', status: 'running', description: 'search' }
   const MONITOR = { id: 'm', type: 'monitor', status: 'running', description: 'the deploy log' }
