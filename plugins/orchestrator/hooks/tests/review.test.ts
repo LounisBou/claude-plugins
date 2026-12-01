@@ -243,14 +243,15 @@ for (const [label, input] of [
   })
 }
 
-// An orchestration's agent named like a review session is no review session: the verdict is its orchestrator's.
-test('an `Agent: review` session launched for a live orchestrator is refused, nothing called', async () => {
+// Seen 2026-12-01: an orchestrator wrote a fix itself, the forge refused its verdict on a head it had pushed, and its
+// review session could record none. A review session launched for an orchestrator records its own pass or fail.
+test('an `Agent: review` session launched for a live orchestrator records its own fail', async () => {
   const fx = fake('Agent: review 17 r1', { result: 'written' }, {
     env: { ORCHESTRATOR_REPORTS_TO: 'Orch: belt [a1b2c3]' },
     files: { [`${HOME}/.claude/sessions/77.json`]: JSON.stringify({ sessionId: 's-orch', name: 'Orch: belt', startedAt: 1 }) },
   })
-  expect(await handler()(fx.dollar, { pr: 128, verdict: 'fail' })).toEqual({ result: NOT_ORCHESTRATOR, isError: true })
-  expect(fx.calls).toEqual([])
+  expect(await handler()(fx.dollar, { pr: 128, verdict: 'fail', detail: 'one critical at 0123456' })).toEqual({ result: 'written' })
+  expect(fx.calls).toEqual([{ tool: 'mcp__github__record', pr: 128, kind: 'review', result: 'fail', detail: 'one critical at 0123456' }])
 })
 
 for (const name of ['Agent: reviewrecord', 'Agent: demo p3', 'Coord: review x']) {
