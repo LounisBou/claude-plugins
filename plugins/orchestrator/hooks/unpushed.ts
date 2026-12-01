@@ -1,6 +1,6 @@
 // hooks/unpushed.ts
-// Whether a checkout's commits are on its remote, as the delivery's facts line (relay.ts) and the close of an
-// agent (close-agent.ts) both read it.
+// Whether a checkout's commits are on its remote, as the delivery's facts line (relay.ts), the close of an
+// agent (close-agent.ts) and the delete and sweep guards of `workspace.sh` (workspace.ts) read it.
 import type { FactsRun } from './relay.ts'
 
 /** The file `workspace.sh pin --pr` writes in a pin's own git directory: the number of the pull request it reviews. */
@@ -13,7 +13,7 @@ export const lineOf = (done: Awaited<ReturnType<FactsRun>>): string | null => (d
  * The commits of HEAD that no remote holds, in the checkout `run` runs in, given `count`, those git counts on no
  * remote-tracking ref; null unread. A pin of a pull request may have no such ref for its head: `pin --pr` fetches it
  * to FETCH_HEAD alone. So a pin that counts some asks the origin for its pull request's head, and counts none when
- * that head is HEAD.
+ * that head is HEAD, or a descendant of it: a pull request that moved on holds the older head it was pinned at.
  */
 export async function unpushedOf(run: FactsRun, count: number): Promise<number | null> {
   if (!(count > 0)) return count
@@ -27,5 +27,14 @@ export async function unpushedOf(run: FactsRun, count: number): Promise<number |
   const head = lineOf(await run(['git', 'rev-parse', 'HEAD']))
   const remote = lineOf(await run(['git', 'ls-remote', 'origin', `refs/pull/${pr}/head`]))
   if (head === null || remote === null) return null
-  return remote.split(/\s/)[0] === head ? 0 : count
+  const tip = remote.split(/\s/)[0] ?? ''
+  if (tip === head) return 0
+  if (tip === '') return count
+  // The head moved: it holds HEAD when HEAD is its ancestor. The origin's head is fetched first, since no ref holds it here.
+  const fetched = await run(['git', 'fetch', '--quiet', 'origin', `refs/pull/${pr}/head`])
+  if (fetched === null || fetched.exitCode !== 0) return null
+  const held = await run(['git', 'merge-base', '--is-ancestor', 'HEAD', tip])
+  if (held === null) return null
+  // Exit 1 is « not an ancestor »; any other failure is a read that did not happen.
+  return held.exitCode === 0 ? 0 : held.exitCode === 1 ? count : null
 }

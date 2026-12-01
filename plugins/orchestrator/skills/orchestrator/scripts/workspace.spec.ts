@@ -1919,3 +1919,31 @@ test("delete: a review pin whose pull request's head cannot be read on the origi
   assert.deepEqual([r.code, r.err], [1, `workspace: delete: the pin's head is on no branch of the source, and its pull request's head cannot be read on the origin (pass --discard to remove it anyway): ${pinned}\n`])
   assert.ok(existsSync(pinned))
 })
+
+// The author pushes on: the pull request's head moves to a child of the commit the pin was made at.
+function advancePull(head: string): string {
+  const other = join(dir, 'author')
+  writeFileSync(join(other, 'pr2.txt'), 'pr2\n')
+  g(other, 'add', '-A')
+  g(other, 'commit', '-q', '-m', 'Pr again')
+  g(other, 'push', '-q', 'origin', 'HEAD:refs/pull/5/head')
+  const moved = g(other, 'rev-parse', 'HEAD')
+  assert.notEqual(moved, head)
+  return moved
+}
+
+test('delete: a review pin left at an older head of its pull request, an ancestor of the new one, is held by the origin and deleted', async () => {
+  const { pinned, head } = await reviewPin()
+  advancePull(head)
+  const r = await ws(world(), 'delete', pinned)
+  assert.deepEqual([r.code, r.err, existsSync(pinned)], [0, '', false])
+})
+
+test('delete: a review pin holding a commit of its own, though the pull request moved on, is still refused', async () => {
+  const { pinned, head } = await reviewPin()
+  advancePull(head)
+  g(pinned, 'commit', '-q', '--allow-empty', '-m', 'Local')
+  const r = await ws(world(), 'delete', pinned)
+  assert.deepEqual([r.code, r.err], [1, `workspace: delete: the pin's head is on no branch of the source (pass --discard to remove it anyway): ${pinned}\n`])
+  assert.ok(existsSync(pinned))
+})
