@@ -1,6 +1,6 @@
 # Review thresholds
 
-Read before dispatching a review or comments round, before a verdict on a delivery, before you record a round or tell the operator a pull request is ready, and before a rebase. A pull request in the light lane (core's readiness contract: no check plan, a diff within its lines) owes no review and no E2E: set it no plan and launch no round, the gate puts `Ready` on its green CI. A small one gets a plan only for a named risk (security, data loss, money, an irreversible act). The evidence review is owed on every other agent-produced pull request; the norms check is on demand (`norms: required` in the check plan).
+Read before dispatching a review or comments round, before a verdict on a delivery, before you record a round or tell the operator a pull request is ready, and before a rebase. A pull request in the light lane (core's readiness contract: no check plan, a diff within its lines) owes no review and no E2E: set it no plan and launch no round, the gate puts `Ready` on its green CI. A small one gets a plan only for a named risk (security, data, money, an irreversible act). The evidence review is owed on every other agent-produced pull request; the norms check is on demand (`norms: required` in the check plan).
 
 ## Thresholds a verdict never crosses
 
