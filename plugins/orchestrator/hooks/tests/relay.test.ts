@@ -5,31 +5,21 @@
 // twice, none without a coordinator, none from a session that is no orchestrator, and a
 // write or a send that fails never holding the turn's end.
 import { expect, test } from 'claude-code/testing'
-import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, withdrawalText, confirmsTakeover, RELAY_CAP } from '../relay.ts'
+import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, forgetRowRetry, sendRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, leaveOwnRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, moveAsked, settle, withdrawAsked } from '../question.ts'
 import { callTodo } from '../todo.ts'
-import { forgetInboxTimer, forgetResendTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, rearmResend, resendReplicas, resendReplies } from '../remote-asked.ts'
+import { armInboxDue, forgetInboxTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, UNREACHED_RETRY_MS } from '../remote-row.ts'
+import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun, type ProcessRunInit, type SessionSendResult } from '../../core/host.ts'
-import { Q_MARKER, qAskLine, qAckLine, qReplyLine, parseQ, parseQAck, seqOf, splitLines } from '../remote-round.ts'
-
-// The lines written between machines: the event line (remote-round.ts) and its acknowledgment.
-const askLine = qAskLine
-const ackLine = (id: string, since: string) => qAckLine({ id, seq: seqOf(since), of: 'ask' })
-const isAskLine = (text: string) => parseQ(text)?.event.kind === 'ask'
-const askObject = (text: string) => JSON.parse(text.slice(Q_MARKER.length)).event.entry
-function parseAsk(text: string) {
-  const q = parseQ(text)
-  return q?.event.kind === 'ask' ? { entry: q.event.entry, machine: q.event.machine } : null
-}
+import { qAckLine, qReplyLine, parseQ, parseQAck } from '../remote-round.ts'
 
 const HOME = '/tmp/h'
 const ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-one`
@@ -157,19 +147,12 @@ test('a live operator wait whose blocks is empty vouches for nothing: unknown, n
   expect(openQuestions({ ...wait, blocks: 'phase 3', relayed: fingerprint({ kind: 'operator', blocks: 'phase 3', question: '' }) })).toEqual([{ since: 'T', blocks: 'phase 3' }])
 })
 
-test('the withdrawal names the sender, the question and where it was answered', () => {
-  expect(withdrawalText('Orch: belt', 'phase 3', '2026-10-14T10:00:00.000Z')).toBe(
-    "[module] Orch: belt withdraws its question for the operator since 2026-10-14T10:00:00.000Z — blocks: phase 3\nthe operator answered it in Orch: belt's own tab: nothing to send back")
-  expect(withdrawalText('Orch: belt', 'phase 3', null)).toContain('since ? — blocks: phase 3')
-})
-
 // --- the wiring over a faked $ ------------------------------------------------------------
 
-// The coordinator is registered on this machine unless `remote`, where it is the one a peer
-// delivery taught (coordinator-learnt). `roundWrite: 'fail'` refuses every rename into the round,
-// `refuseInto` the renames into that one file. `staleAt` is an address the host answers as stale, as a
-// bridge does once its session ended, and the address the peer delivery taught.
-function fake(over: { name?: string; role?: SessionRow['role']; coordinator?: string | null; remote?: boolean; send?: 'reject' | 'refuse'; roundWrite?: 'fail'; refuseInto?: string; staleAt?: string } = {}) {
+// The coordinator is registered on this machine unless `remote`, where none is: the file an earlier
+// release learnt one in (coordinator-learnt) is left there, and read by no route. `roundWrite: 'fail'`
+// refuses every rename into the round, `refuseInto` the renames into that one file.
+function fake(over: { name?: string; role?: SessionRow['role']; coordinator?: string | null; remote?: boolean; send?: 'reject' | 'refuse'; roundWrite?: 'fail'; refuseInto?: string } = {}) {
   const files = new Map<string, string>()
   const sent: Parameters<World['session']['send']>[0][] = []
   // The messages as sent, a turn's end being one of several lines.
@@ -181,7 +164,7 @@ function fake(over: { name?: string; role?: SessionRow['role']; coordinator?: st
     role: over.role === undefined ? 'orchestrator' : over.role, name: over.name ?? 'Orch: belt', pid: '501', repo: null,
     context_percent: 20, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: '2026-10-14T09:00:00.000Z',
   }) + '\n')
-  if (over.coordinator !== null && over.remote) files.set(LEARNT, JSON.stringify({ name: over.coordinator ?? 'Coord: ops [abc]', from: over.staleAt ?? null, at: 'T' }) + '\n')
+  if (over.coordinator !== null && over.remote) files.set(LEARNT, JSON.stringify({ name: over.coordinator ?? 'Coord: ops [abc]', from: null, at: 'T' }) + '\n')
   else if (over.coordinator !== null) files.set(RECORD, JSON.stringify({ name: over.coordinator ?? 'Coord: ops [abc]', tty: '/dev/ttys9' }))
   const dollar: World = hostOf({
     session: {
@@ -189,10 +172,8 @@ function fake(over: { name?: string; role?: SessionRow['role']; coordinator?: st
       send: async (args: Parameters<World['session']['send']>[0]): Promise<SessionSendResult> => {
         if (over.send === 'reject') throw new Error('the send was rejected')
         if (over.send === 'refuse') return { isDelivered: false, reason: 'nobody by that name' }
-        if (over.staleAt !== undefined && args.to === over.staleAt) return { isDelivered: false, reason: `Failed to send to ${over.staleAt}: HTTP 409 — the peer session may have ended or restarted, so this bridge ID is stale.` }
-        // A turn's end is one message of several lines: each line is read as a send of its own here.
         messages.push(args.text)
-        for (const text of splitLines(args.text) ?? [args.text]) sent.push({ ...args, text })
+        sent.push(args)
         return { isDelivered: true }
       },
     },
@@ -421,18 +402,6 @@ test("a subagent's turn and an interrupted one are not read", async () => {
   expect(fx.row()!.waiting).toBeUndefined()
 })
 
-for (const failure of ['reject', 'refuse'] as const) {
-  test(`a send that fails (${failure}) is logged, never holds the turn's end, and is tried again on the same wait`, async () => {
-    const chains = mounted()
-    const fx = fake({ send: failure, remote: true })
-    const e = turnEnd(PROPOSAL)
-    const answer = await drive(chains, 'turn.complete', fx.dollar, e)
-    expect(answer).toBe(e)
-    expect(fx.logged.some(l => l.includes('| supervision |') && l.includes('relay:'))).toBe(true)
-    expect(fx.row()!.relayed ?? null).toBeNull()
-  })
-}
-
 test('a measure write after the relay write keeps waiting, blocks and waiting_since', async () => {
   // The race the wait's own file closes: the measure read the row before the relay
   // wrote the wait, and writes its merge after it. The row's file is the measure's
@@ -477,31 +446,11 @@ async function relayedProposal(over: Parameters<typeof fake>[0] = {}) {
   const chains = mounted()
   const fx = fake(over)
   await drive(chains, 'turn.complete', fx.dollar, turnEnd(PROPOSAL))
-  // A coordinator on another machine acknowledges the entry it was sent: the proposal is then held.
-  if (over.remote) await drive(chains, 'session.receive', fx.dollar, {
-    text: `<cross-session-message from="bridge:session_coord" from-name="Coord: ops [abc]">\n${ackLine(JSON.parse(fx.files.get(WAIT)!).pending, JSON.parse(fx.files.get(WAIT)!).waiting_since)}\n</cross-session-message>`,
-    origin: { kind: 'peer' },
-  })
   fx.sent.length = 0
   return { chains, fx }
 }
 
 // --- a coordinator on this machine reads the round; one elsewhere is sent the message ---------
-
-test('a coordinator on another machine is sent the wait as an entry of its round, and nothing enters a round here', async () => {
-  const chains = mounted()
-  const fx = fake({ remote: true })
-  await drive(chains, 'turn.complete', fx.dollar, turnEnd(PROPOSAL))
-  const row = fx.row()
-  const report = fx.sent.filter(s => s.text.startsWith('[module]') || isAskLine(s.text))
-  expect(report.length).toBe(1)
-  expect(only(report).to).toBe('Coord: ops [abc]')
-  const sent = askObject(only(report).text)
-  const entry = roundEntry('s-one', 'Orch: belt', parseWait(PROPOSAL)!, row.waiting_since!, sent.at)
-  expect(only(report).text).toBe(askLine(entry, 'unknown'))
-  expect(entries(fx)).toEqual([])
-  expect([JSON.parse(fx.files.get(WAIT)!).pending, row.relayed ?? null]).toEqual([entry.id, null])
-})
 
 test('a round entry that cannot be written is logged, never holds the turn\'s end, and is tried again on the same wait', async () => {
   const chains = mounted()
@@ -1147,210 +1096,6 @@ function delivered(from: string, fromName: string, body: string) {
   return { text: `<cross-session-message from="${from}" from-name="${fromName}">\n${body}\n</cross-session-message>`, origin: { kind: 'peer' } }
 }
 
-const asks = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => isAskLine(s.text))
-const acks = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => parseQAck(s.text)?.of === 'ask')
-const waitOf = (fx: ReturnType<typeof fake>) => JSON.parse(fx.files.get(WAIT)!)
-
-test('a remote wait becomes an entry on the coordinator\'s machine, and is acked', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const coordinator = coordinatorMachine()
-  const ask = turnEnd(PROPOSAL)
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  const line = only(asks(sender))
-  expect(asks(sender).length).toBe(1)
-  expect(line.to).toBe('Coord: ops [abc]')
-  expect(sender.sent.filter(s => s.text.startsWith('[module] '))).toEqual([])
-  const since = sender.row().waiting_since!
-  const asked = roundEntry('s-one', 'Orch: belt', waitOfEnd(ask)!, since, 'T')
-  expect([waitOf(sender).pending, waitOf(sender).relayed ?? null]).toEqual([asked.id, null])
-  expect(entries(sender)).toEqual([])
-  const consumed = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', line.text))
-  expect(typeof consumed.consumed).toBe('string')
-  const entry = only(entries(coordinator))
-  expect(entries(coordinator).length).toBe(1)
-  expect(entry).toEqual({ ...asked, at: entry.at, origin: { machine: 'unknown', address: SENDER_AT } })
-  expect(coordinator.files.has(`${ROUND}/${asked.id}.json`)).toBe(true)
-  expect(acks(coordinator)).toEqual([{ to: SENDER_AT, text: ackLine(asked.id, since) }])
-})
-
-test('a turn end is one message, and received whole it enters the entry, stores the row and is acked once', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const coordinator = coordinatorMachine()
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-  expect(sender.messages.length).toBe(1)
-  expect(sender.sent.length).toBe(2)
-  const consumed = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(sender.messages)))
-  expect(typeof consumed.consumed).toBe('string')
-  expect(entries(coordinator).length).toBe(1)
-  expect([...coordinator.files.keys()].some(k => k.includes('/remote-rows/'))).toBe(true)
-  expect(coordinator.sent.length).toBe(1)
-})
-
-test('a turn end the coordinator did not take records nothing as delivered: the entry is no longer pending, the row is sent again', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true, send: 'refuse' })
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-  expect(waitOf(sender).pending ?? null).toBeNull()
-  expect([...sender.files.keys()].some(k => k.includes('/rows/'))).toBe(false)
-  expect(sender.logged.filter(l => l.includes('not delivered')).length).toBe(2)
-})
-
-test('the ack sets relayed and clears pending on the sender', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const ask = turnEnd(PROPOSAL)
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  const id = waitOf(sender).pending
-  // An acknowledgment of another entry keeps nothing.
-  const other = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', ackLine('s-one-9-abc', waitOf(sender).waiting_since)))
-  expect(typeof other.consumed).toBe('string')
-  expect([waitOf(sender).pending, waitOf(sender).relayed ?? null]).toEqual([id, null])
-  expect(sender.logged.filter(l => l.endsWith('| receive: an acknowledgment of s-one-9-abc matches no pending question')).length).toBe(1)
-  const consumed = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', ackLine(id, waitOf(sender).waiting_since)))
-  expect(typeof consumed.consumed).toBe('string')
-  expect([waitOf(sender).pending, waitOf(sender).relayed]).toEqual([null, fingerprint(waitOfEnd(ask)!)])
-  expect([waitOf(sender).waiting, waitOf(sender).blocks]).toEqual(['done', null])
-  sender.sent.length = 0
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  expect(asks(sender)).toEqual([])
-})
-
-test('no ack → resent at the next turn end, never twice entered', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const coordinator = coordinatorMachine()
-  const ask = turnEnd(PROPOSAL)
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(asks(sender)).text))
-  const first = only(entries(coordinator))
-  const path = `${ROUND}/${first.id}.json`
-  // A mark only the first writing carries: a second writing would erase it.
-  coordinator.files.set(path, JSON.stringify({ ...first, marked: true }) + '\n')
-  // The acknowledgment is lost: the next turn's end on the same wait sends the same entry again.
-  await drive(chains, 'turn.start', sender.dollar, {})
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  const once = only(asks(sender))
-  const again = only(asks(sender), 1)
-  expect(asks(sender).length).toBe(2)
-  const read = askObject
-  expect([read(again.text).id, read(again.text).since]).toEqual([read(once.text).id, read(once.text).since])
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', again.text))
-  expect(entries(coordinator).length).toBe(1)
-  expect((JSON.parse(coordinator.files.get(path)!) as { marked?: boolean }).marked).toBe(true)
-  expect(acks(coordinator).map(a => [a.to, a.text])).toEqual([[SENDER_AT, ackLine(first.id, first.since)], [SENDER_AT, ackLine(first.id, first.since)]])
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(acks(coordinator), 1).text))
-  expect(waitOf(sender).relayed).toBe(fingerprint(waitOfEnd(ask)!))
-})
-
-test('an ask reaching a session that is not the coordinator is consumed and entered nowhere', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const elsewhere = fake({ name: 'Orch: other' })
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-  const consumed = await receive(chains, elsewhere.dollar, delivered(SENDER_AT, 'Orch: belt', only(asks(sender)).text))
-  expect(typeof consumed.consumed).toBe('string')
-  expect(consumed.text).toBeUndefined()
-  expect(entries(elsewhere)).toEqual([])
-  expect(elsewhere.sent).toEqual([])
-  expect(elsewhere.logged.filter(l => l.includes('| receive: a remote question reached a session that is no coordinator')).length).toBe(1)
-  // A line that fails the check is consumed the same, in the coordinator's own session too.
-  const coordinator = coordinatorMachine()
-  const refused = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', `${Q_MARKER}{"id":1}`))
-  expect(typeof refused.consumed).toBe('string')
-  expect([entries(coordinator), coordinator.sent]).toEqual([[], []])
-})
-
-// A throw inside the handling of a marked line is one log line and the line stays consumed: the
-// marker is the module's own, never a message for the model.
-for (const [label, over, step] of [
-  ['the round write fails', { roundWrite: 'fail' }, 'the entry write'],
-  ['the ack cannot be sent', { send: 'reject' }, 'the acknowledgment'],
-] as const) {
-  test(`a remote ask whose handling throws (${label}) is consumed, with one log line and nothing passed on`, async () => {
-    const chains = mounted()
-    const sender = fake({ remote: true })
-    const coordinator = coordinatorMachine(over)
-    await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-    const id = waitOf(sender).pending
-    const result = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(asks(sender)).text))
-    expect(typeof result.consumed).toBe('string')
-    expect(result.text).toBeUndefined()
-    const failures = coordinator.logged.filter(l => l.includes(`| receive: a remote question failed at ${step} (${id}):`))
-    expect(failures.length).toBe(1)
-  })
-}
-
-test('a remote ack whose handling throws is consumed, with one log line and nothing passed on', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-  const id = waitOf(sender).pending
-  const since = sender.row().waiting_since!
-  const run = sender.dollar.process.run
-  sender.dollar.process.run = async (argv: readonly string[]) => argv[0] === 'mv' && argv[3] === WAIT ? { exitCode: 1, stdout: '', stderr: 'refused' } : run(argv)
-  const result = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', ackLine(id, since)))
-  expect(typeof result.consumed).toBe('string')
-  expect(result.text).toBeUndefined()
-  expect(sender.logged.filter(l => l.includes(`| receive: an acknowledgment failed at the wait write (${id}):`)).length).toBe(1)
-})
-
-test('a late ack of an older ask leaves a newer pending wait pending, resent at the next turn end', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const ask = turnEnd(PROPOSAL)
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  const id = waitOf(sender).pending
-  const older = sender.row().waiting_since!
-  // The same wait asked again later: the same id, a newer start, still pending.
-  const newer = new Date(Date.parse(older) + 60_000).toISOString()
-  sender.files.set(WAIT, JSON.stringify({ ...waitOf(sender), waiting_since: newer }) + '\n')
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', ackLine(id, older)))
-  expect([waitOf(sender).pending, waitOf(sender).relayed ?? null]).toEqual([id, null])
-  expect(sender.logged.filter(l => l.includes(`| receive: an acknowledgment of ${id} matches no pending question`)).length).toBe(1)
-  await drive(chains, 'turn.start', sender.dollar, {})
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  expect(asks(sender).length).toBe(2)
-  expect(askObject(only(asks(sender), 1).text).since).toBe(newer)
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', ackLine(id, newer)))
-  expect(waitOf(sender).relayed).toBe(fingerprint(waitOfEnd(ask)!))
-})
-
-// --- a remote entry settled meanwhile -------------------------------------------------------
-
-// A remote wait entered on the coordinator's machine and acknowledged on the sender's: the entry
-// as the coordinator's round holds it.
-async function enteredRemotely(over: Parameters<typeof fake>[0] = {}) {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const coordinator = coordinatorMachine(over)
-  const ask = turnEnd(PROPOSAL)
-  await drive(chains, 'turn.complete', sender.dollar, ask)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', asks(sender).at(-1)!.text))
-  if (acks(coordinator).length > 0) await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', acks(coordinator).at(-1)!.text))
-  const entry = only(entries(coordinator))
-  const stored = () => JSON.parse(coordinator.files.get(`${ROUND}/${entry.id}.json`)!) as RoundEntry
-  return { chains, sender, coordinator, ask, entry, stored }
-}
-
-test('an ask sent again, of the same start, never reopens its entry settled meanwhile, and is acked again', async () => {
-  const { chains, sender, coordinator, entry, stored } = await enteredRemotely()
-  const path = `${ROUND}/${entry.id}.json`
-  const again = () => drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(asks(sender)).text))
-  // Closed by the coordinator's settle while the ask's first acknowledgment was lost.
-  const closed = { ...stored(), status: 'closed', answer: { text: 'A', by: 'coordinator', at: entry.at } }
-  coordinator.files.set(path, JSON.stringify(closed) + '\n')
-  await again()
-  expect(stored()).toEqual(closed)
-  // Answered from the pane, its delivery failed after its sends.
-  const failed = { ...closed, status: 'answered', answer: { text: 'A : merge it', by: 'pane', at: entry.at }, delivery: { state: 'failed', at: entry.at, attempts: 3, reason: 'no acknowledgment after 3 sends' } }
-  coordinator.files.set(path, JSON.stringify(failed) + '\n')
-  await again()
-  expect(stored()).toEqual(failed)
-  expect(acks(coordinator).length).toBe(3)
-})
-
 // --- an answer that reached the orchestrator by a message --------------------------------------
 
 test('the orchestrator settles its own open question when it acts on an answer by message: answered, by message, with its author', async () => {
@@ -1397,55 +1142,11 @@ function toolHandler(): (dollar: World, e: Events['tool.call']) => Promise<{ isE
   return async (dollar, e) => ({ isError: fieldsOf(await hook.handler(dollar, e, async x => x))?.['isError'] })
 }
 
-test('the notice of a question settled in the tab carries his words on one line, and the report to a remote coordinator too', () => {
+test('the notice of a question settled in the tab carries his words on one line', () => {
   const asked = roundEntry('s-one', 'Orch: belt', parseWait(answerOf(QUESTION, QUESTION_LINE))!, '2026-10-14T08:00:00.000Z', 'T')
   const notice = settledText(asked, { text: "withdrawn: answered in the sender's own tab", by: 'tab', at: 'T', typed: 'B,\nkeep it small' })
   expect(notice).toContain(`(entry ${asked.id}) — answered there: "B, keep it small". ${DROP}`)
   expect(settledText(asked, { text: "withdrawn: answered in the sender's own tab", by: 'tab', at: 'T' })).toContain(`— answered there. ${DROP}`)
-  expect(withdrawalText('Orch: belt', 'phase 3', 'T', 'B,\nkeep it small')).toContain('(he typed: "B, keep it small")')
-  expect(withdrawalText('Orch: belt', 'phase 3', 'T')).not.toContain('typed')
-})
-
-// --- the event line alone between machines -----------------------------------------------------
-
-test('the ask goes by the event line alone, and an old line from another machine is entered nowhere', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  const coordinator = coordinatorMachine()
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-  const q = only(asks(sender))
-  expect(sender.sent.filter(s => s.text.startsWith('[module-') && !s.text.startsWith('[module-row] ')).map(s => s.text)).toEqual([q.text])
-  // The entry's old ask line ([module-ask]) is no line this module reads: nothing entered, nothing acknowledged.
-  const old = `[module-ask] ${JSON.stringify(askObject(q.text))}`
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', old))
-  expect([entries(coordinator), coordinator.sent]).toEqual([[], []])
-  // Nor is an old acknowledgment: the ask stays pending until its event line's.
-  const pending = waitOf(sender).pending
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', `[module-ack] {"id":"${pending}","since":"${waitOf(sender).waiting_since}"}`))
-  expect([waitOf(sender).pending, waitOf(sender).relayed_id ?? null]).toEqual([pending, null])
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', ackLine(pending, waitOf(sender).waiting_since)))
-  expect([waitOf(sender).pending, waitOf(sender).relayed_id]).toEqual([null, pending])
-})
-
-// An older machine's question, asked by its machine line: this release enters none. It is
-// refused, logged, and answered by the event line, so its sender is told to ask it with ask, its
-// wait cleared there, never acknowledged as entered.
-test('an operator question from an older machine is entered nowhere, logged, and answered to its sender to ask it again', async () => {
-  const chains = mounted()
-  const coordinator = coordinatorMachine()
-  const asked = roundEntry('s-one', 'Orch: belt', parseWait(answerOf(QUESTION, 'waiting: operator — blocks: phase 3'))!, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z')
-  const result = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', qAskLine(asked, 'm-old')))
-  expect(typeof result.consumed).toBe('string')
-  expect(result.text).toBeUndefined()
-  expect(entries(coordinator)).toEqual([])
-  expect(coordinator.logged.filter(l => l.endsWith(`| receive: an operator question from m-old refused, its release asks by its machine line: ${asked.id}`)).length).toBe(1)
-  const sentBack = coordinator.sent.filter(s => s.to === SENDER_AT)
-  expect(sentBack.length).toBe(1)
-  expect(parseQAck(only(sentBack).text)).toBeNull()
-  const q = parseQ(only(sentBack).text)
-  const answer = q?.event.kind === 'answer' ? { id: q.id, ...q.event } : null
-  expect([answer?.id, answer?.since]).toEqual([asked.id, asked.since])
-  expect(answer?.readable).toContain('Ask it again with the ask tool.')
 })
 
 // --- a question asked with ask, its coordinator on another machine (remote-asked.ts) ------------
@@ -1456,393 +1157,9 @@ const ASKED_FIELDS = {
   subject: 'merge order', context: 'Two pull requests touch one file.', question: 'Which merges first?',
   choice_a: 'acme/app#1 first', choice_b: 'acme/app#2 first', recommended: 'A', why: 'no rebase', blocks: 'acme/app#1',
 }
-const pushes = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => parseQ(s.text)?.event.kind === 'asked')
-const replies = (fx: ReturnType<typeof fake>) => fx.sent.filter(s => parseQ(s.text)?.event.kind === 'reply')
-const qAcks = (fx: ReturnType<typeof fake>, of: string) => fx.sent.filter(s => parseQAck(s.text)?.of === of)
 const objectAt = (fx: ReturnType<typeof fake>, id: string) => JSON.parse(fx.files.get(`${ROUND}/${id}.json`)!)
-
-const CONSENT_ASKED_FIELDS = { ...ASKED_FIELDS, subject: 'auto-deploy', question: 'Auto-deploy Acme/Thing to prod?', choice_a: 'Accorder', choice_b: 'Refuser' }
-// A peer at another address, naming itself the coordinator.
-const FORGER_AT = 'uds:/tmp/cc-socks/666.sock'
-
-async function askedRemotely(fields: Record<string, string> = ASKED_FIELDS) {
-  const chains = mounted()
-  const sender = fake({ remote: true })
-  sender.dollar.ui.log = () => undefined
-  const coordinator = coordinatorMachine()
-  askTurnStarted()
-  const asked = await callAsk(sender.dollar, { tool: 'mcp__orchestrator__ask', ...fields })
-  const id = /Asked as (q-\S+?):/.exec(asked.result)![1]!
-  // The coordinator's address, taught by a message of its own: the only one its replies and acks come from.
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', 'Noted.'))
-  expect(JSON.parse(sender.files.get(LEARNT)!).from).toBe(COORD_AT)
-  return { chains, sender, coordinator, id }
-}
-
-test('a question asked with ask is pushed to the coordinator on another machine, kept there as a replica, and acked', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  expect(pushes(sender).map(s => s.to)).toEqual(['Coord: ops [abc]'])
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'sent', attempts: 1 })
-  const consumed = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  expect(typeof consumed.consumed).toBe('string')
-  const replica = objectAt(coordinator, id)
-  expect(replica).toMatchObject({ v: 2, id, status: 'open', seq: 1, origin: { machine: 'unknown', address: SENDER_AT }, sender: { session: 's-one', name: 'Orch: belt' } })
-  expect(replica.replica).toBeUndefined()
-  expect(qAcks(coordinator, 'asked')).toEqual([{ to: SENDER_AT, text: qAckLine({ id, seq: 1, of: 'asked' }) }])
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(qAcks(coordinator, 'asked')).text))
-  expect(objectAt(sender, id).replica.state).toBe('acked')
-  // The same push again changes nothing and is acked again.
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  expect(objectAt(coordinator, id)).toEqual(replica)
-  expect(qAcks(coordinator, 'asked').length).toBe(2)
-})
-
-test('the pane\'s answer on a replica is applied at the owner, told to its asker\'s model, acked, and the replica delivered', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  const done = await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  expect(done?.seq).toBe(1)
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 1, delivery: { state: 'sent', attempts: 1 } })
-  expect(replies(coordinator).map(s => s.to)).toEqual([SENDER_AT])
-  // No message by name to the asker from the coordinator's machine: the owner tells it.
-  expect(coordinator.sent.filter(s => s.text.startsWith('[module] '))).toEqual([])
-  const passed = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(passed.consumed).toBeUndefined()
-  expect(passed.text).toContain(`[module] The operator answered your question ${id} « merge order » (blocks: acme/app#1) through Coord: ops [abc]`)
-  expect(passed.text).toContain('B : acme/app#2 first')
-  expect(passed.text).not.toContain('[module-q]')
-  const owned = objectAt(sender, id)
-  expect(owned).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'B : acme/app#2 first', by: 'pane', settler: 'Coord: ops [abc]' } })
-  expect(qAcks(sender, 'reply')).toEqual([{ to: COORD_AT, text: qAckLine({ id, seq: 1, of: 'reply' }) }])
-  expect(parseQ(pushes(sender).at(-1)!.text)?.seq).toBe(2)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(qAcks(sender, 'reply')).text))
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, answer: { by: 'pane' }, delivery: { state: 'delivered' } })
-  // The same reply again is acked again, applied and told nowhere.
-  const again = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(typeof again.consumed).toBe('string')
-  expect(qAcks(sender, 'reply').map(s => parseQAck(s.text)?.already)).toEqual([undefined, undefined])
-  expect(objectAt(sender, id).seq).toBe(2)
-})
-
-test('answers that cross: the asker\'s own, first at the owner, wins; the pane\'s is said already answered there', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  const settled = await settle(sender.dollar, { id, outcome: 'answered-here', text: 'A', author: null, work: null })
-  expect(settled.isError).toBeUndefined()
-  const received = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(typeof received.consumed).toBe('string')
-  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'A', by: 'tab' } })
-  expect(qAcks(sender, 'reply').map(s => parseQAck(s.text))).toEqual([{ id, seq: 1, of: 'reply', already: true }])
-  // The owner's state, pushed at its settle and again with the « already », replaces the replica's answer.
-  for (const push of pushes(sender)) await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', push.text))
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(qAcks(sender, 'reply')).text))
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: 'already answered in its own tab' } })
-})
-
-test('a push not acked is sent again at the asker\'s turn ends every 30 s, three sends in all, then failed', async () => {
-  const { chains, sender, id } = await askedRemotely()
-  const age = () => {
-    const now = objectAt(sender, id)
-    sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - 31_000).toISOString() } }) + '\n')
-  }
-  // Not yet 30 s: nothing sent again.
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd('Done.'))
-  expect(pushes(sender).length).toBe(1)
-  for (const attempts of [2, 3]) {
-    age()
-    await drive(chains, 'turn.complete', sender.dollar, turnEnd('Done.'))
-    expect(pushes(sender).length).toBe(attempts)
-    expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'sent', attempts })
-  }
-  age()
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd('Done.'))
-  expect(pushes(sender).length).toBe(3)
-  expect(objectAt(sender, id).replica).toMatchObject({ state: 'failed', attempts: 3, reason: 'no acknowledgment after 3 sends' })
-  expect(sender.logged.filter(l => l.endsWith(`${id} not pushed to the coordinator Coord: ops [abc]: no acknowledgment after 3 sends`)).length).toBe(1)
-})
-
-// An orchestrator moved to an account its coordinator has not reached yet (2026-11-27): the host
-// refuses every send for minutes, and the asker, waiting on the operator, ends no turn.
-test('an open question its coordinator could not be reached with is pushed again by the timer alone until it reaches the round', async () => {
-  forgetResendTimer()
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  const reachable = sender.dollar.session.send
-  const UNREACHED = 'No agent named \'Coord: ops [abc]\' is reachable.'
-  let refusals = 0
-  sender.dollar.session.send = async () => { refusals++; return { isDelivered: false, reason: UNREACHED } }
-  const age = (ms: number) => {
-    const now = objectAt(sender, id)
-    sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - ms).toISOString() } }) + '\n')
-  }
-  let fired = 0
-  const tick = async () => {
-    const timers = sender.later.filter(t => t.ms > 30_000)
-    expect(timers.length).toBe(fired + 1)
-    await only(timers, fired++).fn()
-  }
-  for (let sends = 0; sends < 3; sends++) { age(31_000); await tick() }
-  expect(objectAt(sender, id).replica).toMatchObject({ state: 'failed', reason: 'no acknowledgment after 3 sends' })
-  // Not yet two minutes: nothing is sent, the timer stays armed.
-  const sofar = refusals
-  age(31_000)
-  await tick()
-  expect(refusals).toBe(sofar)
-  const said = () => sender.logged.filter(l => l.includes(`${id} not pushed`) && l.includes(UNREACHED)).length
-  const before = said()
-  for (let round = 0; round < 2; round++) { age(121_000); await tick() }
-  expect(refusals).toBeGreaterThan(sofar)
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'failed', reason: UNREACHED })
-  // The same refusal is said once, not at every retry.
-  expect(said()).toBe(before + 1)
-  // The coordinator is reachable at last: the next retry carries the question to its round.
-  sender.dollar.session.send = reachable
-  age(121_000)
-  await tick()
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'sent', attempts: 1 })
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'open', origin: { address: SENDER_AT } })
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(qAcks(coordinator, 'asked')).text))
-  expect(objectAt(sender, id).replica.state).toBe('acked')
-  // Acknowledged: the tick that finds it so arms no other.
-  await tick()
-  expect(sender.later.filter(t => t.ms > 30_000).length).toBe(fired)
-})
-
-// The replica as a failed push leaves it on disk, `ago` milliseconds old, its last send one that reached nobody.
-function failedUnreached(fx: ReturnType<typeof fake>, id: string, ago: number): void {
-  const now = objectAt(fx, id)
-  const at = new Date(Date.now() - ago).toISOString()
-  fx.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { seq: now.seq, state: 'failed', attempts: 3, at, reason: 'no acknowledgment after 3 sends', unreached: true } }) + '\n')
-}
+// A session's start as the host hands it to the module.
 const STARTED = { cwd: '/tmp/w', surface: 'terminal', isInteractive: true }
-const resendTimers = (fx: ReturnType<typeof fake>) => fx.later.filter(t => t.ms === ANSWER_RESEND_MS + 1000)
-const refusing = (fx: ReturnType<typeof fake>) => { fx.dollar.session.send = async () => ({ isDelivered: false, reason: 'No agent is reachable.' }) }
-
-// A question answered or withdrawn on its owner's machine while the coordinator was out of reach
-// (row 582, 2026-11-30): its close is pushed again until the replica takes it, or the operator's
-// panel keeps it open.
-test('a question closed while its coordinator is out of reach is pushed again until the replica takes its close, then keeps no timer armed', async () => {
-  forgetResendTimer()
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-  failedUnreached(sender, id, 121_000)
-  const sofar = pushes(sender).length
-  await resendReplicas(sender.dollar)
-  expect(pushes(sender).length).toBe(sofar + 1)
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'sent', attempts: 1 })
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'withdrawn', seq: 2 })
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', qAcks(coordinator, 'asked').at(-1)!.text))
-  expect(objectAt(sender, id).replica.state).toBe('acked')
-  // Acknowledged: the timer's tick sends nothing and arms no other.
-  const armed = resendTimers(sender).length
-  await only(resendTimers(sender), armed - 1).fn()
-  expect([pushes(sender).length, resendTimers(sender).length]).toEqual([sofar + 1, armed])
-})
-
-// The same close, its asker waiting and ending no turn: the timer alone carries it to the replica.
-test('a question closed while its coordinator is out of reach is pushed again by the timer alone until the replica takes its close', async () => {
-  forgetResendTimer()
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  const reachable = sender.dollar.session.send
-  refusing(sender)
-  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'sent', unreached: true })
-  const age = (ms: number) => {
-    const now = objectAt(sender, id)
-    sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - ms).toISOString() } }) + '\n')
-  }
-  let fired = 0
-  const tick = async () => {
-    const timers = resendTimers(sender)
-    expect(timers.length).toBe(fired + 1)
-    await only(timers, fired++).fn()
-  }
-  for (let sends = 0; sends < 3; sends++) { age(31_000); await tick() }
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'failed', unreached: true })
-  // Failed having reached nobody: the timer stays armed for the retry two minutes on.
-  sender.dollar.session.send = reachable
-  age(121_000)
-  await tick()
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'sent', attempts: 1 })
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'withdrawn', seq: 2 })
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', qAcks(coordinator, 'asked').at(-1)!.text))
-  expect(objectAt(sender, id).replica.state).toBe('acked')
-  await tick()
-  expect(resendTimers(sender).length).toBe(fired)
-})
-
-// A reload forgets the module's timers: a close still to reach the coordinator is taken back at the start.
-test('a module loaded again takes back the retry of a closed question\'s push that reached nobody, with no turn', async () => {
-  const { chains, sender, id } = await askedRemotely()
-  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-  forgetResendTimer()
-  sender.later.length = 0
-  refusing(sender)
-  failedUnreached(sender, id, 1_000)
-  await drive(chains, 'session.start', sender.dollar, STARTED)
-  expect(resendTimers(sender).length).toBe(1)
-})
-
-for (const [label, refused] of [['every send delivered', 0], ['a send refused, the last one delivered', 1]] as const) {
-  test(`a push never acknowledged, ${label}, ends failed after three sends and is sent no more`, async () => {
-    forgetResendTimer()
-    const { sender, id } = await askedRemotely()
-    const reachable = sender.dollar.session.send
-    if (refused > 0) refusing(sender)
-    const age = (ms: number) => {
-      const now = objectAt(sender, id)
-      sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - ms).toISOString() } }) + '\n')
-    }
-    for (let fired = 0; fired < 3; fired++) {
-      if (fired === refused) sender.dollar.session.send = reachable
-      age(31_000)
-      await only(resendTimers(sender), fired).fn()
-    }
-    expect(objectAt(sender, id).replica).toMatchObject({ state: 'failed', reason: 'no acknowledgment after 3 sends' })
-    const sofar = pushes(sender).length
-    age(121_000)
-    await resendReplicas(sender.dollar)
-    expect([pushes(sender).length, resendTimers(sender).length]).toEqual([sofar, 3])
-  })
-}
-
-test('a turn end that retries a failed push and is refused arms the timer, none being armed', async () => {
-  const { sender, id } = await askedRemotely()
-  forgetResendTimer()
-  sender.later.length = 0
-  refusing(sender)
-  failedUnreached(sender, id, 121_000)
-  await resendReplicas(sender.dollar)
-  expect(resendTimers(sender).length).toBe(1)
-  failedUnreached(sender, id, 121_000)
-  await only(resendTimers(sender)).fn()
-  expect(resendTimers(sender).length).toBe(2)
-})
-
-test('a turn end that leaves a failed push too young to retry arms the timer, and sends nothing', async () => {
-  const { sender, id } = await askedRemotely()
-  forgetResendTimer()
-  sender.later.length = 0
-  failedUnreached(sender, id, 1_000)
-  const sofar = pushes(sender).length
-  await resendReplicas(sender.dollar)
-  expect([pushes(sender).length, resendTimers(sender).length]).toEqual([sofar, 1])
-})
-
-// A reload forgets the module's timers, and a session waiting on the operator ends no turn after it.
-test('a module loaded again during a wait takes both retries back at its start, with no turn', async () => {
-  const { chains, sender, id } = await askedRemotely()
-  forgetResendTimer()
-  forgetRowRetry()
-  sender.later.length = 0
-  refusing(sender)
-  failedUnreached(sender, id, 1_000)
-  await drive(chains, 'session.start', sender.dollar, STARTED)
-  expect(resendTimers(sender).length).toBe(1)
-  expect(sender.later.filter(t => t.ms === UNREACHED_RETRY_MS).length).toBe(1)
-})
-
-test('a start arms no resend for a failed push another session asked', async () => {
-  const { chains, sender, id } = await askedRemotely()
-  forgetResendTimer()
-  sender.later.length = 0
-  failedUnreached(sender, id, 1_000)
-  sender.dollar.session.id = async () => 's-other'
-  await drive(chains, 'session.start', sender.dollar, STARTED)
-  expect(resendTimers(sender).length).toBe(0)
-})
-
-test('a replica\'s answer not acked is sent again by the round\'s wake every 30 s, three sends in all, then failed', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
-  const age = () => {
-    const now = objectAt(coordinator, id)
-    coordinator.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, delivery: { ...now.delivery, at: new Date(Date.now() - 31_000).toISOString() } }) + '\n')
-  }
-  await resendReplies(coordinator.dollar)
-  expect(replies(coordinator).length).toBe(1)
-  for (const attempts of [2, 3]) {
-    age()
-    await resendReplies(coordinator.dollar)
-    expect(replies(coordinator).length).toBe(attempts)
-    expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts })
-  }
-  age()
-  await resendReplies(coordinator.dollar)
-  expect(replies(coordinator).length).toBe(3)
-  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', attempts: 3, reason: 'no acknowledgment after 3 sends' })
-})
-
-test('a push reaching a session that is no coordinator is consumed and kept nowhere', async () => {
-  const { chains, sender, id } = await askedRemotely()
-  const elsewhere = fake({ name: 'Orch: other' })
-  const consumed = await receive(chains, elsewhere.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  expect(typeof consumed.consumed).toBe('string')
-  expect(elsewhere.files.has(`${ROUND}/${id}.json`)).toBe(false)
-  expect(elsewhere.sent).toEqual([])
-})
-
-test('the coordinator\'s withdrawal of a replica by settle is applied at the owner, and told by message to its asker\'s session', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  const settled = await settle(coordinator.dollar, { id, outcome: 'withdrawn', text: 'merged meanwhile', author: null, work: null })
-  expect(settled.result).toContain('The answer goes to Orch: belt on its machine now.')
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn', seq: 1, answer: { by: 'coordinator', text: 'merged meanwhile' }, delivery: { state: 'sent', attempts: 1 } })
-  expect(parseQ(only(replies(coordinator)).text)?.event).toMatchObject({ kind: 'reply', reply: { status: 'withdrawn', by: 'coordinator' } })
-  // The reply reaches another session of the owner's machine: the asker's own is sent the message.
-  sender.dollar.session.id = async () => 's-other'
-  const received = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(typeof received.consumed).toBe('string')
-  expect(objectAt(sender, id)).toMatchObject({ status: 'withdrawn', seq: 2, answer: { text: 'merged meanwhile', by: 'coordinator', settler: 'Coord: ops [abc]' } })
-  expect(sender.sent.filter(s => s.text.startsWith('[module] '))).toEqual([{ to: { sessionId: 's-one' }, text: `[module] Coord: ops [abc] withdrew your question ${id} « merge order » (blocks: acme/app#1): merged meanwhile` }])
-})
-
-test('a claim in the asker\'s tab moves the seq and is pushed; the replica keeps the pane\'s answer on its way over that open push', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  await drive(chains, 'prompt.submit', sender.dollar, typed('composer', 'B'))
-  expect(objectAt(sender, id)).toMatchObject({ status: 'open', seq: 2, claimed: { typed: 'B' } })
-  const claim = pushes(sender).at(-1)!
-  expect(parseQ(claim.text)?.seq).toBe(2)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', claim.text))
-  const replica = objectAt(coordinator, id)
-  expect(replica).toMatchObject({ status: 'answered', seq: 2, answer: { text: 'B : acme/app#2 first', by: 'pane' }, delivery: { state: 'sent' } })
-  expect(replica.claimed).toBeUndefined()
-})
-
-test('a push older than the replica, arriving after a newer one, changes nothing and is acked', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'prompt.submit', sender.dollar, typed('composer', 'B'))
-  const first = only(pushes(sender))
-  const second = only(pushes(sender), 1)
-  expect([parseQ(first.text)?.seq, parseQ(second.text)?.seq]).toEqual([1, 2])
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', second.text))
-  const replica = objectAt(coordinator, id)
-  expect(replica.seq).toBe(2)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', first.text))
-  expect(objectAt(coordinator, id)).toEqual(replica)
-  expect(qAcks(coordinator, 'asked').map(s => [s.to, parseQAck(s.text)?.seq])).toEqual([[SENDER_AT, 2], [SENDER_AT, 1]])
-})
-
-test('a close its owner makes reaches an open replica, and the coordinator here that was shown it is told', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  coordinator.files.set(`${HOME}/.claude/claude-orchestrator/round-listed.json`, JSON.stringify([id]))
-  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn', seq: 2 })
-  const told = coordinator.sent.filter(s => s.text.startsWith('[module] Settled'))
-  expect(told.length).toBe(1)
-  expect(only(told).text).toContain(`(entry ${id}) — moot now`)
-})
 
 // The coordinator's own module reads the settle: the host refuses a message to oneself. Its record's
 // pid, in the host's registry, names the session the module runs in.
@@ -1875,50 +1192,6 @@ test("a settle read by another session's module is sent to the coordinator its r
   expect(submitted).toEqual([])
 })
 
-for (const [label, name] of [['with its reference', 'Coord: ops [abc]'], ['by its bare name', 'Coord: ops']] as const) {
-  test(`a settle read by the coordinator's own module, recorded ${label}, is submitted to that session and sent to nobody`, async () => {
-    const { chains, sender, coordinator, id } = await askedRemotely()
-    const submitted = recordedAsSelf(coordinator, name)
-    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-    coordinator.files.set(LISTED, JSON.stringify([id]))
-    await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-    await settleLoop()
-    expect(submitted).toEqual([expect.stringContaining(`(entry ${id}) — moot now`)])
-    expect(coordinator.sent.filter(s => s.text.startsWith('[module] Settled'))).toEqual([])
-    expect(coordinator.logged.filter(l => l.includes('settled notice'))).toEqual([])
-  })
-}
-
-for (const [label, submit, said] of [
-  ['dropped', async () => ({ drop: 'the session is ending' }), 'the host dropped it: the session is ending'],
-  ['refused', async () => { throw new Error('no prompt taken') }, 'no prompt taken'],
-] as const) {
-  test(`a settled notice to this session the host ${label} is one log line, the settle read all the same`, async () => {
-    const { chains, sender, coordinator, id } = await askedRemotely()
-    recordedAsSelf(coordinator)
-    coordinator.dollar.prompt.submit = submit
-    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-    coordinator.files.set(LISTED, JSON.stringify([id]))
-    await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-    await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-    await settleLoop()
-    expect(coordinator.logged.filter(l => l.endsWith(`| round: the settled notice of ${id} was not submitted to this session: ${said}`)).length).toBe(1)
-    expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn' })
-  })
-}
-
-test('a settled notice does not wait for the turn that takes it: the delivery is consumed while the prompt is queued', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  recordedAsSelf(coordinator)
-  coordinator.dollar.prompt.submit = () => new Promise<never>(() => undefined)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  coordinator.files.set(LISTED, JSON.stringify([id]))
-  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-  const consumed = await receive(chains, coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-  expect(typeof consumed.consumed).toBe('string')
-})
-
 test('a question the coordinator asked itself, withdrawn as its session ends, is no settled notice to it', async () => {
   const chains = mounted()
   // The asker is named without the reference the coordinator's record carries.
@@ -1934,487 +1207,6 @@ test('a question the coordinator asked itself, withdrawn as its session ends, is
   expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn' })
   expect(submitted).toEqual([])
   expect(coordinator.logged.filter(l => l.includes('settled notice'))).toEqual([])
-})
-
-test('a push arms its own resend: the timer sends it again 30 s on, with no turn of the asker\'s ending', async () => {
-  forgetResendTimer()
-  const { sender, id } = await askedRemotely()
-  const timers = sender.later.filter(t => t.ms > 30_000)
-  expect(timers.length).toBe(1)
-  const now = objectAt(sender, id)
-  sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - 31_000).toISOString() } }) + '\n')
-  await only(timers).fn()
-  expect(pushes(sender).length).toBe(2)
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'sent', attempts: 2 })
-})
-
-test('a push sent after the timer was armed is sent again 30 s on: the tick that finds it too young arms the timer again', async () => {
-  forgetResendTimer()
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(qAcks(coordinator, 'asked')).text))
-  expect(objectAt(sender, id).replica.state).toBe('acked')
-  // A second question, of a later turn, pushed while the first push's timer is still armed: no timer of its own.
-  askTurnStarted()
-  const asked = await callAsk(sender.dollar, { tool: 'mcp__orchestrator__ask', ...ASKED_FIELDS, subject: 'release order', blocks: 'acme/app#3' })
-  const second = /Asked as (q-\S+?):/.exec(asked.result)![1]!
-  expect(sender.later.filter(t => t.ms > 30_000).length).toBe(1)
-  await only(sender.later.filter(t => t.ms > 30_000)).fn()
-  expect(pushes(sender).length).toBe(2)
-  const timers = sender.later.filter(t => t.ms > 30_000)
-  expect(timers.length).toBe(2)
-  const now = objectAt(sender, second)
-  sender.files.set(`${ROUND}/${second}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - 31_000).toISOString() } }) + '\n')
-  await only(timers, 1).fn()
-  expect(pushes(sender).length).toBe(3)
-  expect(objectAt(sender, second).replica).toMatchObject({ seq: 1, state: 'sent', attempts: 2 })
-})
-
-test('the resend timer is armed again by no tick that finds every push acked, nor while its coordinator is on this machine', async () => {
-  forgetResendTimer()
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  const timers = () => sender.later.filter(t => t.ms > 30_000)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(qAcks(coordinator, 'asked')).text))
-  await only(timers()).fn()
-  expect(timers().length).toBe(1)
-  // A push still waiting, its coordinator now on this machine: nothing to send it again to.
-  const now = objectAt(sender, id)
-  sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, state: 'sent' } }) + '\n')
-  sender.files.set(RECORD, JSON.stringify({ name: 'Coord: ops [abc]', tty: '/dev/ttys9' }))
-  forgetResendTimer()
-  const armed = timers().length
-  await only(timers()).fn()
-  expect(timers().length).toBe(armed)
-})
-
-test('a reply from another address than the coordinator\'s is refused: no answer, no acknowledgment', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely(CONSENT_ASKED_FIELDS)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await answerAskedFromPane(coordinator.dollar, id, 'A : Accorder')
-  const consumed = await receive(chains, sender.dollar, delivered(FORGER_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(typeof consumed.consumed).toBe('string')
-  expect(objectAt(sender, id)).toMatchObject({ status: 'open', seq: 1, answer: null })
-  expect(qAcks(sender, 'reply')).toEqual([])
-  expect(sender.logged.some(l => l.endsWith(`a remote reply to ${id} from ${FORGER_AT}, not the coordinator's, refused`))).toBe(true)
-})
-
-test('acknowledgments from another address are refused: the push is sent again, the reply stays on its way', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  // A forged acknowledgment of the push stops no resend.
-  await drive(chains, 'session.receive', sender.dollar, delivered(FORGER_AT, 'Coord: ops [abc]', qAckLine({ id, seq: 1, of: 'asked' })))
-  expect(objectAt(sender, id).replica.state).toBe('sent')
-  const now = objectAt(sender, id)
-  sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, replica: { ...now.replica, at: new Date(Date.now() - 31_000).toISOString() } }) + '\n')
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd('Done.'))
-  expect(pushes(sender).length).toBe(2)
-  // A forged acknowledgment of the pane's reply leaves it on its way.
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(FORGER_AT, 'Orch: belt', qAckLine({ id, seq: 1, of: 'reply' })))
-  expect(objectAt(coordinator, id).delivery.state).toBe('sent')
-})
-
-test('a push resent by another session of the owner\'s machine, at its own address, updates the replica and is acked there', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await drive(chains, 'prompt.submit', sender.dollar, typed('composer', 'B'))
-  const OTHER_SESSION_AT = 'uds:/tmp/cc-socks/502.sock'
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(OTHER_SESSION_AT, 'Orch: other', pushes(sender).at(-1)!.text))
-  expect(objectAt(coordinator, id)).toMatchObject({ seq: 2, origin: { machine: 'unknown', address: OTHER_SESSION_AT } })
-  expect(qAcks(coordinator, 'asked').map(s => [s.to, parseQAck(s.text)?.seq])).toEqual([[SENDER_AT, 1], [OTHER_SESSION_AT, 2]])
-})
-
-test('a push meeting a question this machine owns is ignored, and a reply to a question never pushed answers nothing', async () => {
-  const { chains, sender, id } = await askedRemotely()
-  const before = objectAt(sender, id)
-  // Its own push, handed back to its machine's coordinator session: never written over the owner's object.
-  const own = coordinatorMachine()
-  own.files.set(`${ROUND}/${id}.json`, JSON.stringify(before) + '\n')
-  await drive(chains, 'session.receive', own.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  expect(objectAt(own, id)).toEqual(before)
-  expect(qAcks(own, 'asked')).toEqual([])
-  // A reply to a question that was never pushed to a coordinator elsewhere.
-  const { replica: _replica, ...unpushed } = before
-  sender.files.set(`${ROUND}/${id}.json`, JSON.stringify(unpushed) + '\n')
-  const reply = qReplyLine(id, 1, { status: 'answered', text: 'A', by: 'pane', at: '2026-11-14T15:00:00.000Z', settler: 'Coord: ops [abc]' })
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', reply))
-  expect(objectAt(sender, id).status).toBe('open')
-  expect(qAcks(sender, 'reply')).toEqual([])
-})
-
-// --- the coordinator replaced on its machine: the address the sender learnt is stale ------------
-
-// Observed 2026-11-17: the coordinator handed over to a successor of the same name, and the sender's
-// learnt address, its predecessor's bridge, answered every send with HTTP 409. The questions and the
-// waits went to that address alone, refused each time and entered nowhere; only the row fell back
-// to the name. Every send to the coordinator falls back to its name, forgets the stale address, and
-// learns the new one from the coordinator's own acknowledgment.
-const STALE_AT = 'bridge:session_predecessor'
-const learntFrom = (fx: ReturnType<typeof fake>) => JSON.parse(fx.files.get(LEARNT)!).from
-
-test('a question asked with ask reaches a coordinator whose learnt address went stale, by its name, and its ack teaches the new address', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true, staleAt: STALE_AT })
-  sender.dollar.ui.log = () => undefined
-  const coordinator = coordinatorMachine()
-  // The address is forgotten before the send by name: an acknowledgment landing as that send returns teaches the new one.
-  const send = sender.dollar.session.send
-  const forgottenAtSend: unknown[] = []
-  sender.dollar.session.send = async args => {
-    if (args.to === 'Coord: ops [abc]') forgottenAtSend.push(learntFrom(sender))
-    return send(args)
-  }
-  askTurnStarted()
-  const asked = await callAsk(sender.dollar, { tool: 'mcp__orchestrator__ask', ...ASKED_FIELDS })
-  const id = /Asked as (q-\S+?):/.exec(asked.result)![1]!
-  expect(pushes(sender).map(s => s.to)).toEqual(['Coord: ops [abc]'])
-  expect(forgottenAtSend).toEqual([null])
-  expect(learntFrom(sender)).toBeNull()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'open', seq: 1 })
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(qAcks(coordinator, 'asked')).text))
-  expect(objectAt(sender, id).replica.state).toBe('acked')
-  expect(learntFrom(sender)).toBe(COORD_AT)
-})
-
-test('a wait reaches a coordinator whose learnt address went stale, by its name, is acked, and is not sent again unchanged', async () => {
-  const chains = mounted()
-  const sender = fake({ remote: true, staleAt: STALE_AT })
-  const coordinator = coordinatorMachine()
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-  expect(asks(sender).map(s => s.to)).toEqual(['Coord: ops [abc]'])
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(asks(sender)).text))
-  expect(entries(coordinator).length).toBe(1)
-  await drive(chains, 'session.receive', sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(acks(coordinator)).text))
-  expect(waitOf(sender).pending).toBeNull()
-  expect(learntFrom(sender)).toBe(COORD_AT)
-  await drive(chains, 'turn.complete', sender.dollar, turnEnd(PROPOSAL))
-  expect(asks(sender).length).toBe(1)
-})
-
-// --- the replica's owner replaced on its machine: the address its last push came from is stale ----
-
-// Observed 2026-11-23 and 2026-11-27: a remote orchestrator restarted, or its bridge changed, and the
-// pane's answer went to the address its last push came from alone, refused with HTTP 409 three times
-// and failed, while a session of its name ran. The listing the host gives names the one that runs now.
-const GONE_AT = 'bridge:session_old'
-const NOW_AT = 'bridge:session_now'
-const LIVE_AT = 'Orch: belt [ref-live]'
-const remoteRows = (...rows: [string, string][]) => ['This session is Coord: ops [abc] — the name other sessions use to message it', '', `Peer sessions (${rows.length}):`,
-  ...rows.map(([name, state]) => `  ${name}  ·  Remote Control  ·  ${state}`)].join('\n')
-const LIVE_LISTING = remoteRows([LIVE_AT, 'running'], ['Orch: belt [ref-other]', 'offline'], ['Orch: other [ref-third]', 'running'])
-
-// The coordinator of a question pushed from `GONE_AT`, which the host now refuses; `listing` is what
-// ListAgents answers there, and `refused` the further addresses refused.
-async function replicaOfGone(listing: string, refused: readonly string[] = []) {
-  const ctx = await askedRemotely()
-  const { chains, sender, coordinator, id } = ctx
-  const send = coordinator.dollar.session.send
-  coordinator.dollar.session.send = async args => typeof args.to === 'string' && [GONE_AT, ...refused].includes(args.to)
-    ? { isDelivered: false, reason: `Failed to send to ${args.to}: HTTP 409 — "Session is not active"` }
-    : send(args)
-  coordinator.dollar.tool.call = async () => ({ text: listing })
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(GONE_AT, 'Orch: belt', only(pushes(sender)).text))
-  const age = () => {
-    const now = objectAt(coordinator, id)
-    coordinator.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...now, delivery: { ...now.delivery, at: new Date(Date.now() - 31_000).toISOString() } }) + '\n')
-  }
-  return { ...ctx, age }
-}
-
-test('an answer refused at the recorded address goes to the live session of the asker\'s name, whose address every replica of that sender takes', async () => {
-  const { coordinator, id } = await replicaOfGone(LIVE_LISTING)
-  // An older question of the same sender holds the same stale address; another sender's keeps its own.
-  const sibling = { ...objectAt(coordinator, id), id: 'q-sibling' }
-  coordinator.files.set(`${ROUND}/q-sibling.json`, JSON.stringify(sibling) + '\n')
-  coordinator.files.set(`${ROUND}/q-foreign.json`, JSON.stringify({ ...sibling, id: 'q-foreign', sender: { ...sibling.sender, name: 'Orch: other' } }) + '\n')
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  expect(replies(coordinator).map(s => s.to)).toEqual([LIVE_AT])
-  const replica = objectAt(coordinator, id)
-  expect(replica.delivery).toMatchObject({ state: 'sent', attempts: 1 })
-  expect(replica.delivery.reason).toBeUndefined()
-  expect(replica.origin.address).toBe(LIVE_AT)
-  expect(objectAt(coordinator, 'q-sibling').origin.address).toBe(LIVE_AT)
-  expect(objectAt(coordinator, 'q-foreign').origin.address).toBe(GONE_AT)
-})
-
-test('an acknowledgment from the live session of a readdressed answer delivers it, one from another name is refused', async () => {
-  const { chains, coordinator, id } = await replicaOfGone(LIVE_LISTING)
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  const line = qAckLine({ id, seq: 1, of: 'reply' })
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(FORGER_AT, 'Orch: other', line))
-  expect(objectAt(coordinator, id).delivery.state).toBe('sent')
-  // The host's envelope may carry the name with its reference, in the former spelling.
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(NOW_AT, 'Orch : belt [ref-live]', line))
-  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
-})
-
-test('a send no acknowledgment answered is sent again to the live session of the asker\'s name', async () => {
-  const { coordinator, id, age } = await replicaOfGone(LIVE_LISTING)
-  const send = coordinator.dollar.session.send
-  const reached: unknown[] = []
-  // The recorded address takes this send and answers nothing.
-  coordinator.dollar.session.send = async args => {
-    reached.push(args.to)
-    return args.to === GONE_AT ? { isDelivered: true } : send(args)
-  }
-  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
-  age()
-  await resendReplies(coordinator.dollar)
-  expect(reached).toEqual([GONE_AT, LIVE_AT])
-  expect(objectAt(coordinator, id)).toMatchObject({ origin: { address: LIVE_AT }, delivery: { state: 'sent', attempts: 1 } })
-  for (let i = 0; i < 3; i++) {
-    age()
-    await resendReplies(coordinator.dollar)
-  }
-  // The live session took three sends and acknowledged none: failed, as an address that answers nothing.
-  expect(reached).toEqual([GONE_AT, LIVE_AT, LIVE_AT, LIVE_AT])
-  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', reason: 'no acknowledgment after 3 sends' })
-})
-
-// The coordinator of `replicaOfGone`, every address a send is tried at kept, the refused ones included.
-async function refusingAt(refused: readonly string[]) {
-  const ctx = await replicaOfGone(LIVE_LISTING, refused)
-  const tried: unknown[] = []
-  const send = ctx.coordinator.dollar.session.send
-  ctx.coordinator.dollar.session.send = async args => {
-    tried.push(args.to)
-    return send(args)
-  }
-  const wakes = async (count: number) => {
-    for (let i = 0; i < count; i++) {
-      ctx.age()
-      await resendReplies(ctx.coordinator.dollar)
-    }
-  }
-  return { ...ctx, tried, wakes }
-}
-
-test('an answer the same live address refused three times is failed with that refusal, and sent no more', async () => {
-  const { coordinator, id, tried, wakes } = await refusingAt([LIVE_AT])
-  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
-  await wakes(2)
-  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 3 })
-  await wakes(3)
-  // The recorded address once, with the first send, then the live one three times.
-  expect(tried).toEqual([GONE_AT, LIVE_AT, LIVE_AT, LIVE_AT])
-  const reason = `Failed to send to ${LIVE_AT}: HTTP 409 — "Session is not active"`
-  expect(objectAt(coordinator, id)).toMatchObject({ origin: { address: GONE_AT }, delivery: { state: 'failed', attempts: 3, reason } })
-  expect(coordinator.logged.filter(l => l.endsWith(`the answer to ${id} on unknown failed: ${reason}`)).length).toBe(1)
-})
-
-test('a refused answer is not failed while the listing gives another live address, each counted alone, and is once none is listed', async () => {
-  const NEXT_AT = 'Orch: belt [ref-next]'
-  const { coordinator, id, tried, wakes } = await refusingAt([LIVE_AT, NEXT_AT])
-  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
-  await wakes(2)
-  coordinator.dollar.tool.call = async () => ({ text: remoteRows([NEXT_AT, 'running']) })
-  await wakes(2)
-  expect(tried).toEqual([GONE_AT, LIVE_AT, LIVE_AT, LIVE_AT, NEXT_AT, NEXT_AT])
-  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 3 })
-  coordinator.dollar.tool.call = async () => ({ text: remoteRows([NEXT_AT, 'offline']) })
-  await wakes(1)
-  expect(tried.length).toBe(6)
-  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', attempts: 3, reason: 'no acknowledgment after 3 sends' })
-})
-
-test('an answer refused goes to a live session of the asker\'s name that waits on its user', async () => {
-  const { coordinator, id } = await replicaOfGone(remoteRows([LIVE_AT, 'requires_action']))
-  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
-  expect(replies(coordinator).map(s => s.to)).toEqual([LIVE_AT])
-  expect(objectAt(coordinator, id)).toMatchObject({ origin: { address: LIVE_AT }, delivery: { state: 'sent', attempts: 1 } })
-})
-
-for (const [what, listing] of [
-  ['no session of the name', remoteRows(['Orch: other [ref-third]', 'running'])],
-  ['only an offline one', remoteRows([LIVE_AT, 'offline'])],
-  ['two live ones', remoteRows([LIVE_AT, 'running'], ['Orch: belt [ref-other]', 'idle'])],
-  ['two live ones, one waiting on its user,', remoteRows([LIVE_AT, 'running'], ['Orch: belt [ref-other]', 'requires_action'])],
-] as const) {
-  test(`an answer refused with ${what} listed is failed after three sends, its address kept`, async () => {
-    const { coordinator, id, age } = await replicaOfGone(listing)
-    await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
-    for (let i = 0; i < 3; i++) {
-      age()
-      await resendReplies(coordinator.dollar)
-    }
-    expect(replies(coordinator)).toEqual([])
-    expect(objectAt(coordinator, id)).toMatchObject({ origin: { address: GONE_AT }, delivery: { state: 'failed', attempts: 3, reason: 'no acknowledgment after 3 sends' } })
-  })
-}
-
-// --- a failed answer sent again once its asker is reachable ----------------------------------
-
-// Observed 2026-11-27: an answer failed before its asker could be reached again stayed failed, said
-// in the pane for good, though a live session of its asker's name ran under a new address.
-const UNACKED = 'no acknowledgment after 3 sends'
-const askerRow = (coordinator: ReturnType<typeof fake>, machine = 'unknown', name = 'Orch: belt') => coordinator.files.set(`${HOME}/.claude/claude-orchestrator/store/${remoteKey(name)}`, JSON.stringify({
-  name, role: 'orchestrator', context_tokens: 1, context_percent: 30, window: 100, waiting: null, blocks: null,
-  waiting_since: null, updated_at: new Date().toISOString(), machine, repo: null, prs: [],
-}) + '\n')
-
-// A replica whose answer given here failed, as the module stored it before it kept the addresses sent to.
-function failedAt(coordinator: ReturnType<typeof fake>, id: string, over: Record<string, unknown> = {}, delivery: Record<string, unknown> = {}) {
-  const at = new Date(Date.now() - 3_600_000).toISOString()
-  coordinator.files.set(`${ROUND}/${id}.json`, JSON.stringify({
-    ...objectAt(coordinator, id), status: 'answered', answer: { text: 'A : acme/app#1 first', by: 'pane', at, settler: 'Coord: ops [abc]' },
-    delivery: { state: 'failed', at, attempts: 3, reason: UNACKED, ...delivery }, ...over,
-  }) + '\n')
-}
-
-test('a failed answer is sent again at the next wake to the live session of its asker\'s name, and delivered once acknowledged', async () => {
-  const { chains, coordinator, id, tried } = await refusingAt([])
-  failedAt(coordinator, id)
-  askerRow(coordinator)
-  await resendReplies(coordinator.dollar)
-  expect(tried).toEqual([LIVE_AT])
-  expect(objectAt(coordinator, id)).toMatchObject({ origin: { address: LIVE_AT }, delivery: { state: 'sent', attempts: 1, again: true } })
-  expect(coordinator.logged.filter(l => l.endsWith(`the answer to ${id} is sent again to Orch: belt on unknown, at ${LIVE_AT}`)).length).toBe(1)
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(NOW_AT, 'Orch: belt [ref-live]', qAckLine({ id, seq: 1, of: 'reply' })))
-  expect(objectAt(coordinator, id).delivery.state).toBe('delivered')
-})
-
-for (const [what, set] of [
-  ['no row of its asker', () => undefined],
-  ['its asker\'s name measured on another machine', (c: ReturnType<typeof fake>) => { askerRow(c, 'near') }],
-  ['only another name\'s row on its asker\'s machine', (c: ReturnType<typeof fake>) => { askerRow(c, 'unknown', 'Orch: other') }],
-  ['no live session of the name listed', (c: ReturnType<typeof fake>) => { askerRow(c); c.dollar.tool.call = async () => ({ text: remoteRows([LIVE_AT, 'offline']) }) }],
-] as const) {
-  test(`a failed answer with ${what} is not sent, and stays failed`, async () => {
-    const { coordinator, id, tried, wakes } = await refusingAt([])
-    failedAt(coordinator, id)
-    set(coordinator)
-    const before = objectAt(coordinator, id)
-    await wakes(1)
-    await resendReplies(coordinator.dollar)
-    expect(tried).toEqual([])
-    expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', reason: before.delivery.reason })
-  })
-}
-
-test('a failed answer whose recorded address is the one listed is not sent to it again', async () => {
-  const { coordinator, id, tried } = await refusingAt([])
-  failedAt(coordinator, id, { origin: { machine: 'unknown', address: LIVE_AT } })
-  askerRow(coordinator)
-  await resendReplies(coordinator.dollar)
-  expect(tried).toEqual([])
-  expect(objectAt(coordinator, id).delivery.state).toBe('failed')
-})
-
-for (const [what, refused, reason] of [
-  ['refuses every send', true, `Failed to send to ${LIVE_AT}: HTTP 409 — "Session is not active"`],
-  ['acknowledges none', false, UNACKED],
-] as const) {
-  test(`a failed answer sent again to an address that ${what} takes three sends there, then is failed and sent there no more`, async () => {
-    const { coordinator, id, tried, wakes } = await refusingAt(refused ? [LIVE_AT] : [])
-    failedAt(coordinator, id)
-    askerRow(coordinator)
-    await resendReplies(coordinator.dollar)
-    await wakes(8)
-    expect(tried).toEqual([LIVE_AT, LIVE_AT, LIVE_AT])
-    expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', attempts: 3, reason })
-    expect(objectAt(coordinator, id).delivery.again).toBeUndefined()
-  })
-}
-
-test('each new live address takes its own sends, and one already sent to is never sent to again', async () => {
-  const NEXT_AT = 'Orch: belt [ref-next]'
-  const { coordinator, id, tried, wakes } = await refusingAt([LIVE_AT, NEXT_AT])
-  // The first life of the answer: the recorded address, then the live one three times, failed there.
-  askerRow(coordinator)
-  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
-  await wakes(8)
-  expect(tried).toEqual([GONE_AT, LIVE_AT, LIVE_AT, LIVE_AT])
-  coordinator.dollar.tool.call = async () => ({ text: remoteRows([NEXT_AT, 'running']) })
-  await wakes(8)
-  expect(tried.slice(4)).toEqual([NEXT_AT, NEXT_AT, NEXT_AT])
-  coordinator.dollar.tool.call = async () => ({ text: LIVE_LISTING })
-  await wakes(8)
-  expect(tried.length).toBe(7)
-  expect(objectAt(coordinator, id).delivery.state).toBe('failed')
-})
-
-test('a failed answer another question\'s send readdressed is still sent again to the new address', async () => {
-  const { coordinator, id, tried, wakes } = await refusingAt([])
-  failedAt(coordinator, id)
-  const open = { ...objectAt(coordinator, id), id: 'q-sibling', status: 'open', answer: null }
-  delete open.delivery
-  coordinator.files.set(`${ROUND}/q-sibling.json`, JSON.stringify(open) + '\n')
-  await answerAskedFromPane(coordinator.dollar, 'q-sibling', 'B : acme/app#2 first')
-  expect(objectAt(coordinator, id).origin.address).toBe(LIVE_AT)
-  tried.length = 0
-  askerRow(coordinator)
-  await resendReplies(coordinator.dollar)
-  expect(tried).toEqual([LIVE_AT])
-  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 1 })
-  await wakes(8)
-  expect(objectAt(coordinator, id).delivery.state).toBe('failed')
-})
-
-test('a clear landing while the listing is read for a failed answer holds: it is not sent, and stays cleared', async () => {
-  const { coordinator, id, tried } = await refusingAt([])
-  failedAt(coordinator, id)
-  askerRow(coordinator)
-  let listed = 0
-  coordinator.dollar.tool.call = async () => {
-    listed++
-    await clearFailed(coordinator.dollar, [id])
-    return { text: LIVE_LISTING }
-  }
-  await resendReplies(coordinator.dollar)
-  expect(listed).toBe(1)
-  expect(tried).toEqual([])
-  expect(objectAt(coordinator, id).delivery.state).toBe('failed')
-  expect(typeof objectAt(coordinator, id).delivery.cleared).toBe('string')
-})
-
-for (const [what, over, delivery] of [
-  ['its asker said it had answered first', {}, { reason: 'already answered in its own tab' }],
-  ['its asker withdrew', { status: 'withdrawn', answer: { text: 'merged it myself', by: 'sender', at: '2026-11-27T13:00:00.000Z', settler: 'Orch: belt' } }, {}],
-  ['the operator cleared', {}, { cleared: '2026-11-27T13:00:00.000Z' }],
-] as const) {
-  test(`a failed answer ${what} is not sent again`, async () => {
-    const { coordinator, id, tried } = await refusingAt([])
-    failedAt(coordinator, id, over, delivery)
-    askerRow(coordinator)
-    const before = objectAt(coordinator, id)
-    await resendReplies(coordinator.dollar)
-    await resendReplies(coordinator.dollar)
-    expect(tried).toEqual([])
-    expect(objectAt(coordinator, id).delivery).toMatchObject(before.delivery)
-  })
-}
-
-test('a reply reaching the successor of an asker gone from its machine is read by the successor\'s own model', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  // The asker's session is gone; another one of its name runs on its machine and takes the delivery.
-  sender.files.set(ROW.replace('s-one', 's-two'), sender.files.get(ROW)!)
-  sender.files.delete(ROW)
-  sender.dollar.session.id = async () => 's-two'
-  const before = sender.sent.length
-  const passed = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(passed.consumed).toBeUndefined()
-  expect(passed.text).toContain('B : acme/app#2 first')
-  // Nothing sent to the asker by message: the successor is the one reading.
-  expect(sender.sent.slice(before).filter(s => s.text.startsWith('[module] '))).toEqual([])
-  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2 })
-})
-
-test('a reply reaching a session of another name, the asker gone, goes to the asker by name and is not read there', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  // The asker's row is gone, and the session that takes the delivery carries another name.
-  sender.files.set(ROW.replace('s-one', 's-other'), sender.files.get(ROW)!.replaceAll('Orch: belt', 'Orch: other'))
-  sender.files.delete(ROW)
-  sender.dollar.session.id = async () => 's-other'
-  const before = sender.sent.length
-  const received = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(typeof received.consumed).toBe('string')
-  expect(sender.sent.slice(before).filter(s => s.text.startsWith('[module] ')).map(s => s.to)).toEqual(['Orch: belt'])
 })
 
 // --- a sender on one account, its coordinator on another (row 582, 2026-11-30) --------------------
@@ -2448,6 +1240,8 @@ type Remote = {
   stdout: string | null
   // A removal of the lines taken that throws, as an ssh cut would.
   removeFail?: 'throw'
+  // An inbox write refused by `inboxFail` whose line lands all the same, as an ssh cut after the write.
+  landed?: true
 }
 // Where a session leaves its lines for the coordinator's machine (remote-pull.ts leaveLine), and an
 // orchestrator its closing proposal (supervision.ts leaveProposal).
@@ -2485,17 +1279,16 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
     const inbox = inboxLineOf(script)
     if (inbox === null) return { exitCode: 1, stdout: '', stderr: 'unknown command' }
     remote.calls.push(inbox.root === ORCH_ROOT ? 'inbox' : `inbox ${inbox.root}`)
-    if (remote.inboxFail !== null) return { ...remote.inboxFail, stdout: '' }
+    if (remote.inboxFail !== null && remote.landed !== true) return { ...remote.inboxFail, stdout: '' }
     const files = inbox.root === ORCH_ROOT ? sender.files : remote.roots.get(inbox.root)
     for (const file of filesOf(script)) files?.set(file.path, file.text)
     files?.set(`${inbox.root}/round/${inbox.sub}/${inbox.name}`, `${inbox.line}\n`)
-    return { exitCode: 0, stdout: '', stderr: '' }
+    return remote.inboxFail !== null ? { ...remote.inboxFail, stdout: '' } : { exitCode: 0, stdout: '', stderr: '' }
   }
   return remote
 }
 
 function acrossAccounts(over: Parameters<typeof fake>[0] = {}) {
-  forgetResendTimer()
   forgetInboxTimer()
   forgetPulls()
   const chains = mounted()
@@ -2514,7 +1307,8 @@ async function askedAcross(over: Parameters<typeof fake>[0] = {}) {
   askTurnStarted()
   const asked = await callAsk(world.sender.dollar, { tool: 'mcp__orchestrator__ask', ...ASKED_FIELDS })
   const id = /Asked as (q-\S+?):/.exec(asked.result)![1]!
-  if (over.coordinator !== null) expect(objectAt(world.sender, id).replica).toMatchObject({ seq: 1, unreached: true, reason: OTHER_ACCOUNT })
+  // Nothing is sent to the coordinator's machine: its pull reads the question there.
+  expect([objectAt(world.sender, id).replica, world.sender.sent]).toEqual([undefined, []])
   return { ...world, id }
 }
 
@@ -2554,7 +1348,8 @@ test('a question withdrawn on another account while the coordinator never reache
   await pullRemoteAsked(coordinator.dollar)
   await readInbox(sender.dollar)
   await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, unreached: true })
+  // Nothing is sent: the close waits for the pull, its replica state still the seq last read there.
+  expect([objectAt(sender, id).replica, sender.sent]).toEqual([expect.objectContaining({ seq: 1, state: 'acked' }), []])
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
   expect(objectAt(coordinator, id)).toMatchObject({ id, status: 'withdrawn', seq: 2 })
 })
@@ -2728,7 +1523,7 @@ function promptsOf(fx: ReturnType<typeof fake>): string[] {
 test('an orchestrator on another account, every send to its coordinator refused, shows in the coordinator\'s store through the pull', async () => {
   const { sender, coordinator, ssh } = acrossAccounts()
   const prompted = promptsOf(coordinator)
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   expect(sender.sent).toEqual([])
   await pullRemoteAsked(coordinator.dollar)
   expect(ssh).toEqual(['pull'])
@@ -2739,7 +1534,7 @@ test('an orchestrator on another account, every send to its coordinator refused,
 
 test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {
   const { sender, coordinator } = acrossAccounts()
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   const left = `${HOME}/.claude/claude-orchestrator/left-rows/Orch__belt.json`
   const row = JSON.parse(sender.files.get(left)!)
   sender.files.set(left, JSON.stringify({ ...row, updated_at: new Date(Date.now() - 60_000).toISOString() }) + '\n')
@@ -2759,7 +1554,7 @@ test('a row read over ssh replaces no newer row held, and one past the stale bou
 test('a to-do for an orchestrator on another account lands in its list and reaches its model through the inbox, its image with it', async () => {
   const { chains, sender, coordinator, ssh, submitted } = acrossAccounts()
   const prompted = promptsOf(coordinator)
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   await pullRemoteAsked(coordinator.dollar)
   const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
   coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
@@ -2790,7 +1585,7 @@ test('a to-do for an orchestrator on another account lands in its list and reach
 
 test('a request read from the inbox by another session of that machine is left for its live holder, and taken by none other', async () => {
   const { sender, coordinator, submitted } = acrossAccounts()
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   await pullRemoteAsked(coordinator.dollar)
   const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
   coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
@@ -2818,7 +1613,7 @@ const waitingWords = (fx: ReturnType<typeof fake>) => (fx.files.get(CARRIED) ?? 
 async function routed(left: boolean) {
   const world = acrossAccounts()
   world.coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
-  await sendRow(world.sender.dollar, 's-one')
+  await leaveOwnRow(world.sender.dollar, 's-one')
   world.coordinator.files.set(PULLED_ROW, JSON.stringify({ ...JSON.parse(world.sender.files.get(LEFT_ROW)!), machine: 'IznoServer' }) + '\n')
   if (!left) world.sender.files.delete(LEFT_ROW)
   else await pullRemoteAsked(world.coordinator.dollar)
@@ -2841,28 +1636,13 @@ test('a to-do for an orchestrator whose module leaves no row yet is kept waiting
   expect(added.result).toContain('Kept waiting for Orch: belt')
   expect(waitingWords(coordinator)).toEqual(['check the scanner'])
   expect(todoFiles(sender)).toEqual([])
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
   expect(coordinator.files.get(CARRIED)).toBe('')
   await readInbox(sender.dollar)
   expect(listOf(sender).map(item => item.words)).toEqual(['check the scanner'])
   expect(submitted.length).toBe(1)
   expect([coordinator.sent, prompted]).toEqual([[], []])
-})
-
-test('a to-do for an orchestrator known here only by its sender address is kept waiting, never recorded in a list of this machine', async () => {
-  const { sender, coordinator, submitted } = acrossAccounts()
-  coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
-  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-11-29T06:17:18Z' }) + '\n')
-  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
-  expect(added).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (no row of Orch: belt is read here)') })
-  expect(coordinator.files.has(`${ORCH_ROOT}/todo/Orch: belt.jsonl`)).toBe(false)
-  await sendRow(sender.dollar, 's-one')
-  await pullRemoteAsked(coordinator.dollar)
-  await readInbox(sender.dollar)
-  expect(listOf(sender).map(item => item.words)).toEqual(['check the scanner'])
-  expect(submitted.length).toBe(1)
-  expect(coordinator.files.get(CARRIED)).toBe('')
 })
 
 test('requests kept waiting are all kept, one the pull cannot write stays, and the next pull carries it', async () => {
@@ -2872,7 +1652,7 @@ test('requests kept waiting are all kept, one the pull cannot write stays, and t
   await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
   await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order', images: ['/tmp/uploads/gone.jpg'] })
   expect(waitingWords(coordinator)).toEqual(['first order', 'second order'])
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
   expect(waitingWords(coordinator)).toEqual(['second order'])
   expect(todoFiles(sender).length).toBe(1)
@@ -2887,7 +1667,7 @@ test('requests kept waiting are all kept, one the pull cannot write stays, and t
 test('a request waiting for an orchestrator whose left row is stale is not written', async () => {
   const { sender, coordinator } = await routed(false)
   await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   const row = JSON.parse(sender.files.get(LEFT_ROW)!)
   sender.files.set(LEFT_ROW, JSON.stringify({ ...row, updated_at: new Date(Date.now() - REMOTE_STALE_AFTER_MS - 1000).toISOString() }) + '\n')
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
@@ -2906,18 +1686,17 @@ test('a waiting file that cannot be read is replaced by no new request, and the 
   expect(waitingWords(coordinator)).toEqual(['first order'])
 })
 
-test('a write refused on a known route tries the send, then keeps the request waiting when the send is refused', async () => {
+test('a write refused on a known route keeps the request waiting, and sends nothing', async () => {
   const { sender, coordinator, remote } = await routed(true)
   remote.inboxFail = { exitCode: 255, stderr: 'ssh: connect to host izno port 22: Connection timed out' }
-  let delivers = true
-  coordinator.dollar.session.send = async () => (delivers ? { isDelivered: true } : { isDelivered: false, reason: OTHER_ACCOUNT })
-  const sent = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
-  expect(sent).toEqual({ result: 'Sent to Orch: belt; not recorded there: it runs on another machine, so no list of its own was written.' })
-  delivers = false
-  const kept = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order' })
-  expect(kept).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (the inbox of iznoserver could not be written (exit 255') })
-  expect(waitingWords(coordinator)).toEqual(['second order'])
-  expect(todoFiles(sender)).toEqual([])
+  const sends: unknown[] = []
+  coordinator.dollar.session.send = async (args: unknown) => { sends.push(args); return { isDelivered: true } }
+  for (const words of ['first order', 'second order']) {
+    const kept = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words })
+    expect(kept).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (the inbox of iznoserver could not be written (exit 255') })
+  }
+  expect(waitingWords(coordinator)).toEqual(['first order', 'second order'])
+  expect([todoFiles(sender), sends]).toEqual([[], []])
 })
 
 test('an image that cannot be read writes no line', async () => {
@@ -2998,7 +1777,7 @@ test('a waiting file that cannot be read again after the pull wrote a request re
   imageReads(coordinator, () => readable)
   await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'first order' })
   await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'second order', images: ['/tmp/uploads/gone.jpg'] })
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   const read = coordinator.dollar.fs.read
   let reads = 0
   coordinator.dollar.fs.read = async (p: string) => (p === CARRIED && ++reads > 1 ? Promise.reject(new Error('EIO: i/o error')) : read(p))
@@ -3011,7 +1790,8 @@ test('a waiting file that cannot be read again after the pull wrote a request re
 test('a request kept waiting for a name once seen from another machine is taken by its session running here', async () => {
   const { coordinator } = acrossAccounts()
   coordinator.dollar.session.send = async () => ({ isDelivered: false, reason: OTHER_ACCOUNT })
-  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-01-01T06:17:18Z' }) + '\n')
+  // Its row read from a machine no route reaches: the request is kept waiting for that pull.
+  coordinator.files.set(`${STORE}/remote-rows/Orch__belt`, JSON.stringify({ name: 'Orch: belt', role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null, waiting_since: null, updated_at: new Date().toISOString(), machine: 'elsewhere', repo: null, prs: [], held: null }) + '\n')
   const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'local order' })
   expect(added.result).toContain('Kept waiting for Orch: belt')
   coordinator.files.set(`${STORE}/sessions/s-belt`, JSON.stringify({ ...JSON.parse(coordinator.files.get(COORD_ROW)!), role: 'orchestrator', name: 'Orch: belt' }) + '\n')
@@ -3024,16 +1804,6 @@ test('a request kept waiting for a name once seen from another machine is taken 
   expect(waitingWords(coordinator)).toEqual([])
   await readInbox(holder as typeof coordinator.dollar)
   expect([listOf(coordinator).length, told.length]).toEqual([1, 1])
-})
-
-test('a send that throws for a holder on another machine keeps the request waiting', async () => {
-  const { coordinator } = acrossAccounts()
-  coordinator.dollar.session.send = async () => { throw new Error('send timed out') }
-  coordinator.files.set(`${STORE}/remote-senders/Orch__belt`, JSON.stringify({ name: 'Orch: belt', from: 'bridge:session_old', at: '2026-11-29T06:17:18Z' }) + '\n')
-  const added = await callTodo(coordinator.dollar, { action: 'add', to: 'Orch: belt', words: 'check the scanner' })
-  expect(added).toEqual({ result: expect.stringContaining('Kept waiting for Orch: belt (no row of Orch: belt is read here)') })
-  expect(waitingWords(coordinator)).toEqual(['check the scanner'])
-  expect(coordinator.files.has(LIST)).toBe(false)
 })
 
 // --- a to-do from an orchestrator on another account to its coordinator (row 621, 2026-11-30) -------
@@ -3083,13 +1853,9 @@ test('a to-do for the coordinator registered on this machine, its send refused, 
   expect(leftLines(fx)).toEqual([])
 })
 
-test('a to-do for a coordinator of this machine, learnt from its socket address, no longer registered, and its address forgotten by a refused row, is recorded here once and told as no success', async () => {
-  forgetRowRetry()
+test('a to-do for a coordinator an earlier release learnt from its socket address, no longer registered, is recorded here once and told as no success', async () => {
   const fx = fake({ coordinator: null, send: 'refuse' })
   fx.files.set(LEARNT, JSON.stringify({ name: 'Coord: ops [abc]', from: 'uds:/tmp/claude-peers/777.sock', at: 'T' }) + '\n')
-  // The row's send to that address is refused: the module forgets the address (from: null).
-  await sendRow(fx.dollar, 's-one')
-  expect(JSON.parse(fx.files.get(LEARNT)!).from).toBe(null)
   const added = await callTodo(fx.dollar, { action: 'add', to: 'Coord: ops [abc]', words: 'row 621 is ready for review' })
   expect(added).toEqual({ result: expect.stringContaining('Recorded as to-do 1 in the list of Coord: ops, but not sent'), isError: true })
   expect(added.result).toContain('nothing here confirms it')
@@ -3283,9 +2049,118 @@ test('a machine line an earlier release sends by peer is consumed and said, and 
   expect(coordinator.sent).toEqual([])
 })
 
+// A busy recipient (report-619-p3b.md, « Constaté hors des preuves »): an answer written into its
+// owner's inbox waits there for the owner's close however long its asker is busy, never failed.
+test('an answer written into the inbox of a busy asker is written once and never failed, whatever the pulls and wakes, and its close delivers it', async () => {
+  const { sender, coordinator, ssh, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  const written = inboxWrites(ssh)
+  for (const n of [1, 2, 3, 4]) {
+    ageDelivery(coordinator, id)
+    await resendReplies(coordinator.dollar)
+    await pullAgain(coordinator, n)
+  }
+  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'sent', attempts: 1 })
+  expect(objectAt(coordinator, id).delivery.reason).toBeUndefined()
+  expect(inboxWrites(ssh)).toBe(written)
+  await readInbox(sender.dollar)
+  await pullAgain(coordinator, 5)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', delivery: { state: 'delivered' } })
+})
+
+// What the replies carried by message did, carried by the inbox.
+test('the coordinator\'s withdrawal of a replica by settle is written into the owner\'s inbox, applied there, and told by message to its asker\'s session', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  const settled = await settle(coordinator.dollar, { id, outcome: 'withdrawn', text: 'merged meanwhile', author: null, work: null })
+  expect(settled.result).toContain('The answer goes to Orch: belt on its machine now.')
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn', seq: 1, answer: { by: 'coordinator', text: 'merged meanwhile' }, delivery: { state: 'sent', attempts: 1 } })
+  expect(coordinator.sent).toEqual([])
+  // Another session of the owner's machine reads the inbox: the asker's own is sent the message.
+  sender.files.set(ROW.replace('s-one', 's-other'), sender.files.get(ROW)!.replaceAll('Orch: belt', 'Orch: other'))
+  sender.files.delete(ROW)
+  sender.dollar.session.send = async (args: Parameters<World['session']['send']>[0]) => { sender.sent.push(args); return { isDelivered: true } }
+  const other = { ...sender.dollar, session: { ...sender.dollar.session, id: async () => 's-other' } }
+  await readInbox(other as typeof sender.dollar)
+  expect(objectAt(sender, id)).toMatchObject({ status: 'withdrawn', seq: 2, answer: { text: 'merged meanwhile', by: 'coordinator', settler: 'Coord: ops [abc]' } })
+  expect(sender.sent.filter(s => s.text.startsWith('[module] '))).toEqual([{ to: 'Orch: belt', text: `[module] Coord: ops [abc] withdrew your question ${id} « merge order » (blocks: acme/app#1): merged meanwhile` }])
+})
+
+test('a reply read by the successor of an asker gone from its machine is handed to the successor\'s own model', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  // The asker's session is gone; another one of its name runs on its machine and reads the inbox.
+  sender.files.set(ROW.replace('s-one', 's-two'), sender.files.get(ROW)!)
+  sender.files.delete(ROW)
+  sender.dollar.session.id = async () => 's-two'
+  await readInbox(sender.dollar)
+  expect(submitted).toEqual([expect.stringContaining('B : acme/app#2 first')])
+  expect(sender.sent.filter(s => s.text.startsWith('[module] '))).toEqual([])
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2 })
+})
+
+test('a close its owner makes reaches an open replica at the next pull, and the coordinator here that was shown it is told', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  await pullAgain(coordinator, 1)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn', seq: 2 })
+  const told = coordinator.sent.filter(s => s.text.startsWith('[module] Settled'))
+  expect(told.length).toBe(1)
+  expect(only(told).text).toContain(`(entry ${id}) — moot now`)
+})
+
+for (const [label, name] of [['with its reference', 'Coord: ops [abc]'], ['by its bare name', 'Coord: ops']] as const) {
+  test(`a close pulled by the coordinator's own module, recorded ${label}, is submitted to that session and sent to nobody`, async () => {
+    const { sender, coordinator, id } = await askedAcross()
+    const submitted = recordedAsSelf(coordinator, name)
+    await pullRemoteAsked(coordinator.dollar)
+    coordinator.files.set(LISTED, JSON.stringify([id]))
+    await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+    await pullAgain(coordinator, 1)
+    await settleLoop()
+    expect(submitted).toEqual([expect.stringContaining(`(entry ${id}) — moot now`)])
+    expect(coordinator.sent.filter(s => s.text.startsWith('[module] Settled'))).toEqual([])
+    expect(coordinator.logged.filter(l => l.includes('settled notice'))).toEqual([])
+  })
+}
+
+for (const [label, submit, said] of [
+  ['dropped', async () => ({ drop: 'the session is ending' }), 'the host dropped it: the session is ending'],
+  ['refused', async () => { throw new Error('no prompt taken') }, 'no prompt taken'],
+] as const) {
+  test(`a settled notice to this session the host ${label} is one log line, the close pulled all the same`, async () => {
+    const { sender, coordinator, id } = await askedAcross()
+    recordedAsSelf(coordinator)
+    coordinator.dollar.prompt.submit = submit
+    await pullRemoteAsked(coordinator.dollar)
+    coordinator.files.set(LISTED, JSON.stringify([id]))
+    await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+    await pullAgain(coordinator, 1)
+    await settleLoop()
+    expect(coordinator.logged.filter(l => l.endsWith(`| round: the settled notice of ${id} was not submitted to this session: ${said}`)).length).toBe(1)
+    expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn' })
+  })
+}
+
+test('a settled notice does not wait for the turn that takes it: the pull finishes while the prompt is queued', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  recordedAsSelf(coordinator)
+  coordinator.dollar.prompt.submit = () => new Promise<never>(() => undefined)
+  await pullRemoteAsked(coordinator.dollar)
+  coordinator.files.set(LISTED, JSON.stringify([id]))
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  await pullAgain(coordinator, 1)
+  expect(objectAt(coordinator, id)).toMatchObject({ status: 'withdrawn', seq: 2 })
+})
+
 test('the row an orchestrator left for the pull goes with its session end', async () => {
   const { chains, sender } = acrossAccounts()
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   expect(sender.files.has(LEFT_ROW)).toBe(true)
   await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
   expect(sender.files.has(LEFT_ROW)).toBe(false)
@@ -3293,7 +2168,7 @@ test('the row an orchestrator left for the pull goes with its session end', asyn
 
 test('the left row stays while another live session of that name runs', async () => {
   const { chains, sender } = acrossAccounts()
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   sender.files.set(`${STORE}/sessions/s-two`, sender.files.get(ROW)!.replace('"pid":"501"', '"pid":"502"'))
   await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
   expect(sender.files.has(LEFT_ROW)).toBe(true)
@@ -3301,14 +2176,14 @@ test('the left row stays while another live session of that name runs', async ()
 
 test('an orchestrator that learnt no coordinator leaves its row for the pull, and sends nothing', async () => {
   const { sender } = acrossAccounts({ coordinator: null })
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   expect(parseRemoteRow(`${ROW_MARKER}${sender.files.get(LEFT_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt' })
   expect(sender.sent).toEqual([])
 })
 
 test('a newer left row replaces the row held', async () => {
   const { sender, coordinator } = acrossAccounts()
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   const row = JSON.parse(sender.files.get(LEFT_ROW)!)
   coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, updated_at: new Date(Date.now() - 60_000).toISOString(), context_percent: 5 }) + '\n')
   await pullRemoteAsked(coordinator.dollar)
@@ -3317,7 +2192,7 @@ test('a newer left row replaces the row held', async () => {
 
 test('an idle orchestrator stamps its left row again on its inbox timer once it is older than the refresh age', async () => {
   const { chains, sender } = acrossAccounts({ coordinator: null })
-  await sendRow(sender.dollar, 's-one')
+  await leaveOwnRow(sender.dollar, 's-one')
   await drive(chains, 'session.start', sender.dollar, STARTED)
   const old = new Date(Date.now() - ROW_REFRESH_MS - 1000).toISOString()
   sender.files.set(LEFT_ROW, JSON.stringify({ ...JSON.parse(sender.files.get(LEFT_ROW)!), updated_at: old }) + '\n')
@@ -3364,7 +2239,7 @@ test('item 7: an inbox line that cannot be read is left in place and said; a cla
   sender.dollar.fs.read = async (p: string) => (p.includes('/.taken-') ? Promise.reject(new Error('EIO: i/o error')) : read(p))
   await readInbox(sender.dollar)
   expect(inboxFiles(sender)).toEqual([ack])
-  expect(objectAt(sender, id).replica.state).not.toBe('acked')
+  expect(objectAt(sender, id).replica?.state).not.toBe('acked')
   expect(sender.logged.some(l => l.includes('could not be read (EIO: i/o error): left for the next reading'))).toBe(true)
   sender.dollar.fs.read = read
   // A claim left by a reader killed between its rename and its removal.
@@ -3463,7 +2338,7 @@ test('item 8: a module loaded again with a question open arms the inbox timer at
   const { sender, coordinator, submitted, id } = await askedAcross()
   forgetInboxTimer()
   sender.later.splice(0)
-  await rearmResend(sender.dollar, 's-one')
+  await armInboxDue(sender.dollar, 's-one')
   const timers = sender.later.filter(t => t.ms === INBOX_EVERY_MS && !t.cancelled)
   expect(timers.length).toBe(1)
   await pullRemoteAsked(coordinator.dollar)
@@ -3473,67 +2348,7 @@ test('item 8: a module loaded again with a question open arms the inbox timer at
   expect(submitted.length).toBe(1)
 })
 
-test('item 8: on a machine of the same account, the push and the pull both carry the question, and its answer is applied and told once', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  const remote = sshTo(coordinator, sender)
-  forgetPulls()
-  const submitted: string[] = []
-  sender.dollar.prompt.submit = async (input: { text: string }) => { submitted.push(input.text); return undefined }
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await pullRemoteAsked(coordinator.dollar)
-  // The pull of an object the push already brought changes nothing but acknowledges it.
-  expect(objectAt(coordinator, id).origin.address).toBe(SENDER_AT)
-  expect(remote.calls).toEqual(['pull', 'inbox'])
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  const told = await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  expect(told.text).toContain('B : acme/app#2 first')
-  await readInbox(sender.dollar)
-  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
-  expect(objectAt(sender, id)).toMatchObject({ status: 'answered', seq: 2 })
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
-  expect(submitted).toEqual([])
-  expect(replies(coordinator).length).toBe(1)
-})
-
-test('item 8: an owner\'s close with another answer read over ssh fails the answer sent from here as already answered', async () => {
-  const { sender, coordinator, id } = await askedAcross()
-  await pullRemoteAsked(coordinator.dollar)
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  for (const p of inboxFiles(sender)) sender.files.delete(p)
-  await settle(sender.dollar, { id, outcome: 'answered-here', text: 'A', author: null, work: null })
-  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED } })
-})
-
-test('item 8: a close pushed by a session is no acknowledgment of the answer: only the owner\'s ack or a close read over ssh is', async () => {
-  const { chains, sender, coordinator, id } = await askedRemotely()
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', only(pushes(sender)).text))
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  await receive(chains, sender.dollar, delivered(COORD_AT, 'Coord: ops [abc]', only(replies(coordinator)).text))
-  await drive(chains, 'session.receive', coordinator.dollar, delivered(SENDER_AT, 'Orch: belt', pushes(sender).at(-1)!.text))
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'sent' } })
-})
-
-test('item 9: an answer failed after its three sends is delivered when the owner\'s close carrying it is pulled later', async () => {
-  const { sender, coordinator, remote, id } = await askedAcross()
-  await pullRemoteAsked(coordinator.dollar)
-  await readInbox(sender.dollar)
-  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
-  // The owner's machine stops answering: its inbox is not read and the pulls fail.
-  remote.fail = { exitCode: 255, stderr: 'Connection timed out' }
-  for (let i = 0; i < 3; i++) {
-    ageDelivery(coordinator, id)
-    await resendReplies(coordinator.dollar)
-  }
-  expect(objectAt(coordinator, id).delivery).toMatchObject({ state: 'failed', reason: 'no acknowledgment after 3 sends' })
-  await readInbox(sender.dollar)
-  expect(objectAt(sender, id).status).toBe('answered')
-  remote.fail = null
-  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_CAP_MS)
-  expect(objectAt(coordinator, id)).toMatchObject({ status: 'answered', seq: 2, delivery: { state: 'delivered' } })
-})
-
-// The replica's answer sent as many times as it may be, none acknowledged.
+// The replica's answer written again as many times as it may be, each write refused.
 async function unacknowledged(coordinator: ReturnType<typeof fake>, id: string): Promise<void> {
   for (let i = 0; i < 3; i++) {
     ageDelivery(coordinator, id)
@@ -3541,16 +2356,21 @@ async function unacknowledged(coordinator: ReturnType<typeof fake>, id: string):
   }
 }
 
-// An answer sent over ssh that ran out of its sends, its line not read yet; then, after `before`, its
-// question moved on its owner's machine to a successor, still open, and that push pulled before the
-// owner reads the line.
+// An answer written over ssh that ran out of its writes, each refused by ssh though its line landed
+// (the connection cut after the write), its line not read yet; then, after `before`, its question
+// moved on its owner's machine to a successor, still open, and that push pulled before the owner
+// reads the line.
 async function movedBeforeRead(before: (coordinator: ReturnType<typeof fake>, id: string) => Promise<void> = async () => undefined) {
   const world = await askedAcross()
-  const { sender, coordinator, id } = world
+  const { sender, coordinator, remote, id } = world
   await pullRemoteAsked(coordinator.dollar)
   await readInbox(sender.dollar)
+  remote.inboxFail = { exitCode: 255, stderr: 'Connection reset by peer' }
+  remote.landed = true
   await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
   await unacknowledged(coordinator, id)
+  remote.inboxFail = null
+  delete remote.landed
   await before(coordinator, id)
   await moveAsked(sender.dollar, 's-one', { session: 's-two', name: 'Orch: belt' })
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
@@ -3649,44 +2469,6 @@ test('finding 1: an acknowledgment its owner never reads is written once: no lat
   // Read at last, it is that push's acknowledgment.
   await readInbox(sender.dollar)
   expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'acked' })
-})
-
-test('finding 1: an owner whose push state changed since an acknowledgment was written is acknowledged again', async () => {
-  const { sender, coordinator, ssh, id } = await askedAcross()
-  await pullRemoteAsked(coordinator.dollar)
-  // The acknowledgment is lost on the owner, which sends its push again: its object changes.
-  for (const p of inboxFiles(sender)) sender.files.delete(p)
-  await pullAgain(coordinator, 1)
-  expect(inboxWrites(ssh)).toBe(1)
-  await resendReplicas(sender.dollar, Date.now() + ANSWER_RESEND_MS + 1000)
-  expect(objectAt(sender, id).replica.attempts).toBe(2)
-  await pullAgain(coordinator, 2)
-  expect(inboxWrites(ssh)).toBe(2)
-  await readInbox(sender.dollar)
-  expect(objectAt(sender, id).replica).toMatchObject({ seq: 1, state: 'acked' })
-})
-
-test('finding 1: an owner retrying a failed push without reading its inbox stops being written to: a retry changes nothing but its time', async () => {
-  const { sender, coordinator, ssh, id } = await askedAcross()
-  let n = 0
-  const wake = async (later: number) => {
-    await resendReplicas(sender.dollar, Date.now() + later)
-    await pullAgain(coordinator, ++n)
-  }
-  await pullRemoteAsked(coordinator.dollar)
-  // Its two other sends, then its failure: the owner's push state moves each time.
-  for (let i = 0; i < 3; i++) await wake(ANSWER_RESEND_MS + 1000)
-  expect(objectAt(sender, id).replica).toMatchObject({ state: 'failed', attempts: 3, unreached: true })
-  // The first retry gives the failure the host's refusal for its reason; the next ones move its time alone.
-  await wake(UNREACHED_RETRY_MS + 1000)
-  const written = inboxWrites(ssh)
-  const retriedFirst = objectAt(sender, id).replica
-  await new Promise(resolve => setTimeout(resolve, 5))
-  for (let i = 0; i < 4; i++) await wake(UNREACHED_RETRY_MS + 1000)
-  const retriedLast = objectAt(sender, id).replica
-  expect(retriedLast.at).not.toBe(retriedFirst.at)
-  expect({ ...retriedLast, at: null }).toEqual({ ...retriedFirst, at: null })
-  expect(inboxWrites(ssh)).toBe(written)
 })
 
 for (const [how, status, close] of [

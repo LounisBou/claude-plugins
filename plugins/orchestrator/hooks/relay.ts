@@ -357,23 +357,6 @@ export function openQuestions(prior: RelayedWait | null): HeldQuestion[] | null 
   return held && held.since !== null ? [{ since: held.since, blocks: held.blocks }] : []
 }
 
-// The report that the operator answered in the orchestrator's own tab: a report, never an
-// order, and nothing is to be sent back.
-export function withdrawalText(name: string, blocks: string, since: string | null, said?: string): string {
-  const words = said ? ` (he typed: "${said.replace(/\s*\n\s*/g, ' ')}")` : ''
-  return `[module] ${name} withdraws its question for the operator since ${since ?? '?'} — blocks: ${blocks}\n`
-    + `the operator answered it in ${name}'s own tab${words}: nothing to send back`
-}
-
-// A withdrawal as withdrawalText wrote it, read back by the coordinator's module: who withdraws,
-// the wait's start (null for « ? »), what it blocks and the words the operator typed, when kept.
-const WITHDRAWAL = /^\[module\] (.+?) withdraws its question for the operator since (\S+) — blocks: (.*)\nthe operator answered it in .*'s own tab(?: \(he typed: "(.*)"\))?: nothing to send back$/
-export function parseWithdrawal(body: string): { name: string; since: string | null; blocks: string; said: string | null } | null {
-  const matched = WITHDRAWAL.exec(body.trim())
-  if (!matched) return null
-  return { name: matched[1] ?? '', since: matched[2] === '?' ? null : matched[2] ?? null, blocks: matched[3] ?? '', said: matched[4] ?? null }
-}
-
 // An agent's measure crossing the gate its session runs under, the one line sent to its
 // orchestrator once per crossing: the figures, never an instruction.
 export function gateText(name: string, tokens: number, percent: number): string {
