@@ -31,7 +31,7 @@
 # where the pane is docked beside the transcript. Those settings hold `enabledPlugins`, so the
 # plugins the module depends on (method, github) would be « not installed » to it, and a host
 # that finds a dependency missing loads no module at all: the pane never draws and the module's
-# log stays empty. They are loaded with the module as `--plugin-dir` folders, copies of this
+# log stays empty. They are loaded with the module as `--plugin-dir` folders, all copies of this
 # repository's under the sandbox, which the host writes in (tests/e2e-host.sh). The host is told the terminal draws links
 # (FORCE_HYPERLINK), as the operator's does: a tmux pane says nothing of it, and a host that
 # cannot draw one prints its address after its text. Everything the module writes goes to the
@@ -131,8 +131,10 @@ cleanup() {
   return 0
 }
 trap cleanup EXIT
-# The module's dependencies, copied under the sandbox (tests/e2e-host.sh).
+# The module and its dependencies, copied under the sandbox (tests/e2e-host.sh); from here on ROOT
+# is the module's copy, which the run's scripts run from.
 e2e_plugin_args "$ROOT" "$SANDBOX/plugins" || exit 1
+ROOT=$E2E_PLUGIN_ROOT
 [ -n "$SCREENS" ] && : > "$SCREENS"
 MODULE_LOG="$(dirname "${SCREENS:-.}")/pane-e2e-module.log"
 [ -n "$SCREENS" ] && : > "$MODULE_LOG"
