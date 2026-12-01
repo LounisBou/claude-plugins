@@ -3,6 +3,7 @@
 // written on his typed command in the auditor's tab alone.
 import { expect, test } from 'claude-code/testing'
 import { register as registerAuditorWatch } from '../auditor-watch.ts'
+import { register as registerAll } from '../register.ts'
 import { watchedIn } from '../stop-gate.ts'
 import { disk, lockRun, logLineOf } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
@@ -56,6 +57,11 @@ const stoppedIn = (files: Map<string, string>) => fieldsOf(JSON.parse(files.get(
 
 test('the stop is hooked on every form of the command', () => {
   expect(hooks().map(h => h.matcher?.['command'])).toEqual(['orchestrator:orchestrator-audit-stop', 'orchestrator:audit-stop', 'orchestrator-audit-stop'])
+})
+
+test('the module mounts the stop: each form of the command is answered by it, not by the command\'s text', () => {
+  const mounted = hooksOn(capture<World>(on => registerAll(on as never)), 'command.run').map(h => h.matcher?.['command'])
+  for (const form of ['orchestrator:orchestrator-audit-stop', 'orchestrator:audit-stop', 'orchestrator-audit-stop']) expect(mounted).toContain(form)
 })
 
 test('the command the operator types stops the watch, the record kept', async () => {

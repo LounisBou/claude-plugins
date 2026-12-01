@@ -27,6 +27,8 @@ function spawnAuditor(placed: 'window' | 'home', words: readonly string[], ps: r
   writeFileSync(join(work, 'ps.txt'), `${ps.join('\n')}\n`)
   writeFileSync(join(work, 'trust.json'), JSON.stringify({ projects: { [work]: { hasTrustDialogAccepted: true } } }))
   writeFileSync(join(work, 'projects', 'p', 's-caller.jsonl'), `${JSON.stringify({ type: 'api-request', sessionId: 's-caller', querySource: 'repl_main_thread', params: { model: 'a-model', output_config: { effort: 'high' } } })}\n`)
+  // The session a wake resumes: its transcript is there.
+  writeFileSync(join(work, 'projects', 'p', 's-aud.jsonl'), `${JSON.stringify({ type: 'api-request', sessionId: 's-aud', querySource: 'repl_main_thread', params: { model: 'a-model', output_config: { effort: 'high' } } })}\n`)
   for (const [tty, record] of Object.entries(earlier)) writeFileSync(join(state, 'auditors', `${tty}.watch.json`), JSON.stringify(record))
   const probe = [
     'import sys, iterm_agent as m',
@@ -43,7 +45,7 @@ function spawnAuditor(placed: 'window' | 'home', words: readonly string[], ps: r
   const env: NodeJS.ProcessEnv = {
     PATH: process.env['PATH'], HOME: work, CLAUDE_CONFIG_DIR: join(work, 'config'), CLAUDE_CODE_SESSION_ID: 's-caller',
     ORCHESTRATOR_STATE_DIR: state, ORCHESTRATOR_PROJECTS_DIR: join(work, 'projects'), ORCHESTRATOR_PS_TABLE: join(work, 'ps.txt'),
-    ORCHESTRATOR_TRUST_FILE: join(work, 'trust.json'), ORCHESTRATOR_HOST_CLI: 'claude', ORCHESTRATOR_LOGIN_SHELL: '/bin/sh',
+    ORCHESTRATOR_TRUST_FILE: join(work, 'trust.json'), ORCHESTRATOR_HOST_CLI: 'hostcli', ORCHESTRATOR_LOGIN_SHELL: '/bin/sh',
     ORCHESTRATOR_SELF_TTY: CALLER, ORCHESTRATOR_SELF_ID: 'S-ME', ORCHESTRATOR_BACKEND: 'api',
     TMUX_TMPDIR: join(work, 'tmux'), ORCHESTRATOR_TEST_TMUX_ROOT: work, PYTHONPATH: HERE, ORCHESTRATOR_ADAPTER_NODE: process.execPath,
   }
@@ -57,29 +59,41 @@ function spawnAuditor(placed: 'window' | 'home', words: readonly string[], ps: r
 }
 
 const AUDITOR = ['--auditor', '--trust', '--title', 'Audit: tm']
-const orchestrator = (tty: string, name = 'Orch: belt'): string => `${tty} claude --name ${name}`
+const orchestrator = (tty: string, name = 'Orch: belt'): string => `${tty} hostcli --name ${name}`
 
 describe('the watch an auditor\'s spawn records', () => {
   it('names the caller\'s orchestration, without its reference, for a window of its home', () => {
     const read = spawnAuditor('window', AUDITOR, [orchestrator(CALLER, 'Orch: belt [a1b2c3]')])
-    assert.deepEqual(read(HOST), { tty: HOST, audited: 'Orch: belt' })
+    assert.deepEqual(read(HOST), { tty: HOST, audited: 'Orch: belt', auditor: 'Audit: tm' })
   })
 
   it('is keyed by the host\'s tty, never by the tab\'s that shows a home of its own', () => {
     const read = spawnAuditor('home', AUDITOR, [orchestrator(CALLER)])
-    assert.deepEqual(read(HOST), { tty: HOST, audited: 'Orch: belt' })
+    assert.deepEqual(read(HOST), { tty: HOST, audited: 'Orch: belt', auditor: 'Audit: tm' })
     assert.equal(read(TAB), undefined)
   })
 
   it('reads the orchestrator on the tty --of names, not the caller\'s', () => {
     const read = spawnAuditor('window', [...AUDITOR, '--of', '/dev/ttys555'], [orchestrator(CALLER, 'Coord: general'), orchestrator('/dev/ttys555', 'Orch: hull')])
-    assert.deepEqual(read(HOST), { tty: HOST, audited: 'Orch: hull' })
+    assert.deepEqual(read(HOST), { tty: HOST, audited: 'Orch: hull', auditor: 'Audit: tm' })
   })
 
   it('watches nothing where no orchestrator runs, and replaces what an earlier audit left on the tty', () => {
     const earlier = { ttys960: { tty: HOST, audited: 'Orch: former', stopped: '2026-11-30T10:00:00.000Z' } }
     const read = spawnAuditor('window', AUDITOR, [orchestrator(CALLER, 'Agent: belt-p3')], earlier)
     assert.deepEqual(read(HOST), { tty: HOST })
+  })
+
+  it('keeps the operator\'s stop when the auditor\'s session is resumed, on whatever tty, and takes no other auditor\'s', () => {
+    const resumed = [...AUDITOR, '--of', '/dev/ttys555', '--resume', 's-aud']
+    const woken = [orchestrator(CALLER, 'Coord: general'), orchestrator('/dev/ttys555')]
+    const stop = '2026-12-01T09:00:00.000Z'
+    const earlier = { ttys930: { tty: '/dev/ttys930', audited: 'Orch: belt', auditor: 'Audit: tm', stopped: stop }, ttys931: { tty: '/dev/ttys931', audited: 'Orch: belt', auditor: 'Audit: other' } }
+    assert.deepEqual(spawnAuditor('window', resumed, woken, earlier)(HOST), { tty: HOST, audited: 'Orch: belt', auditor: 'Audit: tm', stopped: stop })
+    // A fresh audit of the same name starts watching; another auditor's stop, or another orchestrator's, is not its own.
+    assert.deepEqual(spawnAuditor('window', AUDITOR, [orchestrator(CALLER)], earlier)(HOST), { tty: HOST, audited: 'Orch: belt', auditor: 'Audit: tm' })
+    const others = { ttys930: { tty: '/dev/ttys930', audited: 'Orch: belt', auditor: 'Audit: other', stopped: stop }, ttys931: { tty: '/dev/ttys931', audited: 'Orch: hull', auditor: 'Audit: tm', stopped: stop } }
+    assert.deepEqual(spawnAuditor('window', resumed, woken, others)(HOST), { tty: HOST, audited: 'Orch: belt', auditor: 'Audit: tm' })
   })
 
   it('goes to an auditor\'s successor from its predecessor\'s record, the operator\'s stop with it', () => {
