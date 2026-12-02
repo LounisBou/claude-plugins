@@ -119,11 +119,11 @@ dispatch-record.sh surface <record> <id> --ui <owner/repo>#<n>|--minor <reason>|
 dispatch-record.sh audit <record> <id> --head <sha> --images <n> [--defect "<text>"]...  # the screenshots agent's audit of the images on a --ui pull request, read by ready
 dispatch-record.sh ready <record> <id> --head <sha>  # refuses a row with no surface, or a --ui pull request with no image or audit
 dispatch-record.sh close <record> <id> --verdict approved
-dispatch-record.sh cost <record> <id> --session <session id>         # after each session of the dispatch ends
+dispatch-record.sh cost <record> <id> --session <session id>         # by hand, a session no close wrote
 dispatch-record.sh summary <record>
 ```
 
-`review` records the head it read, and `--norms` only when a norms check ran (`tool`) or the project ships none (`none`). `fixed` records the correction round (rounds: `review-thresholds.md`, « Thresholds a verdict never crosses ») at the head its reader verified; with no review on the row, or a second time, it replaces the recorded correction and warns. `ready` is the pre-check of what the github ready gate does not read, the surface and the screenshots' audit, never the ready. `cost` adds a session's measured cost to the row once that session ends — its id is the one the spawn verified — so a dispatch's corrective rounds count in what it cost; a model with no price marks the row `cost_incomplete`.
+`review` records the head it read, and `--norms` only when a norms check ran (`tool`) or the project ships none (`none`). `fixed` records the correction round (rounds: `review-thresholds.md`, « Thresholds a verdict never crosses ») at the head its reader verified; with no review on the row, or a second time, it replaces the recorded correction and warns. `ready` is the pre-check of what the github ready gate does not read, the surface and the screenshots' audit, never the ready. The launcher's `close` and `rotate` write each worker's measured cost on its brief's row; a model with no price marks the row `cost_incomplete`.
 
 The summary groups rows by class and pair, with `cost_avg=<usd>` over the closed rows whose cost is complete, and prints `frozen=<class>` and `promote=<class> <pair>` for the explorations above.
 

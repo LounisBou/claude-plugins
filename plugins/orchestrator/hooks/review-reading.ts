@@ -19,6 +19,12 @@ export function readingOf(text: string): Reading | null {
   return { project, pr: Number(delivery[1]), head: (delivery[2] ?? '').toLowerCase() }
 }
 
+/**
+ * The row of the dispatch record a review session's cost goes on, as `review-brief.sh --row` writes it. Not a
+ * line `rowOfBrief` reads: the session reads the row's pull request and owns no row.
+ */
+export const costRowOf = (text: string): string | undefined => /^Cost row: ([1-9][0-9]*)$/m.exec(text)?.[1]
+
 /** Whether a reading is the round's: its project is the repository's name, its pull request and its head, a prefix of the verdict's. */
 export const isRound = (read: Reading, round: Round): boolean =>
   read.project.toLowerCase() === (round.repo.split('/').at(-1) ?? '').toLowerCase() && read.pr === round.pr && round.head.toLowerCase().startsWith(read.head)

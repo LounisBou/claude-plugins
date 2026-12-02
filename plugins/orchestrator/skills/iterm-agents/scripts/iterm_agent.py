@@ -2157,15 +2157,20 @@ class path_lock:
 CHAINS_WRITER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chains.ts")
 
 
-def node_answer(script, argv):
-    """What a script beside this file answers over the data root, `argv` its command and words: one
-    JSON object. The node is the one the entry ran on (ORCHESTRATOR_ADAPTER_NODE), else the first
-    on PATH. Raises when it did not answer."""
+def adapter_node():
+    """The node the adapter runs a script beside it on: the one the entry ran on
+    (ORCHESTRATOR_ADAPTER_NODE), else the first on PATH."""
     node = os.environ.get("ORCHESTRATOR_ADAPTER_NODE") or "node"
     if os.path.isabs(node) and not os.access(node, os.X_OK):
         # A versioned node a session was born with, removed by an upgrade since.
         node = "node"
-    done = subprocess.run([node, "--experimental-strip-types", "--no-warnings", script,
+    return node
+
+
+def node_answer(script, argv):
+    """What a script beside this file answers over the data root, `argv` its command and words: one
+    JSON object. Raises when it did not answer."""
+    done = subprocess.run([adapter_node(), "--experimental-strip-types", "--no-warnings", script,
                            argv[0], DATA_DIR] + [str(a) for a in argv[1:]],
                           capture_output=True, text=True, timeout=30)
     if done.returncode != 0:
@@ -5293,6 +5298,9 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False, tabless=F
     if not end_agents and home_agents("close", socket, listed[0]):
         return keep_home(tty, socket, listed)
     auditors = home_auditors("close", socket, listed[0])
+    # Whose costs the end of the server writes besides window 0's, the close's own: every
+    # worker it ends with it, read while their hosts run.
+    ended_with_it = [spender(cli_pid_on_tty(t), "") for index, t in listed[0] or [] if index != "0"]
     # Printed before the server is ended: once it is, nothing can list them again, and an end
     # that dies after the kill must not take the lines the wake resumes them from.
     for auditor in auditors:
@@ -5311,6 +5319,8 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False, tabless=F
     print("home: ended the server %s and its %d window(s)%s"
           % (socket, len(ttys), ", session %s" % session_id if session_id else ""))
     sys.stdout.flush()
+    for spent in filter(None, ended_with_it):
+        write_cost(spent)
 
 
 # --- his hold on a succession (hooks/succession-hold.ts, read by succession-state.ts) ---------
@@ -8662,6 +8672,8 @@ def cmd_close(args):
         read_order()
     # Read BEFORE the close: what the proof below is a proof ABOUT.
     was_running = host_cli_on(host_tty)
+    # Whose cost the proved close writes, for the same reason.
+    spent = spender(was_running, args.expect)
     # And the same for the checkout the session works in: once it is gone nothing says where.
     # A rotation keeps it without marking it: its replacement works there, and the sweep ends it as any.
     checkout = None
@@ -8723,6 +8735,8 @@ def cmd_close(args):
     if tail:
         print(tail)
     name_lingering(recorded)
+    if spent:
+        write_cost(spent)
     # The session's purpose is over and its process is proved gone: its checkout goes with
     # it, unless it holds work (`workspace.sh delete` refuses that, and says why), or is an
     # agent's clone, which a resume within the hour needs (`keeps_clone`).
@@ -8841,6 +8855,42 @@ def cmd_pair(_words):
     except PairUnreadable as exc:
         die("pair: %s" % exc)
     print("model=%s effort=%s" % (model, effort))
+
+
+ROW_COST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "row-cost.ts")
+# The close's own bound in the module is a minute: the measure of a session's cost stays under it.
+ROW_COST_TIMEOUT = 30
+
+
+def spender(pid, title):
+    """`(session id, name, brief)` of the host `pid`, or None when it registered no session or
+    carries no name. The name is the host's, else `title`; the brief the one it was launched on
+    (ORCHESTRATOR_BRIEF), "" when it exports none, a resumed worker's."""
+    record = host_registry(pid) or {}
+    sid = record.get("sessionId")
+    if not isinstance(sid, str) or not sid:
+        return None
+    brief = next((v.partition("=")[2] for v in host_environment(pid) or []
+                  if v.startswith("ORCHESTRATOR_BRIEF=")), "")
+    name = record.get("name") or title
+    return (sid, str(name), brief) if name else None
+
+
+def write_cost(spent):
+    """The closed session's cost written on its row (row-cost.ts). The session is closed: what
+    cannot be written is said, and the close stands."""
+    try:
+        done = subprocess.run([adapter_node(), "--experimental-strip-types", "--no-warnings",
+                               ROW_COST] + list(spent),
+                              capture_output=True, text=True, timeout=ROW_COST_TIMEOUT)
+        sys.stderr.write(done.stderr)
+        if done.returncode != 0:
+            print("close: warning: the cost of %s (session %s) is not written: %s exited %d"
+                  % (spent[1], spent[0], os.path.basename(ROW_COST), done.returncode),
+                  file=sys.stderr)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print("close: warning: the cost of %s (session %s) is not written: %s"
+              % (spent[1], spent[0], exc), file=sys.stderr)
 
 
 def close_refusals(what, tty, expect):
