@@ -155,6 +155,16 @@ test('the wake names the orchestrator, every finding, and asks that each be sent
   for (const part of ['[module]', 'Orch: billing', 'first one', 'second one', 'in this turn']) expect(text).toContain(part)
 })
 
+test('a wait whose line is cut still ends with its deadline; one whose line holds it says it once', () => {
+  const long = `background work — wakes: bash plugins/orchestrator/tests/run-tests.sh > suite4.log 2>&1; ${'x'.repeat(160)} — until 2026-12-02T16:35:24Z`
+  const short = 'background work — wakes: the suite — until 2026-12-02T16:35:24Z'
+  const lineOf = (blocks: string): string => wakeText('Orch: billing', [], [{ name: 'Work: one', status: null, waiting: 'waiting', blocks }]).split('\n').at(-1)!
+  expect(lineOf(long)).toContain('wait declared waiting: background work — wakes:')
+  expect(lineOf(long).endsWith(' — until 2026-12-02T16:35:24Z')).toBe(true)
+  expect(lineOf(short).split('until').length).toBe(2)
+  expect(lineOf('the merge').endsWith(': the merge')).toBe(true)
+})
+
 test('what was told and first seen reads back; anything else reads as nothing', () => {
   expect(parseMemory(JSON.stringify({ told: { a: 1, b: 'x' }, seen: { c: 2 } }))).toEqual({ told: { a: 1 }, seen: { c: 2 } })
   for (const text of ['', 'no json', '[]', '{"told":3}']) expect(parseMemory(text)).toEqual({ told: {}, seen: {} })

@@ -5,7 +5,7 @@
 // said once by its key, then again at each REMIND_MS while it stands, but a merged fix and a rest,
 // said once. Every wake ends with the state of each session of the audited orchestration.
 import { atWord, isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
-import { orchestrationOf } from './stop-gate.ts'
+import { instantOf, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
 
@@ -153,7 +153,10 @@ function stateLine(session: SessionState, now: number): string {
   const since = Date.parse(session.waiting_since ?? '')
   const wait = `wait declared ${session.waiting}${Number.isNaN(since) ? '' : ` for ${span(now - since)}`}`
   const blocks = atWord(session.blocks ?? '', BLOCKS_MAX)
-  return `${name}: ${state}, ${wait}${blocks === '' ? '.' : `: ${blocks}`}`
+  // The deadline ends the wait's line: a cut that drops it gives it back, since a wait read without it cannot be judged.
+  const deadline = waitDeadline(session.blocks ?? '')
+  const until = deadline === undefined || blocks.includes(instantOf(deadline)) ? '' : ` — until ${instantOf(deadline)}`
+  return `${name}: ${state}, ${wait}${blocks === '' ? '.' : `: ${blocks}${until}`}`
 }
 
 /** `sessions`: null when one of them could not be read, said so rather than part of them given. */
