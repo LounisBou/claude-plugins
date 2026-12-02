@@ -139,8 +139,8 @@ test('the new lines are those after the last screen, a cleared screen is new as 
 })
 
 test('while a program runs in the pane the session is woken at its end, at a long stillness, at a prompt it knows, or at the long bound', async () => {
-  expect(['zsh', '-zsh', 'bash', 'fish', ''].map(runs)).toEqual([false, false, false, false, false])
-  expect(['make', 'ssh', 'python3.12', 'top'].map(runs)).toEqual([true, true, true, true])
+  expect(['zsh', '-zsh', 'bash', 'fish', '', 'ssh', 'mosh-client'].map(runs)).toEqual([false, false, false, false, false, false, false])
+  expect(['make', 'python3.12', 'top'].map(runs)).toEqual([true, true, true])
   let screen = '$ '
   let front = 'zsh'
   const sent: string[] = []
@@ -155,17 +155,17 @@ test('while a program runs in the pane the session is woken at its end, at a lon
   front = 'zsh'
   expect([await watchTick(dollar, watch, 12000), await watchTick(dollar, watch, 15000)]).toEqual(['quiet', 'sent'])
   expect(sent[0]!.split('\n').slice(1)).toEqual(['$ make', 'compiling a', 'done', '$'])
-  // A remote shell: its first prompt is not known, so its screen is sent after the long stillness.
+  // An ssh is followed as a shell (his words, 2026-12-02): its login is sent at the first still
+  // reading, with no long stillness, and so is each remote command.
   screen += 'ssh box\nWelcome\nbox% '
   front = 'ssh'
   const first = 18000
-  expect(await watchTick(dollar, watch, first)).toBe('quiet')
-  expect(await watchTick(dollar, watch, first + WATCH_RUNNING_STILL_MS - 3000)).toBe('quiet')
-  expect(await watchTick(dollar, watch, first + WATCH_RUNNING_STILL_MS)).toBe('sent')
-  // That prompt come back after a remote command: sent at the first still reading, as a local one.
+  expect([await watchTick(dollar, watch, first), await watchTick(dollar, watch, first + 3000)]).toEqual(['quiet', 'sent'])
+  expect(sent[1]!.split('\n').slice(1)).toEqual(['$ ssh box', 'Welcome', 'box%'])
+  // A remote command ends at the prompt a message ended on: sent at the reading that finds it.
   screen += 'uname\nLinux\nbox% '
   const second = first + 60000
-  expect([await watchTick(dollar, watch, second), await watchTick(dollar, watch, second + 3000)]).toEqual(['quiet', 'sent'])
+  expect(await watchTick(dollar, watch, second)).toBe('sent')
   expect(sent[2]!.split('\n').slice(1)).toEqual(['box% uname', 'Linux', 'box%'])
   // A screen that never stands still under a program is sent at the long bound only.
   front = 'top'
