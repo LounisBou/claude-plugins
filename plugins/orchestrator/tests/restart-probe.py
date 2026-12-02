@@ -321,7 +321,7 @@ class Worker:
         if scenario == "window":
             scenario = "ok"
             second = restart()
-        return restart(run=folder)[0]
+        return restart(*["--from-fleet"] * bool(self.request["options"].get("from_fleet")), run=folder)[0]
 
 
 class Interrupted:
@@ -350,7 +350,12 @@ ia.app_pid = lambda: next((p for p in (APP, NEW_APP) if p in alive), "")
 ia.kernel_procargs = lambda pid: (None, None) if scenario == "deaf-unread" and pid in ("5001", "5002") else \
     ([HOST], json.loads(os.environ["ORCHESTRATOR_HOST_ENV"])
      + (["SSH_CONNECTION=10.0.0.2 50000 10.0.0.1 22"] if pid == "5" + VIEW[-3:] and scenario != "view-local-old" else []))
-ia.self_tty = lambda: "/dev/ttys999" if scenario in ("stranger", "run-stranger") else "/dev/ttys031"
+# ssh, ssh-bare, ssh-tab: a line of another machine (no tty above it, ssh-tab a session's of this one).
+ia.self_tty = lambda: None if scenario in ("ssh", "ssh-bare") else \
+    "/dev/ttys999" if scenario in ("stranger", "run-stranger", "ssh-tab", "on-stranger") else "/dev/ttys031"
+os.environ.pop("SSH_CONNECTION", None)
+if scenario.startswith("ssh"):
+    os.environ["SSH_CONNECTION"] = "10.0.0.2 50000 10.0.0.1 22"
 ia.registered_coord_on = lambda tty: "Coord: c" if tty == "/dev/ttys031" else None
 ia.host_cli_on = lambda tty: next((p for p, t in hosts.items() if t == tty and p in alive), None)
 
@@ -432,7 +437,9 @@ def restart(*words, run=""):
     out, err, code = io.StringIO(), io.StringIO(), 0
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            r.main(ia, ia.args_of("restart", {"check": "--check" in words, "run": run}))
+            r.main(ia, ia.args_of("restart", {"check": "--check" in words, "run": run,
+                                              "from_fleet": "--from-fleet" in words,
+                                              "on": "mini" if "--on" in words else ""}))
     except SystemExit as exc:
         code = exc.code or 0
     return code, out.getvalue(), err.getvalue()
@@ -526,7 +533,13 @@ if scenario == "dispatch":
                                   step("home-release", True), step("verify", True),
                                   step("spawn", False), step("close", True, dry=True)]))
     sys.exit()
-code, out, err = restart(run=placed()) if scenario.startswith("run-") else restart(*sys.argv[4:])
+if scenario.startswith("on"):
+    # The fleet's file and a deployed launcher; the ssh line is recorded, never run.
+    ia.write_json(os.path.join(ia.STATE_DIR, "remote-machines.json"), {"version": 1, "machines": {"mini": "u@10.0.0.9"}})
+    ia.LAUNCHER_SH = "/Users/x/.claude/deploys/m/abc123/plugins/orchestrator/skills/iterm-agents/scripts/iterm-agent.sh"
+    r.subprocess = type("Ssh", (), {"call": staticmethod(lambda argv: acts.append(" ".join(argv[-2:])) or 0)})()
+code, out, err = restart(run=placed()) if scenario.startswith("run-") else restart(
+    *sys.argv[4:] + ["--from-fleet"] * (scenario in ("ssh", "ssh-tab")) + ["--on"] * scenario.startswith("on"))
 if scenario.startswith(("interrupted", "half", "no-start", "stale")):
     print("first=%s|%s|%s" % (code, ",".join(acts), "+".join(s for s in sorted(servers) if servers[s]["armed"] == "on")))
     if not scenario.startswith("interrupted"):

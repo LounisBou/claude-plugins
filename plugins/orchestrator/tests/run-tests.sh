@@ -12859,6 +12859,13 @@ for refusal in "stranger|only the registered coordinator" "no-restore|set not to
   check "a restart is refused (${refusal%%|*}), and nothing is done" "1||orch-a+orch-b|1" \
     "$(sfield "$res" exit)|$(sfield "$res" acts)|$(sfield "$res" armed)|$(printf '%s' "$res" | tr '~' '\n' | grep -c "${refusal#*|}")"
 done
+# The coordinator restarts a machine of its fleet over ssh; there, a line of no session is that call.
+fleet=""
+for from in on on-stranger ssh ssh-bare ssh-tab; do
+  res=$(restarted "$from"); fleet="$fleet$(sfield "$res" exit) $(sfield "$res" acts);"
+done
+check "the coordinator's restart --on is sent over ssh, restarts there, and any other caller is refused" \
+  "0 u@10.0.0.9 zsh -lc 'bash ~/.claude/deploys/m/current/plugins/orchestrator/skills/iterm-agents/scripts/iterm-agent.sh restart --from-fleet';1 ;0 disarm orch-a,disarm orch-b,kill 100 armed=,open,arm orch-a,arm orch-b;1 ;1 ;" "$fleet"
 res=$(restarted refused)
 check "a server that cannot be disarmed stops the run before the stop, the others armed again" "1|0|orch-a+orch-b|$RALL" \
   "$(sfield "$res" exit)|$(sfield "$res" acts | grep -c kill)|$(sfield "$res" armed)|$(sfield "$res" alive)"

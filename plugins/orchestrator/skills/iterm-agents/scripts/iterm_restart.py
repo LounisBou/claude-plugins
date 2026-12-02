@@ -20,6 +20,10 @@ import time
 ia = None
 STOP_WAIT, OPEN_WAIT, API_WAIT, TABS_WAIT, TITLE_WAIT, WORK_WAIT = 10, 20, 60, 30, 10, 120
 SERVER_COMMAND = re.compile(r"^/.*/iTermServer-\S+( |\Z)")
+# An ssh destination as the views take one (remote-view.ts DEST_SHAPE): never read as an option.
+DEST_SHAPE = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*\Z")
+SSH_OPTIONS = ("BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no", "ClearAllForwardings=yes",
+               "ServerAliveInterval=30", "ServerAliveCountMax=3")
 
 
 class Stop(Exception):
@@ -560,11 +564,36 @@ def under_way(state):
     return bool(state and not state["closed"] and state.get("worker") and not ia.process_gone(*state["worker"]))
 
 
+def on_machine(machine, check):
+    """`restart --on <machine>`: the restart run over ssh by the deployed launcher of a machine of
+    the fleet (remote-machines.json), its output and exit code this command's."""
+    try:
+        with open(os.path.join(ia.STATE_DIR, "remote-machines.json"), encoding="utf-8") as fh:
+            dest = json.load(fh)["machines"][machine]
+    except (OSError, ValueError, KeyError, TypeError):
+        dest = None
+    if not isinstance(dest, str) or not DEST_SHAPE.match(dest):
+        ia.die("restart: refused: remote-machines.json gives no ssh destination for %s" % machine)
+    # The same deploy cache under that machine's home, at the commit installed there.
+    deployed = re.search(r"/(\.claude[^/]*/deploys/[^/]+)/[^/]+(/plugins/.*)\Z", ia.LAUNCHER_SH)
+    if not deployed:
+        ia.die("restart: refused: --on is run by a deployed launcher, and this one is not")
+    line = "bash ~/%s/current%s restart --from-fleet%s" % (*deployed.groups(), " --check" if check else "")
+    options = [word for option in SSH_OPTIONS for word in ("-o", option)]
+    # A login shell, for the PATH that holds tmux.
+    return subprocess.call(["/usr/bin/ssh", *options, dest, "zsh -lc %s" % ia.shq(line)])
+
+
 def main(launcher, args):
     global ia
     ia = launcher
-    if not ia.registered_coord_on(ia.self_tty() or ""):
+    # `--on` of another machine's coordinator arrives over ssh, with no tty above it: every session
+    # of this machine has one.
+    from_fleet = args.from_fleet and not args.on and os.environ.get("SSH_CONNECTION") and not ia.self_tty()
+    if not (from_fleet or ia.registered_coord_on(ia.self_tty() or "")):
         ia.die("restart: refused: only the registered coordinator restarts iTerm2")
+    if args.on:
+        sys.exit(on_machine(args.on, args.check))
     if args.run:
         state, parent = own_state(args.run), str(os.getppid())
         if not state or state.get("worker") != [parent, (ia.process_state(parent) or [""])[0]]:
@@ -597,7 +626,7 @@ def main(launcher, args):
     if raced:
         ia.die("restart: refused: a restart is under way, started since this one read the machine")
     with open(os.path.join(folder, "log"), "a") as log:
-        request = json.dumps(ia.request_of("restart", run=folder))
+        request = json.dumps(ia.request_of("restart", run=folder, from_fleet=args.from_fleet))
         code = subprocess.Popen([sys.executable, os.path.abspath(ia.__file__), "--request", request],
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True).wait()
     with contextlib.suppress(OSError), open(os.path.join(folder, "report.md"), encoding="utf-8") as fh:
