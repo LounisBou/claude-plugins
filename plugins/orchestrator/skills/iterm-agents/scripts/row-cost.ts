@@ -61,8 +61,11 @@ export async function recordCost(closed: Closed, deps: CostDeps): Promise<void> 
   if (text === null) return deps.say(`${unwritten}: its brief ${brief} cannot be read`)
   const row = rowOfBrief(text) ?? costRowOf(text)
   if (row === undefined) return
-  const records = deps.list(dirname(brief)).filter(name => name.endsWith('.jsonl') && !name.endsWith('.archive.jsonl'))
-    .map(name => join(dirname(brief), name)).filter(path => holdsRow(deps.read(path) ?? '', Number(row)))
+  // The record beside the brief, else in its parent: an orchestration may keep its briefs in a directory of their own.
+  const holding = (dir: string): string[] => deps.list(dir).filter(name => name.endsWith('.jsonl') && !name.endsWith('.archive.jsonl'))
+    .map(name => join(dir, name)).filter(path => holdsRow(deps.read(path) ?? '', Number(row)))
+  const beside = holding(dirname(brief))
+  const records = beside.length > 0 ? beside : holding(dirname(dirname(brief)))
   const [record] = records
   if (record === undefined || records.length > 1) {
     return deps.say(`${unwritten}: ${record === undefined ? `no dispatch record beside ${brief} holds row ${row}` : `row ${row} is in ${records.join(', ')}`}`)

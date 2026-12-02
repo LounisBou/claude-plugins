@@ -6,7 +6,7 @@ import { expect, test } from 'claude-code/testing'
 import { hostOf } from '../../core/capture.ts'
 import { DATA_ROOT_FILE } from '../../core/orchestration.ts'
 import { writeMeasure } from '../gauge.ts'
-import { briefRowOf } from '../ledger.ts'
+import { briefRowOf, costRowOf } from '../ledger.ts'
 import { dataDir, logLine, moduleDir, stateDir } from '../module-io.ts'
 import { coordinatorRuns, deleteSession, reportGate, writeDeck, writeSession } from '../supervision.ts'
 import { holdsRecord } from '../wait.ts'
@@ -129,6 +129,20 @@ test('an agent\'s launch file is read under the protected root: one planted in t
   files.set(`${PROTECTED}/prompts/${name}`, launch('/b/real.md'))
   files.set('/b/real.md', row(57))
   expect(await briefRowOf(hostOver(files).$, 'Agent: a')).toEqual({ row: 57, dir: '/b' })
+})
+
+test('a review brief\'s cost row is its row, and its cost goes on the record beside the brief, else in its parent', async () => {
+  const name = 'launch-Review--1014-merge-1700000000000.sh'
+  const files = new Map([
+    [`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)],
+    [`${PROTECTED}/prompts/${name}`, '#!/bin/sh\nexport ORCHESTRATOR_BRIEF=/o/briefs/review-1014-m1.md && run\n'],
+    ['/o/briefs/review-1014-m1.md', '# t — review: x\nCost row: 163\n\nYou are the REVIEW worker for this round.\n'],
+  ])
+  const { $ } = hostOver(files)
+  expect(await briefRowOf($, 'Review: 1014 merge')).toEqual({ row: 163, dir: '/o/briefs' })
+  const record = { path: '/o/dispatch.jsonl', text: '{"id":163,"state":"open"}\n' }
+  expect(await costRowOf($, 'Review: 1014 merge', [record])).toEqual({ record: '/o/dispatch.jsonl', row: 163 })
+  expect(await costRowOf($, 'Review: 1014 merge', [{ path: '/elsewhere/dispatch.jsonl', text: record.text }])).toBeUndefined()
 })
 
 test('a holder\'s to-do list is read under the data root, never one left on the protected root', async () => {
