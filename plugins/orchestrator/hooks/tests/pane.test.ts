@@ -12,7 +12,7 @@
 import { expect, test, type Reply } from 'claude-code/testing'
 import { capture, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type FsEntry, type Host, type Noun, type On, type ProcessRunInit, type UiElements } from '../../core/host.ts'
-import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
+import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, registerStartState, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
 import { askedInTurn, readAsked, settle } from '../question.ts'
 import { receiveAsked, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_BOUND_MS, PULL_COMMAND } from '../remote-pull.ts'
@@ -2342,6 +2342,21 @@ test('a reload\'s start takes a shown pane back, drawn with no turn after it; a 
   expect(closed.timers).toEqual([])
 })
 
+// A `--resume` with no prompt takes no turn: the pane its role left open is put back at the start.
+test('a start with the role\'s pane kept open and none shown opens it, once, with no turn; a role that closed it gets none', async () => {
+  const fx = coordinatorSession()
+  fx.files.set(KEPT_OPEN, 'open\n')
+  mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  expect(fx.opened.length).toBe(1)
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  expect(fx.timers.map(t => t.ms)).toEqual([2000])
+  const left = coordinatorSession()
+  mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](left.dollar, startEvent, (x: unknown) => x)
+  expect(left.opened).toEqual([])
+})
+
 test('the record\'s removal is said, and nothing writes it again for a pane closed or for an orchestrator\'s', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = coordinatorSession()
@@ -2912,6 +2927,22 @@ test('a question asked with ask moved to a successor by its name alone is drawn 
   expect(texts(tree)).toContain('Orch: belt-2 · orchestrator · box-1')
   const read = JSON.parse(String(fx.files.get(`${ROUND}/${moved.id}.json`)))
   expect([read.sender.session, read.status, read.seq]).toEqual(['s-two', 'open', 3])
+})
+
+// An answer given while its asker slept (a pause) is sent by name to no session and fails: the session
+// of that name that wakes takes the entry and the answer reaches it.
+test('an answer to a question asked with ask held by name, whose send failed, is sent to the session of that name that runs', async () => {
+  const at = '2026-12-02T20:36:29.648Z'
+  const held = askedObject('', 'Orch: belt-2', '2026-11-04T17:10:00.000Z', {
+    id: 'q-held-1', movedFrom: 's-old', seq: 3, status: 'answered', answer: { text: 'A', by: 'coordinator', at, settler: 'Coord: main' },
+    delivery: { state: 'failed', at, attempts: 1, reason: "No agent named 'Orch: belt-2' is reachable." },
+  })
+  const { fx, sent, render, stored } = await askingPane([held as unknown as RoundEntry])
+  fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ pid: 777, sessionId: 's-two', name: 'Orch: belt-2' }))
+  await render()
+  expect(sent).toEqual([{ to: { sessionId: 's-two' }, text: `[module] The operator answered your question q-held-1 « merge order » (blocks: acme/app#1) through Coord: main at ${at} — A` }])
+  const read = stored('q-held-1') as unknown as { sender: { session: string }; delivery: { state: string } }
+  expect([read.sender.session, read.delivery.state]).toEqual(['s-two', 'delivered'])
 })
 
 test('a question asked with ask moved to a successor by its name alone is withdrawn once no session of that name runs', async () => {
@@ -3807,6 +3838,25 @@ test('a short question is one, though a stored question holds its words', () => 
   expect(proseQuestions('_Question_ : On merge ?', ['Le build est vert. On merge ?'])).toEqual([])
 })
 
+test('only the last paragraph of an answer asks the operator: a question of an earlier one reports', () => {
+  expect(proseQuestions('Voulez-vous continuer ? Je lance sinon.')).toEqual(['Voulez-vous continuer ?'])
+  expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Il attend.\n\nJe tranche.')).toEqual([])
+  expect(proseQuestions('Le build est vert.\n\nVoulez-vous continuer ? On merge ?')).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
+})
+
+test('a worker\'s prose question never reaches the operator\'s pane', async () => {
+  const raised = async (launchName: string): Promise<unknown> => {
+    const chains = composedChains()
+    const fx = fakeDollar({ launchName })
+    const file = SESSIONS.replace('/sessions', '/shown/s-one')
+    await drive(chains, 'turn.start', fx.dollar, { turnId: 't', text: '' })
+    await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, answer: 'Puis-je éditer les assertions ?' })
+    return JSON.parse(String(fx.files.get(file) ?? '{}')).prose
+  }
+  expect(await raised('Work: leak')).toBeUndefined()
+  expect(await raised('Orch: phase-3')).toEqual([expect.objectContaining({ text: 'Puis-je éditer les assertions ?' })])
+})
+
 test('a turn end that runs after the next turn started notes no wait, and still replaces what its own ask replaced', async () => {
   const chains = composedChains()
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })
@@ -3854,4 +3904,18 @@ test('a coordinator\'s pane draws an auditor\'s prose question, and what an orch
   expect(drawn).toContain('Nobody works — waiting on:')
   expect(drawn).toContain('Orch: a · Watch the CI run · no end announced')
   expect(drawn).toContain('Agent: s-1 · Run the whole suite · no end announced')
+})
+
+test('a coordinator\'s pane says a worker on a permission dialog in what its orchestration waits on', async () => {
+  const pane = fleet({ a: fleetRow('Orch: a'), 's-1': row({ name: 'Agent: s-1' }) }, { '901': 's-1' })
+  pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
+  pane.fx.files.set(`${PLAN2}/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'shell' }))
+  const since = '2026-12-02T15:26:00.000Z'
+  pane.fx.files.set(`${SESSIONS.replace('/sessions', '/shown')}/a`, JSON.stringify({ awaits: { since, on: 'Watch the CI run', until: null } }) + '\n')
+  pane.fx.files.set(`${SESSIONS.replace('/sessions', '/waits')}/s-1`, JSON.stringify({ name: 'Agent: s-1', pid: '901', waiting: 'operator', waiting_since: since, blocks: 'permission dialog: Bash ls', relayed: null }) + '\n')
+  await pane.open()
+  const drawn = shown(await pane.draw()).join('\n')
+  expect(drawn).toContain('Nobody works — waiting on:')
+  expect(drawn).toContain('Agent: s-1 · waiting for the operator since')
+  expect(drawn).toContain('— blocks: permission dialog: Bash ls')
 })

@@ -366,6 +366,28 @@ test("a worker's dialog pushes the operator's phone too, as it appears", async (
   expect(f.sent.length).toBe(1)
 })
 
+test("a worker's dialog holds its row waiting on the operator, with its command, until the call ends", async () => {
+  const d = disk(new Map([[`${STATE}/store/sessions/s-one`, JSON.stringify({ role: 'worker', name: AGENT, pid: '501', tty: '/dev/ttys005', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: true, updated_at: new Date().toISOString() })]]))
+  const f = fake()
+  f.parts = {
+    ...f.parts,
+    session: { id: async () => 's-one' },
+    fs: { ...d.fs, list: async () => [] },
+    process: { run: async (argv: readonly string[]) => (logLineOf(argv) !== null ? { exitCode: 0, stdout: '', stderr: '' } : lockRun(argv, d.files) ?? d.process.run(argv)) },
+    clock: { ...f.parts.clock, ...d.clock },
+    tool: { call: async () => ({ result: { pushSent: true } }) },
+  }
+  const waiting = () => JSON.parse(d.files.get(`${STATE}/store/waits/s-one`) ?? 'null')
+  const hooks = mounted()
+  await hooks.check(f, CHECK, ASK)
+  await hooks.request(f, REQUEST)
+  await later(50, null)
+  expect(waiting()).toMatchObject({ name: AGENT, waiting: 'operator', blocks: `permission dialog: Write ${FILE}` })
+  await hooks.call(f, CALL)
+  await later(50, null)
+  expect(waiting()).toMatchObject({ waiting: null })
+})
+
 test('a dialog still open past the busy bound is reminded once; one answered before its bound is reminded nothing', async () => {
   const hooks = mounted()
   const f = fake()

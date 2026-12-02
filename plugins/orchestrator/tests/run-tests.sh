@@ -4090,15 +4090,15 @@ check "--plan auto with a stale reading keeps the caller's plan" "1" \
 rm -f "$PLST/quota/acc1.json"
 check "--plan auto with a plan unread keeps the caller's plan" "1" \
   "$(plopn --plan auto | sed -n 's/^launch=//p' | grep -cF "export CLAUDE_CONFIG_DIR=$CRDCFG &&")"
-check "--plan 3 is refused, and so is --plan on an agent and an orchestrator's successor" "1|1|1|1" \
+check "--plan 3 is refused, and so is --plan on an agent, while an orchestrator's successor takes --plan" "1|1|0|1" \
   "$(plopn --plan 3 | grep -c -- '--plan is 1, 2 or auto')|$(opn 'Orch: gateway' --title 'Agent: a' --plan 2 | grep -c -- '--plan routes an orchestrator at its birth')|$(opn 'Orch: gateway' --successor --plan 2 | grep -c -- '--plan routes an orchestrator at its birth')|$(opn 'Orch: gateway' --title 'Agent: a' --plan 2 >/dev/null 2>&1; echo $?)"
 plrole() { HOME="$PLHOME" OPST="$PLST" opn "$@" --plan 2; }
 plon() { sed -n 's/^launch=//p' | grep -cF "export CLAUDE_CONFIG_DIR=$PLHOME/.claude-bis &&"; }
 check "--plan 2 routes an auditor, still left of its orchestrator, the coordinator's successor and an auditor's own" \
   "1|left|1|1" \
   "$(plrole 'Orch: gateway' --auditor --title 'Audit: a' | plon)|$(plrole 'Orch: gateway' --auditor --title 'Audit: a' | sed -n 's/^side=//p')|$(plrole 'Coord: ops' --coordinator-successor --title 'Coord: ops' | plon)|$(ORCHESTRATOR_AUDITOR=1 plrole 'Audit: a' --successor | plon)"
-check "an auditor's marker routes no other successor: the caller's name is read" "1|0" \
-  "$(ORCHESTRATOR_AUDITOR=1 plrole 'Orch: gateway' --successor | grep -c -- "--plan is not an orchestrator's successor's")|$(ORCHESTRATOR_AUDITOR=1 plrole 'Orch: gateway' --successor | grep -c '^launch=')"
+check "an auditor's marker does not make an orchestrator's successor an auditor's: its caller's name is read, and --plan routes it" "0|1" \
+  "$(ORCHESTRATOR_AUDITOR=1 plrole 'Orch: gateway' --successor | grep -c -- "spawn: refused: --plan")|$(ORCHESTRATOR_AUDITOR=1 plrole 'Orch: gateway' --successor | grep -c '^launch=')"
 # A move across plans is a wake with --plan: the sleeper's record names the plan it slept on, --plan
 # the one it wakes on, and the conversation of the former, which lives in that plan's directory, is
 # not resumed on the latter.

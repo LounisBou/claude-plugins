@@ -35,7 +35,7 @@ import {
 import { armInboxDue, closedWithOwnAnswer, resendReplies } from './remote-asked.ts'
 import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
-import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
+import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
@@ -528,6 +528,13 @@ export function restedKey(id: string): string {
   return `rested/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// The pause a session was asked for (`paused/<id>`: `{"at": ISO}`), written by its receive path when
+// the coordinator's word or its orchestrator's reaches it. Unlike the other keys it does not go with
+// the session's row: its end reads it, and the questions it holds by name read it after.
+export function pausedKey(id: string): string {
+  return `paused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 export function parseWaitRecord(text: string): WaitRecord | null {
   try {
     return waitRecordOf(JSON.parse(text))
@@ -961,6 +968,8 @@ export function agentPaneRows(agents: readonly AgentView[]): { label: string; na
       parts.push(`${agent.row.context_percent}%${past ? ' past the gate' : ''}`)
       const age = ageLabel(agent.row.updated_at, now)
       if (age !== null) parts.push(age)
+      const wait = waitLabel(agent.row)
+      if (wait !== null) parts.push(wait)
       return row(parts, (past ? GATE_URGENCY_FLOOR : 0) + agent.row.context_percent)
     })
     .sort((a, b) => b.urgency - a.urgency)
@@ -1000,7 +1009,14 @@ export function proseNotices(rows: readonly (SessionRow | null)[]): { head: stri
 async function agentViews($: Host<'env' | 'fs' | 'process'>, tty: string): Promise<AgentView[]> {
   const owner = await chainOwner($)
   if (!owner) return []
-  return (await chainAgents($, tty, owner)).map(({ name, status, row }) => ({ name, status, row }))
+  return (await withAgentWaits($, await chainAgents($, tty, owner))).map(({ name, status, row }) => ({ name, status, row }))
+}
+
+// Each agent's row with its wait: an agent parked on a permission dialog waits on the operator (permission-wait.ts).
+async function withAgentWaits<A extends { row: SessionRow | null; sessionId: string }>($: Host<'env' | 'fs'>, agents: readonly A[]): Promise<A[]> {
+  const store = await storeOf($)
+  return Promise.all(agents.map(async agent =>
+    ({ ...agent, row: agent.row && withWait(agent.row, String(await $.fs.read(`${store}/${waitKey(agent.sessionId)}`).catch(() => ''))) })))
 }
 
 // The pids on an agent's tty.
@@ -1080,7 +1096,7 @@ async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: Sessio
     const listed = await withDeadline(chainAgents($, tty, row.chain_owner ?? null, { config, pidsOn: pidsListed(table) }), await sideReadBoundMs($))
     if (!isDegradedPass(listed)) {
       agents = new Set(listed.map(agent => agent.sessionId)).size
-      views = listed
+      views = await withAgentWaits($, listed)
     }
   }
   return { ...await gapsLogged($, row, { account, agents }, seen), ...(views ? { views } : {}) }
@@ -1963,15 +1979,25 @@ async function clockNow($: Host<'clock'>): Promise<number> {
 // read judges no record dead, as the store's read keeps its rows. One moved by name alone that no
 // live record takes is closed (closeUnhosted). The answer is the entries' ids.
 async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, entries: readonly RoundEntry[], rows: Record<string, SessionRow>, alive: StoreRead['alive'], asked: ReadonlySet<string> = new Set()): Promise<Set<string>> {
-  const wanted = entries.filter(entry => entry.status === 'open' && entry.movedFrom && !entry.origin && !(entry.session !== '' && sessionKey(entry.session) in rows))
+  // Open, or answered while its asker was away and the send by name refused: both wait for the session of that name.
+  const wanted = entries.filter(entry => (entry.status === 'open' || (entry.status === 'answered' && entry.session === '' && entry.delivery?.state === 'failed')) && entry.movedFrom && !entry.origin && !(entry.session !== '' && sessionKey(entry.session) in rows))
   const hosted = new Set<string>()
   if (wanted.length === 0) return hosted
   // A question asked with `ask` moved by name alone takes the session of the record that hosts it.
   const named = new Map<string, string>()
   const sessionOf = new Map<string, string>()
+  // A paused session wakes as the session it was (the host resumes its id): its own record takes
+  // what it held, which a successor's never does.
+  const pausedAt = new Map<string, number>()
+  for (const entry of wanted) {
+    if (entry.session !== '' || !entry.movedFrom || pausedAt.has(entry.movedFrom)) continue
+    const read = parseJson(String(await $.fs.read(`${await storeOf($)}/${pausedKey(entry.movedFrom)}`).catch(() => '')))
+    const at = isRecord(read) ? Date.parse(String(read['at'])) : NaN
+    if (Number.isFinite(at)) pausedAt.set(entry.movedFrom, at)
+  }
   const takes = (entry: RoundEntry, record: RegistryRecord) => entry.session !== ''
     ? record.sessionId === entry.session
-    : record.name === entry.from && record.sessionId !== entry.movedFrom
+    : record.name === entry.from && (record.sessionId !== entry.movedFrom || pausedAt.has(entry.movedFrom))
   const dir = `${await configDir($)}/sessions`
   const pids = new Map<string, string[]>()
   const listed: { name: string; kind: string }[] | null = await $.fs.list(dir).catch(() => null)
@@ -1996,11 +2022,47 @@ async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   }
   try {
     await nameMovedAsked($, named)
+    await deliverHeldAnswers($, named)
   } catch (err) {
     await logLine($, 'supervision', `round: ${messageOf(err)}`)
   }
-  if (listed !== null) await closeUnhosted($, wanted.filter(entry => entry.session === '' && !hosted.has(entry.id)), asked)
+  if (listed !== null) {
+    // Left open meanwhile: a session asked to pause, until the coordinator records it sleeping
+    // (PAUSE_HOLD_MS) and for as long as that record lists it, or one of its auditors, by name.
+    const sleeping = await sleepingNames($)
+    const waiting = (entry: RoundEntry) => sleeping.has(withoutReference(entry.from)) || Date.now() - (pausedAt.get(entry.movedFrom ?? '') ?? -Infinity) < PAUSE_HOLD_MS
+    await closeUnhosted($, wanted.filter(entry => entry.status === 'open' && entry.session === '' && !hosted.has(entry.id) && !waiting(entry)), asked)
+  }
   return hosted
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+// A name without the reference the host appends to it (« Orch: belt [abc] » is « Orch: belt »).
+function withoutReference(name: string): string {
+  return name.replace(REFERENCED, '')
+}
+
+// The names the coordinator's sleeping record lists, orchestrators and their auditors, without their
+// references. A record that cannot be read lists none: a pause held on it alone is withdrawn once
+// PAUSE_HOLD_MS is past.
+async function sleepingNames($: Host<'env' | 'fs'>): Promise<Set<string>> {
+  const names = new Set<string>()
+  const all = parseJson(String(await $.fs.read(`${await stateDir($)}/sleeping.json`).catch(() => '')))
+  for (const one of Array.isArray(all) ? all : []) {
+    if (!isRecord(one)) continue
+    if (typeof one['name'] === 'string') names.add(withoutReference(one['name']))
+    for (const auditor of Array.isArray(one['auditors']) ? one['auditors'] : []) {
+      if (isRecord(auditor) && typeof auditor['name'] === 'string') names.add(withoutReference(auditor['name']))
+    }
+  }
+  return names
 }
 
 // The entries moved to a successor by its name alone that no session of that name runs: no
@@ -2287,7 +2349,8 @@ export function registerPaneTool(on: On<Held>): void {
 // it: a session that takes no turn (a `--resume` that is only re-homed) shows its state all the
 // same, never an empty tab. Only a window that shows none is written: a reload (the host's
 // session.start fires at one too) in the middle of a turn keeps its `busy`, and a window a pull
-// request's read put at `review` or `over` keeps that. Mounted beside the supervision like the wake and the pane's tool, whose
+// request's read put at `review` or `over` keeps that. The role's pane it left open is put back too (restorePane), the
+// session taking no turn. Mounted beside the supervision like the wake and the pane's tool, whose
 // register holds no start handler. Bounded, as the first start is awaited; outside a home session
 // nothing is written, and a failure is logged and never fails the start.
 export function registerStartState(on: On<Held>): void {
@@ -2297,6 +2360,13 @@ export function registerStartState(on: On<Held>): void {
       if (isDegradedPass(shown)) await logLine($, 'supervision', `tab-state: did not finish within ${RELAY_BOUND_MS} ms`)
     } catch (err) {
       await logLine($, 'supervision', `tab-state: ${messageOf(err)}`)
+    }
+    // A `--resume` with no prompt takes no turn, so no turn's start puts its role's pane back.
+    try {
+      const restored = await withDeadline(restorePane($, shownPane), RELAY_BOUND_MS)
+      if (isDegradedPass(restored)) await logLine($, 'supervision', `pane: did not finish within ${RELAY_BOUND_MS} ms`)
+    } catch (err) {
+      await logLine($, 'supervision', `pane: ${messageOf(err)}`)
     }
     return next(e)
   }).catch(async ($, e, next) => {
@@ -2412,11 +2482,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const sessionId = e.sessionId ?? await $.session.id()
     // Read before the row goes: the successor's file goes with it.
     let successor: LearntSuccessor | null = null
+    // The name it ended under: the same name, taken by a session that runs or wakes, carries its questions on.
+    let named: LearntSuccessor | null = null
     try {
       stopWake(wake)
       successor = await readSuccessor($, sessionId)
       await landFlightsOf($, sessionId)
       const ended = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
+      if (!successor && ended?.name) named = await heldByName($, sessionId, ended.name)
       await deleteSession($, sessionId)
       await forgetLeftRow($, ended?.name)
       await leaveProposal($, sessionId, null)
@@ -2436,6 +2509,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       until = Date.now() + bound
       const done = await withDeadline(successor
         ? moveToSuccessor($, sessionId, successor)
+        : named
+        ? moveToSuccessor($, sessionId, named, true)
         : withdrawStale($, sessionId, null, "the sender's session ended").then(async settled => {
           const asked = await withdrawAsked($, sessionId, "the sender's session ended")
           return [...settled, ...await shownAsked($, asked, "the sender's session ended")]
@@ -2697,8 +2772,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const store = await readStore($)
         const local = store.rows
         const merged = withRemote(local, await readRemoteRows($), Date.now(), REMOTE_STALE_AFTER_MS)
-        // Every session of a role but the implementer agents, the pane's own marked as itself.
-        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && row.role !== 'worker')
+        // Every session of a role but the implementer agents, which are there while they wait on the operator
+        // (a permission dialog); the pane's own marked as itself.
+        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && (row.role !== 'worker' || row.waiting === 'operator'))
         const ownKey = sessionKey(await $.session.id())
         blocks = paneRows(Object.fromEntries(supervised)).map(row => (row.key === ownKey ? { ...row, head: `${row.head} (${WORDS.self})` } : row))
         const home = (await $.env.get('HOME') ?? '').replace(/\/+$/, '')
@@ -3703,14 +3779,26 @@ export async function readSuccessor($: Host<'env' | 'fs'>, sessionId: string): P
   return parseSuccessor(String(await $.fs.read(`${await storeOf($)}/${successorKey(sessionId)}`).catch(() => '')))
 }
 
+// The name a session that ended with no successor learnt passes its open questions on to, or null
+// when they are withdrawn: a session of that name stands in the registry besides it (a succession
+// of an auditor or a coordinator, which confirms no takeover; an orchestrator's successor is the one
+// it learnt), or it was asked to pause (pausedKey): its wake is a session of that name. A session
+// ended for good, with neither, withdraws them.
+async function heldByName($: Host<'env' | 'fs'>, sessionId: string, name: string): Promise<LearntSuccessor | null> {
+  const paused = (await $.fs.read(`${await storeOf($)}/${pausedKey(sessionId)}`).catch(() => '')) !== ''
+  if (!paused && (roleOf(name) === 'orchestrator' || !(await registeredSession($, name, '', { exclude: sessionId })))) return null
+  return { name, from: null, session: null, at: new Date().toISOString() }
+}
+
 // The session's open entries rewritten in place for its successor: its session and name become
 // theirs and the status stays open. The successor's own fingerprint is left as it is. Each move
 // is one log line; one that cannot be written is one too, and the others go on. A closing
 // proposal is withdrawn instead (HANDED_ON): the one settlement the coordinator is told of.
-async function moveToSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, successor: LearntSuccessor): Promise<Settled[]> {
+async function moveToSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, successor: LearntSuccessor, byName = false): Promise<Settled[]> {
   // A successor the registry did not name alone at its « takeover confirmed » is looked up again:
   // its record may have landed since. One still unnamed is drawn on its name (hostedSuccessors).
-  const session = successor.session ?? (await registeredSession($, successor.name, '', { exclude: sessionId, pid: successorPid(successor) }))?.sessionId ?? ''
+  // A move by name alone (`byName`, heldByName) names no session: the one that takes it is judged live.
+  const session = byName ? '' : successor.session ?? (await registeredSession($, successor.name, '', { exclude: sessionId, pid: successorPid(successor) }))?.sessionId ?? ''
   // A closing proposal is never handed on: the successor works, so the orchestration is not done.
   const settled = await withdrawStale($, sessionId, null, HANDED_ON, entry => entry.kind !== 'done')
   for (const { path, entry } of await readRound($)) {
@@ -4522,6 +4610,11 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
         await logLine($, 'supervision', `receive: a machine line of an earlier release from ${delivery.fromName ?? delivery.from ?? 'no sender'}, dropped, entered nowhere: no peer line is read now, and the pull carries what its machine leaves only once it runs this release (${delivery.body.trim().slice(0, 40)})`)
         return { consumed: 'orchestrator: a machine line of an earlier release, dropped' }
       }
+      // Asked to pause, by the coordinator for an orchestrator or by an orchestrator for its auditor:
+      // its end is a sleep, and the questions it holds wait for the session of its name that wakes.
+      if (PAUSE_WORD.test(delivery.body)) {
+        await writeAtomic($, `${await storeOf($)}/${pausedKey(await $.session.id())}`, JSON.stringify({ at: new Date().toISOString() }) + '\n')
+      }
       const successor = successorOf(delivery, Date.now())
       // Under his hold, a « takeover confirmed » hands nothing over: no successor is learnt.
       const refused = successor !== null && (await heldSuccessions($, await $.session.id())).length > 0
@@ -4543,6 +4636,14 @@ async function readDelivery($: Held, e: Events['session.receive'], declarations:
 // The heads of the lines earlier releases send between machines by peer: rows, question events and
 // their acknowledgments, and the coordinator's hello. None reaches a model.
 const EARLIER_LINE = /^\s*\[module-(?:row|q|q-ack|coordinator)\] /
+
+// The two words that ask a pause: the coordinator's to an orchestrator, an orchestrator's to its
+// auditors (skills/coordination/references/orchestrators.md, skills/orchestrator/references/pause-opening-move.md).
+const PAUSE_WORD = /\basks you to pause\b|\byour orchestrator pauses\b/i
+
+// How long a paused session's questions wait for the coordinator to record it sleeping, which
+// follows the close of its tab.
+const PAUSE_HOLD_MS = 15 * 60 * 1000
 
 function isPassed(read: unknown): read is { passed: Events['session.receive'] } {
   return typeof read === 'object' && read !== null && 'passed' in read

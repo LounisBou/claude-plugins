@@ -721,6 +721,28 @@ for (const [label, end, why] of [
   })
 }
 
+// The operator's report of 2026-12-02: an auditor's question withdrawn « the sender's session ended »
+// at its succession (no « takeover confirmed » is learnt but an orchestrator's) and at a pause: both
+// leave a session of the same name, which takes the question over. Ended for good, it still withdraws.
+for (const [label, name, before] of [
+  ['an auditor whose successor of its name runs', 'Audit: belt', async (fx: ReturnType<typeof fake>) => {
+    fx.files.set(`${HOME}/.claude/sessions/9002.json`, JSON.stringify({ pid: 9002, sessionId: 's-two', name: 'Audit: belt' }))
+  }],
+  ['an orchestrator asked to pause', 'Orch: belt', async (fx: ReturnType<typeof fake>, chains: Hooks) => {
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Coord: ops [abc]', 'The operator asks you to pause, relayed by Coord: ops [abc] at 2026-12-02T19:30:00Z.'))
+  }],
+] as const) {
+  test(`a question asked with ask stays open, held by the name of its ended session, for ${label}`, async () => {
+    const chains = mounted()
+    const fx = fake({ name, role: name.startsWith('Audit') ? 'auditor' : 'orchestrator' })
+    const { mine, theirs, read } = withAsked(fx)
+    await before(fx, chains)
+    await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+    expect(read('q-mine')).toEqual({ ...mine, sender: { ...mine.sender, session: '', name }, movedFrom: 's-one', seq: 2 })
+    expect(read('q-theirs')).toEqual(theirs)
+  })
+}
+
 test('a question asked with ask withdrawn at its session end is told settled to the coordinator that was shown it, the other not', async () => {
   const chains = mounted()
   const fx = fake()

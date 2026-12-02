@@ -141,10 +141,8 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   const plan = text(o, 'plan')
   if (plan) {
     if (!['1', '2', 'auto'].includes(plan)) refuse(`spawn: refused: --plan is 1, 2 or auto, got '${plan}'`)
-    // An auditor's successor types no title: the marker its caller's launch exported lets the line
-    // through, and the adapter, which reads the caller's name, refuses any other successor.
-    const auditSuccessor = successor && !title && deps.env['ORCHESTRATOR_AUDITOR'] === '1'
-    if (!(open || wake || auditor || coordinator || auditSuccessor || (resume && roleOf(title) === 'worker'))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed worker's resume, an auditor, or the successor of an auditor or of the coordinator: an orchestrator's workers and its successor run on the plan of the session that spawns them")
+    // A successor is an orchestrator's, an auditor's or the coordinator's: the adapter, which reads the caller's name, refuses any other.
+    if (!(open || wake || auditor || coordinator || successor || (resume && roleOf(title) === 'worker'))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed worker's resume, an auditor, or a successor (an orchestrator's, an auditor's or the coordinator's): an orchestrator's workers run on the plan of the session that spawns them")
   }
   // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of.
   if (resume && !wake && !(auditor && of) && (roleOf(title) !== 'worker' || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or a worker's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed worker of the same checkout resumes")
