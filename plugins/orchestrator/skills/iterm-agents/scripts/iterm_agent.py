@@ -3614,19 +3614,21 @@ class GuardRefusal(BaseException):
     nor an Exception, which the best-effort readers catch: a refused command exits non-zero."""
 
 
-def tmux_call(args, env=None):
+def tmux_call(args, env=None, cwd=None):
     """One tmux call, in UTF-8 whatever the caller's locale says: under a C locale tmux
     hands back every byte past ASCII as `_`, the host's activity glyph included, and stores
     a window name given with one the same way (measured). The finished call, or a TmuxError
     saying why tmux could not be run: it timed out, or its binary is absent or not
-    runnable. `env` replaces the caller's environment, for a call that starts a server."""
+    runnable. `env` replaces the caller's environment, for a call that starts a server;
+    `cwd` is the directory it runs from, which a server it starts keeps for its life."""
     if list(args[:1]) == ["-L"]:
         refuse_server_outside_test(args[1])
     else:
         refuse_callers_server_outside_test()
     try:
         return subprocess.run([TMUX_BIN, "-u"] + list(args), capture_output=True, text=True,
-                              timeout=PROBE_TIMEOUT, env=env, start_new_session=CHILDREN_APART)
+                              timeout=PROBE_TIMEOUT, env=env, cwd=cwd,
+                              start_new_session=CHILDREN_APART)
     except subprocess.TimeoutExpired:
         raise TmuxError("timed out after %ds" % PROBE_TIMEOUT)
     except OSError as exc:
@@ -4381,6 +4383,13 @@ def graphic_new_session(socket, args, env):
                                        "the server did not come up in %ds" % GRAPHIC_START)
 
 
+# The directory a home server is started from. A tmux server keeps the directory it was started
+# in for its life, and once that directory is deleted it ignores every later `-c`: each new
+# window's shell fails « getcwd: cannot access parent directories » and no agent starts (seen
+# 2026-12-02 on orch-9e913b6e, started from a checkout deleted after). The home directory stays.
+SERVER_CWD = os.path.expanduser("~")
+
+
 def make_home(socket, title, cwd, program, what):
     """Start the home server `socket` with its session, window 0 named `title` running
     `program` in `cwd`; the tty of window 0. A server already there is refused by tmux
@@ -4391,7 +4400,7 @@ def make_home(socket, title, cwd, program, what):
     try:
         done = (graphic_new_session(socket, argv, home_env())
                 if _no_tab_asked and os.environ.get("SSH_CONNECTION")
-                else tmux_call(argv, env=home_env()))
+                else tmux_call(argv, env=home_env(), cwd=SERVER_CWD))
     except TmuxError as exc:
         die("%s: tmux new-session: %s" % (what, exc))
     if done.returncode != 0:

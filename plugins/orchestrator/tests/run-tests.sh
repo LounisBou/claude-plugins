@@ -8422,6 +8422,26 @@ else
   skip_case "the second status line on a real tmux" "no tmux here, or no directory of its own"
 fi
 
+# On a real tmux, a home server started from a directory deleted after still opens its windows
+# where they are asked: tmux keeps its starting directory for life and ignores `-c` once it is
+# gone (orch-9e913b6e, 2026-12-02: every spawn's shell failed « getcwd »), so make_home starts
+# the server from the home directory, window 0 keeping its own.
+if command -v tmux >/dev/null 2>&1 && GCDIR=$(mktemp -d "$OWN_TMUX_ROOT/gc.XXXXXX" 2>/dev/null); then
+  GCSRV="suite-gonecwd-$$"; GCGONE=$(mktemp -d "$WORK/gone.XXXXXX"); GCKEPT=$(mktemp -d "$WORK/kept.XXXXXX")
+  gcsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$GCDIR" tmux -L "$GCSRV" "$@"; }
+  res=$(cd "$GCGONE" && TMUX_TMPDIR="$GCDIR" ORCHESTRATOR_TMUX="$(command -v tmux)" ipy "
+ia.make_home('$GCSRV', 'Orch: gone', '$GCKEPT', 'sleep 60', 'suite')" 2>&1)
+  rm -rf "$GCGONE"
+  gcsrv new-window -d -c "$GCKEPT" "sh -c 'pwd -P > $GCKEPT/pwd 2>&1'" >/dev/null 2>&1
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$GCKEPT/pwd" ] && break; sleep 0.2; done
+  check "on a real tmux, a home started from a directory deleted after opens a new window in the directory it is given" \
+    "$(cd "$GCKEPT" && pwd -P)" "$(cat "$GCKEPT/pwd" 2>/dev/null || printf 'no window: %s' "$res")"
+  gcsrv kill-server >/dev/null 2>&1
+  rm -rf "$GCDIR" "$GCKEPT"
+else
+  skip_case "a home started from a deleted directory on a real tmux" "no tmux here, or no directory of its own"
+fi
+
 # The close of a home tab, an orchestrator's or a coordinator's, reads window 0 of its server,
 # where the host runs: text there keeps the server and every window, nothing ended.
 hometab_close() { SCREEN="$1" ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
