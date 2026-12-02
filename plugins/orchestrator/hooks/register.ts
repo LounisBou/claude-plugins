@@ -17,6 +17,7 @@ import { register as registerWait } from './wait.ts'
 import { register as registerUnattended } from './unattended.ts'
 import { register as registerLedger } from './ledger.ts'
 import { register as registerGateRecheck } from './gate-recheck.ts'
+import { register as registerResume } from './resume.ts'
 import { register as registerSupervision, registerWake, registerRetries, registerPaneTool, registerStartState } from './supervision.ts'
 import { register as registerPermissionWait } from './permission-wait.ts'
 import { register as registerTodo, registerSurface as registerTodoSurface } from './todo.ts'
@@ -76,4 +77,5 @@ export function register(on: On<Mod>): void {
   registerTerminal(on)
   registerLedger(on)
   registerGateRecheck(on)
+  registerResume(on)
 }

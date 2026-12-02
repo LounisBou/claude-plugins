@@ -397,9 +397,10 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   // session is idle, which this very completion still holds, so it is not awaited. Tried 2026-12-01:
   // the host then loads the changed module in the former one's place, fires its session start and
   // ends the former one's timers. The commit is written first: a reload that cannot be remembered is
-  // not asked.
+  // not asked. A turn dead on an API error asks none: the reload would end the pending relaunch's timer
+  // (resume.ts); the next turn that ends otherwise asks it.
   on('turn.complete', {}, async ($, e, next) => {
-    const newer = e.agentId === undefined ? memo?.reload ?? null : null
+    const newer = e.agentId === undefined && e.reason !== 'error' ? memo?.reload ?? null : null
     if (memo && newer) {
       memo.reload = null
       try {
