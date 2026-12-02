@@ -755,3 +755,47 @@ test('the record\'s summary prints every open row whole, its verdict with its wo
     for (const n of [1, 2, 3]) assert.ok(out.includes(`open=${n} label=R${n} verdict=pass@abcdef${n} — r1 of row ${n} — findings=/x/index-${n}.md\n`), `${args.join(' ')}: row ${n} in ${out}`)
   }
 })
+
+test('yield: each step writes what sizing the review is decided on, and the table counts it by class and lane', async () => {
+  await withGoals()
+  const r = rec()
+  const state = join(dir, 'state')
+  mkdirSync(join(state, 'quota'), { recursive: true })
+  const reset = 1_800_000_000
+  writeFileSync(join(state, 'quota', 'a.json'), JSON.stringify({ version: 1, account: 'a', config: join(dir, 'cfg'), seven_day: { used_percentage: 40, resets_at: reset }, at: '2026-11-08T10:00:00Z' }))
+  // The forge: each pull request's files, a test file among them.
+  const listings: Record<string, string> = { 7: '250\t10\tsrc/a.ts\n900\t0\tsrc/a.test.ts\n', 3: '5\t1\tsrc/b.ts\n' }
+  const base = deps()
+  const d: Deps & World = { ...base, run: async argv => (argv[1] === 'api' ? ok(listings[/pulls\/(\d+)\//.exec(argv[3] ?? '')?.[1] ?? ''] ?? '') : base.run(argv)) }
+  await cli(['open', r, '--class', 'feature', '--tier', 'standard'], d)
+  assert.deepEqual((rows()[0]?.['spend'] as Record<string, unknown>)['quotas'], [{ plan: join(dir, 'cfg'), seven_day: { used_percentage: 40, resets_at: reset }, read_at: '2026-11-08T10:00:00Z' }])
+
+  const index = join(dir, 'review-7-r1-index.md')
+  writeFileSync(index, '# Review\n1. [critical] a.ts:1 — x\n2. [important] a.ts:2 — y\n3. [minor, to rule] a.ts:3 — z\nprose naming [critical]\n')
+  await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'fail', '--words', 'two', '--findings', index, '--reviewed'], d)
+  mkdirSync(join(state, 'yield-plans'), { recursive: true })
+  writeFileSync(join(state, 'yield-plans', 'o_r-pr7.json'), '{"v":1,"repo":"o/r","pr":7,"rounds":1}')
+  assert.equal(await cli(['facts', r, '1', '--head', 'abc1234', '--pr', 'o/r#7', '--set-aside', 'important'], d), '0||')
+  const first = rows()[0] ?? {}
+  assert.deepEqual(first['reads'], [{ head: 'abc1234', result: 'fail', index, found: { critical: 1, important: 1, minor: 1 }, at: '2026-11-08T10:11:12Z', set_aside: { important: 1 } }])
+  assert.deepEqual([first['prs'], first['lines'], first['lane']], [[{ pr: 'o/r#7', lines: 260, lane: 'one-pass' }], 260, 'one-pass'])
+  await cli(['close', r, '1', '--verdict', 'merged'], d)
+
+  // A defect from a pull request no record reviewed, closed on words naming its own, small and with no plan.
+  mkdirSync(join(dir, 'cfg', 'pr-records', 'o', 'r', 'f'.repeat(40)), { recursive: true })
+  await cli(['pr', r, 'o/r#3', '--waiting', 'CI'], d)
+  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
+  assert.match(await cli(['close', r, '2', '--verdict', 'fixed by r#3'], d), /close: row 2 does not say where its defect came from/)
+  assert.equal(await cli(['close', r, '2', '--verdict', 'fixed by r#3', '--from', 'o/r#7'], d), '0||')
+  const second = rows().find(row => row['id'] === 2) ?? {}
+  assert.deepEqual([second['lane'], second['lines'], second['from']], ['light', 6, { pr: 'o/r#7', lines: 260, lane: 'one-pass', reviewed: false }])
+
+  assert.deepEqual((await cli(['yield', r, '--since', '2026-11-01'], d)).split('\n').slice(3), [
+    '| defect | light | 1 | 1 | 0 (1/1) | 6 (1/1) | - | - | - | 0 | 40 (1/1) |',
+    '| feature | one-pass | 1 | 1 | 0 (1/1) | 260 (1/1) | 1/1/1 (1/1) | 1 | - | 1 | 40 (1/1) |',
+    'escape: row 2 from o/r#7 (lane one-pass, left unreviewed)',
+    'not counted, of 2: no lane 0, no lines 0, reviewed with no findings count 0, no cost 2, no spend 0',
+    '|',
+  ])
+  assert.match(await cli(['yield', r, '--since', 'May'], d), /--since takes a date/)
+})

@@ -1,7 +1,7 @@
 #!/bin/bash
 # dispatch-record.sh - one row per dispatch, and the signal the routing rule needs.
 #
-#   dispatch-record.sh open    <record> --class <c> (--tier <deep|standard|light> | --model <alias> [--effort <level>]) [--label <text>] [--blocker <b>] [--cascade] [--explore]
+#   dispatch-record.sh open    <record> --class <c> (--tier <deep|standard|light> | --model <alias> [--effort <level>]) [--label <text>] [--blocker <b>] [--cascade] [--explore] [--from <owner/name>#<n>|none]
 #   dispatch-record.sh round   <record> <id>
 #   dispatch-record.sh review  <record> <id> --head <sha> [--norms tool|none]
 #   dispatch-record.sh verdict <record> <id> --head <sha> --result <pass|fail|accepted> --words "<a few words>" [--findings <index path>] [--reviewed]
@@ -9,7 +9,7 @@
 #   dispatch-record.sh surface <record> <id> (--ui <owner/repo>#<n> | --minor <reason> | --none)
 #   dispatch-record.sh audit   <record> <id> --head <sha> --images <n> [--defect "<text>"]...
 #   dispatch-record.sh ready   <record> <id> --head <sha>
-#   dispatch-record.sh close   <record> <id> --verdict <text>
+#   dispatch-record.sh close   <record> <id> --verdict <text> [--from <owner/name>#<n>|none]
 #   dispatch-record.sh defer   <record> <id> --ruling "<his words, dated>"   (the operator deferred this open row; its blocker is first its revisit date, `until <ISO UTC time>`)
 #   dispatch-record.sh undefer <record> <id>
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
@@ -17,7 +17,9 @@
 #   dispatch-record.sh agent   <record> <id> "Work: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
+#   dispatch-record.sh facts   <record> <id> --head <sha> [--pr <owner/name>#<n>]... [--set-aside <critical|important|minor|unknown>]...   (the review tool writes it)
 #   dispatch-record.sh summary <record> [--open [--ids | --label <id>[,<id>...]]]
+#   dispatch-record.sh yield   <record> [--since <date>] [--until <date>]   (what each class and lane found and cost; reads only)
 #   dispatch-record.sh goals   <record> init --spec <path>|none [--aim "<text>"] [--goal "<text>"]... [--replace]
 #   dispatch-record.sh goals   <record> status | plan <G> --phase "<text>" | met <G> --evidence "<token>"...
 #   dispatch-record.sh goals   <record> rule-out <G> --ruling "<his words>" | defer <G> --ruling "<his words, dated>"
@@ -76,7 +78,7 @@
 # orchestrator verified on the artifact (with no review, or a second time, it records what it was
 # given and warns). Whether a pull request is ready at its head is the github ready gate's, never
 # this script's: `ready` checks the surface and the screenshots' audit only, and prints no label
-# command. This script never calls the network.
+# command.
 #
 # `verdict` keeps level 1 of a review, the only one the orchestrator reads: the verdict, a few
 # words, the rounds the row counted then, and the path of the review session's findings index (level 2, one line per finding, each
@@ -119,6 +121,14 @@
 # dispatch one notch below its class's pair: one that costs a corrective round, or lets a
 # defect escape, freezes the class (`frozen=`); three that close in one round promote the
 # lower pair (`promote=`). Rows written before pairs existed read as tier rows, unchanged.
+#
+# What sizing the review is decided on is written on the row by the steps themselves (lib/yield.ts):
+# `open` and the first `agent` the accounts' quotas (`spend`), `verdict` the findings its index lists
+# by severity (`reads`), `facts` the points set aside and, with `close`, each pull request's lines
+# outside tests, read on the forge, and its lane (`prs`, `lines`, `lane`). `--from` names the pull
+# request a defect came from (`from`, with whether it left unreviewed); `close` asks it of a defect
+# row that says none. `yield` prints the table of the rows opened in a period; a row written before
+# carries none of it, and the table counts what it could not.
 #
 # The record belongs to the PROJECT being built, not to this plugin: the default table
 # ships here, a project's corrections belong with that project's state. Inside it a record
