@@ -7,12 +7,12 @@
 // told, with the command that closes it. Each rest is acted on once for the one it was told to, by whichever session
 // claims it first. A reading that cannot be made whole judges nothing.
 import { parseChain } from '../core/chain-entries.ts'
-import { launcherOf, RECORDS_DIR, recordsRegistryPath } from '../core/orchestration.ts'
-import { everyAgentOf, ledgerLines, prKey, untilOf, type LedgerLine } from '../core/pr-ledger.ts'
+import { launcherOf } from '../core/orchestration.ts'
+import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { IDLE_MS } from './auditor-causes.ts'
 import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
-import { messageOf, type FsEntry, type Host, type On } from './host.ts'
+import { messageOf, type Host, type On } from './host.ts'
 import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
 import { configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { readPrFile } from './pr-file.ts'
@@ -20,10 +20,10 @@ import { releasedText } from './ready-agent.ts'
 import { chainOwnerTty } from './relay.ts'
 import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
-import { isOwnRecord, orchestrationOf, ownerOf, waitDeadline } from './stop-gate.ts'
+import { orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
 import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, restedKey, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
-import { readOr } from './unattended.ts'
+import { entriesOf, listedText, presentText, readOr, wholeRecords } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Reads = Host<'env' | 'fs' | 'process'>
@@ -38,57 +38,6 @@ export type Resting = {
   orchestrator: { session: string; name: string } | null
   /** Set once its delivery is recorded (relay.ts deliveredHead): `unanswered`, the delivery's instant until its orchestrator answers it. */
   delivered: { head: string; unanswered: string | null } | null
-}
-
-// The entries of a directory, none when it is not there; any other failure throws.
-async function entriesOf($: Reads, dir: string): Promise<readonly FsEntry[]> {
-  try {
-    return await $.fs.list(dir)
-  } catch (err) {
-    if (/ENOENT/.test(messageOf(err))) return []
-    throw new Error(`nothing judged, ${dir} unread: ${messageOf(err)}`)
-  }
-}
-
-// The text of a file its directory listed; a read that fails throws.
-async function listedText($: Reads, path: string): Promise<string> {
-  try {
-    return String(await $.fs.read(path))
-  } catch (err) {
-    throw new Error(`nothing judged, ${path} unread: ${messageOf(err)}`)
-  }
-}
-
-// The text of a file that may not be there: '' then; a read that fails otherwise throws.
-async function presentText($: Reads, path: string): Promise<string> {
-  try {
-    return String(await $.fs.read(path))
-  } catch (err) {
-    if (/ENOENT/.test(messageOf(err))) return ''
-    throw new Error(`nothing judged, ${path} unread: ${messageOf(err)}`)
-  }
-}
-
-/*
- * The lines of the orchestration's records (unattended.ts projectRecords and linesOf, which read a failure as nothing):
- * those this session registered, owned by it or by none, and those another registered that name it. Any read that fails throws.
- */
-async function recordsOf($: Reads, self: string, orchestration: string | null): Promise<{ path: string; text: string; lines: LedgerLine[] }[]> {
-  const state = await dataDir($)
-  const dir = `${state}/${RECORDS_DIR}`
-  const mine = recordsRegistryPath(state, self)
-  const found = new Map<string, { path: string; text: string; lines: LedgerLine[] }>()
-  for (const entry of await entriesOf($, dir)) {
-    if (entry.kind !== 'file' || isTemporary(entry.name)) continue
-    const registry = `${dir}/${entry.name}`
-    for (const path of (await listedText($, registry)).split('\n').map(line => line.trim()).filter(Boolean)) {
-      const owner = ownerOf(await presentText($, `${path}.owner`))
-      if (!isOwnRecord(owner, orchestration) || (registry !== mine && owner !== orchestration)) continue
-      const text = await presentText($, path)
-      found.set(path, { path, text, lines: ledgerLines(text) })
-    }
-  }
-  return [...found.values()]
 }
 
 // The chains, which say who holds a session and which one is resident: one unread, or a text that is no chain, throws.
@@ -188,7 +137,7 @@ async function closeMerged($: Held, one: Resting, self: string): Promise<string 
   const files = (await entriesOf($, prompts)).map(entry => entry.name)
   // A review session is closed at its verdict (review-close.ts), which puts its cost on a row.
   if (await readingOfAgent(one.name, prompts, files, path => presentText($, path)) !== null) return null
-  const records = await recordsOf($, self, orchestrationOf(one.orchestrator.name))
+  const records = await wholeRecords($, self, orchestrationOf(one.orchestrator.name))
   const file = await readPrFile($)
   const states = new Map((file?.prs ?? []).map(pr => [prKey(pr.repo, pr.pr), pr.state]))
   const delivered = (file?.prs ?? []).filter(pr => pr.sha === one.delivered?.head).map(pr => pr.state)
