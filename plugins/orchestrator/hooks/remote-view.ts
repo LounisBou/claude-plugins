@@ -126,8 +126,27 @@ function readArgv(dest: string, command: string): string[] {
 // Whether the home server still runs: has-session starts nothing on the remote. Then the name of its
 // window 0, the orchestrator's, the machine's tmux and the server's own version, a line each: a client
 // of one version may not attach to a server of another.
+// Its proof follows the name: whether the server is armed, which the launcher does once its tab there
+// shows it, its start and the machine's clock, so that a server still being shown its tab opens no view.
 export function checkArgv(dest: string, socket: string): string[] {
-  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -L ${socket} display-message -p -t ${VIEW_SESSION}:0 'name=#{window_name}' && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
+  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -L ${socket} display-message -p -t ${VIEW_SESSION}:0 'name=#{window_name}' && tmux -L ${socket} display-message -p 'proof=#{exit-unattached} #{start_time}' && date +now=%s && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
+}
+
+// A home server that is not armed opens no view while it is younger than this: the launcher arms it
+// once its tab on its own machine shows it, and ends it when none does within its bounds (a minute
+// and a half at most). Seen 2026-12-02: a view opened on this Mac of each server a failed relaunch on
+// mini-tech2 made, then « runs no more » half a minute later. An older one unarmed is a launcher's of
+// before the arm, shown by views alone.
+export const PROOF_WINDOW_MS = 3 * 60 * 1000
+
+/** Whether a check's answer says its server has yet to prove its tab: unarmed and young. An answer
+ *  without the proof's lines proves nothing against it. */
+export function unproven(stdout: string): boolean {
+  const proof = /^proof=(\S*) (\d+)$/m.exec(stdout)
+  const now = /^now=(\d+)$/m.exec(stdout)
+  if (!proof || !now) return false
+  // A format reads the flag as 1 (tmux 3.8, measured), show-options as « on »: either is armed.
+  return proof[1] !== '1' && proof[1] !== 'on' && (Number(now[1]) - Number(proof[2])) * 1000 < PROOF_WINDOW_MS
 }
 
 /** The name of window 0 a check's answer carries, the orchestrator's, or undefined. */
@@ -147,7 +166,7 @@ export function attachTryArgv(dest: string, socket: string): string[] {
 export function versionsApart(stdout: string): string | undefined {
   const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean)
   const client = lines.find(line => line.startsWith('tmux '))?.slice('tmux '.length)
-  const server = lines.filter(line => !line.startsWith('tmux ') && !line.startsWith('name=')).at(-1)
+  const server = lines.filter(line => !/^(tmux |name=|proof=|now=)/.test(line)).at(-1)
   return client !== undefined && server !== undefined && client !== server ? `its server runs tmux ${server} and the machine's tmux is ${client}` : undefined
 }
 
@@ -635,6 +654,10 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
     return
   }
   memory.said.delete(ended)
+  if (unproven(String(checked.stdout ?? ''))) {
+    await sayOnce($, memory, `the home server ${view.socket} of ${view.name} on ${view.dest} has not yet shown its tab there: no view is opened yet`)
+    return
+  }
   // A home no row names, found by its machine's listing, is known by its socket: its tab and its lines
   // take the name of its window 0, the orchestrator's (seen 2026-12-01: « a view of orch-84a7bd60 (orch-84a7bd60) »).
   const named = nameRead(String(checked.stdout ?? ''))

@@ -11,7 +11,7 @@ import {
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
-  attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS,
+  attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS, PROOF_WINDOW_MS, unproven,
 } from '../remote-view.ts'
 import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowText, type RemoteRow } from '../remote-row.ts'
 import { lockRun, logLineOf } from './fakes.ts'
@@ -157,7 +157,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
   expect(argv[argv.length - 2]).toBe('izno')
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
-  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
+  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
   expect(launchScript('me@minitech', SOCKET, 'Orch: far')).toBe(`#!/bin/sh\nprintf '\\033]0;%s\\007' 'Orch: far'\nexec ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}\n`)
   expect(viewCommand(SOCKET)).not.toMatch(/tmux (?!-L)/)
 })
@@ -165,7 +165,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
   expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home:{start}"`])
-  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
+  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
 })
 
 test('the machine file maps labels to destinations, and refuses what is no destination', () => {
@@ -505,6 +505,25 @@ test('a home server that runs no more opens no view, said once', async () => {
   expect(checks(fx.runs).length).toBe(2)
   expect(opens(fx.runs)).toEqual([])
   expect(fx.logged.filter(line => line.includes('runs no more')).length).toBe(1)
+})
+
+// Seen 2026-12-02: a relaunch on mini-tech2 made a home server, failed to show it a tab there and ended
+// it half a minute later; this Mac had opened a view of it meanwhile, then said it ran no more.
+test('a home server unarmed and younger than its proof window opens no view, said once; armed or older, it does', async () => {
+  const young = fake({ versions: { [SOCKET]: 'proof=0 1000\nnow=1060\n' } })
+  const memory = newViewsMemory()
+  await syncViews(young.dollar, [row()], memory, { now: NOW })
+  await syncViews(young.dollar, [row()], memory, { now: NOW + VIEW_RETRY_MS })
+  expect(opens(young.runs)).toEqual([])
+  expect(young.logged.filter(line => line.includes('has not yet shown its tab')).length).toBe(1)
+  expect(memory.homes.size).toBeGreaterThan(0)
+  for (const proof of ['proof=1 1000\nnow=1060\n', 'proof=on 1000\nnow=1060\n', `proof=0 1000\nnow=${1000 + PROOF_WINDOW_MS / 1000}\n`]) {
+    const shown = fake({ versions: { [SOCKET]: proof } })
+    await syncViews(shown.dollar, [row()], newViewsMemory(), { now: NOW })
+    expect(opens(shown.runs).length).toBe(1)
+  }
+  expect(unproven('proof=0 1000\nnow=1060\ntmux 3.4\n3.4\n')).toBe(true)
+  expect(versionsApart('proof=0 1000\nnow=1060\ntmux 3.8\n3.4\n')).toBe("its server runs tmux 3.4 and the machine's tmux is 3.8")
 })
 
 test('a machine out of reach opens nothing, and is tried again after its bound', async () => {
