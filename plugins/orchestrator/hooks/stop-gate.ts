@@ -221,6 +221,30 @@ export function hostStatusOf(text: string): 'idle' | 'busy' | null {
 
 export type OwnAgent = { label: string; state: 'idle' | 'busy'; tty: string }
 
+// An agent's turn that ended on `status: question` and that nothing has answered since: its wait
+// file still says `question` (any turn of the agent's clears it), read by its tty.
+export type AgentWait = { waiting?: string | null; blocks?: string | null; waiting_since?: string | null }
+
+// The idle agents of its own whose question the orchestrator neither answered (a message starts the
+// agent's turn, which clears the wait) nor put to the operator with `ask` since it was asked. Seen
+// 2026-12-01: a worker's question was written in its orchestrator's window alone, and waited ten
+// hours for the operator, who never saw it; the turn could end because other agents worked.
+export function unansweredQuestions(agents: readonly OwnAgent[], waits: ReadonlyMap<string, AgentWait>,
+  asked: readonly { session: string; at: string }[], own: string): { label: string; blocks: string }[] {
+  const askedAt = asked.filter(entry => entry.session === own).map(entry => Date.parse(entry.at))
+  return agents.flatMap(agent => {
+    const wait = waits.get(agent.tty)
+    if (agent.state !== 'idle' || wait?.waiting !== 'question') return []
+    const since = Date.parse(wait.waiting_since ?? '')
+    return askedAt.some(at => at >= since) ? [] : [{ label: agent.label, blocks: wait.blocks ?? '' }]
+  })
+}
+
+/** The refusal of a turn end that leaves an agent's question with nobody to carry it. */
+export const questionsLeft = (questions: readonly { label: string; blocks: string }[]): string =>
+  `${questions.map(q => `${q.label} asks: ${q.blocks}`).join('\n')}\nNobody carries it: answer it with SendMessage, `
+  + 'or put it to the operator with `ask`, then call `declare_wait` operator.'
+
 // own_agents() ported: the chain entries this session wrote that still run an agent,
 // an idle resident agent left out. With no owner known no entry is counted — a recycled
 // tty's occupant would be (the chain file outlives the session that wrote it).
