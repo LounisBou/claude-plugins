@@ -62,6 +62,8 @@ type Over = {
   // The orchestrator's chain owner (`own` when not given; null, none), and whether its chain file fails to read.
   owner?: string | null
   chainFails?: boolean
+  // A path whose read fails while it is set.
+  unreadable?: { path: string | null }
   // The github reconciler's reading of each pull request of acme/app (null: none).
   gate?: Record<number, string | null>
   // `draft-guard.sh`, run on a draft's failed checks: the names it prints for a pull request (the ones that are no guard); null: it fails.
@@ -109,6 +111,7 @@ function fake(over: Over = {}) {
       read: async (path: string) => {
         const p = over.links?.[path] ?? below(path)
         if (over.chainFails && p.includes('/chains/')) throw new Error(`EACCES: ${p}`)
+        if (over.unreadable?.path === p) throw new Error(`EACCES: ${p}`)
         if (!files.has(p)) throw new Error(`ENOENT: ${p}`)
         const text = files.get(p)!
         if (over.race !== undefined && p === RECORD && !text.includes(over.race)) files.set(p, `${text}${over.race}\n`)
@@ -2204,6 +2207,53 @@ test('a merge never closes a worker whose own open pull request waits on its lin
   expect(woke.lines).toContain('[module] acme/app#17 merged: its worker Agent: p17 still holds row 647 (app), row 674 (app), acme/lib#21; tell it.')
   expect(closes(world.runs)).toEqual([])
   expect(released(world.runs)).toEqual([])
+})
+
+// The worker's own open acme/lib#21, and the forge that lists it.
+const OWN_21 = { 'acme/app': '[]', 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }
+const PARKED_21 = ledgerLine(21, 'parked', { ruling: 'later, 2026-12-02' }, 'acme/lib').replace('"ruling"', '"worked":["Agent: p17"],"ruling"')
+// What names the worker in the merged line's record: other rows, released at the merge, or the closed row of its brief alone.
+const NAMED_BY = [['other rows name it', HELD_ROWS], ['the row of its brief is closed', `${rowOf(2, 'closed')}\n${mergedLine}\n`]] as const
+
+for (const [label, rows] of NAMED_BY) {
+  for (const [what, suffix] of [['text', ''], ['owner', '.owner']] as const) {
+    test(`a merge closes nobody while a second record's ${what} cannot be read, ${label}: its own open pull request may be there`, async () => {
+      const second = '/briefs/web/dispatch-record.jsonl'
+      const unreadable = { path: `${second}${suffix}` as string | null }
+      const world = fake({ session: 's-orch', reportsTo: null, unreadable, forge: OWN_21, launcher: running('Agent: p17'), rows: {
+        [RECORD]: rows, [`${STATE}/records/s-orch`]: `${RECORD}\n${second}\n`, [`${second}.owner`]: `${ORCH}\n`, [second]: `${ledgerLine(21, 'working', { agent: 'Agent: p17' }, 'acme/lib')}\n`,
+        ...launched('/briefs/app', 'Agent: p17', 2), ...P17_DONE,
+      } })
+      const told = new Set<string>()
+      const woke = await prWake(world.dollar, told)
+      await woke.settle()
+      expect([closes(world.runs), released(world.runs), woke.watching]).toEqual([[], [], true])
+      expect(woke.lines).toEqual([`[module] acme/app#17 merged: its worker Agent: p17 left open until it is done and idle (nothing judged, ${second}${suffix} unread: EACCES: ${second}${suffix}).`])
+      expect(world.files.get(RECORD)).toContain('"pr":17')
+      unreadable.path = null
+      await (await prWake(world.dollar, told)).settle()
+      expect([closes(world.runs), released(world.runs)]).toEqual([[], []])
+    })
+  }
+
+  test(`a merge never closes a worker whose own open pull request is on a parked line, ${label}`, async () => {
+    const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${rows}${PARKED_21}\n`, ...launched('/briefs/app', 'Agent: p17', 2), ...P17_DONE }, forge: OWN_21, launcher: running('Agent: p17') })
+    const woke = await prWake(world.dollar, new Set())
+    await woke.settle()
+    expect([closes(world.runs), released(world.runs)]).toEqual([[], []])
+    expect(woke.lines.join('\n')).toContain('acme/lib#21; tell it.')
+  })
+}
+
+test('a worker a merge is held for is asked done for another merge too, read before the held one once the rows left it', async () => {
+  const first = heldWorld({}, P17_WORKING)
+  await (await prWake(first.dollar, new Set())).settle()
+  const marks = Object.fromEntries([...first.files].filter(([path]) => path.includes('/held-merges/')))
+  const rows = `${ledgerLine(18, 'working', { agent: 'Agent: p17' })}\n${mergedLine}\n`
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows, ...launched('/briefs/app', 'Agent: p17', 2), ...marks, ...P17_WORKING }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect(closes(world.runs)).toEqual([])
 })
 
 test('a worker that other rows name and is not done at the merge is told once, then closed and the rows released at the tick it is done', async () => {

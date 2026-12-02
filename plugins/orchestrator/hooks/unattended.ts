@@ -9,13 +9,13 @@ import {
   archiveOf, defectRowsLine, everyAgentOf, isLedgerMarked, ledgerLines, prKey, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
   withArchived, withoutLines, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
 } from '../core/pr-ledger.ts'
-import { updateOver } from '../core/store-io.ts'
+import { isTemporary, updateOver } from '../core/store-io.ts'
 import { closedDeliveries, RESUMABLE_MS } from './closed-delivery.ts'
 import { launcherOf, RECORDS_DIR, recordsRegistryPath } from '../core/orchestration.ts'
 import { tabsOf, isDegradedPass, isOwnRecord, listing, liveNames, orchestrationOf, ownerOf, withDeadline, type DeclaredWait } from './stop-gate.ts'
 import { parseSessionRow, publishUnattended, sessionKey, sessionNameOf, storeOf } from './supervision.ts'
 import { standingDown } from './succession-standing.ts'
-import { fieldsOf, messageOf, type Host, type On } from './host.ts'
+import { fieldsOf, messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fileWanted, readPrFile, refreshPrFile } from './pr-file.ts'
 import { prsOfRepo, type FilePr, type PrFile } from './pr-file-format.ts'
@@ -40,13 +40,14 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 // `tabs`: the tabs it lists running, by name, on the whole machine, each with its tty and whether it is idle (none when its listing was not read or could not be);
 // `listed`: whether that listing was read, so an agent it does not list is gone.
 // `wanted`: whether the sweep asks the file to hold a repository (`prs.wanted`).
+// `orchestration`: the one the session's name says it runs, whose records these are.
 // `openKeys`: the session's lines still open on the forge as `owner/name#n`, attended or not: the deck lists them.
 // `atReady`: the lines still open whose pull request carries Ready and whose agent, put on it last or before, the launcher lists running: the module closes that agent once it is done (close-agent.ts). `readyHeads`: the head each open pull request carries Ready at.
 // `forge`: the file's current reading of each of the session's lines still open, by `owner/name#n`: its head, its base and its `mergeable`.
 export type Reading = {
   list: Unattended[]; toMerge: Unattended[]; autoMerge: ReadonlySet<string>; unread: string[]; line: string | null; ready: ReadyRow[]; readyLine: string | null; defectLine: string | null
   ended: Ended[]; kept: LedgerLine[]; atReady: LedgerLine[]; readyHeads: ReadonlyMap<string, string>; records: RecordText[]; live: ReadonlySet<string>; tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]>; listed?: boolean; wanted: boolean
-  openKeys: string[]; forge: ReadonlyMap<string, FilePr>
+  openKeys: string[]; forge: ReadonlyMap<string, FilePr>; orchestration: string | null
 }
 // `seen`: when the file first saw it merged or closed, absent from a file that does not say.
 export type Ended = { line: LedgerLine; state: 'MERGED' | 'CLOSED'; path: string; seen?: string | undefined }
@@ -166,6 +167,57 @@ export async function linesOf($: Host<'fs'>, records: readonly string[], own: st
   return read
 }
 
+// The entries of a directory, none when it is not there; any other failure throws.
+export async function entriesOf($: Host<'fs'>, dir: string): Promise<readonly FsEntry[]> {
+  try {
+    return await $.fs.list(dir)
+  } catch (err) {
+    if (/ENOENT/.test(messageOf(err))) return []
+    throw new Error(`nothing judged, ${dir} unread: ${messageOf(err)}`)
+  }
+}
+
+// The text of a file its directory listed; a read that fails throws.
+export async function listedText($: Host<'fs'>, path: string): Promise<string> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err) {
+    throw new Error(`nothing judged, ${path} unread: ${messageOf(err)}`)
+  }
+}
+
+// The text of a file that may not be there: '' then; a read that fails otherwise throws.
+export async function presentText($: Host<'fs'>, path: string): Promise<string> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err) {
+    if (/ENOENT/.test(messageOf(err))) return ''
+    throw new Error(`nothing judged, ${path} unread: ${messageOf(err)}`)
+  }
+}
+
+/*
+ * The orchestration's records read whole, for a close (projectRecords and linesOf above read a failure as nothing): those
+ * this session registered, owned by it or by none, and those another registered that name it. Any read that fails throws.
+ */
+export async function wholeRecords($: Host<'env' | 'fs'>, self: string, orchestration: string | null): Promise<{ path: string; text: string; lines: LedgerLine[] }[]> {
+  const state = await dataDir($)
+  const dir = `${state}/${RECORDS_DIR}`
+  const mine = recordsRegistryPath(state, self)
+  const found = new Map<string, { path: string; text: string; lines: LedgerLine[] }>()
+  for (const entry of await entriesOf($, dir)) {
+    if (entry.kind !== 'file' || isTemporary(entry.name)) continue
+    const registry = `${dir}/${entry.name}`
+    for (const path of (await listedText($, registry)).split('\n').map(line => line.trim()).filter(Boolean)) {
+      const owner = ownerOf(await presentText($, `${path}.owner`))
+      if (!isOwnRecord(owner, orchestration) || (registry !== mine && owner !== orchestration)) continue
+      const text = await presentText($, path)
+      found.set(path, { path, text, lines: ledgerLines(text) })
+    }
+  }
+  return [...found.values()]
+}
+
 // Moves lines to the archive beside their record: the archive written first, so a move cut short
 // leaves the line in both, never in neither.
 export async function archive($: Held, path: string, lines: readonly LedgerLine[]): Promise<void> {
@@ -259,7 +311,7 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   const keptKeys = new Set(kept.map(line => prKey(line.repo, line.pr)))
   const forge = new Map(repos.filter(repo => !unread.includes(repo)).flatMap(repo => prsOfRepo(file, repo, now) ?? [])
     .filter(pr => pr.state === 'OPEN' && keptKeys.has(prKey(pr.repo, pr.pr))).map(pr => [prKey(pr.repo, pr.pr), pr] as const))
-  return { list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), defectLine, ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge }
+  return { list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), defectLine, ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge, orchestration: orchestrationOf(row.name) }
 }
 
 // Whether a record's text holds a closed row whose `agent` field names an agent.

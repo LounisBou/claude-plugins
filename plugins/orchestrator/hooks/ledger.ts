@@ -28,7 +28,7 @@ import { draftGuardArgv, parseGate, type GateCi } from '../core/ci-gate.ts'
 import { parseReconcile, reconcilePath } from '../core/pr-reconcile.ts'
 import { ciGatePath } from '../core/orchestration.ts'
 import { GATE_CI } from './relay.ts'
-import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish } from './unattended.ts'
+import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, wholeRecords } from './unattended.ts'
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
 
 // The nouns a write holds.
@@ -836,7 +836,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     const fresh = !acts.has(agent)
     const end = at.ended === undefined || at.seen === undefined ? undefined : { pk: at.ended, seen: at.seen }
     // A close that releases rows asks the agent done (its last turn on `status: done`): its other rows may still be its work.
-    const ended = at.release === undefined && (at.ended !== undefined || at.review !== undefined)
+    const ended = at.release === undefined && !askDone.has(agent) && (at.ended !== undefined || at.review !== undefined)
     const act = acts.get(agent) ?? await closeOf($, agent, records, reading.tabs, ownChain, ended, at.review, reading.listed === true, end)
     // A session spared one pull request's end is still acted on for what it did work: nothing is kept for it.
     if (act.kind !== 'spared') acts.set(agent, act)
@@ -865,6 +865,25 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       : act.kind === 'refused' ? agentLine({ key, what, agent, open: act.why }) : null
     return { act, said }
   }
+  /*
+   * At a pull request's end its agents are judged on the records read whole, once a tick: one unread may hold the agent's
+   * own open pull request, or the rows that ask it done, so it closes nobody. `open`: every line whose pull request has not ended.
+   */
+  const gone = new Set(reading.ended.map(e => prKey(e.line.repo, e.line.pr)))
+  let read: Promise<{ records: RecordText[]; open: LedgerLine[] } | string> | undefined
+  const whole = () => (read ??= wholeRecords($, session, reading.orchestration).then(async found => ({
+    records: await realRecords($, found),
+    open: found.flatMap(record => record.lines).filter(line => !gone.has(prKey(line.repo, line.pr))),
+  })).catch((err: unknown) => messageOf(err)))
+  // The agents a merge of this tick is held for: asked done, whichever of their ends or reviews is acted on first.
+  const askDone = new Set<string>()
+  for (const { line, state } of reading.ended) {
+    if (state !== 'MERGED') continue
+    for (const agent of everyAgentOf(line).filter(name => reading.live.has(name))) {
+      const at = await whole()
+      if (typeof at !== 'string' && await heldMerge($, prKey(line.repo, line.pr), agent, (await otherRowsOf($, agent, at.records)).length > 0)) askDone.add(agent)
+    }
+  }
   // The review sessions of a round whose verdict is recorded (review-close.ts) are closed like an agent at Ready, before the lines
   // that name an agent: once, on the facts. The verdict's answer said it, so only a refusal or a failure is told, at its tick.
   for (const one of owedOf(session)) {
@@ -892,10 +911,19 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     // and each one put on it before, each closed by the module when it holds nothing else, told when it does.
     const said: string[] = []
     for (const agent of everyAgentOf(ended.line).filter(name => reading.live.has(name))) {
-      const rows = await otherRowsOf($, agent, records)
-      // A merge rows held asks the agent done, and no open pull request of its own, whatever its line's status.
+      const at = await whole()
+      if (typeof at === 'string') {
+        // Kept open, its line with it: the backstop below leaves it too, and a later tick reads again.
+        acts.set(agent, { kind: 'later', why: at })
+        waiting.add(pk)
+        if (first) said.push(agentLine({ key: pk, what, agent, waits: at }))
+        continue
+      }
+      const rows = await otherRowsOf($, agent, at.records)
+      // A merge rows held asks the agent done.
       const releasing = ended.state === 'MERGED' && await heldMerge($, pk, agent, rows.length > 0)
-      const prs = reading.kept.filter(line => (releasing ? everyAgentOf(line) : agentsOf(line)).includes(agent)).map(line => prKey(line.repo, line.pr))
+      // An open pull request of its own, whatever its line's status, parked included, keeps it.
+      const prs = at.open.filter(line => everyAgentOf(line).includes(agent)).map(line => prKey(line.repo, line.pr))
       const holds = [...new Set(rows.map(rowName)), ...prs]
       // At a merge, a worker done is closed whatever rows name it, which are released; an open pull request of its own keeps it.
       const release = releasing && prs.length === 0 ? rows : undefined
@@ -957,7 +985,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   }
   /*
    * The backstop, whatever the ledger says: an agent of this orchestration's chain, idle, whose row is closed (closedRowOf) and that
-   * holds no other row and no working line, is closed as at Ready, once done. One left open is told once.
+   * holds no other row and no open line, whatever its status, is closed as at Ready, once done. One left open is told once.
    */
   const chained = reading.listed === true && reading.tabs.size > 0 ? await ownChain() : undefined
   const ttys = chained !== undefined && 'ttys' in chained ? chained.ttys : new Set<string>()
@@ -968,7 +996,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     if (acts.has(agent) || ours.length === 0) continue
     const row = await closedRowOf($, agent, records)
     if (row === undefined) continue
-    if (!ours.some(tab => tab.idle) || (await otherRowsOf($, agent, records)).length > 0 || reading.kept.some(line => agentsOf(line).includes(agent))) {
+    if (!ours.some(tab => tab.idle) || (await otherRowsOf($, agent, records)).length > 0 || reading.kept.some(line => everyAgentOf(line).includes(agent))) {
       backstop = true
       continue
     }
