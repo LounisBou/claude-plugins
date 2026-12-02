@@ -233,6 +233,7 @@ tests/row-rule.ts                    the module's row writer run under node, for
 tests/pull-shell.ts                  the coordinator's ssh reads and writes run by a real login shell (zsh, bash, sh), for the suite to hold the remote command to them
 tests/pane-e2e.sh                    the coordinator's pane answered from the keyboard in a live host, under tmux
 tests/tmux-e2e.sh                    agents as windows of a home session, driven by the launcher on live hosts, under tmux
+tests/succession-e2e.sh              a message of the operator during a handover, on live hosts: the predecessor kept until it is answered or taken up
 tests/question-relay-proof.sh        a home succession watched on a live machine, with a dry run over fixtures
 tests/fixtures/tap-settings.json     a settings.json wired the way the tap installer wired it, for the unwrap
 tests/fixtures/transcript-renamed.jsonl  a transcript whose last custom-title entry is a rename

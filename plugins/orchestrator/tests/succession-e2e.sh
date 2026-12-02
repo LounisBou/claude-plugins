@@ -35,6 +35,7 @@ mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd -P) || exit 2
 LAUNCHER=$PLUGIN/skills/iterm-agents/scripts/iterm-agent.sh
 CHECKOUT=$(cd "$PLUGIN/../.." && pwd)
 own_tmux_root || exit 2
+export ORCHESTRATOR_TEST_RUN=1
 SOCKS=$OWN_TMUX_ROOT
 ENVLINE="env -i HOME=$HOME USER=$USER TERM=xterm-256color LANG=fr_FR.UTF-8 PATH=$(dirname "$HOST_BIN"):$(dirname "$NODE_BIN"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} TMUX_TMPDIR=$SOCKS ORCHESTRATOR_TEST_TMUX_ROOT=$SOCKS ORCHESTRATOR_STATE_DIR=$OUT/state"
 tm() { tmux -L "$SERVER" "$@"; }
@@ -140,6 +141,7 @@ else
   wait_run taken 600 || log "the run did not end"
   check "the successor having quoted him, the second run takes window 0" "exit=0|0" "$(ended taken)|$(alive)"
 fi
-screen "$SUCC_W" > "$OUT/succ-end.txt"
+# A takeover moved the successor's window to index 0.
+screen "$SUCC_W" > "$OUT/succ-end.txt" 2>/dev/null || screen 0 > "$OUT/succ-end.txt"
 log "done, failed=$failed"
 exit $failed
