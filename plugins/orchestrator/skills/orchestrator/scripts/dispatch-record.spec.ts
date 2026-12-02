@@ -424,6 +424,16 @@ test('cost: measured, counted once, recounted when priced, named on a legacy row
   assert.equal(await cli(['cost', r, '1', '--bogus'], later), '1||ERROR: cost: unknown option --bogus\n')
 })
 
+test('cost: a session one row of the record counts is not counted on another', async () => {
+  await withGoals()
+  const r = rec()
+  await cli(['open', r, '--class', 'c', '--model', 'm'])
+  await cli(['open', r, '--class', 'c', '--model', 'm'])
+  await cli(['cost', r, '1', '--session', 'a'])
+  assert.equal(await cli(['cost', r, '2', '--session', 'a']), '0||WARNING: cost: session a is already counted on row 1, not counted again on row 2\n')
+  assert.deepEqual(rows().map(row => [row['cost_usd'], row['sessions']]), [[0.5, ['a']], [0, []]])
+})
+
 test('summary: the statistics and the open rows, or one reading of them', async () => {
   const r = rec()
   assert.equal(await cli(['summary', r]), `0|dispatch-record: no record at ${r}\n|`)

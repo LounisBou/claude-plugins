@@ -71,6 +71,7 @@ skills/iterm-agents/references/commands.md   the script's commands, how it build
 skills/iterm-agents/scripts/iterm-agent.sh   entry point: resolves the adapter's interpreter, runs launcher.ts
 skills/iterm-agents/scripts/launcher.ts, skills/iterm-agents/scripts/launcher.spec.ts  the command line read into a typed request, handed to the adapter
 skills/iterm-agents/scripts/agent-row.ts, skills/iterm-agents/scripts/agent-row.spec.ts  the row of the dispatch record a spawn or a rotation writes
+skills/iterm-agents/scripts/row-cost.ts, skills/iterm-agents/scripts/row-cost.spec.ts  a closed worker's cost written on its row
 skills/iterm-agents/scripts/spawn-prep.ts, skills/iterm-agents/scripts/spawn-prep.spec.ts  what a spawn's line decides alone: refusals, title, tools, gate, prompt
 skills/iterm-agents/scripts/tier.ts, skills/iterm-agents/scripts/tier.spec.ts  a tier's binding in the operator's map
 skills/iterm-agents/scripts/chains.ts, skills/iterm-agents/scripts/chains.spec.ts  the adapter's chain changes, through core's store

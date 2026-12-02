@@ -8955,7 +8955,9 @@ if os.environ.get('PS_FAIL'):
     ia.host_cli_on = lambda t: None
 ia.wait_gone = lambda t, timeout=None: '4242' if mode == 'survivor' else None
 ia.served_by = (lambda *a, **k: open(table, 'w').close()) if mode == 'vanish' else (lambda *a, **k: None)
-ia.cmd_spawn = lambda argv, pair_from='', old_tty='', made=None: None
+# ROTATE_DIR: a rotation whose stubbed spawn stands, so that it reaches the close of the old session.
+made_by_spawn = {'tty': '/dev/ttys902'} if os.environ.get('ROTATE_DIR') else None
+ia.cmd_spawn = lambda argv, pair_from='', old_tty='', made=None: made_by_spawn
 # The pre-check reads the tab's title: it holds the rotation's words, so the close is reached.
 ia.session_title = lambda tty, what='close': 'T'
 # No host identity: the close's proof is wait_gone's, stubbed above, and no real pid is read.
@@ -8979,7 +8981,7 @@ code = 0
 try:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         if mode == 'rotate':
-            ia.cmd_rotate(ia.args_from_line('rotate', ['--old-tty', tty, '--dir', '/x', '--title', 'T', '--tier', 'light']))
+            ia.cmd_rotate(ia.args_from_line('rotate', ['--old-tty', tty, '--dir', os.environ.get('ROTATE_DIR') or '/x', '--title', 'T', '--tier', 'light'] + (['--prompt', 'p'] if made_by_spawn else [])))
         else:
             ia.cmd_close(ia.args_from_line('close', ['--tty', tty] + sys.argv[3:]))
 except SystemExit as e:
@@ -8989,6 +8991,25 @@ print('OUT:' + out.getvalue().strip())
 print('ERR:' + err.getvalue().strip())
 PYEOF
 cprobe() { "$py" "$WORK/close_probe.py" "$ROOT/skills/iterm-agents/scripts" "$@"; }
+
+# The cost of a worker's session goes on the row its brief names once its close is proved, a rotation's included.
+CC="$WORK/close-cost"; mkdir -p "$CC/cfg/sessions" "$CC/state/routing" "$CC/briefs"
+cp "$ROOT/tests/fixtures/routing/prices.json" "$CC/state/routing/prices.json"
+printf 'You are the implementer of row 1 of the dispatch record.\n' > "$CC/briefs/phase.md"
+# $1 the closed session's id, then the probe's words.
+costprobe() { printf '{"sessionId":"%s","name":"Work: cost probe"}\n' "$1" > "$CC/cfg/sessions/4242.json"; shift
+  printf '{"id":1,"state":"open","rounds":0}\n' > "$CC/briefs/dispatch-record.jsonl"; : > "$CT_TABLE"
+  CLAUDE_CONFIG_DIR="$CC/cfg" ORCHESTRATOR_STATE_DIR="$CC/state" ORCHESTRATOR_PROJECTS_DIR="$ROOT/tests/fixtures/routing/projects" \
+    ORCHESTRATOR_HOST_ENV="[\"ORCHESTRATOR_BRIEF=$CC/briefs/phase.md\"]" ROTATE_DIR="$CC" cprobe "$@"; }
+costrow() { jq -r '[((.cost_usd // 0)*10000|round/10000|tostring), ((.sessions // [])|join(","))]|join("|")' "$CC/briefs/dispatch-record.jsonl"; }
+for mode in close rotate; do
+  res=$(costprobe s-1 "$mode")
+  check "a proved close writes the worker's cost on the row its brief names ($mode)" "exit=0|0.1701|s-1" \
+    "$(printf '%s\n' "$res" | head -1)|$(costrow)"
+done
+res=$(costprobe s-404 close)
+check "a cost that cannot be written warns and leaves the close done" "exit=0|closed 1 session on /dev/ttys901|0||1" \
+  "$(printf '%s\n' "$res" | head -1)|$(field "$res" OUT)|$(costrow)|$(printf '%s\n' "$res" | grep -c 'close: warning: the cost of Work: cost probe (session s-404) is not written on row 1: ')"
 
 CL=$(mkclone "$WCSRC" cl-a feat/cl-a); HCL=$(scratch "$CL"); printf '/dev/ttys901 %s\n' "$CL" > "$CT_TABLE"
 res=$(cprobe close)

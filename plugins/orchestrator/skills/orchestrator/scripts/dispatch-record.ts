@@ -861,6 +861,12 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
     warn(ctx, `cost: session ${session} is already counted on row ${id} (a row written before the unpriced list takes --recount naming its unpriced session)`)
     return
   }
+  // The launcher's close and the module both write a session's cost: one row of the record counts it.
+  const elsewhere = recount === 'new' ? readRows(ctx).find(other => asList(other['sessions']).includes(session)) : undefined
+  if (elsewhere !== undefined) {
+    warn(ctx, `cost: session ${session} is already counted on row ${text(elsewhere['id'])}, not counted again on row ${id}`)
+    return
+  }
   const measured = await ctx.deps.run(['python3', ctx.deps.routingPy, 'cost', '--session', session, '--json'], { stderr: 'inherit' })
   if (measured.status !== 0) die(ctx, `cost: could not measure session ${session}`)
   let usd: unknown

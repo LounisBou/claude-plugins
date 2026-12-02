@@ -142,7 +142,7 @@ describe('an agent attached to its pull request\'s ledger line by the launcher',
     const head = '0123456789abcdef0123456789abcdef01234567'
     process.env['ORCHESTRATOR_MODELS_MAP'] = join(dir, 'models.json')
     const code = reviewBrief(['--out', brief, '--repo', 'acme/app', '--pr', String(pr), '--title', 'the radio', '--spec', '/b/spec.md', '--index', join(dir, 'index.md'),
-      '--delivery-report', '/b/report.md', '--branch', 'build/radio', '--head', head, '--worktree', '/w/review', '--orchestrator', 'Orch: acme', '--reason', 'one fix'],
+      '--delivery-report', '/b/report.md', '--branch', 'build/radio', '--head', head, '--worktree', '/w/review', '--orchestrator', 'Orch: acme', '--reason', 'one fix', '--row', 'none'],
     { out: () => undefined, err: () => undefined })
     delete process.env['ORCHESTRATOR_MODELS_MAP']
     assert.equal(code, 0)
