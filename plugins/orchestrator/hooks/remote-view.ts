@@ -1,9 +1,10 @@
 // hooks/remote-view.ts
 // A view on this Mac of each remote orchestrator the coordinator knows: one iTerm2 tab per remote
-// home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home"'`, in the window
+// home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home:{start}"'`, in the window
 // that holds this Mac's home tabs, never in a window of its own. A view is a plain tmux client and
 // nothing else: it attaches, never starts a server or a session, closing it only detaches, and its
-// tab closes when its ssh ends. A client a lost link leaves on the remote holds nothing back: a
+// tab closes when its ssh ends. It shows window 0, the orchestrator's, which becomes the session's
+// current window, on the remote's screen too. A client a lost link leaves holds nothing back: a
 // home window takes the size of the latest client (home.conf). The coordinator's reading
 // (supervision.ts wakeTick) syncs the views on each tick: a row with no live view opens one, a live
 // view is reused, a view that dropped is opened again while its server runs, with a fresh row or
@@ -34,6 +35,11 @@ export const PROVEN_FILE = 'remote-machines-proven.json'
 
 // The home session every home server holds (iterm_agent.py HOME_SESSION).
 export const VIEW_SESSION = 'home'
+
+// What a view attaches to: the session's lowest-numbered window, window 0, the orchestrator's, while
+// it is there. With it gone (a close that kept the agents) the first agent's: a target naming window 0
+// would then fail, and the view end as soon as it opened.
+const VIEW_TARGET = `${VIEW_SESSION}:{start}`
 
 // The ssh a view runs, by its absolute path: the process table tells a view from any other ssh.
 const SSH = '/usr/bin/ssh'
@@ -105,7 +111,7 @@ export function parseMachines(text: string): Machines | string {
 // The remote command of a view: the socket and the session named always, an attach and nothing
 // else, through a login shell, where tmux is on the PATH.
 export function viewCommand(socket: string): string {
-  return `zsh -lc "tmux -L ${socket} attach -t ${VIEW_SESSION}"`
+  return `zsh -lc "tmux -L ${socket} attach -t ${VIEW_TARGET}"`
 }
 
 export function viewArgv(dest: string, socket: string): string[] {
@@ -304,7 +310,8 @@ export function localHomeTtys(stdout: string): string[] {
 export type LiveView = { pid: string; dest: string; socket: string }
 
 // The views the process table shows: each ssh whose command is a view's, its pid, destination and
-// socket. Any other process, another ssh among them, is none.
+// socket. Any other process, another ssh among them, is none. A view opened with the session alone
+// as its target, as before VIEW_TARGET, is one still: not seen, it would be opened a second time.
 export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE): LiveView[] {
   const head = `${SSH} -t ${SSH_OPTIONS.join(' ')} `
   const views: LiveView[] = []
@@ -312,7 +319,7 @@ export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE): Liv
     const m = PS_LINE.exec(line)
     if (!m || !m[3]!.startsWith(head)) continue
     const rest = /^(\S+) zsh -lc "tmux -L (\S+) attach -t (\S+)"\s*$/.exec(m[3]!.slice(head.length))
-    if (!rest || rest[3] !== VIEW_SESSION || !DEST_SHAPE.test(rest[1]!) || !socketShape.test(rest[2]!)) continue
+    if (!rest || (rest[3] !== VIEW_TARGET && rest[3] !== VIEW_SESSION) || !DEST_SHAPE.test(rest[1]!) || !socketShape.test(rest[2]!)) continue
     views.push({ pid: m[1]!, dest: rest[1]!, socket: rest[2]! })
   }
   return views

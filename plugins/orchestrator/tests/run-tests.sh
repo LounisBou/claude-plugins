@@ -8664,6 +8664,41 @@ PY
 else
   echo "  skip a home server's owners are not checked: no tmux"
 fi
+echo "== remote view: it shows window 0, the orchestrator's, and without it the first agent =="
+# The tmux line of the view's command (remote-view.ts viewCommand), run by sh with no ssh against a
+# server of the suite's own. Each time another window is current. With window 0 gone (a close that
+# kept the agents) the view must still attach: one that ends at once is opened three times, then no more.
+if command -v tmux >/dev/null 2>&1; then
+  VWSRV="suite-view-$$"
+  VWMARK=$((9600 + $$ % 1000))
+  vwsrv() { env -u TMUX -u TMUX_PANE tmux -L "$VWSRV" "$@"; }
+  [ -f "$WORK/ptyclient.py" ] || printf '%s\n' 'import os, pty, sys, time' 'pid, fd = pty.fork()' 'if pid == 0:' \
+    '    os.execvp(sys.argv[1], sys.argv[1:])' 'while True:' '    try:' '        os.read(fd, 4096)' '    except OSError:' \
+    '        time.sleep(0.2)' > "$WORK/ptyclient.py"
+  VWLINE=$(node --experimental-strip-types --no-warnings -e "import('$ROOT/hooks/remote-view.ts').then(m => console.log(m.viewCommand('$VWSRV')))" \
+    | sed -n 's/^zsh -lc "\(.*\)"$/\1/p')
+  vwshown() { # the window a view's client shows once attached, or nothing
+    env -u TMUX -u TMUX_PANE TERM=xterm-256color "$py" "$WORK/ptyclient.py" sh -c "$VWLINE" >/dev/null 2>&1 &
+    local client=$! i=0
+    while [ -z "$(vwsrv list-clients 2>/dev/null)" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    sleep 0.5
+    vwsrv list-clients -F '#{window_index} #{window_name}' 2>/dev/null
+    { kill "$client"; wait "$client"; } 2>/dev/null
+    i=0; while [ -n "$(vwsrv list-clients 2>/dev/null)" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  }
+  vwsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: x' "sleep $VWMARK"
+  vwsrv new-window -d -t home: -n 'Agent: a' "sleep $VWMARK"
+  vwsrv new-window -d -t home: -n 'Agent: b' "sleep $VWMARK"
+  vwsrv select-window -t home:2
+  check "a view shows window 0, the orchestrator's, whatever window was current" "0 Orch: x" "$(vwshown)"
+  vwsrv killw -t home:0
+  vwsrv select-window -t home:2
+  check "with window 0 gone a view shows the first agent and stays attached" "1 Agent: a" "$(vwshown)"
+  vwsrv kill-server 2>/dev/null
+  pkill -fx "sleep $VWMARK" 2>/dev/null
+else
+  echo "  skip a view's window is not checked: no tmux"
+fi
 echo "== iterm-agents: every end of a home server is traced =="
 # A home server's end writes one dated line in close.log with the socket, the cause and the tty,
 # whoever ends it: the tab closed (the server exits by itself, so a watcher says it), a close
