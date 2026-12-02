@@ -466,3 +466,11 @@ test('a start leaves a window that already shows a state as it is: a reload in a
     expect(fx.states()).toEqual([])
   }
 })
+
+test('a measure past the gate with the memory empty, as after a reload, keeps asks while a question is open', async () => {
+  const chains = mounted()
+  const fx = fake({ pane: '%51', tokens: 310000, shown: 'asks' })
+  fx.files.set(`${STATE}/round/q-s-one-1.json`, askedFile('s-one', 'open'))
+  await drive(chains, 'session.measure', fx.dollar, measured)
+  expect(fx.states()).toEqual(['asks'])
+})
