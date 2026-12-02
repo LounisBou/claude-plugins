@@ -5664,8 +5664,8 @@ def cmd_takeover(args):
     # left idle, comes before the kill, and the line says which was seen.
     print(await_handover(args.tty))
     sys.stdout.flush()
-    await_leave("takeover", args.tty, watched(lambda: captured(pred.pane)), holder,
-                window_banner(pred.window))
+    _, last_look = await_leave("takeover", args.tty, watched(lambda: captured(pred.pane)),
+                               holder, window_banner(pred.window))
     tail = conversation_of(args.tty)
     if tail:
         print(tail)
@@ -5680,6 +5680,7 @@ def cmd_takeover(args):
                   if own_owner else "")
     await_own_box("takeover", own, lambda: captured(mine.pane))
     check_hold()
+    last_look()
     term.kill(pred.window, "takeover")
     if host:
         if not end_host(host[0], host[1], args.tty, "takeover"):
@@ -8057,16 +8058,43 @@ OPERATOR_ORIGINS = conversation_tail.WORD_ORIGINS
 QUEUED_WRAPPER = re.compile(r"^\s*<([A-Za-z][\w-]*)[\s>][\s\S]*</\1>\s*$")
 GO_WORD = re.compile(r"^vas?[\s-]*y[\s.!]*$", re.I)
 HOLD_WORD = re.compile(r"^patiente?[\s.!]*$", re.I)
-# Whole on a status line of 80 columns: what each word does and what silence does. The name of
-# the session it closes is set before it (notice_text), whole at any width.
+# What each word does and what silence does. The name of the session it closes is set before it
+# (notice_text); on a client too narrow for both, NOTICE_SHORT and the name cut: never the words.
+NOTICE_SHORT = "fermée dans 1 min, « patiente » garde, « vas-y » ferme"
 NOTICE_TEXT = "succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
 # The guard in progress (await_leave): the session it would close, and the verb that runs it.
 NOTICE_NAME = ""
 SUCCESSION_VERB = "takeover"
 
 
-def notice_text():
-    return "%s — %s" % (NOTICE_NAME, NOTICE_TEXT) if NOTICE_NAME else NOTICE_TEXT
+# The guard's banner: the home server its tmux calls go to ("" the caller's own), and why it
+# refuses where no one was shown it.
+NOTICE_SERVER = ""
+NOTICE_UNSHOWN = ""
+UNSHOWN = "« succession engagée » reached no client of the home server, so his silence is no answer"
+
+
+def notice_text(width=None):
+    """The notice, whole where a status line of `width` columns holds it (its two blanks
+    counted); else the short one, the name cut in its middle, its last characters kept."""
+    whole = "%s — %s" % (NOTICE_NAME, NOTICE_TEXT) if NOTICE_NAME else NOTICE_TEXT
+    if width is None or not NOTICE_NAME or len(whole) + 2 <= width:
+        return whole
+    name, room = NOTICE_NAME, width - len(NOTICE_SHORT) - 5
+    if len(name) > room:
+        name = name[:max(room - 10, 6)] + "…" + name[-9:]
+    return "%s — %s" % (name, NOTICE_SHORT)
+
+
+def on_notice(args):
+    """`args` aimed at the server the banner is shown on."""
+    return (["-L", NOTICE_SERVER] if NOTICE_SERVER else []) + list(args)
+
+
+def notice_width():
+    """The columns of the narrowest client of the banner's server, or None when tmux says none."""
+    said = tmux_quiet(on_notice(["list-clients", "-F", "#{client_width}"])) or ""
+    return min((int(word) for word in said.split() if word.isdigit()), default=None)
 
 
 # A takeover's own deadline, under the 600 s of the tool call that runs it.
@@ -8074,61 +8102,85 @@ TAKEOVER_DEADLINE = int(os.environ.get("ORCHESTRATOR_TAKEOVER_DEADLINE", "570"))
 LAUNCHED = time.time()
 
 
-def operator_inputs(path, replies=False):
-    """His inputs in the transcript `path`, as `(epoch seconds, text)` in their order: his prompts
-    (typed, or through the bridge, sent or queued while a turn runs) and his answers to a dialog
-    (text ""). With `replies`, each reply no tool call follows too, as `(epoch seconds, None)`.
-    None when it cannot be read, or an input of his has no time that can be read: nothing is known
-    old then."""
+# What the host writes where he interrupts a turn.
+INTERRUPTED = "[Request interrupted"
+
+
+def message_text(content):
+    """His message's text, its images named: a screenshot sent with no word is a message."""
+    return conversation_tail.with_images(conversation_tail.parts_text(content).strip(), content)
+
+
+def transcript_events(path, replies=False):
+    """`(events, whole)` of the tail of the transcript `path`, `whole` when it is the whole file,
+    each event as `(kind, epoch seconds, text)` in order. `his`: a prompt of his that a turn took
+    (typed, or through the bridge). `queued`: one waiting for a turn. `answer`: his answer to a
+    dialog. With `replies`, also `reply`: a reply that ends its turn; `cut`: a turn ended with no
+    answer (interrupted, an error); `other`: a prompt not his that opens a turn (a peer, a
+    notification, a plugin). None when it cannot be read, or an input of his or a reply has no
+    time that can be read: nothing is known old then."""
     try:
-        lines, _ = conversation_tail.read_tail(path)
+        lines, whole = conversation_tail.read_tail(path)
     except OSError:
         return None
+    marks = ('"origin"', '"answers"', '"enqueue"') + (('"assistant"', INTERRUPTED) if replies else ())
     out = []
     for line in lines:
-        if '"origin"' not in line and '"answers"' not in line and '"enqueue"' not in line \
-                and not (replies and '"assistant"' in line):
+        if not any(mark in line for mark in marks):
             continue
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("isSidechain") or entry.get("isMeta"):
+        if not isinstance(entry, dict) or entry.get("isSidechain"):
             continue
-        text = None
+        found, text, meta = None, "", entry.get("isMeta")
         kind = entry.get("type")
+        message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
         if kind == "user":
             origin = entry.get("origin")
             answered = entry.get("toolUseResult")
-            if isinstance(origin, dict) and origin.get("kind") in OPERATOR_ORIGINS \
-                    and entry.get("promptSource") != "system":
-                message = entry.get("message")
-                text = conversation_tail.parts_text(
-                    message.get("content") if isinstance(message, dict) else None)
-            elif isinstance(answered, dict) and "answers" in answered:
-                text = ""
-        elif kind == "attachment":
+            if isinstance(origin, dict):
+                text = message_text(message.get("content"))
+                found = ("his" if not meta and origin.get("kind") in OPERATOR_ORIGINS
+                         and entry.get("promptSource") != "system" else "other")
+            elif not meta and isinstance(answered, dict) and "answers" in answered:
+                found = "answer"
+            elif conversation_tail.parts_text(message.get("content")).startswith(INTERRUPTED):
+                found = "cut"
+        elif kind == "attachment" and not meta:
             queued = entry.get("attachment")
             origin = queued.get("origin") if isinstance(queued, dict) else None
             if isinstance(origin, dict) and queued.get("type") == "queued_command" \
                     and origin.get("kind") in OPERATOR_ORIGINS and not queued.get("isMeta"):
-                prompt = queued.get("prompt")
-                text = prompt if isinstance(prompt, str) else conversation_tail.parts_text(prompt)
-        elif kind == "queue-operation" and entry.get("operation") == "enqueue":
+                found, text = "his", message_text(queued.get("prompt"))
+        elif kind == "queue-operation" and not meta and entry.get("operation") == "enqueue":
             content = entry.get("content")
             if isinstance(content, str) and not QUEUED_WRAPPER.match(content):
-                text = content
-        # Words before a tool call end no turn, and a reply he interrupted is written with a
-        # null stop reason.
-        ended = replies and conversation_tail.reply_text(entry) is not None \
-            and entry["message"].get("stop_reason", "") not in ("tool_use", None)
-        if text is None and not ended:
+                found, text = "queued", content
+        elif kind == "assistant" and replies:
+            # Words before a tool call end no turn; an interrupted reply has a null stop reason.
+            stop = message.get("stop_reason", "")
+            said = conversation_tail.reply_text(entry) is not None
+            if said and stop not in ("tool_use", None):
+                found = "reply"
+            elif stop is None or entry.get("isApiErrorMessage") or message.get("model") == "<synthetic>":
+                found = "cut"
+        if found is None or (not replies and found in ("other", "cut")):
             continue
         moment = conversation_tail.stamp(entry)
-        if moment is None:
+        if moment is None and found not in ("other", "cut"):
             return None
-        out.append((moment.timestamp(), None if ended else text.strip()))
-    return out
+        out.append((found, moment.timestamp() if moment else None, text.strip()))
+    return out, whole
+
+
+def operator_inputs(path):
+    """His inputs in the transcript `path`, as `(epoch seconds, text)` in their order: his prompts,
+    sent or queued while a turn runs, and his answers to a dialog (text ""). None as
+    transcript_events."""
+    found = transcript_events(path)
+    return None if found is None else [(at, text) for _, at, text in found[0]]
 
 
 # What a successor quotes of a long message of his to take it up.
@@ -8136,19 +8188,39 @@ TAKEN_UP_HEAD = 200
 
 
 def unanswered(path):
-    """His last message in the transcript `path` that no reply follows, as `(epoch seconds,
-    text)`, or None; raises when the transcript cannot be read. Words before a tool call and a
-    reply he interrupted are none; a launcher's startup prompt and a dialog's answer are no
-    message of his."""
-    entries = operator_inputs(path, replies=True)
-    if entries is None:
+    """His last message in the transcript `path` that has no answer, as `(epoch seconds, text)`,
+    or None; raises when the transcript cannot be read. Only the reply that ends a turn which took
+    his message answers it: not that of a turn another opened, nor of one that ran while his
+    message waited in the queue. A launcher's startup prompt, the first message of the file, and a
+    dialog's answer are no message of his."""
+    found = transcript_events(path, replies=True)
+    if found is None:
         raise OSError("the transcript %s cannot be read" % path)
-    last = None
-    for at, text in entries:
-        if text is None:
-            last = None
-        elif text and not conversation_tail.STARTUP.match(text):
-            last = (at, text)
+    events, first = found
+    last = before = None
+    taken, queued = False, ""
+    for kind, at, text in events:
+        if kind in ("his", "queued") and text:
+            startup = first and conversation_tail.STARTUP.match(text)
+            first = False
+            if startup:
+                continue
+            if kind == "queued":
+                before, queued = last, text
+            else:
+                queued = ""
+            last, taken = (at, text), kind == "his"
+        elif kind == "reply":
+            if taken:
+                last = None
+            taken = False
+        elif kind == "cut":
+            taken = False
+        elif kind == "other":
+            # What was queued comes as another's prompt: a plugin's command, none of his.
+            if queued and queued in text:
+                last, queued = before, ""
+            taken = False
     return last
 
 
@@ -8170,24 +8242,39 @@ def taken_up(at, text):
         found = conversation_tail.messages(path)
     except OSError:
         return False
-    quote = "«" + quoted_form(text)[:TAKEN_UP_HEAD]
+    # Whole between its marks: «ok» is not taken up by a quote that only starts so.
+    form = quoted_form(text)
+    quote = "«" + (form + "»" if len(form) <= TAKEN_UP_HEAD else form[:TAKEN_UP_HEAD])
     return any(who == "reply" and moment.timestamp() > at and quote in quoted_form(said)
                for moment, who, said in found)
 
 
-def refuse_unanswered(what, tty, ordered=None):
+def refuse_unanswered(what, tty, ordered=None, scheduled=False):
     """Refuses, nothing closed (UNSENT_EXIT), while his last message in the session on `tty` has
-    no answer and this session did not take it up. `ordered` is when he said « vas-y » to the
-    notice: his order to close, over that message and what came before. A session with no
-    transcript holds none."""
-    # A transcript that cannot be read is his schedule's refusal (await_succession), not this one's.
+    no answer and this session did not take it up, or while that cannot be read of a host that
+    runs there. `ordered` is when he said « vas-y » to the notice: his order to close, over that
+    message and what came before. With his schedule off (`scheduled` False: a test's setting), a
+    session with no transcript holds none."""
+    pending, why = None, ""
     try:
         path = transcript_on(tty)
-        pending = unanswered(path) if path else None
+        if path:
+            pending = unanswered(path)
+        elif scheduled:
+            why = "no transcript of it was found"
     except Exception as exc:
-        print("%s: whether his last message in the session on %s has its answer is not read (%s)"
-              % (what, tty, str(exc) or type(exc).__name__), file=sys.stderr)
-        return
+        why = str(exc) or type(exc).__name__
+    if why:
+        try:
+            running = bool(host_clis_on(tty, strict=True))
+        except Exception:
+            running = True
+        if not running:
+            return
+        print("ERROR: %s: refused: whether his last message in the session on %s has its answer "
+              "cannot be read (%s): %s. Run this %s again once it can; never ask the session to "
+              "call end_session" % (what, tty, why, UNSENT_KEPT, what), file=sys.stderr)
+        sys.exit(UNSENT_EXIT)
     if pending is None or taken_up(*pending):
         return
     if ordered is not None and (pending[0] <= ordered or GO_WORD.match(pending[1])):
@@ -8248,10 +8335,10 @@ def second_line_kept(session):
     the options to put back); None when tmux does not say. A session with no status-format of
     its own is given a copy of the global tab line, and its whole array is unset after: an array
     set at [1] alone would leave the tabs' line empty."""
-    tabs = tmux_quiet(["show-options", "-gv", "status-format[0]"])
-    status = tmux_quiet(["show-options", "-t", session, "status"])
-    value = tmux_quiet(["show-options", "-v", "-t", session, "status"])
-    formats = tmux_quiet(["show-options", "-t", session, "status-format"])
+    tabs = tmux_quiet(on_notice(["show-options", "-gv", "status-format[0]"]))
+    status = tmux_quiet(on_notice(["show-options", "-t", session, "status"]))
+    value = tmux_quiet(on_notice(["show-options", "-v", "-t", session, "status"]))
+    formats = tmux_quiet(on_notice(["show-options", "-t", session, "status-format"]))
     if None in (tabs, status, value, formats) or not tabs.strip():
         return None
     # Shown without -g, an option the session does not set itself prints nothing.
@@ -8259,14 +8346,14 @@ def second_line_kept(session):
     own = [line for line in formats.split("\n") if line.startswith("status-format[")]
     second = None
     if any(line.startswith("status-format[1] ") for line in own):
-        second = tmux_quiet(["show-options", "-v", "-t", session, "status-format[1]"])
+        second = tmux_quiet(on_notice(["show-options", "-v", "-t", session, "status-format[1]"]))
         if second is None:
             return None
         second = second.rstrip("\n")
     # A notice or a sign a run killed before its clear left there is not the session's own,
     # nor are the line count and the array it set with it.
-    if second and (second in (NOTICE_STATUS, HELD_STATUS)
-                   or second.endswith(" — " + NOTICE_TEXT + " #[default]")):
+    if second and (second in (NOTICE_STATUS, HELD_STATUS) or second.endswith(
+            tuple(" — %s #[default]" % said for said in (NOTICE_TEXT, NOTICE_SHORT)))):
         own, status = [], None
     # The line count first: the second line goes before what it showed.
     if own:
@@ -8279,8 +8366,8 @@ def hold_notice(window, text=None):
     clear_notice, what the session had kept; answers whether tmux took it."""
     global NOTICE_HELD
     # A status line and a message are tmux formats: « # » is doubled there.
-    text = (notice_text() if text is None else text).replace("#", "##")
-    session = tmux_quiet(["display-message", "-p", "-t", window, "#{session_id}"])
+    text = (notice_text(notice_width()) if text is None else text).replace("#", "##")
+    session = tmux_quiet(on_notice(["display-message", "-p", "-t", window, "#{session_id}"]))
     session = (session or "").strip()
     if not session.startswith("$"):
         return False
@@ -8293,7 +8380,7 @@ def hold_notice(window, text=None):
     tabs = NOTICE_HELD[1]
     lines = [] if tabs is None else [("status-format[0]", tabs)]
     for option, value in lines + [("status-format[1]", STATUS_SIGN % text), ("status", "2")]:
-        if tmux_quiet(["set-option", "-t", session, option, value]) is None:
+        if tmux_quiet(on_notice(["set-option", "-t", session, option, value])) is None:
             clear_notice()
             return False
     return True
@@ -8326,8 +8413,8 @@ def show_held(window, left):
             clear_at_end()
         HELD_SIGN = (window, clients, False)
         for client in clients:
-            tmux_quiet(["display-message", "-c", client, "-C", "-d", str(int(left) * 1000),
-                        "-t", window, HELD_TEXT])
+            tmux_quiet(on_notice(["display-message", "-c", client, "-C", "-d",
+                                  str(int(left) * 1000), "-t", window, HELD_TEXT]))
 
 
 def release_held():
@@ -8373,13 +8460,15 @@ def clear_notice():
         if sign is not None and sign[1] is not None:
             for client in sign[1]:
                 # tmux takes a message down only under another: an empty one of 1 ms.
-                tmux_quiet(["display-message", "-c", client, "-C", "-d", "1", "-t", sign[0], ""])
+                tmux_quiet(on_notice(["display-message", "-c", client, "-C", "-d", "1", "-t",
+                                      sign[0], ""]))
         held, NOTICE_HELD = NOTICE_HELD, None
         if held is not None:
             session, _, kept = held
             for option, value in kept:
-                tmux_quiet(["set-option", "-t", session, option, value] if value is not None
-                           else ["set-option", "-u", "-t", session, option])
+                tmux_quiet(on_notice(["set-option", "-t", session, option, value]
+                                     if value is not None
+                                     else ["set-option", "-u", "-t", session, option]))
     finally:
         CHILDREN_APART = apart
         put_back(found)
@@ -8414,7 +8503,7 @@ def clear_on_signal(signum, frame):
 
 def notice_clients():
     """The names of the home server's clients."""
-    return tmux_out(["list-clients", "-F", "#{client_name}"], "takeover").split()
+    return tmux_out(on_notice(["list-clients", "-F", "#{client_name}"]), "takeover").split()
 
 
 def message_notice(window, clients, left):
@@ -8425,9 +8514,10 @@ def message_notice(window, clients, left):
     -N, and reshow_succession shows it again on each poll. A tmux before 3.6 refuses -C: there
     it is shown once without it."""
     live = ["-C"] if notice_live() else []
+    text = notice_text(notice_width()).replace("#", "##")
     for client in clients:
-        tmux_out(["display-message", "-c", client] + live + ["-d", str(int(left) * 1000), "-t",
-                  window, notice_text().replace("#", "##")], "takeover")
+        tmux_out(on_notice(["display-message", "-c", client] + live
+                           + ["-d", str(int(left) * 1000), "-t", window, text]), "takeover")
 
 
 def notify_succession(window):
@@ -8551,8 +8641,7 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
             if not unread and quiet >= SUCCESSION_QUIET:
                 shown = notify()
                 if not shown:
-                    refuse_succession(tty, "« succession engagée » reached no client of the home "
-                                           "server, so his silence is no answer")
+                    refuse_succession(tty, NOTICE_UNSHOWN or UNSHOWN)
                 print("%s: « succession engagée » shown on %d client(s)%s: a minute for his "
                       "answer" % (SUCCESSION_VERB, shown, " of window 0"
                                   if SUCCESSION_VERB == "takeover" else ""), file=sys.stderr)
@@ -8575,17 +8664,32 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
         sleep(INPUT_POLL)
 
 
-def window_banner(window):
-    """A guard's banner on the status line of the tmux window `window`: `(notify, refresh, hold)`."""
+def window_banner(window, server=""):
+    """A guard's banner on the status line of the tmux window `window`, of the home server
+    `server` when it is not the caller's: `(notify, refresh, hold)`."""
+    global NOTICE_SERVER, NOTICE_UNSHOWN
+    NOTICE_SERVER = server
+    NOTICE_UNSHOWN = "" if not server else (
+        "%s; no client is attached to %s: attach one where he sees it (`tmux -L %s attach`), then "
+        "run it again" % (UNSHOWN, server, server))
     return (lambda: notify_succession(window), lambda left: reshow_succession(window, left),
             lambda left: show_held(window, left))
+
+
+def badge_banner(tty):
+    """A guard's banner for a tab with no status line: the badge of the tab on `tty`."""
+    global NOTICE_UNSHOWN
+    NOTICE_UNSHOWN = ("the badge of its tab could not be set, its reason above, so « succession "
+                      "engagée » was shown nowhere and his silence is no answer")
+    return (lambda: badge_notice(tty), None, None)
 
 
 def await_leave(what, tty, read, name, banner):
     """His guard of every succession, run by `what` (`takeover`, or the `close` of a predecessor's
     tab) before it ends the session `name` on `tty`: his schedule (await_succession), what he typed
     and has not sent (`read()`), and the answer to his last message (refuse_unanswered). Answers
-    whether text of his was seen in the box."""
+    `(typed, last_look)`: whether text of his was seen in the box, and the check to run just
+    before the kill, whatever was waited for since."""
     global NOTICE_NAME, SUCCESSION_VERB
     NOTICE_NAME, SUCCESSION_VERB = name, what
     notify, refresh, hold = banner
@@ -8627,17 +8731,45 @@ def await_leave(what, tty, read, name, banner):
             schedule["went"] = True
     # A notice comes down before the kill (a refusal, at its exit).
     clear_notice()
+    ordered = (schedule or {}).get("ordered")
     # His last message has its answer, or its tab is kept.
-    refuse_unanswered(what, tty, (schedule or {}).get("ordered"))
-    return typed
+    scheduled = schedule is not None
+    refuse_unanswered(what, tty, ordered, scheduled)
+
+    def last_look():
+        try:
+            left = read()
+        except Exception:
+            left = None
+        # After his « vas-y », the host answering it may draw no box.
+        if left or (left is None and not (schedule or {}).get("go")):
+            refuse_unsent("%s: refused: just before the kill, the prompt on %s %s: %s" % (
+                what, tty, "holds text the operator typed and has not sent" if left else
+                "cannot be read", UNSENT_KEPT), left)
+        refuse_unanswered(what, tty, ordered, scheduled)
+    return typed, last_look
 
 
 def succession_role(own, tty, expect):
     """Whether the session on `own` bears the role of the one it closes on `tty` (orchestrator,
-    auditor, coordinator): its successor, whether or not a flight was recorded."""
-    role = title_role(live_name_on(own))
-    return role in (ORCH, AUDIT, COORD) and role == title_role(live_name_on(tty)
-                                                             or stable_title(expect))
+    auditor, coordinator): its successor, whether or not a flight was recorded. A caller whose
+    own name cannot be read is taken for it, and told: the guard is never skipped unsaid. A tty
+    proved to run no host is a shell's: no successor."""
+    role = title_role(live_name_on(tty) or stable_title(expect))
+    if role not in (ORCH, AUDIT, COORD):
+        return False
+    if own:
+        name = live_name_on(own)
+        if name:
+            return title_role(name) == role
+        try:
+            if not host_clis_on(own, strict=True):
+                return False
+        except Exception:
+            pass
+    print("close: this session's own name cannot be read, and %s runs a session of role %s: "
+          "guarded as its succession" % (tty, role), file=sys.stderr)
+    return True
 
 
 # What the close in progress records once it is proved, set by cmd_close, or None.
@@ -8812,9 +8944,9 @@ def cmd_close(args):
     # A successor closing its predecessor's tab, named by their flight or by their shared role:
     # his guard of a succession, and what he types in its own tab ends it too. A cancel closes
     # its own successor: no succession.
-    succeeding = (bool(own) and os.path.basename(own) != os.path.basename(host_tty)
+    succeeding = (os.path.basename(own) != os.path.basename(host_tty)
                   and flying["side"] != "successor"
-                  and ((flying["side"] == "predecessor"
+                  and ((bool(own) and flying["side"] == "predecessor"
                         and os.path.basename(flying["flight"]["to"]) == os.path.basename(own))
                        or succession_role(own, host_tty, args.expect)))
     if succeeding:
@@ -8850,17 +8982,22 @@ def cmd_close(args):
     # wait: a close they refuse waits for nothing, and reads no stranger's prompt.
     if guarded and not socket and isinstance(terminal_for(host_tty), TmuxTerminal):
         terminal_for(host_tty).close_refusals("close", args.tty, args.expect)
+    last_look = None
     if guarded and succeeding:
-        # His banner: the status line of a window of this home, else the badge of its tab.
+        # His banner: the status line of its home server or window, else the badge of its tab.
         term = None if socket else terminal_for(host_tty)
-        banner = (window_banner(term.window_of(host_tty, "close").window)
-                  if isinstance(term, TmuxTerminal)
-                  else (lambda: badge_notice(args.tty), None, None))
-        typed = await_leave("close", host_tty, watched(lines_of),
-                            live_name_on(host_tty) or stable_title(args.expect), banner)
+        if socket:
+            banner = window_banner(HOME_SESSION + ":0", socket)
+        elif isinstance(term, TmuxTerminal):
+            banner = window_banner(term.window_of(host_tty, "close").window,
+                                   getattr(term, "server", ""))
+        else:
+            banner = badge_banner(args.tty)
+        typed, last_look = await_leave("close", host_tty, watched(lines_of),
+                                       live_name_on(host_tty) or stable_title(args.expect), banner)
     else:
         typed = guarded and await_unsent("close", args.tty, watched(lines_of))
-    if succeeding:
+    if succeeding and own:
         await_own_box("close", own, lambda: terminal_for(own).prompt_lines(own))
     check_hold()
     # An orchestrator's conversation is read before the kill and printed after the contract
@@ -8871,6 +9008,8 @@ def cmd_close(args):
               "what the conversation section below leaves pending" % args.tty, file=sys.stderr)
 
     note = close_note(host_tty, was_running)
+    if last_look is not None:
+        last_look()
     if socket:
         # Closing the tab alone would end the client and leave the server running unseen, its
         # orchestrator and agents with it. The server is ended, every window it holds, and
