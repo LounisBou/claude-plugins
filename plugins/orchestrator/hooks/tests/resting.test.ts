@@ -4,6 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import { RESTING_TICK_MS, register as registerResting, restingTick } from '../resting.ts'
 import { IDLE_MS } from '../auditor-causes.ts'
+import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
@@ -51,6 +52,8 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
   for (const one of SESSIONS_HELD) {
     if (options.shell?.includes(one.id)) files.set(`${SESSIONS}/${one.pid}.json`, JSON.stringify({ sessionId: one.id, name: one.name, status: 'shell', statusUpdatedAt: LONG_AGO, cwd: '/w/clone' }))
   }
+  // When a file was last written: long ago, unless a case says otherwise.
+  const written = new Map<string, number>()
   // What a case makes fail: a path whose listing or reading throws, and a submit that throws.
   const broken = { path: '', submit: false }
   const prompts: string[] = []
@@ -71,7 +74,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
       stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { kind: 'file' as const, size: files.get(p)!.length, mtimeMs: NOW } },
       exists: async (p: string) => files.has(p),
       list: async (dir: string) => dir === broken.path ? Promise.reject(new Error('EIO')) : [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
-        .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false, mtimeMs: NOW })),
+        .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false, mtimeMs: written.get(`${dir}/${p.slice(dir.length + 1)}`) ?? LONG_AGO })),
     },
     process: {
       run: async (argv: readonly string[]) => {
@@ -89,7 +92,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     },
   })
   const closed = () => closes.map(argv => argv[4])
-  return { dollar, files, prompts, closes, closed, pushes, dropped, broken }
+  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written }
 }
 
 test('a launched session not working is closed once done, else told once to its orchestrator or the operator with the close command', async () => {
@@ -158,4 +161,18 @@ test('a delivered session whose host keeps a background shell is closed', async 
   const { dollar, closed } = world({ shell: ['s-done'] })
   await restingTick(dollar, NOW)
   expect(closed()).toEqual(['/dev/ttys006'])
+})
+
+test('a session whose chain was just handed to a successor with no row yet is held, nothing of it judged', async () => {
+  const { dollar, files, prompts, closed, written } = world({ delivered: ['s-mine'] })
+  written.set(`${DATA}/chains/ttys050.jsonl`, NOW)
+  files.set(`${DATA}/chains/ttys050.jsonl`, files.get(`${DATA}/chains/ttys001.jsonl`)!)
+  files.delete(`${DATA}/chains/ttys001.jsonl`)
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys006'])
+  expect(prompts.join('\n')).not.toContain('Work: mine')
+  expect(files.has(`${DATA}/store/rested/s-mine`)).toBe(false)
+  // Past the bound with still no row, nobody holds it.
+  await restingTick(dollar, NOW + HANDED_MS)
+  expect(closed()).toContain('/dev/ttys002')
 })

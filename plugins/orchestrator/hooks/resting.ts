@@ -12,6 +12,7 @@ import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { IDLE_MS } from './auditor-causes.ts'
 import { closeAgent, closeFacts } from './close-agent.ts'
 import { messageOf, type FsEntry, type Host, type On } from './host.ts'
+import { HANDED_MS } from './ledger.ts'
 import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { chainOwnerTty } from './relay.ts'
 import { hostRecordOf } from './session-name.ts'
@@ -59,7 +60,8 @@ async function chainsOf($: Reads): Promise<{ name: string; mtimeMs: number; text
     if (entry.kind !== 'file' || !entry.name.endsWith('.jsonl')) continue
     const text = await listedText($, `${dir}/${entry.name}`)
     if (text.trim() !== '' && parseChain(text).length === 0) throw new Error(`nothing judged, ${dir}/${entry.name} is no chain`)
-    chains.push({ name: entry.name, mtimeMs: entry.mtimeMs ?? 0, text })
+    // One the host does not date counts as just written: what it names is held.
+    chains.push({ name: entry.name, mtimeMs: entry.mtimeMs ?? (await $.fs.stat(`${dir}/${entry.name}`)).mtimeMs ?? Infinity, text })
   }
   return chains
 }
@@ -82,8 +84,8 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
 /*
  * The launched sessions (role worker) of this machine that have not been working for IDLE_MS: its host idle, or in no
  * turn (a background shell alive) while its wait file says it delivered, or waits on background work or a merge. Left
- * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`), and one spawned
- * resident. Throws when the rows or the chains cannot be read whole.
+ * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`), one spawned
+ * resident, and one a succession is handing over. Throws when the rows or the chains cannot be read whole.
  */
 export async function restingSessions($: Reads, now: number): Promise<Resting[]> {
   const rows = await liveRows($, now)
@@ -95,6 +97,8 @@ export async function restingSessions($: Reads, now: number): Promise<Resting[]>
     orchestrators.set(row.tty, { session, name: row.name, at: row.updated_at })
   }
   const store = await storeOf($)
+  // `spawn --successor` moves a chain before its successor's row is written (ledger.ts handedChain, the same bound).
+  const written = chains.filter(chain => now - chain.mtimeMs < HANDED_MS)
   const found: Resting[] = []
   for (const [session, row] of rows) {
     if (row.role !== 'worker' || !row.name || !row.tty || !row.pid || resident.has(row.tty)) continue
@@ -106,6 +110,8 @@ export async function restingSessions($: Reads, now: number): Promise<Resting[]>
     if (waiting === 'operator' || (waiting !== null && (untilOf(wait?.blocks ?? '') ?? 0) > now)) continue
     const owner = chainOwnerTty(chains, row.tty, tty => orchestrators.has(tty))
     const held = owner === null ? undefined : orchestrators.get(owner)
+    // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
+    if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null })
   }
   return found
