@@ -31,9 +31,9 @@ row ending in a pull request.
    tests, in files no running agent writes. In its own checkout (`workspace.sh create`): the
    fix, the one test that fails without it, that test run, the push, the merge on green CI where
    the repository is in auto-merge, its proof in real use, then one line to him: the defect, the
-   pull request. No agent, brief, plan or relay. Past 30 lines ask him once a session (`ask`): unanswered is no, correction
+   pull request. Past 30 lines ask him once a session (`ask`): unanswered is no, correction
    goes to an agent; his yes holds for the session, kept in his words for your successor
-   (`todo add`). His order, any size: « voie rapide », « fastlane », « fast lane »; its end « fin de la voie rapide », « fin de fastlane ».
+   (`todo add`). His « voie rapide », « fastlane », « fast lane » lifts the bound, never obliges (a heavy one may go to a worker and a review), until « fin de la voie rapide », « fin de fastlane ».
    The rest goes to implementers you spawn with `orchestrator:iterm-agents`, one brief per
    phase, one writer per checkout; your subagents only search, read-only.
 2. **Verify on the artifact, never on a report.** « Written », « green » and « repaired » are
@@ -93,4 +93,4 @@ Each file is one moment's: read the file or files the moment names, and no other
 | Watching a pull request's checks | `references/ci-watch.md` |
 | Rebasing | `references/review-thresholds.md`, `references/rebase.md` |
 | Recording a changed decision, a defect found | `references/directives.md` |
-| Asking the operator a question, a coordinator running or not | `commands/decide.md` |
+| Asking the operator a question | `commands/decide.md` |
