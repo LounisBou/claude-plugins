@@ -41,7 +41,7 @@ line = subprocess.check_output(
      "import('%s/hooks/remote-view.ts').then(m => console.log(m.viewCommand('%s')))" % (root, sock)],
     text=True).strip()
 assert line.startswith('zsh -lc "') and line.endswith('"'), line
-inner = line[len('zsh -lc "'):-1]
+inner = line[len('zsh -lc "'):-1].replace('\\"', '"')  # the remote shell reads it inside double quotes
 if plain:  # the witness: the attach as the view ran it before the relay, the line's own last command
     inner = inner.split('; exec ', 1)[1]
 
