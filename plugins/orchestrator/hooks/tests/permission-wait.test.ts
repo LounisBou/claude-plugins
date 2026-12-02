@@ -356,6 +356,16 @@ test("an orchestrator's dialog pushes the operator's phone and holds its row wai
   expect(called.length).toBe(2)
 })
 
+test("a worker's dialog pushes the operator's phone too, as it appears", async () => {
+  const called: unknown[] = []
+  const f = fake()
+  f.parts = { ...f.parts, tool: { call: async (input: unknown) => { called.push(input); return { result: { pushSent: true } } } } }
+  await mounted().request(f, REQUEST)
+  await settled()
+  expect(called).toEqual([{ tool: 'PushNotification', message: `${AGENT} waits on a permission dialog: Write ${FILE}`, status: 'proactive' }])
+  expect(f.sent.length).toBe(1)
+})
+
 test('a dialog still open past the busy bound is reminded once; one answered before its bound is reminded nothing', async () => {
   const hooks = mounted()
   const f = fake()

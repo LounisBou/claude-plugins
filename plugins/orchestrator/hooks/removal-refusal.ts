@@ -4,7 +4,8 @@
 // also a line or a script it cannot read, which may remove nothing. Its reading is not copied here:
 // the permission check's verdict is read, and an ask whose reason is one of that check's becomes a
 // deny, in a session the launcher spawned and named an agent. No verdict is ever loosened, and a
-// check the host rewords, or a session that cannot be read, keeps the host's ask: its dialog. The
+// check the host rewords, or a session that cannot be read, keeps the host's ask: its dialog. An
+// agent's ask for a command that climbs out of `/tmp` is refused the same, read from the command. The
 // module's one hook on `tool.check` (permission-wait.ts) calls it.
 import { selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
@@ -43,6 +44,10 @@ function firstSentence(reason: string): string {
   return /^.*?\.(?=\s+[A-Z])/.exec(line)?.[0] ?? line
 }
 
+// `/tmp` is a link on macOS: `/tmp/..` is `/private`, so such a path lands outside the allowed folders and the host asks.
+const CLIMBS_OUT_OF_TMP = '/tmp/../'
+const CLIMB_REFUSAL = 'write the real path, without `/tmp/..`: `/tmp` is a link to `/private/tmp`, so `/tmp/../private/tmp/…` resolves to `/private/private/tmp/…`, outside the allowed folders. Write `/private/tmp/…`.'
+
 /** What the agent reads in place of the dialog: what to do, whether or not its command removes anything. */
 export function refusalOf(reason: string): string {
   return `the host cannot check this script: remove nothing (temporary files stay in your scratchpad) and rewrite it as simpler separate commands. The host: ${firstSentence(reason)}`
@@ -59,17 +64,20 @@ async function spawnedAgent($: Reader): Promise<string | null> {
 }
 
 /**
- * What the permission check of the call `e` is answered with: the refusal in place of a Bash call's
- * removal ask in an agent's session, else the host's own `verdict`, untouched.
+ * What the permission check of the call `e` is answered with: a refusal in place of a Bash call's ask
+ * in an agent's session, when it is a removal ask or its command climbs out of `/tmp`, else the host's
+ * own `verdict`, untouched.
  */
 export async function refuseRemoval($: Reader, e: Events['tool.check'], verdict: unknown): Promise<unknown> {
   try {
-    const reason = e.tool === 'Bash' ? flaggedRemoval(verdict) : null
-    if (reason === null) return verdict
+    if (e.tool !== 'Bash' || fieldsOf(verdict)?.['decision'] !== 'ask') return verdict
+    const climbs = String(fieldsOf(e.input)?.['command'] ?? '').includes(CLIMBS_OUT_OF_TMP)
+    const reason = flaggedRemoval(verdict)
+    if (reason === null && !climbs) return verdict
     const agent = await spawnedAgent($)
     if (agent === null) return verdict
-    await logLine($, 'guards', `removal refusal: ${agent}: ${firstSentence(reason)}`)
-    return { decision: 'deny', reason: refusalOf(reason) } satisfies ToolCheckResult
+    await logLine($, 'guards', `removal refusal: ${agent}: ${reason === null ? 'a path through /tmp/..' : firstSentence(reason)}`)
+    return { decision: 'deny', reason: reason === null ? CLIMB_REFUSAL : refusalOf(reason) } satisfies ToolCheckResult
   } catch (err) {
     // Nothing to protect here: the host's ask stands, and its dialog with it.
     await logLine($, 'guards', `removal refusal: ${messageOf(err)}`)
