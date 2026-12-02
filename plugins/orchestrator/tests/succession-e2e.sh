@@ -126,8 +126,15 @@ else
   sleep 15
   log "he types in the predecessor and sends, then interrupts: no answer"
   say "$PRED_W" "Compte de 1 à 600, un nombre par ligne, sans outil."
-  sleep 1.5
+  # Interrupted once its reply is drawn: before its first word the host puts his message back in
+  # the box, which is text he has not sent, another guard.
+  started=no
+  for _ in $(seq 1 100); do
+    screen "$PRED_W" | grep -qE '⏺ *1([^0-9]|$)' && { started=yes; break; }
+    sleep 0.2
+  done
   tm send-keys -t "home:$PRED_W" Escape
+  check "his message was interrupted once its reply had begun" yes "$started"
   sleep 3
   screen "$PRED_W" > "$OUT/pred-after-message.txt"
   wait_run unanswered 600 || log "the run did not end"
