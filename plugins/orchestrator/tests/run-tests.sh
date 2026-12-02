@@ -7577,6 +7577,19 @@ def entry(kind, at, text):
             "origin": {"kind": "human" if kind == "queued" else "task-notification"}}}
     if kind == "enqueue":
         return {"type": "queue-operation", "operation": "enqueue", "timestamp": stamp, "sessionId": "s", "content": text}
+    if kind == "image":
+        return {"type": "user", "timestamp": stamp, "origin": {"kind": "human"}, "message": {"content": [{"type": "image"}]}}
+    if kind in ("cut", "reply"):
+        return {"type": "assistant", "timestamp": stamp, "message": {"stop_reason": None if kind == "cut" else "end_turn",
+                "content": [{"type": "text", "text": text}]}}
+    if kind == "marker":
+        return {"type": "user", "timestamp": stamp, "message": {"content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
+    if kind == "error":
+        return {"type": "assistant", "timestamp": stamp, "isApiErrorMessage": True, "message": {"model": "<synthetic>",
+                "stop_reason": "stop_sequence", "content": [{"type": "text", "text": text}]}}
+    if kind in ("task", "peermeta", "plugin"):
+        return {"type": "user", "timestamp": stamp, "promptSource": "system", "isMeta": kind == "peermeta", "message": {"content": text},
+                "origin": {"kind": {"task": "task-notification", "peermeta": "peer", "plugin": "plugin"}[kind]}}
     if kind == "answers":
         return {"type": "user", "timestamp": stamp, "message": {"content": [{"type": "tool_result", "content": "x"}]},
                 "toolUseResult": {"questions": [], "answers": {"q": text}}}
@@ -7592,6 +7605,13 @@ def write_transcript(path, say, now, t0):
         for when, kind, text in say:
             if now - t0 >= float(when):
                 fh.write(json.dumps(entry(kind, t0 + float(when), text)) + "\n")
+                # The session answers each of his messages, « vas-y » excepted; GATE_NOREPLY: none.
+                # GATE_STOP: the reply ends otherwise (null: he interrupted it).
+                if not (os.environ.get("GATE_NOREPLY") or ia.GO_WORD.match(text)
+                        or kind in ("image", "silent", "cut", "reply", "task", "peermeta", "plugin", "marker", "error")):
+                    fh.write(json.dumps({"type": "assistant", "timestamp": iso(t0 + float(when)), "message": {
+                        "stop_reason": json.loads(os.environ.get("GATE_STOP") or "\"end_turn\""),
+                        "content": [{"type": "text", "text": "fait"}]}}) + "\n")
 '
 # No call of it reaches a real tmux server: what is not faked below runs a tmux that refuses.
 unsent_takeover() { SCREEN="$1" SCREEN2="${2:-}" ORCHESTRATOR_INPUT_WAIT="${TWAIT:-0}" ORCHESTRATOR_STATE_DIR="$ESTATE" ORCHESTRATOR_TMUX=/usr/bin/false ipy "
@@ -7687,14 +7707,20 @@ if os.environ.get('GATE_SIM'):
     # first restore call of a clear no signal started.
     own = dict(w.split('=', 1) for w in os.environ.get('GATE_HOLD_OWN', '').split(',') if w)
     if os.environ.get('GATE_HOLD_STALE'):
-        left_there = ia.HELD_STATUS if os.environ['GATE_HOLD_STALE'] == 'held' else ia.NOTICE_STATUS
+        left_there = {'held': ia.HELD_STATUS, 'named': ia.STATUS_SIGN % ('Audit: y — ' + ia.NOTICE_TEXT),
+                      'short': ia.STATUS_SIGN % ('Audit: y — ' + getattr(ia, 'NOTICE_SHORT', ''))}.get(os.environ['GATE_HOLD_STALE'], ia.NOTICE_STATUS)
         own = {'status': '2', 'status-format[0]': 'tabs-line', 'status-format[1]': left_there}
     glob = {'status': 'on', 'status-format[0]': 'tabs-line'}
     real_call = ia.tmux_call
     def tmux_call(args, env=None):
+        server, asked = '', args
+        if args[0] == '-L':
+            server, args = '-L %s ' % args[1], args[2:]
+        if args[0] == 'list-clients' and os.environ.get('GATE_WIDTH'):
+            return ia.subprocess.CompletedProcess(asked, 0, os.environ['GATE_WIDTH'].replace(' ', '\\n'), '')
         if args[0] not in ('display-message', 'show-options', 'set-option'):
-            return real_call(args, env)
-        print('hold@%d(killed=%d): %s' % (now[0] - t0, len(killed), ' '.join(a.replace('\n', '\\\\n') for a in args)), flush=True)
+            return real_call(asked, env)
+        print('hold@%d(killed=%d): %s%s' % (now[0] - t0, len(killed), server, ' '.join(a.replace('\n', '\\\\n') for a in args)), flush=True)
         if os.environ.get('GATE_SIGNAL_AGAIN') and os.environ.get('GATE_SIGNALLED') and '-u' in args and not os.environ.get('GATE_AGAIN'):
             os.environ['GATE_AGAIN'] = '1'
             print('signal again@%d' % (now[0] - t0), flush=True)
@@ -7706,7 +7732,7 @@ if os.environ.get('GATE_SIM'):
         done = lambda out='', code=0: ia.subprocess.CompletedProcess(args, code, out, '' if code == 0 else 'refused')
         if args[0] == 'display-message':
             # A window's session: its id for #{session_id}, its name for #{session_name}.
-            return done({'#{session_id}': '\$1\n', '#{session_name}': 'home\n'}.get(args[-1], '') if args[1:-1] == ['-p', '-t', '@1'] else '', 0)
+            return done({'#{session_id}': '\$1\n', '#{session_name}': 'home\n'}.get(args[-1], '') if args[1:-1] in (['-p', '-t', '@1'], ['-p', '-t', 'home:0']) else '', 0)
         if args[0] == 'show-options':
             if os.environ.get('GATE_HOLD_READ') == 'hang':
                 raise ia.TmuxError('timed out after 5s')
@@ -7737,8 +7763,69 @@ if os.environ.get('GATE_SIM'):
                 os.environ['GATE_SIGNALLED'] = '1'
                 print('signal@%d: %s' % (now[0] - t0, name), flush=True)
                 os.kill(os.getpid(), getattr(signal, name))
+# With GATE_CLOSE, an auditor's successor closes its predecessor instead, in window 6 of the home
+# (ttys966): the two share their role, no flight records them.
+verb = 'takeover'
+if os.environ.get('GATE_CLOSE'):
+    verb = 'close'
+    class Window(Home):
+        def window_of(self, tty, what):
+            return P('home', '6', '@1', '%1', tty, 'Audit: x', '')
+        def close_refusals(self, what, tty, expect): pass
+        def prompt_lines(self, tty):
+            return ia.captured('%1')
+    ia.TmuxTerminal = Window
+    ia.terminal_for = lambda tty: Window()
+    ia.live_name_on = lambda tty: 'Audit: x'
+    ia.pane_tab_tty = lambda tty: tty
+    ia.tabless_home = lambda tty: (None, None)
+    ia.close_host_tty = lambda tty: (None, [], tty)
+    ia.take_predecessors_place = lambda *a: None
+    ia.read_order = lambda: None
+    ia.host_cli_on = lambda tty: None
+    ia.host_cli_cwd = lambda tty: None
+    ia.host_clis_on = lambda tty, strict=False: [] if os.environ.get('GATE_SHELL') and tty == '/dev/ttys967' else ['1']
+    ia.watch_own_tab = lambda what: None
+    ia.close_tab = lambda tty, expect: killed.append('@1')
+    if os.environ.get('GATE_OWN'):
+        ia.transcript_of_session = lambda sid: os.environ['GATE_OWN']
+    # GATE_NAME the predecessor's name; GATE_NONAME this session's cannot be read; GATE_NOSELF nor its tty.
+    ia.live_name_on = lambda tty: ('' if os.environ.get('GATE_NONAME') and tty == '/dev/ttys967'
+                                   else os.environ.get('GATE_NAME') or 'Audit: x')
+    if os.environ.get('GATE_NOSELF'):
+        ia.self_tty = lambda: ''
+    # GATE_SERVER: the predecessor's window is in another home server.
+    Window.server = os.environ.get('GATE_SERVER', '')
+    # GATE_SOCKET: the predecessor's tab shows that home server; GATE_TABLESS: no tab does.
+    if os.environ.get('GATE_SOCKET'):
+        sock = os.environ['GATE_SOCKET']
+        ia.close_host_tty = lambda tty: (sock, ([('0', tty)], ''), tty)
+        ia.close_home_tab = lambda *a, **k: killed.append('server')
+        if os.environ.get('GATE_TABLESS'):
+            ia.tabless_home = lambda tty: (sock, ([('0', tty)], ''))
+    # GATE_BADGE: a plain tab, no status line; « fail »: its badge cannot be set.
+    if os.environ.get('GATE_BADGE'):
+        class Plain:
+            def prompt_lines(self, tty):
+                return ia.captured('%1')
+        ia.terminal_for = lambda tty: Plain()
+        def set_badge(tty, text):
+            if os.environ['GATE_BADGE'] == 'fail':
+                raise RuntimeError('no badge')
+            print('badge(killed=%d): %s %s' % (len(killed), tty, text), flush=True)
+            return 'avant'
+        ia.set_badge = set_badge
+# GATE_OWN_WAIT: this session's own box holds the kill 100 s; GATE_TR_DIR: from that moment the
+# predecessor's transcript cannot be read.
+if os.environ.get('GATE_OWN_WAIT'):
+    ia.await_own_box = lambda what, tty, read: fake_sleep(100)
+if os.environ.get('GATE_TR_DIR'):
+    readable = ia.transcript_on
+    ia.transcript_on = lambda tty: (os.environ['ORCHESTRATOR_STATE_DIR'] if now[0] - t0 >= float(os.environ['GATE_TR_DIR'])
+                                    else readable(tty))
 try:
-    ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))
+    line = ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x' if verb == 'takeover' else 'Audit: x']
+    getattr(ia, 'cmd_' + verb)(ia.args_from_line(verb, line + (['--keep-checkout'] if verb == 'close' else [])))
 finally:
     for line in shown:
         print(line)
@@ -7965,7 +8052,7 @@ check "a takeover whose predecessor's operator spoke under three minutes ago is 
 PNOBOX='$ ls'
 # Each capture takes a second of that clock: the minute is read a second late.
 WENT='^takeover: no answer 6[01]s after « succession engagée »$'
-NOTICE_ARGS="display-message -C -d 60000 -t @1 succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
+NOTICE_ARGS="display-message -C -d 60000 -t @1 Orch: x — succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
 # The notice's calls: the tab line copied to the second status line's array, the notice on its
 # own line, two lines; both options unset after, the session having set neither.
 HOLD_TABS='set-option -t $1 status-format[0] tabs-line'
@@ -7980,6 +8067,132 @@ res=$(GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "a takeover after three quiet minutes shows « succession engagée » on a second status line, for every client, the tabs' line kept on the first, then lets the predecessor go on his silence" \
   "1|1|1|0|1|1|killed=@1" \
   "$(hold_lines "$res" 2 2 "$HOLD_TABS")|$(hold_lines "$res" 2 2 "$HOLD_SET")|$(hold_lines "$res" 2 2 "$HOLD_ON")|$(printf '%s\n' "$res" | grep -c 'display-message -c ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+check "a takeover whose predecessor never answered his last message keeps window 0, his message shown" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: his last message in the session on /dev/ttys966 has no answer: .*His message: «une question»$')|$(printf '%s\n' "$res" | tail -1)"
+# Every succession has the same guard: an auditor's close of its predecessor, in a window of the
+# home, shows the notice with its name there, and keeps it while his last message has no answer
+# (an auditor's successor closed its predecessor's tab on his question), unless this session
+# quoted it in its own tab.
+res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+check "a successor's close of its predecessor waits the three minutes, shows the notice with the session's name on its window, then closes it" \
+  "1|1|1|killed=@1" \
+  "$(hold_lines "$res" 2 2 "${HOLD_SET/Orch: x/Audit: x}")|$(printf '%s\n' "$res" | grep -c '^close: no answer 6[01]s after « succession engagée »$')|$(printf '%s\n' "$res" | grep -c '^closed 1 session on /dev/ttys966$')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+check "and keeps the tab whose last message of his has no answer, his message shown" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his last message in the session on /dev/ttys966 has no answer: .*His message: «une question»$')|$(printf '%s\n' "$res" | tail -1)"
+TAKEN="$WORK/taken-up.jsonl"
+printf '%s\n' '{"type":"assistant","timestamp":"2099-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"Je reprends : « une question »"}]}}' > "$TAKEN"
+res=$(CLAUDE_CODE_SESSION_ID=s-succ GATE_OWN="$TAKEN" GATE_CLOSE=1 GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+check "unless the successor took it up, quoting it in its own tab: then it closes" "killed=@1" "$(printf '%s\n' "$res" | tail -1)"
+for stop in null '"tool_use"'; do
+  res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_STOP="$stop" GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+  check "words ending on $stop are no answer: a reply he interrupted, or what precedes a tool call" "1|killed=" \
+    "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his last message in the session on /dev/ttys966 has no answer')|$(printf '%s\n' "$res" | tail -1)"
+done
+# The cases of the first review of this guard. `closed` runs an auditor's close and answers its
+# output; `kept` counts a refusal of his unanswered message, then what was killed.
+closed() { GATE_CLOSE=1 GATE_SIM=1 unsent_takeover "$PEMPTY"; }
+kept() { printf '%s|%s' "$(printf '%s\n' "$1" | grep -c "^ERROR: ${3:-close}: refused: his last message in the session on /dev/ttys966 has no answer: .*His message: «$2»$")" "$(printf '%s\n' "$1" | tail -1)"; }
+res=$(GATE_SAY='-600@human@x,-500@image@' closed)
+check "a message of his that is only an image keeps the tab" "1|killed=" "$(kept "$res" '\[1 image\]')"
+res=$(GATE_SAY='-600@human@x,-500@silent@Read and execute the plan' closed)
+check "a later message of his that starts as a startup prompt keeps the tab" "1|killed=" "$(kept "$res" 'Read and execute the plan')"
+check "while the first message of the transcript, the launcher's startup prompt, is none of his" "killed=@1" \
+  "$(GATE_SAY='-500@silent@Read and execute the brief' closed | tail -1)"
+for other in task peermeta plugin; do
+  res=$(GATE_NOREPLY=1 GATE_SAY="-500@human@une question,-499@cut@Je,-498@$other@fini,-497@reply@Agent livré." closed)
+  check "the reply of a turn he did not start ($other) does not answer him" "1|killed=" "$(kept "$res" 'une question')"
+done
+# A turn that ends with no answer written: a wake-up after it, an interrupted tool, an API error.
+for end in task marker error; do
+  res=$(GATE_NOREPLY=1 GATE_SAY="-500@human@une question,-499@$end@fin,-497@reply@Agent livré." closed)
+  check "a turn ended by $end answers nothing, nor does the reply after it" "1|killed=" "$(kept "$res" 'une question')"
+done
+res=$(GATE_NOREPLY=1 GATE_SAY='-500@enqueue@une question,-499@reply@fini' closed)
+check "nor does the reply of the turn running while his message waited in the queue" "1|killed=" "$(kept "$res" 'une question')"
+check "the reply of the turn that took his queued message answers it" "killed=@1" \
+  "$(GATE_NOREPLY=1 GATE_SAY='-500@enqueue@une question,-499@queued@une question,-498@reply@oui' closed | tail -1)"
+check "and a command a plugin queued is no message of his" "killed=@1" \
+  "$(GATE_NOREPLY=1 GATE_SAY='-500@enqueue@/x:y,-499@plugin@<command-name>/x:y</command-name>' closed | tail -1)"
+# Taken up: his words quoted whole, in a reply written after them.
+quoting() { printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$1" "$2" > "$TAKEN"; CLAUDE_CODE_SESSION_ID=s-succ GATE_OWN="$TAKEN" GATE_NOREPLY=1 closed; }
+res=$(GATE_SAY='-500@human@une question' quoting 2099-01-01T00:00:00Z 'Je reprends votre demande.')
+check "a successor's reply that quotes nothing takes up nothing" "1|killed=" "$(kept "$res" 'une question')"
+res=$(GATE_SAY='-500@human@une question' quoting 2099-01-01T00:00:00Z 'Voici « une question de plus ».')
+check "nor does a quote that only starts with his words" "1|killed=" "$(kept "$res" 'une question')"
+res=$(GATE_SAY='-500@human@une question' quoting 2000-01-01T00:00:00Z 'Je reprends : « une question »')
+check "nor does a quote written before his message" "1|killed=" "$(kept "$res" 'une question')"
+LONGSAID=$(printf 'a%.0s' $(seq 1 250))
+check "a message past 200 characters is taken up by its first 200" "killed=@1" \
+  "$(GATE_SAY="-500@human@$LONGSAID" quoting 2099-01-01T00:00:00Z "Je reprends : « ${LONGSAID:0:200} […] »" | tail -1)"
+# The last check refuses what it cannot read of a host that runs.
+for case in 'GATE_TR_GONE=150|no transcript of it was found' 'GATE_TR_DIR=150|the transcript .* cannot be read'; do
+  res=$(export "${case%%|*}"; GATE_OWN_WAIT=1 GATE_SAY='-500@human@x' closed)
+  check "a close that cannot read whether he was answered keeps the tab (${case%%=*})" "1|killed=" \
+    "$(printf '%s\n' "$res" | grep -c "^ERROR: close: refused: whether his last message in the session on /dev/ttys966 has its answer cannot be read (${case#*|}): the tab is kept")|$(printf '%s\n' "$res" | tail -1)"
+done
+# What he sends or types once the guard let go, while the successor's own box holds the kill.
+res=$(GATE_OWN_WAIT=1 GATE_SAY='-500@human@x,80@silent@une question' closed)
+check "a message he sends between the guard and the kill keeps the tab" "1|killed=" "$(kept "$res" 'une question')"
+res=$(GATE_OWN_WAIT=1 GATE_SIM=1 GATE_SAY='-500@human@x,80@silent@une question' unsent_takeover "$PEMPTY")
+check "and keeps window 0 of a takeover" "1|killed=" "$(kept "$res" 'une question' takeover)"
+res=$(GATE_OWN_WAIT=1 GATE_SAY='-500@human@x' GATE_SCREENS='80@9999@PTYPED' PTYPED="$PTYPED" closed)
+check "and text he types there then is read before the kill" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: just before the kill, the prompt on /dev/ttys966 holds text .*His text: «je réponds')|$(printf '%s\n' "$res" | tail -1)"
+# A caller whose own name cannot be read is guarded as the successor, and says so.
+for unread in GATE_NONAME GATE_NOSELF; do
+  res=$(export "$unread=1" CLAUDE_CODE_SESSION_ID=s-succ; GATE_NOREPLY=1 GATE_SAY='-500@human@une question' closed)
+  check "a close of an auditor by a caller whose name cannot be read is still guarded ($unread)" "1|1|killed=" \
+    "$(printf '%s\n' "$res" | grep -c "^close: this session's own name cannot be read, and /dev/ttys966 runs a session of role Audit: guarded")|$(kept "$res" 'une question')"
+done
+check "a close from a shell, its tty running no host, is no succession" "killed=@1" \
+  "$(GATE_NONAME=1 GATE_SHELL=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' closed | tail -1)"
+check "and so is one from a script, with no tty and no session id" "killed=@1" \
+  "$(unset CLAUDE_CODE_SESSION_ID; GATE_NOSELF=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' closed | tail -1)"
+check "a process with no terminal has no tty of its own, as Linux's ps writes it too" "None|None|None|/dev/pts/3" \
+  "$(ipy "
+import types
+ia.SELF_TTY = ''
+for said in ('1 ?', '1 ??', '1 -', '1 pts/3'):
+    ia.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout=said)
+    print(ia.self_tty())" | paste -sd'|' -)"
+# The banner goes to the server of the window or the home it closes.
+notice_set() { printf '%s\n' "$1" | grep -c "^hold@[0-9]*(killed=0): -L $2 set-option -t \\\$1 status-format\[1\] .*Audit: x — succession engagée"; }
+elsewhere() { printf '%s\n' "$1" | grep '^hold@' | grep -vc ": -L $2 "; }
+res=$(GATE_SERVER=orch-other GATE_SAY='-500@human@x' closed)
+check "the banner of a window of another home server is set there, every call of it" "1|0|killed=@1" \
+  "$(notice_set "$res" orch-other)|$(elsewhere "$res" orch-other)|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SERVER=orch-other GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' closed)
+check "and so is its message where tmux refuses the line" "0" "$(printf '%s\n' "$res" | grep '^notice@' | grep -vc ': -L orch-other display-message ')"
+res=$(GATE_SOCKET=orch-s GATE_SAY='-500@human@x' closed)
+check "a home tab closed from outside has the banner on its server's status line" "1|0|killed=server" \
+  "$(notice_set "$res" orch-s)|$(elsewhere "$res" orch-s)|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SOCKET=orch-s GATE_TABLESS=1 GATE_SAY='-500@human@x' closed)
+check "and so has a home no tab shows, then closed" "1|killed=server" "$(notice_set "$res" orch-s)|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SOCKET=orch-s GATE_TABLESS=1 GATE_CLIENTS=' ' GATE_SAY='-500@human@x' closed)
+check "one no client shows is kept, and told how to be closed" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*no client is attached to orch-s: attach one where he sees it (`tmux -L orch-s attach`), then run it again')|$(printf '%s\n' "$res" | tail -1)"
+# A plain tab: the notice is its badge, put back before the kill.
+res=$(GATE_BADGE=1 GATE_SAY='-500@human@x' closed)
+check "a plain tab shows the notice with its name as its badge, then gets its badge back before it is closed" "1|1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -c '^badge(killed=0): /dev/ttys966 Audit: x — succession engagée')|$(printf '%s\n' "$res" | grep -c '^badge(killed=0): /dev/ttys966 avant$')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_BADGE=fail GATE_SAY='-500@human@x' closed)
+check "one whose badge cannot be set is kept: his silence is no answer" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*the badge of its tab could not be set')|$(printf '%s\n' "$res" | tail -1)"
+# On 80 columns the words stay whole and the name is cut, its reference kept.
+banner_of() { printf '%s\n' "$1" | sed -n 's/^hold@.*status-format\[1\] #\[[^]]*\]\( .* \)#\[default\]$/\1/p' | head -1; }
+res=$(GATE_WIDTH='214 80' GATE_NAME='Audit: Claude plugins [fcda79]' GATE_SAY='-500@human@x' closed)
+check "on a client of 80 columns the banner fits, its two words whole and the name's end kept" "fits|1" \
+  "$(banner_of "$res" | "$py" -c 'import sys; t = sys.stdin.buffer.read().decode().rstrip("\n"); print("fits" if 0 < len(t) <= 80 else len(t))')|$(banner_of "$res" | grep -c '^ Audit.*… *\[*.*\[fcda79\] — fermée dans 1 min, « patiente » garde, « vas-y » ferme $')"
+res=$(GATE_WIDTH='214' GATE_NAME='Audit: Claude plugins [fcda79]' GATE_SAY='-500@human@x' closed)
+check "and on a wide one it is whole" " Audit: Claude plugins [fcda79] — succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme " "$(banner_of "$res")"
+# A named notice a killed run left is not taken for the session's own line.
+for stale in named short; do
+  res=$(GATE_SIM=1 GATE_TMUX='tmux 3.4' GATE_SAY='-500@human@x' GATE_HOLD_STALE=$stale unsent_takeover "$PEMPTY")
+  check "a $stale notice left by a killed run is taken down, not restored" "1|1" \
+    "$(printf '%s\n' "$res" | grep -c '^hold@6[0-9](killed=0): set-option -u -t \$1 status$')|$(printf '%s\n' "$res" | grep -c '^hold@6[0-9](killed=0): set-option -u -t \$1 status-format$')"
+done
 # Where tmux refuses the second line, from 3.6 the notice is the -C message it was.
 res=$(GATE_SIM=1 GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "and shows it again on every client through the minute, each time with what is left of it, never past its end" \

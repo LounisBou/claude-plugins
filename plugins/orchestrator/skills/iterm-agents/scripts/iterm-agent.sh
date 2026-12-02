@@ -124,6 +124,8 @@
 #     running (`home: kept the server <name> …`); with none, or with --end-agents, the whole server
 #     ends first, every window of it proved gone (`home: ended the server <name> …, session <id>`)
 #     window 0 of a home session is closed only by takeover: close refuses it, before any kill
+#     a close of a session of the caller's own role (Orch, Audit, Coord) is a succession: it
+#     waits on his guard as takeover does, under the tool call's `timeout: 600000`
 #   iterm-agent.sh move --tty /dev/ttysNNN (--left-of <tty> | --right-of <tty> | --right-of self | --leftmost)
 #   iterm-agent.sh rotate --old-tty /dev/ttysNNN [--expect-title <s>] <spawn options...>
 #     given no --tier and no --model, the replacement runs on the rotated agent's live pair

@@ -1000,7 +1000,7 @@ export function closeVerb(tty: string, paneWindow: (tty: string) => number | und
   if (tty !== 'none' && paneWindow(tty) === 0) {
     return { verb: 'takeover', where: 'window 0 of a home session: run it at once with `timeout: 600000`; it waits for the predecessor\'s « handed over » on its transcript, or five minutes of an idle transcript, says which, then kills it and moves yours to index 0' }
   }
-  return { verb: 'close', where: 'a tab: first wait for its « handed over »; five minutes without it, read its screen with `screen --tty` and close on a prompt with nothing in flight, never while it may still be writing' }
+  return { verb: 'close', where: 'a tab: first wait for its « handed over »; five minutes without it, read its screen with `screen --tty` and close on a prompt with nothing in flight, never while it may still be writing. Run it with `timeout: 600000`: his guard of a succession waits in it' }
 }
 
 /**

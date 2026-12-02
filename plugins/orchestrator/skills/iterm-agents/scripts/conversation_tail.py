@@ -87,6 +87,15 @@ def parts_text(content):
     return ""
 
 
+def with_images(text, content):
+    """`text` with the images of the message's `content` named after it: `[1 image]`."""
+    images = sum(1 for part in content if isinstance(part, dict) and part.get("type") == "image") \
+        if isinstance(content, list) else 0
+    if images:
+        text = (text + "\n" if text else "") + "[%d image%s]" % (images, "" if images == 1 else "s")
+    return text
+
+
 def operator_text(entry):
     """What the operator typed in a `user` entry, or None where the entry is not his: only the
     `human` origin counts, never a peer, a plugin, a task notification or a system prompt, a
@@ -421,11 +430,7 @@ def typed_text(entry):
         # host's wrapper around it is none of his words (seen in a takeover's brief, 2026-12-01).
         given = COMMAND_ARGS.search(text)
         text = ("/" + named.group(1).lstrip("/") + " " + (given.group(1).strip() if given else "")).strip()
-    images = sum(1 for part in content if isinstance(part, dict) and part.get("type") == "image") \
-        if isinstance(content, list) else 0
-    if images:
-        text = (text + "\n" if text else "") + "[%d image%s]" % (images, "" if images == 1 else "s")
-    return text or None
+    return with_images(text, content) or None
 
 
 def words(path):

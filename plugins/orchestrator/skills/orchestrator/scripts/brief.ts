@@ -421,7 +421,7 @@ export function closeStep(tty: string, expect: string, deps: Deps, tab: string, 
   if ((deps.paneWindow ?? tmuxWindow)(tty) === 0) {
     return `**TAKE WINDOW 0**, nothing asked of the operator: your predecessor runs in window 0 of your home session. Run at once, with \`timeout: 600000\`; it waits for its « handed over », or five minutes of an idle transcript, then ends it and moves your window to index 0; its \`took window 0\` line is the proof:${line('takeover')}`
   }
-  return `${tab}${line('close')}${after}`
+  return `${tab}${line('close')}\n\n   Run it with \`timeout: 600000\`: his guard of a succession waits in it, and a refusal keeps the tab.${after}`
 }
 
 /** His words to the predecessor of a takeover and to the sessions of its name before it, the section printed first. */
