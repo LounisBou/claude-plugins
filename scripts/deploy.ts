@@ -569,7 +569,10 @@ function deploy(paths: Paths, host: Host, args: readonly string[], enabled: read
   const only = optionOf(args, '--commit')
   if (only !== undefined && !SHA.test(only)) throw new Error('--commit takes a full commit sha (40 hexadecimal characters)')
   const state = readState(paths)
-  const runs = host.api(`repos/${repo}/actions/workflows/${WORKFLOW_PATH.split('/').pop() ?? ''}/runs?branch=main&status=success&exclude_pull_requests=true&per_page=100`)
+  // The unfiltered list: GitHub's lists filtered by branch, status or event lag it by more than
+  // 24 minutes (seen 2026-12-02: four green merges of main absent from them), and greenCommit
+  // already keeps only a successful push run on main.
+  const runs = host.api(`repos/${repo}/actions/workflows/${WORKFLOW_PATH.split('/').pop() ?? ''}/runs?exclude_pull_requests=true&per_page=100`)
   const green = greenCommit(runs, only)
   if (green === null) {
     if (only !== undefined) throw new Error(`${only} has no successful push run on main among the last 100`)

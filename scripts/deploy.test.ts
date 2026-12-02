@@ -454,7 +454,7 @@ describe('the deploy', () => {
     const box = sandbox()
     const { host, calls } = fake()
     assert.equal(deploy(box, host), 0)
-    assert.match(calls[0] ?? '', /^api repos\/acme\/app\/actions\/workflows\/ci\.yml\/runs\?branch=main&status=success/)
+    assert.match(calls[0] ?? '', /^api repos\/acme\/app\/actions\/workflows\/ci\.yml\/runs\?exclude_pull_requests=true&per_page=100$/)
     assert.deepEqual(calls.slice(1), ['extract acme/app a', 'repoint a', `update ${ALPHA}`])
     assert.equal(versionsIn(join(box.root, A))['alpha'], '1.2.3+aaaaaaa')
     assert.equal(readlinkSync(join(box.root, 'current')), join(box.root, A))
