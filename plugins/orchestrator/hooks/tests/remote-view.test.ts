@@ -16,6 +16,7 @@ import {
 import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowText, type RemoteRow } from '../remote-row.ts'
 import { lockRun, logLineOf } from './fakes.ts'
 import { hostOf } from '../../core/capture.ts'
+import { VIEW_RELAY } from '../view-relay.ts'
 import type { SessionRow } from '../supervision.ts'
 
 const HOME = '/tmp/h'
@@ -153,7 +154,9 @@ const checks = (runs: string[][]) => runs.filter(argv => argv[0] === '/usr/bin/s
 test('a view names its socket and its session, attaches and nothing else, and lends the remote nothing', () => {
   const argv = viewArgv('izno', SOCKET)
   expect(argv[0]).toBe('/usr/bin/ssh')
-  expect(argv[argv.length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} attach -t home:{start}"`)
+  // The attach runs behind the relay where python3 is, and alone where it is not: the same attach, named the same, twice.
+  const attach = `tmux -L ${SOCKET} attach -t home:{start}`
+  expect(argv[argv.length - 1]).toBe(`zsh -lc "command -v python3 >/dev/null 2>&1 && exec python3 -c \\"import sys,base64;exec(base64.b64decode(sys.argv[1]))\\" ${btoa(VIEW_RELAY)} ${attach}; exec ${attach}"`)
   expect(argv[argv.length - 2]).toBe('izno')
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
@@ -164,7 +167,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
 
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
-  expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home:{start}"`])
+  expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', viewCommand(SOCKET)])
   expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time} view=#{?@no-view,no,yes}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
 })
 
@@ -183,7 +186,7 @@ test('the machine file maps labels to destinations, and refuses what is no desti
 
 test('the process table shows the views alone, and no other ssh', () => {
   const table = [psLine(10, 'izno', SOCKET), '11 ttys001 ssh -t izno zsh -lc "tmux -L orch-cdc52505 attach -t home"', '12 ?? /usr/bin/ssh izno', psLine(13, 'izno', 'nothome'),
-    psLine(14, 'izno', OTHER).replace(' attach ', ' -CC attach ')].join('\n')
+    psLine(14, 'izno', OTHER).replaceAll(' attach ', ' -CC attach ')].join('\n')
   expect(liveViews(table)).toEqual([{ pid: '10', dest: 'izno', socket: SOCKET }])
 })
 
