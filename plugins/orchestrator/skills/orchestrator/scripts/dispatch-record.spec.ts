@@ -7,6 +7,7 @@ import { countShots, groupBy, keyOf, main, nextId, openLine, order, parseId, par
 import type { Ran } from './lib/process.ts'
 import { scriptJournal } from './lib/audit.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
+import { proofFindings } from '../../../hooks/auditor-causes.ts'
 
 let dir = ''
 // The real path: the script resolves its record's, and macOS's temporary directory is a link.
@@ -268,6 +269,29 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
   await cli(['undefer', r, '2'])
   await cli(['close', r, '2', '--verdict', 'done'])
   assert.equal(await cli(['agent', r, '2', 'Agent: a']), '1||ERROR: agent: row 2 is not open\n')
+})
+
+test('proof: a closed row takes its dated line per machine, and the detector then stays silent on it', async () => {
+  await withGoals()
+  const r = rec()
+  await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'one'])
+  await cli(['note', r, '1', 'carried'])
+  await cli(['close', r, '1', '--verdict', 'done'])
+  // A row closed before the close asked its proofs: written under the guard's feet.
+  writeFileSync(r, readFileSync(r, 'utf8').replace('carried', 'acme/app#12 merged'))
+  const missing = (): number => proofFindings([readFileSync(r, 'utf8')], ['mac', 'server'], Date.parse('2026-11-08T11:00:00Z')).length
+  assert.equal(missing(), 1)
+  assert.equal(await cli(['proof', r, '1', 'proof mac 2026-11-08T10:00Z: the watch said green']), '0||')
+  assert.equal(missing(), 1)
+  assert.equal(await cli(['proof', r, '1', 'proof server 2026-11-08: not concerned —\n  no auditor there']), '0||')
+  assert.equal(missing(), 0)
+  assert.equal(rows()[0]?.['note'], 'acme/app#12 merged | proof mac 2026-11-08T10:00Z: the watch said green | proof server 2026-11-08: not concerned — no auditor there')
+  // An open row with no note takes it too; what is no dated proof line is refused, and so is a claim of no occurrence with no detector.
+  await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'two'])
+  assert.equal(await cli(['proof', r, '2', 'proof mac 2026-11-08: seen']), '0||')
+  assert.equal(rows()[1]?.['note'], 'proof mac 2026-11-08: seen')
+  for (const bad of [['proof mac: seen'], ['proof mac 2026-11-08:'], ['seen on mac'], []]) assert.match(await cli(['proof', r, '2', ...bad]), /^1\|\|ERROR: proof: give one argument/)
+  assert.match(await cli(['proof', r, '2', 'proof mac 2026-11-08: 0 occurrence']), /claim no occurrence/)
 })
 
 test('blocker: the moment (until, an existing ISO UTC time) and the measure (free words) are accepted by open and blocker, the rest refused', async () => {

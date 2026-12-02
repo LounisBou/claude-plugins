@@ -24,10 +24,10 @@ import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|proof|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
+const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'proof', 'agent', 'escaped', 'cost', 'facts'])
 
 /**
  * What an open row waits on before it can start: nothing; a pull request merged, another row closed,
@@ -915,6 +915,9 @@ const PROOF = /\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi
 const NO_OCCURRENCE = /\b(?:0|no|zero|zéro|aucune?)\s+(?:new\s+|nouvelle\s+)?occurrences?\b|faute d['’]occurrence|\bno recurrence\b|\bnot seen again\b/i
 const DETECTOR = /\bdetector:\s*\S/i
 
+// What `proof` takes: the dated line guardProof and the auditor's detector read, then what was seen.
+const PROOF_LINE = /^proof [A-Za-z0-9_-]+ \d{4}-\d{2}-\d{2}.*?: \S/i
+
 /** A row's words and the ones the command adds to them. */
 const withNote = (row: Row, words = ''): string => `${typeof row['note'] === 'string' ? row['note'] : ''}\n${words}`
 
@@ -1208,6 +1211,15 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'cost') return cost(ctx, id, args)
   if (cmd === 'facts') return facts(ctx, id, args)
   if (cmd === 'close') return close(ctx, id, args)
+  // proof: added to the note of a row open or closed, a merged fix being proved after its close too.
+  if (cmd === 'proof') {
+    const line = (args[0] ?? '').replace(/\s+/g, ' ').trim()
+    if (args.length !== 1 || !PROOF_LINE.test(line)) die(ctx, 'proof: give one argument, `proof <machine> <UTC date>: <what was seen>`')
+    guardOccurrence(ctx, line)
+    return rewrite(ctx, id, row => {
+      row['note'] = typeof row['note'] === 'string' && row['note'] !== '' ? `${row['note']} | ${line}` : line
+    })
+  }
   // blocker and note change an open row: what it waits on, and the judgment a successor needs on it.
   if (cmd === 'blocker' || cmd === 'note') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `${cmd}: row ${id} is not open`)
