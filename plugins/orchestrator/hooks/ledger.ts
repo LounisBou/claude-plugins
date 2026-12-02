@@ -854,10 +854,12 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     const said: string[] = []
     for (const agent of everyAgentOf(ended.line).filter(name => reading.live.has(name))) {
       const rows = await otherRowsOf($, agent, records)
-      const prs = reading.kept.filter(line => agentsOf(line).includes(agent)).map(line => prKey(line.repo, line.pr))
+      // Releasing rows asks no open pull request of its own, one whose line went to a wait included; a parked one is the operator's.
+      const releasing = ended.state === 'MERGED' && rows.length > 0
+      const prs = reading.kept.filter(line => (releasing ? line.status !== 'parked' && everyAgentOf(line).includes(agent) : agentsOf(line).includes(agent))).map(line => prKey(line.repo, line.pr))
       const holds = [...new Set(rows.map(rowName)), ...prs]
       // At a merge, a worker done is closed whatever rows name it, which are released; an open pull request of its own keeps it.
-      const release = ended.state === 'MERGED' && prs.length === 0 && rows.length > 0 ? rows : undefined
+      const release = releasing && prs.length === 0 ? rows : undefined
       if (holds.length > 0 && release === undefined) {
         if (first) said.push(agentLine({ key: pk, what, agent, holds }))
         continue

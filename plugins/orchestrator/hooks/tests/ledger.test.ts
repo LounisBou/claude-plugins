@@ -1121,13 +1121,13 @@ test('a pull request closed unmerged closes every live agent of its line', async
   expect(closes(world.runs)).toHaveLength(2)
 })
 
-test('a merge judges each agent of its line alone: the one that holds another row is told, the other is closed', async () => {
+test('a merge judges each agent of its line alone: the one another row names is closed and the row released, as the other is closed', async () => {
   const held = `${rowOf(8, 'open', { agent: 'Agent: p17' })}\n${rowOf(9, 'open', { agent: 'Agent: p17' })}`
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${held}\n${twoAgentsLine}\n`, ...launched('/briefs/app', 'Agent: p17', 8), ...P17_DONE, ...P18_DONE }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17', 'Agent: p18') })
   const woke = await prWake(world.dollar, new Set())
-  expect(woke.lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 9 (app); tell it.', P18_CLOSED])
+  expect(woke.lines).toEqual([`${closedLine('acme/app#17', 'merged').slice(0, -1)}; released row 9 (app): put whoever runs each on it.`, P18_CLOSED])
   await woke.settle()
-  expect(closes(world.runs)).toEqual(['--tty /dev/ttys001 --expect-title Agent: p18'])
+  expect(closes(world.runs)).toEqual(['--tty /dev/ttys000 --expect-title Agent: p17', '--tty /dev/ttys001 --expect-title Agent: p18'])
 })
 
 test('a merge closes the agent its line names and leaves another agent of the same row running', async () => {
@@ -1235,10 +1235,10 @@ test('the one record registered under two spellings of its path is read once at 
   expect(closes(world.runs)).toHaveLength(1)
 })
 
-test('another row of the record that names the agent still holds it, whatever the spellings the record is registered under', async () => {
+test('another row of the record that names the agent is the one released at the merge, whatever the spellings the record is registered under', async () => {
   const rows = `${rowOf(8, 'open', { agent: 'Agent: p17' })}\n${rowOf(9, 'open', { agent: 'Agent: p17' })}\n${mergedLine}\n`
   const world = fake({ session: 's-orch', reportsTo: null, links: { [LINK]: RECORD }, rows: { [RECORD]: rows, ...spelled([RECORD, LINK]), ...launched('/briefs/app', 'Agent: p17', 8), ...P17_DONE }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
-  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 9 (app); tell it.'])
+  expect((await prWake(world.dollar, new Set())).lines).toEqual([`${closedLine('acme/app#17', 'merged').slice(0, -1)}; released row 9 (app): put whoever runs each on it.`])
 })
 
 test('a mergeability the forge still computes (UNKNOWN) is no conflict: nothing is told', async () => {
@@ -1360,9 +1360,9 @@ test('the row an agent\'s brief names is its own, in the record beside that brie
   expect(merged.lines).toEqual([closedLine('acme/app#17', 'merged')])
   await merged.settle()
   expect(closes(own.runs)).toHaveLength(1)
-  // Another row of web that names it holds it.
+  // Another row of web that names it is released.
   const held = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${rowOf(8, 'closed')}\n${mergedLine}\n`, ...brief, ...second(`${rowOf(8, 'open', { agent: 'Agent: p17' })}\n${rowOf(9, 'open', { agent: 'Agent: p17' })}\n`) }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
-  expect((await prWake(held.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 9 (web); tell it.'])
+  expect((await prWake(held.dollar, new Set())).lines).toEqual([`${closedLine('acme/app#17', 'merged').slice(0, -1)}; released row 9 (web): put whoever runs each on it.`])
 })
 
 test('an agent whose brief names no row owns the one row that names it: at Ready it is closed; of two rows, it is told', async () => {
@@ -2127,6 +2127,16 @@ test('a merge never closes a worker with an open pull request of its own, whatev
   const woke = await prWake(world.dollar, new Set())
   await woke.settle()
   expect(woke.lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 647 (app), row 674 (app), acme/lib#21; tell it.'])
+  expect(closes(world.runs)).toEqual([])
+  expect(released(world.runs)).toEqual([])
+})
+
+test('a merge never closes a worker whose own open pull request waits on its line, whatever rows name it', async () => {
+  const waits = ledgerLine(21, 'waiting', { on: 'his word' }, 'acme/lib').replace('"on"', '"worked":["Agent: p17"],"on"')
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${HELD_ROWS}${waits}\n`, ...launched('/briefs/app', 'Agent: p17', 2), ...P17_DONE }, forge: { 'acme/app': '[]', 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running('Agent: p17') })
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect(woke.lines).toContain('[module] acme/app#17 merged: its worker Agent: p17 still holds row 647 (app), row 674 (app), acme/lib#21; tell it.')
   expect(closes(world.runs)).toEqual([])
   expect(released(world.runs)).toEqual([])
 })

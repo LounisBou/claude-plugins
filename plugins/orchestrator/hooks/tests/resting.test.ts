@@ -376,13 +376,15 @@ const ROWS = [
 ]
 
 // The worker held by this orchestrator, delivered, with its record of two rows and the machine's file of pull requests.
-function delivered(prs: { pr: number; state: string; sha?: string }[], lines: number[] = []) {
+function delivered(prs: { pr: number; state: string; sha?: string }[], lines: number[] = [], waits: number[] = []) {
   const made = world()
   deliveredBy(made.files, 's-mine')
   const line = (pr: number) => ({ v: 1, ledger: 'pr', repo: 'acme/app', pr, status: 'working', agent: 'Work: mine', since: '2026-12-02T09:00:00Z', updated: '2026-12-02T09:00:00Z' })
   made.files.set(`${DATA}/records/s-me`, `${RECORD}\n`)
   made.files.set(`${RECORD}.owner`, 'Orch: billing\n')
-  made.files.set(RECORD, [...ROWS, ...lines.map(line)].map(one => JSON.stringify(one)).join('\n') + '\n')
+  // A line gone to a wait keeps the worker among those that worked it.
+  const waiting = (pr: number) => ({ ...line(pr), status: 'waiting', agent: undefined, on: 'his word', worked: ['Work: mine'] })
+  made.files.set(RECORD, [...ROWS, ...lines.map(line), ...waits.map(waiting)].map(one => JSON.stringify(one)).join('\n') + '\n')
   made.files.set(`${DATA}/prs.json`, JSON.stringify({ v: 1, at: '2026-12-02T10:59:00Z', tried: '2026-12-02T10:59:00Z', viewer: null, repos: ['acme/app'], unread: [], prs: prs.map(one => ({ repo: 'acme/app', sha: 'b'.repeat(40), ...one })) }))
   const released = () => made.runs.filter(argv => argv[2] === 'agent').map(argv => argv.slice(3))
   return { ...made, released }
@@ -419,6 +421,13 @@ for (const [label, prs, lines] of [
     expect(prompts.at(-1)).toContain('send it its next step')
   })
 }
+
+test('a held worker whose own open pull request waits on its line is not closed on a merged one', async () => {
+  const { dollar, closed, released } = delivered([{ pr: 17, state: 'MERGED', sha: HEAD }, { pr: 21, state: 'OPEN' }], [], [21])
+  await restingTick(dollar, NOW)
+  expect(closed()).not.toContain('/dev/ttys002')
+  expect(released()).toEqual([])
+})
 
 test('a held worker whose last turn did not end on done is not closed on a merged pull request', async () => {
   const { dollar, files, closed } = delivered([{ pr: 17, state: 'MERGED' }], [17])

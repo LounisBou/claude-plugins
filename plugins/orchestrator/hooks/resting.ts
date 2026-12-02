@@ -8,7 +8,7 @@
 // claims it first. A reading that cannot be made whole judges nothing.
 import { parseChain } from '../core/chain-entries.ts'
 import { launcherOf } from '../core/orchestration.ts'
-import { agentsOf, prKey, untilOf } from '../core/pr-ledger.ts'
+import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { IDLE_MS } from './auditor-causes.ts'
 import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
@@ -161,7 +161,8 @@ async function closeMerged($: Held, one: Resting, self: string): Promise<string 
   const file = await readPrFile($)
   const states = new Map((file?.prs ?? []).map(pr => [prKey(pr.repo, pr.pr), pr.state]))
   const delivered = (file?.prs ?? []).filter(pr => pr.sha === one.delivered?.head).map(pr => pr.state)
-  const named = records.flatMap(record => record.lines).filter(line => agentsOf(line).includes(one.name)).map(line => states.get(prKey(line.repo, line.pr)))
+  // Its lines, one gone to a wait included; a parked one is the operator's.
+  const named = records.flatMap(record => record.lines).filter(line => line.status !== 'parked' && everyAgentOf(line).includes(one.name)).map(line => states.get(prKey(line.repo, line.pr)))
   const own = [...named, ...delivered]
   // One the file does not hold is not known to have ended: it keeps the worker.
   if (!own.includes('MERGED') || own.some(state => state !== 'MERGED' && state !== 'CLOSED')) return null
