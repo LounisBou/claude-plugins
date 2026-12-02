@@ -5,12 +5,14 @@
 // (supervision.ts answerDelivery); a wait file without that field says `delivered` until the next
 // turn. A verdict is the one dated on the agent's row, or, for a review session, which stands on no
 // row, on the head its brief reads (dispatch-record.sh verdict). So the refusal ends with a verdict,
-// a message or the agent's close. An agent still in the turn that will deliver is not read: only
+// a message or the agent's close; the delivery of a session closed on it ends with a verdict, or with its head standing
+// open no longer (closed-delivery.ts). An agent still in the turn that will deliver is not read: only
 // that turn's last text says it delivers, and until then the host's record says `busy`, as for any
 // work. It stops no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
 // that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
 // Nor does a delivery whose launch script or brief is unread or gone: it may be a review session's.
 import { chainAgents, answerDelivery, parseWaitRecord, readNoted, REFERENCED, selfOf, storeOf, waitKey, type Unread } from './supervision.ts'
+import { closedDeliveries, standsOpen } from './closed-delivery.ts'
 import { chainOwner, isDegradedPass, isOwnRecord, isSuccessorSpawn, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
 import { projectRecords } from './unattended.ts'
 import { readingOfAgent } from './review-close.ts'
@@ -32,7 +34,7 @@ const REFUSED = 'succession refused: '
 // It offers no close: offered one (seen 2026-12-01), an orchestrator closed three agents whose deliveries waited and
 // handed over 43 s after the first refusal, none of them judged.
 export const refusalText = (agents: readonly string[]): string =>
-  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), or answer it with SendMessage on what it delivered, then spawn again. Closing an agent to pass leaves its delivery unjudged to your successor: judge it first.`
+  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), or answer it with SendMessage on what it delivered, then spawn again. A worker closed on its delivery takes no message: a verdict on its head ends it, as does its pull request merged, closed or at a new head. Closing an agent to pass leaves its delivery unjudged to your successor: judge it first.`
 
 /** Whether a deny is this guard's. */
 export const isQuietRefusal = (deny: string): boolean => deny.startsWith(REFUSED)
@@ -124,13 +126,20 @@ async function unjudged($: Held, sessionId: string, unread: Unread): Promise<str
   const owner = await chainOwner($)
   if (!tty || !owner) throw new Error(`the workers of ${name} cannot be listed: no ${tty ? 'chain owner' : 'tty'}`)
   const delivered: Delivery[] = []
-  for (const agent of await chainAgents($, tty, owner, null, unread)) {
+  const agents = await chainAgents($, tty, owner, null, unread)
+  for (const agent of agents) {
     const found = await deliveryWaiting($, agent.sessionId, agent.name ?? agent.sessionId, unread)
     if (found === null) continue
     let blind = false
     const head = await reviewedHead($, found.agent, what => { blind = true; unread(what) })
     // Whether it reviewed is not known: nothing is held on it.
     if (!blind) delivered.push({ ...found, head })
+  }
+  // One closed on its delivery is read in the store, until it runs again.
+  for (const closed of await closedDeliveries($, orchestrationOf(name))) {
+    if (closed.unanswered === null || agents.some(agent => agent.sessionId === closed.session)) continue
+    const since = Date.parse(closed.unanswered)
+    if (await standsOpen($, closed.head, since)) delivered.push({ agent: closed.agent, since, head: closed.head })
   }
   if (delivered.length === 0) return []
   const records = await recordTexts($, sessionId, orchestrationOf(name))
