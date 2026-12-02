@@ -6,7 +6,7 @@
 // agent, and a send that fails logged without holding the turn.
 import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
-import { parseStatus, relayText, gateText, noStatusText, NO_STATUS_KEY, hostStopOf, stopInTail, stopText, chainOwnerTty, RELAY_CAP, heldReport, readDeliveryFacts, keptCi, factsLine, falseClaims, type DeliveryFacts, type FactsRun, type KeptGate } from '../relay.ts'
+import { parseStatus, relayText, gateText, noStatusText, NO_STATUS_KEY, hostStopOf, stopInTail, stopText, chainOwnerTty, RELAY_CAP, heldReport, readDeliveryFacts, keptCi, factsLine, deliveredHead, falseClaims, type DeliveryFacts, type FactsRun, type KeptGate } from '../relay.ts'
 import { VERDICT_LIMIT } from '../../core/verdict.ts'
 import { register } from '../register.ts'
 import { register as registerWaitDeadline } from '../wait-deadline.ts'
@@ -281,6 +281,11 @@ test('a delivery is recorded with its head only when the facts bear it out', asy
     return (JSON.parse(fx.files.get(WAIT)!) as { delivered_head?: string }).delivered_head
   }
   expect([await recorded(''), await recorded(' M a.ts\n')]).toEqual([SHA, undefined])
+  // A clean, pushed tree whose line names another head, or another pull request, is a false claim all the same.
+  expect(deliveredHead(FACTS)).toBe(SHA)
+  for (const claimed of [{ pr: 12, head: '9999999' }, { pr: 13, head: 'abcdef0' }]) expect(deliveredHead({ ...FACTS, claimed })).toBe(null)
+  // A head the checkout did not say is held to nothing.
+  expect(deliveredHead({ ...FACTS, head: null })).toBe(null)
 })
 
 // Seen 2026-11-15 (review 395, row 259's delivery): the facts were read in the directory the

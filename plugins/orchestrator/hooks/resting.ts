@@ -33,7 +33,7 @@ export type Resting = {
   session: string; name: string; tty: string; since: number; waiting: NonNullable<WaitRecord['waiting']> | null
   orchestrator: { session: string; name: string } | null
   /** Set once its delivery is recorded (relay.ts deliveredHead): `unanswered`, the delivery's instant until its orchestrator answers it. */
-  delivered: { unanswered: string | null } | null
+  delivered: { head: string; unanswered: string | null } | null
 }
 
 // The entries of a directory, none when it is not there; any other failure throws.
@@ -117,7 +117,7 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null,
-      delivered: waiting === 'delivered' && wait?.delivered_head ? { unanswered: wait.unanswered ?? null } : null })
+      delivered: waiting === 'delivered' && wait?.delivered_head ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null })
   }
   return found
 }

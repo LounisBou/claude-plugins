@@ -390,7 +390,32 @@ test('the module mounts the guard: the successor is refused there, and no hand-o
 })
 
 test('the unanswered delivery of a worker closed on it still holds the successor', async () => {
-  const closed = { session: 's-gone', agent: 'Agent: gone', orchestration: 'Orch: belt', unanswered: '2026-11-30T17:00:00.000Z' }
-  const { deny } = await call(world({ agents: [], files: { [`${STORE}/closed-delivered/s-gone`]: JSON.stringify(closed) } }).dollar)
+  const { deny } = await call(world({ agents: [], files: { [`${STORE}/closed-delivered/s-gone`]: JSON.stringify(GONE) } }).dollar)
   expect(deny).toContain('Agent: gone')
+})
+
+const GONE = { session: 's-gone', agent: 'Agent: gone', orchestration: 'Orch: belt', unanswered: '2026-11-30T17:00:00.000Z', head: 'b'.repeat(40), at: '2026-11-30T17:00:10.000Z' }
+const MARKED = (mark: object = {}) => ({ [`${STORE}/closed-delivered/s-gone`]: JSON.stringify({ ...GONE, ...mark }) })
+// The machine's pull request file, read at `at`, holding one pull request at a head.
+const prFile = (state: string, sha: string, at = '2026-11-30T18:00:00.000Z') => ({ [`${DATA}/prs.json`]: JSON.stringify({ v: 1, at, tried: at, viewer: 'me', repos: ['acme/app'], unread: [],
+  prs: [{ repo: 'acme/app', pr: 7, state, draft: false, head: 'b7', sha, author: 'me', createdAt: null, labels: [], mergeable: null, fork: null }] }) })
+
+test('a delivery of a closed worker that is answered, another orchestration\'s, or of a session running again holds nothing', async () => {
+  for (const mark of [{ unanswered: null }, { orchestration: 'Orch: other' }]) {
+    expect([mark, (await call(world({ agents: [], files: MARKED(mark) }).dollar)).ran]).toEqual([mark, true])
+  }
+  const running = [{ ...AGENT, waiting: 'delivered', unanswered: null }]
+  expect((await call(world({ agents: running, files: MARKED({ session: 's-agent-0' }) }).dollar)).ran).toBe(true)
+})
+
+test('the hold of a closed worker ends with a verdict on its head, or once its pull request stands open at that head no longer', async () => {
+  const held = async (files: Record<string, string>, rows: object[] = []) => !(await call(world({ agents: [], rows, files: { ...MARKED(), ...files } }).dollar)).ran
+  expect(await held(prFile('OPEN', GONE.head))).toBe(true)
+  // Read before the delivery, the file says nothing of what came since.
+  expect(await held(prFile('OPEN', 'c'.repeat(40), '2026-11-30T16:00:00.000Z'))).toBe(true)
+  expect(await held(prFile('MERGED', GONE.head))).toBe(false)
+  expect(await held(prFile('OPEN', 'c'.repeat(40)))).toBe(false)
+  // Its row renamed to a fresh worker: the verdict on the head counts all the same.
+  const verdict = { id: 1, state: 'open', label: 'a row', agent: 'Agent: fresh', review: { verdict: { head: GONE.head.slice(0, 7), result: 'fail', words: 'x', at: '2026-11-30T18:00:00Z' } } }
+  expect(await held(prFile('OPEN', GONE.head), [verdict])).toBe(false)
 })

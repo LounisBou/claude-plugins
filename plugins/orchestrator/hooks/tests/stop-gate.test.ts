@@ -17,6 +17,7 @@ import { gateAnnouncement, register as registerGuards } from '../guards.ts'
 import { deleteSession } from '../supervision.ts'
 import { oweRound, owedOf, settleOwed } from '../review-close.ts'
 import { register as registerWait, ASK_FIRST, Declarations, parseDeclaration } from '../wait.ts'
+import { HELD_DELIVERY } from '../relay.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
 import { journalled, logLineOf, blockOf, prQueryRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
@@ -753,6 +754,13 @@ test('something new that reaches the session during the wake\'s turn ends the st
     const { dollar } = fakeDollar({ round: ASKED_ROUND })
     expect((await endTurn(mounted(declarations).handlers, dollar)).block).toBe(NOTHING_WAKES)
   }
+})
+
+test('a delivery held to be told with others ends the standing wait, though consumed', async () => {
+  const declarations = declaredEarlier(WAITS_ON_ASKED)
+  await waitHears(declarations).receive({ consumed: HELD_DELIVERY })
+  const { dollar } = fakeDollar({ round: ASKED_ROUND })
+  expect((await endTurn(mounted(declarations).handlers, dollar)).block).toBe(NOTHING_WAKES)
 })
 
 test('a turn\'s end is reported with its own words, a kept wait with those it was first reported with', () => {

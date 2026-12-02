@@ -3577,7 +3577,7 @@ function successorPid(successor: LearntSuccessor): string | null {
   return successor.from?.match(/\/(\d+)\.sock$/)?.[1] ?? null
 }
 
-async function readSuccessor($: Host<'env' | 'fs'>, sessionId: string): Promise<LearntSuccessor | null> {
+export async function readSuccessor($: Host<'env' | 'fs'>, sessionId: string): Promise<LearntSuccessor | null> {
   return parseSuccessor(String(await $.fs.read(`${await storeOf($)}/${successorKey(sessionId)}`).catch(() => '')))
 }
 
