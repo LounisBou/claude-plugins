@@ -22,6 +22,7 @@ import { recordedInstallPaths } from '../core/install-record.ts'
 import { RETROSPECTIVE_CONTRACT, retrospectiveStartArgv } from '../core/learning.ts'
 import { boundedReading, holdsDone, projectRecords, readyRefusal, waitingOnMerge } from './unattended.ts'
 import { prKey, unattendedLine, type Unattended } from '../core/pr-ledger.ts'
+import { ownRefusal } from './own-readiness.ts'
 import { holdsTodos, openFor, ownOrchestrator, whoAmI } from './todo.ts'
 import { standingDown } from './succession-standing.ts'
 import { todoName } from './todo-format.ts'
@@ -358,6 +359,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     // faults: the work to start is what the wait is refused for first.
     const ready = away ? null : readyRefusal(reading)
     if (ready !== null) return { result: ready, isError: true }
+    // Nor does it park a pull request that misses the review or the E2E only the session gives.
+    const owes = away || e['kind'] !== 'operator' ? null : await ownRefusal($, reading)
+    if (owes !== null) return { result: owes, isError: true }
     const parsed = parseDeclaration(e, asked, merging)
     if ('error' in parsed) return { result: parsed.error, isError: true }
     // A done or a deferred wait is held while a pull request is unattended (unattended.ts).
