@@ -35,7 +35,7 @@ const ROW = { id: 3, state: 'open', label: 'LOSTWAKE: a wake is lost', blocker: 
 type Options = {
   me?: string; mine?: 'idle' | 'busy'; watch?: Record<string, unknown> | null
   orchestrator?: 'idle' | 'busy'; agent?: 'idle' | 'busy' | null; since?: number
-  rows?: object[]; asked?: number; launcher?: 'unread'; drop?: boolean
+  rows?: object[]; wait?: Record<string, unknown>; asked?: number; launcher?: 'unread'; drop?: boolean
 }
 
 function world(options: Options = {}) {
@@ -53,6 +53,7 @@ function world(options: Options = {}) {
     [`${RECORD}.owner`, 'Orch: billing\n'],
     [RECORD, (options.rows ?? []).map(row => `${JSON.stringify(row)}\n`).join('')],
   ])
+  if (options.wait !== undefined) files.set(`${DATA}/store/waits/s-orch`, JSON.stringify(options.wait))
   if (options.watch !== null) files.set(WATCH, JSON.stringify(options.watch ?? { tty: '/dev/ttys001', audited: 'Orch: billing' }))
   if (options.asked !== undefined) files.set(`${DATA}/round/q-orch-1.json`, question(options.asked))
   const prompts: string[] = []
@@ -117,6 +118,46 @@ test('the orchestrator and its agents all idle for the bound with an open row wa
   await watchTick(dollar, NOW)
   expect(prompts).toHaveLength(1)
   for (const part of ['all idle for 20 min', 'row 4']) expect(prompts[0]).toContain(part)
+})
+
+test('no rest is said while the orchestrator waits on the operator, or its open row waits on a date still to come', async () => {
+  const row = { id: 4, state: 'open', label: 'x', agent: 'Agent: one' }
+  const held = [
+    { rows: [row], wait: { name: 'Orch: billing', pid: '601', waiting: 'operator', blocks: 'the merge' } },
+    { rows: [{ ...row, blocker: `until ${new Date(NOW + 3600_000).toISOString().replace('.000Z', 'Z')}` }] },
+  ]
+  for (const one of held) {
+    const { dollar, prompts } = world({ agent: 'idle', since: LONG_AGO, ...one })
+    await watchTick(dollar, NOW)
+    expect(prompts).toEqual([])
+  }
+})
+
+test('the rest is still told when the wait file is no operator wait (cleared, done) or the row\'s date has passed', async () => {
+  const row = { id: 4, state: 'open', label: 'x', agent: 'Agent: one' }
+  const wait = { name: 'Orch: billing', pid: '601' }
+  const open = [
+    { rows: [row], wait: { ...wait, waiting: null, last_waiting: 'operator', blocks: 'the merge' } },
+    { rows: [row], wait: { ...wait, waiting: 'done' } },
+    { rows: [{ ...row, blocker: `until ${new Date(NOW - 3600_000).toISOString().replace('.000Z', 'Z')}` }] },
+  ]
+  for (const one of open) {
+    const { dollar, prompts } = world({ agent: 'idle', since: LONG_AGO, ...one })
+    await watchTick(dollar, NOW)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('row 4')
+  }
+})
+
+test('a rest told once is not told again while the open work is the same, though a turn moved its start', async () => {
+  const rows = [{ id: 4, state: 'open', label: 'x', agent: 'Agent: one' }]
+  const first = world({ agent: 'idle', since: NOW - IDLE_MS, rows })
+  await watchTick(first.dollar, NOW)
+  expect(first.prompts).toHaveLength(1)
+  first.files.set(`${SESSIONS}/601.json`, hostRecord('s-orch', 'Orch: billing', 'idle', NOW + 1000))
+  first.files.set(`${SESSIONS}/701.json`, hostRecord('s-agent', 'Agent: one', 'idle', NOW + 1000))
+  await watchTick(first.dollar, NOW + 1000 + IDLE_MS)
+  expect(first.prompts).toHaveLength(1)
 })
 
 test('no rest is said while an agent or the orchestrator is busy', async () => {
