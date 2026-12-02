@@ -33,6 +33,15 @@ async function pathOf($: Host<'env' | 'fs'>, id: string): Promise<string> {
 const REPLICA_ANSWERS: readonly string[] = ['pane', 'coordinator']
 
 /**
+ * A replica an earlier release failed as already answered (only it wrote `tried`) whose owner closed
+ * with an answer given on a replica, naming no tab: the answer given here, which that release did not
+ * keep to compare. The pane draws no line for it.
+ */
+export function closedWithOwnAnswer({ delivery, answer }: Asked): boolean {
+  return delivery?.reason === ALREADY_ANSWERED && delivery.tried !== undefined && answer !== null && answer.tab === undefined && REPLICA_ANSWERS.includes(answer.by)
+}
+
+/**
  * A question owned here, written: while it is open and no coordinator runs on this machine, its
  * answer may come through the inbox, whose timer is armed. A replica arms nothing. Never throws: a
  * failure is a log line.

@@ -2602,6 +2602,18 @@ test('an answer the owner closes with after pushing its question open once more 
   expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
 })
 
+test('an « already answered » line an earlier release stored is not drawn when its owner closed with the answer given on this replica', async () => {
+  const delivery = { state: 'failed', at: '2026-10-30T10:06:00.000Z', attempts: 3, reason: 'already answered in its own tab', tried: ['ssh:far'] }
+  const stored = (by: string) => ({ ...failedReplica(), answer: { text: 'A : acme/app#1 first', by, at: '2026-10-30T10:05:00.000Z', settler: 'Coord: main' }, delivery })
+  const { fx, render } = await askedPane([stored('coordinator')])
+  remoteRow(fx, 'Orch: belt', 'far')
+  const drawnNow = async () => texts(await render())
+  expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
+  // Closed in its asker's own tab: not the answer given here, so the line stays.
+  fx.files.set(`${ROUND}/${failedReplica().id}.json`, `${JSON.stringify(stored('tab'))}\n`)
+  expect(await drawnNow()).toContain('not delivered: already answered in its own tab — the answer to Orch: belt on far (blocks: acme/app#1)')
+})
+
 test('the lines not delivered are cleared from the pane: recorded on each entry, logged, drawn and sent no more', async () => {
   const replicas = [failedReplica(), { ...failedReplica(), id: 'q-s-far-second', blocks: 'acme/app#2' }]
   const { fx, sent, render } = await askedPane(replicas)
