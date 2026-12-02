@@ -14,7 +14,7 @@ import { hostRecordOf, roleOf } from './session-name.ts'
 import { parseSessionName } from '../core/names.ts'
 import { launcherOf } from '../core/orchestration.ts'
 import { listing, liveNames, orchestrationOf, watchedIn, watchRecordPath } from './stop-gate.ts'
-import { chainAgents, parseSessionRow, pidsAsked, sessionKey, sessionRole, storeOf, watchedKey, type SessionRow } from './supervision.ts'
+import { chainAgents, parseSessionRow, parseWaitRecord, pidsAsked, sessionKey, sessionRole, storeOf, waitKey, watchedKey, type SessionRow } from './supervision.ts'
 import { linesOf, projectRecords } from './unattended.ts'
 import { configDir, dataDir, logLine, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
@@ -61,6 +61,15 @@ async function restsOf($: Held, orchestrators: readonly Orchestrator[]): Promise
   if (failed.length === 0) return rests
   await logLine($, 'auditor-wake', `rest not judged: ${failed.join('; ')}`)
   return null
+}
+
+// Whether an audited orchestrator's declared wait stands on the operator, as its wait file beside its row says.
+async function waitsOnOperator($: Held, orchestrators: readonly Orchestrator[]): Promise<boolean> {
+  const store = await storeOf($)
+  for (const one of orchestrators) {
+    if (parseWaitRecord(await read($, `${store}/${waitKey(one.sessionId)}`))?.waiting === 'operator') return true
+  }
+  return false
 }
 
 async function recordsOf($: Held, orchestrators: readonly Orchestrator[], own: string): Promise<{ texts: string[]; lines: LedgerLine[] }> {
@@ -130,7 +139,7 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   else {
     const records = await recordsOf($, orchestrators, own)
     const rests = await restsOf($, orchestrators)
-    const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines), now)
+    const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines, now), now, await waitsOnOperator($, orchestrators))
     if (rest !== null) findings.push(rest)
     const defects = await defectsOf($, records, now)
     if (defects !== null) {

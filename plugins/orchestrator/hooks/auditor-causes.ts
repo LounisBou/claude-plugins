@@ -2,7 +2,7 @@
 // What wakes a watching auditor, over plain values (auditor-tick.ts reads them): a question of the
 // orchestrator it audits left open, that whole orchestration at rest with open work, a defect with
 // no agent nor date. Each is said once by its key, then again at each REMIND_MS while it stands.
-import { isLedgerMarked, prKey, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+import { isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { orchestrationOf } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
@@ -12,7 +12,8 @@ export const IDLE_MS = 20 * 60_000
 export const DEFECT_MS = 15 * 60_000
 export const REMIND_MS = 60 * 60_000
 
-export type Finding = { key: string; text: string }
+/** `told`: what a reading is told by when that is not its key: the same finding whose key moved says nothing new. */
+export type Finding = { key: string; text: string; told?: string }
 
 const minutes = (ms: number): string => `${Math.floor(ms / 60_000)} min`
 
@@ -29,18 +30,21 @@ export type Rest = { status: 'idle' | 'busy' | null; since?: number | undefined 
 /*
  * The whole orchestration at rest: every session read is idle, and the last to rest did IDLE_MS ago
  * or more, while `work` is open. A session whose status or instant is unread says no rest. The key is
- * the instant the rest began: a turn of any of them starts another one.
+ * the instant the rest began: a turn of any of them starts another one. It is told by the open work
+ * (`told`), so a turn that changed nothing of it is no new finding. An orchestrator whose declared wait
+ * is held (`waiting`: it waits on the operator) is at rest by his word, not idle.
  */
-export function idleFinding(sessions: readonly Rest[], work: readonly string[], now: number): Finding | null {
+export function idleFinding(sessions: readonly Rest[], work: readonly string[], now: number, waiting = false): Finding | null {
+  if (waiting) return null
   const rested = sessions.flatMap(one => (one.status === 'idle' && one.since !== undefined ? [one.since] : []))
   if (rested.length === 0 || rested.length !== sessions.length || work.length === 0) return null
   const since = Math.max(...rested)
   if (now - since < IDLE_MS) return null
-  return { key: `idle:${since}`, text: `the orchestrator and its agents all idle for ${minutes(now - since)} with open work (${work.join(', ')})` }
+  return { key: `idle:${since}`, told: `idle:${work.join(',')}`, text: `the orchestrator and its agents all idle for ${minutes(now - since)} with open work (${work.join(', ')})` }
 }
 
-/** The open rows that name an agent and the pull request lines, but those the operator put off. */
-export function openWork(texts: readonly string[], lines: readonly LedgerLine[]): string[] {
+/** The open rows that name an agent and the pull request lines, but those the operator put off or that wait on a date still to come. */
+export function openWork(texts: readonly string[], lines: readonly LedgerLine[], now: number = Date.now()): string[] {
   const rows = texts.flatMap(text => text.split('\n')).flatMap(raw => {
     let row: Record<string, unknown> | undefined
     try {
@@ -49,6 +53,8 @@ export function openWork(texts: readonly string[], lines: readonly LedgerLine[])
       return []
     }
     if (row === undefined || isLedgerMarked(row) || row['state'] !== 'open' || row['deferred']) return []
+    const until = typeof row['blocker'] === 'string' ? untilOf(row['blocker']) : undefined
+    if (until !== undefined && until > now) return []
     return typeof row['agent'] === 'string' && row['agent'].trim() !== '' ? [`row ${String(row['id'])}`] : []
   })
   return [...rows, ...lines.filter(line => line.status !== 'parked').map(line => prKey(line.repo, line.pr))]
@@ -67,12 +73,13 @@ export function defectFindings(defects: readonly ReadyRow[], seen: Readonly<Reco
   return { findings, seen: next }
 }
 
-// A key told stays told for REMIND_MS, whether the reading still shows it or not: a read that missed
-// it once says it again no sooner.
+// A finding told stays told for REMIND_MS, by its `told` (its key when it has none), whether the reading
+// still shows it or not: a read that missed it once says it again no sooner.
 export function toSay(findings: readonly Finding[], told: Readonly<Record<string, number>>, now: number): { due: Finding[]; told: Record<string, number> } {
   const kept = Object.fromEntries(Object.entries(told).filter(([, at]) => now - at < REMIND_MS))
-  const due = findings.filter(finding => !(finding.key in kept))
-  return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [finding.key, now])) } }
+  const toldBy = (finding: Finding): string => finding.told ?? finding.key
+  const due = findings.filter(finding => !(toldBy(finding) in kept))
+  return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [toldBy(finding), now])) } }
 }
 
 export function wakeText(audited: string, findings: readonly Finding[]): string {
