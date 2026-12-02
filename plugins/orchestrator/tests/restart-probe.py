@@ -536,7 +536,7 @@ if scenario == "dispatch":
 if scenario.startswith("on"):
     # The fleet's file and a deployed launcher; the ssh line is recorded, never run.
     ia.write_json(os.path.join(ia.STATE_DIR, "remote-machines.json"), {"version": 1, "machines": {"mini": "u@10.0.0.9"}})
-    ia.LAUNCHER_SH = "/Users/x/.claude/deploys/m/abc123/plugins/orchestrator/skills/iterm-agents/scripts/iterm-agent.sh"
+    ia.LAUNCHER_SH = "/h/.claude/deploys/m/abc123/plugins/orchestrator/skills/iterm-agents/scripts/iterm-agent.sh"
     r.subprocess = type("Ssh", (), {"call": staticmethod(lambda argv: acts.append(" ".join(argv[-2:])) or 0)})()
 code, out, err = restart(run=placed()) if scenario.startswith("run-") else restart(
     *sys.argv[4:] + ["--from-fleet"] * (scenario in ("ssh", "ssh-tab")) + ["--on"] * scenario.startswith("on"))

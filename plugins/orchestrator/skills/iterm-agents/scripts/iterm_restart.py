@@ -575,7 +575,7 @@ def on_machine(machine, check):
     if not isinstance(dest, str) or not DEST_SHAPE.match(dest):
         ia.die("restart: refused: remote-machines.json gives no ssh destination for %s" % machine)
     # The same deploy cache under that machine's home, at the commit installed there.
-    deployed = re.search(r"/(\.claude[^/]*/deploys/[^/]+)/[^/]+(/plugins/.*)\Z", ia.LAUNCHER_SH)
+    deployed = re.search(r"/([^/]+/deploys/[^/]+)/[^/]+(/plugins/.*)\Z", ia.LAUNCHER_SH)
     if not deployed:
         ia.die("restart: refused: --on is run by a deployed launcher, and this one is not")
     line = "bash ~/%s/current%s restart --from-fleet%s" % (*deployed.groups(), " --check" if check else "")
