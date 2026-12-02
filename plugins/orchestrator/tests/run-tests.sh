@@ -7592,6 +7592,12 @@ def write_transcript(path, say, now, t0):
         for when, kind, text in say:
             if now - t0 >= float(when):
                 fh.write(json.dumps(entry(kind, t0 + float(when), text)) + "\n")
+                # The session answers each of his messages, « vas-y » excepted; GATE_NOREPLY: none.
+                # GATE_STOP: the reply ends otherwise (null: he interrupted it).
+                if not (os.environ.get("GATE_NOREPLY") or ia.GO_WORD.match(text)):
+                    fh.write(json.dumps({"type": "assistant", "timestamp": iso(t0 + float(when)), "message": {
+                        "stop_reason": json.loads(os.environ.get("GATE_STOP") or "\"end_turn\""),
+                        "content": [{"type": "text", "text": "fait"}]}}) + "\n")
 '
 # No call of it reaches a real tmux server: what is not faked below runs a tmux that refuses.
 unsent_takeover() { SCREEN="$1" SCREEN2="${2:-}" ORCHESTRATOR_INPUT_WAIT="${TWAIT:-0}" ORCHESTRATOR_STATE_DIR="$ESTATE" ORCHESTRATOR_TMUX=/usr/bin/false ipy "
@@ -7737,8 +7743,35 @@ if os.environ.get('GATE_SIM'):
                 os.environ['GATE_SIGNALLED'] = '1'
                 print('signal@%d: %s' % (now[0] - t0, name), flush=True)
                 os.kill(os.getpid(), getattr(signal, name))
+# With GATE_CLOSE, an auditor's successor closes its predecessor instead, in window 6 of the home
+# (ttys966): the two share their role, no flight records them.
+verb = 'takeover'
+if os.environ.get('GATE_CLOSE'):
+    verb = 'close'
+    class Window(Home):
+        def window_of(self, tty, what):
+            return P('home', '6', '@1', '%1', tty, 'Audit: x', '')
+        def close_refusals(self, what, tty, expect): pass
+        def prompt_lines(self, tty):
+            return ia.captured('%1')
+    ia.TmuxTerminal = Window
+    ia.terminal_for = lambda tty: Window()
+    ia.live_name_on = lambda tty: 'Audit: x'
+    ia.pane_tab_tty = lambda tty: tty
+    ia.tabless_home = lambda tty: (None, None)
+    ia.close_host_tty = lambda tty: (None, [], tty)
+    ia.take_predecessors_place = lambda *a: None
+    ia.read_order = lambda: None
+    ia.host_cli_on = lambda tty: None
+    ia.host_cli_cwd = lambda tty: None
+    ia.host_clis_on = lambda tty, strict=False: ['1']
+    ia.watch_own_tab = lambda what: None
+    ia.close_tab = lambda tty, expect: killed.append('@1')
+    if os.environ.get('GATE_OWN'):
+        ia.transcript_of_session = lambda sid: os.environ['GATE_OWN']
 try:
-    ia.cmd_takeover(ia.args_from_line('takeover', ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x']))
+    line = ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x' if verb == 'takeover' else 'Audit: x']
+    getattr(ia, 'cmd_' + verb)(ia.args_from_line(verb, line + (['--keep-checkout'] if verb == 'close' else [])))
 finally:
     for line in shown:
         print(line)
@@ -7965,7 +7998,7 @@ check "a takeover whose predecessor's operator spoke under three minutes ago is 
 PNOBOX='$ ls'
 # Each capture takes a second of that clock: the minute is read a second late.
 WENT='^takeover: no answer 6[01]s after « succession engagée »$'
-NOTICE_ARGS="display-message -C -d 60000 -t @1 succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
+NOTICE_ARGS="display-message -C -d 60000 -t @1 Orch: x — succession engagée, fermée dans 1 min : « patiente » la garde, « vas-y » ferme"
 # The notice's calls: the tab line copied to the second status line's array, the notice on its
 # own line, two lines; both options unset after, the session having set neither.
 HOLD_TABS='set-option -t $1 status-format[0] tabs-line'
@@ -7980,6 +8013,29 @@ res=$(GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "a takeover after three quiet minutes shows « succession engagée » on a second status line, for every client, the tabs' line kept on the first, then lets the predecessor go on his silence" \
   "1|1|1|0|1|1|killed=@1" \
   "$(hold_lines "$res" 2 2 "$HOLD_TABS")|$(hold_lines "$res" 2 2 "$HOLD_SET")|$(hold_lines "$res" 2 2 "$HOLD_ON")|$(printf '%s\n' "$res" | grep -c 'display-message -c ')|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+check "a takeover whose predecessor never answered his last message keeps window 0, his message shown" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: his last message in the session on /dev/ttys966 has no answer: .*His message: «une question»$')|$(printf '%s\n' "$res" | tail -1)"
+# Every succession has the same guard: an auditor's close of its predecessor, in a window of the
+# home, shows the notice with its name there, and keeps it while his last message has no answer
+# (an auditor's successor closed its predecessor's tab on his question), unless this session
+# quoted it in its own tab.
+res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
+check "a successor's close of its predecessor waits the three minutes, shows the notice with the session's name on its window, then closes it" \
+  "1|1|1|killed=@1" \
+  "$(hold_lines "$res" 2 2 "${HOLD_SET/Orch: x/Audit: x}")|$(printf '%s\n' "$res" | grep -c '^close: no answer 6[01]s after « succession engagée »$')|$(printf '%s\n' "$res" | grep -c '^closed 1 session on /dev/ttys966$')|$(printf '%s\n' "$res" | tail -1)"
+res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+check "and keeps the tab whose last message of his has no answer, his message shown" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his last message in the session on /dev/ttys966 has no answer: .*His message: «une question»$')|$(printf '%s\n' "$res" | tail -1)"
+TAKEN="$WORK/taken-up.jsonl"
+printf '%s\n' '{"type":"assistant","timestamp":"2099-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"Je reprends : « une question »"}]}}' > "$TAKEN"
+res=$(CLAUDE_CODE_SESSION_ID=s-succ GATE_OWN="$TAKEN" GATE_CLOSE=1 GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+check "unless the successor took it up, quoting it in its own tab: then it closes" "killed=@1" "$(printf '%s\n' "$res" | tail -1)"
+for stop in null '"tool_use"'; do
+  res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_STOP="$stop" GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
+  check "words ending on $stop are no answer: a reply he interrupted, or what precedes a tool call" "1|killed=" \
+    "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his last message in the session on /dev/ttys966 has no answer')|$(printf '%s\n' "$res" | tail -1)"
+done
 # Where tmux refuses the second line, from 3.6 the notice is the -C message it was.
 res=$(GATE_SIM=1 GATE_HOLD_REFUSE=1 GATE_SAY='-500@human@x' unsent_takeover "$PEMPTY")
 check "and shows it again on every client through the minute, each time with what is left of it, never past its end" \
