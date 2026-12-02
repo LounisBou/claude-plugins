@@ -17,6 +17,9 @@ CONFIG="$CONFIG_DIR/statusline-config.txt"
 SETTINGS="$CONFIG_DIR/settings.json"
 STAMP=$(date +%Y%m%d-%H%M%S)
 BACKUP_DIR="$CONFIG_DIR/backups/statusbar-$STAMP"
+# Re-runs the line every N seconds: the host runs it on events only, so an idle session would
+# never redraw its stale-plugin sign.
+REFRESH_SECONDS=30
 
 DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
@@ -213,13 +216,26 @@ else
   current=$(jq -r '.statusLine.command // ""' "$SETTINGS")
   if [ -n "$current" ] && already_wired "$current"; then
     say "statusLine already wired to this status bar: $current"
+    # The wiring is kept, the refresh interval is added to a wiring made before it existed.
+    if [ "$(jq -r '.statusLine.refreshInterval // ""' "$SETTINGS")" != "$REFRESH_SECONDS" ]; then
+      mkdir -p "$BACKUP_DIR"
+      [ -f "$BACKUP_DIR/settings.json.before" ] || cp "$SETTINGS" "$BACKUP_DIR/settings.json.before"
+      target=$(settings_target)
+      tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
+      if jq --argjson r "$REFRESH_SECONDS" '.statusLine.refreshInterval = $r' "$target" > "$tmp"; then
+        chmod 600 "$tmp"; mv "$tmp" "$target"; say "refresh interval set: ${REFRESH_SECONDS}s"
+      else
+        rm -f "$tmp"; echo "  $SETTINGS could not be rewritten, left as it was." >&2; exit 1
+      fi
+    fi
   else
     mkdir -p "$BACKUP_DIR"
     [ -f "$BACKUP_DIR/settings.json.before" ] || cp "$SETTINGS" "$BACKUP_DIR/settings.json.before"
     target=$(settings_target)
     # One rename in the file's own directory: a reader never sees half a file.
     tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
-    if jq --arg cmd "$DEST" '.statusLine = {type: "command", command: $cmd, padding: 0}' "$target" > "$tmp"; then
+    if jq --arg cmd "$DEST" --argjson r "$REFRESH_SECONDS" \
+         '.statusLine = {type: "command", command: $cmd, padding: 0, refreshInterval: $r}' "$target" > "$tmp"; then
       chmod 600 "$tmp"; mv "$tmp" "$target"
     else
       rm -f "$tmp"; echo "  $SETTINGS could not be rewritten, left as it was." >&2; exit 1

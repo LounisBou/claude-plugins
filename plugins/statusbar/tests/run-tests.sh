@@ -1150,6 +1150,9 @@ CFG=$(fresh_config "")
 DEST=$(dest_for "$CFG")
 CLAUDE_CONFIG_DIR="$CFG" bash "$INSTALL" >/dev/null
 check_json "fresh install writes statusLine" "$CFG" '.statusLine.command' "$DEST"
+# Without a refresh interval the host runs the line on events only: an idle session never redraws
+# its stale-plugin sign.
+check_json "fresh install sets the refresh interval" "$CFG" '.statusLine.refreshInterval' "30"
 
 CFG=$(fresh_config "")
 DEST=$(dest_for "$CFG")
@@ -1160,6 +1163,7 @@ out=$(CLAUDE_CONFIG_DIR="$CFG" bash "$INSTALL")
 check_json "install over a wrapped command leaves it unchanged" "$CFG" \
   '.statusLine.command' "$WRAPPED"
 check_json "install over a wrapped command keeps the other key" "$CFG" '.other' "true"
+check_json "install over a wrapped command adds the refresh interval" "$CFG" '.statusLine.refreshInterval' "30"
 if printf '%s' "$out" | grep -qF "$WRAPPED"; then
   printf '  ok   %s\n' "install over a wrapped command reports the current command"
   pass=$((pass + 1))
