@@ -1002,10 +1002,14 @@ export function proseNotices(rows: readonly (SessionRow | null)[]): { head: stri
 async function agentViews($: Host<'env' | 'fs' | 'process'>, tty: string): Promise<AgentView[]> {
   const owner = await chainOwner($)
   if (!owner) return []
-  // Each agent's row with its wait: an agent parked on a permission dialog waits on the operator (permission-wait.ts).
+  return (await withAgentWaits($, await chainAgents($, tty, owner))).map(({ name, status, row }) => ({ name, status, row }))
+}
+
+// Each agent's row with its wait: an agent parked on a permission dialog waits on the operator (permission-wait.ts).
+async function withAgentWaits<A extends { row: SessionRow | null; sessionId: string }>($: Host<'env' | 'fs'>, agents: readonly A[]): Promise<A[]> {
   const store = await storeOf($)
-  return Promise.all((await chainAgents($, tty, owner)).map(async ({ name, status, row, sessionId }) =>
-    ({ name, status, row: row && withWait(row, String(await $.fs.read(`${store}/${waitKey(sessionId)}`).catch(() => ''))) })))
+  return Promise.all(agents.map(async agent =>
+    ({ ...agent, row: agent.row && withWait(agent.row, String(await $.fs.read(`${store}/${waitKey(agent.sessionId)}`).catch(() => ''))) })))
 }
 
 // The pids on an agent's tty.
@@ -1085,7 +1089,7 @@ async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: Sessio
     const listed = await withDeadline(chainAgents($, tty, row.chain_owner ?? null, { config, pidsOn: pidsListed(table) }), await sideReadBoundMs($))
     if (!isDegradedPass(listed)) {
       agents = new Set(listed.map(agent => agent.sessionId)).size
-      views = listed
+      views = await withAgentWaits($, listed)
     }
   }
   return { ...await gapsLogged($, row, { account, agents }, seen), ...(views ? { views } : {}) }
