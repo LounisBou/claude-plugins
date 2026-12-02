@@ -34,7 +34,8 @@ const SESSIONS_HELD: readonly One[] = [
   { id: 's-kept', pid: '511', tty: 'ttys011', name: 'Work: resident', status: 'idle' },
 ]
 
-function world() {
+// `delivered`: sessions whose last turn ended on done besides; `shell`: sessions whose host keeps a background shell.
+function world(options: { delivered?: readonly string[]; shell?: readonly string[] } = {}) {
   const chain = (tty: string, extra: object = {}) => `${JSON.stringify({ tab_id: 't', tty: `/dev/${tty}`, owner: 'w1', ...extra })}\n`
   const files = new Map<string, string>([
     [`${DATA}/chains/ttys001.jsonl`, chain('ttys002')],
@@ -46,6 +47,12 @@ function world() {
     files.set(`${SESSIONS}/${one.pid}.json`, JSON.stringify({ sessionId: one.id, name: one.name, status: one.status, statusUpdatedAt: one.since ?? LONG_AGO, cwd: '/w/clone' }))
     if (one.wait !== undefined) files.set(`${DATA}/store/waits/${one.id}`, JSON.stringify({ name: one.name, pid: one.pid, ...one.wait }))
   }
+  for (const id of options.delivered ?? []) files.set(`${DATA}/store/waits/${id}`, JSON.stringify({ name: id, pid: null, waiting: 'delivered', blocks: 'delivered' }))
+  for (const one of SESSIONS_HELD) {
+    if (options.shell?.includes(one.id)) files.set(`${SESSIONS}/${one.pid}.json`, JSON.stringify({ sessionId: one.id, name: one.name, status: 'shell', statusUpdatedAt: LONG_AGO, cwd: '/w/clone' }))
+  }
+  // What a case makes fail: a path whose listing or reading throws, and a submit that throws.
+  const broken = { path: '', submit: false }
   const prompts: string[] = []
   const closes: string[][] = []
   const pushes: string[] = []
@@ -57,13 +64,13 @@ function world() {
     clock: { sleep: async () => undefined, after: () => ({ cancel: () => undefined }) },
     ui: { toast: () => undefined },
     tool: { call: async (input: Record<string, unknown>) => { pushes.push(String(input['message'])); return {} } },
-    prompt: { submit: async ({ text }: { text: string }) => { prompts.push(text); return dropped.next ? { drop: 'busy' } : undefined } },
+    prompt: { submit: async ({ text }: { text: string }) => { if (broken.submit) throw new Error('no host'); prompts.push(text); return dropped.next ? { drop: 'busy' } : undefined } },
     fs: {
-      read: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return files.get(p)! },
+      read: async (p: string) => { if (p === broken.path) throw new Error('EIO'); if (!files.has(p)) throw new Error('ENOENT'); return files.get(p)! },
       write: async (p: string, text: string) => { files.set(p, text) },
       stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { kind: 'file' as const, size: files.get(p)!.length, mtimeMs: NOW } },
       exists: async (p: string) => files.has(p),
-      list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
+      list: async (dir: string) => dir === broken.path ? Promise.reject(new Error('EIO')) : [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
         .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false, mtimeMs: NOW })),
     },
     process: {
@@ -81,7 +88,8 @@ function world() {
       },
     },
   })
-  return { dollar, files, prompts, closes, pushes, dropped }
+  const closed = () => closes.map(argv => argv[4])
+  return { dollar, files, prompts, closes, closed, pushes, dropped, broken }
 }
 
 test('a launched session not working is closed once done, else told once to its orchestrator or the operator with the close command', async () => {
@@ -109,4 +117,45 @@ test('a launched session not working is closed once done, else told once to its 
   dollar.clock.after = (ms: number) => { armed.push(ms); return { cancel: () => undefined } }
   await hooksOn(capture<World>(registerResting), 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
   expect(armed).toEqual([RESTING_TICK_MS])
+})
+
+test('a reading that cannot be made whole closes and tells nothing', async () => {
+  const { dollar, files, prompts, closed, broken } = world({ delivered: ['s-mine', 's-theirs', 's-kept'] })
+  for (const path of [`${DATA}/chains`, `${DATA}/chains/ttys003.jsonl`, `${DATA}/chains/ttys099.jsonl`, `${DATA}/store/sessions/s-other`]) {
+    broken.path = path
+    await expect(restingTick(dollar, NOW)).rejects.toThrow('nothing judged')
+  }
+  broken.path = ''
+  const chain = files.get(`${DATA}/chains/ttys099.jsonl`)!
+  files.set(`${DATA}/chains/ttys099.jsonl`, '{ torn')
+  await expect(restingTick(dollar, NOW)).rejects.toThrow('is no chain')
+  expect(closed()).toEqual([])
+  expect(prompts).toEqual([])
+  files.set(`${DATA}/chains/ttys099.jsonl`, chain)
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys006'])
+})
+
+test('a reading that throws after its claims tells them at the next one', async () => {
+  const { dollar, prompts, broken } = world()
+  broken.submit = true
+  await expect(restingTick(dollar, NOW)).rejects.toThrow('no host')
+  broken.submit = false
+  await restingTick(dollar, NOW)
+  for (const part of ['Work: mine', 'Agent: lost']) expect(prompts.at(-1)).toContain(part)
+})
+
+test('a session told to its orchestrator is closed once that orchestrator is gone', async () => {
+  const { dollar, files, closed } = world({ delivered: ['s-mine'] })
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys006'])
+  files.delete(`${DATA}/store/sessions/s-me`)
+  await restingTick(dollar, NOW + 500)
+  expect(closed()).toContain('/dev/ttys002')
+})
+
+test('a delivered session whose host keeps a background shell is closed', async () => {
+  const { dollar, closed } = world({ shell: ['s-done'] })
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys006'])
 })

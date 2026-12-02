@@ -508,8 +508,8 @@ export function watchedKey(id: string): string {
   return `watched/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
-// The rest of a launched session already acted on (`rested/<its session>`, the instant it began), written by
-// whichever supervising session claims it first (resting.ts); it goes with the session's row.
+// The rest of a launched session already acted on (`rested/<its session>`, the instant it began and who it went to),
+// written by whichever supervising session claims it first (resting.ts); it goes with the session's row.
 export function restedKey(id: string): string {
   return `rested/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
