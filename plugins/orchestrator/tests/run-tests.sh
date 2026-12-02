@@ -12423,6 +12423,7 @@ print(','.join(k for k in ('CLAUDECODE', 'ITERM_SESSION_ID', 'ORCHESTRATOR_HOST_
 # Seen 2026-12-01: a home server started with no ssh agent, and a session a remote view's attach had
 # taken it from: every window opened after had none, and a deployment failed on it.
 AGSOCK="$WORK/agent-sock"; mkdir -p "$AGSOCK/login.one" "$AGSOCK/login.two"; : > "$AGSOCK/own"; : > "$AGSOCK/login.one/Listeners"; sleep 1; : > "$AGSOCK/login.two/Listeners"
+# Dicts by dict(): macOS /bin/bash 3.2 mangles braces inside "$( … -c "…" )".
 check "the server's ssh agent is the launcher's own, the login's newest when the launcher runs over ssh or has none, and none where there is none" \
   "$AGSOCK/own|$AGSOCK/login.two/Listeners|$AGSOCK/login.two/Listeners|$AGSOCK/login.two/Listeners||1|0" \
   "$("$py" -c "
@@ -12431,11 +12432,11 @@ import os
 import iterm_agent as ia
 found = ('$AGSOCK/login.*/Listeners', '$AGSOCK/absent.*/Listeners')
 print('|'.join([
-    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/own'}, found),
-    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/own', 'SSH_CONNECTION': '10.0.0.1 1 10.0.0.2 22'}, found),
-    ia.agent_socket({'SSH_AUTH_SOCK': '$AGSOCK/gone'}, found),
-    ia.agent_socket({}, found),
-    ia.agent_socket({}, ('$AGSOCK/absent.*/Listeners',)),
+    ia.agent_socket(dict(SSH_AUTH_SOCK='$AGSOCK/own'), found),
+    ia.agent_socket(dict(SSH_AUTH_SOCK='$AGSOCK/own', SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22'), found),
+    ia.agent_socket(dict(SSH_AUTH_SOCK='$AGSOCK/gone'), found),
+    ia.agent_socket(dict(), found),
+    ia.agent_socket(dict(), ('$AGSOCK/absent.*/Listeners',)),
 ]))
 os.environ['SSH_AUTH_SOCK'] = '$AGSOCK/own'
 ia.agent_socket.__defaults__ = (None, found)
