@@ -9,6 +9,8 @@ usage: view-relay-probe.py <plugin root> <work dir> <mode>
   late    every answer 6 s after (tmux gave up at 5 s)  -> the pane is given nothing
   twice   every answer at once, and again 1 s after -> the pane is given nothing; tmux read the terminal's name
   keys    answers at once, then typed keys, a lone ESC and Alt-P among them -> the pane is given them as typed
+  paste   answers at once, then a bracketed paste holding a raw terminal answer, sent in two pieces, then a stray
+          answer with no query open -> the pane is given the paste whole, the stray answer not
   plain-<mode>  the same, with the attach alone as the view ran it before the relay (a witness)
 It prints `pane=<bytes the pane's program was given>` and `termtype=<what tmux read of the terminal>`.
 """
@@ -60,7 +62,9 @@ QUERIES = [
 ]
 # when each copy of an answer is sent after its query: the second copy of a twice comes after tmux has them all
 delays = [6.0] if mode == 'late' else [0.0, 1.0] if mode == 'twice' else [0.0]
-typed = [(2.0, b'hello'), (2.3, b'\x1b'), (2.6, b'\x1bP'), (2.9, b'\x1b[A'), (3.2, b'a\x1b[1;5Cb')] if mode == 'keys' else []
+typed = [(2.0, b'hello'), (2.3, b'\x1b'), (2.6, b'\x1bP'), (2.9, b'\x1b[A'), (3.2, b'a\x1b[1;5Cb')] if mode == 'keys' else [
+    (2.0, b'\x1b[200~before '), (2.4, b'\x1b[?64;1;2;4;6;17;18;21;22;52c after\x1b[201~'),
+    (2.8, b'\x1b[?64;1;2c'), (3.2, b'z')] if mode == 'paste' else []
 
 pid, fd = pty.fork()
 if pid == 0:

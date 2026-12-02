@@ -163,6 +163,7 @@ hooks/removal-refusal.ts             an agent's call the host would ask for as a
 hooks/round.ts                       the coordinator's round on this machine, pure: the entry a wait becomes, the round's order
 hooks/remote-row.ts                  an orchestrator's row for a coordinator on another machine, pure: the fields that travel, the news rule, the receiver's checks
 hooks/remote-view.ts                 the coordinator's view of each remote home server: opened, reused, opened again and never doubled
+hooks/view-relay.ts                  the program a remote view runs between its ssh and its tmux client: passes an answer of the terminal only while tmux's query is open, a bracketed paste whole
 hooks/remote-round.ts                a remote orchestrator's question for the coordinator's round, pure: the only question line between machines
 hooks/remote-asked.ts                a question asked with `ask` whose coordinator runs on another machine: its replica, its answer, its resends
 hooks/remote-pull.ts                 the coordinator's read of each remote machine's round over ssh: the questions it owes, taken as pushes
@@ -226,6 +227,7 @@ tests/e2e.sh                         one real round: a tab, a session, a close
 tests/conversation-tail-probe.py     the fixture transcripts of the conversation tail's cases
 tests/restart-probe.py               the machine stood in for by the cases of `restart`
 tests/order-probe.py                 the app stood in for by the cases of the tabs' order
+tests/view-relay-probe.py            the terminal stood in for by the cases of a view's relay: answers on time, late, twice, keys, a paste
 tests/e2e-data-root.sh              the two roots end to end under scratch directories: dispatch, brief, dry-run spawn, launch script, round entry and log, with files planted in the data root
 tests/e2e-host.sh                    the live host the pane's test starts
 tests/deck-e2e.ts                    the deck built once from this machine's real state, read-only
