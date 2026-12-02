@@ -5,7 +5,6 @@
 // that tab, or a turn of the session asks with `ask`.
 import { askedThisTurn, readAsked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
-import { reportStatus } from '../core/method.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
 import { roleOf } from './session-name.ts'
@@ -47,11 +46,11 @@ export function proseQuestions(answer: string, asked: readonly string[] = []): s
 }
 
 // The turn's end: its questions added to those kept, a turn that asked with `ask` replacing the earlier ones. A
-// worker's answer ending on its status line goes to the session that launched it, never to the operator.
+// worker's answer, with or without a status line, goes to the session that launched it, never to the operator.
 async function note($: Held, answer: string, askedByIt: () => boolean): Promise<void> {
   const sessionId = await $.session.id()
   const role = roleOf((await selfOf($, sessionId)).name)
-  if (role === null || (role === 'worker' && reportStatus(answer) !== null)) return
+  if (role === null || role === 'worker') return
   const asked = (await readAsked($)).flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
   const at = new Date().toISOString()
   const found: ProseQuestion[] = proseQuestions(answer, asked).map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
