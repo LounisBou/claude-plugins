@@ -164,6 +164,11 @@ In an orchestration session, the context segment shows the tokens against the
 orchestrator's context gate, read from the session's measure file the orchestrator plugin
 writes (`docs/contracts.md` of the repository, « Measure file »).
 
+Where the plugins run from a deploy directory, line 1 ends with `⟳ /reload-plugins` while the session
+runs older plugins than the installed ones: the hooks module records what the session loaded
+(`<config dir>/statusbar/loaded/<session id>`), and the script compares it with the deploy's
+`current` link.
+
 When the orchestrator plugin runs on the machine, line 1 of an orchestration session ends with `✋ N`
 (red, `✋ N (U urgent)`, once U of the N are urgent): the operator's open questions
 (`docs/contracts.md` of the repository, « Round files » and « `deck.json` »). Each session counts

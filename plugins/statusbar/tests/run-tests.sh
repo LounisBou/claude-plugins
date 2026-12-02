@@ -1108,6 +1108,20 @@ check_json() {
   fi
 }
 
+echo "-- plugins behind the installed ones --"
+
+# The module records, per session, the deploy directory its plugins were loaded from; the sign shows
+# while the `current` link beside it names another commit.
+RL_CFG="$WORK/reload-config"; RL_DEPLOYS="$WORK/deploys"; mkdir -p "$RL_CFG/statusbar/loaded"
+RL_OLD="$RL_DEPLOYS/$(printf 'a%.0s' {1..40})"; RL_NEW="$RL_DEPLOYS/$(printf 'b%.0s' {1..40})"
+mkdir -p "$RL_OLD" "$RL_NEW"; printf '%s\n' "$RL_OLD" > "$RL_CFG/statusbar/loaded/sess-reload"
+RL_PAYLOAD="{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"session_id\":\"sess-reload\"}"
+ln -s "$RL_NEW" "$RL_DEPLOYS/current"
+CLAUDE_CONFIG_DIR="$RL_CFG" check "a session behind the installed plugins is told to reload" \
+  "$Q_ONLY" "$RL_PAYLOAD" "plain │ ⟳ /reload-plugins"
+rm "$RL_DEPLOYS/current"; ln -s "$RL_OLD" "$RL_DEPLOYS/current"
+CLAUDE_CONFIG_DIR="$RL_CFG" check "a session on the installed plugins shows no sign" "$Q_ONLY" "$RL_PAYLOAD" "plain"
+
 echo "-- install --"
 
 CFG=$(fresh_config "")
