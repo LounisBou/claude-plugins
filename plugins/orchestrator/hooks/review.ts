@@ -14,11 +14,13 @@
 import { ACCEPTANCE, acceptanceDetail, DETAIL_MAX } from '../core/pr-record.ts'
 import { AUDIT_CONTRACT, type Decision, type FindingSeverity } from '../core/learning.ts'
 import { parseFindingId, parseLensFindings } from '../core/lens.ts'
-import { PLAN_NEEDS, REVIEW_ROUNDS } from '../core/readiness.ts'
+import { PLAN_NEEDS, REVIEW_ROUNDS, reviewNeed } from '../core/readiness.ts'
 import { isOrchestratorSession, sessionNameOf } from './supervision.ts'
 import { roleOf } from '../core/names.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { logLine } from './module-io.ts'
+import { dataDir, logLine, storeIo } from './module-io.ts'
+import { updateOver } from '../core/store-io.ts'
+import { planNotePath } from '../skills/orchestrator/scripts/lib/record-paths.ts'
 import { wakeReconciler } from '../core/reconcile-wake.ts'
 import { countRound, headOf, repositoryOf } from './review-rounds.ts'
 import { oweRound } from './review-close.ts'
@@ -134,7 +136,7 @@ export function wordsOf(input: Record<string, unknown>): string {
 }
 
 // Level 1 written into the row, at the checkout's head: the record script's line, or why not.
-async function writeRow($: Held, input: Record<string, unknown>, target: RowTarget): Promise<{ line: string; ok: boolean }> {
+async function writeRow($: Held, input: Record<string, unknown>, target: RowTarget, call: Record<string, unknown>): Promise<{ line: string; ok: boolean }> {
   const dir = text(input['dir'])
   const head = await $.process.run(['git', 'rev-parse', 'HEAD'], { ...(dir ? { cwd: dir } : {}), timeoutMs: ROW_RUN_MS })
   const sha = head.stdout.trim()
@@ -158,7 +160,42 @@ async function writeRow($: Held, input: Record<string, unknown>, target: RowTarg
   const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS })
   // A warning of a write that succeeded (a row no review touched) rides the line.
   const said = [run.stdout.trim(), run.stderr.trim()].filter(Boolean).join('\n')
-  return run.exitCode === 0 ? { line: said, ok: true } : { line: said || `dispatch-record.sh exited ${run.exitCode}`, ok: false }
+  if (run.exitCode !== 0) return { line: said || `dispatch-record.sh exited ${run.exitCode}`, ok: false }
+  await writeFacts($, input, target, call, sha, env).catch((err: unknown) => logLine($, 'review', `yield data of row ${target.row} not written: ${messageOf(err)}`))
+  return { line: said, ok: true }
+}
+
+// What the round knows and the verdict's line does not: its pull requests, and each point kept or set aside by its
+// severity, the one given, else the one of the findings index line at its file and line (dispatch-record.sh facts).
+// A failure is a log line, never the verdict's.
+async function writeFacts($: Held, input: Record<string, unknown>, target: RowTarget, call: Record<string, unknown>, sha: string, env: Record<string, string>): Promise<void> {
+  const repo = await repositoryOf($, text(input['repo']), text(input['dir']) || text(input['cwd']) || undefined)
+  const companions = Array.isArray(input['companions']) ? (input['companions'] as Record<string, unknown>[]) : []
+  const refs = [...(repo === null ? [] : [`${repo}#${Number(call['pr'])}`]), ...companions.map(c => `${text(c['repo'])}#${Number(c['pr'])}`)]
+  const index = target.findings === '' ? null : await $.fs.read(target.findings).then(String, () => null)
+  if (target.findings !== '' && index === null) await logLine($, 'review', `findings index not read: ${target.findings}`)
+  const severities = (name: 'kept' | 'set_asides'): string[] => {
+    const items = itemsOf(input[name], name)
+    return typeof items === 'string' ? [] : items.map(item => item.severity ?? severityAt(index, item.file, item.line) ?? 'unknown')
+  }
+  const argv = [
+    'bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'facts', target.record, String(target.row), '--head', sha,
+    ...refs.flatMap(ref => ['--pr', ref]),
+    ...severities('kept').flatMap(severity => ['--kept', severity]),
+    ...severities('set_asides').flatMap(severity => ['--set-aside', severity]),
+  ]
+  const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS })
+  if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `dispatch-record.sh exited ${run.exitCode}`)
+}
+
+// The rounds a plan gave a pull request's review, noted for the lane of its row (record-paths.ts).
+async function notePlan($: Held, call: Record<string, unknown>, cwd: string | undefined): Promise<void> {
+  const repo = await repositoryOf($, text(call['repo']), text(call['dir']) || cwd)
+  const [need = '', ...rest] = (text((call['plan'] as Record<string, unknown>)['review']) || 'required').split(':')
+  const review = reviewNeed(need, rest.join(':'))
+  if (repo === null || typeof review === 'string') return
+  const note = { v: 1, repo, pr: call['pr'], rounds: review.max, at: new Date(Date.now()).toISOString() }
+  await updateOver(storeIo($), planNotePath(await dataDir($), repo, Number(call['pr'])), () => `${JSON.stringify(note)}\n`)
 }
 
 // The record tool's call for a verdict, or the line that says what the input lacks.
@@ -250,6 +287,11 @@ function indexFinding(line: string): { severity: string; file: string; line: num
 }
 
 type Decided = ReturnType<typeof findingsOf>[number]
+
+// The severity of the index line at a file and line, undefined when none names them.
+function severityAt(index: string | null, file: string | null, line: number | null): string | undefined {
+  return (index ?? '').split('\n').map(indexFinding).find(found => found !== undefined && found.file === file && found.line === line)?.severity
+}
 
 // Each decision with the id and lens of the index line it names, matched by file and line, then by
 // severity when several share them; each line names one decision. A decision with no file and line,
@@ -374,6 +416,9 @@ export function register(on: On<Held>): void {
       call['repo'] = repo
     }
     const written = answerOf(await $.tool.call(call))
+    if (written.isError !== true && 'plan' in call) {
+      await notePlan($, call, text(e['cwd']) || undefined).catch((err: unknown) => logLine($, 'review', `plan of ${String(call['pr'])} not noted: ${messageOf(err)}`))
+    }
     // A verdict is a review round: the row of the pull request counts it, and the answer says which row, or that none matched.
     if (written.isError === true || !('result' in call)) return written
     await wakeReconciler($)
@@ -392,7 +437,7 @@ export function register(on: On<Held>): void {
     // Level 1 after the count, so its rounds include this one. The gate's record is written: a row that
     // fails is a warning on a success, never an error, so the audit trail keeps the verdict
     // (audit-events.ts answerText) and nobody writes the record twice.
-    const row = await writeRow($, e, target).catch((err: unknown) => ({ line: messageOf(err), ok: false }))
+    const row = await writeRow($, e, target, call).catch((err: unknown) => ({ line: messageOf(err), ok: false }))
     if (row.ok) return said(answerLines(answer.result, counted, row.line))
     return said(`${answerLines(answer.result, counted, null)}\nWARNING: the gate's record is written, the row is not: write it with dispatch-record.sh verdict, never this tool again: ${row.line}`)
   }).catch(async ($, e, next) => {

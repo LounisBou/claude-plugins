@@ -5,26 +5,29 @@
 // Every write of the record and the registry goes through core's store: a lock,
 // one rename, no temporary file left behind; the owner claim is core's store too (claimOwner). The
 // session-name shape and the session's orchestration are core's (names.ts, session-orchestration.ts).
-import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { orchForm, parseSessionName } from '../../../core/names.ts'
 import { sessionOrchestration } from '../../../core/session-orchestration.ts'
 import { recordsRegistryPath } from '../../../core/orchestration.ts'
-import { setting, type Env } from '../../../core/paths.ts'
+import { configDir, setting, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
 import { claimOwner, createOnly, firstLineOf, readText, releaseOwner, update } from '../../../core/store.ts'
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
-import { goalsFileOf, ownerFileOf } from './lib/record-paths.ts'
+import { goalsFileOf, ownerFileOf, planNotePath } from './lib/record-paths.ts'
+import { laneOf, linesOutsideTests, objects, overPrs, SEVERITIES, yieldLines, type Lane } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
-import { archiveOf, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
+import { archiveOf, everyAgentOf, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
+import { parsePrRecord } from '../../../core/pr-record.ts'
+import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|summary|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'agent', 'escaped', 'cost'])
+const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
 
 /**
  * What an open row waits on before it can start: nothing; a pull request merged, another row closed,
@@ -473,8 +476,149 @@ export function protectedRoot(env: Env): string {
   return orchestratorRoots(env, setting(env, 'HOME')).protectedRoot
 }
 
+// ----- the yield data (lib/yield.ts says what a row carries) -----
+
+/** The bound of the one network read of a write: past it, the lines stay unknown and the write goes on. */
+const FILES_BOUND_MS = 5000
+
+const fileText = (path: string): string | undefined => {
+  try {
+    return readText(path)
+  } catch {
+    return undefined
+  }
+}
+
+const namesIn = (path: string): string[] => {
+  try {
+    return readdirSync(path)
+  } catch {
+    return []
+  }
+}
+
+const jsonOf = (path: string): unknown => {
+  try {
+    return JSON.parse(fileText(path) ?? '')
+  } catch {
+    return undefined
+  }
+}
+
+/** The quotas the status lines keep, one per account, and the plan this session runs on; undefined when there is none. */
+function spendOf(ctx: Context): Row | undefined {
+  const home = setting(ctx.deps.env, 'HOME') ?? ''
+  const dir = join(protectedRoot(ctx.deps.env), QUOTA_DIR)
+  const quotas = namesIn(dir).filter(name => name.endsWith('.json')).flatMap(name => {
+    const quota = parseQuota(jsonOf(join(dir, name)))
+    return quota === null ? [] : [{ plan: planOfConfig(quota.config, home), five_hour: quota.five_hour, seven_day: quota.seven_day, read_at: quota.at }]
+  })
+  return quotas.length === 0 ? undefined : { plan: planOfConfig(configDir(ctx.deps.env, home), home), quotas, at: stamp(ctx) }
+}
+
+/** Whether github's records hold a review of the pull request at any head; null when they hold nothing of its repository. */
+function reviewedOf(ctx: Context, repo: string, pr: number): boolean | null {
+  const dir = join(configDir(ctx.deps.env), 'pr-records', ...repo.toLowerCase().split('/'))
+  const heads = namesIn(dir)
+  if (heads.length === 0) return null
+  return heads.some(head => namesIn(join(dir, head)).some(name => {
+    const record = name.endsWith('.json') ? parsePrRecord(jsonOf(join(dir, head, name))) : undefined
+    return record?.kind === 'review' && record.pr === pr
+  }))
+}
+
+/** A pull request's lines outside tests, read on the forge, and its lane, from its plan's note (review.ts), else its size when it left unreviewed. */
+async function prFacts(ctx: Context, ref: string): Promise<{ pr: string; lines: number | null; lane: Lane | null }> {
+  const { repo, pr } = parsePrRef(ref) ?? die(ctx, `${ctx.cmd}: a pull request <owner/name>#<n> is required, got: ${ref}`)
+  const read = await ctx.deps.run(
+    ['gh', 'api', '--paginate', `repos/${repo}/pulls/${pr}/files?per_page=100`, '--jq', '.[]|[.additions,.deletions,.filename]|@tsv'],
+    { signal: AbortSignal.timeout(FILES_BOUND_MS) },
+  )
+  const lines = read.status === 0 ? linesOutsideTests(read.stdout) : null
+  const planned = field(jsonOf(planNotePath(stateRoot(ctx.deps.env), repo, pr)), 'rounds')
+  return { pr: ref, lines, lane: laneOf(typeof planned === 'number' ? planned : undefined, lines, reviewedOf(ctx, repo, pr)) }
+}
+
+/** Reads each pull request and keeps it on the row, with the row's lines and lane over all of them. */
+async function keepPrs(ctx: Context, id: string, refs: readonly string[]): Promise<void> {
+  const read: Awaited<ReturnType<typeof prFacts>>[] = []
+  for (const ref of refs) read.push(await prFacts(ctx, ref))
+  if (read.length === 0) return
+  rewrite(ctx, id, row => {
+    const held = objects(row['prs'])
+    const same = (a: unknown, b: string): boolean => String(a).toLowerCase() === b.toLowerCase()
+    // A figure a later read cannot take (the forge unread) keeps the one already on the row.
+    const merged: Row[] = read.map(r => {
+      const before = held.find(h => same(h['pr'], r.pr))
+      return { pr: r.pr, lines: r.lines ?? before?.['lines'] ?? null, lane: r.lane ?? before?.['lane'] ?? null }
+    })
+    const prs: Row[] = [...held.filter(h => !read.some(r => same(h['pr'], r.pr))), ...merged]
+    Object.assign(row, { prs }, overPrs(prs))
+  })
+}
+
+/**
+ * The pull requests of a row being closed: those a review named (`facts`, `surface`); with none, those the ledger
+ * says its agent worked on, when that agent is on no other row; with none, those the closing words say merged.
+ * Never the one its defect came from. A row none of these names keeps its lines unknown.
+ */
+function rowPrs(ctx: Context, row: Row, words: string): string[] {
+  const lines = [ctx.record, archiveOf(ctx.record)].flatMap(path => ledgerLines(fileText(path) ?? ''))
+  const source = String(field(row['from'], 'pr') ?? '').toLowerCase()
+  const notSource = (refs: readonly string[]): string[] => refs.filter(ref => ref.toLowerCase() !== source)
+  // A reference by the repository's name alone takes its owner from the ledger.
+  const full = (ref: string): string[] => {
+    if (parsePrRef(ref) !== undefined) return [ref]
+    const [name = '', number = ''] = ref.split('#')
+    const line = lines.find(l => l.repo.split('/')[1]?.toLowerCase() === name.toLowerCase())
+    return line === undefined ? [] : [`${line.repo}#${number}`]
+  }
+  const surfacePr = field(row['surface'], 'pr')
+  let found = notSource([...objects(row['prs']).map(pr => String(pr['pr'])), ...(typeof surfacePr === 'string' && surfacePr !== '' ? [surfacePr] : [])])
+  const agent = typeof row['agent'] === 'string' ? row['agent'] : ''
+  if (found.length === 0 && agent !== '' && readRows(ctx).filter(r => r['agent'] === agent).length === 1) {
+    found = notSource(lines.filter(line => everyAgentOf(line).includes(agent)).map(line => prKey(line.repo, line.pr)))
+  }
+  if (found.length === 0) found = notSource(prRefsOf(words).filter(ref => words.includes(`${ref} merged`)).flatMap(full))
+  return [...new Map(found.map(ref => [ref.toLowerCase(), ref])).values()]
+}
+
+/** `--from`: the pull request a defect came from, with whether it left unreviewed, or `none`. */
+async function fromOf(ctx: Context, ref: string): Promise<unknown> {
+  if (ref === 'none') return 'none'
+  const parsed = parsePrRef(ref) ?? die(ctx, `${ctx.cmd}: --from takes <owner/name>#<n> or none, got: ${ref}`)
+  return { ...await prFacts(ctx, ref), reviewed: reviewedOf(ctx, parsed.repo, parsed.pr) }
+}
+
+/** `facts`: what a review round knows that its verdict does not say: its pull requests, and what it kept and set aside, by severity. */
+async function facts(ctx: Context, id: string, args: readonly string[]): Promise<void> {
+  const found = options(ctx, 'facts', args, ['--head', '--pr', '--kept', '--set-aside'])
+  const head = last(found, '--head')
+  const refs = found.filter(([flag]) => flag === '--pr').map(([, value]) => value)
+  const counted = (name: string): Record<string, number> => {
+    const counts: Record<string, number> = {}
+    for (const [flag, value] of found) {
+      if (flag !== name) continue
+      if (!SEVERITIES.some(severity => severity === value)) die(ctx, `facts: ${name} is ${SEVERITIES.join(', ')}, got: ${value}`)
+      counts[value] = (counts[value] ?? 0) + 1
+    }
+    return counts
+  }
+  const kept = counted('--kept')
+  const aside = counted('--set-aside')
+  rewrite(ctx, id, row => {
+    // The reading the verdict just wrote: the last one of that head.
+    const read = objects(row['reads']).findLast(r => r['head'] === head)
+    if (read === undefined) return
+    // A fail that names nothing kept says nothing of what it found; a pass or an acceptance keeps nothing.
+    read['kept'] = read['result'] === 'fail' && Object.keys(kept).length === 0 ? null : kept
+    read['set_aside'] = aside
+  })
+  await keepPrs(ctx, id, refs)
+}
+
 async function open(ctx: Context, args: readonly string[]): Promise<void> {
-  const found = options(ctx, 'open', args, ['--class', '--tier', '--model', '--effort', '--label', '--blocker'], ['--cascade', '--explore'])
+  const found = options(ctx, 'open', args, ['--class', '--tier', '--model', '--effort', '--label', '--blocker', '--from'], ['--cascade', '--explore'])
   const klass = currentClass(last(found, '--class'))
   const tier = last(found, '--tier')
   const model = last(found, '--model')
@@ -498,6 +642,8 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   const unplanned = (await ctx.deps.run([...ctx.deps.goals, 'unplanned', ctx.goalsFile])).stdout.split('\n').filter(g => g !== '')
   for (const goal of unplanned) warn(ctx, `${goal} is in no phase and not ruled out: plan it or put it to the operator`)
   if (unplanned.length > 0) warn(ctx, (await ctx.deps.run([...ctx.deps.goals, 'line', ctx.goalsFile])).stdout.replace(/\n+$/, ''))
+  const from = found.some(([f]) => f === '--from') ? await fromOf(ctx, last(found, '--from')) : undefined
+  const spend = spendOf(ctx)
   let id = 0
   try {
     update(ctx.record, current => {
@@ -506,6 +652,8 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
       const row: Row = { id, opened: stamp(ctx), class: klass, tier, label, rounds: 0, state: 'open', verdict: '', cascade }
       if (model !== '') Object.assign(row, { model, effort, explore, cost_usd: 0, sessions: [], cost_incomplete: false })
       if (blocker !== undefined) row['blocker'] = blocker
+      if (from !== undefined) row['from'] = from
+      if (spend !== undefined) row['spend'] = spend
       return `${content}${content === '' || content.endsWith('\n') ? '' : '\n'}${JSON.stringify(row)}\n`
     })
   } catch {
@@ -566,6 +714,8 @@ function verdict(ctx: Context, id: string, args: readonly string[]): void {
   if (unreviewed && !reviewed) warn(ctx, `verdict: row ${id} has no review recorded: recording the verdict anyway`)
   const at = stamp(ctx)
   rewrite(ctx, id, r => {
+    // One reading per verdict, never replaced: `facts` completes it.
+    r['reads'] = [...objects(r['reads']), { head, result, index: findings === '' ? null : findings, at }]
     const held = field(r, 'review')
     const object = typeof held === 'object' && held !== null && !Array.isArray(held) ? (held as Row) : {}
     // The review of another head is replaced whole: its correction round answered that head, not this one.
@@ -591,6 +741,8 @@ function fixed(ctx: Context, id: string, args: readonly string[]): void {
   const at = stamp(ctx)
   rewrite(ctx, id, r => {
     r['rounds'] = asNumber(r['rounds']) + 1
+    // The rounds that are corrections, no review reading owed for them.
+    r['fixes'] = asNumber(r['fixes']) + 1
     const reviewed = field(r, 'review')
     const object = typeof reviewed === 'object' && reviewed !== null && !Array.isArray(reviewed) ? (reviewed as Row) : {}
     object['fixed'] = { head, at }
@@ -738,6 +890,31 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
   })
   say(ctx, `cost: row ${id} +${text(usd)} (session ${session})`)
   noteLink(ctx, 'orchestrator.dispatch.cost', id, { session })
+}
+
+async function close(ctx: Context, id: string, args: readonly string[]): Promise<void> {
+  const found = options(ctx, 'close', args, ['--verdict', '--from'])
+  const verdict = last(found, '--verdict')
+  if (verdict === '') die(ctx, 'close: --verdict is required')
+  const from = found.some(([f]) => f === '--from') ? await fromOf(ctx, last(found, '--from')) : undefined
+  const closed = stamp(ctx)
+  rewrite(ctx, id, row => Object.assign(row, { state: 'closed', verdict, closed }, from === undefined ? {} : { from }))
+  const row = rowOf(ctx, id)
+  if (row['from'] === undefined && isDefectClass(row['class'])) {
+    warn(ctx, `close: row ${id} does not say where its defect came from: close it again with --from <owner/name>#<n>, the pull request that brought it, or --from none`)
+  }
+  await keepPrs(ctx, id, rowPrs(ctx, row, verdict).filter(ref => parsePrRef(ref) !== undefined))
+  noteLink(ctx, 'orchestrator.dispatch.close', id, { prs: prRefsOf(verdict) })
+}
+
+/** `yield`: the table of what each class and lane found and cost, over a period. Reads only. */
+function yieldReport(ctx: Context, args: readonly string[]): void {
+  const found = options(ctx, 'yield', args, ['--since', '--until'])
+  for (const [flag, value] of found) {
+    if (!/^\d{4}-\d{2}-\d{2}(T[0-9:]+Z)?$/.test(value)) die(ctx, `yield: ${flag} takes a date, YYYY-MM-DD or an ISO UTC time, got: ${value || 'nothing'}`)
+  }
+  if (!isFile(ctx.record)) return say(ctx, `dispatch-record: no record at ${ctx.record}`)
+  for (const line of yieldLines(readRows(ctx).map(withCurrentClass), last(found, '--since'), last(found, '--until'))) say(ctx, line)
 }
 
 /**
@@ -948,6 +1125,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'pr-archive') return archivePr(ctx, rest)
   if (cmd === 'open') return open(ctx, rest)
   if (cmd === 'summary') return summary(ctx, rest)
+  if (cmd === 'yield') return yieldReport(ctx, rest)
   if (cmd === 'goals') return goals(ctx, rest)
   if (!WRITES.has(cmd)) die(ctx, `unknown subcommand: ${cmd} (expected open, round, review, verdict, fixed, surface, audit, ready, close, defer, undefer, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)`)
   const id = argv[2] ?? ''
@@ -970,13 +1148,8 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'audit') return audit(ctx, id, args)
   if (cmd === 'ready') return ready(ctx, id, args)
   if (cmd === 'cost') return cost(ctx, id, args)
-  if (cmd === 'close') {
-    const verdict = last(options(ctx, 'close', args, ['--verdict']), '--verdict')
-    if (verdict === '') die(ctx, 'close: --verdict is required')
-    const closed = stamp(ctx)
-    rewrite(ctx, id, row => Object.assign(row, { state: 'closed', verdict, closed }))
-    return noteLink(ctx, 'orchestrator.dispatch.close', id, { prs: prRefsOf(verdict) })
-  }
+  if (cmd === 'facts') return facts(ctx, id, args)
+  if (cmd === 'close') return close(ctx, id, args)
   // blocker and note change an open row: what it waits on, and the judgment a successor needs on it.
   if (cmd === 'blocker' || cmd === 'note') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `${cmd}: row ${id} is not open`)
@@ -997,7 +1170,12 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     if (truthy(rowOf(ctx, id)['deferred'])) die(ctx, `agent: row ${id} is deferred: undefer it first`)
     const name = args[0] ?? ''
     if (args.length !== 1 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
-    return rewrite(ctx, id, row => { row['agent'] = name })
+    // The dispatch is the first session put on the row: its spend replaces the one read at `open`.
+    const spend = rowOf(ctx, id)['agent'] === undefined ? spendOf(ctx) : undefined
+    return rewrite(ctx, id, row => {
+      row['agent'] = name
+      if (spend !== undefined) row['spend'] = spend
+    })
   }
   // defer: the operator ruled « later » on an open row: it stays open, with his words and a revisit date.
   if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `defer: row ${id} is not open`)

@@ -685,3 +685,30 @@ test('a verdict github refuses, a verdict a review session records, and a head t
   await handler()(blind.dollar, { pr: 128, repo: 'acme/thing', dir: '/work/thing', verdict: 'pass' })
   expect(owedOf('s-one')).toEqual([])
 })
+
+// ---- what sizing the review is decided on: the facts of a round and the note of a plan ----
+
+test('the verdict hands the row what the round kept and set aside by severity, and a plan notes its rounds', async () => {
+  const fx = rowFake()
+  const index = '1. [critical] a.ts:3 — x — correctness:0123456789 — /b/1.md'
+  const read = fx.dollar.fs.read
+  fx.dollar.fs.read = async (p: string) => (p === '/b/review-128.md' ? index : read(p))
+  await handler()(fx.dollar, {
+    ...FAILED, record: '/b/record.jsonl', row: 4, findings: '/b/review-128.md',
+    set_asides: [{ point: 'b', reason: 'r', severity: 'important' }, { point: 'c', reason: 's' }],
+    companions: [{ repo: 'acme/other', pr: 9, dir: '/o' }],
+  })
+  // The kept item states no severity: the index line at its file and line does.
+  expect(fx.runs.find((r) => r.argv[2] === 'facts')?.argv.slice(2)).toEqual([
+    'facts', '/b/record.jsonl', '4', '--head', '0123456789abcdef0123456789abcdef01234567', '--pr', 'acme/thing#128', '--pr', 'acme/other#9',
+    '--kept', 'critical', '--set-aside', 'important', '--set-aside', 'unknown',
+  ])
+
+  const planned = fake('Orch: belt', { result: WRITTEN })
+  const written: string[] = []
+  const host = planned.dollar as unknown as Record<string, Record<string, unknown>>
+  host['fs'] = { ...host['fs'], write: async (_: string, text: string) => { written.push(text) }, stat: async () => ({ mtimeMs: 0 }) }
+  host['clock'] = { sleep: async () => undefined }
+  await handler()(planned.dollar, { pr: 164, repo: 'acme/thing', plan: { review: 'one-pass' } })
+  expect(written.map((text) => JSON.parse(text)).map(({ repo, pr, rounds }) => ({ repo, pr, rounds }))).toEqual([{ repo: 'acme/thing', pr: 164, rounds: 1 }])
+})

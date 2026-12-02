@@ -98,7 +98,8 @@ skills/orchestrator/scripts/shell-profile.ts  the shell file's copy and the one 
 shell/profile.sh      the plugin's shell configuration, sourced from the user's profile: an interactive login shell on a terminal drops a session's nesting marks
 skills/orchestrator/scripts/node-ts.sh         sourced by every launcher of a .ts command: runs the first node able to run TypeScript, else says so
 skills/orchestrator/scripts/lib/process.ts  what the scripts reach outside themselves, passed in so a test stands in for it
-skills/orchestrator/scripts/lib/record-paths.ts  where a dispatch record, its owner and its goals live
+skills/orchestrator/scripts/lib/record-paths.ts  where a dispatch record, its owner, its goals and a pull request's plan note live
+skills/orchestrator/scripts/lib/yield.ts  the yield data of a dispatch row and the table `dispatch-record.sh yield` prints
 skills/orchestrator/scripts/lib/audit.ts  the audit trail the scripts write into the orchestrator's journal
 skills/orchestrator/scripts/lib/round-archive.ts  the round's old entries moved into its archive
 skills/orchestrator/scripts/lib/operator-words.ts, skills/orchestrator/scripts/lib/operator-words.spec.ts  what the operator sent a session, printed first by its successor's takeover
