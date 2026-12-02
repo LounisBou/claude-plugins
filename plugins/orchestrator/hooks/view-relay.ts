@@ -1,0 +1,219 @@
+// hooks/view-relay.ts
+// The program a remote view runs between its ssh and its tmux client (remote-view.ts viewCommand):
+// python3, standard library only, sent in the command line itself since the remote holds no copy of it.
+//
+// tmux asks the terminal about itself when a client attaches (primary and secondary device attributes,
+// the terminal's name, the synchronized-output mode, the colours, the theme) and waits 5 seconds for
+// each answer (tty.c TTY_QUERY_TIMEOUT). An answer that comes later, or a second one, is no longer an
+// answer to tmux: it is read as typed keys, `ESC [` as Alt-[, the answer to the terminal's name as Alt-P,
+// which opens the host's model picker, the rest as text in the prompt box. Seen 2026-12-02 in the
+// remote view of a home server on mini-tech2: « ?64;1;2;4;6;17;18;21;22;52c>64;2500;0c » in the box.
+//
+// The relay runs the tmux client on a terminal of its own and passes every byte both ways, with one
+// exception: an answer of the terminal is passed only while a query of its kind is open (asked less than
+// WINDOW seconds ago, once per query). Any other answer is dropped. WINDOW is under tmux's 5 seconds
+// and the relay stands next to tmux, so what it passes, tmux still takes for an answer. The theme
+// report (ESC [ ? 997 ; N n) is no such answer: tmux reads it whenever it comes, as the terminal's
+// announcement of a change of theme, never as typed text, so it always passes. A half answer, or an
+// ESC [ ending a read, is held up to HOLD seconds for the rest. What lies between a bracketed paste's
+// markers (ESC [ 200 ~ and ESC [ 201 ~) is the user's text, whatever it holds, and passes whole, from
+// one chunk to the next. The one gap left: a bare ESC ending a read, ahead of the rest of a paste's start
+// marker or of an answer, is never held (an Escape key must not wait): that paste, that answer pass
+// unprotected, as before the relay. The relay ends as its tmux client does, with its status; when the
+// terminal hangs up, its client is hung up and so detached. Without a terminal on its input, or without
+// python3, the view runs tmux alone (remote-view.ts).
+//
+// No backtick and no dollar followed by a brace below: this is a template literal read as raw text.
+export const VIEW_RELAY = String.raw`import os, sys, pty, select, signal, fcntl, termios, tty, time, re, errno
+
+WINDOW = 4.0
+HOLD = 0.5
+CAP = 1 << 20
+argv = sys.argv[2:]
+if not os.isatty(0):
+    os.execvp(argv[0], argv)
+
+CLASSES = (
+    (b'\x1b[c', re.compile(rb'\x1b\[\?[0-9;]*c')),
+    (b'\x1b[>c', re.compile(rb'\x1b\[>[0-9;]*c')),
+    (b'\x1b[>q', re.compile(rb'\x1bP>\|[^\x1b]*\x1b\\')),
+    (b'\x1b[?2026$p', re.compile(rb'\x1b\[\?2026;[0-9]\$y')),
+    (b'\x1b]10;?', re.compile(rb'\x1b\]10;[^\x07\x1b]*(?:\x07|\x1b\\)')),
+    (b'\x1b]11;?', re.compile(rb'\x1b\]11;[^\x07\x1b]*(?:\x07|\x1b\\)')),
+)
+HALF = re.compile(rb'\x1b(?:\[(?:[?>][0-9;]*\$?|2(?:0(?:0)?)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?)')
+PASTE = b'\x1b[200~'
+PASTE_END = b'\x1b[201~'
+pasting = False
+ptail = b''
+slots = [[] for _ in CLASSES]
+tail = b''
+
+
+def asked(chunk):
+    global tail
+    buf = tail + chunk
+    now = time.monotonic()
+    for k, (query, _) in enumerate(CLASSES):
+        i = buf.find(query, max(0, len(tail) - len(query) + 1))
+        while i >= 0:
+            slots[k].append(now + WINDOW)
+            i = buf.find(query, i + len(query))
+    tail = buf[-12:]
+
+
+def open_query(k):
+    now = time.monotonic()
+    while slots[k] and slots[k][0] < now:
+        slots[k].pop(0)
+    if slots[k]:
+        slots[k].pop(0)
+        return True
+    return False
+
+
+def filtered(data):
+    global pasting, ptail
+    out = bytearray()
+    i = 0
+    while True:
+        if pasting:
+            k = (ptail + data[i:]).find(PASTE_END)
+            if k < 0:
+                out += data[i:]
+                ptail = (ptail + data[i:])[-5:]
+                return bytes(out), b''
+            end = i + k + len(PASTE_END) - len(ptail)
+            out += data[i:end]
+            i = end
+            pasting = False
+            ptail = b''
+        j = data.find(b'\x1b', i)
+        if j < 0:
+            out += data[i:]
+            return bytes(out), b''
+        out += data[i:j]
+        if data.startswith(PASTE, j):
+            out += PASTE
+            i = j + len(PASTE)
+            pasting = True
+            continue
+        for k, (_, answer) in enumerate(CLASSES):
+            m = answer.match(data, j)
+            if m:
+                if open_query(k):
+                    out += m.group()
+                i = m.end()
+                break
+        else:
+            if HALF.fullmatch(data, j):
+                return bytes(out), data[j:]
+            out += b'\x1b'
+            i = j + 1
+
+
+saved = termios.tcgetattr(0)
+size = fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8)
+pid, master = pty.fork()
+if pid == 0:
+    try:
+        termios.tcsetattr(0, termios.TCSANOW, saved)
+        fcntl.ioctl(0, termios.TIOCSWINSZ, size)
+        os.execvp(argv[0], argv)
+    except OSError as e:
+        sys.stderr.write('%s: %s\n' % (argv[0], e.strerror))
+    os._exit(127)
+
+tty.setraw(0)
+for fd in (0, 1, master):
+    os.set_blocking(fd, False)
+
+
+def resized(*_):
+    fcntl.ioctl(master, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8))
+
+
+def hung_up(*_):
+    try:
+        os.kill(pid, signal.SIGHUP)
+    except OSError:
+        pass
+
+
+signal.signal(signal.SIGWINCH, resized)
+signal.signal(signal.SIGHUP, hung_up)
+signal.signal(signal.SIGTERM, hung_up)
+
+to_term = bytearray()
+to_child = bytearray()
+held = b''
+hold_until = 0.0
+reading = True
+child_open = True
+while child_open or to_term:
+    rl, wl = [], []
+    if child_open and len(to_term) < CAP:
+        rl.append(master)
+    if reading and len(to_child) < CAP:
+        rl.append(0)
+    if to_term:
+        wl.append(1)
+    if to_child:
+        wl.append(master)
+    wait = max(0.0, hold_until - time.monotonic()) if held else None
+    try:
+        r, w, _ = select.select(rl, wl, [], wait)
+    except InterruptedError:
+        continue
+    if held and time.monotonic() >= hold_until:
+        to_child += held
+        held = b''
+    try:
+        if master in r:
+            try:
+                d = os.read(master, 65536)
+            except BlockingIOError:
+                d = None
+            except OSError:
+                d = b''
+            if d == b'':
+                child_open = False
+            elif d:
+                asked(d)
+                to_term += d
+        if 0 in r:
+            try:
+                d = os.read(0, 65536)
+            except BlockingIOError:
+                d = None
+            except OSError:
+                d = b''
+            if d == b'':
+                reading = False
+                hung_up()
+            elif d:
+                passed, held = filtered(held + d)
+                to_child += passed
+                hold_until = time.monotonic() + HOLD
+        if 1 in w:
+            try:
+                del to_term[:os.write(1, to_term)]
+            except BlockingIOError:
+                pass
+        if master in w:
+            try:
+                del to_child[:os.write(master, to_child)]
+            except BlockingIOError:
+                pass
+            except OSError:
+                to_child.clear()
+    except OSError:
+        break
+
+try:
+    termios.tcsetattr(0, termios.TCSANOW, saved)
+except termios.error:
+    pass
+status = os.waitpid(pid, 0)[1]
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+`

@@ -1,7 +1,8 @@
 // hooks/remote-view.ts
 // A view on this Mac of each remote orchestrator the coordinator knows: one iTerm2 tab per remote
-// home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home:{start}"'`, in the window
-// that holds this Mac's home tabs, never in a window of its own. A view is a plain tmux client and
+// home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home:{start}"'` (run behind
+// the relay of view-relay.ts where python3 is), in the window that holds this Mac's home tabs, never
+// in a window of its own. A view is a plain tmux client and
 // nothing else: it attaches, never starts a server or a session, closing it only detaches, and its
 // tab closes when its ssh ends, unless ssh itself failed (a link lost, a machine or this Mac's network
 // out of reach): the tab stays where it is and its shell connects again in it. It shows window 0, the
@@ -23,6 +24,7 @@ import { HOME_SHAPE, machineLabel, type RemoteRow } from './remote-row.ts'
 import { logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { updateOver, withLockOver } from '../core/store-io.ts'
 import { messageOf, type Host } from './host.ts'
+import { VIEW_RELAY } from './view-relay.ts'
 
 // The file that maps a machine label (a row's `machine`) to its ssh destination:
 // `{ "version": 1, "machines": { "<label>": "<alias or user@host>" } }`.
@@ -111,10 +113,16 @@ export function parseMachines(text: string): Machines | string {
   return out
 }
 
+// The relay's program, as the one word the command line carries it in.
+const RELAY_B64 = btoa(VIEW_RELAY)
+
 // The remote command of a view: the socket and the session named always, an attach and nothing
-// else, through a login shell, where tmux is on the PATH.
+// else, through a login shell, where tmux is on the PATH. The attach runs behind the relay
+// (view-relay.ts) where python3 is, so that a late or a second answer of the terminal to tmux's
+// queries is never read as typed keys; without python3 it is the attach alone.
 export function viewCommand(socket: string): string {
-  return `zsh -lc "tmux -L ${socket} attach -t ${VIEW_TARGET}"`
+  const attach = `tmux -L ${socket} attach -t ${VIEW_TARGET}`
+  return `zsh -lc "command -v python3 >/dev/null 2>&1 && exec python3 -c \\"import sys,base64;exec(base64.b64decode(sys.argv[1]))\\" ${RELAY_B64} ${attach}; exec ${attach}"`
 }
 
 export function viewArgv(dest: string, socket: string): string[] {
@@ -375,7 +383,7 @@ export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE, tabs
       if (!(Number(shells.get(tab)?.pid) < Number(m[1]))) shells.set(tab, { pid: m[1]!, tty: m[2]!, ...shell })
     }
     if (!m[3]!.startsWith(head)) continue
-    const rest = /^(\S+) zsh -lc "tmux -L (\S+) attach -t (\S+)"\s*$/.exec(m[3]!.slice(head.length))
+    const rest = /^(\S+) zsh -lc "(?:command -v python3 .*; exec )?tmux -L (\S+) attach -t (\S+)"\s*$/.exec(m[3]!.slice(head.length))
     if (!rest || (rest[3] !== VIEW_TARGET && rest[3] !== VIEW_SESSION) || !DEST_SHAPE.test(rest[1]!) || !socketShape.test(rest[2]!)) continue
     const view = { pid: m[1]!, dest: rest[1]!, socket: rest[2]! }
     views.push(view)
