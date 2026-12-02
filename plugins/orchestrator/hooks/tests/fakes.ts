@@ -109,17 +109,20 @@ export function journalled<D extends Journalled>(dollar: D): { dollar: D; journa
 // repository, merged when none is given. Null for a run that is no such query.
 export function prQueryRun(
   argv: readonly string[], open: (repo: string) => string | null | undefined, closed: Record<string, Record<number, 'MERGED' | 'CLOSED'>> = {},
+  gone: readonly string[] = [],
 ): { exitCode: number; stdout: string; stderr: string } | null {
   if (argv[0] !== 'gh' || argv[1] !== 'api' || argv[2] !== 'graphql') return null
   const query = String(argv[4] ?? '').replace(/^query=/, '')
   const data: Record<string, unknown> = { viewer: { login: 'me' }, rateLimit: { cost: 1, remaining: 4999 } }
   const errors: string[] = []
+  const paths = new Map<number, string>()
   for (const part of query.split(/(?=\br\d+:repository\()/).slice(1)) {
     const [, alias = '', owner = '', name = ''] = /^(r\d+):repository\(owner:"([^"]*)",name:"([^"]*)"\)/.exec(part) ?? []
     const repo = `${owner}/${name}`
     const listed = open(repo)
     if (listed === null) return { exitCode: 1, stdout: '', stderr: 'HTTP 502' }
-    if (listed === undefined) { data[alias] = null; errors.push(`Could not resolve to a Repository with the name '${repo}'.`); continue }
+    // A repository in `gone` is answered as the forge answers a deleted one: an error typed NOT_FOUND, whose path is its alias.
+    if (listed === undefined) { data[alias] = null; errors.push(`Could not resolve to a Repository with the name '${repo}'.`); if (gone.includes(repo)) paths.set(errors.length - 1, alias); continue }
     const items = JSON.parse(listed) as { number: number; createdAt?: string; labels?: { name: string }[]; mergeable?: string; sha?: string; base?: string; baseSha?: string; draft?: boolean }[]
     const node = (item: { number: number; createdAt?: string; labels?: { name: string }[]; mergeable?: string; sha?: string; base?: string; baseSha?: string; draft?: boolean }, state = 'OPEN') => ({
       number: item.number, state, isDraft: item.draft === true, createdAt: item.createdAt ?? null, headRefName: `b${item.number}`, headRefOid: item.sha ?? 'a'.repeat(40),
@@ -134,5 +137,5 @@ export function prQueryRun(
     data[alias] = answer
   }
   return errors.length === 0 ? { exitCode: 0, stdout: JSON.stringify({ data }), stderr: '' }
-    : { exitCode: 1, stdout: JSON.stringify({ data, errors: errors.map(message => ({ type: 'NOT_FOUND', message })) }), stderr: `gh: ${errors.join('\n')}` }
+    : { exitCode: 1, stdout: JSON.stringify({ data, errors: errors.map((message, i) => ({ type: 'NOT_FOUND', ...(paths.has(i) ? { path: [paths.get(i)] } : {}), message })) }), stderr: `gh: ${errors.join('\n')}` }
 }

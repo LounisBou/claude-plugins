@@ -50,6 +50,8 @@ export interface PrFile {
   readonly viewer: string | null
   readonly repos: readonly string[]
   readonly unread: readonly string[]
+  /** The repositories the forge answered do not exist: their recorded pull requests are held closed, they are neither read nor unread. */
+  readonly gone?: readonly string[]
   readonly prs: readonly FilePr[]
 }
 
@@ -87,7 +89,7 @@ export function parsePrFile(raw: string): PrFile | undefined {
   return {
     v: VERSION, at: text(r['at']), tried: r['tried'], ...(typeof r['error'] === 'string' ? { error: r['error'] } : {}),
     ...(typeof r['cost'] === 'number' ? { cost: r['cost'] } : {}), ...(typeof r['partial'] === 'string' ? { partial: r['partial'] } : {}),
-    viewer: text(r['viewer']), repos: strings(r['repos']), unread: strings(r['unread']),
+    viewer: text(r['viewer']), repos: strings(r['repos']), unread: strings(r['unread']), ...(Array.isArray(r['gone']) ? { gone: strings(r['gone']) } : {}),
     prs: r['prs'].flatMap(item => filePrOf(item) ?? []),
   }
 }
@@ -110,6 +112,12 @@ export function prsOfRepo(file: PrFile | undefined, repo: string, now: number): 
   if (file === undefined || file.error !== undefined || !file.repos.includes(repo)) return undefined
   if (!(now - Date.parse(file.at ?? '') <= READING_KEPT_MS)) return undefined
   return file.prs.filter(pr => pr.repo === repo)
+}
+
+/** Whether the file says, in a current reading, that the forge answered `repo` does not exist. */
+export function repoGone(file: PrFile | undefined, repo: string, now: number): boolean {
+  if (file === undefined || file.error !== undefined || file.gone?.includes(repo) !== true) return false
+  return now - Date.parse(file.at ?? '') <= READING_KEPT_MS
 }
 
 /** `<owner>/<name>` of a GitHub origin's address (https, ssh or scp form); undefined for any other host. */

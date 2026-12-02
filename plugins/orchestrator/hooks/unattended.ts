@@ -18,7 +18,7 @@ import { standingDown } from './succession-standing.ts'
 import { fieldsOf, messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fileWanted, readPrFile, refreshPrFile } from './pr-file.ts'
-import { prsOfRepo, type FilePr, type PrFile } from './pr-file-format.ts'
+import { prsOfRepo, repoGone, type FilePr, type PrFile } from './pr-file-format.ts'
 import { readyHeadsOf } from './ready-agent.ts'
 import { hasOwed } from './review-close.ts'
 import type { RecordText } from './row-owner.ts'
@@ -240,6 +240,8 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   const open: OpenPr[] = []
   const unread: string[] = []
   for (const repo of repos) {
+    // A repository the forge says no longer exists is neither read nor unread: its lines are held closed (the file's pull requests).
+    if (repoGone(file, repo, now)) continue
     // A file whose last refresh failed holds the pull requests of an earlier read: unknown now.
     const listed = openOf(file, repo, now)
     if (listed === undefined) unread.push(repo)
