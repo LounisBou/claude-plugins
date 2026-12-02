@@ -205,6 +205,17 @@ test('a spawn cut over two lines with a backslash is held as the one-line form i
   expect({ ran, held: deny?.includes('Agent: belt') }).toEqual({ ran: false, held: true })
 })
 
+test('a resume whose prompt names --successor is no succession and is not held', async () => {
+  const resume = 'bash /p/iterm-agent.sh spawn --resume 50984a65-435b-4717-b93e-2557f0deccfd --dir "/w" --title "Work: belt" --prompt "Play it: spawn --successor of the throwaway orchestrator is no longer refused. It\\"s the point."'
+  expect(isSuccessorSpawn(resume)).toBe(false)
+  expect(isSuccessorSpawn(`bash /p/iterm-agent.sh spawn --resume s1 --prompt 'then spawn --successor' --title "Work: belt"`)).toBe(false)
+  // The flag itself stays held, whatever its prompt says.
+  expect(isSuccessorSpawn('bash /p/iterm-agent.sh spawn --successor --prompt "load the skill, then run takeover"')).toBe(true)
+  expect(isSuccessorSpawn('bash /p/iterm-agent.sh spawn --prompt "x" --successor')).toBe(true)
+  const { ran, deny } = await call(world().dollar, resume)
+  expect({ ran, deny }).toEqual({ ran: true, deny: undefined })
+})
+
 const REVIEWED = 'abcdef0123456789abcdef0123456789abcdef01'
 const REVIEWER: Agent = { name: 'Agent: review 699 r1', tty: '/dev/ttys024', waiting: 'delivered' }
 const LAUNCH = `${DATA}/prompts/launch-Agent--review-699-r1-1795386718957.sh`
