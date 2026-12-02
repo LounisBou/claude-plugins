@@ -71,7 +71,6 @@ describe('a spawn prepared from its line', () => {
       [['--wake', '--title', 'Orch: w', '--resume', 'a b'], /--resume needs a session id/],
       [['--open', '--title', 'Orch: o', '--plan', '3'], /--plan is 1, 2 or auto/],
       [['--plan', '2'], /--plan routes an orchestrator at its birth/],
-      [['--successor', '--plan', '2'], /--plan routes an orchestrator at its birth/],
       [['--open', '--brief', 'b'], /--brief is not an opening's/],
       [['--open', '--model', 'm'], /an opening types the model/],
       [['--open', '--title', 'x'], /--open needs the new orchestrator's name/],
@@ -121,14 +120,16 @@ describe('a spawn prepared from its line', () => {
     assert.equal((await prepareSpawn(spawnOf('--prompt', 'p'), d))['tier_bound'], null)
   })
 
-  it('lets --plan route an auditor, the coordinator\'s successor and an auditor\'s own', async () => {
+  it('lets --plan route an auditor, the coordinator\'s successor, an orchestrator\'s successor and an auditor\'s own', async () => {
     const moved = (words: string[], env: Record<string, string> = {}): Promise<string> =>
       refusal([...words, '--prompt', 'p', '--plan', '2'], { env })
     const marked = { ORCHESTRATOR_AUDITOR: '1' }
     assert.equal(await moved(['--auditor', '--title', 'Audit: a']), 'prepared')
     assert.equal(await moved(['--coordinator-successor', '--title', 'Coord: c']), 'prepared')
     assert.equal(await moved(['--successor'], marked), 'prepared')
-    assert.match(await moved(['--successor', '--title', 'Orch: o'], marked), /--plan routes an orchestrator at its birth/)
+    assert.equal(await moved(['--successor', '--title', 'Orch: o'], marked), 'prepared')
+    assert.equal(await refusal(['--successor', '--prompt', 'p', '--plan', '1']), 'prepared')
+    assert.equal(await refusal(['--successor', '--prompt', 'p', '--plan', 'auto']), 'prepared')
     assert.match(await moved(['--title', 'Agent: a'], marked), /--plan routes an orchestrator at its birth/)
   })
 

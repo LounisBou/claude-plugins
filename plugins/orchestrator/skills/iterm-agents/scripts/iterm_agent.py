@@ -7156,8 +7156,6 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             if given:
                 die("spawn: refused: %s is not a successor's: a successor runs on your live "
                     "model and effort, read on your transcript" % flag)
-    if args.plan and args.successor and not auditor_successor:
-        die("spawn: refused: --plan is not an orchestrator's successor's: it runs on your plan")
     # The caller's launch is read in the caller's own plan, before a routed plan replaces it: a
     # successor's pair too, which is on its caller's transcript.
     if args.plan and args.successor:
