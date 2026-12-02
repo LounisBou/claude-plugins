@@ -243,6 +243,15 @@ for (const [label, input] of [
   })
 }
 
+// Seen 2026-12-02: a review session given record and row was refused with no call that works named, and its orchestrator
+// could record none either. The refusal now names the call without record and row, which the session may make.
+test('a review session refused a row is told the call that works, without record and row', async () => {
+  const fx = fake('Agent: review 711 r1')
+  const out = await handler()(fx.dollar, { pr: 128, verdict: 'pass', record: '/b/record.jsonl', row: 4 })
+  expect(out.result).toContain('with pr, verdict and detail alone, without record and row')
+  expect(fx.calls).toEqual([])
+})
+
 // The launcher's side of the same title is scripts/contracts.test.ts's; this file's `Agent: review` cases hold for sessions already running.
 test('a `Review:` session records its own verdict', async () => {
   const fx = fake('Review: demo', { result: '/cfg/records/x/review.json\ngithub: acme/thing#128 Ready at 0123456: a clean review.' })
