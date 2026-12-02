@@ -8,10 +8,10 @@
 // runs inside the same `tool.call`, so the reminder says the dialog may still wait or the call runs on,
 // and the dialog is forgotten once reminded. The line is a side effect: the hook hands back what the chain beneath
 // answered at once, and the relay runs after it, bounded and never awaited, so no read or send of it
-// holds the dialog. An orchestrator's dialog has nobody above it in the chain: the operator is pushed on
-// their phone (the host's PushNotification) and its row waits on them (supervision.ts), on the
-// coordinator's pane, until the dialog is forgotten. Any other role's is the operator's own tab. The
-// module's one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
+// holds the dialog. Only the operator answers a dialog: they are pushed on their phone (the host's
+// PushNotification) for an agent's and for an orchestrator's, and an orchestrator's row waits on them
+// (supervision.ts), on the coordinator's pane, until the dialog is forgotten. Any other role's is the
+// operator's own tab. The module's one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
 // before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
 import { endDialogWait, holdDialogWait, orchestratorOn, selfOf } from './supervision.ts'
@@ -175,8 +175,8 @@ function endWaits($: Relay, memory: DialogMemory): void {
 
 /*
  * The line sent to the agent's orchestrator within the bound, nothing sent once it passed. An agent's
- * dialog is given its reminder at the busy bound as soon as its session is known to be an agent's,
- * whatever becomes of the first line. An orchestrator's goes to the operator (alert). Any other role
+ * dialog pushes the operator as it appears, orchestrator found or not, and is given its reminder at
+ * the busy bound as soon as its session is known to be an agent's, whatever becomes of the first line. An orchestrator's goes to the operator (alert). Any other role
  * sends and arms nothing; a failure is one log line.
  */
 async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: number, reminder: boolean): Promise<void> {
@@ -191,6 +191,8 @@ async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: numbe
     if (!self.name || roleOf(self.name) !== 'worker') return
     who = self.name
     if (!reminder) {
+      // The operator too, and first: only they answer a dialog, and an orchestrator may be long to carry it to them.
+      if (!signal.aborted) void push($, memory, dialog, `${self.name} waits on a permission dialog: ${dialogWhat(dialog)}`).catch(err => logLine($, 'supervision', `permission: ${messageOf(err)}`))
       let due = true
       $.clock.after(NOTICE_TTL_MS, () => {
         if (!due || !memory.open.includes(dialog)) return

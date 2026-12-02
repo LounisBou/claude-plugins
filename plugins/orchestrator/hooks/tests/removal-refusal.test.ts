@@ -150,6 +150,13 @@ test("each message of the host's removal check is refused in an agent's session,
   }
 })
 
+test("an agent's command that climbs out of /tmp is refused before the dialog it would open, saying to use the real path", async () => {
+  const climbing = { ...CHECK, input: { command: 'cp ../Backup.orig.ts /tmp/../private/tmp/scratch/Backup.ts' } }
+  const given = await answer(fake().parts, { decision: 'ask', reason: 'cp outside the allowed directories' }, climbing)
+  expect(fieldsOf(given)?.['decision']).toBe('deny')
+  expect(String(fieldsOf(given)?.['reason'])).toContain('write the real path')
+})
+
 test("a subagent's call in an agent's session, a lens's, is refused the same", async () => {
   const given = await answer(fake().parts, { decision: 'ask', reason: UNCHECKED_SCRIPT }, { ...CHECK, agentId: 'a-lens' })
   expect(fieldsOf(given)?.['decision']).toBe('deny')
