@@ -2,8 +2,9 @@
 // What wakes a watching auditor, over plain values (auditor-tick.ts reads them): a question of the
 // orchestrator it audits left open, that whole orchestration at rest with open work, a defect with
 // no agent nor date, a merged fix with no proof in real use. Each is said once by its key, then
-// again at each REMIND_MS while it stands, but a merged fix, said once.
-import { isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+// again at each REMIND_MS while it stands, but a merged fix, said once. Every wake ends with the
+// state of each session of the audited orchestration.
+import { atWord, isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { orchestrationOf } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
@@ -122,9 +123,32 @@ export function toSay(findings: readonly Finding[], told: Readonly<Record<string
   return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [toldBy(finding), now])) } }
 }
 
-export function wakeText(audited: string, findings: readonly Finding[]): string {
+/** A session of the orchestration at a wake: its rest, and the wait its own file declares. */
+export type SessionState = Rest & { name: string; waiting?: string | null | undefined; blocks?: string | null | undefined; waiting_since?: string | null | undefined }
+
+const BLOCKS_MAX = 160
+
+const span = (ms: number): string => {
+  const total = Math.floor(Math.max(0, ms) / 60_000)
+  return total < 60 ? `${total} min` : `${Math.floor(total / 60)} h ${String(total % 60).padStart(2, '0')}`
+}
+
+// A turn clears the wait, so a busy session's is none.
+function stateLine(session: SessionState, now: number): string {
+  const state = `${session.status ?? 'status unread'}${session.since === undefined ? '' : ` for ${span(now - session.since)}`}`
+  if (session.status !== 'idle') return `- ${session.name}: ${state}.`
+  if (!session.waiting) return `- ${session.name}: ${state}, no wait declared.`
+  const since = Date.parse(session.waiting_since ?? '')
+  const wait = `wait declared ${session.waiting}${Number.isNaN(since) ? '' : ` for ${span(now - since)}`}`
+  const blocks = atWord(session.blocks ?? '', BLOCKS_MAX)
+  return `- ${session.name}: ${state}, ${wait}${blocks === '' ? '.' : `: ${blocks}`}`
+}
+
+/** `sessions`: null when one of them could not be read, said so rather than part of them given. */
+export function wakeText(audited: string, findings: readonly Finding[], sessions: readonly SessionState[] | null = null, now: number = Date.now()): string {
   return [`[module] You watch ${audited}:`, ...findings.map(finding => `- ${finding.text}.`),
-    `Send ${audited} your finding on each in this turn. Rule a question only where the operator's delegation lets you, else raise it.`].join('\n')
+    `Send ${audited} your finding on each in this turn. Rule a question only where the operator's delegation lets you, else raise it.`,
+    ...(sessions === null ? ['Its sessions: not read.'] : ['Its sessions on this machine now:', ...sessions.map(session => stateLine(session, now))])].join('\n')
 }
 
 /** What was told and first seen, each an instant by key. */
