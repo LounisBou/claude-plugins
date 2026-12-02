@@ -1,7 +1,8 @@
 // hooks/remote-view.ts
 // A view on this Mac of each remote orchestrator the coordinator knows: one iTerm2 tab per remote
-// home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home:{start}"'`, in the window
-// that holds this Mac's home tabs, never in a window of its own. A view is a plain tmux client and
+// home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home:{start}"'` (run behind
+// the relay of view-relay.ts where python3 is), in the window that holds this Mac's home tabs, never
+// in a window of its own. A view is a plain tmux client and
 // nothing else: it attaches, never starts a server or a session, closing it only detaches, and its
 // tab closes when its ssh ends, unless ssh itself failed (a link lost, a machine or this Mac's network
 // out of reach): the tab stays where it is and its shell connects again in it. It shows window 0, the
