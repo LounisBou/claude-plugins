@@ -1954,7 +1954,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-// A name without the reference the host appends to it (« Orch: belt [3851d9] » is « Orch: belt »).
+// A name without the reference the host appends to it (« Orch: belt [abc] » is « Orch: belt »).
 function withoutReference(name: string): string {
   return name.replace(REFERENCED, '')
 }
