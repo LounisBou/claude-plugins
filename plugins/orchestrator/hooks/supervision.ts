@@ -968,6 +968,8 @@ export function agentPaneRows(agents: readonly AgentView[]): { label: string; na
       parts.push(`${agent.row.context_percent}%${past ? ' past the gate' : ''}`)
       const age = ageLabel(agent.row.updated_at, now)
       if (age !== null) parts.push(age)
+      const wait = waitLabel(agent.row)
+      if (wait !== null) parts.push(wait)
       return row(parts, (past ? GATE_URGENCY_FLOOR : 0) + agent.row.context_percent)
     })
     .sort((a, b) => b.urgency - a.urgency)
@@ -1007,7 +1009,14 @@ export function proseNotices(rows: readonly (SessionRow | null)[]): { head: stri
 async function agentViews($: Host<'env' | 'fs' | 'process'>, tty: string): Promise<AgentView[]> {
   const owner = await chainOwner($)
   if (!owner) return []
-  return (await chainAgents($, tty, owner)).map(({ name, status, row }) => ({ name, status, row }))
+  return (await withAgentWaits($, await chainAgents($, tty, owner))).map(({ name, status, row }) => ({ name, status, row }))
+}
+
+// Each agent's row with its wait: an agent parked on a permission dialog waits on the operator (permission-wait.ts).
+async function withAgentWaits<A extends { row: SessionRow | null; sessionId: string }>($: Host<'env' | 'fs'>, agents: readonly A[]): Promise<A[]> {
+  const store = await storeOf($)
+  return Promise.all(agents.map(async agent =>
+    ({ ...agent, row: agent.row && withWait(agent.row, String(await $.fs.read(`${store}/${waitKey(agent.sessionId)}`).catch(() => ''))) })))
 }
 
 // The pids on an agent's tty.
@@ -1087,7 +1096,7 @@ async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: Sessio
     const listed = await withDeadline(chainAgents($, tty, row.chain_owner ?? null, { config, pidsOn: pidsListed(table) }), await sideReadBoundMs($))
     if (!isDegradedPass(listed)) {
       agents = new Set(listed.map(agent => agent.sessionId)).size
-      views = listed
+      views = await withAgentWaits($, listed)
     }
   }
   return { ...await gapsLogged($, row, { account, agents }, seen), ...(views ? { views } : {}) }
@@ -2755,8 +2764,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const store = await readStore($)
         const local = store.rows
         const merged = withRemote(local, await readRemoteRows($), Date.now(), REMOTE_STALE_AFTER_MS)
-        // Every session of a role but the implementer agents, the pane's own marked as itself.
-        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && row.role !== 'worker')
+        // Every session of a role but the implementer agents, which are there while they wait on the operator
+        // (a permission dialog); the pane's own marked as itself.
+        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && (row.role !== 'worker' || row.waiting === 'operator'))
         const ownKey = sessionKey(await $.session.id())
         blocks = paneRows(Object.fromEntries(supervised)).map(row => (row.key === ownKey ? { ...row, head: `${row.head} (${WORDS.self})` } : row))
         const home = (await $.env.get('HOME') ?? '').replace(/\/+$/, '')

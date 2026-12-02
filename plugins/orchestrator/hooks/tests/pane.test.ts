@@ -3856,3 +3856,17 @@ test('a coordinator\'s pane draws an auditor\'s prose question, and what an orch
   expect(drawn).toContain('Orch: a · Watch the CI run · no end announced')
   expect(drawn).toContain('Agent: s-1 · Run the whole suite · no end announced')
 })
+
+test('a coordinator\'s pane says a worker on a permission dialog in what its orchestration waits on', async () => {
+  const pane = fleet({ a: fleetRow('Orch: a'), 's-1': row({ name: 'Agent: s-1' }) }, { '901': 's-1' })
+  pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
+  pane.fx.files.set(`${PLAN2}/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'shell' }))
+  const since = '2026-12-02T15:26:00.000Z'
+  pane.fx.files.set(`${SESSIONS.replace('/sessions', '/shown')}/a`, JSON.stringify({ awaits: { since, on: 'Watch the CI run', until: null } }) + '\n')
+  pane.fx.files.set(`${SESSIONS.replace('/sessions', '/waits')}/s-1`, JSON.stringify({ name: 'Agent: s-1', pid: '901', waiting: 'operator', waiting_since: since, blocks: 'permission dialog: Bash ls', relayed: null }) + '\n')
+  await pane.open()
+  const drawn = shown(await pane.draw()).join('\n')
+  expect(drawn).toContain('Nobody works — waiting on:')
+  expect(drawn).toContain('Agent: s-1 · waiting for the operator since')
+  expect(drawn).toContain('— blocks: permission dialog: Bash ls')
+})

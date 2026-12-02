@@ -10,8 +10,9 @@
 // answered at once, and the relay runs after it, bounded and never awaited, so no read or send of it
 // holds the dialog. Only the operator answers a dialog: they are pushed on their phone (the host's
 // PushNotification) for an agent's and for an orchestrator's, and an orchestrator's row waits on them
-// (supervision.ts), on the coordinator's pane, until the dialog is forgotten. Any other role's is the
-// operator's own tab. The module's one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
+// (supervision.ts), on the coordinator's pane, until the dialog is forgotten; so does an agent's, on its
+// orchestrator's pane and the coordinator's. Any other role's is the operator's own tab. The module's
+// one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
 // before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
 import { endDialogWait, holdDialogWait, orchestratorOn, selfOf } from './supervision.ts'
@@ -153,15 +154,19 @@ async function push($: Relay, memory: DialogMemory, dialog: Dialog, text: string
   if (!again) await logLine($, 'supervision', `permission: no push: ${String(answer?.['deny'] ?? result?.['disabledReason'] ?? answer?.['text'] ?? 'no answer')}`)
 }
 
-// An orchestrator's dialog still open: its row waits on the operator, and the operator is pushed.
-async function alert($: Relay, memory: DialogMemory, dialog: Dialog, name: string, pid: string | null): Promise<void> {
+// A session's dialog still open: its row waits on the operator, until the dialog is no longer open.
+async function hold($: Relay, memory: DialogMemory, dialog: Dialog, name: string, pid: string | null): Promise<void> {
   const sessionId = await $.session.id()
   if (!memory.open.includes(dialog)) return
-  const what = dialogWhat(dialog)
-  const blocks = `permission dialog: ${what}`
+  const blocks = `permission dialog: ${dialogWhat(dialog)}`
   const held = holdDialogWait($, sessionId, name, pid, blocks).catch(err => logLine($, 'supervision', `permission: the row was not held: ${messageOf(err)}`))
   memory.held.set(dialog, () => held.then(() => endDialogWait($, sessionId, blocks)))
-  await Promise.all([held, push($, memory, dialog, `${name} waits on a permission dialog: ${what}`)])
+  await held
+}
+
+// An orchestrator's dialog still open: its row waits on the operator, and the operator is pushed.
+async function alert($: Relay, memory: DialogMemory, dialog: Dialog, name: string, pid: string | null): Promise<void> {
+  await Promise.all([hold($, memory, dialog, name, pid), push($, memory, dialog, `${name} waits on a permission dialog: ${dialogWhat(dialog)}`)])
 }
 
 // The waits of the dialogs no longer open, ended; never awaited by the call or the turn that closed them.
@@ -193,6 +198,8 @@ async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: numbe
     if (!reminder) {
       // The operator too, and first: only they answer a dialog, and an orchestrator may be long to carry it to them.
       if (!signal.aborted) void push($, memory, dialog, `${self.name} waits on a permission dialog: ${dialogWhat(dialog)}`).catch(err => logLine($, 'supervision', `permission: ${messageOf(err)}`))
+      // Its row waits on them too, so its orchestrator's pane and the coordinator's show the worker's name and the command.
+      if (!signal.aborted) void hold($, memory, dialog, self.name, self.pid).catch(err => logLine($, 'supervision', `permission: ${messageOf(err)}`))
       let due = true
       $.clock.after(NOTICE_TTL_MS, () => {
         if (!due || !memory.open.includes(dialog)) return
