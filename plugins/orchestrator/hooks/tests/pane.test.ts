@@ -3822,6 +3822,21 @@ test('a turn end that runs after the next turn started notes no wait, and still 
   expect(held.prose).toEqual([])
 })
 
+test('a question written before a stop the gate refused is kept, though the turn ends on another sentence', async () => {
+  const chains = composedChains()
+  const fx = fakeDollar({ launchName: 'Orch: phase-3' })
+  const file = SESSIONS.replace('/sessions', '/shown/s-one')
+  await drive(chains, 'turn.start', fx.dollar, { turnId: 'first', text: '' })
+  // The stop is refused: the turn goes on, and its answer is the last sentence only.
+  await drive(chains, 'classic.Stop', fx.dollar, { last_assistant_message: 'Le build est vert. Voulez-vous continuer ?\nOn merge ?' })
+  await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, turnId: 'first', answer: 'Attente déclarée.' })
+  expect(JSON.parse(String(fx.files.get(file))).prose.map((one: { text: string }) => one.text)).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
+  // The next turn starts from nothing: the stops of the first are not noted again.
+  await drive(chains, 'turn.start', fx.dollar, { turnId: 'second', text: '' })
+  await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, turnId: 'second', answer: 'Fait.' })
+  expect(JSON.parse(String(fx.files.get(file))).prose.map((one: { text: string }) => one.text)).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
+})
+
 test('a coordinator\'s pane draws an auditor\'s prose question, and what an orchestration waits on while nobody works', async () => {
   const pane = fleet({ a: fleetRow('Orch: a'), u: orch('Audit: a', { role: 'auditor' }), 's-1': row({ name: 'Agent: s-1' }) }, { '901': 's-1' })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
