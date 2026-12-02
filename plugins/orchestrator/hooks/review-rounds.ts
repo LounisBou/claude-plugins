@@ -5,6 +5,7 @@
 // No refusal: a missing row, an unknown repository or a failed write is said in the answer line this
 // returns, and the verdict stands.
 import { prRefsOf } from '../core/learning.ts'
+import { ledgerLines } from '../core/pr-ledger.ts'
 import { updateOver } from '../core/store-io.ts'
 import { messageOf, type Host } from './host.ts'
 import { ownRecords } from './ledger.ts'
@@ -38,12 +39,19 @@ function rowsOf(text: string): { index: number; row: Row }[] {
 
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
 
-// The pull request's row names it by its label or its verdict, `owner/name#7` or `name#7`.
-// A reference is a whole token; the repository reads whatever its case, as GitHub does.
-function names(row: Row, repo: string, pr: number): boolean {
+// A possessive mention (`owner/name#794's report`) cites a source the row works from: it is no name of the row.
+const POSSESSIVE = /(?:[A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+#[1-9][0-9]*(?=['’]s\b)/g
+
+// The pull request's row names it by its label, its verdict or its `prs` (`owner/name#7` or `name#7`), or, while open,
+// by the agent the pull request's ledger line names (`agents`). A reference is a whole token; the repository reads
+// whatever its case, as GitHub does.
+function names(row: Row, repo: string, pr: number, agents: readonly string[]): boolean {
   const name = repo.split('/').at(-1) ?? repo
   const wanted = [`${repo}#${pr}`, `${name}#${pr}`].map(ref => ref.toLowerCase())
-  return prRefsOf(`${textOf(row['label'])} ${textOf(row['verdict'])}`).some(ref => wanted.includes(ref.toLowerCase()))
+  const prs = Array.isArray(row['prs']) ? row['prs'].map(entry => (typeof entry === 'object' && entry !== null ? textOf((entry as Row)['pr']) : '')).join(' ') : ''
+  const text = `${textOf(row['label'])} ${textOf(row['verdict'])}`.replace(POSSESSIVE, ' ')
+  if (prRefsOf(`${text} ${prs}`).some(ref => wanted.includes(ref.toLowerCase()))) return true
+  return row['state'] === 'open' && agents.includes(textOf(row['agent']))
 }
 
 // What git says in `cwd`: one trimmed line, or null.
@@ -109,11 +117,18 @@ export async function countRound($: Held, input: { pr: number; repo: string; dir
     const ref = `${repo}#${input.pr}`
     const sessionId = String(await $.session.id())
     const session = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(sessionId)}`))
+    const texts: { path: string; text: string }[] = []
+    for (const path of await ownRecords($, await dataDir($), sessionId, session?.name ?? null)) texts.push({ path, text: await readOr($, path) })
+    // The agents the pull request's ledger line names, the one put to work on it and those before (`earlier`).
+    const agents = [...new Set(texts.flatMap(({ text }) => ledgerLines(text))
+      .filter(line => line.repo === repo && line.pr === input.pr)
+      .flatMap(line => [line.agent ?? '', ...(line.earlier ?? [])])
+      .filter(agent => agent !== ''))]
     const found: { path: string; id: number; open: boolean }[] = []
-    for (const path of await ownRecords($, await dataDir($), sessionId, session?.name ?? null)) {
-      for (const { row } of rowsOf(await readOr($, path))) {
+    for (const { path, text } of texts) {
+      for (const { row } of rowsOf(text)) {
         const id = row['id']
-        if (typeof id !== 'number' || !names(row, repo, input.pr)) continue
+        if (typeof id !== 'number' || !names(row, repo, input.pr, agents)) continue
         found.push({ path, id, open: row['state'] === 'open' })
       }
     }
