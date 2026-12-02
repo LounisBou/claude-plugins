@@ -1807,6 +1807,21 @@ test('a request kept waiting for a name once seen from another machine is taken 
   expect([listOf(coordinator).length, told.length]).toEqual([1, 1])
 })
 
+// Row 655: an answer from an orchestrator on another machine and account to a session of the
+// coordinator's machine, whose name no row there gives, crosses by the pull and lands in its list.
+test('a to-do for a session known nowhere on its machine is left for the pull, which hands it to that session on the coordinator\'s machine', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const added = await callTodo(sender.dollar, { action: 'add', to: 'Orch: home', words: 'merged without a dialog, thanks' })
+  expect(added.result).toContain('Left under this machine\'s data root for the pull')
+  coordinator.files.set(`${STORE}/sessions/s-home`, JSON.stringify({ ...JSON.parse(coordinator.files.get(COORD_ROW)!), role: 'orchestrator', name: 'Orch: home' }) + '\n')
+  await pullRemoteAsked(coordinator.dollar)
+  expect(leftLines(sender)).toEqual([])
+  const told = promptsOf(coordinator)
+  await readInbox({ ...coordinator.dollar, session: { ...coordinator.dollar.session, id: async () => 's-home' } } as typeof coordinator.dollar)
+  expect(told.length).toBe(1)
+  expect(told[0]).toContain('merged without a dialog, thanks')
+})
+
 // --- a to-do from an orchestrator on another account to its coordinator (row 621, 2026-11-30) -------
 // No send crosses accounts: the orchestrator leaves the request under its data root, and the
 // coordinator's pull hands it to the coordinator's module, which records it once and tells its model.

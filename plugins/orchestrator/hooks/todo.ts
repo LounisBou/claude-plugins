@@ -128,8 +128,9 @@ const shown = (item: TodoItem): string => {
 // directory included), or its name once read there by the pull, its row gone since (`seen`). Null for
 // a session with a row on this machine, whatever else is said, and for one never seen from another
 // machine. A coordinator not registered here may run on either: `unregistered`, whatever other
-// coordinator is registered here.
-async function remoteOf($: Held, to: string): Promise<'row' | 'seen' | 'unregistered' | null> {
+// coordinator is registered here. Any other session with no row here, never seen from another
+// machine, may run on another machine or account: `nowhere`.
+async function remoteOf($: Held, to: string): Promise<'row' | 'seen' | 'unregistered' | 'nowhere' | null> {
   const holder = holderOf(to)
   const store = await storeOf($)
   let remote: string[] = []
@@ -151,7 +152,19 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'seen' | 'unregist
   }
   const coordinator = await coordinatorAddress($)
   const registered = coordinator !== null && holderOf(coordinator.name) === holder
-  return roleOf(to) === 'coordinator' && !registered ? 'unregistered' : null
+  if (roleOf(to) === 'coordinator') return registered ? null : 'unregistered'
+  return 'nowhere'
+}
+
+/** Whether a session of `to`'s name has its row on this machine (the store's `sessions`). */
+export async function rowHere($: Host<'env' | 'fs'>, to: string): Promise<boolean> {
+  const dir = `${await storeOf($)}/sessions`
+  for (const entry of await $.fs.list(dir).catch(() => [])) {
+    if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
+    const name = parseSessionRow(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))?.name
+    if (name && holderOf(name) === holderOf(to)) return true
+  }
+  return false
 }
 
 // The name a record of REMOTE_SEEN_DIR keeps, or null.
@@ -205,18 +218,25 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   if (remote === 'seen') return keepWaiting($, to, write, `no current row of ${holderOf(to)} is read here`, now)
   if (remote === 'unregistered') return leaveForCoordinator($, to, write, now)
   // The list first, the message after: a send that fails leaves the item written.
-  const made = await writeTodos($, to, text => addTodo(text, set, now))
+  const made = await writeTodos($, to, text => addTodo(text, remote === 'nowhere' ? write : set, now))
   if ('error' in made) return refuse(made.error)
+  // A session known nowhere here that the send did not reach may run on another machine or account:
+  // the request is also left for the pull of the coordinator's machine, which carries it to its holder there.
+  const left = async (): Promise<string> => {
+    if (remote !== 'nowhere') return ''
+    const failed = await leaveLine($, to, todoLine(to, write), write.ref)
+    return failed === null ? ' Left under this machine\'s data root for the pull of the coordinator\'s machine, which carries it to its holder there; nothing here confirms it.' : ` Not left for the pull either: ${failed}.`
+  }
   // A send that throws is a send that failed: the item is written, and the model must be told so, or it retries and duplicates it.
   let sent: Awaited<ReturnType<Held['session']['send']>>
   try {
     sent = await $.session.send({ to, text: messageOfRequest(made.item, set, now) })
   } catch (err) {
     await logLine($, 'todo', `to-do ${made.item.id} recorded for ${holderOf(to)}, the send threw: ${messageOf(err)}`)
-    return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}; the send failed: ${messageOf(err)}`)
+    return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}; the send failed: ${messageOf(err)}${await left()}`)
   }
   if (sent.isDelivered) return { result: `Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, and sent.` }
-  return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: ${sent.reason}. The next session of that name reads the list; send it the words again if it must know now.`)
+  return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: ${sent.reason}. The next session of that name reads the list; send it the words again if it must know now.${await left()}`)
 }
 
 /*
