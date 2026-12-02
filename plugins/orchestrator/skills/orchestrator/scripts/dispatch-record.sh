@@ -14,6 +14,7 @@
 #   dispatch-record.sh undefer <record> <id>
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
+#   dispatch-record.sh proof   <record> <id> "proof <machine> <UTC date>: <what was seen>"   (added to the note of a row, open or closed)
 #   dispatch-record.sh agent   <record> <id> "Work: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
@@ -77,6 +78,8 @@
 # A defect row (class `defect`, `fix` or `bugfix`) whose note or closing words say `<repo>#<n> merged`, the
 # pull request it came from aside, closes only with a proof in real use per machine, this one and each
 # remote-machines.json names: `proof <machine> <date>: <what was seen>`, or `...: not concerned — <why>`.
+# `proof` adds one such line to the row's note, open or closed (`note` takes open rows only, and
+# replaces the note, its proof lines with it).
 # Words that claim no occurrence (`0 occurrence`, `not seen again`...) at `close`, `defer`, `note` or a
 # dating `blocker` name what was read for it, `detector: <what was read>`.
 #
