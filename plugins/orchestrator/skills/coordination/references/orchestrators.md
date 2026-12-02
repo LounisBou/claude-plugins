@@ -49,7 +49,7 @@ The record's model and effort go together, or neither (`effort none` passes neit
 session's transcript holds, else on the record's, else on the host's default, never one
 you ask the operator for.
 
-With the record's session the same conversation resumes. An orchestrator of another machine: this line with `--no-tab`, run there by its installed path (`ssh <machine> 'zsh -lc "…"'`): no tab, its view opens here.
+With the record's session the same conversation resumes. An orchestrator of another machine: this line with `--no-tab`, run there by its installed path (`ssh <machine> 'zsh -lc "…"'`): a tab there, a view here.
 `--plan` wakes it on that plan, a fresh conversation when it is not the one it slept on (`auto`: more room, else the sleeper's); `--trust` if that plan never opened its directory.
 Offer him that move when `facts` shows its plan nearly full.
 Its success line is its proof. Then each `auditor` of the record, the last first:

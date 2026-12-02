@@ -55,8 +55,8 @@
 #     the caller; --resume brings back its recorded conversation; --plan wakes it on that plan
 #     (a move across plans: its conversation is not resumed there)
 #     (--open makes its home session the same way, the server named after the id it is given)
-#     --no-tab, with --wake or --open: the home server is made and the app is never asked, for
-#     a line run over ssh on a machine nobody sits at; the view opens from the operator's
+#     --no-tab, with --wake or --open: the home server is made and the app is never scripted, for
+#     a line run over ssh; its tab opens from the machine's graphic session (none: it fails)
 #   iterm-agent.sh spawn --dir <path> --title "Work: <subject>" --tier <tier> --resume <session id> (--prompt <text> | --prompt-file <path>)
 #     a closed agent resumed in its checkout, refused when its last turn is over an hour old
 #   iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <path> [--model <id> --effort <level>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
