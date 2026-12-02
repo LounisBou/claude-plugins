@@ -462,6 +462,28 @@ test('a resumed orchestrator the launcher keeps, or whose move fails, is tried o
   }
 })
 
+// Orch: refactor design, 2026-12-02: the operator typed during its naming turn, the launcher kept it out of
+// its home session to spare his prompt, and nothing tried again: it ran outside tmux for good.
+test('a move kept on a prompt that holds text is said once and tried again at each turn end until it is made', async () => {
+  const { handlers } = mounted()
+  const answer = { exitCode: 0, stdout: 'stay: the prompt on /dev/ttys003 holds text, so the move, which ends the session there, would destroy what the operator typed and has not sent\n' }
+  const fx = heldDollar(answer)
+  await handlers['tool.call'](fx.dollar, { name: 'Orch: refactor design' })
+  await handlers['turn.complete'](fx.dollar, {}, pass)
+  expect(fx.processes.length).toBe(1)
+  expect(fx.toasts.length).toBe(1)
+  await handlers['turn.complete'](fx.dollar, {}, pass)
+  expect(fx.processes.length).toBe(2)
+  expect(fx.toasts.length).toBe(1)
+  answer.stdout = 'moved: orch-S1, shown on /dev/ttys970\n'
+  await handlers['turn.complete'](fx.dollar, {}, pass)
+  expect(fx.processes.length).toBe(3)
+  expect(fx.processes[2]!.argv).toContain('Orch: refactor design')
+  expect(fx.order.at(-1)).toBe('command:exit')
+  await handlers['turn.complete'](fx.dollar, {}, pass)
+  expect(fx.processes.length).toBe(3)
+})
+
 test('a session the launcher opened, or that is no orchestrator, is not moved by a turn end alone', async () => {
   const spawned = mounted()
   const fx = heldDollar(RESUMED)
