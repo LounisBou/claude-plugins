@@ -31,9 +31,9 @@ row ending in a pull request.
    tests, in files no running agent writes. In its own checkout (`workspace.sh create`): the
    fix, the one test that fails without it, that test run, the push, the merge on green CI where
    the repository is in auto-merge, its proof in real use, then one line to him: the defect, the
-   pull request. No agent, brief, plan or relay. Past 30 lines, where it would beat an agent, ask him once a session (`ask`) and go on: unanswered is no, and the correction
+   pull request. No agent, brief, plan or relay. Past 30 lines ask him once a session (`ask`): unanswered is no, correction
    goes to an agent; his yes holds for the session, kept in his words for your successor
-   (`todo add`). His order, the fast lane or its end, at any size, comes before the bound.
+   (`todo add`). His order, any size: « voie rapide », « fastlane », « fast lane »; its end « fin de la voie rapide », « fin de fastlane ».
    The rest goes to implementers you spawn with `orchestrator:iterm-agents`, one brief per
    phase, one writer per checkout; your subagents only search, read-only.
 2. **Verify on the artifact, never on a report.** « Written », « green » and « repaired » are
