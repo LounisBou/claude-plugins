@@ -58,9 +58,12 @@ trap cleanup EXIT
 
 # Every checkout the round makes lands under the sandbox, so cleanup's rm -rf takes them.
 export ORCHESTRATOR_WORKSPACES="$SANDBOX/ws"
-# The host it spawns keeps the real HOME: its records and its GitHub token are moved off the machine's.
+# The host it spawns keeps the real HOME: its records and its GitHub token are moved off the machine's,
+# by the program the launcher runs as the host, which the launcher's spawn leaves no other way to reach.
 e2e_trial_env "$SANDBOX/trial" || exit 1
-export "${E2E_TRIAL_ENV[@]}"
+REAL_HOST=$(command -v "${ORCHESTRATOR_HOST_CLI:-claude}") || { echo "refused: no host" >&2; exit 2; }
+e2e_trial_wrapper "$SANDBOX/bin/${REAL_HOST##*/}" "$REAL_HOST" || exit 1
+export ORCHESTRATOR_HOST_CLI="$SANDBOX/bin/${REAL_HOST##*/}"
 WS="$ROOT/skills/orchestrator/scripts/workspace.sh"
 
 echo "== preflight =="
