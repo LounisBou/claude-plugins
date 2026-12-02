@@ -12,7 +12,7 @@
 import type { Host, Named, On } from '../core/host.ts'
 
 // What the module reads of the host.
-export type StatusbarHost = Host<'env' | 'fs' | 'process' | 'plugin' | 'settings'> & Named
+export type StatusbarHost = Host<'env' | 'fs' | 'process' | 'plugin' | 'session' | 'settings'> & Named
 
 // The sixteen settings, in the order the file and the config menu list them.
 export const KEYS = [
