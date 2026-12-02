@@ -208,6 +208,16 @@ test('github\'s refusal counts no round, and a check plan counts none either', a
   expect(roundsOf(planned.files)).toEqual({ 1: 1, 2: 0 })
 })
 
+// The 14:08:18Z case: the row of the pull request names it by no label, but its agent is the one its ledger line names; the
+// other open row cites the pull request as its source (a possessive mention), which names no row.
+test('a row the pull request\'s ledger names by its agent is the row, and a possessive mention of the pull request names none', async () => {
+  const worked = JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr: 12, status: 'working', agent: 'Work: inflight close', since: '2026-11-14T09:00:00Z', updated: '2026-11-14T09:30:00Z' })
+  const fx = fake({ rows: [line({ id: 683, label: 'a label naming none', agent: 'Work: inflight close' }), line({ id: 684, label: 'acme/app#12\'s report', agent: 'Work: other' }), worked].join('\n') + '\n' })
+  const out = await handler()(fx.dollar, VERDICT)
+  expect(roundsOf(fx.files)).toEqual({ 683: 1, 684: 0 })
+  expect(out.result).toContain('row 683 round 1')
+})
+
 // The row the call names (`record` + `row`) is the row whose round is raised, whatever the labels say.
 const NAMED = { record: RECORD, findings: '' }
 
