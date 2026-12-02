@@ -45,9 +45,10 @@ import { configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, writeAtomic 
 import { onClosedRow, prWake } from './ledger.ts'
 import type { RecordText } from './row-owner.ts'
 import { hasOwed } from './review-close.ts'
-import { projectRecords } from './unattended.ts'
+import { boundedReading, projectRecords } from './unattended.ts'
 import { PR_FILE_INTERVAL_MS } from './pr-file-format.ts'
 import { fileWanted } from './pr-file.ts'
+import { ownMissing, ownMissingBlock } from './own-readiness.ts'
 
 // The nouns the guards hold.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'prompt' | 'session' | 'tool' | 'clock' | 'ui' | 'settings'>
@@ -586,6 +587,16 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           const below = await next(e)
           const theirs = fieldsOf(below)?.['block']
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${questionsLeft(questions)}` : questionsLeft(questions) }
+        }
+      }
+      // Whatever else it runs, an orchestrator whose pull request misses the review or the E2E only it gives does not end its turn once.
+      if (role === 'orchestrator' && !refired && !declarations.handedOver(sessionId) && (await ledgerOf()).length > 0) {
+        const owed = await quietly($, async () => { const reading = await boundedReading($, sessionId); return reading === null ? [] : ownMissing($, reading) }, until, [])
+        if (owed.length > 0) {
+          refused = sessionId
+          const below = await next(e)
+          const theirs = fieldsOf(below)?.['block']
+          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${ownMissingBlock(owed)}` : ownMissingBlock(owed) }
         }
       }
       // With no owner, a chain that has entries says nothing of which of them runs.

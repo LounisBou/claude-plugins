@@ -1073,6 +1073,34 @@ test('an open pull request entering the anomaly wakes the orchestrator once; not
   expect(w.timers.map(t => t.ms)).toEqual([60_000])
 })
 
+// Seen 2026-12-02 (row 729): a delivery filed « waiting for the operator's test » lacked its review and its E2E, and its
+// orchestrator, a dev server still running, ended its turn and idled 25 minutes. Only its orchestrator gives those records:
+// its turn end is held once whatever it runs, and the tick wakes it once per head.
+test('an orchestrator whose waiting pull request misses its review and its E2E is held at its turn end though a task runs, and woken at the tick', async () => {
+  const head = 'a'.repeat(40)
+  const waiting = JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr: 9, status: 'waiting', on: "le test de l'opérateur", since: '2026-11-15T07:00:00Z', updated: '2026-11-15T07:00:00Z' })
+  const reading = JSON.stringify({
+    v: 1, repo: 'acme/app', pr: 9, head, base: 'main', draft: false, labels: ['Not Ready'], ci: { result: 'SUCCESS', running: 0, failed: [], unverified: [], checks: [] },
+    missing: ['review: no record at aaaaaaa', 'e2e: no record at aaaaaaa'], at: '2026-11-15T07:00:00Z', fingerprint: 'f',
+  })
+  const { handlers } = mounted()
+  const w = prWorld([9], 0, {
+    records: [`${waiting}\n`],
+    forge: { 'acme/app': JSON.stringify([{ number: 9, createdAt: '2026-11-15T06:00:00Z', mergeable: 'MERGEABLE', sha: head }]) },
+    files: { [`${HOME}/.claude/pr-reconcile/acme/app/9.json`]: reading },
+  })
+  const devServer = { background_tasks: [{ type: 'shell', status: 'running', command: 'yarn dev --port 5029' }], session_crons: [] }
+  const held = await endTurn(handlers, w.dollar, devServer)
+  expect(String(held.block)).toContain('acme/app#9 at aaaaaaa (review: no record at aaaaaaa; e2e: no record at aaaaaaa)')
+  // The stop after the refusal passes, and the tick it arms wakes the session once for this head.
+  expect((await endTurn(handlers, w.dollar, { ...devServer, stop_hook_active: true })).block).toBeUndefined()
+  await w.timers.shift()!.fire()
+  expect(w.submitted.length).toBe(1)
+  expect(w.submitted[0]).toContain('[module] acme/app#9 lacks review: no record at aaaaaaa; e2e: no record at aaaaaaa at aaaaaaa.')
+  await w.timers.shift()!.fire()
+  expect(w.submitted.length).toBe(1)
+})
+
 // Seen 2026-11-30 (row 592): the same failing heads told to one session twice, a `/reload-plugins` between the
 // two. A reload runs `register` again (a new module memory) and ends no session.
 test('what the tick told stays told through a reload of the module, a dropped wake after it included, and goes with the session', async () => {
