@@ -4,8 +4,8 @@
 // again an hour later while it stands.
 import { expect, test } from 'claude-code/testing'
 import {
-  DEFECT_MS, IDLE_MS, QUESTION_MS, REMIND_MS,
-  defectFindings, idleFinding, openWork, parseMemory, questionFindings, toSay, wakeText,
+  DEFECT_MS, IDLE_MS, PROOF_ROWS_MS, QUESTION_MS, REMIND_MS,
+  defectFindings, idleFinding, openWork, parseMemory, proofFindings, questionFindings, toSay, wakeText,
 } from '../auditor-causes.ts'
 import { parseAsked, type Asked } from '../question.ts'
 import { ledgerLineOf } from '../../core/pr-ledger.ts'
@@ -96,7 +96,43 @@ test('a defect that left and came back starts its bound again', () => {
   expect(defectFindings([DEFECT], gone.seen, NOW + DEFECT_MS).findings).toEqual([])
 })
 
+// --- a fix merged with no proof in real use --------------------------------------------------
+
+const MACHINES = ['box', 'iznoserver', 'mini-tech2']
+const stamp = (ms: number) => new Date(NOW - ms).toISOString().replace('.000Z', 'Z')
+const record = (...rows: Record<string, unknown>[]) => [rows.map(row => JSON.stringify(row)).join('\n')]
+
+test('a merged fix is named with each machine that has no dated proof line, in its note or its closing words', () => {
+  const closed = { id: 7, class: 'defect', state: 'closed', closed: stamp(1000), verdict: 'LounisBou/app#9 merged e50ab882. Proof IznoServer 2026-12-02: the tab opened. Proof on mini-tech2 still due.' }
+  const found = proofFindings(record(closed), MACHINES, NOW)
+  expect(found.map(f => f.key)).toEqual(['proof:7:closed:app#9'])
+  for (const part of ['app#9', 'row 7', 'for box, mini-tech2', 'proof <machine>']) expect(found[0]?.text).toContain(part)
+  const open = { id: 8, class: 'fix', state: 'open', note: 'app#10 merged; Remaining: proof on box after the deploy 2026-12-02', blocker: 'none' }
+  expect(proofFindings(record(open), MACHINES, NOW)[0]?.text).toContain('for box, iznoserver, mini-tech2')
+  const proved = { ...open, note: `app#10 merged. ${MACHINES.map(machine => `proof ${machine} 2026-12-02T09:46Z: seen`).join(' ; ')}` }
+  expect(proofFindings(record(proved), MACHINES, NOW)).toEqual([])
+})
+
+test('no proof is owed by a row not merged, no defect, deferred, dated later, or closed too long ago', () => {
+  const merged = { id: 7, class: 'defect', state: 'open', note: 'app#9 merged', blocker: 'none' }
+  const others = [
+    { ...merged, note: 'app#9 in review, dispatch once app#8 is merged' },
+    { ...merged, class: 'feature' },
+    { ...merged, deferred: 'later, 2026-11-30' },
+    { ...merged, blocker: `until ${stamp(-3600_000)}` },
+    { ...merged, state: 'closed', closed: stamp(PROOF_ROWS_MS) },
+  ]
+  expect(proofFindings(record(...others), MACHINES, NOW)).toEqual([])
+})
+
 // --- once per key, then an hourly reminder --------------------------------------------------
+
+test('a merged fix is said once, never again by the hour', () => {
+  const finding = { key: 'proof:7:closed:app#9', text: 't' }
+  const first = toSay([finding], {}, NOW)
+  expect(first.due).toEqual([finding])
+  expect(toSay([finding], first.told, NOW + 3 * REMIND_MS).due).toEqual([])
+})
 
 test('a finding is said once, again an hour later while it stands; a key told long ago is forgotten', () => {
   const finding = { key: 'question:q-1', text: 't' }

@@ -3,20 +3,22 @@
 // auditor-watch.ts writes the operator's stop in it).
 // In an auditor's session one timer reads the audited orchestration in this machine's files, never
 // the forge: the round's questions, the store's rows and the host's records of the orchestrator and
-// its agents, its dispatch records. What auditor-causes.ts finds due goes as one wake, and what was
-// told is kept in the store with the session. The launcher's listing, read for a defect alone, is
-// the same rule the orchestrator's own turn end names its defects by.
+// its agents, its dispatch records, the machines remote-machines.json names (no ssh). What
+// auditor-causes.ts finds due goes as one wake, and what was told is kept in the store with the
+// session. The launcher's listing, read for a defect alone, is the same rule the orchestrator's own
+// turn end names its defects by.
 import { unstaffedDefects, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
-import { defectFindings, idleFinding, openWork, parseMemory, questionFindings, toSay, wakeText, type Rest } from './auditor-causes.ts'
+import { defectFindings, idleFinding, openWork, parseMemory, proofFindings, questionFindings, toSay, wakeText, type Rest } from './auditor-causes.ts'
 import { readName } from './guards.ts'
 import { readAsked } from './question.ts'
+import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { hostRecordOf, roleOf } from './session-name.ts'
 import { parseSessionName } from '../core/names.ts'
 import { launcherOf } from '../core/orchestration.ts'
 import { listing, liveNames, orchestrationOf, watchedIn, watchRecordPath } from './stop-gate.ts'
 import { chainAgents, parseSessionRow, parseWaitRecord, pidsAsked, sessionKey, sessionRole, storeOf, waitKey, watchedKey, type SessionRow } from './supervision.ts'
 import { linesOf, projectRecords } from './unattended.ts'
-import { configDir, dataDir, logLine, writeAtomic } from './module-io.ts'
+import { configDir, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
 
 // The nouns the wake holds.
@@ -91,6 +93,17 @@ async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[
   return null
 }
 
+// This machine and the remote ones the machine file names, where a fix is proved; null when unread.
+async function machinesOf($: Held): Promise<string[] | null> {
+  const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000 }).catch(() => null)
+  const here = run?.exitCode === 0 ? String(run.stdout ?? '').trim() : ''
+  const text = await read($, `${await stateDir($)}/${MACHINES_FILE}`)
+  const remote = text === '' ? new Map<string, string>() : parseMachines(text)
+  if (here !== '' && typeof remote !== 'string') return [here, ...remote.keys()]
+  await logLine($, 'auditor-wake', `proofs not judged: ${typeof remote === 'string' ? `${MACHINES_FILE}: ${remote}` : "this machine's name unread"}`)
+  return null
+}
+
 // The auditor's own rank after its subject (« Audit: billing 3 »), and the reference a tab shows after a name.
 const RANK = / \d+$/
 const SHOWN_REFERENCE = / \[[^\]\s]+\]$/
@@ -147,6 +160,8 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
       findings.push(...standing.findings)
       seen = standing.seen
     }
+    const machines = await machinesOf($)
+    if (machines !== null) findings.push(...proofFindings(records.texts, machines, now))
   }
   const { due, told } = toSay(findings, memory.told, now)
   if (due.length > 0) {

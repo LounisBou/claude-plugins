@@ -83,6 +83,7 @@ function world(options: Options = {}) {
         runs.push([...argv])
         const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '' })
         // The walk of the session's own name: its tty, then the host process on it.
+        if (argv[0] === 'hostname') return ok('box\n')
         if (argv[0] === 'sh' && String(argv[2]).startsWith('ps -o ppid=')) return ok('1 ttys001\n')
         if (argv[0] === 'sh' && String(argv[2]).startsWith('command -v')) return { exitCode: 1, stdout: '', stderr: '' }
         if (argv[0] === 'ps' && argv[2] === 'ttys001') return ok('  501 hostcli\n')
@@ -118,6 +119,17 @@ test('the orchestrator and its agents all idle for the bound with an open row wa
   await watchTick(dollar, NOW)
   expect(prompts).toHaveLength(1)
   for (const part of ['all idle for 20 min', 'row 4']) expect(prompts[0]).toContain(part)
+})
+
+test('a fix closed as merged and proved on one machine alone wakes the auditor once, naming the others', async () => {
+  const row = { id: 5, class: 'defect', state: 'closed', closed: new Date(NOW).toISOString(), verdict: 'app#9 merged. proof iznoserver 2026-12-01: seen' }
+  const { dollar, files, prompts } = world({ rows: [row] })
+  files.set(`${DATA}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno', 'mini-tech2': 'user@host' } }))
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const part of ['row 5', 'app#9', 'for box, mini-tech2']) expect(prompts[0]).toContain(part)
+  await watchTick(dollar, NOW + 2 * REMIND_MS)
+  expect(prompts).toHaveLength(1)
 })
 
 test('no rest is said while the orchestrator waits on the operator, or its open row waits on a date still to come', async () => {
