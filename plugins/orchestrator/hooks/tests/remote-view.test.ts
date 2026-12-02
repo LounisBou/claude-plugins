@@ -153,7 +153,7 @@ const checks = (runs: string[][]) => runs.filter(argv => argv[0] === '/usr/bin/s
 test('a view names its socket and its session, attaches and nothing else, and lends the remote nothing', () => {
   const argv = viewArgv('izno', SOCKET)
   expect(argv[0]).toBe('/usr/bin/ssh')
-  expect(argv[argv.length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} attach -t home"`)
+  expect(argv[argv.length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} attach -t home:{start}"`)
   expect(argv[argv.length - 2]).toBe('izno')
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
@@ -164,7 +164,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
 
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
-  expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home"`])
+  expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home:{start}"`])
   expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
 })
 
@@ -185,6 +185,14 @@ test('the process table shows the views alone, and no other ssh', () => {
   const table = [psLine(10, 'izno', SOCKET), '11 ttys001 ssh -t izno zsh -lc "tmux -L orch-cdc52505 attach -t home"', '12 ?? /usr/bin/ssh izno', psLine(13, 'izno', 'nothome'),
     psLine(14, 'izno', OTHER).replace(' attach ', ' -CC attach ')].join('\n')
   expect(liveViews(table)).toEqual([{ pid: '10', dest: 'izno', socket: SOCKET }])
+})
+
+// At a deploy, the views already open were started with the session alone as their target: not seen as
+// views, each would be opened a second time.
+test('a view opened with the session alone as its target is a view still, beside one of the first window', () => {
+  const targeting = (pid: number, socket: string, target: string) => psLine(pid, 'izno', socket).replace(/attach -t \S+"$/, `attach -t ${target}"`)
+  expect(liveViews([targeting(10, SOCKET, 'home:{start}'), targeting(11, OTHER, 'home'), targeting(12, SOCKET, 'home:1')].join('\n')))
+    .toEqual([{ pid: '10', dest: 'izno', socket: SOCKET }, { pid: '11', dest: 'izno', socket: OTHER }])
 })
 
 // --- the decision ------------------------------------------------------------------------
