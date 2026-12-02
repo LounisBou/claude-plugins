@@ -64,6 +64,8 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
   const logs: string[] = []
   const runs: string[][] = []
   const dropped = { next: false }
+  // What a case makes of an agent's checkout and of the launcher's close.
+  const checkout = { status: '', ahead: '0\n', closeFails: false }
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
     env: { get: async (key: string) => (key === 'HOME' ? HOME : undefined) },
@@ -89,7 +91,8 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
         const lock = lockRun(argv, files)
         if (lock !== null) return lock
         if (argv[0] === 'ps' && argv[1] === '-A') return ok(SESSIONS_HELD.map(one => `${one.pid} S+ ${one.tty}`).join('\n'))
-        if (argv[0] === 'git') return ok(argv[1] === 'rev-list' ? '0\n' : '')
+        if (argv[0] === 'git') return ok(argv[1] === 'rev-list' ? checkout.ahead : checkout.status)
+        if (argv[0] === 'bash' && argv[2] === 'close' && checkout.closeFails) return { exitCode: 1, stdout: '', stderr: 'ERROR: close: refused' }
         if (argv[0] === 'bash' && argv[2] === 'close') closes.push([...argv])
         if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
         if (argv[0] === 'rm') for (const p of argv.slice(2)) files.delete(p)
@@ -98,7 +101,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     },
   })
   const closed = () => closes.map(argv => argv[4])
-  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written, logs, runs }
+  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written, logs, runs, checkout }
 }
 
 test('a launched session not working is closed once done, else told once to its orchestrator or the operator with the close command', async () => {
@@ -402,7 +405,7 @@ for (const [label, prs, lines] of [
     files.set(`${DATA}/prs.json`, JSON.stringify({ v: 1, at: '2026-12-02T11:00:00Z', tried: '2026-12-02T11:00:00Z', viewer: null, repos: ['acme/app'], unread: [], prs: prs.map(one => ({ repo: 'acme/app', sha: 'b'.repeat(40), ...one })) }))
     await restingTick(dollar, NOW + 500)
     expect(closed()).toContain('/dev/ttys002')
-    expect(released()).toEqual([[RECORD, '647', ''], [RECORD, '674', '']])
+    expect(released()).toEqual([[RECORD, '647', '', 'Work: mine'], [RECORD, '674', '', 'Work: mine']])
     expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002')
     expect(prompts.at(-1)).toContain('released row 647 (billing), row 674 (billing): put whoever runs each on it')
   })
@@ -437,13 +440,64 @@ test('a held worker whose last turn did not end on done is not closed on a merge
 })
 
 test('the line of a merged close the host dropped is said at the next reading', async () => {
-  const { dollar, prompts, dropped } = delivered([{ pr: 17, state: 'MERGED' }], [17])
+  const { dollar, files, prompts, dropped } = delivered([{ pr: 17, state: 'MERGED' }], [17])
   dropped.next = true
   await expect(restingTick(dollar, NOW)).rejects.toThrow('dropped')
   dropped.next = false
+  // The closed session is gone: only the line kept can say it.
+  files.delete(`${DATA}/store/sessions/s-mine`)
   await restingTick(dollar, NOW + 500)
   expect(prompts.at(-1)).toContain('was done on a merged pull request and is closed')
 })
+
+// The held worker delivered on a merged pull request, which closes it unless a case keeps it.
+const onMerged = () => delivered([{ pr: 17, state: 'MERGED', sha: HEAD }], [17])
+
+for (const [label, spoil] of [
+  ['whose tree is dirty', (made: ReturnType<typeof onMerged>) => { made.checkout.status = ' M a.ts\n' }],
+  ['with unpushed commits', (made: ReturnType<typeof onMerged>) => { made.checkout.ahead = '2\n' }],
+  ['whose host turned busy since it was read resting', (made: ReturnType<typeof onMerged>) => {
+    const read = made.dollar.fs.read
+    let reads = 0
+    made.dollar.fs.read = (async (path: string) => {
+      const text = String(await read(path))
+      return path === `${SESSIONS}/502.json` && ++reads > 1 ? text.replace('"status":"shell"', '"status":"busy"').replace('"status":"idle"', '"status":"busy"') : text
+    }) as typeof read
+  }],
+  ['whose close the launcher refuses', (made: ReturnType<typeof onMerged>) => { made.checkout.closeFails = true }],
+  ['whose own open pull request is on a parked line', (made: ReturnType<typeof onMerged>) => {
+    made.files.set(RECORD, `${made.files.get(RECORD)}${JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr: 21, status: 'parked', ruling: 'later, 2026-12-02', worked: ['Work: mine'], since: '2026-12-02T09:00:00Z', updated: '2026-12-02T09:00:00Z' })}\n`)
+    made.files.set(`${DATA}/prs.json`, made.files.get(`${DATA}/prs.json`)!.replace('"prs":[', '"prs":[{"repo":"acme/app","pr":21,"state":"OPEN","sha":"c"},'))
+  }],
+  ['that is a review session', (made: ReturnType<typeof onMerged>) => {
+    made.files.set(`${DATA}/prompts/launch-Work--mine-1700000000000.sh`, "export ORCHESTRATOR_BRIEF='/briefs/billing/review.md'\n")
+    made.files.set('/briefs/billing/review.md', `# app — review: r1\n\nYou are the REVIEW worker for this round.\n\n4. The delivery: pull request 17 (acme), branch \`x\`, head \`${HEAD.slice(0, 7)}\`, base main\n`)
+  }],
+] as const) {
+  test(`a held worker ${label} is not closed on a merged pull request, and no row released`, async () => {
+    const made = onMerged()
+    spoil(made)
+    await restingTick(made.dollar, NOW)
+    // The refused close is asked, and releases nothing.
+    if (!made.checkout.closeFails) expect(made.closed()).not.toContain('/dev/ttys002')
+    expect(made.released()).toEqual([])
+    expect(made.prompts.join('\n')).not.toContain('was done on a merged pull request')
+  })
+}
+
+for (const [label, path] of [
+  ['record', RECORD], ['record\'s owner', `${RECORD}.owner`], ['registry', `${DATA}/records/s-me`], ['registries\' directory', `${DATA}/records`], ['launch prompts', `${DATA}/prompts`],
+] as const) {
+  test(`a held worker is not closed on a merged pull request while the ${label} cannot be read`, async () => {
+    const made = delivered([{ pr: 17, state: 'MERGED', sha: HEAD }, { pr: 21, state: 'OPEN' }], [21])
+    // Its open pull request is read from the record: merged alone, everything else readable, it would be closed.
+    if (path === `${DATA}/prompts`) made.files.set(RECORD, `${ROWS.map(row => JSON.stringify(row)).join('\n')}\n`)
+    made.broken.path = path
+    await restingTick(made.dollar, NOW)
+    expect(made.closed()).not.toContain('/dev/ttys002')
+    expect(made.released()).toEqual([])
+  })
+}
 
 test('arming the reading is logged with its session and the next reading due', async () => {
   const { dollar, logs } = world()

@@ -15,7 +15,7 @@
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
 #   dispatch-record.sh proof   <record> <id> "proof <machine> <UTC date>: <what was seen>"   (added to the note of a row, open or closed)
-#   dispatch-record.sh agent   <record> <id> "Work: <subject>"|""   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief; "" releases the row)
+#   dispatch-record.sh agent   <record> <id> "Work: <subject>"|"" "<name>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief; "" takes <name> off a row that still holds it)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
 #   dispatch-record.sh facts   <record> <id> --head <sha> [--pr <owner/name>#<n>]... [--kept <severity>]... [--set-aside <severity>]...   (the review tool writes it; severity: critical, important, minor or unknown)

@@ -7,8 +7,8 @@
 // told, with the command that closes it. Each rest is acted on once for the one it was told to, by whichever session
 // claims it first. A reading that cannot be made whole judges nothing.
 import { parseChain } from '../core/chain-entries.ts'
-import { launcherOf } from '../core/orchestration.ts'
-import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
+import { launcherOf, RECORDS_DIR, recordsRegistryPath } from '../core/orchestration.ts'
+import { everyAgentOf, ledgerLines, prKey, untilOf, type LedgerLine } from '../core/pr-ledger.ts'
 import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { IDLE_MS } from './auditor-causes.ts'
 import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
@@ -20,10 +20,10 @@ import { releasedText } from './ready-agent.ts'
 import { chainOwnerTty } from './relay.ts'
 import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
-import { orchestrationOf, waitDeadline } from './stop-gate.ts'
+import { isOwnRecord, orchestrationOf, ownerOf, waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
 import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, restedKey, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
-import { linesOf, projectRecords, readOr } from './unattended.ts'
+import { readOr } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Reads = Host<'env' | 'fs' | 'process'>
@@ -57,6 +57,38 @@ async function listedText($: Reads, path: string): Promise<string> {
   } catch (err) {
     throw new Error(`nothing judged, ${path} unread: ${messageOf(err)}`)
   }
+}
+
+// The text of a file that may not be there: '' then; a read that fails otherwise throws.
+async function presentText($: Reads, path: string): Promise<string> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err) {
+    if (/ENOENT/.test(messageOf(err))) return ''
+    throw new Error(`nothing judged, ${path} unread: ${messageOf(err)}`)
+  }
+}
+
+/*
+ * The lines of the orchestration's records (unattended.ts projectRecords and linesOf, which read a failure as nothing):
+ * those this session registered, owned by it or by none, and those another registered that name it. Any read that fails throws.
+ */
+async function recordsOf($: Reads, self: string, orchestration: string | null): Promise<{ path: string; text: string; lines: LedgerLine[] }[]> {
+  const state = await dataDir($)
+  const dir = `${state}/${RECORDS_DIR}`
+  const mine = recordsRegistryPath(state, self)
+  const found = new Map<string, { path: string; text: string; lines: LedgerLine[] }>()
+  for (const entry of await entriesOf($, dir)) {
+    if (entry.kind !== 'file' || isTemporary(entry.name)) continue
+    const registry = `${dir}/${entry.name}`
+    for (const path of (await listedText($, registry)).split('\n').map(line => line.trim()).filter(Boolean)) {
+      const owner = ownerOf(await presentText($, `${path}.owner`))
+      if (!isOwnRecord(owner, orchestration) || (registry !== mine && owner !== orchestration)) continue
+      const text = await presentText($, path)
+      found.set(path, { path, text, lines: ledgerLines(text) })
+    }
+  }
+  return [...found.values()]
 }
 
 // The chains, which say who holds a session and which one is resident: one unread, or a text that is no chain, throws.
@@ -153,16 +185,15 @@ async function giveBack($: Held, claims: readonly string[]): Promise<void> {
 async function closeMerged($: Held, one: Resting, self: string): Promise<string | null> {
   if (one.waiting !== 'delivered' || one.orchestrator === null) return null
   const prompts = `${await stateDir($)}/prompts`
-  const files = (await $.fs.list(prompts).catch((): FsEntry[] => [])).map(entry => entry.name)
+  const files = (await entriesOf($, prompts)).map(entry => entry.name)
   // A review session is closed at its verdict (review-close.ts), which puts its cost on a row.
-  if (await readingOfAgent(one.name, prompts, files, path => readOr($, path)) !== null) return null
-  const orchestration = orchestrationOf(one.orchestrator.name)
-  const records = await linesOf($, await projectRecords($, await dataDir($), self, orchestration), orchestration)
+  if (await readingOfAgent(one.name, prompts, files, path => presentText($, path)) !== null) return null
+  const records = await recordsOf($, self, orchestrationOf(one.orchestrator.name))
   const file = await readPrFile($)
   const states = new Map((file?.prs ?? []).map(pr => [prKey(pr.repo, pr.pr), pr.state]))
   const delivered = (file?.prs ?? []).filter(pr => pr.sha === one.delivered?.head).map(pr => pr.state)
-  // Its lines, one gone to a wait included; a parked one is the operator's.
-  const named = records.flatMap(record => record.lines).filter(line => line.status !== 'parked' && everyAgentOf(line).includes(one.name)).map(line => states.get(prKey(line.repo, line.pr)))
+  // Every line it worked, whatever its status.
+  const named = records.flatMap(record => record.lines).filter(line => everyAgentOf(line).includes(one.name)).map(line => states.get(prKey(line.repo, line.pr)))
   const own = [...named, ...delivered]
   // One the file does not hold is not known to have ended: it keeps the worker.
   if (!own.includes('MERGED') || own.some(state => state !== 'MERGED' && state !== 'CLOSED')) return null
@@ -174,10 +205,8 @@ async function closeMerged($: Held, one: Resting, self: string): Promise<string 
     await logLine($, 'resting', `${one.name} not closed on its merged pull request: ${done.why ?? 'no reason given'}`)
     return null
   }
-  const failed = await releaseRows($, rows)
-  const said = [
-    rows.length > 0 && failed === null ? releasedText(rows.map(rowName)) : null, failed, done.why,
-  ].filter((part): part is string => part !== null)
+  const { released, failed } = await releaseRows($, one.name, rows)
+  const said = [released.length > 0 ? releasedText(released.map(rowName)) : null, failed, done.why].filter((part): part is string => part !== null)
   return `[module] ${one.name} (${one.tty}, session ${one.session}) was done on a merged pull request and is closed (resumable within the hour)${said.map(part => `; ${part}`).join('')}.`
 }
 

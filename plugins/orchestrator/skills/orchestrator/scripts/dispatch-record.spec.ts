@@ -267,10 +267,13 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
   assert.equal(Object.hasOwn(rows()[1] ?? {}, 'agent'), false)
   assert.equal(await cli(['agent', r, '2', 'Agent: a']), '1||ERROR: agent: row 2 is deferred: undefer it first\n')
   await cli(['undefer', r, '2'])
-  // "" releases the row: the module's close of a finished worker that still named it.
-  await cli(['agent', r, '2', 'Agent: two'])
-  assert.equal(await cli(['agent', r, '2', '']), '0||')
+  // `"" <name>` releases the row from that worker only: the module's close of a finished one that still named it.
+  await cli(['agent', r, '2', 'Work: two'])
+  assert.equal(await cli(['agent', r, '2', '', 'Work: other']), '0|kept: row 2 does not name Work: other\n|')
+  assert.equal(rows()[1]?.['agent'], 'Work: two')
+  assert.equal(await cli(['agent', r, '2', '', 'Work: two']), '0||')
   assert.equal(Object.hasOwn(rows()[1] ?? {}, 'agent'), false)
+  assert.match(await cli(['agent', r, '2', '']), /agent: give the session's name/)
   await cli(['close', r, '2', '--verdict', 'done'])
   assert.equal(await cli(['agent', r, '2', 'Agent: a']), '1||ERROR: agent: row 2 is not open\n')
 })
