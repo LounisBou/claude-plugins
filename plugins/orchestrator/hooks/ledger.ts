@@ -18,7 +18,7 @@ import { chainOwner, isDegradedPass, orchestrationOf, ownerOf, withDeadline } fr
 import { orchestratorOn, parseSessionRow, recordedName, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
 import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
-import { configDir, dataDir, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
+import { configDir, dataDir, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { briefOfLaunch, dirOf, isAgent, newestLaunch, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
 import { agentLine, closeFailedLine, holdsOf, mergeNowLine, releasedText } from './ready-agent.ts'
 import { closeAgent, closeFacts, startedOf, type CloseFacts as CloseNow, type ToClose } from './close-agent.ts'
@@ -26,7 +26,7 @@ import { hasOwed, OWED_MS, owedOf, reviewersOf, settleOwed, type Owed } from './
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { draftGuardArgv, parseGate, type GateCi } from '../core/ci-gate.ts'
 import { parseReconcile, reconcilePath } from '../core/pr-reconcile.ts'
-import { ciGatePath } from '../core/orchestration.ts'
+import { ciGatePath, measureFilePath, parseMeasure } from '../core/orchestration.ts'
 import { GATE_CI } from './relay.ts'
 import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, wholeRecords } from './unattended.ts'
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
@@ -276,19 +276,26 @@ export function register(on: On<Held>, now: () => Date = () => new Date(), bound
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => afterCall($, e, next, now, bound)).catch(net)
 }
 
-// The row an agent's launch brief was printed for and that brief's directory; undefined when it names none.
-export async function briefRowOf($: Held, agent: string): Promise<{ row: number; dir: string } | undefined> {
+// The brief a session started on, as its measure file keeps it (gauge.ts); undefined when none is kept.
+async function startBriefOf($: Held, session: string): Promise<string | undefined> {
+  return parseMeasure(await readOr($, measureFilePath(await configDir($), session, await moduleDir($))))?.start?.brief ?? undefined
+}
+
+// The row an agent's launch brief was printed for and that brief's directory; undefined when it names none. A resumed
+// launch exports no brief: then the one its session started on (`session`, in its measure file), as row-cost.ts reads it.
+export async function briefRowOf($: Held, agent: string, session?: string): Promise<{ row: number; dir: string } | undefined> {
   const dir = `${await stateDir($)}/prompts`
   const launch = newestLaunch((await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name), agent)
-  const brief = launch === undefined ? undefined : briefOfLaunch(await readOr($, `${dir}/${launch}`))
+  const exported = launch === undefined ? undefined : briefOfLaunch(await readOr($, `${dir}/${launch}`))
+  const brief = exported ?? (session === undefined ? undefined : await startBriefOf($, session))
   const text = brief === undefined ? undefined : await readOr($, brief)
   const row = text === undefined ? undefined : rowOfBrief(text) ?? reviewCostRowOf(text)
   return brief === undefined || row === undefined ? undefined : { row: Number(row), dir: dirOf(await realOf($, brief)) }
 }
 
 /** The row an agent's cost goes on: the one its launch brief was printed for, in the record beside that brief; undefined when none. */
-export async function costRowOf($: Held, agent: string, records: readonly RecordText[]): Promise<{ record: string; row: number } | undefined> {
-  const bound = await briefRowOf($, agent)
+export async function costRowOf($: Held, agent: string, records: readonly RecordText[], session?: string): Promise<{ record: string; row: number } | undefined> {
+  const bound = await briefRowOf($, agent, session)
   // The record beside the brief, else in its parent: an orchestration may keep its briefs in a directory of their own.
   const real = bound === undefined ? [] : (await realRecords($, records)).filter(r => holdsRow(r.text, bound.row))
   const record = bound === undefined ? undefined : real.find(r => dirOf(r.path) === bound.dir) ?? real.find(r => dirOf(r.path) === dirOf(bound.dir))
@@ -604,7 +611,7 @@ async function closeOf($: Held, agent: string, records: readonly RecordText[], t
   const session = await sessionOf($, agent, tty)
   if (session === undefined) return { kind: 'later', why: `no session row of it on ${tty}`, stuck: true }
   // A review session's cost goes on the row its verdict counted (review-close.ts); its brief names no row.
-  const cost = review !== undefined ? review.cost : await costRowOf($, agent, records)
+  const cost = review !== undefined ? review.cost : await costRowOf($, agent, records, session)
   const target = { agent, tty, session, ended, cost }
   const facts = await closeFacts($, target)
   return facts.kind === 'close' ? { kind: 'close', session, target } : { ...facts, session }
