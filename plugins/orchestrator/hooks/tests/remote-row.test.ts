@@ -8,7 +8,7 @@ import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
   ROW_MARKER, ROW_REFRESH_MS, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
-  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, type RemoteRow,
+  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, withRemoteWorkers, type RemoteWorker, type RemoteRow,
 } from '../remote-row.ts'
 import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
@@ -840,4 +840,50 @@ test('past its cap the workers file drops the last workers, the ones waiting on 
   expect(workers[0]?.name).toBe('Impl: zz dialog')
   expect(leftWorkersText('Orch: belt', workers).length).toBeLessThanOrEqual(16 * 1024)
   expect(parseLeftWorkers(JSON.parse(leftWorkersText('Orch: belt', workers)))).not.toBeNull()
+})
+
+// Review of claude-plugins#829, round 1: the guards and the cap of the workers carried were pinned by no test.
+test('the workers of an orchestrator whose row is gone, stale or from another machine are drawn nowhere', () => {
+  const now = Date.now()
+  const workers: RemoteWorker[] = [{ name: 'Impl: stuck', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }]
+  const live = remote({ name: 'Orch: live', workers })
+  const stale = remote({ name: 'Orch: stale', workers, updated_at: new Date(now - REMOTE_STALE_AFTER_MS - 60000).toISOString() })
+  const rows = withRemote({}, [live, stale], now, REMOTE_STALE_AFTER_MS)
+  // The stale row is no row of the pane (withRemote): nobody under it either.
+  expect(Object.values(withRemoteWorkers(rows, [live, stale])).map(row => row.name)).toEqual(['Orch: live', 'Impl: stuck'])
+  // A row of the same name read from another machine than the one drawn does not carry its workers under the drawn one.
+  const elsewhere = remote({ name: 'Orch: live', machine: 'another-mac', workers: [{ name: 'Impl: elsewhere', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }] })
+  expect(Object.values(withRemoteWorkers(rows, [elsewhere])).map(row => row.name)).toEqual(['Orch: live'])
+})
+
+test('a worker named like a row already in the pane is not drawn twice: the local row wins', () => {
+  const local = JSON.parse(storeRow({ name: 'Impl: stuck', role: 'worker', context_percent: 40 })) as SessionRow
+  const far = remote({ name: 'Orch: live', workers: [{ name: 'Impl: stuck', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }, { name: 'Impl: other', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }] })
+  const rows = withRemoteWorkers(withRemote({ 'sessions/x': local }, [far], Date.now(), REMOTE_STALE_AFTER_MS), [far])
+  const named = Object.values(rows).filter(row => row.name === 'Impl: stuck')
+  expect(named.length).toBe(1)
+  expect(named[0]).toBe(local)
+  expect(Object.values(rows).map(row => row.name).sort()).toEqual(['Impl: other', 'Impl: stuck', 'Orch: live'])
+})
+
+// Twelve workers each at the caps of what they show: more than the file may hold.
+const FULL = (n: number) => agentRow({
+  waiting: 'operator', waiting_since: SINCE, blocks: 'b'.repeat(300),
+  prose: [1, 2, 3].map(i => ({ at: SINCE, text: `q${n}${i} ${'t'.repeat(300)}` })),
+  awaits: { since: SINCE, on: 'o'.repeat(300), until: SINCE },
+})
+
+test('the workers file never passes 16 KiB: the sender drops the last workers, and the receiver refuses a file that does', () => {
+  const agents = Array.from({ length: 12 }, (_, n) => ({ name: `Impl: ${'n'.repeat(100)}${String(n).padStart(2, '0')}`, row: FULL(n) }))
+  const kept = workersOf(agents, true)
+  expect(kept.length).toBeGreaterThan(0)
+  expect(kept.length).toBeLessThan(12)
+  expect(leftWorkersText('x'.repeat(120), kept).length).toBeLessThanOrEqual(16 * 1024)
+  expect(parseLeftWorkers(JSON.parse(leftWorkersText('Orch: belt', kept)))).not.toBeNull()
+  // The same twelve, none dropped: an otherwise valid file the receiver refuses whole.
+  const all = Array.from({ length: 12 }, (_, n) => ({ name: agents[n]!.name, wait: { since: SINCE, blocks: 'b'.repeat(200) }, prose: [1, 2, 3].map(() => ({ at: SINCE, text: 't'.repeat(240) })), awaits: { since: SINCE, on: 'o'.repeat(200), until: SINCE } }))
+  const over = JSON.parse(leftWorkersText('Orch: belt', all)) as Record<string, unknown>
+  expect(JSON.stringify(over).length).toBeGreaterThan(16 * 1024)
+  expect(parseLeftWorkers(over)).toBeNull()
+  expect(parseLeftWorkers({ ...over, workers: all.slice(0, 2) })).not.toBeNull()
 })

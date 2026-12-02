@@ -3896,6 +3896,17 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
   }
 }
 
+// The workers file left again from the agents read now, with no turn of the orchestrator: a worker's wait on the operator
+// ends at its own tab, and nothing tells its idle orchestrator. A coordinator on this machine reads the store: nothing is left.
+async function refreshLeftWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, own: SessionRow, name: string): Promise<void> {
+  if ((await coordinatorAddress($))?.local) return
+  const read = await withShown($, sessionId, own)
+  const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
+  const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
+  const standing = fleet.views !== undefined && !fleet.views.some(agent => agent.status === 'busy')
+  await leaveWorkers($, name, workersOf(fleet.views ?? [], standing))
+}
+
 // What the workers of the orchestrator show the pane, left beside its row for the pull (WORKERS_LEFT_DIR), a file of its own
 // as for leaveShown. No worker to show, or none read, removes the file. A failure is one log line: the next turn's end leaves it again.
 async function leaveWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, name: string, workers: readonly RemoteWorker[]): Promise<void> {
@@ -3955,11 +3966,15 @@ async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, 
  * this machine keeps armed (remote-asked.ts): module code, no turn.
  */
 export async function refreshLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, now = Date.now()): Promise<void> {
-  const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(await $.session.id())}`).catch(() => '')))
+  const sessionId = await $.session.id()
+  const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
   if (own?.role !== 'orchestrator' || !own.name) return
   const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(own.name)}`
   const left = parseRemoteRow(`${ROW_MARKER}${String(await $.fs.read(path).catch(() => ''))}`)
-  if (left === null || now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
+  if (left === null) return
+  // What its workers show changes with no turn of its own (a dialog answered at the worker's tab): read again at each tick.
+  await refreshLeftWorkers($, sessionId, own, own.name)
+  if (now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
   await writeAtomic($, path, JSON.stringify({ ...left, updated_at: new Date(now).toISOString() }) + '\n')
     .catch((err: unknown) => logLine($, 'supervision', `row: the left row not stamped again: ${messageOf(err)}`))
 }

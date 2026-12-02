@@ -1665,6 +1665,62 @@ test('a worker that works says nothing of what the others of its orchestrator wa
   expect(left.workers).toEqual([{ name: 'Impl: stuck', wait: { since, blocks: 'permission dialog: Bash ls' } }])
 })
 
+// Review of claude-plugins#829, round 1: the workers file follows a worker whose state changes while its orchestrator takes no
+// turn, and goes with the orchestrator's session.
+async function oneWorkerOnADialog() {
+  const world = acrossAccounts()
+  const { sender } = world
+  const since = '2026-12-02T15:26:00.000Z'
+  const home = `${HOME}/.claude/claude-orchestrator`
+  const plan = `${HOME}/.claude/plan`
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: plan, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
+  sender.files.set(`${home}/chains/ttys001.jsonl`, `${JSON.stringify({ tab_id: 't-ttys005', tty: '/dev/ttys005', owner: 'OWN-1' })}\n`)
+  sender.files.set(`${plan}/sessions/771.json`, JSON.stringify({ sessionId: 's-w1', name: 'Impl: stuck', status: 'idle' }))
+  sender.files.set(`${home}/store/sessions/s-w1`, JSON.stringify({ role: 'worker', name: 'Impl: stuck', pid: '771', repo: null, context_percent: 5, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: since }) + '\n')
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
+    ? { exitCode: 0, stdout: '  501 S+ ttys001\n  771 S+ ttys005\n', stderr: '' }
+    : run(argv, init)
+  const dialog = JSON.stringify({ name: 'Impl: stuck', pid: '771', waiting: 'operator', waiting_since: since, blocks: 'permission dialog: Bash ls', relayed: null }) + '\n'
+  sender.files.set(`${home}/store/waits/s-w1`, dialog)
+  return { ...world, home, since, dialog, left: `${home}/left-workers/Orch__belt.json` }
+}
+
+test('a worker whose dialog is answered while its orchestrator takes no turn leaves the file on the next tick of the inbox timer', async () => {
+  const { chains, sender, home, left } = await oneWorkerOnADialog()
+  await leaveOwnRow(sender.dollar, 's-one')
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const tick = sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS).at(-1)!
+  expect(JSON.parse(sender.files.get(left)!).workers.map((one: { name: string }) => one.name)).toEqual(['Impl: stuck'])
+  // Still on its dialog: a tick leaves the same file.
+  await tick.fn()
+  expect(JSON.parse(sender.files.get(left)!).workers[0].wait.blocks).toBe('permission dialog: Bash ls')
+  // The dialog answered at the worker's tab: nothing tells its idle orchestrator, its row is fresh, and its file goes at the tick.
+  sender.files.set(`${home}/store/waits/s-w1`, JSON.stringify({ name: 'Impl: stuck', pid: '771', waiting: null, waiting_since: null, blocks: null, relayed: null }) + '\n')
+  await sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS).at(-1)!.fn()
+  expect(sender.files.has(left)).toBe(false)
+})
+
+test('a worker that waits on the operator after its orchestrator took its last turn is left at the next tick of the inbox timer', async () => {
+  const { chains, sender, home, dialog, left } = await oneWorkerOnADialog()
+  sender.files.delete(`${home}/store/waits/s-w1`)
+  await leaveOwnRow(sender.dollar, 's-one')
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  expect(sender.files.has(left)).toBe(false)
+  sender.files.set(`${home}/store/waits/s-w1`, dialog)
+  await sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS).at(-1)!.fn()
+  expect(JSON.parse(sender.files.get(left)!).workers).toEqual([{ name: 'Impl: stuck', wait: { since: '2026-12-02T15:26:00.000Z', blocks: 'permission dialog: Bash ls' } }])
+})
+
+test("the end of an orchestrator's session takes the file of its workers with its row", async () => {
+  const { chains, sender, home, left } = await oneWorkerOnADialog()
+  await leaveOwnRow(sender.dollar, 's-one')
+  expect(sender.files.has(left)).toBe(true)
+  await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
+  expect(sender.files.has(left)).toBe(false)
+  expect(sender.files.has(`${home}/left-rows/Orch__belt.json`)).toBe(false)
+})
+
 test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {
   const { sender, coordinator } = acrossAccounts()
   await leaveOwnRow(sender.dollar, 's-one')
