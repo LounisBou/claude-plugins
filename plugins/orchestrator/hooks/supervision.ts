@@ -4325,13 +4325,17 @@ export async function setSessionWindow($: Host<'env' | 'fs' | 'plugin' | 'proces
 }
 
 // A measure: the gate's side remembered for the turn's end, and shown at once on a window at rest.
-async function showGate($: Host<'env' | 'fs' | 'plugin' | 'process'>, reading: { context_percent: number; context_tokens: number; context_window: number }): Promise<void> {
+// The memory does not say what the window shows (a reload empties it): an open question keeps ✋.
+async function showGate($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>, reading: { context_percent: number; context_tokens: number; context_window: number }): Promise<void> {
   try {
     const tab = await tabOf($)
     if (!tab) return
     tab.memory.past = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, await gateEnv($)).tripped
     const next = stateAfterMeasure(tab.memory.shown, tab.memory.past)
-    if (next) await showTabState($, next)
+    if (!next) return
+    const sessionId = await $.session.id()
+    const asked = (await readAsked($)).some(entry => entry.sender.session === sessionId && entry.status === 'open')
+    await showTabState($, asked ? 'asks' : next)
   } catch (err) {
     await logLine($, 'supervision', `tab-state: ${messageOf(err)}`)
   }
