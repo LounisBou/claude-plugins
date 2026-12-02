@@ -3838,6 +3838,21 @@ test('a short question is one, though a stored question holds its words', () => 
   expect(proseQuestions('_Question_ : On merge ?', ['Le build est vert. On merge ?'])).toEqual([])
 })
 
+test('only the question a turn closes on is one, and a worker\'s prose question never reaches the operator\'s pane', async () => {
+  expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Je tranche.\n\nOn merge ?')).toEqual(['On merge ?'])
+  expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Je tranche.')).toEqual([])
+  const raised = async (launchName: string): Promise<unknown> => {
+    const chains = composedChains()
+    const fx = fakeDollar({ launchName })
+    const file = SESSIONS.replace('/sessions', '/shown/s-one')
+    await drive(chains, 'turn.start', fx.dollar, { turnId: 't', text: '' })
+    await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, answer: 'Puis-je éditer les assertions ?' })
+    return JSON.parse(String(fx.files.get(file) ?? '{}')).prose
+  }
+  expect(await raised('Work: leak')).toBeUndefined()
+  expect(await raised('Orch: phase-3')).toEqual([expect.objectContaining({ text: 'Puis-je éditer les assertions ?' })])
+})
+
 test('a turn end that runs after the next turn started notes no wait, and still replaces what its own ask replaced', async () => {
   const chains = composedChains()
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })

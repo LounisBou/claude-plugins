@@ -5,7 +5,6 @@
 // that tab, or a turn of the session asks with `ask`.
 import { askedThisTurn, readAsked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
-import { reportStatus } from '../core/method.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
 import { roleOf } from './session-name.ts'
@@ -29,29 +28,35 @@ function ownWords(text: string): string {
 
 const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
-// The sentences of a text's own words that end in « ? » and hold a word, however short (« On merge ? »).
-function questionsOf(text: string): string[] {
+// The sentences of a text's own words, one per entry, a list marker, a label and emphasis taken off.
+function sentencesOf(text: string): string[] {
   return ownWords(text).split('\n')
     .flatMap(line => line.split(/(?<=[.!?][*_)\]]*)\s+/))
     .map(sentence => sentence.trim().replace(/^(?:[-*+]|\d+\.)\s+/, '').replace(/^_[^_]+_\s*:\s*/, '').replace(/\*\*/g, '').replace(/[*_)\]\s]+$/, ''))
-    .filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
+    .filter(sentence => sentence !== '')
 }
 
+// The sentences of a text's own words that end in « ? » and hold a word, however short (« On merge ? »).
+const isQuestion = (sentence: string): boolean => sentence.endsWith('?') && /\p{L}/u.test(sentence)
+const questionsOf = (text: string): string[] => sentencesOf(text).filter(isQuestion)
+
 /**
- * The questions `answer` puts in its own words, but those that are whole questions of the fields of one stored
- * with `ask` (`asked`), whose block the answer rightly shows.
+ * The question `answer` closes on, in its own words: a sentence that reports or quotes, earlier in the text, is
+ * not one asked of the operator. None when it is a whole question of the fields of one stored with `ask`
+ * (`asked`), whose block the answer rightly shows.
  */
 export function proseQuestions(answer: string, asked: readonly string[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  return questionsOf(answer).filter(sentence => !stored.has(letters(sentence)))
+  const closing = sentencesOf(answer).at(-1)
+  return closing !== undefined && isQuestion(closing) && !stored.has(letters(closing)) ? [closing] : []
 }
 
 // The turn's end: its questions added to those kept, a turn that asked with `ask` replacing the earlier ones. A
-// worker's answer ending on its status line goes to the session that launched it, never to the operator.
+// worker's answer, with or without a status line, goes to the session that launched it, never to the operator.
 async function note($: Held, answer: string, askedByIt: () => boolean): Promise<void> {
   const sessionId = await $.session.id()
   const role = roleOf((await selfOf($, sessionId)).name)
-  if (role === null || (role === 'worker' && reportStatus(answer) !== null)) return
+  if (role === null || role === 'worker') return
   const asked = (await readAsked($)).flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
   const at = new Date().toISOString()
   const found: ProseQuestion[] = proseQuestions(answer, asked).map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
