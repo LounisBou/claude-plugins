@@ -3,14 +3,15 @@
 // home server, `ssh <destination> 'zsh -lc "tmux -L <socket> attach -t home:{start}"'`, in the window
 // that holds this Mac's home tabs, never in a window of its own. A view is a plain tmux client and
 // nothing else: it attaches, never starts a server or a session, closing it only detaches, and its
-// tab closes when its ssh ends. It shows window 0, the orchestrator's, which becomes the session's
-// current window, on the remote's screen too. A client a lost link leaves holds nothing back: a
-// home window takes the size of the latest client (home.conf). The coordinator's reading
-// (supervision.ts wakeTick) syncs the views on each tick: a row with no live view opens one, a live
-// view is reused, a view that dropped is opened again while its server runs, with a fresh row or
-// none, a second view of one server is closed. A
-// view is live when this Mac's process table holds its ssh; that same table is what keeps one view
-// per home server. The machines are
+// tab closes when its ssh ends, unless ssh itself failed (a link lost, a machine or this Mac's network
+// out of reach): the tab stays where it is and its shell connects again in it. It shows window 0, the
+// orchestrator's, which becomes the session's current window, on the remote's screen too. A client a
+// lost link leaves holds nothing back: a home window takes the size of the latest client (home.conf).
+// The coordinator's reading (supervision.ts wakeTick) syncs the views on each tick: a row with no live
+// view opens one, a live view is reused, a view that dropped is opened again while its server runs,
+// with a fresh row or none, a second view of one server is closed. A view is live when this Mac's
+// process table holds its ssh or its tab's shell; that same table is what keeps one view per home
+// server. The machines are
 // mapped to an ssh destination by one file of the protected root (stateDir), beside the launch
 // files it decides, written by code only: a machine the rows name and the file does not is looked
 // for among this Mac's ssh aliases and the logins of ~/.env whose name is the machine's, each kept
@@ -78,6 +79,8 @@ const LOCK_STALE_MS = 60000
 // costs one ssh per bound, never a tab per tick.
 export const VIEW_RETRY_MS = 30000
 export const VIEW_RETRY_CAP_MS = 10 * 60 * 1000
+// How long a view's tab waits before it connects again after its ssh failed.
+const VIEW_RECONNECT_SECONDS = 5
 // A view that ended as soon as it opened, this many times in a row, is opened no more: each opening
 // is a tab that appears and goes on the operator's screen. Seen 2026-12-01: 68 tabs in nine hours for
 // one home server no client could attach to, its machine's tmux upgraded under it.
@@ -257,11 +260,13 @@ function quoted(word: string): string {
 }
 
 // The launch file iTerm2 runs: the tab titled with the orchestrator's name, which the remote's own
-// title replaces once attached, then the view's ssh in place of the shell, each word quoted. A name
-// comes from a remote row: no control character of it reaches the terminal.
+// title replaces once attached, then the view's ssh, each word quoted, run again in the same tab for as
+// long as it ends 255, ssh's own failure; the remote command's own end (a detach, a server that ended or
+// refused the attach) ends the tab. A name comes from a remote row: no control character of it reaches
+// the terminal.
 export function launchScript(dest: string, socket: string, title: string): string {
   const shown = title.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
-  return `#!/bin/sh\nprintf '\\033]0;%s\\007' ${quoted(shown)}\nexec ${viewArgv(dest, socket).map(quoted).join(' ')}\n`
+  return `#!/bin/sh\nprintf '\\033]0;%s\\007' ${quoted(shown)}\nwhile ${viewArgv(dest, socket).map(quoted).join(' ')}; [ $? -eq 255 ]; do sleep ${VIEW_RECONNECT_SECONDS}; done\n`
 }
 
 // The AppleScript that opens the tab, last of the window that holds the most of `homeTtys` (this
@@ -332,20 +337,54 @@ export function localHomeTtys(stdout: string): string[] {
   return ttys
 }
 
-export type LiveView = { pid: string; dest: string; socket: string }
+// A view: `pid` the process that is its tab, the shell running its launch file, or its ssh where there
+// is none (a view opened before the shell stayed); `ssh` that shell's ssh while it has one.
+export type LiveView = { pid: string; dest: string; socket: string; ssh?: string }
+
+// Where the launch files are, and what their machines map to: a tab's shell is read from its file's name.
+export type Tabs = { dir: string; machines: Machines }
+
+// The view a `/bin/sh <dir>/<machine>-<socket>.sh` command is the tab of, or none.
+function launched(command: string, socketShape: RegExp, tabs: Tabs): { dest: string; socket: string } | undefined {
+  const head = `/bin/sh ${tabs.dir}/`
+  if (!command.startsWith(head) || !command.endsWith('.sh')) return undefined
+  const file = command.slice(head.length, -'.sh'.length)
+  for (const [label, dest] of tabs.machines) {
+    const socket = file.slice(label.length + 1)
+    if (file.slice(0, label.length + 1).toLowerCase() === `${label}-` && socketShape.test(socket)) return { dest, socket }
+  }
+  return undefined
+}
 
 // The views the process table shows: each ssh whose command is a view's, its pid, destination and
-// socket. Any other process, another ssh among them, is none. A view opened with the session alone
-// as its target, as before VIEW_TARGET, is one still: not seen, it would be opened a second time.
-export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE): LiveView[] {
+// socket, and each tab's shell on a terminal, which keeps its view live between two connections. Any
+// other process, another ssh among them, is none. A view opened with the session alone as its target,
+// as before VIEW_TARGET, is one still: not seen, it would be opened a second time.
+export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE, tabs?: Tabs): LiveView[] {
   const head = `${SSH} -t ${SSH_OPTIONS.join(' ')} `
   const views: LiveView[] = []
+  const ttys = new Map<LiveView, string>()
+  // One shell per terminal and view, the oldest: a child it has just forked shows its command too.
+  const shells = new Map<string, { pid: string; tty: string; dest: string; socket: string }>()
   for (const line of stdout.split('\n')) {
     const m = PS_LINE.exec(line)
-    if (!m || !m[3]!.startsWith(head)) continue
+    if (!m) continue
+    const shell = tabs && /^ttys\d+$/.test(m[2]!) ? launched(m[3]!.trimEnd(), socketShape, tabs) : undefined
+    if (shell) {
+      const tab = `${m[2]!}|${viewKey(shell)}`
+      if (!(Number(shells.get(tab)?.pid) < Number(m[1]))) shells.set(tab, { pid: m[1]!, tty: m[2]!, ...shell })
+    }
+    if (!m[3]!.startsWith(head)) continue
     const rest = /^(\S+) zsh -lc "tmux -L (\S+) attach -t (\S+)"\s*$/.exec(m[3]!.slice(head.length))
     if (!rest || (rest[3] !== VIEW_TARGET && rest[3] !== VIEW_SESSION) || !DEST_SHAPE.test(rest[1]!) || !socketShape.test(rest[2]!)) continue
-    views.push({ pid: m[1]!, dest: rest[1]!, socket: rest[2]! })
+    const view = { pid: m[1]!, dest: rest[1]!, socket: rest[2]! }
+    views.push(view)
+    ttys.set(view, m[2]!)
+  }
+  for (const { pid, tty, dest, socket } of shells.values()) {
+    const held = views.find(view => ttys.get(view) === tty && viewKey(view) === viewKey({ dest, socket }))
+    if (held) Object.assign(held, { pid, ssh: held.pid })
+    else views.push({ pid, dest, socket })
   }
   return views
 }
@@ -524,7 +563,8 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     await logLine($, 'views', 'the process table could not be read: no view is opened or closed')
     return
   }
-  const live = liveViews(String(ps.stdout ?? ''), shape)
+  const tabs = { dir: `${root}/views`, machines }
+  const live = liveViews(String(ps.stdout ?? ''), shape, tabs)
   await sayEnded($, memory, live, new Map(wanted.map(view => [viewKey(view), view.name])))
   const plan = planViews(wanted, live, memory.backoff, now)
   for (const view of plan.reuse) memory.backoff.delete(viewKey(view))
@@ -538,8 +578,8 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     await sayOnce($, memory, `the view of ${view.socket} (${view.name}) on ${view.dest} ended as soon as it opened, ${VIEW_OPENINGS} times${versions ? `: ${versions}, and a client of one cannot attach to the other until that server starts again` : ''}: it is opened no more`)
   }
   for (const view of plan.close) {
-    // The view's ssh ends, and the client with it: the remote session is detached, never ended.
-    const killed = await $.process.run(['kill', '-TERM', view.pid], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+    // The view's tab and ssh end, and the client with them: the remote session is detached, never ended.
+    const killed = await $.process.run(['kill', '-TERM', view.pid, ...(view.ssh === undefined ? [] : [view.ssh])], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
     if (killed?.exitCode === 0) memory.seen?.delete(view.pid)
     await logLine($, 'views', killed?.exitCode === 0
       ? `closed a second view of ${view.socket} on ${view.dest}`
@@ -549,7 +589,7 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   for (const view of plan.check) tried(memory.backoff, viewKey(view), now)
   for (const view of plan.check) {
     try {
-      await checkAndOpen($, root, view, memory, shape)
+      await checkAndOpen($, root, view, memory, shape, tabs)
     } catch (err) {
       await logLine($, 'views', `the view of ${view.socket} on ${view.dest}: ${messageOf(err)}`)
     }
@@ -646,8 +686,8 @@ async function listHomes($: ViewHost, machines: Machines, memory: ViewsMemory, n
 // reach is said, and tried again after its bound. Under the view's lock, so that another session's
 // module opens none at the same time, the process table is read again first: a view another one
 // opened meanwhile is kept, not doubled.
-async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: ViewsMemory, shape: RegExp): Promise<void> {
-  const dir = `${root}/views`
+async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: ViewsMemory, shape: RegExp, tabs: Tabs): Promise<void> {
+  const dir = tabs.dir
   const path = `${dir}/${view.machine}-${view.socket}.sh`
   if (!PATH_SHAPE.test(path)) throw new Error(`the launch file's path ${path} cannot be handed to iTerm2`)
   const made = await $.process.run(['mkdir', '-p', dir], { timeoutMs: PS_TIMEOUT_MS })
@@ -658,7 +698,7 @@ async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: Vie
     const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
     if (!ps || ps.exitCode !== 0) throw new Error('the process table could not be read again')
     const table = String(ps.stdout ?? '')
-    if (liveViews(table, shape).some(live => viewKey(live) === viewKey(view))) return
+    if (liveViews(table, shape, tabs).some(live => viewKey(live) === viewKey(view))) return
     await openChecked($, path, view, localHomeTtys(table), memory)
   }, { tries: 0, staleMs: LOCK_STALE_MS }).catch((err: unknown) => {
     if (taken) throw err

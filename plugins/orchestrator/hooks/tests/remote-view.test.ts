@@ -158,7 +158,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
   expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time} view=#{?@no-view,no,yes}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
-  expect(launchScript('me@minitech', SOCKET, 'Orch: far')).toBe(`#!/bin/sh\nprintf '\\033]0;%s\\007' 'Orch: far'\nexec ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}\n`)
+  expect(launchScript('me@minitech', SOCKET, 'Orch: far')).toBe(`#!/bin/sh\nprintf '\\033]0;%s\\007' 'Orch: far'\nwhile ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}; [ $? -eq 255 ]; do sleep 5; done\n`)
   expect(viewCommand(SOCKET)).not.toMatch(/tmux (?!-L)/)
 })
 
@@ -567,6 +567,29 @@ test('each view that ends is said once with its cause; a second view the module 
   await syncViews(twice.dollar, [row()], memory, { now: NOW + 1000 })
   expect(twice.logged.filter(line => line.includes(', ended: '))).toEqual([])
   expect(twice.logged.filter(line => line.includes(`closed a second view of ${SOCKET}`)).length).toBe(1)
+})
+
+// Seen 2026-12-02: this Mac slept on battery, each view's ssh ended on « Network is unreachable » and took its tab
+// with it; the three opened again at the end of the bar, in another order.
+test('a view whose link is lost keeps its tab, which connects again: its waiting shell is the view, never opened beside', async () => {
+  const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
+  expect(launchScript('izno', SOCKET, 'Orch: far').split('\n')[2]).toBe(`while ${viewArgv('izno', SOCKET).map(w => `'${w}'`).join(' ')}; [ $? -eq 255 ]; do sleep 5; done`)
+  const shell = `600 ttys050 /bin/sh ${path}`
+  const fx = fake({ live: [shell, psLine(601, 'izno', SOCKET)] })
+  const memory = newViewsMemory()
+  await syncViews(fx.dollar, [row()], memory, { now: NOW })
+  fx.world.live = [shell]
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 })
+  expect([checks(fx.runs), opens(fx.runs), kills(fx.runs)]).toEqual([[], [], []])
+  expect(fx.logged.filter(line => line.includes(', ended: '))).toEqual([])
+  // A child the shell has just forked shows the shell's own command until it runs its program: no second tab.
+  fx.world.live = [shell, shell.replace('600 ', '602 ')]
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + 45000 })
+  expect(kills(fx.runs)).toEqual([])
+  // A second tab of the same server is closed whole, its shell with its ssh, so that it connects no more.
+  fx.world.live = [shell, `700 ttys051 /bin/sh ${path}`, psLine(701, 'izno', SOCKET).replace('ttys050', 'ttys051')]
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + 60000 })
+  expect(kills(fx.runs)).toEqual([['kill', '-TERM', '700', '701']])
 })
 
 test('a machine out of reach opens nothing, and is tried again after its bound', async () => {
