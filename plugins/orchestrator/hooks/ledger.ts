@@ -480,6 +480,9 @@ const unsentOf = (agent: string): string => `unsent ${agent}\t`
 const unsentFor = (agent: string, key: string, at: { ready?: string; ended?: string }): string =>
   unsentKey(agent, at.ready ?? (at.ended !== undefined ? `${at.ended} ended` : key))
 
+// That an agent of an ended line was only said left open on records unread: what it holds is still to be said.
+const unreadKey = (pk: string, agent: string): string => `${pk} ended unread ${agent}`
+
 // What is told of a Ready head to an agent of its line, once.
 const readyKey = (pk: string, head: string, agent: string): string => `${pk} ready ${head} ${agent}`
 
@@ -800,7 +803,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     const head = reading.readyHeads.get(key)
     return head === undefined ? [] : everyAgentOf(line).map(agent => readyKey(key, head, agent))
   })
-  const current = new Set([...anomalyKeys, ...reading.ended.flatMap(e => [`${prKey(e.line.repo, e.line.pr)} ended`, ...everyAgentOf(e.line).map(agent => refusedKey(prKey(e.line.repo, e.line.pr), agent))]),
+  const current = new Set([...anomalyKeys, ...reading.ended.flatMap(e => [`${prKey(e.line.repo, e.line.pr)} ended`, ...everyAgentOf(e.line).flatMap(agent => [refusedKey(prKey(e.line.repo, e.line.pr), agent), unreadKey(prKey(e.line.repo, e.line.pr), agent)])]),
     ...[...reading.readyHeads].map(([key, sha]) => `${key} ready ${sha}`), ...readyAgentKeys,
     ...unmergedKeys, ...open.flatMap(pr => [ciFailingKey(prKey(pr.repo, pr.pr), pr), ciGuardKey(prKey(pr.repo, pr.pr), pr)]),
     ...reading.kept.map(line => attendedKey(prKey(line.repo, line.pr)))])
@@ -825,6 +828,8 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     : []
   // The ended lines whose agent's close waits for a later tick: kept out of the archive, and the tick kept running.
   const waiting = new Set<string>()
+  // The agents an end of this tick found holding something: the backstop, which reads the turn's reading, leaves them too.
+  const holding = new Set<string>()
   // One act per agent and tick: an agent done with two pull requests is closed once, both told. The closes run once
   // the wake that says them is delivered (`settle`), on facts read again then; one that fails then is told at the next
   // tick (`owed …` in `told`). Each close keeps what it was said for: the Ready keys and the ended lines to retry.
@@ -913,12 +918,19 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     for (const agent of everyAgentOf(ended.line).filter(name => reading.live.has(name))) {
       const at = await whole()
       if (typeof at === 'string') {
-        // Kept open, its line with it: the backstop below leaves it too, and a later tick reads again.
+        // Kept open, its line with it: the backstop below leaves it too, and a later tick reads again. Its rows may leave it
+        // meanwhile: the merge is held, so that tick asks it done.
+        if (ended.state === 'MERGED') await heldMerge($, pk, agent, true)
         acts.set(agent, { kind: 'later', why: at })
         waiting.add(pk)
-        if (first) said.push(agentLine({ key: pk, what, agent, waits: at }))
+        if (first) {
+          told.add(unreadKey(pk, agent))
+          said.push(agentLine({ key: pk, what, agent, waits: at }))
+        }
         continue
       }
+      // What it holds is said at the first tick that reads it.
+      const untold = told.delete(unreadKey(pk, agent)) || first
       const rows = await otherRowsOf($, agent, at.records)
       // A merge rows held asks the agent done.
       const releasing = ended.state === 'MERGED' && await heldMerge($, pk, agent, rows.length > 0)
@@ -928,14 +940,15 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       // At a merge, a worker done is closed whatever rows name it, which are released; an open pull request of its own keeps it.
       const release = releasing && prs.length === 0 ? rows : undefined
       if (holds.length > 0 && release === undefined) {
-        if (first) said.push(agentLine({ key: pk, what, agent, holds }))
+        holding.add(agent)
+        if (untold) said.push(agentLine({ key: pk, what, agent, holds }))
         continue
       }
       const { act, said: acted } = await actOn(agent, pk, what, { ended: pk, seen: ended.seen, ...(release === undefined ? {} : { release }) })
       // One with rows that is not done yet is told to its orchestrator, and its line kept: closed at the tick it is done.
       if (release !== undefined && act.kind === 'later') {
         waiting.add(pk)
-        if (first) said.push(agentLine(holds.length > 0 ? { key: pk, what, agent, holds } : { key: pk, what, agent, waits: act.why }))
+        if (untold) said.push(agentLine(holds.length > 0 ? { key: pk, what, agent, holds } : { key: pk, what, agent, waits: act.why }))
         continue
       }
       if (act.kind === 'later') waiting.add(pk)
@@ -996,7 +1009,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     if (acts.has(agent) || ours.length === 0) continue
     const row = await closedRowOf($, agent, records)
     if (row === undefined) continue
-    if (!ours.some(tab => tab.idle) || (await otherRowsOf($, agent, records)).length > 0 || reading.kept.some(line => everyAgentOf(line).includes(agent))) {
+    if (!ours.some(tab => tab.idle) || holding.has(agent) || (await otherRowsOf($, agent, records)).length > 0 || reading.kept.some(line => everyAgentOf(line).includes(agent))) {
       backstop = true
       continue
     }
