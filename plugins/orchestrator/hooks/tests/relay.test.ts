@@ -7,14 +7,14 @@
 import { expect, test } from 'claude-code/testing'
 import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, leaveOwnRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, leaveOwnRow, proseNotices, readRemoteRows, standstillLines, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, moveAsked, settle, withdrawAsked } from '../question.ts'
 import { callTodo } from '../todo.ts'
 import { armInboxDue, forgetInboxTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS } from '../remote-row.ts'
+import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, withRemote } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
@@ -1531,6 +1531,29 @@ test('an orchestrator on another account, every send to its coordinator refused,
   // The module alone carried it: the coordinator's model was handed nothing.
   expect([coordinator.sent, prompted]).toEqual([[], []])
   expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt', role: 'orchestrator' })
+})
+
+// Row 704: a prose question and an idle wait of an orchestrator on another machine reached the sender's pane only.
+test('a question an orchestrator wrote in prose, and what its orchestration waits on, reach a coordinator on another machine through its row', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const since = '2026-12-02T15:26:00.000Z'
+  // Its own agents read: none lives on its tab, so none works.
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: `${HOME}/.claude`, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
+    ? { exitCode: 0, stdout: '  501 S+ ttys001\n', stderr: '' }
+    : run(argv, init)
+  sender.files.set(`${HOME}/.claude/claude-orchestrator/store/shown/s-one`, JSON.stringify({
+    prose: [{ at: since, text: 'On merge claude-plugins#816 ?' }],
+    awaits: { since, on: 'Watch the CI run', until: null },
+  }) + '\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
+  const merged = Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))
+  expect(proseNotices(merged).map(one => [one.head.replace(/\(.*\)$/, '()'), one.text])).toEqual([['Not asked with ask — answer in the tab of Orch: belt on IznoServer ()', 'On merge claude-plugins#816 ?']])
+  expect(standstillLines(merged[0]!, [])?.[0]).toMatch(/^Orch: belt · Watch the CI run · no end announced, since /)
 })
 
 test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {

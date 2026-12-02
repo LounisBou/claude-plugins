@@ -724,13 +724,19 @@ async function withShown($: Host<'env' | 'fs'>, id: string, row: SessionRow): Pr
 }
 
 // A write of the session's own shown file, one at a time; `change` answers null to leave it.
-export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, change: (held: Shown) => Shown | null): Promise<void> {
+// An orchestrator's row left for a coordinator on another machine carries it (leaveOwnRow), so a change leaves the row again.
+export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, id: string, change: (held: Shown) => Shown | null): Promise<void> {
+  let changed = false
   await onOwnRow(async () => {
     const path = `${await storeOf($)}/${shownKey(id)}`
     const held = parseShown(String(await $.fs.read(path).catch(() => '')))
     const patch = change(held)
     if (patch) await writeAtomic($, path, JSON.stringify({ ...held, ...patch }) + '\n')
+    changed = patch !== null
   })
+  if (!changed) return
+  const left = await withDeadline(leaveOwnRow($, id), RELAY_BOUND_MS).catch(err => logLine($, 'supervision', `row: ${messageOf(err)}`))
+  if (isDegradedPass(left)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
 }
 
 // One row per live session: every file under the store's sessions directory,
@@ -987,7 +993,7 @@ export function standstillLines(own: SessionRow | null, agents: readonly Pick<Ag
 
 // The questions the listed sessions wrote in prose, the oldest first, each under a head saying where to answer it.
 export function proseNotices(rows: readonly (SessionRow | null)[]): { head: string; text: string }[] {
-  return rows.flatMap(row => (row?.prose ?? []).map(one => ({ at: one.at, head: `${WORDS.prose} ${row?.name ?? 'unnamed'} (${localMinute(one.at)})`, text: one.text })))
+  return rows.flatMap(row => (row?.prose ?? []).map(one => ({ at: one.at, head: `${WORDS.prose} ${row?.name ?? 'unnamed'}${row?.machine ? ` on ${row.machine}` : ''} (${localMinute(one.at)})`, text: one.text })))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     .map(({ head, text }) => ({ head, text }))
 }
@@ -2705,7 +2711,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         pane.gaps ??= new Set()
         fleet = new Map(await Promise.all(supervised.map(async ([key, row]) => {
           const read = await fleetOf($, row, home, store.alive, pane.gaps ?? new Set())
-          const lines = row.role === 'orchestrator' && read.views ? standstillLines(row, read.views) : null
+          // A remote row's sender read its agents: the wait it carries is the one of an orchestration that stands still.
+          const lines = row.role !== 'orchestrator' ? null : read.views ? standstillLines(row, read.views) : row.machine ? standstillLines(row, []) : null
           if (lines !== null) still.set(key, lines)
           return [key, fleetText(read)] as const
         })))
@@ -3774,8 +3781,9 @@ async function pullRequestsOf($: Host<'env' | 'fs'>, sessionId: string, row: Ses
 // the host has at that instant. A coordinator on this machine reads the store itself.
 export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string): Promise<void> {
   const store = await storeOf($)
-  const read = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))
-  if (read?.role !== 'orchestrator') return
+  const stored = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))
+  if (stored?.role !== 'orchestrator') return
+  const read = await withShown($, sessionId, stored)
   if ((await coordinatorAddress($))?.local) return
   const prs = await pullRequestsOf($, sessionId, read)
   const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
@@ -3785,7 +3793,11 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
   // The reading is the one of this instant: its stamp is now, not the last measure's.
   const measured = { ...read, updated_at: new Date().toISOString(), ...(fill ? { context_tokens: fill.tokens, context_percent: fill.percent, window: fill.window } : {}) }
   // The home server it runs in travels too: the coordinator's machine opens its view (remote-view.ts).
-  const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')))
+  // What it waits on while none of its agents works: the receiver says an orchestration stands still on it, so an
+  // agent busy or not read (a list that did not finish) leaves it out; its questions in prose travel all the same.
+  const standing = fleet.views !== undefined && !fleet.views.some(agent => agent.status === 'busy')
+  const shown = { ...(read.prose ? { prose: read.prose } : {}), ...(standing && read.awaits ? { awaits: read.awaits } : {}) }
+  const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')), shown)
   if (row) await leaveRow($, row)
 }
 
