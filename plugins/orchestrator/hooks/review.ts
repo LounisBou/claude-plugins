@@ -165,17 +165,24 @@ async function writeRow($: Held, input: Record<string, unknown>, target: RowTarg
   return { line: said, ok: true }
 }
 
-// What the round knows and the verdict's line does not: its pull requests, and each point set aside by its severity
-// (dispatch-record.sh facts). A failure is a log line, never the verdict's.
+// What the round knows and the verdict's line does not: its pull requests, and each point kept or set aside by its
+// severity, the one given, else the one of the findings index line at its file and line (dispatch-record.sh facts).
+// A failure is a log line, never the verdict's.
 async function writeFacts($: Held, input: Record<string, unknown>, target: RowTarget, call: Record<string, unknown>, sha: string, env: Record<string, string>): Promise<void> {
   const repo = await repositoryOf($, text(input['repo']), text(input['dir']) || text(input['cwd']) || undefined)
   const companions = Array.isArray(input['companions']) ? (input['companions'] as Record<string, unknown>[]) : []
   const refs = [...(repo === null ? [] : [`${repo}#${Number(call['pr'])}`]), ...companions.map(c => `${text(c['repo'])}#${Number(c['pr'])}`)]
-  const asides = itemsOf(input['set_asides'], 'set_asides')
+  const index = target.findings === '' ? null : await $.fs.read(target.findings).then(String, () => null)
+  if (target.findings !== '' && index === null) await logLine($, 'review', `findings index not read: ${target.findings}`)
+  const severities = (name: 'kept' | 'set_asides'): string[] => {
+    const items = itemsOf(input[name], name)
+    return typeof items === 'string' ? [] : items.map(item => item.severity ?? severityAt(index, item.file, item.line) ?? 'unknown')
+  }
   const argv = [
     'bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'facts', target.record, String(target.row), '--head', sha,
     ...refs.flatMap(ref => ['--pr', ref]),
-    ...(typeof asides === 'string' ? [] : asides.flatMap(aside => ['--set-aside', aside.severity ?? 'unknown'])),
+    ...severities('kept').flatMap(severity => ['--kept', severity]),
+    ...severities('set_asides').flatMap(severity => ['--set-aside', severity]),
   ]
   const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS })
   if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `dispatch-record.sh exited ${run.exitCode}`)
@@ -280,6 +287,11 @@ function indexFinding(line: string): { severity: string; file: string; line: num
 }
 
 type Decided = ReturnType<typeof findingsOf>[number]
+
+// The severity of the index line at a file and line, undefined when none names them.
+function severityAt(index: string | null, file: string | null, line: number | null): string | undefined {
+  return (index ?? '').split('\n').map(indexFinding).find(found => found !== undefined && found.file === file && found.line === line)?.severity
+}
 
 // Each decision with the id and lens of the index line it names, matched by file and line, then by
 // severity when several share them; each line names one decision. A decision with no file and line,

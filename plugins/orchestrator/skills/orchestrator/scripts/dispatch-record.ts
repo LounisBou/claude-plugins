@@ -16,7 +16,7 @@ import { orchestratorRoots } from '../../../core/roots.ts'
 import { claimOwner, createOnly, firstLineOf, readText, releaseOwner, update } from '../../../core/store.ts'
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 import { goalsFileOf, ownerFileOf, planNotePath } from './lib/record-paths.ts'
-import { countFindings, laneOf, linesOutsideTests, objects, overPrs, SEVERITIES, yieldLines, type Lane } from './lib/yield.ts'
+import { laneOf, linesOutsideTests, objects, overPrs, SEVERITIES, yieldLines, type Lane } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
 import { archiveOf, everyAgentOf, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
@@ -527,7 +527,7 @@ function reviewedOf(ctx: Context, repo: string, pr: number): boolean | null {
   }))
 }
 
-/** A pull request's lines outside tests, read on the forge, and its lane, from its plan's note (review.ts), else its size and its review records. */
+/** A pull request's lines outside tests, read on the forge, and its lane, from its plan's note (review.ts), else its size when it left unreviewed. */
 async function prFacts(ctx: Context, ref: string): Promise<{ pr: string; lines: number | null; lane: Lane | null }> {
   const { repo, pr } = parsePrRef(ref) ?? die(ctx, `${ctx.cmd}: a pull request <owner/name>#<n> is required, got: ${ref}`)
   const read = await ctx.deps.run(
@@ -536,7 +536,7 @@ async function prFacts(ctx: Context, ref: string): Promise<{ pr: string; lines: 
   )
   const lines = read.status === 0 ? linesOutsideTests(read.stdout) : null
   const planned = field(jsonOf(planNotePath(stateRoot(ctx.deps.env), repo, pr)), 'rounds')
-  return { pr: ref, lines, lane: laneOf(typeof planned === 'number' ? planned : undefined, lines, reviewedOf(ctx, repo, pr) === true) }
+  return { pr: ref, lines, lane: laneOf(typeof planned === 'number' ? planned : undefined, lines, reviewedOf(ctx, repo, pr)) }
 }
 
 /** Reads each pull request and keeps it on the row, with the row's lines and lane over all of them. */
@@ -558,26 +558,29 @@ async function keepPrs(ctx: Context, id: string, refs: readonly string[]): Promi
 }
 
 /**
- * The pull requests of a row being closed: those a review named (`facts`, `surface`) and those the
- * ledger says its agent worked on; with neither, those its closing words name.
+ * The pull requests of a row being closed: those a review named (`facts`, `surface`); with none, those the ledger
+ * says its agent worked on, when that agent is on no other row; with none, those the closing words say merged.
+ * Never the one its defect came from. A row none of these names keeps its lines unknown.
  */
 function rowPrs(ctx: Context, row: Row, words: string): string[] {
   const lines = [ctx.record, archiveOf(ctx.record)].flatMap(path => ledgerLines(fileText(path) ?? ''))
-  const surfacePr = field(row['surface'], 'pr')
-  const agent = typeof row['agent'] === 'string' ? row['agent'] : ''
-  const linked = [
-    ...objects(row['prs']).map(pr => String(pr['pr'])),
-    ...(typeof surfacePr === 'string' && surfacePr !== '' ? [surfacePr] : []),
-    ...(agent === '' ? [] : lines.filter(line => everyAgentOf(line).includes(agent)).map(line => prKey(line.repo, line.pr))),
-  ]
+  const source = String(field(row['from'], 'pr') ?? '').toLowerCase()
+  const notSource = (refs: readonly string[]): string[] => refs.filter(ref => ref.toLowerCase() !== source)
   // A reference by the repository's name alone takes its owner from the ledger.
-  const named = linked.length > 0 ? [] : prRefsOf(words).flatMap(ref => {
+  const full = (ref: string): string[] => {
     if (parsePrRef(ref) !== undefined) return [ref]
     const [name = '', number = ''] = ref.split('#')
     const line = lines.find(l => l.repo.split('/')[1]?.toLowerCase() === name.toLowerCase())
     return line === undefined ? [] : [`${line.repo}#${number}`]
-  })
-  return [...new Map([...linked, ...named].map(ref => [ref.toLowerCase(), ref])).values()]
+  }
+  const surfacePr = field(row['surface'], 'pr')
+  let found = notSource([...objects(row['prs']).map(pr => String(pr['pr'])), ...(typeof surfacePr === 'string' && surfacePr !== '' ? [surfacePr] : [])])
+  const agent = typeof row['agent'] === 'string' ? row['agent'] : ''
+  if (found.length === 0 && agent !== '' && readRows(ctx).filter(r => r['agent'] === agent).length === 1) {
+    found = notSource(lines.filter(line => everyAgentOf(line).includes(agent)).map(line => prKey(line.repo, line.pr)))
+  }
+  if (found.length === 0) found = notSource(prRefsOf(words).filter(ref => words.includes(`${ref} merged`)).flatMap(full))
+  return [...new Map(found.map(ref => [ref.toLowerCase(), ref])).values()]
 }
 
 /** `--from`: the pull request a defect came from, with whether it left unreviewed, or `none`. */
@@ -587,21 +590,29 @@ async function fromOf(ctx: Context, ref: string): Promise<unknown> {
   return { ...await prFacts(ctx, ref), reviewed: reviewedOf(ctx, parsed.repo, parsed.pr) }
 }
 
-/** `facts`: what a review round knows that its verdict does not say: its pull requests and the points set aside, by severity. */
+/** `facts`: what a review round knows that its verdict does not say: its pull requests, and what it kept and set aside, by severity. */
 async function facts(ctx: Context, id: string, args: readonly string[]): Promise<void> {
-  const found = options(ctx, 'facts', args, ['--head', '--pr', '--set-aside'])
+  const found = options(ctx, 'facts', args, ['--head', '--pr', '--kept', '--set-aside'])
   const head = last(found, '--head')
   const refs = found.filter(([flag]) => flag === '--pr').map(([, value]) => value)
-  const aside: Record<string, number> = {}
-  for (const [flag, value] of found) {
-    if (flag !== '--set-aside') continue
-    if (![...SEVERITIES, 'unknown'].includes(value)) die(ctx, `facts: --set-aside is ${SEVERITIES.join(', ')} or unknown, got: ${value}`)
-    aside[value] = (aside[value] ?? 0) + 1
+  const counted = (name: string): Record<string, number> => {
+    const counts: Record<string, number> = {}
+    for (const [flag, value] of found) {
+      if (flag !== name) continue
+      if (!SEVERITIES.some(severity => severity === value)) die(ctx, `facts: ${name} is ${SEVERITIES.join(', ')}, got: ${value}`)
+      counts[value] = (counts[value] ?? 0) + 1
+    }
+    return counts
   }
+  const kept = counted('--kept')
+  const aside = counted('--set-aside')
   rewrite(ctx, id, row => {
     // The reading the verdict just wrote: the last one of that head.
     const read = objects(row['reads']).findLast(r => r['head'] === head)
-    if (read !== undefined) read['set_aside'] = aside
+    if (read === undefined) return
+    // A fail that names nothing kept says nothing of what it found; a pass or an acceptance keeps nothing.
+    read['kept'] = read['result'] === 'fail' && Object.keys(kept).length === 0 ? null : kept
+    read['set_aside'] = aside
   })
   await keepPrs(ctx, id, refs)
 }
@@ -702,12 +713,9 @@ function verdict(ctx: Context, id: string, args: readonly string[]): void {
   const replaced = reviewed && !(reviewedHead.length >= 7 && sameCommit(ctx, reviewedHead, head))
   if (unreviewed && !reviewed) warn(ctx, `verdict: row ${id} has no review recorded: recording the verdict anyway`)
   const at = stamp(ctx)
-  const index = findings === '' ? undefined : fileText(findings)
   rewrite(ctx, id, r => {
-    // One reading per index (a round's), else per head: a verdict written again replaces it.
-    const key = (read: Row): unknown => read['index'] ?? read['head']
-    const read: Row = { head, result, index: findings === '' ? null : findings, found: index === undefined ? null : countFindings(index), at }
-    r['reads'] = [...objects(r['reads']).filter(held => key(held) !== key(read)), read]
+    // One reading per verdict, never replaced: `facts` completes it.
+    r['reads'] = [...objects(r['reads']), { head, result, index: findings === '' ? null : findings, at }]
     const held = field(r, 'review')
     const object = typeof held === 'object' && held !== null && !Array.isArray(held) ? (held as Row) : {}
     // The review of another head is replaced whole: its correction round answered that head, not this one.
@@ -733,6 +741,8 @@ function fixed(ctx: Context, id: string, args: readonly string[]): void {
   const at = stamp(ctx)
   rewrite(ctx, id, r => {
     r['rounds'] = asNumber(r['rounds']) + 1
+    // The rounds that are corrections, no review reading owed for them.
+    r['fixes'] = asNumber(r['fixes']) + 1
     const reviewed = field(r, 'review')
     const object = typeof reviewed === 'object' && reviewed !== null && !Array.isArray(reviewed) ? (reviewed as Row) : {}
     object['fixed'] = { head, at }

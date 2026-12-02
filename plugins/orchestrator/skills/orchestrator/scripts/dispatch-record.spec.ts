@@ -762,39 +762,95 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
   const state = join(dir, 'state')
   mkdirSync(join(state, 'quota'), { recursive: true })
   const reset = 1_800_000_000
-  writeFileSync(join(state, 'quota', 'a.json'), JSON.stringify({ version: 1, account: 'a', config: join(dir, 'cfg'), seven_day: { used_percentage: 40, resets_at: reset }, at: '2026-11-08T10:00:00Z' }))
-  // The forge: each pull request's files, a test file among them.
-  const listings: Record<string, string> = { 7: '250\t10\tsrc/a.ts\n900\t0\tsrc/a.test.ts\n', 3: '5\t1\tsrc/b.ts\n' }
-  const base = deps()
-  const d: Deps & World = { ...base, run: async argv => (argv[1] === 'api' ? ok(listings[/pulls\/(\d+)\//.exec(argv[3] ?? '')?.[1] ?? ''] ?? '') : base.run(argv)) }
-  await cli(['open', r, '--class', 'feature', '--tier', 'standard'], d)
-  assert.deepEqual((rows()[0]?.['spend'] as Record<string, unknown>)['quotas'], [{ plan: join(dir, 'cfg'), seven_day: { used_percentage: 40, resets_at: reset }, read_at: '2026-11-08T10:00:00Z' }])
-
-  const index = join(dir, 'review-7-r1-index.md')
-  writeFileSync(index, '# Review\n1. [critical] a.ts:1 — x\n2. [important] a.ts:2 — y\n3. [minor, to rule] a.ts:3 — z\nprose naming [critical]\n')
-  await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'fail', '--words', 'two', '--findings', index, '--reviewed'], d)
+  const quota = (used: number): void => writeFileSync(join(state, 'quota', 'a.json'), JSON.stringify({ version: 1, account: 'a', config: join(dir, 'cfg'), seven_day: { used_percentage: used, resets_at: reset }, at: '2026-11-08T10:00:00Z' }))
+  // The forge: each pull request's files, a test file among them; #5 is a read that fails.
+  const listings: Record<string, string> = { 3: '5\t1\tsrc/b.ts\n', 4: '2\t0\tsrc/c.ts\n', 5: '8\t0\tsrc/d.ts\n', 7: '250\t10\tsrc/a.ts\n900\t0\tsrc/a.test.ts\n', 99: '' }
+  const down = new Set(['5'])
+  const forge = (base: Deps & World): Deps & World => ({ ...base, run: async argv => {
+    if (argv[1] !== 'api') return base.run(argv)
+    const pr = /pulls\/(\d+)\//.exec(argv[3] ?? '')?.[1] ?? ''
+    return { ...ok(listings[pr] ?? ''), status: down.has(pr) ? 1 : 0 }
+  } })
+  const d = forge(deps())
+  // github's records: a review of #4, none of #3 or #7.
+  const records = join(dir, 'cfg', 'pr-records', 'o', 'r', 'f'.repeat(40))
+  mkdirSync(records, { recursive: true })
+  writeFileSync(join(records, 'review.x.json'), JSON.stringify({ v: 1, repo: 'o/r', pr: 4, head: 'f'.repeat(40), kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's', at: '2026-11-08T10:00:00Z' }))
   mkdirSync(join(state, 'yield-plans'), { recursive: true })
   writeFileSync(join(state, 'yield-plans', 'o_r-pr7.json'), '{"v":1,"repo":"o/r","pr":7,"rounds":1}')
-  assert.equal(await cli(['facts', r, '1', '--head', 'abc1234', '--pr', 'o/r#7', '--set-aside', 'important'], d), '0||')
-  const first = rows()[0] ?? {}
-  assert.deepEqual(first['reads'], [{ head: 'abc1234', result: 'fail', index, found: { critical: 1, important: 1, minor: 1 }, at: '2026-11-08T10:11:12Z', set_aside: { important: 1 } }])
-  assert.deepEqual([first['prs'], first['lines'], first['lane']], [[{ pr: 'o/r#7', lines: 260, lane: 'one-pass' }], 260, 'one-pass'])
-  await cli(['close', r, '1', '--verdict', 'merged'], d)
+  const row = (id: number): Record<string, unknown> => rows().find(r => r['id'] === id) ?? {}
+  const open = (klass: string): Promise<string> => cli(['open', r, '--class', klass, '--tier', 'standard'], d)
 
-  // A defect from a pull request no record reviewed, closed on words naming its own, small and with no plan.
-  mkdirSync(join(dir, 'cfg', 'pr-records', 'o', 'r', 'f'.repeat(40)), { recursive: true })
-  await cli(['pr', r, 'o/r#3', '--waiting', 'CI'], d)
-  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
-  assert.match(await cli(['close', r, '2', '--verdict', 'fixed by r#3'], d), /close: row 2 does not say where its defect came from/)
-  assert.equal(await cli(['close', r, '2', '--verdict', 'fixed by r#3', '--from', 'o/r#7'], d), '0||')
-  const second = rows().find(row => row['id'] === 2) ?? {}
-  assert.deepEqual([second['lane'], second['lines'], second['from']], ['light', 6, { pr: 'o/r#7', lines: 260, lane: 'one-pass', reviewed: false }])
+  // Row 1: the spend of the dispatch, not of the opening, two rounds read, a cost, and a close the forge does not answer.
+  quota(40)
+  await open('feature')
+  quota(55)
+  await cli(['agent', r, '1', 'Work: a'], d)
+  await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'fail', '--words', 'two', '--findings', '/b/r1.md', '--reviewed'], d)
+  assert.equal(await cli(['facts', r, '1', '--head', 'abc1234', '--pr', 'o/r#7', '--kept', 'critical', '--kept', 'important', '--set-aside', 'important'], d), '0||')
+  await cli(['fixed', r, '1', '--head', 'def5678'], d)
+  await cli(['verdict', r, '1', '--head', 'def5678', '--result', 'pass', '--words', 'clean', '--reviewed'], d)
+  await cli(['facts', r, '1', '--head', 'def5678', '--pr', 'o/r#7'], d)
+  await cli(['cost', r, '1', '--session', 's1'], d)
+  down.add('7')
+  await cli(['close', r, '1', '--verdict', 'done'], d)
+  down.delete('7')
+  assert.deepEqual([row(1)['prs'], row(1)['lines'], row(1)['lane']], [[{ pr: 'o/r#7', lines: 260, lane: 'one-pass' }], 260, 'one-pass'])
+  assert.deepEqual((row(1)['reads'] as Record<string, unknown>[]).map(read => [read['head'], read['kept'], read['set_aside']]),
+    [['abc1234', { critical: 1, important: 1 }, { important: 1 }], ['def5678', {}, {}]])
 
-  assert.deepEqual((await cli(['yield', r, '--since', '2026-11-01'], d)).split('\n').slice(3), [
-    '| defect | light | 1 | 1 | 0 (1/1) | 6 (1/1) | - | - | - | 0 | 40 (1/1) |',
-    '| feature | one-pass | 1 | 1 | 0 (1/1) | 260 (1/1) | 1/1/1 (1/1) | 1 | - | 1 | 40 (1/1) |',
-    'escape: row 2 from o/r#7 (lane one-pass, left unreviewed)',
-    'not counted, of 2: no lane 0, no lines 0, reviewed with no findings count 0, no cost 2, no spend 0',
+  // Row 2: a small pull request a record reviewed with no plan noted has no lane.
+  await open('study')
+  await cli(['surface', r, '2', '--ui', 'o/r#4'], d)
+  await cli(['close', r, '2', '--verdict', 'done'], d)
+  assert.deepEqual([row(2)['lines'], row(2)['lane']], [2, null])
+
+  // Row 3: a defect whose pull request the ledger names by its agent, opened after the period, from #7.
+  const later = forge({ ...deps(), now: () => new Date('2026-12-01T00:00:00Z') })
+  await cli(['open', r, '--class', 'defect', '--tier', 'light'], later)
+  await cli(['agent', r, '3', 'Work: b'], later)
+  await cli(['pr', r, 'o/r#3', '--working', 'Work: b'], later)
+  assert.match(await cli(['close', r, '3', '--verdict', 'fixed'], later), /close: row 3 does not say where its defect came from/)
+  assert.equal(await cli(['close', r, '3', '--verdict', 'fixed', '--from', 'o/r#7'], later), '0||')
+  assert.deepEqual([row(3)['lane'], row(3)['lines'], row(3)['from']], ['light', 6, { pr: 'o/r#7', lines: 260, lane: 'one-pass', reviewed: false }])
+
+  // Row 4: marked escaped, a fail naming nothing kept, and a forge read that fails.
+  await open('chore')
+  await cli(['escaped', r, '4'], d)
+  await cli(['round', r, '4'], d)
+  await cli(['verdict', r, '4', '--head', 'abc1234', '--result', 'fail', '--words', 'x', '--reviewed'], d)
+  await cli(['facts', r, '4', '--head', 'abc1234', '--pr', 'o/r#5'], d)
+  assert.deepEqual([row(4)['lines'], (row(4)['reads'] as Record<string, unknown>[])[0]?.['kept']], [null, null])
+
+  // Row 5: only the words that say merged name its pull request; two rounds counted, one read.
+  await open('docs')
+  await cli(['round', r, '5'], d)
+  await cli(['round', r, '5'], d)
+  await cli(['verdict', r, '5', '--head', 'abc1234', '--result', 'pass', '--words', 'clean', '--reviewed'], d)
+  await cli(['facts', r, '5', '--head', 'abc1234'], d)
+  await cli(['pr', r, 'o/r#7', '--waiting', 'CI'], d)
+  await cli(['close', r, '5', '--verdict', 'seen o/r#4, r#7 merged'], d)
+  assert.deepEqual((row(5)['prs'] as Record<string, unknown>[]).map(pr => pr['pr']), ['o/r#7'])
+
+  // Row 6: an agent on two rows lends neither its pull requests; a defect from a pull request no row carries.
+  await open('defect')
+  await cli(['agent', r, '6', 'Work: b'], d)
+  await cli(['close', r, '6', '--verdict', 'done', '--from', 'o/r#99'], d)
+  await open('fix')
+  await cli(['close', r, '7', '--verdict', 'done'], d)
+  assert.equal(row(6)['prs'], undefined)
+
+  const table = (await cli(['yield', r, '--until', '2026-11-30'], d)).split('\n')
+  assert.deepEqual(table.slice(3), [
+    '| chore | ? | 1 | 0 | 1 (1/1) | - | - | - | - | 1 | 55 (1/1) |',
+    '| defect | ? | 1 | 1 | 0 (1/1) | - | - | - | - | 0 | 55 (1/1) |',
+    '| docs | one-pass | 1 | 1 | 2 (1/1) | 260 (1/1) | - | - | - | 0 | 55 (1/1) |',
+    '| feature | one-pass | 1 | 1 | 1 (1/1) | 260 (1/1) | 1/1/0 (1/1) | 1 | 0.5 (1/1) | 1 | 55 (1/1) |',
+    '| fix | ? | 1 | 1 | 0 (1/1) | - | - | - | - | 0 | 55 (1/1) |',
+    '| study | ? | 1 | 1 | 0 (1/1) | 2 (1/1) | - | - | - | 0 | 55 (1/1) |',
+    'escape: row 3 from o/r#7 (lane one-pass, left unreviewed), on row 1',
+    'escape: row 6 from o/r#99 (lane light, left unreviewed), on no row',
+    'not counted, of 6: no lane 4, no lines 3, reviewed with partial or no findings 2, no cost 5, no spend 0, closed defects with no origin 1',
     '|',
   ])
   assert.match(await cli(['yield', r, '--since', 'May'], d), /--since takes a date/)

@@ -2,14 +2,16 @@
 // `dispatch-record.sh yield` prints. Pure: dispatch-record.ts reads the files and runs the commands.
 //
 // A row carries, each written at a step of its own: `spend` (the accounts' quotas at its dispatch),
-// `reads` (one per review index: the findings it lists by severity, the points set aside), `prs`,
-// `lines` and `lane` (its pull requests, their lines outside tests and the lane the readiness contract
-// puts them in), `from` (a defect row: the pull request the defect came from, or `none`).
+// `reads` (one per verdict, with what it kept and set aside by severity), `fixes` (its correction
+// rounds), `prs`, `lines` and `lane` (its pull requests, their lines outside tests and the lane the
+// readiness contract puts them in), `from` (a defect row: the pull request the defect came from, or `none`).
+import { isDefectClass } from '../../../../core/pr-ledger.ts'
 import { LIGHT_LINES, READINESS_CONTRACT } from '../../../../core/readiness.ts'
 
 type Row = Record<string, unknown>
 
-export const SEVERITIES = ['critical', 'important', 'minor'] as const
+// A finding's severity as a review states it, or `unknown` when nothing states it.
+export const SEVERITIES = ['critical', 'important', 'minor', 'unknown'] as const
 export type Counts = Record<(typeof SEVERITIES)[number], number>
 
 export const LANES = ['light', 'one-pass', 'full'] as const
@@ -18,13 +20,6 @@ export type Lane = (typeof LANES)[number]
 const object = (value: unknown): Row => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Row) : {})
 export const objects = (value: unknown): Row[] => (Array.isArray(value) ? value.map(object) : [])
 const numberOf = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined)
-
-/** The findings a review index lists, one numbered line each (`<n>. [severity] …`), by severity. */
-export function countFindings(index: string): Counts {
-  const counts: Counts = { critical: 0, important: 0, minor: 0 }
-  for (const match of index.matchAll(/^\s*\d+\.\s*\[(critical|important|minor)\b/gim)) counts[match[1]!.toLowerCase() as keyof Counts]++
-  return counts
-}
 
 const APART = READINESS_CONTRACT.light.apart.map(pattern => new RegExp(pattern))
 
@@ -40,14 +35,13 @@ export function linesOutsideTests(listing: string): number | null {
 }
 
 /**
- * The lane of a pull request: its plan's review rounds when it has a plan, else its size; null when neither says. A
- * small one a review record names, with no plan noted, had a plan this machine did not note: unknown, never light.
+ * The lane of a pull request: its noted plan's review rounds, else its size when no review record names it. Null when
+ * nothing says it: no line count, records unread, or a reviewed one with no plan noted here.
  */
-export function laneOf(planRounds: number | undefined, lines: number | null, reviewed: boolean): Lane | null {
+export function laneOf(planRounds: number | undefined, lines: number | null, reviewed: boolean | null): Lane | null {
   if (planRounds !== undefined) return planRounds === 1 ? 'one-pass' : 'full'
-  if (lines === null) return null
-  if (lines > LIGHT_LINES) return 'full'
-  return reviewed ? null : 'light'
+  if (lines === null || reviewed !== false) return null
+  return lines <= LIGHT_LINES ? 'light' : 'full'
 }
 
 /** A row's lines and lane over its pull requests: the sum and the heaviest, each null when one is unknown. */
@@ -82,47 +76,87 @@ const sevenDayOf = (row: Row): number | undefined => {
   return numberOf(object(own?.['seven_day'])['used_percentage'])
 }
 
-const findingsOf = (rows: readonly Row[]): string => {
-  const counted = rows.filter(row => objects(row['reads']).some(read => read['found'] !== null && read['found'] !== undefined))
+const isStated = (value: unknown): boolean => typeof value === 'object' && value !== null
+
+/**
+ * What a reviewed row kept and set aside, from the last full reading of each head; undefined when a round of it has
+ * none: a head with no full reading, or fewer readings than the rounds it counted outside its corrections.
+ */
+export function readingsOf(row: Row): { kept: Counts; aside: number } | undefined {
+  const reads = objects(row['reads'])
+  const rounds = (numberOf(row['rounds']) ?? 0) - (numberOf(row['fixes']) ?? 0)
+  if (reads.length === 0 || reads.length < rounds) return undefined
+  const full = new Map<unknown, Row>()
+  for (const read of reads) if (isStated(read['kept']) && isStated(read['set_aside'])) full.set(read['head'], read)
+  if (reads.some(read => !full.has(read['head']))) return undefined
+  const kept: Counts = { critical: 0, important: 0, minor: 0, unknown: 0 }
+  let aside = 0
+  for (const read of full.values()) {
+    for (const s of SEVERITIES) kept[s] += numberOf(object(read['kept'])[s]) ?? 0
+    aside += Object.values(object(read['set_aside'])).reduce<number>((a, b) => a + (numberOf(b) ?? 0), 0)
+  }
+  return { kept, aside }
+}
+
+const isReviewed = (row: Row): boolean => (numberOf(row['rounds']) ?? 0) > 0 || objects(row['reads']).length > 0
+
+/** The `critical/important/minor | set aside` cells of a group, over its rows whose rounds are all read. */
+const findingsCells = (rows: readonly Row[]): string => {
+  const counted = rows.flatMap(row => readingsOf(row) ?? [])
   if (counted.length === 0) return '- | -'
-  const reads = counted.flatMap(row => objects(row['reads']))
-  const found = SEVERITIES.map(s => reads.reduce((n, read) => n + (numberOf(object(read['found'])[s]) ?? 0), 0))
-  const aside = reads.reduce((n, read) => n + Object.values(object(read['set_aside'])).reduce<number>((a, b) => a + (numberOf(b) ?? 0), 0), 0)
-  return `${found.join('/')} (${counted.length}/${rows.length}) | ${aside}`
+  const sum = (s: keyof Counts): number => counted.reduce((n, c) => n + c.kept[s], 0)
+  const unknown = sum('unknown')
+  return `${sum('critical')}/${sum('important')}/${sum('minor')}${unknown > 0 ? ` +${unknown} unknown` : ''} (${counted.length}/${rows.length}) | ${counted.reduce((n, c) => n + c.aside, 0)}`
+}
+
+const fromPr = (row: Row): string | undefined => {
+  const pr = object(row['from'])['pr']
+  return typeof pr === 'string' ? pr : undefined
+}
+
+/** The one row that delivered a pull request: of those naming it, one whose review was read there, else the first. */
+function deliveredBy(all: readonly Row[], ref: string, defect: Row): Row | undefined {
+  const naming = all.filter(row => row !== defect && fromPr(row)?.toLowerCase() !== ref.toLowerCase() && namesPr(row, ref))
+  return naming.find(row => objects(row['reads']).length > 0) ?? naming[0]
 }
 
 /**
  * The yield table of the rows opened from `since` on and before `until` (ISO prefixes, '' for no
- * bound), one line per class and lane, then each escape and what could not be counted.
+ * bound), one line per class and lane, then each escape and what could not be counted. A defect row
+ * counts against the row that delivered its source, whenever the defect itself was opened.
  */
 export function yieldLines(all: readonly Row[], since: string, until: string): string[] {
-  const rows = all.filter(row => {
+  const inPeriod = (row: Row): boolean => {
     const opened = String(row['opened'] ?? '')
     return opened >= since && (until === '' || opened < until)
-  })
-  const escapes = rows.filter(row => typeof object(row['from'])['pr'] === 'string')
-  // A row's review let a defect through when it is marked so, or a defect row names its pull request.
-  const escaped = new Set(rows.filter(row => row['escaped'] === true))
-  for (const defect of escapes) {
-    const ref = String(object(defect['from'])['pr'])
-    for (const row of rows) if (row !== defect && namesPr(row, ref)) escaped.add(row)
   }
+  const rows = all.filter(inPeriod)
+  const named = new Map<Row, number>()
+  const escapeLines: string[] = []
+  for (const defect of all) {
+    const ref = fromPr(defect)
+    if (ref === undefined) continue
+    const source = deliveredBy(all, ref, defect)
+    if (source === undefined ? !inPeriod(defect) : !inPeriod(source)) continue
+    if (source !== undefined) named.set(source, (named.get(source) ?? 0) + 1)
+    const from = object(defect['from'])
+    const reviewed = from['reviewed'] === true ? 'reviewed' : from['reviewed'] === false ? 'left unreviewed' : 'review unknown'
+    escapeLines.push(`escape: row ${String(defect['id'])} from ${ref} (lane ${String(from['lane'] ?? '?')}, ${reviewed}), on ${source === undefined ? 'no row' : `row ${String(source['id'])}`}`)
+  }
+  // A row marked `escaped` with no defect row naming its pull request is one escape.
+  const escapesOf = (row: Row): number => named.get(row) ?? (row['escaped'] === true ? 1 : 0)
   const keyOf = (row: Row): string => `${String(row['class'])} | ${String(row['lane'] ?? '?')}`
   const out = [
-    `yield of ${rows.length} rows opened ${since ? `since ${since}` : 'from the first'}${until ? ` before ${until}` : ''}; rounds, lines, cost and 7d % are means, findings, set aside and escapes totals; (n/m): rows that say it, of the group's`,
+    `yield of ${rows.length} rows opened ${since ? `since ${since}` : 'from the first'}${until ? ` before ${until}` : ''}; rounds, lines, cost and 7d % are means, findings (kept), set aside and escapes totals; (n/m): rows that say it, of the group's`,
     '| class | lane | rows | closed | rounds | lines | critical/important/minor | set aside | cost USD | escapes | 7d % at dispatch |',
     '|---|---|---|---|---|---|---|---|---|---|---|',
   ]
   for (const key of [...new Set(rows.map(keyOf))].sort()) {
     const group = rows.filter(row => keyOf(row) === key)
-    out.push(`| ${key} | ${group.length} | ${group.filter(row => row['state'] === 'closed').length} | ${averaged(group.map(row => numberOf(row['rounds'])))} | ${averaged(group.map(row => numberOf(row['lines'])), 0)} | ${findingsOf(group)} | ${averaged(group.map(costOf), 2)} | ${group.filter(row => escaped.has(row)).length} | ${averaged(group.map(sevenDayOf), 0)} |`)
-  }
-  for (const defect of escapes) {
-    const from = object(defect['from'])
-    const reviewed = from['reviewed'] === true ? 'reviewed' : from['reviewed'] === false ? 'left unreviewed' : 'review unknown'
-    out.push(`escape: row ${String(defect['id'])} from ${String(from['pr'])} (lane ${String(from['lane'] ?? '?')}, ${reviewed})`)
+    out.push(`| ${key} | ${group.length} | ${group.filter(row => row['state'] === 'closed').length} | ${averaged(group.map(row => numberOf(row['rounds'])))} | ${averaged(group.map(row => numberOf(row['lines'])), 0)} | ${findingsCells(group)} | ${averaged(group.map(costOf), 2)} | ${group.reduce((n, row) => n + escapesOf(row), 0)} | ${averaged(group.map(sevenDayOf), 0)} |`)
   }
   const without = (test: (row: Row) => boolean): number => rows.filter(test).length
-  out.push(`not counted, of ${rows.length}: no lane ${without(row => typeof row['lane'] !== 'string')}, no lines ${without(row => numberOf(row['lines']) === undefined)}, reviewed with no findings count ${without(row => (numberOf(row['rounds']) ?? 0) > 0 && objects(row['reads']).every(read => !read['found']))}, no cost ${without(row => costOf(row) === undefined)}, no spend ${without(row => sevenDayOf(row) === undefined)}`)
+  out.push(...escapeLines)
+  out.push(`not counted, of ${rows.length}: no lane ${without(row => typeof row['lane'] !== 'string')}, no lines ${without(row => numberOf(row['lines']) === undefined)}, reviewed with partial or no findings ${without(row => isReviewed(row) && readingsOf(row) === undefined)}, no cost ${without(row => costOf(row) === undefined)}, no spend ${without(row => sevenDayOf(row) === undefined)}, closed defects with no origin ${without(row => row['state'] === 'closed' && isDefectClass(row['class']) && row['from'] === undefined)}`)
   return out
 }

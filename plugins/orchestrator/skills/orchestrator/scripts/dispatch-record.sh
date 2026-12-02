@@ -17,7 +17,7 @@
 #   dispatch-record.sh agent   <record> <id> "Work: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
-#   dispatch-record.sh facts   <record> <id> --head <sha> [--pr <owner/name>#<n>]... [--set-aside <critical|important|minor|unknown>]...   (the review tool writes it)
+#   dispatch-record.sh facts   <record> <id> --head <sha> [--pr <owner/name>#<n>]... [--kept <severity>]... [--set-aside <severity>]...   (the review tool writes it; severity: critical, important, minor or unknown)
 #   dispatch-record.sh summary <record> [--open [--ids | --label <id>[,<id>...]]]
 #   dispatch-record.sh yield   <record> [--since <date>] [--until <date>]   (what each class and lane found and cost; reads only)
 #   dispatch-record.sh goals   <record> init --spec <path>|none [--aim "<text>"] [--goal "<text>"]... [--replace]
@@ -123,9 +123,9 @@
 # lower pair (`promote=`). Rows written before pairs existed read as tier rows, unchanged.
 #
 # What sizing the review is decided on is written on the row by the steps themselves (lib/yield.ts):
-# `open` and the first `agent` the accounts' quotas (`spend`), `verdict` the findings its index lists
-# by severity (`reads`), `facts` the points set aside and, with `close`, each pull request's lines
-# outside tests, read on the forge, and its lane (`prs`, `lines`, `lane`). `--from` names the pull
+# `open` and the first `agent` the accounts' quotas (`spend`), `verdict` one reading per round
+# (`reads`), `facts` the findings it kept and set aside by severity and, with `close`, each pull
+# request's lines outside tests, read on the forge, and its lane (`prs`, `lines`, `lane`). `--from` names the pull
 # request a defect came from (`from`, with whether it left unreviewed); `close` asks it of a defect
 # row that says none. `yield` prints the table of the rows opened in a period; a row written before
 # carries none of it, and the table counts what it could not.
