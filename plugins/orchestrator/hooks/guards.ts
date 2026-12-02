@@ -29,13 +29,13 @@ import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
-  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, watchedIn, watchRecordPath,
-  type BusyAgent, type OwnAgent, type DeclaredWait,
+  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft,
+  type AgentWait, type BusyAgent, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { readIds, refreshRowAndDeck, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -568,6 +568,17 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       const ledgerOf = async () => (ledgerOnce ??= (await recordsOf()).flatMap(record => ledgerLines(record.text)))
       const hostStatus = await hostStatuses($, entries.filter(entry => entry.owner === owner).map(entry => entry.tty), until)
       const agents = ownAgents(rows, entries, owner, hostStatus)
+      // An orchestrator's idle agent whose question nobody answered nor put to the operator holds its turn's end once.
+      if (role === 'orchestrator' && !refired && agents.some(agent => agent.state === 'idle')) {
+        const questions = unansweredQuestions(agents, await quietly($, () => agentWaits($), until, new Map()),
+          (await quietly($, () => readAsked($), until, [])).map(entry => ({ session: entry.sender.session, at: entry.at })), sessionId)
+        if (questions.length > 0) {
+          refused = sessionId
+          const below = await next(e)
+          const theirs = fieldsOf(below)?.['block']
+          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${questionsLeft(questions)}` : questionsLeft(questions) }
+        }
+      }
       // With no owner, a chain that has entries says nothing of which of them runs.
       if (resting && (owner !== '' || entries.length === 0) && !agents.some(agent => agent.state === 'busy')) {
         // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
@@ -887,6 +898,19 @@ function runUntil($: Held, argv: readonly string[], until: number, cwd?: string)
 }
 
 // A quiet read's fallback shape.
+// The wait file of each session the store holds, by its tty: what an agent's turn end said it waits on.
+async function agentWaits($: Held): Promise<Map<string, AgentWait>> {
+  const store = await storeOf($)
+  const waits = new Map<string, AgentWait>()
+  for (const entry of await $.fs.list(`${store}/sessions`).catch(() => [])) {
+    if (entry.kind !== 'file') continue
+    const tty = parseSessionRow(String(await $.fs.read(`${store}/sessions/${entry.name}`).catch(() => '')))?.tty
+    const wait = parseWaitRecord(String(await $.fs.read(`${store}/waits/${entry.name}`).catch(() => '')))
+    if (tty && wait) waits.set(tty, wait)
+  }
+  return waits
+}
+
 async function quietly<T>($: Held, work: () => Promise<T>, until: number, fallback: T): Promise<T> {
   const done = await inTime($, work, until)
   return done === null ? fallback : done

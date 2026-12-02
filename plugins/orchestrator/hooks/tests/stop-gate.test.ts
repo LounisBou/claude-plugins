@@ -11,7 +11,7 @@ import {
   checkWakeDone, chainEntries, isSuccessorSpawn, hostTasks,
   NOTICE_TTL_MS, busyWake, parseGoalsCheck, goalsPaths, NOTHING_WAKES, type DeclaredWait,
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
-  waitLine,
+  waitLine, unansweredQuestions, questionsLeft,
 } from '../stop-gate.ts'
 import { gateAnnouncement, register as registerGuards } from '../guards.ts'
 import { deleteSession } from '../supervision.ts'
@@ -566,6 +566,28 @@ test('an orchestrator, an auditor or a coordinator ending a turn with no wait an
     expect((await endTurn(mounted().handlers, dollar, settled)).block).toBe(NOTHING_WAKES)
   }
   for (const named of ['`ask`', '`declare_wait` operator', '`declare_wait` done']) expect(NOTHING_WAKES).toContain(named)
+})
+
+// Seen 2026-12-01: a worker's question to the operator was written in its orchestrator's window alone and
+// waited ten hours; the turn ended because other agents worked. Its idle agent's question, neither answered
+// by a message (any turn of the agent clears its wait) nor put to him with `ask` since, holds the turn's end once.
+test("an orchestrator's turn end is refused once while an idle agent's question is neither answered nor asked", async () => {
+  const agentRow = JSON.stringify({ role: 'worker', name: 'Agent: idle-p3', tty: '/dev/ttys003', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: false, updated_at: '2026-11-14T09:00:00Z' })
+  const waits = (waiting: string) => ({ [`${STATE}/store/waits/w-1`]: JSON.stringify({ name: 'Agent: idle-p3', pid: null, waiting, blocks: 'oui Films', waiting_since: '2026-11-14T09:30:00Z' }) })
+  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  const end = async (waiting: string, round: Record<string, string> = {}) => {
+    const { dollar } = fakeDollar({ launchName: 'Orch: belt', listing: IDLE_ROW, chain: REST_CHAIN, sessions: { 'w-1': agentRow }, files: waits(waiting), round })
+    return (await endTurn(mounted().handlers, dollar, working)).block
+  }
+  expect(await end('question')).toBe(questionsLeft([{ label: 'Agent: idle-p3', blocks: 'oui Films' }]))
+  expect(await end('question')).toContain('`ask`')
+  // Put to the operator with `ask` after the agent asked: carried. An `ask` of before it carries nothing.
+  expect(await end('question', { 'q-a1b2c3-1.json': ASKED_HERE })).toBeUndefined()
+  expect(await end('question', { 'q-a1b2c3-1.json': askedHere({ at: '2026-11-14T09:00:00Z' }) })).toBe(questionsLeft([{ label: 'Agent: idle-p3', blocks: 'oui Films' }]))
+  // A delivery, or a wait any turn of the agent cleared, holds nothing.
+  for (const waiting of ['delivered', 'blocked']) expect(await end(waiting)).toBeUndefined()
+  expect(unansweredQuestions([{ label: 'Agent: b', state: 'busy', tty: '/dev/ttys003' }],
+    new Map([['/dev/ttys003', { waiting: 'question', blocks: 'x', waiting_since: '2026-11-14T09:30:00Z' }]]), [], 'a1b2c3')).toEqual([])
 })
 
 // A watched auditor's record, on the tty the session runs on (auditor-watch.ts).
