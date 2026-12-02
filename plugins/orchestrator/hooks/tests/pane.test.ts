@@ -12,7 +12,7 @@
 import { expect, test, type Reply } from 'claude-code/testing'
 import { capture, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type FsEntry, type Host, type Noun, type On, type ProcessRunInit, type UiElements } from '../../core/host.ts'
-import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
+import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, registerStartState, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
 import { askedInTurn, readAsked, settle } from '../question.ts'
 import { receiveAsked, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_BOUND_MS, PULL_COMMAND } from '../remote-pull.ts'
@@ -2340,6 +2340,21 @@ test('a reload\'s start takes a shown pane back, drawn with no turn after it; a 
   await mounted(registerPaneTool).handlers['session.start'](closed.dollar, startEvent, (x: unknown) => x)
   expect(closed.opened).toEqual([])
   expect(closed.timers).toEqual([])
+})
+
+// A `--resume` with no prompt takes no turn: the pane its role left open is put back at the start.
+test('a start with the role\'s pane kept open and none shown opens it, once, with no turn; a role that closed it gets none', async () => {
+  const fx = coordinatorSession()
+  fx.files.set(KEPT_OPEN, 'open\n')
+  mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  expect(fx.opened.length).toBe(1)
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  expect(fx.timers.map(t => t.ms)).toEqual([2000])
+  const left = coordinatorSession()
+  mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](left.dollar, startEvent, (x: unknown) => x)
+  expect(left.opened).toEqual([])
 })
 
 test('the record\'s removal is said, and nothing writes it again for a pane closed or for an orchestrator\'s', async () => {
