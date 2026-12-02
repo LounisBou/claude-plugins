@@ -528,6 +528,24 @@ function reviewedOf(ctx: Context, repo: string, pr: number): boolean | null {
   }))
 }
 
+/**
+ * Whether github's records hold, at `head` (either side may abbreviate it), a review of result pass or fail
+ * posted by a session other than this one: the review session's own verdict, which no word of the
+ * session that reports it replaces. Outside any session (the operator's shell) any such record counts.
+ */
+function reviewPostedAt(ctx: Context, head: string): boolean {
+  const root = join(configDir(ctx.deps.env), 'pr-records')
+  const me = setting(ctx.deps.env, 'CLAUDE_CODE_SESSION_ID')
+  const wanted = head.toLowerCase()
+  return namesIn(root).some(owner => namesIn(join(root, owner)).some(name => {
+    const repo = join(root, owner, name)
+    return namesIn(repo).some(at => (at.startsWith(wanted) || wanted.startsWith(at)) && namesIn(join(repo, at)).some(file => {
+      const record = file.endsWith('.json') ? parsePrRecord(jsonOf(join(repo, at, file))) : undefined
+      return record?.kind === 'review' && (record.result === 'pass' || record.result === 'fail') && record.session !== me
+    }))
+  }))
+}
+
 /** A pull request's lines outside tests, read on the forge, and its lane, from its plan's note (review.ts), else its size when it left unreviewed. */
 async function prFacts(ctx: Context, ref: string): Promise<{ pr: string; lines: number | null; lane: Lane | null }> {
   const { repo, pr } = parsePrRef(ref) ?? die(ctx, `${ctx.cmd}: a pull request <owner/name>#<n> is required, got: ${ref}`)
@@ -706,6 +724,11 @@ function verdict(ctx: Context, id: string, args: readonly string[]): void {
   if (words === '') die(ctx, 'verdict: --words "<a few words>" is required')
   if (words.includes('\n') || words.length > VERDICT_WORDS_MAX) die(ctx, `verdict: --words is one line of at most ${VERDICT_WORDS_MAX} characters: the findings stay in their index`)
   if (findings !== '' && !findings.startsWith('/')) die(ctx, `verdict: --findings is the absolute path of the review's findings index, got: ${findings}`)
+  // A pass or a fail is a review session's reading: the row takes it only once github holds that session's
+  // record at this head, so the guard on a delivery never lifts on the word of the session that reports it.
+  if (result !== 'accepted' && !reviewPostedAt(ctx, head)) {
+    die(ctx, `verdict: no review session has posted a pass or a fail at ${head}: have a review session (\`Review: <subject>\`) record its verdict at that head with the review tool (mcp__orchestrator__review), then write this one; the session that reports a verdict is not the one that posts it`)
+  }
   const reviewedHead = text(or(field(rowOf(ctx, id)['review'], 'head'), ''))
   const unreviewed = reviewedHead === ''
   // `--reviewed`: the verdict is the review of its head (the review tool's), so a row whose review

@@ -63,6 +63,14 @@ async function cli(args: string[], d: Deps & World = deps()): Promise<string> {
 const rec = (): string => join(dir, 'p', 'r.jsonl')
 const rows = (): Record<string, unknown>[] => parseRecord(readFileSync(rec(), 'utf8'))
 
+/** github's record of a review session's verdict at `head`, as the pr-record contract writes it: the session that posted it, not the one that will report it. */
+function reviewPosted(head: string, session = 'review-session', result = 'pass'): void {
+  const full = head.padEnd(40, '0')
+  const at = join(dir, 'cfg', 'pr-records', 'o', 'r', full)
+  mkdirSync(at, { recursive: true })
+  writeFileSync(join(at, `review.20261108T101112Z.${session}-${result}.json`), JSON.stringify({ v: 1, repo: 'o/r', pr: 1, head: full, kind: 'review', result, producer: 'orchestrator', detail: '', session, at: '2026-11-08T10:11:12Z' }))
+}
+
 async function withGoals(): Promise<void> {
   mkdirSync(join(dir, 'p'), { recursive: true })
   writeFileSync(join(dir, 'p', 'goals.md'), '# Goals\n')
@@ -330,6 +338,10 @@ test('verdict: the row carries the verdict, its few words and the findings index
   assert.match(await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'pass', '--words', 'a\nb']), /one line of at most 120 characters/)
   assert.match(await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'pass', '--words', 'x'.repeat(121)]), /one line of at most 120 characters/)
   assert.match(await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'fail', '--words', 'x', '--findings', 'rel/index.md']), /--findings is the absolute path of the review's findings index, got: rel\/index.md/)
+  // No review session posted a verdict at this head: the row takes none, and the refusal names the step.
+  assert.match(await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'fail', '--words', '1 critical', '--findings', '/b/review-1.md']), /no review session has posted a pass or a fail at abc1234: have a review session/)
+  reviewPosted('abc1234', 'review-session', 'fail')
+  reviewPosted('def5678')
   assert.equal(await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'fail', '--words', '1 critical', '--findings', '/b/review-1.md']),
     '0|row 1: fail — 1 critical — findings: /b/review-1.md\n|WARNING: verdict: row 1 has no review recorded: recording the verdict anyway\n')
   // A new review round voids the verdict of the previous one; a correction keeps it; the verdict moves no round, it keeps the row's count.
@@ -354,6 +366,8 @@ test('verdict --reviewed is itself the review at its head: it records the head w
   await withGoals()
   const r = rec()
   await cli(['open', r, '--class', 'c', '--tier', 'deep'])
+  reviewPosted('abc1234')
+  reviewPosted('def5678')
   assert.equal(await cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'pass', '--words', 'clean', '--reviewed']), '0|row 1: pass — clean — findings: none\n|')
   assert.deepEqual(rows()[0]?.['review'], {
     head: 'abc1234', norms: '', at: '2026-11-08T10:11:12Z',
@@ -384,6 +398,29 @@ test('verdict --reviewed is itself the review at its head: it records the head w
   const second = await cli(['open', r, '--class', 'c', '--tier', 'deep'])
   assert.equal(second.startsWith('0|2'), true)
   assert.match(await cli(['verdict', r, '2', '--head', 'abc1234', '--result', 'pass', '--words', 'clean']), /row 2 has no review recorded/)
+})
+
+test('verdict: a pass or a fail is written only once another session posted its review at that head, accepted never asks it', async () => {
+  await withGoals()
+  const r = rec()
+  const me = deps({ CLAUDE_CODE_SESSION_ID: 's1' })
+  await cli(['open', r, '--class', 'c', '--tier', 'deep'], me)
+  const pass = (head: string, flag: string[] = []): Promise<string> => cli(['verdict', r, '1', '--head', head, '--result', 'pass', '--words', 'clean', ...flag], me)
+  // No review at all: refused on both paths, the row holds no verdict.
+  for (const flag of [[], ['--reviewed']]) assert.match(await pass('abc1234', flag), /^1\|\|ERROR: verdict: no review session has posted a pass or a fail at abc1234: have a review session/)
+  assert.equal((rows()[0]?.['review'] as Record<string, unknown> | undefined)?.['verdict'], undefined)
+  // The reporting session's own record, a record at another head, or a result that is no reading, do not count.
+  reviewPosted('abc1234', 's1')
+  reviewPosted('fff0000', 'review-session')
+  reviewPosted('abc1234', 'review-session', 'accepted')
+  assert.match(await pass('abc1234', ['--reviewed']), /no review session has posted/)
+  assert.match(await pass('abc1234'), /no review session has posted/)
+  // The review session's record at that head, either side abbreviated: written.
+  reviewPosted('abc1234', 'review-session', 'fail')
+  assert.match(await pass('abc1234', ['--reviewed']), /^0\|row 1: pass/)
+  assert.match(await pass(`abc1234${'0'.repeat(33)}`), /^0\|row 1: pass/)
+  // An acceptance is the orchestrator's: it asks no record.
+  assert.match(await cli(['verdict', r, '1', '--head', '9990000', '--result', 'accepted', '--words', 'ok'], me), /^0\|row 1: accepted/)
 })
 
 test('surface and audit', async () => {
@@ -665,6 +702,7 @@ test('a verdict --reviewed is the review of its head: it leaves the review step 
   const d = journaled()
   const head = 'd'.repeat(40)
   const none = { repo: null, pr: null, head: null }
+  reviewPosted(head)
   await cli(['open', rec(), '--class', 'feature', '--tier', 'deep'], d)
   d.events.length = 0
   // A row with no review: the verdict records the head and says so.
@@ -719,6 +757,7 @@ test('each write is published as a dispatch event: the row, its class and pair, 
   await withGoals()
   const d = journaled()
   const head = 'e'.repeat(40)
+  reviewPosted('abc1234', 'review-session', 'fail')
   await cli(['open', rec(), '--class', 'feature', '--model', 'model-x-1[1m]', '--effort', 'high', '--label', 'A: secret'], d)
   await cli(['open', rec(), '--class', 'Odd Class', '--tier', 'light'], d)
   await cli(['review', rec(), '1', '--head', head], d)
@@ -859,6 +898,8 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
   writeFileSync(join(state, 'yield-plans', 'o_r-pr7.json'), '{"v":1,"repo":"o/r","pr":7,"rounds":1}')
   const row = (id: number): Record<string, unknown> => rows().find(r => r['id'] === id) ?? {}
   const open = (klass: string): Promise<string> => cli(['open', r, '--class', klass, '--tier', 'standard'], d)
+  reviewPosted('abc1234', 'review-session', 'fail')
+  reviewPosted('def5678')
 
   // Row 1: the spend of the dispatch, not of the opening, two rounds read, a cost, and a close the forge does not answer.
   quota(40)

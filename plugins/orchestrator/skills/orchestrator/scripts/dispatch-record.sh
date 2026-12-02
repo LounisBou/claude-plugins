@@ -95,6 +95,8 @@
 # naming its detail file, level 3, which only the fixing session reads). The review tool
 # (`mcp__orchestrator__review` given `record` and `row`) writes it with the gate's record, in one
 # call; `summary --open` prints it, at its head, on the row's line. A new review round voids it.
+# A pass or a fail is refused unless github holds, at that head, a review pass or fail posted by another session than
+# the one writing (a review session's): the orchestrator's own word never lifts the succession guard.
 #
 # `surface` and `ready` carry one rule: a pull request that changes what a user sees carries
 # screenshots of it. The rule was in the rulebook, the phase brief and the review brief, and
