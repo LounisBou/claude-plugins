@@ -41,7 +41,7 @@ const FINDING = {
 }
 
 // A review session given record and row is refused on purpose (the row is the orchestrator's): the refusal names the call that works.
-export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Review: <subject>`) a pass or a fail: the review round and the scope are theirs. A review session records its pass or fail with pr, verdict and detail alone, without record and row: that call works, the orchestrator writes the row.'
+export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Review: <subject>`) a pass or a fail: the review round and the scope are theirs. A review session records its pass or fail with pr, verdict and detail alone, without record and row: that call works. The orchestrator then carries the verdict to its row with `dispatch-record.sh verdict <record> <row> --head <sha> --result <verdict> --words "<a few words>"`, which is what lets its succession go.'
 
 // A review session's name: `Review: <subject>`, or, as sessions already running carry it, an agent
 // whose subject starts with « review ».

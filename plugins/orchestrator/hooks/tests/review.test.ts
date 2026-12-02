@@ -249,6 +249,7 @@ test('a review session refused a row is told the call that works, without record
   const fx = fake('Agent: review 711 r1')
   const out = await handler()(fx.dollar, { pr: 128, verdict: 'pass', record: '/b/record.jsonl', row: 4 })
   expect(out.result).toContain('with pr, verdict and detail alone, without record and row')
+  expect(out.result).toContain('dispatch-record.sh verdict <record> <row> --head <sha> --result <verdict>')
   expect(fx.calls).toEqual([])
 })
 
