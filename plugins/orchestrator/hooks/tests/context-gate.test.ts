@@ -176,7 +176,7 @@ function mounted(): Array<Captured<World>> {
 }
 
 // The turn's end, as the guards' own hook on it takes it.
-async function complete(hooks: ReadonlyArray<Captured<World>>, dollar: World, e: { agentId?: string } = {}) {
+async function complete(hooks: ReadonlyArray<Captured<World>>, dollar: World, e: { agentId?: string; reason?: string } = {}) {
   await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, e, async x => x)
 }
 
@@ -335,6 +335,9 @@ test("a newer installed commit is loaded by a reload asked at the turn's end, on
     expect(commands).toEqual([])
     // A subagent's turn end asks nothing: the session's own does.
     await complete(handlers, dollar, { agentId: 'a-sub' })
+    expect(commands).toEqual([])
+    // Nor a turn dead on an API error: the reload would end the relaunch's timer.
+    await complete(handlers, dollar, { reason: 'error' })
     expect(commands).toEqual([])
     await complete(handlers, dollar)
     await complete(handlers, dollar)
