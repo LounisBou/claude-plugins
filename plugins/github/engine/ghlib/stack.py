@@ -1,9 +1,9 @@
-"""The stack standing on a pull request, and the order its merge re-runs the least CI in.
+"""The stack a pull request belongs to, and the order its merge re-runs the least CI in.
 
-A stack is the pull request and the open pull requests based on its head, transitively; never what is
-below it: a pull request open from its base (an integration one) is no part of merging into that base.
-A long-lived branch (the default branch, a protected one, one under a ruleset) is no stack base: a
-release pull request's head is not.
+A stack is the pull request's base chain (each base the head branch of another open pull request of
+the repository) and the open pull requests based on its head, transitively. A long-lived branch
+(the default branch, a protected one, one under a ruleset) is no stack base: a release pull request's
+head is not.
 
 The order is read from the repository's workflow files at the stack's base. Where a `pull_request`
 workflow runs for the pull requests based on the stacked branches, each pull request has CI at its
@@ -71,20 +71,33 @@ def _long_lived(owner, name, branch, default, reads):
         return True
 
 
-def members(owner, name, number):
-    """`number` and the open pull requests standing on it, by depth, `number` at 0: [{"pr", "head", "base", "depth"}].
-    One member when nothing stands on it. A draft above is left out with all that stands on it."""
+def members(owner, name, number, below=True):
+    """The open pull requests of the stack of `number`, bottom first by depth: [{"pr", "head", "base", "depth"}].
+    One member when the pull request is in no stack. A draft above is left out with all that stands on it;
+    a draft below stays, merging `number` needs it. `below` False: the stack is `number` and what stands on
+    it, the pull request open from its base (an integration one) is no part of merging into that base."""
     pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, number))
     if not isinstance(pull, dict) or pull.get("state") != "open":
         raise errors.UsageError("pull request %s is not open" % number)
     default = (((pull.get("base") or {}).get("repo")) or {}).get("default_branch") or ""
     opened = [p for p in (http.rest("GET", "/repos/%s/%s/pulls?state=open" % (owner, name), paginate=True) or []) if isinstance(p, dict)]
+    by_head = {(p.get("head") or {}).get("ref"): p for p in opened if _same_repo(p, owner, name)}
     reads = {}
+
+    # Down: the base chain, while each base is the head of another open pull request and no long-lived branch.
+    chain = [pull]
     seen = {pull.get("number")}
+    while below:
+        base = (chain[0].get("base") or {}).get("ref")
+        parent = by_head.get(base)
+        if parent is None or parent.get("number") in seen or _long_lived(owner, name, base, default, reads):
+            break
+        chain.insert(0, parent)
+        seen.add(parent.get("number"))
 
     # Up: the open pull requests based on a member's head, transitively.
-    found = [(pull, 0)]
-    queue = [(pull, 0)]
+    found = [(p, depth) for depth, p in enumerate(chain)]
+    queue = [(pull, len(chain) - 1)]
     while queue:
         node, depth = queue.pop(0)
         head = (node.get("head") or {}).get("ref")
@@ -342,9 +355,10 @@ def order(owner, name, stack_members):
     return BOTTOM_UP, "no workflow runs for a pull request of %s" % base
 
 
-def plan(owner, name, number):
-    """{"stack": {"order", "why", "base", "members"}} for a pull request others stand on, else None."""
-    found = members(owner, name, number)
+def plan(owner, name, number, below=True):
+    """{"stack": {"order", "why", "base", "members"}} for a pull request in a stack of several, else None.
+    `below` False: the stack is the pull request and what stands on it (see `members`)."""
+    found = members(owner, name, number, below)
     if len(found) < 2:
         return None
     how, why = order(owner, name, found)

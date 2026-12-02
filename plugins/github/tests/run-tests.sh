@@ -3768,15 +3768,30 @@ except (KeyError, ValueError):
 }
 
 stackfix "$SF" main $'on:\n  pull_request:\n  push:\n    branches: [main]\njobs: {}\n'
-check "a named pull request takes what stands on it, never what is below" "bottom-up main 10 11 12|bottom-up feat/a 11 12|none" \
+check "stacked pull requests with CI merge bottom-up, whichever member is named" "bottom-up main 10 11 12|bottom-up main 10 11 12|bottom-up main 10 11 12" \
   "$(plan 10)|$(plan 11)|$(plan 12)"
 check "a pull request in no stack is no plan" "none" "$(plan 20)"
 
+# Without the stack named (--stack-above), the stack is the pull request and what stands on it: a pull request open
+# from the base of another (an integration one) is no part of merging into that base.
+planabove() {
+  ghs pr-merge "$1" --stack --stack-above --format raw 2>/dev/null | python3 -c '
+import json, sys
+text = sys.stdin.read()
+try:
+    s = json.loads(text)["stack"]
+    print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))
+except (KeyError, ValueError):
+    print("none")'
+}
+check "above only: a pull request takes what stands on it, never what is below" "bottom-up main 10 11 12|bottom-up feat/a 11 12|none" \
+  "$(planabove 10)|$(planabove 11)|$(planabove 12)"
+
 stackfix "$SF" main $'on:\n  pull_request:\n    branches:\n      - develop\n      - staging\n      - main\n    types: [opened, synchronize, reopened, ready_for_review]\n'
-check "CI only on pull requests to the base merges top-down" "top-down main 10 11 12" "$(plan 10)"
+check "CI only on pull requests to the base merges top-down" "top-down main 10 11 12" "$(plan 11)"
 
 stackfix "$SF" main $'on:\n  pull_request:\n    branches-ignore:\n      - "feat/**"\n'
-check "a branches-ignore filter that spares the base but not the stacked branches reads top-down" "top-down main 10 11 12" "$(plan 10)"
+check "a branches-ignore filter that spares the base but not the stacked branches reads top-down" "top-down main 10 11 12" "$(plan 12)"
 
 stackfix "$SF" main $'on: [push, pull_request]\n'
 check "a pull_request in a list of events runs on every base: bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
@@ -3793,7 +3808,7 @@ stackfix "$SF" main -
 check "no workflow files: bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
 
 stackfix "$SF" main $'on:\n  pull_request:\n    types: [closed]\n'
-check "a pull_request workflow that never runs on open or push is no CI" "bottom-up main 10 11 12" "$(plan 10)"
+check "a pull_request workflow that never runs on open or push is no CI" "bottom-up main 10 11 12" "$(plan 12)"
 
 # A protected branch is no stack base: a release pull request's head is not one.
 stackfix "$SF" main $'on: pull_request\n'
@@ -3808,14 +3823,14 @@ printf '%s' '{"__status":403,"message":"Upgrade to GitHub Pro or make this repos
 check "a base whose rules a free plan refuses is no protected branch: 11 and 12 stack on feat/a, so 10 stacks them" "bottom-up main 10 11 12" "$(plan 10)"
 printf '%s' '{"__status":404,"message":"Not Found"}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
 check "a base whose rules answer 404 is no protected branch either: 10 stacks 11 and 12 on feat/a" "bottom-up main 10 11 12" "$(plan 10)"
-check "a 404 of the rules is said nowhere" "0" "$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
-check "the free plan's refusal of the rules is said nowhere" "0" "$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
+check "a 404 of the rules is said nowhere" "0" "$(ghs pr-merge 11 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
+check "the free plan's refusal of the rules is said nowhere" "0" "$(ghs pr-merge 11 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
 printf '%s' '{"__status":500,"message":"boom"}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
 check "a failed rules read of a base names it and reads the base as long-lived: 10 stacks nothing on feat/a" "none" "$(plan 10)"
-check "the failed rules read is named on stderr" "1" "$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
+check "the failed rules read is named on stderr" "1" "$(ghs pr-merge 11 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
 
 # A draft above is left out of the stack with all that stands on it: work stacked on a delivery is opened as
-# a draft on purpose, and merges nothing.
+# a draft on purpose, and merges nothing. A draft below stays, the asked pull request needs it.
 # stackdraft <drafts> <sibling> : the stack above, the pull requests numbered <drafts> (space separated) drafts,
 # and with <sibling> 1 a pull request 13 (feat/d on feat/a, a sibling of 11).
 stackdraft() {
@@ -3843,9 +3858,9 @@ check "a draft on top of the stack is left out, the rest stays" "bottom-up main 
 stackdraft "11 12" 1
 check "a draft above and its draft descendant are left out together" "bottom-up main 10 13" "$(plan 10)"
 stackdraft "10" 0
-check "a draft below the asked pull request is no member of its stack" "bottom-up feat/a 11 12" "$(plan 11)"
+check "a draft below the asked pull request stays a member, the walk refuses on it" "bottom-up main 10 11 12" "$(plan 11)"
 stackdraft "11" 0
-check "the asked pull request itself a draft: its stack is as before" "bottom-up feat/a 11 12" "$(plan 11)"
+check "the asked pull request itself a draft: the stack is as before" "bottom-up main 10 11 12" "$(plan 11)"
 stackdraft "" 0
 check "no draft: the whole stack" "bottom-up main 10 11 12" "$(plan 10)"
 
