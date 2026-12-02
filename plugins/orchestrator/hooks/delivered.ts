@@ -4,13 +4,13 @@
 // waiting, in one prompt; kept until that prompt is taken, so a module reloaded tells it at its start. A session whose
 // successor confirmed neither consumes nor tells. Before it tells, each agent of its own whose delivery is recorded
 // (relay.ts deliveredHead) is closed, with no rest to wait out, its line saying how to resume it. A review session is
-// not: the orchestrator's verdict closes it (review-close.ts); unless it recorded its verdict itself at the head it
-// delivered, which owes nobody a close.
+// closed here only once a review is recorded at the head it delivered, by any session, since it started: read on disk,
+// it also closes one whose close owed at the verdict (review-close.ts) was never owed, or lost at a reload.
 import { launcherOf } from '../core/orchestration.ts'
 import { roleOf } from '../core/names.ts'
 import { parsePrRecord } from '../core/pr-record.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { closeAgent, closeFacts, cwdOf } from './close-agent.ts'
+import { closeAgent, closeFacts, cwdOf, startedOf } from './close-agent.ts'
 import { forgetClosed, keepClosed } from './closed-delivery.ts'
 import { messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { costRowOf } from './ledger.ts'
@@ -66,15 +66,17 @@ async function reviews($: Held, agent: string): Promise<boolean> {
   return await readingOfAgent(agent, prompts, files, path => readOr($, path)) !== null
 }
 
-// Whether github's records hold a review the session wrote itself at the head, in the repository its store row names.
-async function recordedItself($: Held, session: string, head: string): Promise<boolean> {
+// Whether github's records hold a review at the head, written since the session started (an older one is an earlier
+// reading's), in the repository its store row names.
+async function reviewedSince($: Held, session: string, head: string): Promise<boolean> {
   const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(session)}`))
-  if (!row?.repo) return false
+  const started = await startedOf($, session)
+  if (!row?.repo || started === undefined) return false
   const dir = `${row.config || await configDir($)}/pr-records/${row.repo.toLowerCase()}/${head}`
   for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
     if (!entry.name.startsWith('review.')) continue
     try {
-      if (parsePrRecord(JSON.parse(await readOr($, `${dir}/${entry.name}`)))?.session === session) return true
+      if (Date.parse(parsePrRecord(JSON.parse(await readOr($, `${dir}/${entry.name}`)))?.at ?? '') > started) return true
     } catch {
       continue
     }
@@ -119,8 +121,8 @@ async function closeDelivered($: Held, self: string, orchestration: string, now:
   for (const one of await restingSessions($, now, 0)) {
     if (one.delivered === null || one.orchestrator?.session !== self) continue
     try {
-      if (await reviews($, one.name) && !await recordedItself($, one.session, one.delivered.head)) {
-        await logLine($, 'delivered', `${one.name} kept open: no review it recorded itself at ${one.delivered.head}, its verdict closes it`)
+      if (await reviews($, one.name) && !await reviewedSince($, one.session, one.delivered.head)) {
+        await logLine($, 'delivered', `${one.name} kept open: no review recorded at ${one.delivered.head} since it started, one recorded there closes it`)
         continue
       }
       const line = await closeOne($, self, orchestration, one, one.delivered, now)

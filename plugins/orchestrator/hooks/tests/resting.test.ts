@@ -285,23 +285,27 @@ test('of the agents that say done, only its own worker with a recorded delivery 
   expect(closed()).toEqual(['/dev/ttys002'])
 })
 
-// torrent-mate#1012, 2026-12-02: the review recorded its pass itself, which owes no close, and stayed open.
-test('a delivered review session that recorded its verdict itself at its head is closed, one whose head holds another\'s stays', async () => {
+// torrent-mate#1015 to #1017, 2026-12-02: the closes owed at the orchestrator's verdicts, held in memory, were lost at a reload.
+test('after a reload, a delivered review is closed on a review another session recorded at its head since it started, one recorded before keeps it open', async () => {
   const { dollar, files, closed, logs } = world()
+  const timers = timersOf(dollar)
   chainOf(files, 'ttys002', 'ttys006')
   files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
-  for (const [session, launch] of [['s-mine', 'Work--mine'], ['s-done', 'Work--done']] as const) {
+  for (const [session, launch, pid, startedAt] of [['s-mine', 'Work--mine', '502', NOW - 120_000], ['s-done', 'Work--done', '506', NOW - 30_000]] as const) {
     deliveredBy(files, session)
     files.set(`${DATA}/prompts/launch-${launch}-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
     const row = `${DATA}/store/sessions/${session}`
     files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, repo: 'Acme/App' }))
+    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: 0, cwd: '/w/clone', startedAt }))
   }
   files.set(`${HOME}/.claude/pr-records/acme/app/${HEAD}/review.20261202T105900Z.orchestrator.json`,
-    JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
-  await deliveredPass(dollar, NOW)
+    JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '', session: 's-me', at: '2026-12-02T10:59:00Z' }))
+  // The module reloaded owes nothing: its start arms the reading.
+  await hooksOn(capture<World>(registerDelivered), 'session.start')[0]!.handler(dollar, { cwd: '/w' }, async () => undefined)
+  await timers.shift()!()
   expect(closed()).toEqual(['/dev/ttys002'])
   // The one kept says why, as a pass that skips silently leaves its case unreadable (Review: 1013 merge, 2026-12-02).
-  expect(logs.some(line => line.includes(`Work: done kept open: no review it recorded itself at ${HEAD}`))).toBe(true)
+  expect(logs.some(line => line.includes(`Work: done kept open: no review recorded at ${HEAD} since it started`))).toBe(true)
 })
 
 test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
