@@ -5274,6 +5274,9 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False, tabless=F
     if not end_agents and home_agents("close", socket, listed[0]):
         return keep_home(tty, socket, listed)
     auditors = home_auditors("close", socket, listed[0])
+    # Whose costs the end of the server writes besides window 0's, the close's own: every
+    # worker it ends with it, read while their hosts run.
+    ended_with_it = [spender(cli_pid_on_tty(t), "") for index, t in listed[0] or [] if index != "0"]
     # Printed before the server is ended: once it is, nothing can list them again, and an end
     # that dies after the kill must not take the lines the wake resumes them from.
     for auditor in auditors:
@@ -5292,6 +5295,8 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False, tabless=F
     print("home: ended the server %s and its %d window(s)%s"
           % (socket, len(ttys), ", session %s" % session_id if session_id else ""))
     sys.stdout.flush()
+    for spent in filter(None, ended_with_it):
+        write_cost(spent)
 
 
 # --- his hold on a succession (hooks/succession-hold.ts, read by succession-state.ts) ---------
@@ -8834,8 +8839,9 @@ ROW_COST_TIMEOUT = 30
 
 
 def spender(pid, title):
-    """`(session id, name, brief)` of the host `pid` when it was launched on a brief
-    (ORCHESTRATOR_BRIEF), or None. The name is the host's, else `title`."""
+    """`(session id, name, brief)` of the host `pid`, or None when it registered no session or
+    carries no name. The name is the host's, else `title`; the brief the one it was launched on
+    (ORCHESTRATOR_BRIEF), "" when it exports none, a resumed worker's."""
     record = host_registry(pid) or {}
     sid = record.get("sessionId")
     if not isinstance(sid, str) or not sid:
@@ -8843,7 +8849,7 @@ def spender(pid, title):
     brief = next((v.partition("=")[2] for v in host_environment(pid) or []
                   if v.startswith("ORCHESTRATOR_BRIEF=")), "")
     name = record.get("name") or title
-    return (sid, str(name), brief) if brief and name else None
+    return (sid, str(name), brief) if name else None
 
 
 def write_cost(spent):

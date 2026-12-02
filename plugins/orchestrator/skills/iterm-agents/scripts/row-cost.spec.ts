@@ -8,11 +8,12 @@ const PHASE = '# p — t\n\nYou are the implementer of row 355 of the dispatch r
 const REVIEW = '# p — review: t\nCost row: 355\n\nYou are the REVIEW worker for this round.\n'
 const RECORD = '{"id":355,"state":"closed","label":"X"}\n'
 
-const deps = (files: Record<string, string>, ran: Ran = { status: 0, stdout: 'cost: row 355 +0.5 (session s-1)\n', stderr: '' }): CostDeps & { calls: string[][]; said: string[] } => {
+const deps = (files: Record<string, string>, ran: Ran = { status: 0, stdout: 'cost: row 355 +0.5 (session s-1)\n', stderr: '' }, started: string | null = null): CostDeps & { calls: string[][]; said: string[] } => {
   const calls: string[][] = []
   const said: string[] = []
   return {
     calls, said, script: '/x/dispatch-record.sh',
+    startBrief: session => (session === 's-1' ? started : null),
     read: path => files[path] ?? null,
     list: dir => Object.keys(files).filter(path => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')).map(path => path.slice(dir.length + 1)),
     run: async argv => {
@@ -37,6 +38,15 @@ describe('the cost of a worker the launcher closes', () => {
     const d = deps({ [BRIEF]: REVIEW, '/b/dispatch-record.jsonl': RECORD })
     await recordCost(closed('Review: 12 r1'), d)
     assert.deepEqual(d.calls.map(argv => argv.slice(2, 5)), [['cost', '/b/dispatch-record.jsonl', '355']])
+  })
+
+  it('goes on the row of the brief its session started on, for a resumed one launched on none', async () => {
+    const d = deps({ [BRIEF]: PHASE, '/b/dispatch-record.jsonl': RECORD }, undefined, BRIEF)
+    await recordCost(closed('Work: x', ''), d)
+    assert.deepEqual(d.calls.map(argv => argv.slice(2, 5)), [['cost', '/b/dispatch-record.jsonl', '355']])
+    const none = deps({ [BRIEF]: PHASE, '/b/dispatch-record.jsonl': RECORD })
+    await recordCost(closed('Work: x', ''), none)
+    assert.deepEqual([none.calls, none.said], [[], []])
   })
 
   it('is nothing for a session that is no worker, or whose brief names no row', async () => {

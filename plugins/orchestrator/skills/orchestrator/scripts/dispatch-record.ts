@@ -857,8 +857,13 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
     }
     recount = 'named'
   }
-  if (recount === 'counted') {
-    warn(ctx, `cost: session ${session} is already counted on row ${id} (a row written before the unpriced list takes --recount naming its unpriced session)`)
+  // What each priced session was counted for: a session counted again once it grew (a resumed one closed
+  // again) adds the difference. A session counted before this was kept is left as it is.
+  const counts = (row['session_usd'] ?? {}) as Record<string, unknown>
+  const before = recount === 'counted' ? counts[session] : undefined
+  const already = `cost: session ${session} is already counted on row ${id} (a row written before the unpriced list takes --recount naming its unpriced session)`
+  if (recount === 'counted' && typeof before !== 'number') {
+    warn(ctx, already)
     return
   }
   // The launcher's close and the module both write a session's cost: one row of the record counts it.
@@ -876,6 +881,10 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
     die(ctx, `could not update ${ctx.record}`)
   }
   if (usd !== null && typeof usd !== 'number') die(ctx, `could not update ${ctx.record}`)
+  if (typeof before === 'number' && (usd === null || usd <= before)) {
+    warn(ctx, already)
+    return
+  }
   if (usd === null) warn(ctx, `cost: session ${session} has an unpriced model: row ${id} is marked cost_incomplete`)
   rewrite(ctx, id, r => {
     // The legacy reading (incomplete, nothing counted, no list) names every counted session
@@ -890,11 +899,12 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
       r['cost_incomplete'] = true
     } else {
       r['unpriced'] = others
-      r['cost_usd'] = asNumber(or(r['cost_usd'], 0)) + usd
+      r['cost_usd'] = asNumber(or(r['cost_usd'], 0)) + usd - asNumber(before)
       r['cost_incomplete'] = others.length > 0
+      r['session_usd'] = { ...(r['session_usd'] as Record<string, unknown> | undefined), [session]: usd }
     }
   })
-  say(ctx, `cost: row ${id} +${text(usd)} (session ${session})`)
+  say(ctx, `cost: row ${id} +${text(usd === null ? null : usd - asNumber(before))} (session ${session})`)
   noteLink(ctx, 'orchestrator.dispatch.cost', id, { session })
 }
 
