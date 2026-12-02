@@ -11065,18 +11065,28 @@ check "and a shell over ssh, no session on its tty, wakes one with --no-tab and 
 # Seen 2026-12-02: an orchestrator woken with --no-tab ran on IznoServer with no window there, and
 # the operator sitting at it took it for stopped. Its tab is opened from the graphic session by
 # `open -a iTerm`, proved by its client and armed; with no graphic session the server is ended.
-notab_tab() { # <what the job does: tab|none>: the tab's tty or the death, the job's line, the arm, the kill
-  ORCHESTRATOR_STATE_DIR="$OUTSTATE" "$py" -c "
+notab_tab() { # <what the job does: tab|none|silent|script>: the tab's tty or the death, the job's line, the arm, the kill
+  ORCHESTRATOR_STATE_DIR="$OUTSTATE" ORCHESTRATOR_SPAWN_TIMEOUT=1 "$py" -c "
 import sys; sys.path.insert(0, sys.argv[1])
 import iterm_agent as m
 said = []
+def marked(path):
+    open(open(path).read().split('tty > ')[1].split()[0].strip(\"'\"), 'w').write('/dev/ttys950\\n')
 def job(name, argv, env, ready, wait):
     said.append(' '.join(argv[:3]) + (' attach' if '-L orch-suite attach -t home' in open(argv[3]).read() else ''))
     if sys.argv[2] == 'none':
         raise m.TmuxError('nobody is logged in at this machine\'s screen')
-    open(open(argv[3]).read().split('tty > ')[1].split()[0].strip(\"'\"), 'w').write('/dev/ttys950\\n')
+    if sys.argv[2] != 'silent':
+        marked(argv[3])
     return ready(), ''
 m.graphic_job = job
+m.app_responsive = lambda timeout=None: (sys.argv[2] == 'script', '')
+def scripted(command):
+    path = command.split()[1].strip(\"'\")
+    said.append('as ' + command.split()[0] + (' attach' if '-L orch-suite attach -t home' in open(path).read() else ''))
+    marked(path)
+    return '/dev/ttys950'
+m.as_spawn = scripted
 m.client_on = lambda socket, tty: tty == '/dev/ttys950'
 m.arm_home = lambda socket, what, owners: said.append('arm ' + ' '.join(owners)) or True
 m.start_home_watch = lambda socket, tty: None
@@ -11090,6 +11100,12 @@ print('|'.join(said))" "$ROOT/skills/iterm-agents/scripts" "$1" 2>&1 | tr '\n' '
 check "a --no-tab orchestrator gets its tab from the graphic session, armed; with none its server is ended" \
   "/dev/ttys950#/usr/bin/open -a iTerm attach|arm /dev/ttys950#|ERROR: spawn: no tab of this machine shows the home server orch-suite (nobody is logged in at this machine's screen): an orchestrator nobody can see here is not left running; the server was ended#died#/usr/bin/open -a iTerm attach|kill orch-suite#" \
   "$(notab_tab tab)|$(notab_tab none)"
+# Seen 2026-12-02 on mini-tech2: `open -a iTerm` of the file ran nothing, iTerm2 waiting for its
+# « Run? » confirmation at a screen nobody sits at, and the orchestrator could not be woken. Where
+# the app answers AppleScript over ssh the tab is made by it; else the death says what may wait.
+check "a --no-tab tab is made by AppleScript where the app answers it, and a silent open says why" \
+  "/dev/ttys950#as /bin/sh attach|arm /dev/ttys950#|1" \
+  "$(notab_tab script)|$(notab_tab silent | grep -c 'iTerm opened no tab in 1s: a confirmation of iTerm2 may wait on this machine.s screen')"
 check "a screen's cells never written (NUL) read as spaces, so a grep of it is never binary" "a  b|" \
   "$("$py" -c "import sys; sys.path.insert(0, sys.argv[1]); import iterm_agent as m; print('|'.join(m.screen_lines(['a\0 b\0\0', '\0'])))" "$ROOT/skills/iterm-agents/scripts")"
 out=$(ORCHESTRATOR_DRY_RUN=1 outside "$OUTORCH")
