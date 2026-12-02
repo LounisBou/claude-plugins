@@ -189,9 +189,9 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "
 ROLE_WORDS = tuple(NAMES["roles"])
 _WORD = {role: word for word, role in NAMES["roles"].items()}
 ORCH, COORD, AUDIT, WORKER = (_WORD[role] for role in ("orchestrator", "coordinator", "auditor", "worker"))
-# The former words read beside those, each standing for the written word of its role: a title
-# carrying one is decided on as that word's, so no decision reads which word it was.
-_FORMER_WORD = {word: _WORD[role] for word, role in NAMES["former"].items()}
+# The words read beside those, former ones and the review session's, each standing for the written
+# word of its role: a title carrying one is decided on as that word's.
+_FORMER_WORD = {word: _WORD[role] for key in ("former", "review") for word, role in NAMES[key].items()}
 READ_WORDS = ROLE_WORDS + tuple(_FORMER_WORD)
 WORKER_WORDS = (WORKER,) + tuple(word for word, written in _FORMER_WORD.items() if written == WORKER)
 # The resume window and the plans' directories, data the checkouts' sweep (workspace.ts) reads too.
@@ -6207,9 +6207,9 @@ def carried_tools(words, title):
     return ([n for n in default if n not in removed], [n for n in removed if n not in default])
 
 
-# A review session's title: a worker whose subject starts with « review » (hooks/review.ts,
-# isReviewSessionName).
-REVIEW_TITLE = re.compile(r"^\S+ ?: review \S")
+# A review session's title: the review word (core's names.ts), or, as sessions already running
+# carry it, a worker whose subject starts with « review » (hooks/review.ts, isReviewSessionName).
+REVIEW_TITLE = re.compile(r"^(?:(?:%s) ?:|\S+ ?: review) \S" % "|".join(NAMES["review"]))
 REVIEW_TOOL = "mcp__orchestrator__review"
 
 

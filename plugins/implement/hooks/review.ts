@@ -4,7 +4,7 @@
 // orchestrator installed, a visible iTerm tab through its launcher; anywhere else, a headless
 // `claude -p` session whose report lands in a log file, named like the tab. The reviewer is the one
 // review instrument: `orchestrator:lens` readers, then its verdict recorded through the
-// orchestrator's review tool, which takes a pass or a fail from a session named `Work: review …`;
+// orchestrator's review tool, which takes a pass or a fail from a session named `Review: …`;
 // github refuses a record written by the session that pushed the head, so the implementer can never
 // stand in for it.
 import { recordedInstallPaths } from '../core/install-record.ts'
@@ -29,10 +29,9 @@ export function reviewerPrompt(branch: string): string {
   ].join(' ')
 }
 
-/** The reviewer's session name, `Work: review <codename>`, its subject cut to the shape's limit. */
+/** The reviewer's session name, `Review: <codename>`, its subject cut to the shape's limit. */
 export function reviewerTitle(codename: string): string {
-  const subject = `review ${codename}`.slice(0, SUBJECT_MAX).trim()
-  return sessionName('Work', subject)
+  return sessionName('Review', codename.slice(0, SUBJECT_MAX).trim())
 }
 
 /** Where the orchestrator's launcher would be, for each install the record gives it. */

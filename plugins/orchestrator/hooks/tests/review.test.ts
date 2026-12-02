@@ -243,6 +243,13 @@ for (const [label, input] of [
   })
 }
 
+// The launcher's side of the same title is scripts/contracts.test.ts's; this file's `Agent: review` cases hold for sessions already running.
+test('a `Review:` session records its own verdict', async () => {
+  const fx = fake('Review: demo', { result: '/cfg/records/x/review.json\ngithub: acme/thing#128 Ready at 0123456: a clean review.' })
+  await handler()(fx.dollar, { pr: 128, repo: 'acme/thing', verdict: 'pass', detail: 'read at 0123456' })
+  expect(fx.calls).toEqual([{ tool: 'mcp__github__record', pr: 128, repo: 'acme/thing', kind: 'review', result: 'pass', detail: 'read at 0123456' }])
+})
+
 // One change split over several repositories: the verdict goes to github with its companions, which records it on each.
 test('a verdict carries its companions to the record, and a plan carries none', () => {
   const companions = [{ repo: 'acme/infra', pr: 233, dir: '/w/infra' }]

@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 import { DECK_FILE, DECK_VERSION, deckSessions, parseDeck } from '../packages/core/src/deck.ts'
 import { DECK_READER_CONTRACT, DECK_STALE_AFTER_MS } from '../packages/core/src/deck-reader.ts'
 import { parseJournalEvent } from '../packages/core/src/learning.ts'
-import { currentSessionName, NAMES_CONTRACT, parseSessionName, roleOf } from '../packages/core/src/names.ts'
+import { comparableName, currentSessionName, NAMES_CONTRACT, parseSessionName, roleOf } from '../packages/core/src/names.ts'
 import { DATA_ROOT_FILE, dataRootOf, gateTokensOf, measureFilePath, MEASURE_VERSION, ROUND_DIR, SPAWN_TIMEOUT_MS, type MeasureReading } from '../packages/core/src/orchestration.ts'
 import { accepts, parsePrRecord } from '../packages/core/src/pr-record.ts'
 import { parseQuota, quotaFilePath, QUOTA_CONTRACT, quotaLine } from '../packages/core/src/quota.ts'
@@ -18,6 +18,8 @@ import { parseRoundQuestion, ROUND_READER_CONTRACT } from '../packages/core/src/
 import { planAsked, planClaimed, planPane, planRelayed, planWithdrawal, type Fields, type Plan } from '../plugins/orchestrator/hooks/settle.ts'
 import { DECK_REFRESH_MS } from '../plugins/orchestrator/hooks/deck.ts'
 import { GOLDEN_DECK } from '../plugins/orchestrator/hooks/tests/golden-deck.ts'
+import { isAgent } from '../plugins/orchestrator/hooks/row-owner.ts'
+import { TITLE_SHAPE } from '../plugins/orchestrator/skills/iterm-agents/scripts/spawn-prep.ts'
 
 describe('pull request records: github writes, core reads', () => {
   it('reads every record github engine writes', () => {
@@ -308,6 +310,25 @@ describe('session names: core owns the shape, the launcher reads it', () => {
     assert.deepEqual(titles.map(title => roleOf(title) === 'worker'), [true, true, true, false, false])
     rmSync(clone, { recursive: true, force: true })
     rmSync(config, { recursive: true, force: true })
+  })
+
+  it('reads a Review: title as a review session\'s: a worker with its rights, its name never a Work: one', () => {
+    const script = [
+      'import json, sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'import iterm_agent as ia',
+      'print(json.dumps([[ia.title_role(t), ia.TITLE_SHAPE.match(t) is not None, ia.removed_tools(t)] for t in json.loads(sys.argv[2])]))',
+    ].join('\n')
+    // The review session's title, the one sessions already running carry, and a writing session's.
+    const titles = ['Review: x', 'Work: review x', 'Work: x']
+    const [review, running, work] = JSON.parse(execFileSync('python3',
+      ['-I', '-c', script, LAUNCHER.replace(/\/[^/]+$/, ''), JSON.stringify(titles)], { encoding: 'utf8' })) as [string, boolean, string[]][]
+    assert.deepEqual(review, running)
+    assert.deepEqual([review?.[0], review?.[1], review?.[2].includes('mcp__orchestrator__review')], ['Work', true, false])
+    assert.equal(work?.[2].includes('mcp__orchestrator__review'), true)
+    assert.deepEqual([roleOf('Review: x'), parseSessionName('Review: x')?.subject, TITLE_SHAPE.test('Review: x')], ['worker', 'x', true])
+    assert.notEqual(comparableName('Review: x'), comparableName('Work: x'))
+    assert.deepEqual([isAgent('Work: x', 'Review: x'), isAgent('Review: x', 'Review: x [a1b2c3]')], [false, true])
   })
 
   // The launcher in a plugin tree of its own, reading the `names.json` given.

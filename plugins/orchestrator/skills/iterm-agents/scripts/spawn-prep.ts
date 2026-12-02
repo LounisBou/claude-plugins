@@ -18,7 +18,7 @@ export { Refused }
 
 /** A name of one of `prefixes`, written the current way: the word, its colon, a blank, the subject. */
 const shapeOf = (...prefixes: string[]): RegExp => new RegExp(`^(${prefixes.join('|')}): ${NAMES_CONTRACT.subject}$`, 'u')
-export const TITLE_SHAPE = shapeOf('Orch', ...prefixesOf('worker'))
+export const TITLE_SHAPE = shapeOf('Orch', ...prefixesOf('worker'), ...Object.keys(NAMES_CONTRACT.review))
 export const AUDIT_TITLE_SHAPE = shapeOf('Audit')
 export const COORD_TITLE_SHAPE = shapeOf('Coord')
 /** An auditor's name as read, the strict title or a qualified one: « Audit neutre : <subject> ». */
