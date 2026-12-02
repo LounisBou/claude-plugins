@@ -1044,5 +1044,5 @@ def register(subparsers):
     parser.add_argument(
         "--sha", default=None, help="full head sha that was verified; the merge is refused if the head moved"
     )
-    parser.add_argument("--stack", action="store_true", help="answer the plan of the stack the PR is in, merging nothing, when it is in one of several")
+    parser.add_argument("--stack", action="store_true", help="answer the plan of the stack on the PR, merging nothing, when others stand on it")
     parser.set_defaults(handler=pr_merge)
