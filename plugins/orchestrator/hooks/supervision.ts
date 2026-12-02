@@ -2349,7 +2349,8 @@ export function registerPaneTool(on: On<Held>): void {
 // it: a session that takes no turn (a `--resume` that is only re-homed) shows its state all the
 // same, never an empty tab. Only a window that shows none is written: a reload (the host's
 // session.start fires at one too) in the middle of a turn keeps its `busy`, and a window a pull
-// request's read put at `review` or `over` keeps that. Mounted beside the supervision like the wake and the pane's tool, whose
+// request's read put at `review` or `over` keeps that. The role's pane it left open is put back too (restorePane), the
+// session taking no turn. Mounted beside the supervision like the wake and the pane's tool, whose
 // register holds no start handler. Bounded, as the first start is awaited; outside a home session
 // nothing is written, and a failure is logged and never fails the start.
 export function registerStartState(on: On<Held>): void {
@@ -2359,6 +2360,13 @@ export function registerStartState(on: On<Held>): void {
       if (isDegradedPass(shown)) await logLine($, 'supervision', `tab-state: did not finish within ${RELAY_BOUND_MS} ms`)
     } catch (err) {
       await logLine($, 'supervision', `tab-state: ${messageOf(err)}`)
+    }
+    // A `--resume` with no prompt takes no turn, so no turn's start puts its role's pane back.
+    try {
+      const restored = await withDeadline(restorePane($, shownPane), RELAY_BOUND_MS)
+      if (isDegradedPass(restored)) await logLine($, 'supervision', `pane: did not finish within ${RELAY_BOUND_MS} ms`)
+    } catch (err) {
+      await logLine($, 'supervision', `pane: ${messageOf(err)}`)
     }
     return next(e)
   }).catch(async ($, e, next) => {
