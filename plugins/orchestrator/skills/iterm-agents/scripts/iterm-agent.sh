@@ -99,12 +99,13 @@
 #   iterm-agent.sh words --tty /dev/ttysNNN
 #     every message the operator sent the session on that tty, from its transcript, one JSON line
 #     (`[{"at", "text"}]`, masked): what a takeover prints first
-#   iterm-agent.sh restart [--check]
+#   iterm-agent.sh restart [--check] [--on <machine>]
 #     the registered coordinator's: iTerm2 stopped (SIGKILL) and started again, every session it
 #     shows kept (iterm_restart.py). Prints what it read, then the report's lines, « DEFECT » the
 #     ones to act on; exit 0 when everything is proved, 1 on a defect or a refusal. --check reads
-#     and refuses, and does nothing. A run left unfinished is finished by the next one. --run is
-#     the process the command starts, never typed
+#     and refuses, and does nothing. A run left unfinished is finished by the next one. --on runs
+#     it over ssh on a machine of remote-machines.json, which takes it from a line of no session
+#     (--from-fleet). --run and --from-fleet are the command's own, never typed
 #   iterm-agent.sh resume-line --pid <pid>
 #     prints the line that resumes that running session once it has ended, built as a restart's:
 #     its directory, plan, kept ORCHESTRATOR_* variables, options and name; read while it runs.
