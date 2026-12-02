@@ -223,7 +223,8 @@ each granted environment. A Write, an Edit or a shell command on the file is ref
 What Ready needs at a head, who holds each condition and what a new head voids are core's
 readiness contract (`core/readiness.ts`); the gate computes it there (`missingEvidence`). The
 records are small JSON files under
-`${CLAUDE_CONFIG_DIR:-~/.claude}/pr-records/<owner>/<name>/<head>/`, written by the producers
+`${CLAUDE_CONFIG_DIR:-~/.claude}/pr-records/<owner>/<name>/<head>/` (`PR_RECORDS_DIR`, when set, is that
+directory itself: a trial host's, with `GH_TOKEN` set to a non-credential), written by the producers
 core's `pr-record.ts` declares; a review record written by the session that pushed the head is
 refused (the pushed heads are kept on disk, `pushed-heads/`); an E2E pass or fail is computed from a
 run observed in the session's Bash calls (`ran`); with none, or a `ran` not seen,

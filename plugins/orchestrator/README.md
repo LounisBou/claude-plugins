@@ -59,6 +59,11 @@ per case. `./tests/e2e.sh` plays one real round against a live terminal — a br
 session at a tier, a placed tab, a verified close — and is kept out of the default suite on
 purpose, because it costs tokens and needs the app running.
 
+A real host a script starts keeps the real `HOME`, for its login, so `tests/e2e-host.sh`'s
+`e2e_trial_env <dir>` moves what it could write for real: `PR_RECORDS_DIR` (github's records)
+and `GH_TOKEN=trial-host-no-credential` (gh reads the real token from the keychain otherwise;
+the forge answers 401) go in the host's `env -i`. A trial rig of your own does the same; a real pull request is never its subject.
+
 ## Install
 
 From the `lounisbou` catalogue (this repository's root; its migration document says how it is

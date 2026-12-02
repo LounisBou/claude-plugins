@@ -826,9 +826,11 @@ async function lightCiOffOf($: Mod, gate: Gate): Promise<string | undefined> {
   }
 }
 
-// ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pr-records, or undefined when unreadable.
+// PR_RECORDS_DIR, else ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pr-records, or undefined when unreadable.
 async function recordsRoot($: Mod): Promise<string | undefined> {
   try {
+    const named = await $.env.get('PR_RECORDS_DIR')
+    if (named) return String(named)
     const dir = await configDir($)
     return dir ? dir + '/pr-records' : undefined
   } catch {

@@ -517,9 +517,14 @@ function spendOf(ctx: Context): Row | undefined {
   return quotas.length === 0 ? undefined : { plan: planOfConfig(configDir(ctx.deps.env, home), home), quotas, at: stamp(ctx) }
 }
 
+/** github's pull request records: PR_RECORDS_DIR, else `pr-records` under the configuration directory. */
+function recordsRoot(ctx: Context): string {
+  return setting(ctx.deps.env, 'PR_RECORDS_DIR') ?? join(configDir(ctx.deps.env), 'pr-records')
+}
+
 /** Whether github's records hold a review of the pull request at any head; null when they hold nothing of its repository. */
 function reviewedOf(ctx: Context, repo: string, pr: number): boolean | null {
-  const dir = join(configDir(ctx.deps.env), 'pr-records', ...repo.toLowerCase().split('/'))
+  const dir = join(recordsRoot(ctx), ...repo.toLowerCase().split('/'))
   const heads = namesIn(dir)
   if (heads.length === 0) return null
   return heads.some(head => namesIn(join(dir, head)).some(name => {
@@ -534,7 +539,7 @@ function reviewedOf(ctx: Context, repo: string, pr: number): boolean | null {
  * session that reports it replaces. Outside any session (the operator's shell) any such record counts.
  */
 function reviewPostedAt(ctx: Context, head: string): boolean {
-  const root = join(configDir(ctx.deps.env), 'pr-records')
+  const root = recordsRoot(ctx)
   const me = setting(ctx.deps.env, 'CLAUDE_CODE_SESSION_ID')
   const wanted = head.toLowerCase()
   return namesIn(root).some(owner => namesIn(join(root, owner)).some(name => {

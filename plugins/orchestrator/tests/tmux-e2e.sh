@@ -126,6 +126,7 @@ trap cleanup EXIT
 # (tests/e2e-host.sh). From here on ROOT is the copy of the plugin under test: no host and no
 # script of the run writes in the checkout.
 e2e_plugin_args "$ROOT" "$SANDBOX/plugins" || exit 1
+e2e_trial_env "$SANDBOX/trial" || exit 1
 ROOT=$E2E_PLUGIN_ROOT
 PLUGIN_DIRS=$(printf ' %q' "${E2E_PLUGIN_ARGS[@]}")
 WRAPPER="$SANDBOX/bin/${HOST##*/}"
@@ -161,7 +162,7 @@ env -i HOME="$HOME" USER="$USER" PATH="$EPATH" TERM=xterm-256color \
   TMUX_TMPDIR="$TMUX_TMPDIR" ORCHESTRATOR_TEST_TMUX_ROOT="$ORCHESTRATOR_TEST_TMUX_ROOT" \
   ORCHESTRATOR_STATE_DIR="$STATE" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" \
   ORCHESTRATOR_HOST_CLI="$WRAPPER" ORCHESTRATOR_TRUST_FILE="$SANDBOX/trust.json" \
-  ORCHESTRATOR_TIER_LIGHT="$MODEL" ORCHESTRATOR_WORKSPACES="$SANDBOX" ${passthrough[@]+"${passthrough[@]}"} \
+  ORCHESTRATOR_TIER_LIGHT="$MODEL" ORCHESTRATOR_WORKSPACES="$SANDBOX" "${E2E_TRIAL_ENV[@]}" ${passthrough[@]+"${passthrough[@]}"} \
   tmux -L "$SERVER" -f "$SANDBOX/old-deploy/home.conf" new-session -d -s home -n orch -x 160 -y 45 -c "$WORKDIR" '/bin/bash --noprofile --norc'
 # The server was started from the conf of a deploy since pruned: the conf is read once, at the
 # start, so nothing of the run reads that directory again.
