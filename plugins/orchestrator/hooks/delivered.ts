@@ -87,7 +87,11 @@ async function closeOne($: Held, self: string, orchestration: string, one: Resti
   const records = await linesOf($, await projectRecords($, await dataDir($), self, orchestration), orchestration)
   const target = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records) }
   const cwd = await cwdOf($, one.session)
-  if ((await closeFacts($, target)).kind !== 'close') return null
+  const facts = await closeFacts($, target)
+  if (facts.kind !== 'close') {
+    await logLine($, 'delivered', `${one.name} kept open on its delivery: ${facts.why}`)
+    return null
+  }
   // Marked before the close, which nothing could mark after: one not marked stays open, read again later.
   await keepClosed($, { session: one.session, agent: one.name, orchestration, ...delivered, at: new Date(now).toISOString() })
   const done = await closeAgent($, target)
@@ -115,7 +119,10 @@ async function closeDelivered($: Held, self: string, orchestration: string, now:
   for (const one of await restingSessions($, now, 0)) {
     if (one.delivered === null || one.orchestrator?.session !== self) continue
     try {
-      if (await reviews($, one.name) && !await recordedItself($, one.session, one.delivered.head)) continue
+      if (await reviews($, one.name) && !await recordedItself($, one.session, one.delivered.head)) {
+        await logLine($, 'delivered', `${one.name} kept open: no review it recorded itself at ${one.delivered.head}, its verdict closes it`)
+        continue
+      }
       const line = await closeOne($, self, orchestration, one, one.delivered, now)
       if (line !== null) await say($, self, orchestration, line)
     } catch (err) {

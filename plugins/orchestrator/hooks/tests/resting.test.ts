@@ -220,6 +220,15 @@ test('a recorded delivery is closed at once, its orchestrator told how to resume
   expect(JSON.parse(files.get(MARK)!)).toEqual({ session: 's-mine', agent: 'Work: mine', orchestration: 'Orch: billing', head: HEAD, unanswered: '2026-12-02T10:59:00.000Z', at: new Date(NOW).toISOString() })
 })
 
+test('a recorded delivery its facts keep open says why in the log', async () => {
+  const { dollar, files, closed, logs, checkout } = world()
+  deliveredBy(files, 's-mine')
+  checkout.status = ' M a.ts\n'
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual([])
+  expect(logs.some(line => line.includes('Work: mine kept open on its delivery: tree not clean'))).toBe(true)
+})
+
 test('deliveries waiting together reach their orchestrator in one prompt, kept in the store until it is taken', async () => {
   const { dollar, prompts, broken } = world()
   const timers: number[] = []
@@ -278,7 +287,7 @@ test('of the agents that say done, only its own worker with a recorded delivery 
 
 // torrent-mate#1012, 2026-12-02: the review recorded its pass itself, which owes no close, and stayed open.
 test('a delivered review session that recorded its verdict itself at its head is closed, one whose head holds another\'s stays', async () => {
-  const { dollar, files, closed } = world()
+  const { dollar, files, closed, logs } = world()
   chainOf(files, 'ttys002', 'ttys006')
   files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
   for (const [session, launch] of [['s-mine', 'Work--mine'], ['s-done', 'Work--done']] as const) {
@@ -291,6 +300,8 @@ test('a delivered review session that recorded its verdict itself at its head is
     JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
   await deliveredPass(dollar, NOW)
   expect(closed()).toEqual(['/dev/ttys002'])
+  // The one kept says why, as a pass that skips silently leaves its case unreadable (Review: 1013 merge, 2026-12-02).
+  expect(logs.some(line => line.includes(`Work: done kept open: no review it recorded itself at ${HEAD}`))).toBe(true)
 })
 
 test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
