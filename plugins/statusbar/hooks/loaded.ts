@@ -7,12 +7,12 @@ import { deployedAt } from '../core/deploy-state.ts'
 import type { On } from '../core/host.ts'
 import type { StatusbarHost } from './config-sync.ts'
 
-async function record($: StatusbarHost): Promise<void> {
+async function record($: StatusbarHost, session?: string): Promise<void> {
   const deployed = deployedAt($.plugin.root)
   if (deployed === null) return
   const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${await $.env.get('HOME')}/.claude`
   const deploys = deployed.state.slice(0, deployed.state.lastIndexOf('/'))
-  await $.fs.write(`${dir}/statusbar/loaded/${await $.session.id()}`, `${deploys}/${deployed.commit}\n`)
+  await $.fs.write(`${dir}/statusbar/loaded/${session ?? await $.session.id()}`, `${deploys}/${deployed.commit}\n`)
 }
 
 export function register(on: On<StatusbarHost>): void {
@@ -23,11 +23,11 @@ export function register(on: On<StatusbarHost>): void {
     return next(e)
   }).catch(async ($, e, next) => next(e))
 
-  // `/resume`, `/clear` and `/branch` bind another session id and start nothing. Recorded once the
-  // swap has bound it, so the bar is right before any prompt. A failure never holds the swap back.
-  on('session.load', async ($, e, next) => {
-    const loaded = await next(e)
-    await record($)
-    return loaded
+  // `/resume`, `/clear` and `/branch` bind another session id and load nothing: the classic start
+  // names it, so the bar is right before any prompt. `session.load` would say it too, but a host
+  // that does not know that event loads none of the module.
+  on('classic.SessionStart', async ($, e, next) => {
+    await record($, e.session_id)
+    return next(e)
   }).catch(async ($, e, next) => next(e))
 }
