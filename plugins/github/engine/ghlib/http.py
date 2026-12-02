@@ -20,6 +20,8 @@ from . import errors
 API = "https://api.github.com"
 _MAX_RETRIES = 3
 _MAX_WAIT = 60
+# A spent quota resetting closer than this is waited out and asked once more; a caller bounded shorter sets 0.
+RESET_WAIT = _MAX_WAIT
 # Seconds GitHub gets to answer one attempt: under the 30 s the hooks module gives a status post, so a hang
 # comes back as a refusal the caller reports, with the run's outcome still in hand.
 REQUEST_TIMEOUT = 20
@@ -125,8 +127,16 @@ def _rate_limited(status, data):
     return status == 403 and "rate limit" in message.lower()
 
 
+def _reset_in(headers):
+    """Seconds until a spent primary quota resets, or None when GitHub does not say."""
+    try:
+        return int(headers.get("x-ratelimit-reset")) - time.time()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _reset_message(headers):
-    """Why a spent primary quota will not be asked again: when it resets, in Paris and UTC."""
+    """When a spent primary quota can be asked again: its reset, in Paris and UTC."""
     try:
         stamp = datetime.fromtimestamp(int(headers.get("x-ratelimit-reset")), timezone.utc)
     except (TypeError, ValueError, OverflowError, OSError):
@@ -137,20 +147,28 @@ def _reset_message(headers):
     except KeyError:
         # No tz database on this machine: the UTC time alone still says when.
         pass
-    return "resets at " + text
+    return "retry at " + text
 
 
 def _request(method, url, body, headers):
-    """(status, body) of a request. A spent primary quota (x-ratelimit-remaining: 0) raises at
-    once: asking again before the reset is refused again. A secondary limit waits Retry-After,
-    at most a minute, else 1 s then 2 s, and its last refusal is returned for the caller to map."""
+    """(status, body) of a request. A spent primary quota (x-ratelimit-remaining: 0) is asked
+    once more after a reset closer than RESET_WAIT, else raises with the reset's time: asking
+    before it is refused again. A secondary limit waits Retry-After, at most a minute, else 1 s
+    then 2 s, and its last refusal is returned for the caller to map."""
+    waited_reset = False
     for attempt in range(_MAX_RETRIES):
         status, data, received = _send(method, url, body, headers)
         if not _rate_limited(status, data):
             return status, data
         if received.get("x-ratelimit-remaining") == "0":
+            wait = _reset_in(received)
+            # abs: a reset just past is this machine's clock ahead; one long past is not to be trusted.
+            if not waited_reset and attempt < _MAX_RETRIES - 1 and wait is not None and abs(wait) < RESET_WAIT:
+                waited_reset = True
+                time.sleep(max(0, wait) + 1)
+                continue
             message = (data.get("message") if isinstance(data, dict) else None) or "rate limit exceeded"
-            raise errors.RateLimited("%s: the quota %s" % (message, _reset_message(received)))
+            raise errors.RateLimited("rate limit, %s (%s)" % (_reset_message(received), message))
         if attempt < _MAX_RETRIES - 1:
             try:
                 wait = max(0, min(int(received.get("retry-after")), _MAX_WAIT))

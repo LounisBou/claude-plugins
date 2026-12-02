@@ -237,7 +237,7 @@ check "transport survives non-JSON response" "ok" "$result"
 # A refusal of the rate limit: a spent primary quota fails at once with its reset time, a
 # secondary limit waits Retry-After, a request that is no rate limit is asked once.
 cat > "$WORK/ratelimit_case.py" <<'EOF'
-import email.message, io, sys, urllib.error
+import email.message, io, sys, time, urllib.error
 from zoneinfo import ZoneInfo
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
@@ -293,6 +293,13 @@ if case == "spent":
     except KeyError:  # a machine with no tz database reports the UTC time alone
         paris = True
     print(result[0], calls, sleeps, paris and "11:05 UTC" in result[1])
+elif case == "spent-near-reset":
+    near = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + 30)}
+    for second in (Ok(b'{"ok": 1}'), refusal(403, "API rate limit exceeded", **near)):
+        result, calls, sleeps = run([refusal(403, "API rate limit exceeded", **near), second, Ok(b"{}")])
+        if isinstance(result, tuple):
+            result = (result[0], result[1].startswith("rate limit, retry at "))
+        print(result, calls, [28 < s <= 31 for s in sleeps])
 elif case == "spent-no-reset":
     result, calls, sleeps = run([refusal(429, "slow down", **{"x-ratelimit-remaining": "0"}), Ok(b"{}")])
     print(result[0], calls, sleeps, "unknown" in result[1])
@@ -322,6 +329,8 @@ elif case == "permission":
 EOF
 rl() { python3 "$WORK/ratelimit_case.py" "$GHDIR" "$1" 2>&1; }
 check "a spent primary quota fails at once, reset in Paris and UTC, no retry" "5 1 [] True" "$(rl spent)"
+check "a spent quota resetting within a minute is asked once more after it, then refused with that time" \
+  "$(printf "{'ok': 1} 2 [True]\n(5, True) 2 [True]")" "$(rl spent-near-reset)"
 check "a spent primary quota with no reset header still fails at once" "5 1 [] True" "$(rl spent-no-reset)"
 check "an unreadable reset header still fails at once" "$(printf '5 1 [] True\n5 1 [] True')" "$(rl spent-bad-reset)"
 check "a negative or non-numeric Retry-After never breaks the wait" "$(printf '[0]\n[1]')" "$(rl retry-after-odd)"
