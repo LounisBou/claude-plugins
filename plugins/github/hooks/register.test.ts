@@ -1868,6 +1868,18 @@ test('a stack the engine answers that cannot be read is an error, and what the e
   expect(walked(runs)).toEqual([])
 })
 
+test('a merge asks the engine for the stack above the pull request alone, the whole stack only when the call names it', async ($, on) => {
+  const runs: GhRun[] = []
+  await stubMod(on, runs, [], stackReply(stackPlan('bottom-up', [1, 2])), undefined, stackGate)
+  stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
+  await startSession($)
+
+  await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 2 }, repo: 'acme/thing' })
+  await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 2, stack: true }, repo: 'acme/thing' })
+  const probes = runs.filter((r) => r.command === 'pr-merge' && r.args['stack'] === true)
+  expect(probes.map((r) => r.args['stack-above'] === true)).toEqual([true, false])
+})
+
 test('what the engine said on stderr reading the stack reaches the answer of the walk', async ($, on) => {
   const runs: GhRun[] = []
   const reply = (e: NounEvents['process.run']): ProcessRunResult => {

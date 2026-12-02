@@ -71,10 +71,11 @@ def _long_lived(owner, name, branch, default, reads):
         return True
 
 
-def members(owner, name, number):
+def members(owner, name, number, below=True):
     """The open pull requests of the stack of `number`, bottom first by depth: [{"pr", "head", "base", "depth"}].
     One member when the pull request is in no stack. A draft above is left out with all that stands on it;
-    a draft below stays, merging `number` needs it."""
+    a draft below stays, merging `number` needs it. `below` False: the stack is `number` and what stands on
+    it, the pull request open from its base (an integration one) is no part of merging into that base."""
     pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, number))
     if not isinstance(pull, dict) or pull.get("state") != "open":
         raise errors.UsageError("pull request %s is not open" % number)
@@ -86,7 +87,7 @@ def members(owner, name, number):
     # Down: the base chain, while each base is the head of another open pull request and no long-lived branch.
     chain = [pull]
     seen = {pull.get("number")}
-    while True:
+    while below:
         base = (chain[0].get("base") or {}).get("ref")
         parent = by_head.get(base)
         if parent is None or parent.get("number") in seen or _long_lived(owner, name, base, default, reads):
@@ -354,9 +355,10 @@ def order(owner, name, stack_members):
     return BOTTOM_UP, "no workflow runs for a pull request of %s" % base
 
 
-def plan(owner, name, number):
-    """{"stack": {"order", "why", "base", "members"}} for a pull request in a stack of several, else None."""
-    found = members(owner, name, number)
+def plan(owner, name, number, below=True):
+    """{"stack": {"order", "why", "base", "members"}} for a pull request in a stack of several, else None.
+    `below` False: the stack is the pull request and what stands on it (see `members`)."""
+    found = members(owner, name, number, below)
     if len(found) < 2:
         return None
     how, why = order(owner, name, found)

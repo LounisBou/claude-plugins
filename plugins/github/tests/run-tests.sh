@@ -3772,6 +3772,21 @@ check "stacked pull requests with CI merge bottom-up, whichever member is named"
   "$(plan 10)|$(plan 11)|$(plan 12)"
 check "a pull request in no stack is no plan" "none" "$(plan 20)"
 
+# Without the stack named (--stack-above), the stack is the pull request and what stands on it: a pull request open
+# from the base of another (an integration one) is no part of merging into that base.
+planabove() {
+  ghs pr-merge "$1" --stack --stack-above --format raw 2>/dev/null | python3 -c '
+import json, sys
+text = sys.stdin.read()
+try:
+    s = json.loads(text)["stack"]
+    print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))
+except (KeyError, ValueError):
+    print("none")'
+}
+check "above only: a pull request takes what stands on it, never what is below" "bottom-up main 10 11 12|bottom-up feat/a 11 12|none" \
+  "$(planabove 10)|$(planabove 11)|$(planabove 12)"
+
 stackfix "$SF" main $'on:\n  pull_request:\n    branches:\n      - develop\n      - staging\n      - main\n    types: [opened, synchronize, reopened, ready_for_review]\n'
 check "CI only on pull requests to the base merges top-down" "top-down main 10 11 12" "$(plan 11)"
 

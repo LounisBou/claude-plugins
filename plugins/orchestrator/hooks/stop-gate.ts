@@ -432,9 +432,13 @@ export function busyWake(agents: readonly BusyAgent[], told: Map<string, number>
 
 // The successor's spawn, as the session ran it through Bash: the launcher's spawn
 // with --successor (its script or the python beneath it). Run without error, it is
-// the hand-over the turn's end reads (supervision.ts). A backslash's continuation is joined first.
+// the hand-over the turn's end reads (supervision.ts). A backslash's continuation is joined first, and
+// a quoted prompt is read as a prompt, not as flags: a resume whose prompt says « spawn --successor » is
+// no succession.
+const QUOTED_PROMPT = /--prompt(?:\s+|=)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')/g
 export function isSuccessorSpawn(command: string): boolean {
-  return /\biterm[-_]agent\.(?:sh|py)\b[^\n]*\bspawn\b[^\n]*(?:^|\s)--successor(?:\s|=|$)/m.test(command.replace(/\\\r?\n/g, ''))
+  const flags = command.replace(/\\\r?\n/g, '').replace(QUOTED_PROMPT, '--prompt')
+  return /\biterm[-_]agent\.(?:sh|py)\b[^\n]*\bspawn\b[^\n]*(?:^|\s)--successor(?:\s|=|$)/m.test(flags)
 }
 
 // A declared done or deferred wait, over the facts wait.ts read: the rows still open. None

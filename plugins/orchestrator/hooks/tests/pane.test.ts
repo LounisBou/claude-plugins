@@ -3844,6 +3844,19 @@ test('only the last paragraph of an answer asks the operator: a question of an e
   expect(proseQuestions('Le build est vert.\n\nVoulez-vous continuer ? On merge ?')).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
 })
 
+test('a worker\'s prose question never reaches the operator\'s pane', async () => {
+  const raised = async (launchName: string): Promise<unknown> => {
+    const chains = composedChains()
+    const fx = fakeDollar({ launchName })
+    const file = SESSIONS.replace('/sessions', '/shown/s-one')
+    await drive(chains, 'turn.start', fx.dollar, { turnId: 't', text: '' })
+    await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, answer: 'Puis-je éditer les assertions ?' })
+    return JSON.parse(String(fx.files.get(file) ?? '{}')).prose
+  }
+  expect(await raised('Work: leak')).toBeUndefined()
+  expect(await raised('Orch: phase-3')).toEqual([expect.objectContaining({ text: 'Puis-je éditer les assertions ?' })])
+})
+
 test('a turn end that runs after the next turn started notes no wait, and still replaces what its own ask replaced', async () => {
   const chains = composedChains()
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })
