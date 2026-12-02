@@ -61,6 +61,8 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
   const prompts: string[] = []
   const closes: string[][] = []
   const pushes: string[] = []
+  const logs: string[] = []
+  const runs: string[][] = []
   const dropped = { next: false }
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
@@ -81,7 +83,9 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     process: {
       run: async (argv: readonly string[]) => {
         const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' })
-        if (logLineOf(argv) !== null) return ok()
+        const log = logLineOf(argv)
+        if (log !== null) { logs.push(log); return ok() }
+        runs.push([...argv])
         const lock = lockRun(argv, files)
         if (lock !== null) return lock
         if (argv[0] === 'ps' && argv[1] === '-A') return ok(SESSIONS_HELD.map(one => `${one.pid} S+ ${one.tty}`).join('\n'))
@@ -94,7 +98,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     },
   })
   const closed = () => closes.map(argv => argv[4])
-  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written }
+  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written, logs, runs }
 }
 
 test('a launched session not working is closed once done, else told once to its orchestrator or the operator with the close command', async () => {
@@ -363,4 +367,77 @@ test('a store that fails keeps no agent open unsaid: unmarked it stays open for 
   await deliveredPass(dollar, NOW)
   expect(closed()).toContain('/dev/ttys002')
   expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002, session s-mine) is closed on its delivery')
+})
+
+const RECORD = '/briefs/billing/dispatch-record.jsonl'
+const ROWS = [
+  { id: 647, state: 'open', label: 'a proof owed', agent: 'Work: mine', blocker: 'until 2026-12-09T08:00:00Z' },
+  { id: 674, state: 'open', label: 'another', agent: 'Work: mine' },
+]
+
+// The worker held by this orchestrator, delivered, with its record of two rows and the machine's file of pull requests.
+function delivered(prs: { pr: number; state: string; sha?: string }[], lines: number[] = []) {
+  const made = world()
+  deliveredBy(made.files, 's-mine')
+  const line = (pr: number) => ({ v: 1, ledger: 'pr', repo: 'acme/app', pr, status: 'working', agent: 'Work: mine', since: '2026-12-02T09:00:00Z', updated: '2026-12-02T09:00:00Z' })
+  made.files.set(`${DATA}/records/s-me`, `${RECORD}\n`)
+  made.files.set(`${RECORD}.owner`, 'Orch: billing\n')
+  made.files.set(RECORD, [...ROWS, ...lines.map(line)].map(one => JSON.stringify(one)).join('\n') + '\n')
+  made.files.set(`${DATA}/prs.json`, JSON.stringify({ v: 1, at: '2026-12-02T10:59:00Z', tried: '2026-12-02T10:59:00Z', viewer: null, repos: ['acme/app'], unread: [], prs: prs.map(one => ({ repo: 'acme/app', sha: 'b'.repeat(40), ...one })) }))
+  const released = () => made.runs.filter(argv => argv[2] === 'agent').map(argv => argv.slice(3))
+  return { ...made, released }
+}
+
+for (const [label, prs, lines] of [
+  ['the head it delivered', [{ pr: 17, state: 'MERGED', sha: HEAD }], []],
+  ['the line that names it', [{ pr: 17, state: 'MERGED' }], [17]],
+] as const) {
+  test(`a held worker delivered on a pull request merged, read by ${label}, is closed and its rows released, even once its rest was told`, async () => {
+    const { dollar, files, prompts, closed, released } = delivered([{ pr: 17, state: 'OPEN', sha: HEAD }], [...lines])
+    await restingTick(dollar, NOW)
+    expect(closed()).not.toContain('/dev/ttys002')
+    expect(prompts.at(-1)).toContain('Work: mine')
+    files.set(`${DATA}/prs.json`, JSON.stringify({ v: 1, at: '2026-12-02T11:00:00Z', tried: '2026-12-02T11:00:00Z', viewer: null, repos: ['acme/app'], unread: [], prs: prs.map(one => ({ repo: 'acme/app', sha: 'b'.repeat(40), ...one })) }))
+    await restingTick(dollar, NOW + 500)
+    expect(closed()).toContain('/dev/ttys002')
+    expect(released()).toEqual([[RECORD, '647', ''], [RECORD, '674', '']])
+    expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002')
+    expect(prompts.at(-1)).toContain('released row 647 (billing), row 674 (billing): put whoever runs each on it')
+  })
+}
+
+for (const [label, prs, lines] of [
+  ['an open pull request of its own beside the merged one', [{ pr: 17, state: 'MERGED', sha: HEAD }, { pr: 21, state: 'OPEN' }], [21]],
+  ['a pull request the file does not hold beside the merged one', [{ pr: 17, state: 'MERGED', sha: HEAD }], [21]],
+  ['no merged pull request', [{ pr: 17, state: 'CLOSED', sha: HEAD }], []],
+] as const) {
+  test(`a held worker delivered with ${label} is not closed: told to its orchestrator, its rows kept`, async () => {
+    const { dollar, prompts, closed, released } = delivered([...prs], [...lines])
+    await restingTick(dollar, NOW)
+    expect(closed()).not.toContain('/dev/ttys002')
+    expect(released()).toEqual([])
+    expect(prompts.at(-1)).toContain('send it its next step')
+  })
+}
+
+test('a held worker whose last turn did not end on done is not closed on a merged pull request', async () => {
+  const { dollar, files, closed } = delivered([{ pr: 17, state: 'MERGED' }], [17])
+  files.set(`${DATA}/store/waits/s-mine`, JSON.stringify({ name: 's-mine', pid: null, waiting: 'waiting', blocks: 'the merge', delivered_head: HEAD }))
+  await restingTick(dollar, NOW)
+  expect(closed()).not.toContain('/dev/ttys002')
+})
+
+test('the line of a merged close the host dropped is said at the next reading', async () => {
+  const { dollar, prompts, dropped } = delivered([{ pr: 17, state: 'MERGED' }], [17])
+  dropped.next = true
+  await expect(restingTick(dollar, NOW)).rejects.toThrow('dropped')
+  dropped.next = false
+  await restingTick(dollar, NOW + 500)
+  expect(prompts.at(-1)).toContain('was done on a merged pull request and is closed')
+})
+
+test('arming the reading is logged with its session and the next reading due', async () => {
+  const { dollar, logs } = world()
+  await hooksOn(capture<World>(registerResting), 'session.start').at(-1)!.handler(dollar, {} as never, (async () => undefined) as never)
+  expect(logs.filter(line => line.includes('armed for session s-me, next reading due '))).toHaveLength(1)
 })

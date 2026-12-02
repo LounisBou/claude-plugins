@@ -339,6 +339,23 @@ async function otherRowsOf($: Held, agent: string, records: readonly RecordText[
   return named.filter(row => !own.some(mine => mine.path === row.path && mine.id === row.id))
 }
 
+/** The rows a finished agent's close releases, as the merge reads them: those that name it besides its own. */
+export async function releasableRows($: Held, agent: string, records: readonly RecordText[]): Promise<HeldRow[]> {
+  return otherRowsOf($, agent, await realRecords($, records))
+}
+
+/** Takes the agent's name off each row (`dispatch-record.sh agent <record> <id> ""`); why for those not released, null when all are. */
+export async function releaseRows($: Held, rows: readonly HeldRow[]): Promise<string | null> {
+  const failed: string[] = []
+  for (const row of rows) {
+    const ran = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'agent', row.path, String(row.id), ''], { timeoutMs: LEDGER_BOUND_MS })
+      .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
+    if (ran.exitCode !== 0) failed.push(`${rowName(row)} (${String(ran.stderr ?? '').trim().split('\n').at(-1) || `exit ${ran.exitCode}`})`)
+    else await logLine($, 'ledger', `released ${rowName(row)} of ${row.path}`)
+  }
+  return failed.length === 0 ? null : `rows not released: ${failed.join(', ')}`
+}
+
 /*
  * How many ticks in a row a close may wait on a fact that is no work of the agent's (its host busy or unread while its tab is
  * idle, `stuck`) before the orchestrator is told, once, to close it itself: a quarter of an hour at one tick a minute
@@ -427,8 +444,8 @@ const unsentFor = (agent: string, key: string, at: { ready?: string; ended?: str
 // What is told of a Ready head to an agent of its line, once.
 const readyKey = (pk: string, head: string, agent: string): string => `${pk} ready ${head} ${agent}`
 
-// How a held row is named in a line.
-const rowName = (row: HeldRow): string => `row ${row.id} (${dirOf(row.path).split('/').pop()})`
+/** How a held row is named in a line. */
+export const rowName = (row: HeldRow): string => `row ${row.id} (${dirOf(row.path).split('/').pop()})`
 
 /** What the module does with an agent done with a pull request that holds nothing else, read on facts (close-agent.ts). */
 type Act = { kind: 'close'; session: string; target: ToClose } | { kind: 'refused' | 'later'; why: string; session?: string | undefined; stuck?: true } | { kind: 'gone' | 'spared' }
@@ -773,13 +790,15 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   // the wake that says them is delivered (`settle`), on facts read again then; one that fails then is told at the next
   // tick (`owed …` in `told`). Each close keeps what it was said for: the Ready keys and the ended lines to retry.
   const acts = new Map<string, Act>()
-  const closes = new Map<string, { agent: string; key: string; target: ToClose; ready: string[]; ended: string[]; reviews: Owed[]; silent: string[] }>()
+  const closes = new Map<string, { agent: string; key: string; target: ToClose; ready: string[]; ended: string[]; reviews: Owed[]; silent: string[]; release: readonly HeldRow[] }>()
   let chain: Promise<Chain> | undefined
   const ownChain = (): Promise<Chain> => (chain ??= chainTtys($).catch((err: unknown): Chain => ({ kind: 'later', why: `the chain unread: ${messageOf(err)}` })))
-  const actOn = async (agent: string, key: string, what: string, at: { ready?: string; ended?: string; seen?: string | undefined; review?: Owed }): Promise<{ act: Act; said: string | null }> => {
+  const actOn = async (agent: string, key: string, what: string, at: { ready?: string; ended?: string; seen?: string | undefined; review?: Owed; release?: readonly HeldRow[] }): Promise<{ act: Act; said: string | null }> => {
     const fresh = !acts.has(agent)
     const end = at.ended === undefined || at.seen === undefined ? undefined : { pk: at.ended, seen: at.seen }
-    const act = acts.get(agent) ?? await closeOf($, agent, records, reading.tabs, ownChain, at.ended !== undefined || at.review !== undefined, at.review, reading.listed === true, end)
+    // A close that releases rows asks the agent done (its last turn on `status: done`): its other rows may still be its work.
+    const ended = at.release === undefined && (at.ended !== undefined || at.review !== undefined)
+    const act = acts.get(agent) ?? await closeOf($, agent, records, reading.tabs, ownChain, ended, at.review, reading.listed === true, end)
     // A session spared one pull request's end is still acted on for what it did work: nothing is kept for it.
     if (act.kind !== 'spared') acts.set(agent, act)
     // A close that waits on what is no work of the agent's, tick after tick, is told once at the bound, by name and session.
@@ -795,7 +814,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     // Facts that no longer allow the close end its silent retry: a close they allow again is said again.
     if (fresh && act.kind !== 'close') for (const key of [...told]) if (key.startsWith(unsentOf(agent))) told.delete(key)
     if (act.kind === 'close') {
-      const close = closes.get(agent) ?? { agent, key, target: act.target, ready: [], ended: [], reviews: [], silent: [] }
+      const close = closes.get(agent) ?? { agent, key, target: act.target, ready: [], ended: [], reviews: [], silent: [], release: at.release ?? [] }
       close.silent.push(unsentFor(agent, key, at))
       if (at.ready !== undefined) close.ready.push(at.ready)
       if (at.ended !== undefined) close.ended.push(at.ended)
@@ -803,7 +822,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       closes.set(agent, close)
     }
     // A close retried after a refusal on the prompt is said by nothing: its refusal was told.
-    const said = act.kind === 'close' ? (told.has(unsentFor(agent, key, at)) ? null : agentLine({ key, what, agent, session: act.session }))
+    const said = act.kind === 'close' ? (told.has(unsentFor(agent, key, at)) ? null : agentLine({ key, what, agent, session: act.session, releases: at.release?.map(rowName) }))
       : act.kind === 'refused' ? agentLine({ key, what, agent, open: act.why }) : null
     return { act, said }
   }
@@ -834,15 +853,22 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     // and each one put on it before, each closed by the module when it holds nothing else, told when it does.
     const said: string[] = []
     for (const agent of everyAgentOf(ended.line).filter(name => reading.live.has(name))) {
-      const holds = [
-        ...new Set((await otherRowsOf($, agent, records)).map(rowName)),
-        ...reading.kept.filter(line => agentsOf(line).includes(agent)).map(line => prKey(line.repo, line.pr)),
-      ]
-      if (holds.length > 0) {
+      const rows = await otherRowsOf($, agent, records)
+      const prs = reading.kept.filter(line => agentsOf(line).includes(agent)).map(line => prKey(line.repo, line.pr))
+      const holds = [...new Set(rows.map(rowName)), ...prs]
+      // At a merge, a worker done is closed whatever rows name it, which are released; an open pull request of its own keeps it.
+      const release = ended.state === 'MERGED' && prs.length === 0 && rows.length > 0 ? rows : undefined
+      if (holds.length > 0 && release === undefined) {
         if (first) said.push(agentLine({ key: pk, what, agent, holds }))
         continue
       }
-      const { act, said: acted } = await actOn(agent, pk, what, { ended: pk, seen: ended.seen })
+      const { act, said: acted } = await actOn(agent, pk, what, { ended: pk, seen: ended.seen, ...(release === undefined ? {} : { release }) })
+      // One with rows that is not done yet is told to its orchestrator, and its line kept: closed at the tick it is done.
+      if (release !== undefined && act.kind === 'later') {
+        waiting.add(pk)
+        if (first) said.push(agentLine({ key: pk, what, agent, holds }))
+        continue
+      }
       if (act.kind === 'later') waiting.add(pk)
       // A refusal is told once; a close waiting on the agent is said with the merge itself.
       const refused = refusedKey(pk, agent)
@@ -973,6 +999,8 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       }
       for (const key of [...told]) if (key.startsWith(unsentOf(close.agent))) told.delete(key)
       if (done.why !== null) told.add(`owed ${closeFailedLine(close.agent, close.key, done.why)}`)
+      const kept = done.closed ? await releaseRows($, close.release) : null
+      if (kept !== null) told.add(`owed ${closeFailedLine(close.agent, close.key, kept)}`)
       for (const one of close.reviews) settleOwed(one)
     }
     const byRecord = new Map<string, LedgerLine[]>()

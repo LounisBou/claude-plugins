@@ -23,15 +23,21 @@ export function holdsOf(kept: readonly LedgerLine[], isAgent: (agent: string) =>
  * The line a pull request of the orchestration that became Ready, merged or closed tells of its agent: done, and closed
  * by the module once the line is delivered (close-agent.ts), its session kept to resume it; left open, with the fact
  * that keeps it open (`open`), or until it is done (`waits`); or still holding another pull request or row (`holds`),
- * to be told. `what` is what the pull request did.
+ * to be told. `releases`, the rows a done agent's close takes its name off. `what` is what the pull request did.
  */
-export function agentLine(a: { key: string; what: string; agent: string; session?: string | undefined; holds?: readonly string[]; open?: string; waits?: string }): string {
+export function agentLine(a: { key: string; what: string; agent: string; session?: string | undefined; holds?: readonly string[]; releases?: readonly string[] | undefined; open?: string; waits?: string }): string {
   const head = `[module] ${a.key} ${a.what}: its worker ${a.agent}`
   const holds = a.holds ?? []
   if (holds.length > 0) return `${head} still holds ${holds.join(', ')}; tell it.`
   if (a.open !== undefined) return `${head} left open: ${a.open}.`
   if (a.waits !== undefined) return `${head} left open until it is done and idle (${a.waits}).`
-  return `${head} is done: the module closes it now (session ${a.session ?? '?'}, resumable within the hour).`
+  const released = a.releases === undefined || a.releases.length === 0 ? '' : `; ${releasedText(a.releases)}`
+  return `${head} is done: the module closes it now (session ${a.session ?? '?'}, resumable within the hour)${released}.`
+}
+
+/** What a close that takes a worker's name off its other rows says of them. */
+export function releasedText(rows: readonly string[]): string {
+  return `released ${rows.join(', ')}: put whoever runs each on it`
 }
 
 /** What a Ready pull request of a repository in auto-merge adds to its line: the merge is the orchestrator's own. */

@@ -1236,12 +1236,14 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
       else row[cmd] = value
     })
   }
-  // agent: the session working the open row, a fact the launcher writes at the spawn of its brief's row.
+  // agent: the session working the open row, a fact the launcher writes at the spawn of its brief's row, and "" when the
+  // module closes a finished one that still named the row.
   if (cmd === 'agent') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `agent: row ${id} is not open`)
     if (truthy(rowOf(ctx, id)['deferred'])) die(ctx, `agent: row ${id} is deferred: undefer it first`)
     const name = args[0] ?? ''
-    if (args.length !== 1 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
+    if (args.length !== 1 || (name !== '' && parseSessionName(name)?.role !== 'worker')) die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
+    if (name === '') return rewrite(ctx, id, row => { delete row['agent'] })
     // The dispatch is the first session put on the row: its spend replaces the one read at `open`.
     const spend = rowOf(ctx, id)['agent'] === undefined ? spendOf(ctx) : undefined
     return rewrite(ctx, id, row => {

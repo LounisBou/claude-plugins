@@ -2087,3 +2087,63 @@ test('the backstop closes no agent whose row is open, that is not done, that hol
   expect((await prWake(dirty.dollar, told)).lines).toEqual(['[module] row 8 (app) is closed: its worker Agent: p17 left open: tree not clean in /work/s-p17 (1 paths changed, 0 commits unpushed).'])
   expect((await prWake(dirty.dollar, told)).lines).toEqual([])
 })
+
+// The rows a close released, as the record's script was asked: record, id and the empty name.
+const released = (runs: readonly string[][]) => runs.filter(argv => argv[2] === 'agent').map(argv => argv.slice(3))
+// An agent named by two rows besides the one of its brief: one with a proof owed on a date, one with no blocker.
+const HELD_ROWS = `${rowOf(647, 'open', { agent: 'Agent: p17', blocker: 'until 2026-12-09T08:00:00Z' })}\n${rowOf(674, 'open', { agent: 'Agent: p17' })}\n${mergedLine}\n`
+const heldWorld = (over: Over = {}, agent: Record<string, string> = P17_DONE) => fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: HELD_ROWS, ...launched('/briefs/app', 'Agent: p17', 2), ...agent }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17'), ...over })
+const RELEASED = 'released row 647 (app), row 674 (app): put whoever runs each on it'
+const HELD_LINE = '[module] acme/app#17 merged: its worker Agent: p17 still holds row 647 (app), row 674 (app); tell it.'
+
+test('a merge closes a done worker that other rows name, releases those rows once it is closed and says which', async () => {
+  const world = heldWorld()
+  const woke = await prWake(world.dollar, new Set())
+  expect(woke.lines).toEqual([`${closedLine('acme/app#17', 'merged').slice(0, -1)}; ${RELEASED}.`])
+  expect(released(world.runs)).toEqual([])
+  await woke.settle()
+  expect(closes(world.runs)).toEqual(['--tty /dev/ttys000 --expect-title Agent: p17'])
+  expect(released(world.runs)).toEqual([[RECORD, '647', ''], [RECORD, '674', '']])
+})
+
+for (const [label, over, agent] of [
+  ['whose last turn did not end on done', {}, P17_WORKING],
+  ['whose host is busy', {}, { ...P17_DONE, [`${HOME}/.claude/sessions/417.json`]: JSON.stringify({ pid: 417, sessionId: 's-p17', cwd: '/work/s-p17', status: 'busy', name: 'Agent: p17' }) }],
+  ['whose tree is dirty', { dirty: ' M a.ts\n' }, P17_DONE],
+  ['with unpushed commits', { unpushed: 2 }, P17_DONE],
+] as const) {
+  test(`a merge never closes a worker ${label} that other rows name: neither closed nor released`, async () => {
+    const world = heldWorld(over, agent)
+    const woke = await prWake(world.dollar, new Set())
+    await woke.settle()
+    expect(closes(world.runs)).toEqual([])
+    expect(released(world.runs)).toEqual([])
+  })
+}
+
+test('a merge never closes a worker with an open pull request of its own, whatever rows name it', async () => {
+  const rows = `${HELD_ROWS}${ledgerLine(21, 'working', { agent: 'Agent: p17' }, 'acme/lib')}\n`
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows, ...launched('/briefs/app', 'Agent: p17', 2), ...P17_DONE }, forge: { 'acme/app': '[]', 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running('Agent: p17') })
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect(woke.lines).toEqual(['[module] acme/app#17 merged: its worker Agent: p17 still holds row 647 (app), row 674 (app), acme/lib#21; tell it.'])
+  expect(closes(world.runs)).toEqual([])
+  expect(released(world.runs)).toEqual([])
+})
+
+test('a worker that other rows name and is not done at the merge is told once, then closed and the rows released at the tick it is done', async () => {
+  const world = heldWorld({}, P17_WORKING)
+  const told = new Set<string>()
+  const first = await prWake(world.dollar, told)
+  expect(first.lines).toEqual([HELD_LINE])
+  await first.settle()
+  expect(first.watching).toBe(true)
+  expect(world.files.get(RECORD)).toContain('"pr":17')
+  expect((await prWake(world.dollar, told)).lines).toEqual([])
+  for (const [path, text] of Object.entries(P17_DONE)) world.files.set(path, text)
+  const done = await prWake(world.dollar, told)
+  expect(done.lines).toEqual([`${closedLine('acme/app#17', 'merged').slice(0, -1)}; ${RELEASED}.`])
+  await done.settle()
+  expect(closes(world.runs)).toHaveLength(1)
+  expect(released(world.runs)).toHaveLength(2)
+})
