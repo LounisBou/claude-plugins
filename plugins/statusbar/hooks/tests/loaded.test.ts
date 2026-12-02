@@ -6,7 +6,7 @@ import { register } from '../loaded.ts'
 
 const COMMIT = 'a'.repeat(40)
 
-test('a session records the deploy directory it loaded, at each load and under a new id', async () => {
+test('a session records the deploy directory it loaded, at its start and as a swap binds a new id', async () => {
   const handlers = new Map<string, ($: unknown, e: unknown, next: (e: unknown) => unknown) => unknown>()
   register(((event: string, ...rest: never[]) => {
     handlers.set(event, rest.at(-1)!)
@@ -21,9 +21,13 @@ test('a session records the deploy directory it loaded, at each load and under a
     fs: { write: async (path: string, text: string) => { written.push([path, text]) } },
   }
   await handlers.get('session.start')!(dollar, { cwd: '/work' }, e => e)
-  // `/clear` gives the session a new id and loads nothing: the next prompt records under it.
-  session = 's-two'
-  await handlers.get('prompt.submit')!(dollar, { text: 'go' }, e => e)
+  // `/resume`, `/clear` and `/branch` bind another id in the same process and start nothing: the
+  // record follows once the swap has bound it, before any prompt.
+  const swapped = await handlers.get('session.load')!(dollar, {}, () => {
+    session = 's-two'
+    return { id: session }
+  })
+  expect(swapped).toEqual({ id: 's-two' })
   expect(written).toEqual([
     ['/home/u/.claude/statusbar/loaded/s-one', `/cfg/deploys/lounisbou/${COMMIT}\n`],
     ['/home/u/.claude/statusbar/loaded/s-two', `/cfg/deploys/lounisbou/${COMMIT}\n`],

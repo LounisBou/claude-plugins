@@ -23,9 +23,11 @@ export function register(on: On<StatusbarHost>): void {
     return next(e)
   }).catch(async ($, e, next) => next(e))
 
-  // `/clear` gives the session a new id and loads nothing, so no start says it.
-  on('prompt.submit', async ($, e, next) => {
+  // `/resume`, `/clear` and `/branch` bind another session id and start nothing. Recorded once the
+  // swap has bound it, so the bar is right before any prompt. A failure never holds the swap back.
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
     await record($)
-    return next(e)
+    return loaded
   }).catch(async ($, e, next) => next(e))
 }

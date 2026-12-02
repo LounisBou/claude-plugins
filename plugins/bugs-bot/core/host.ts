@@ -103,6 +103,9 @@ export type Events = {
   'session.start': { readonly cwd: string }
   'session.measure': { readonly context: SessionContextUsage; readonly sessionId?: string }
   'session.compact': { readonly agentId?: string }
+  // The conversation about to be swapped in this process (`/resume`, `/clear`, `/branch`): `next`
+  // resolves once the new session id is bound.
+  'session.load': { readonly id?: string }
   'session.end': { readonly sessionId: string }
   'turn.start': { readonly agentId?: string }
   'command.run': { readonly command: string; readonly args: string }
