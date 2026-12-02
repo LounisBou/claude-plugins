@@ -8109,7 +8109,7 @@ SUCCESSION_VERB = "takeover"
 
 
 # The guard's banner: the home server its tmux calls go to ("" the caller's own), and why it
-# refuses where no one was shown it.
+# refuses where it could not be shown.
 NOTICE_SERVER = ""
 NOTICE_UNSHOWN = ""
 UNSHOWN = "« succession engagée » reached no client of the home server, so his silence is no answer"
@@ -8564,9 +8564,12 @@ def message_notice(window, clients, left):
 def notify_succession(window):
     """« succession engagée » shown to the home server's clients: held on a second status line
     until clear_notice, or, when tmux refuses that, as a message for the notice's minute
-    (message_notice). Answers how many clients were shown it."""
+    (message_notice). Answers how many clients were shown it, or None when no client is
+    attached to that server: nobody to read it, and nobody typing there."""
     clients = notice_clients()
-    if clients and not hold_notice(window):
+    if not clients:
+        return None
+    if not hold_notice(window):
         message_notice(window, clients, SUCCESSION_NOTICE)
     return len(clients)
 
@@ -8631,11 +8634,12 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
     prompt_text answers), then `notify()`, then a minute for his answer. `state` keeps the notice
     across calls. Answers the line that says why it went, or None as soon as his box is not empty:
     the caller waits for what he typed (await_unsent), then calls again. Refuses, the window kept,
-    to be run again, when no transcript is found, when the notice reached no client, and at `end`
+    to be run again, when no transcript is found, when the notice could not be shown, and at `end`
     (the takeover's deadline less a wait on his box), which never cuts a notice's minute: no
-    notice is shown that its minute would pass. `refresh(left)` shows the notice again on each poll
-    of its minute, with the seconds left of it: a key of his, or another message, clears it.
-    `clear()` takes it down once his input answers it."""
+    notice is shown that its minute would pass. `notify()` None, no client attached: gone with no
+    notice's minute, the box and the transcript checks being the guard. `refresh(left)` shows the
+    notice again on each poll of its minute, with the seconds left of it: a key of his, or another
+    message, clears it. `clear()` takes it down once his input answers it."""
     end = LAUNCHED + TAKEOVER_DEADLINE - INPUT_WAIT if end is None else end
     said = set()
     while True:
@@ -8681,6 +8685,9 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                                   "%ds" % (quiet, SUCCESSION_QUIET), late=True)
             if not unread and quiet >= SUCCESSION_QUIET:
                 shown = notify()
+                if shown is None:
+                    return ("%s: no client is attached to the predecessor's tmux server: nobody "
+                            "to read « succession engagée » or to type there" % SUCCESSION_VERB)
                 if not shown:
                     refuse_succession(tty, NOTICE_UNSHOWN or UNSHOWN)
                 print("%s: « succession engagée » shown on %d client(s)%s: a minute for his "
@@ -8708,11 +8715,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
 def window_banner(window, server=""):
     """A guard's banner on the status line of the tmux window `window`, of the home server
     `server` when it is not the caller's: `(notify, refresh, hold)`."""
-    global NOTICE_SERVER, NOTICE_UNSHOWN
+    global NOTICE_SERVER
     NOTICE_SERVER = server
-    NOTICE_UNSHOWN = "" if not server else (
-        "%s; no client is attached to %s: attach one where he sees it (`tmux -L %s attach`), then "
-        "run it again" % (UNSHOWN, server, server))
     return (lambda: notify_succession(window), lambda left: reshow_succession(window, left),
             lambda left: show_held(window, left))
 
