@@ -1450,6 +1450,21 @@ async function turnStartRow($: Held, ownRepo: OwnRepo): Promise<void> {
   await refreshDeck($)
 }
 
+// A session's start with no prompt (a `--resume`) takes no turn, so turnStartRow never runs and the pane lists no session
+// until its first turn. Its row is written at the start: none yet, or the predecessor's (the pid of the process it was
+// measured in is no longer this one's, and the pane's next read would sweep it). A row of this very process, a reload in
+// the middle of a turn, keeps its figures and its age.
+async function startRow($: Held): Promise<void> {
+  const sessionId = await $.session.id()
+  const existing = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
+  if (existing !== null) {
+    const walked = await walkWithinBound($, sessionId)
+    if (!existing.pid || !walked.pid || String(existing.pid) === String(walked.pid)) return
+  }
+  await writeOwnRow($, sessionId, currentReading(), await originOf($, { read: null }))
+  await refreshDeck($)
+}
+
 // The pane as the module remembers it: what it was opened to list, and its clock, started by
 // the open and cancelled by any close. A coordinator's pane also keeps the questions whose
 // « other answer » was pressed (their ids: the hint is drawn under them), the questions whose
@@ -2367,7 +2382,14 @@ export function registerStartState(on: On<Held>): void {
     } catch (err) {
       await logLine($, 'supervision', `tab-state: ${messageOf(err)}`)
     }
-    // A `--resume` with no prompt takes no turn, so no turn's start puts its role's pane back.
+    // A `--resume` with no prompt takes no turn, so no turn's start writes its own row (startRow) or puts its role's pane back:
+    // the row first, so the pane drawn lists the session.
+    try {
+      const written = await withDeadline(startRow($), RELAY_BOUND_MS)
+      if (isDegradedPass(written)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
+    } catch (err) {
+      await logLine($, 'supervision', `row: ${messageOf(err)}`)
+    }
     try {
       const restored = await withDeadline(restorePane($, shownPane), RELAY_BOUND_MS)
       if (isDegradedPass(restored)) await logLine($, 'supervision', `pane: did not finish within ${RELAY_BOUND_MS} ms`)
@@ -2960,8 +2982,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // A waiting row whose question asked with `ask` the pane holds, drawn or next in line, is not one
       // the operator is left without.
       const askedHere = new Set(asked.map(entry => sessionKey(entry.sender.session)))
-      const waiting = blocks.filter(row => row.role === 'orchestrator' && row.waiting === 'operator' && !askedHere.has(row.key)).length
-      const waitsFor = `${waiting} orchestrator${waiting === 1 ? ' waits' : 's wait'} for you: ask the coordinator`
+      // A worker is drawn only while it waits on the operator (a permission dialog): it is one of those who wait for him.
+      const waits = blocks.filter(row => (row.role === 'orchestrator' || row.role === 'worker') && row.waiting === 'operator' && !askedHere.has(row.key))
+      const waiting = waits.length
+      const noun = waits.every(row => row.role === 'orchestrator') ? 'orchestrator' : 'session'
+      const waitsFor = `${waiting} ${noun}${waiting === 1 ? ' waits' : 's wait'} for you: ask the coordinator`
       const says = waiting === 0 ? WORDS.none : asked.length > 0 ? waitsFor : `${WORDS.none} in the pane — ${waitsFor}`
       // Where the surface draws a picker, the choices are one Select: it holds the arrows while it
       // has the ring, where a focused pane taller than its body scrolls on them, and a click only
