@@ -2322,6 +2322,24 @@ test('a pane the host still shows when the module starts over is taken back: dra
   expect(drawn).not.toContain('to open the pane again')
 })
 
+test('a reload\'s start takes a shown pane back, drawn with no turn after it; a closed one is not opened', async () => {
+  const fx = coordinatorSession()
+  fx.files.set(KEPT_OPEN, 'open\n')
+  await fx.dollar.ui.open({ id: 'supervision' })
+  const { handlers } = mounted(registerSupervision)
+  await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  const drawn = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
+  expect(drawn).toContain('Sessions')
+  expect(drawn).not.toContain('to open the pane again')
+  expect(fx.opened.length).toBe(1)
+  const closed = coordinatorSession()
+  closed.files.set(KEPT_OPEN, 'open\n')
+  mounted(registerSupervision)
+  await mounted(registerPaneTool).handlers['session.start'](closed.dollar, startEvent, (x: unknown) => x)
+  expect(closed.opened).toEqual([])
+  expect(closed.timers).toEqual([])
+})
+
 test('the record\'s removal is said, and nothing writes it again for a pane closed or for an orchestrator\'s', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = coordinatorSession()
