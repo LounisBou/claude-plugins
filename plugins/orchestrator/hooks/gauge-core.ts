@@ -34,7 +34,7 @@ export const NOTICE_SETTLE_MS = 30 * 60_000
  * Or, once, when the session's own install is this much older than the installed one: a main that
  * never stops merging would otherwise keep the settle from ever passing.
  */
-export const NOTICE_CAP_MS = 60 * 60_000
+export const NOTICE_CAP_MS = 20 * 60_000
 
 // The commit the continuous deploy installed since this session loaded its plugin, once per
 // commit: `told` is the last one decided. `announced` says whether a newer commit was already acted on:
