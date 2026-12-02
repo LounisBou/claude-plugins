@@ -22,10 +22,10 @@
 // spells its own store read and its own record read, while the row parser, the
 // staleness rule and the pane's row shaper cross as plain imports from the
 // supervision domain.
-import { parseSessionRow, withWait, paneRows, type PaneRow, isStale, runsLive, livePidsArgv, livePids, sessionKey, readOldRemoteRows, type SessionRow, type ProcessTable } from './supervision.ts'
+import { parseSessionRow, withWait, paneRows, type PaneRow, isStale, runsLive, livePidsArgv, livePids, sessionKey, readOldRemoteRows, selfOf, recordedName, chainAgents, type SessionRow, type ProcessTable } from './supervision.ts'
 import { parseRemoteRow, withRemote, ROW_MARKER, REMOTE_ROWS_DIR, REMOTE_STALE_AFTER_MS, type RemoteRow } from './remote-row.ts'
 import { hostRecordOf, roleOf } from './session-name.ts'
-import { withDeadline, isDegradedPass } from './stop-gate.ts'
+import { withDeadline, isDegradedPass, chainOwner } from './stop-gate.ts'
 import { recordsRegistryPath } from '../core/orchestration.ts'
 import { subjectOf } from '../core/pr-ledger.ts'
 import { commandForms, commandsDirOf, isBare, isOwnCopy } from './short-names.ts'
@@ -121,12 +121,17 @@ function lineOfRow(row: PaneRow, todos: ReadonlyMap<string, number> = new Map())
   }
 }
 
+// A session no measure has written yet, listed after the measured ones.
+function unmeasuredLine(session: UnmeasuredAgent, role: string): SessionLine {
+  return { name: session.name, role, context: session.status ?? 'status unknown', measured: 'not measured yet', note: '' }
+}
+
 // What /orchestrator:status says: the pane's own rows as a table, the urgent
 // first — the sessions past the rotation gate lead, each side by fill — under a
 // header line naming the columns, the same rows the supervision pane draws
 // beside this store.
-export function statusText(rows: Record<string, SessionRow>, todos: ReadonlyMap<string, number> = new Map()): string {
-  const lines = paneRows(rows).map(row => lineOfRow(row, todos))
+export function statusText(rows: Record<string, SessionRow>, todos: ReadonlyMap<string, number> = new Map(), unmeasured: readonly SessionLine[] = []): string {
+  const lines = [...paneRows(rows).map(row => lineOfRow(row, todos)), ...unmeasured]
   if (lines.length === 0) return 'Live sessions: none measured yet.'
   return [`Live sessions (${lines.length}), most urgent first:`, ...sessionTable(lines)].join('\n')
 }
@@ -148,7 +153,7 @@ export function agentsText(rows: Record<string, SessionRow>, unmeasured: readonl
   }
   const lines = [
     ...paneRows(agents).map(row => lineOfRow(row)),
-    ...unmeasured.map(agent => ({ name: agent.name, role: 'worker', context: agent.status ?? 'status unknown', measured: 'not measured yet', note: '' })),
+    ...unmeasured.map(agent => unmeasuredLine(agent, 'worker')),
   ]
   if (lines.length === 0) return 'Workers: none running.'
   return [`Workers (${lines.length}), most urgent first:`, ...sessionTable(lines)].join('\n')
@@ -183,6 +188,36 @@ async function unmeasuredAgents($: Held, rows: Record<string, SessionRow>): Prom
     agents.push({ name: record.name, status: record.status })
   }
   return agents.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+// Who /orchestrator:status answers. An orchestrator reads its own orchestration alone — itself and the
+// live agents its chain names, the supervision pane's reading — by name; any other session reads every
+// live row, the coordinator's sight of the machine.
+async function statusAnswer($: Held): Promise<string> {
+  const id = await $.session.id()
+  const self = await selfOf($, id)
+  // A walk that did not finish leaves the name the host's record carries.
+  const name = self.name ?? (self.late ? await recordedName($, id) : null)
+  const all = await readRows($)
+  if (roleOf(name) !== 'orchestrator') {
+    return statusText(withRemote(all, await readRemote($), Date.now(), REMOTE_STALE_AFTER_MS), await todoCounts($))
+  }
+  // No tty for want of time is no « no worker »: the command's own steps answer instead.
+  if (self.late && !self.tty) throw new Error('the own tty was not read in time')
+  const owner = await chainOwner($)
+  const workers = self.tty && owner ? await withDeadline(chainAgents($, self.tty, owner), await readBoundMs($)) : []
+  if (isDegradedPass(workers)) throw new Error('the workers were not read in time')
+  const rows: Record<string, SessionRow> = {}
+  const unmeasured: SessionLine[] = []
+  const own = { sessionId: id, name, status: null, row: self.row, role: 'orchestrator' as const }
+  for (const session of [own, ...workers.map(worker => ({ ...worker, role: 'worker' as const }))]) {
+    const key = sessionKey(session.sessionId)
+    const row = all[key] ?? session.row
+    const called = session.name ?? row?.name ?? 'unnamed'
+    if (row) rows[key] = { ...row, name: called, role: session.role }
+    else unmeasured.push(unmeasuredLine({ name: called, status: session.status }, session.role))
+  }
+  return statusText(rows, await todoCounts($), unmeasured)
 }
 
 // One row of a dispatch record, the launcher's own schema cut to what the text
@@ -349,7 +384,7 @@ export function register(on: On<Held>): void {
   for (const command of pluginForms('status', 'orchestrator-status')) {
     on('command.run', { command }, async ($, e, next) => {
       if (!(await ownRun($, e))) return next(e)
-      return { text: statusText(withRemote(await readRows($), await readRemote($), Date.now(), REMOTE_STALE_AFTER_MS), await todoCounts($)) }
+      return { text: await statusAnswer($) }
     }).catch(fallBack)
   }
 
@@ -376,6 +411,17 @@ export function register(on: On<Held>): void {
       return { text: agentsText(rows, await unmeasuredAgents($, rows)) }
     }).catch(fallBack)
   }
+}
+
+// The model's own call of the status command (the Skill tool) expands its text and runs no command, so
+// no command.run hook sees it: the same answer is given as that text. Registered apart: another event.
+export function registerStatusSkill(on: On<Held>): void {
+  on('skill.prompt', { skill: 'orchestrator:status' }, async $ => ({
+    text: `The module's answer. Give it as it stands, in a code block; run no tool for it.\n\n\`\`\`\n${await statusAnswer($)}\n\`\`\``,
+  })).catch(async ($, e, next) => {
+    await logLine($, 'commands', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
 }
 
 // /coordinator-end, observed while the coordinator's list holds an item neither closed nor put off: the
