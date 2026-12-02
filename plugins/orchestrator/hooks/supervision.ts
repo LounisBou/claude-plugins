@@ -2169,7 +2169,9 @@ export function registerRetries(on: On<Held>): void {
 
 // The supervision tool registered at each start, mounted beside the supervision like the wake:
 // a registration, never an open. Every session gets it, the tool.call refusing those that
-// supervise nothing, so a role read later than the start is never missed.
+// supervise nothing, so a role read later than the start is never missed. A reload's start too:
+// it empties the module's memory under a pane the host still shows, which is taken back at once,
+// so that it is drawn with no turn after.
 export function registerPaneTool(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     try {
@@ -2186,6 +2188,14 @@ export function registerPaneTool(on: On<Held>): void {
     } catch (err) {
       // A start never fails on the tool: the commands still open the pane.
       await logLine($, 'supervision', `supervision tool not registered: ${messageOf(err)}`)
+    }
+    try {
+      if (await paneShown($)) {
+        const taken = await withDeadline(restorePane($, shownPane), RELAY_BOUND_MS)
+        if (isDegradedPass(taken)) await logLine($, 'supervision', `pane: did not finish within ${RELAY_BOUND_MS} ms`)
+      }
+    } catch (err) {
+      await logLine($, 'supervision', `pane: ${messageOf(err)}`)
     }
     return next(e)
   }).catch(async ($, e, next) => {
@@ -2231,8 +2241,8 @@ async function showStartState($: Host<'env' | 'fs' | 'plugin' | 'process' | 'ses
 export function register(on: On<Held>, declarations: Declarations = DECLARATIONS): void {
   // Module memory: the role the pane was opened in, the tty its agents are read
   // from — the render lists what the open asked for — and the open pane's clock.
-  // A reload forgets it, and the pane then asks to be opened again, until a turn's start or the
-  // tool's open takes it back (takeShownPane).
+  // A reload forgets it: its start takes a shown pane back (registerPaneTool), else a turn's start
+  // or the tool's open (takeShownPane), the pane asking to be opened again until then.
   const pane = shownPane = freshPane()
   // The entry whose recommended choice was last asked the focus: once per entry, never at a redraw.
   let focusedFor: string | null = null
