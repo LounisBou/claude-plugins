@@ -55,8 +55,8 @@
 #     the caller; --resume brings back its recorded conversation; --plan wakes it on that plan
 #     (a move across plans: its conversation is not resumed there)
 #     (--open makes its home session the same way, the server named after the id it is given)
-#     --no-tab, with --wake or --open: the home server is made and the app is never scripted, for
-#     a line run over ssh; its tab opens from the machine's graphic session (none: it fails)
+#     --no-tab, with --wake or --open: the home server is made, for a line run over ssh; its tab
+#     is made by AppleScript where the app answers, else opens from the graphic session (none: it fails)
 #   iterm-agent.sh spawn --dir <path> --title "Work: <subject>" --tier <tier> --resume <session id> (--prompt <text> | --prompt-file <path>)
 #     a closed agent resumed in its checkout, refused when its last turn is over an hour old
 #   iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <path> [--model <id> --effort <level>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
@@ -99,12 +99,13 @@
 #   iterm-agent.sh words --tty /dev/ttysNNN
 #     every message the operator sent the session on that tty, from its transcript, one JSON line
 #     (`[{"at", "text"}]`, masked): what a takeover prints first
-#   iterm-agent.sh restart [--check]
+#   iterm-agent.sh restart [--check] [--on <machine>]
 #     the registered coordinator's: iTerm2 stopped (SIGKILL) and started again, every session it
 #     shows kept (iterm_restart.py). Prints what it read, then the report's lines, « DEFECT » the
 #     ones to act on; exit 0 when everything is proved, 1 on a defect or a refusal. --check reads
-#     and refuses, and does nothing. A run left unfinished is finished by the next one. --run is
-#     the process the command starts, never typed
+#     and refuses, and does nothing. A run left unfinished is finished by the next one. --on runs
+#     it over ssh on a machine of remote-machines.json, which takes it from a line of no session
+#     (--from-fleet). --run and --from-fleet are the command's own, never typed
 #   iterm-agent.sh resume-line --pid <pid>
 #     prints the line that resumes that running session once it has ended, built as a restart's:
 #     its directory, plan, kept ORCHESTRATOR_* variables, options and name; read while it runs.

@@ -287,7 +287,7 @@ An orchestrator's tab holds a tmux session of its own, its **home session**, on 
 
 ## Restarting iTerm2
 
-The coordinator's alone, on the operator's word. `restart --check` prints what a restart would keep or refuse, and touches nothing. `restart`, run in the background, stops iTerm2, starts it again, puts the tabs back in order and titled, and ends on its report: exit 0 when every session is proved. Tell the operator each `DEFECT` line; a run left unfinished is finished by the next `restart`.
+The coordinator's alone, on the operator's word. `restart --check` says what it would keep or refuse, and touches nothing. `restart`, in the background, restarts iTerm2, its tabs back in order and titled, and ends on its report: exit 0 when every session is proved. Tell him each `DEFECT` line; the next `restart` finishes an unfinished run. `--on <machine>`: another machine's.
 
 ## When iTerm2 does not answer
 

@@ -412,6 +412,16 @@
           "kind": "flag"
         },
         {
+          "flag": "--on",
+          "dest": "on",
+          "kind": "value"
+        },
+        {
+          "flag": "--from-fleet",
+          "dest": "from_fleet",
+          "kind": "flag"
+        },
+        {
           "flag": "--run",
           "dest": "run",
           "kind": "value"
