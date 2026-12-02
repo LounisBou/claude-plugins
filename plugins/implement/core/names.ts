@@ -16,7 +16,13 @@ export const FORMER_PREFIXES = { Agent: 'worker' } as const
 /** The stored role values read beside ROLES's own, each meaning one of its roles. */
 const FORMER_VALUES = { agent: 'worker' } as const
 
-const READ = { ...ROLES, ...FORMER_PREFIXES } as const
+/**
+ * The prefix of a session launched to review: a worker by its role, with a worker's rights, whose
+ * name is never read as that of another prefix of the role: « Review: x » is not « Work: x ».
+ */
+export const REVIEW_PREFIXES = { Review: 'worker' } as const
+
+const READ = { ...ROLES, ...FORMER_PREFIXES, ...REVIEW_PREFIXES } as const
 
 export type Prefix = keyof typeof READ
 export type Role = (typeof ROLES)[keyof typeof ROLES]
@@ -30,7 +36,7 @@ export interface SessionName {
 const SUBJECT = '\\S(?:.{0,23}\\S)?'
 
 /** The shape as data, for a reader in another language. */
-export const NAMES_CONTRACT = { version: 2, roles: ROLES, former: FORMER_PREFIXES, subject: SUBJECT } as const
+export const NAMES_CONTRACT = { version: 2, roles: ROLES, former: FORMER_PREFIXES, review: REVIEW_PREFIXES, subject: SUBJECT } as const
 
 const PREFIXES = Object.keys(READ).join('|')
 const SHAPE = new RegExp(`^(${PREFIXES}) ?: (${SUBJECT})$`, 'u')
@@ -40,6 +46,8 @@ const SPACED = new RegExp(`^(${PREFIXES}) : `, 'u')
 function isPrefix(value: string): value is Prefix {
   return Object.hasOwn(READ, value)
 }
+
+const isReviewPrefix = (value: string): boolean => Object.hasOwn(REVIEW_PREFIXES, value)
 
 /** The role and subject a name carries, or null for a name of no role. */
 export function parseSessionName(name: string): SessionName | null {
@@ -59,14 +67,14 @@ export function roleOf(name: string | null): Role | null {
   return prefix !== undefined && isPrefix(prefix) ? READ[prefix] : null
 }
 
-/** The prefixes read as `role`'s, the written one first. */
+/** The prefixes that stand for one another as `role`'s, the written one first; a review's stands for none. */
 export function prefixesOf(role: Role): Prefix[] {
-  return Object.keys(READ).filter(isPrefix).filter(prefix => READ[prefix] === role)
+  return Object.keys(READ).filter(isPrefix).filter(prefix => READ[prefix] === role && !isReviewPrefix(prefix))
 }
 
-/** `name` without the prefix of `role`, whatever follows the colon; any other name as given. */
+/** `name` without the prefix of `role`, whatever follows the colon; a review's name and any other as given. */
 export function withoutPrefix(name: string, role: Role): string {
-  return roleOf(name) === role ? name.replace(PREFIX, '').trimStart() : name
+  return roleOf(name) === role && !isReviewPrefix(PREFIX.exec(name)?.[1] ?? '') ? name.replace(PREFIX, '').trimStart() : name
 }
 
 /**
@@ -74,7 +82,7 @@ export function withoutPrefix(name: string, role: Role): string {
  * names only, never shown, stored or sent, a session's name being its address.
  */
 export function comparableName(name: string): string {
-  return name.replace(PREFIX, (whole, prefix: string) => (isPrefix(prefix) ? `${prefixesOf(READ[prefix])[0]}:` : whole))
+  return name.replace(PREFIX, (whole, prefix: string) => (isPrefix(prefix) && !isReviewPrefix(prefix) ? `${prefixesOf(READ[prefix])[0]}:` : whole))
 }
 
 /** A role as stored: a value of FORMER_VALUES is the role it means, any other is given back. */

@@ -38,8 +38,9 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # three is refused before any tab exists (the host writes no transcript before a first
     # prompt, so the session's mode could never be read, §29) — --no-verify does not lift
     # this, a promptless session stays refused whether or not the mode is checked.
-    # --title is `Orch: <subject>` for an orchestrator and its successor, `Work: <subject>`
-    # for anything you spawn, the subject at most 25 characters; any other title, or none, is
+    # --title is `Orch: <subject>` for an orchestrator and its successor, `Review: <subject>`
+    # for a review (keeps the review tool), else `Work: <subject>`, the subject at most 25
+    # characters; any other title, or none, is
     # refused unless `--title-free`, under which no title means `agent`.
     # The session's servers are CHOSEN. The launch is strict by default, and carries a file
     # the launcher writes for that session from the operator's catalogue,
@@ -278,7 +279,7 @@ An orchestrator's tab holds a tmux session of its own, its **home session**, on 
 - **The app splits the command into words itself.** A compound command handed over raw is run by no shell at all. The launch goes to a FILE and the app is asked to run `/bin/sh <file>`: a path has no quoting, and quoting for someone else's tokenizer is the losing game the typed version already played.
 - **A window's tab list is a cached copy.** Read a reorder back through the object you already held and it looks like a reorder that never happened — or reports the position the tab used to have. Re-fetch the app after any mutation.
 - **The tab is born in the anchor's window, whichever window is in front.** The anchor is now searched across every window, and an anchor that is not there is refused before a tab exists (`spawn: no session found on <tty>`).
-- **The title is the session's name.** `--title` is passed to the host as the session's name (shown in its prompt, its resume picker, the terminal title, and applied with a variant when a live session already holds it), in the shape `spawn` gives above. `--title-free` is the escape and the dry run says when it is on.
+- **The title is the session's name.** `--title` is passed to the host as the session's name (shown in its prompt, its resume picker, the terminal title, and applied with a variant when a live session already holds it), in the shape `spawn` gives above. The dry run says when `--title-free` is on.
 - **The first character of a title is an activity glyph, and it flips on its own** — one shape while the session works, another once it idles. `--expect-title` compares titles with that glyph stripped from both sides.
 - **A pane behind a maximized sibling is still a session, and it is listed as `hidden`.** The host extension's « Chat / Diff / Code Review » bar opens each view as a sibling pane of the agent's tab and maximizes the one shown, so an agent with a review open is hidden. The tool reads hidden panes like visible ones; `close --tty` closes that SESSION alone and leaves the review pane and the tab.
 - **The app's API must be enabled** (Preferences > General > Magic > Enable Python API), and the first connection asks macOS for permission once. `move` needs no Accessibility grant any more, does not bring the app to the front, and flickers no focus: the menu-driven version did all three.

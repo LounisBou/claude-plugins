@@ -83,10 +83,9 @@ export function makeEvent(event: EventName, at: number, session: string, fields:
 /** The role a session's title gives it. */
 export function roleOf(title: string | undefined, spawned = false): string {
   if (title === undefined) return spawned ? 'worker' : 'other'
-  const parsed = parseSessionName(title)
-  if (parsed !== null) return parsed.role
+  // Before the shape: a `Review:` title is a worker's to the other plugins, a reviewer's here.
   if (/^review/i.test(title)) return 'reviewer'
-  return 'other'
+  return parseSessionName(title)?.role ?? 'other'
 }
 
 /** The title the host gives a session at its start, when it gives one. */

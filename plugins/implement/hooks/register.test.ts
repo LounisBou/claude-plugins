@@ -304,7 +304,7 @@ test('on macOS with the orchestrator, the reviewer opens in iTerm through its la
   const runs = machine(on, { system: 'Darwin', record: RECORD, launcher: true })
   const out = await review($)
   const spawn = runs.find(argv => argv[0] === LAUNCHER) ?? []
-  expect(spawn.slice(0, 6)).toEqual([LAUNCHER, 'spawn', '--dir', '/work', '--title', 'Work: review demo'])
+  expect(spawn.slice(0, 6)).toEqual([LAUNCHER, 'spawn', '--dir', '/work', '--title', 'Review: demo'])
   expect(spawn[7]).toContain('mcp__orchestrator__review')
   expect(spawn.slice(-2)).toEqual(['--keep-tool', 'mcp__orchestrator__review'])
   expect(String(out.text)).toContain('launched in iTerm on /dev/ttys004')
@@ -345,7 +345,7 @@ test('the headless reviewer carries its session name, the one the review tool kn
   await review($)
   const headless = runs.find(argv => argv[0] === 'sh') ?? []
   expect(headless[2]).toContain('-n "$3"')
-  expect(headless[6]).toBe('Work: review demo')
+  expect(headless[6]).toBe('Review: demo')
 })
 
 test('a macOS without the orchestrator installed runs the reviewer headless too', async ($, on) => {
