@@ -1539,13 +1539,13 @@ test('a question an orchestrator wrote in prose, and what its orchestration wait
   const { sender, coordinator } = acrossAccounts()
   const since = '2026-12-02T15:26:00.000Z'
   // Its own agents read: none lives on its tab, so none works.
-  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: `${HOME}/.claude`, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: `${HOME}/.claude/plan`, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
   const run = sender.dollar.process.run
   sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
     ? { exitCode: 0, stdout: '  501 S+ ttys001\n', stderr: '' }
     : run(argv, init)
   sender.files.set(`${HOME}/.claude/claude-orchestrator/store/shown/s-one`, JSON.stringify({
-    prose: [{ at: since, text: 'On merge claude-plugins#816 ?' }],
+    prose: [{ at: since, text: 'On merge acme/app#816 ?' }],
     awaits: { since, on: 'Watch the CI run', until: null },
   }) + '\n')
   await leaveOwnRow(sender.dollar, 's-one')
@@ -1558,7 +1558,7 @@ test('a question an orchestrator wrote in prose, and what its orchestration wait
   expect(Object.keys(row)).not.toContain('shown')
   coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
   const merged = Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))
-  expect(proseNotices(merged).map(one => [one.head.replace(/\(.*\)$/, '()'), one.text])).toEqual([['Not asked with ask — answer in the tab of Orch: belt on IznoServer ()', 'On merge claude-plugins#816 ?']])
+  expect(proseNotices(merged).map(one => [one.head.replace(/\(.*\)$/, '()'), one.text])).toEqual([['Not asked with ask — answer in the tab of Orch: belt on IznoServer ()', 'On merge acme/app#816 ?']])
   expect(standstillLines(merged[0]!, [])?.[0]).toMatch(/^Orch: belt · Watch the CI run · no end announced, since /)
   // The operator typed in its tab: nothing is shown any more, the file beside the row goes, and so does the copy kept here.
   const shownFile = `${HOME}/.claude/claude-orchestrator/store/shown/s-one`
