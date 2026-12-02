@@ -126,8 +126,8 @@ const oneLine = (text: string, cap: number): string => text.replace(/[\u0000-\u0
 // The shown file as it travels, null when it holds nothing to show.
 export function shownOf(shown: Shown | null): Shown | null {
   if (!shown) return null
-  const prose = (shown.prose ?? []).slice(-SHOWN_PROSE_CAP).map(one => ({ at: one.at.slice(0, STAMP_CAP), text: oneLine(one.text, SHOWN_TEXT_CAP) }))
-  const awaits = shown.awaits ? { since: shown.awaits.since.slice(0, STAMP_CAP), on: shown.awaits.on === null ? null : oneLine(shown.awaits.on, SHOWN_ON_CAP), until: shown.awaits.until === null ? null : shown.awaits.until.slice(0, STAMP_CAP) } : null
+  const prose = (shown.prose ?? []).slice(-SHOWN_PROSE_CAP).filter(one => one.text !== '').map(one => ({ at: one.at.slice(0, STAMP_CAP), text: oneLine(one.text, SHOWN_TEXT_CAP) }))
+  const awaits = shown.awaits ? { since: shown.awaits.since.slice(0, STAMP_CAP), on: shown.awaits.on === null || shown.awaits.on === '' ? null : oneLine(shown.awaits.on, SHOWN_ON_CAP), until: shown.awaits.until === null ? null : shown.awaits.until.slice(0, STAMP_CAP) } : null
   return prose.length === 0 && awaits === null ? null : { ...(prose.length > 0 ? { prose } : {}), ...(awaits ? { awaits } : {}) }
 }
 
