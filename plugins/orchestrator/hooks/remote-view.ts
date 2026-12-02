@@ -127,9 +127,10 @@ function readArgv(dest: string, command: string): string[] {
 // window 0, the orchestrator's, the machine's tmux and the server's own version, a line each: a client
 // of one version may not attach to a server of another.
 // Its proof follows the name: whether the server is armed, which the launcher does once its tab there
-// shows it, its start and the machine's clock, so that a server still being shown its tab opens no view.
+// shows it, its start and the machine's clock, so that a server still being shown its tab opens no view;
+// and whether it was launched for a proof (the launcher's @no-view, ORCHESTRATOR_NO_VIEW), which opens none.
 export function checkArgv(dest: string, socket: string): string[] {
-  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -L ${socket} display-message -p -t ${VIEW_SESSION}:0 'name=#{window_name}' && tmux -L ${socket} display-message -p 'proof=#{exit-unattached} #{start_time}' && date +now=%s && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
+  return readArgv(dest, `tmux -L ${socket} has-session -t ${VIEW_SESSION} && tmux -L ${socket} display-message -p -t ${VIEW_SESSION}:0 'name=#{window_name}' && tmux -L ${socket} display-message -p 'proof=#{exit-unattached} #{start_time} view=#{?@no-view,no,yes}' && date +now=%s && tmux -V && tmux -L ${socket} display-message -p '#{version}'`)
 }
 
 // A home server that is not armed opens no view while it is younger than this: the launcher arms it
@@ -142,11 +143,16 @@ export const PROOF_WINDOW_MS = 3 * 60 * 1000
 /** Whether a check's answer says its server has yet to prove its tab: unarmed and young. An answer
  *  without the proof's lines proves nothing against it. */
 export function unproven(stdout: string): boolean {
-  const proof = /^proof=(\S*) (\d+)$/m.exec(stdout)
+  const proof = /^proof=(\S*) (\d+)(?: view=\S+)?$/m.exec(stdout)
   const now = /^now=(\d+)$/m.exec(stdout)
   if (!proof || !now) return false
   // A format reads the flag as 1 (tmux 3.8, measured), show-options as « on »: either is armed.
   return proof[1] !== '1' && proof[1] !== 'on' && (Number(now[1]) - Number(proof[2])) * 1000 < PROOF_WINDOW_MS
+}
+
+/** Whether a check's answer says its server was launched for a proof: no view of it is opened. */
+export function forProof(stdout: string): boolean {
+  return /^proof=\S* \d+ view=no$/m.test(stdout)
 }
 
 /** The name of window 0 a check's answer carries, the orchestrator's, or undefined. */
@@ -429,10 +435,27 @@ export function openedOnce(backoff: Backoff, key: string, versions: string | und
 // it holds, and what each view needs, kept apart from its row, which is removed 24 h after its
 // last send while an idle orchestrator lives on: forgotten when its server answers that it runs
 // no more.
-export type ViewsMemory = { backoff: Backoff; said: Set<string>; homes: Map<string, ViewHome> }
+// `seen`: the views the last table showed, by pid, so that each one that ends is said with its cause.
+export type ViewsMemory = { backoff: Backoff; said: Set<string>; homes: Map<string, ViewHome>; seen?: Map<string, LiveView> }
 
 export function newViewsMemory(): ViewsMemory {
-  return { backoff: new Map(), said: new Set(), homes: new Map() }
+  return { backoff: new Map(), said: new Set(), homes: new Map(), seen: new Map() }
+}
+
+// Each view the last table showed and this one does not, said with its cause, read by one check of its
+// server: gone, still running (its ssh ended: its tab closed, its ssh ended or its link lost), or its
+// machine out of reach. A view the module closes says so where it closes it, and is not seen ended here.
+async function sayEnded($: ViewHost, memory: ViewsMemory, live: readonly LiveView[], names: ReadonlyMap<string, string>): Promise<void> {
+  const now = new Map(live.map(view => [view.pid, view]))
+  for (const [pid, view] of memory.seen ?? []) {
+    if (now.has(pid)) continue
+    const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
+    const cause = checked?.exitCode === 1 ? 'its home server ended'
+      : checked?.exitCode === 0 ? 'its ssh ended while its server runs: its tab was closed, its ssh was ended or its link was lost'
+        : `its machine could not be reached (${causeOf(checked)}): its link was lost or the machine is down`
+    await logLine($, 'views', `the view of ${view.socket} (${names.get(viewKey(view)) ?? view.socket}) on ${view.dest}, pid ${pid}, ended: ${cause}`)
+  }
+  memory.seen = now
 }
 
 // How much of a refusal's first line the log keeps.
@@ -501,7 +524,9 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     await logLine($, 'views', 'the process table could not be read: no view is opened or closed')
     return
   }
-  const plan = planViews(wanted, liveViews(String(ps.stdout ?? ''), shape), memory.backoff, now)
+  const live = liveViews(String(ps.stdout ?? ''), shape)
+  await sayEnded($, memory, live, new Map(wanted.map(view => [viewKey(view), view.name])))
+  const plan = planViews(wanted, live, memory.backoff, now)
   for (const view of plan.reuse) memory.backoff.delete(viewKey(view))
   for (const view of wanted) {
     if (plan.reuse.includes(view) || !endsAtOnce(memory.backoff, viewKey(view))) continue
@@ -515,6 +540,7 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   for (const view of plan.close) {
     // The view's ssh ends, and the client with it: the remote session is detached, never ended.
     const killed = await $.process.run(['kill', '-TERM', view.pid], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+    if (killed?.exitCode === 0) memory.seen?.delete(view.pid)
     await logLine($, 'views', killed?.exitCode === 0
       ? `closed a second view of ${view.socket} on ${view.dest}`
       : `the view of ${view.socket} on ${view.dest} (pid ${view.pid}) could not be closed`)
@@ -654,6 +680,10 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
     return
   }
   memory.said.delete(ended)
+  if (forProof(String(checked.stdout ?? ''))) {
+    await sayOnce($, memory, `the home server ${view.socket} of ${view.name} on ${view.dest} was launched for a proof: no view of it is opened`)
+    return
+  }
   if (unproven(String(checked.stdout ?? ''))) {
     await sayOnce($, memory, `the home server ${view.socket} of ${view.name} on ${view.dest} has not yet shown its tab there: no view is opened yet`)
     return

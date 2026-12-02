@@ -4396,7 +4396,25 @@ def make_home(socket, title, cwd, program, what):
     if not tty.startswith("/dev/"):
         die("%s: the home server %s answered '%s' for window 0's tty; %s"
             % (what, socket, tty, ended_clause(socket)))
+    if os.environ.get(NO_VIEW_VAR):
+        try:
+            marked = tmux_call(["-L", socket, "set-option", "-s", NO_VIEW_OPTION, "on"])
+            refusal = tmux_refusal(marked) if marked.returncode != 0 else ""
+        except TmuxError as exc:
+            refusal = str(exc)
+        if refusal:
+            print("%s: the home server %s could not be marked as launched for a proof (%s): the "
+                  "coordinator's machine may open a view of it" % (what, socket, refusal),
+                  file=sys.stderr)
     return tty
+
+
+# A home server launched for a proof, ORCHESTRATOR_NO_VIEW set on its launch line: marked by this
+# server option, which the coordinator's machine reads before it opens a view (remote-view.ts
+# checkArgv) and opens none of it. Seen 2026-12-02: each server of a proof run on mini-tech2 opened,
+# then closed, a view tab on the operator's screen.
+NO_VIEW_VAR = "ORCHESTRATOR_NO_VIEW"
+NO_VIEW_OPTION = "@no-view"
 
 
 # How long the watcher waits for a server that is not there yet before it gives up: a server

@@ -11,7 +11,7 @@ import {
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
-  attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS, PROOF_WINDOW_MS, unproven,
+  attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS, PROOF_WINDOW_MS, unproven, forProof,
 } from '../remote-view.ts'
 import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowText, type RemoteRow } from '../remote-row.ts'
 import { lockRun, logLineOf } from './fakes.ts'
@@ -157,7 +157,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
   expect(argv[argv.length - 2]).toBe('izno')
   for (const option of ['BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes']) expect(argv).toContain(option)
   for (const word of ['new-session', '-A', 'kill-session', 'kill-server']) expect(argv.join(' ')).not.toContain(word)
-  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
+  expect(checkArgv('izno', SOCKET)[checkArgv('izno', SOCKET).length - 1]).toBe(`zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time} view=#{?@no-view,no,yes}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`)
   expect(launchScript('me@minitech', SOCKET, 'Orch: far')).toBe(`#!/bin/sh\nprintf '\\033]0;%s\\007' 'Orch: far'\nexec ${viewArgv('me@minitech', SOCKET).map(w => `'${w}'`).join(' ')}\n`)
   expect(viewCommand(SOCKET)).not.toMatch(/tmux (?!-L)/)
 })
@@ -165,7 +165,7 @@ test('a view names its socket and its session, attaches and nothing else, and le
 test('both ssh runs carry every option, the view the dead-link bound too', () => {
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3']
   expect(viewArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', '-t', ...options, 'izno', `zsh -lc "tmux -L ${SOCKET} attach -t home:{start}"`])
-  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
+  expect(checkArgv('izno', SOCKET)).toEqual(['/usr/bin/ssh', ...options, '-o', 'ConnectTimeout=10', 'izno', `zsh -lc "tmux -L ${SOCKET} has-session -t home && tmux -L ${SOCKET} display-message -p -t home:0 'name=#{window_name}' && tmux -L ${SOCKET} display-message -p 'proof=#{exit-unattached} #{start_time} view=#{?@no-view,no,yes}' && date +now=%s && tmux -V && tmux -L ${SOCKET} display-message -p '#{version}'"`])
 })
 
 test('the machine file maps labels to destinations, and refuses what is no destination', () => {
@@ -524,6 +524,49 @@ test('a home server unarmed and younger than its proof window opens no view, sai
   }
   expect(unproven('proof=0 1000\nnow=1060\ntmux 3.4\n3.4\n')).toBe(true)
   expect(versionsApart('proof=0 1000\nnow=1060\ntmux 3.8\n3.4\n')).toBe("its server runs tmux 3.4 and the machine's tmux is 3.8")
+})
+
+// Seen 2026-12-02: each home server of a proof run on mini-tech2 opened, then closed, a view tab on the
+// operator's screen. One its launcher marked as launched for a proof opens none, armed or not, said once.
+test('a home server launched for a proof opens no view, said once', async () => {
+  const fx = fake({ versions: { [SOCKET]: 'proof=1 1000 view=no\nnow=1060\n' } })
+  const memory = newViewsMemory()
+  await syncViews(fx.dollar, [row()], memory, { now: NOW })
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + VIEW_RETRY_MS })
+  expect(opens(fx.runs)).toEqual([])
+  expect(fx.logged.filter(line => line.includes('was launched for a proof: no view of it is opened')).length).toBe(1)
+  expect(forProof('proof=1 1000 view=yes\nnow=1060\n')).toBe(false)
+  expect(unproven('proof=0 1000 view=yes\nnow=1060\n')).toBe(true)
+  const shown = fake({ versions: { [SOCKET]: 'proof=1 1000 view=yes\nnow=1060\n' } })
+  await syncViews(shown.dollar, [row()], newViewsMemory(), { now: NOW })
+  expect(opens(shown.runs).length).toBe(1)
+})
+
+// Seen 2026-12-02: two views were opened again with no line saying what had ended them (their ssh, killed by hand).
+test('each view that ends is said once with its cause; a second view the module closes is said where it closes it', async () => {
+  const ends = () => fake({ live: [psLine(40, 'izno', SOCKET)] })
+  const said = async (fx: ReturnType<typeof fake>, change: () => void) => {
+    const memory = newViewsMemory()
+    await syncViews(fx.dollar, [row()], memory, { now: NOW })
+    change()
+    fx.world.live = []
+    await syncViews(fx.dollar, [row()], memory, { now: NOW + 1000 })
+    await syncViews(fx.dollar, [row()], memory, { now: NOW + 2000 })
+    return fx.logged.filter(line => line.includes(', ended: ')).map(line => line.split('views | ')[1])
+  }
+  const running = ends()
+  expect(await said(running, () => undefined)).toEqual([`the view of ${SOCKET} (Orch: far) on izno, pid 40, ended: its ssh ended while its server runs: its tab was closed, its ssh was ended or its link was lost`])
+  const gone = ends()
+  expect(await said(gone, () => gone.world.servers.clear())).toEqual([`the view of ${SOCKET} (Orch: far) on izno, pid 40, ended: its home server ended`])
+  const far = ends()
+  expect((await said(far, () => far.world.unreachable.add('izno')))[0]).toContain('ended: its machine could not be reached (exit 255: timeout)')
+  const twice = fake({ live: [psLine(50, 'izno', SOCKET), psLine(52, 'izno', SOCKET)] })
+  const memory = newViewsMemory()
+  await syncViews(twice.dollar, [row()], memory, { now: NOW })
+  twice.world.live = [psLine(50, 'izno', SOCKET)]
+  await syncViews(twice.dollar, [row()], memory, { now: NOW + 1000 })
+  expect(twice.logged.filter(line => line.includes(', ended: '))).toEqual([])
+  expect(twice.logged.filter(line => line.includes(`closed a second view of ${SOCKET}`)).length).toBe(1)
 })
 
 test('a machine out of reach opens nothing, and is tried again after its bound', async () => {
