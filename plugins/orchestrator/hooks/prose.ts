@@ -36,13 +36,17 @@ function questionsOf(text: string): string[] {
     .filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
 }
 
+// The last paragraph of a text: what the turn closes on. A sentence ending in « ? » in an earlier paragraph reports,
+// it does not ask the operator.
+const lastParagraph = (text: string): string => text.split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '').at(-1) ?? ''
+
 /**
- * The questions `answer` puts in its own words, but those that are whole questions of the fields of one stored
- * with `ask` (`asked`), whose block the answer rightly shows.
+ * The questions the last paragraph of `answer` puts in its own words, but those that are whole questions of the
+ * fields of one stored with `ask` (`asked`), whose block the answer rightly shows.
  */
 export function proseQuestions(answer: string, asked: readonly string[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  return questionsOf(answer).filter(sentence => !stored.has(letters(sentence)))
+  return questionsOf(lastParagraph(answer)).filter(sentence => !stored.has(letters(sentence)))
 }
 
 // The turn's end: its questions added to those kept, a turn that asked with `ask` replacing the earlier ones. A
