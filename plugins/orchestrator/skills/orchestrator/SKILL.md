@@ -27,12 +27,9 @@ row ending in a pull request.
 
 ## The principles
 
-1. **A correction of a few lines is yours, written at once**: at most 30 lines changed outside
-   tests, in files no running agent writes. In its own checkout (`workspace.sh create`): the
-   fix, the one test that fails without it, that test run, the push, the merge on green CI where
-   the repository is in auto-merge, its proof in real use, then one line to him: the defect, the
-   pull request. Past 30 lines ask him once a session (`ask`): unanswered is no, correction
-   goes to an agent; his yes holds for the session, kept in his words for your successor
+1. **A correction of a few lines is yours, written at once** (`method:lifecycle`,
+   « Defects »), in its own checkout (`workspace.sh create`). Past 30 lines ask him once a
+   session (`ask`): unanswered is no, correction goes to an agent; his yes holds for the session, kept in his words for your successor
    (`todo add`). His « voie rapide », « fastlane », « fast lane » lifts the bound, never obliges (a heavy one may go to a worker and a review), until « fin de la voie rapide », « fin de fastlane ».
    The rest goes to implementers you spawn with `orchestrator:iterm-agents`, one brief per
    phase, one writer per checkout; your subagents only search, read-only.

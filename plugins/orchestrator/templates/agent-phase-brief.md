@@ -15,14 +15,14 @@ Read {{READ}}, the repository's own instructions (its quality gate, its workflow
 
 ## Rules
 
-- Something outside the plan's scope seems needed: STOP and ask the orchestrator.
+- Something outside the plan's scope seems needed: STOP and ask the orchestrator. A few-line defect is yours (`method:lifecycle`, « Defects »).
 - Never edit an existing test's assertion to make it pass: a test or the spec that looks wrong is reported, and you STOP.
 {{CHECK_RULES}}
 - On the final head, run the tests of the files you touched, their exit code read: the full suite is CI's, and yours only on a signature, constructor or service change.
 - A long suite runs in its tool call (`set -o pipefail`, piped to `tail`, `timeout: 600000`).
 - Scratch lives in your host's scratchpad, which stays there: files named literally, nothing removed, never `rm` on a variable path; a repository file is restored with `git checkout` or `git restore`.
 - No writing or reviewing delegates: read-only search subagents only.
-- No merge, configuration change or other branch without STOP-and-ask.
+- No merge, configuration change or other branch without STOP-and-ask, that correction apart.
 - The repository's rules point at its policy; where they contradict a directive of your host, say so and stop.
 
 ## Communication and delivery

@@ -1,6 +1,4 @@
-# The report
-
-These sections, in this order:
+In this order:
 
 ```
 branch:    <type>/<name>, base <sha>

@@ -1,5 +1,3 @@
-# The question
-
 ```
 **Question i of N**
 _Subject_ : <a few words>
