@@ -137,7 +137,7 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     }
   }
   // A home no tab shows is an orchestrator's, made where nobody sits: a wake or an opening run over ssh.
-  if (yes(o, 'no_tab') && !(wake || yes(o, 'open_'))) refuse('spawn: refused: --no-tab goes with --wake or --open: it makes the home server of an orchestrator and asks the app for no tab, for a line run over ssh on a machine nobody sits at')
+  if (yes(o, 'no_tab') && !(wake || yes(o, 'open_'))) refuse('spawn: refused: --no-tab goes with --wake or --open: it makes the home server of an orchestrator and opens its tab from the graphic session, never scripting the app, for a line run over ssh')
   const plan = text(o, 'plan')
   if (plan) {
     if (!['1', '2', 'auto'].includes(plan)) refuse(`spawn: refused: --plan is 1, 2 or auto, got '${plan}'`)

@@ -608,6 +608,13 @@ def await_host(tty, dir_, launch_epoch, made, what):
           "started" % (what, tty, HOST_CLI, transcript), file=sys.stderr)
 
 
+def screen_lines(strings):
+    """The lines of a screen as text: a cell the terminal never wrote, which iTerm2 hands back as
+    NUL, is a space. A NUL in the output made `screen | grep` read it as binary and print nothing:
+    a view showing its orchestrator was taken for empty (2026-12-02)."""
+    return [s.replace("\0", " ").rstrip() for s in strings]
+
+
 def last_lines(lines, n):
     """The last `n` lines of a reading, its trailing blanks dropped.
 
@@ -3438,9 +3445,8 @@ class ItermTerminal(Terminal):
             if sess is None:
                 die("screen: no session found on %s" % tty)
             contents = await sess.async_get_screen_contents()
-            every = [contents.line(i).string.rstrip()
-                     for i in range(contents.number_of_lines)]
-            return last_lines(every, lines)
+            return last_lines(screen_lines(contents.line(i).string
+                                           for i in range(contents.number_of_lines)), lines)
         return run(go)
 
     def prompt_lines(self, tty):
@@ -4299,29 +4305,20 @@ def tmux_on(socket, args, what):
 GRAPHIC_START = 15
 
 
-def graphic_new_session(socket, args, env):
-    """Start the home server `socket` from this user's graphic session, for a launch run over
-    ssh. A server started in the ssh session reads no keychain, and its host comes up logged
-    out (measured 2026-12-01: « Not logged in », the same account logged in from a job of
-    `gui/<uid>`). One launchd job of that domain runs tmux's new-session and is removed; the
-    server it started stays. The finished call, as `tmux_call` gives one, or a TmuxError."""
+def graphic_job(name, argv, env, ready, wait):
+    """Run `argv` once as a launchd job of this user's graphic session, then remove the job:
+    what a launch over ssh cannot do from the ssh session (read the keychain, open a tab of the
+    app). `ready` is polled for `wait` seconds. `(ready, what the job wrote)`; a TmuxError when
+    no job can start there, nobody being logged in at the machine's screen."""
     import plistlib
-    import shutil
-    refuse_server_outside_test(socket)
-    # A server already there is tmux's own refusal on the direct path; here it would answer the
-    # wait below in place of the one asked for (a paused orchestrator whose server was never
-    # ended), so it is said first, in tmux's words.
-    if tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0:
-        return subprocess.CompletedProcess(args, 1, "", "duplicate session: %s" % HOME_SESSION)
     domain = "gui/%d" % os.getuid()
-    label = "orchestrator.home.%s" % socket
-    plist, said = state_file_path("home", socket, "plist"), state_file_path("home", socket, "err")
+    label = "orchestrator.%s" % name
+    plist, said = state_file_path("job", name, "plist"), state_file_path("job", name, "err")
     os.makedirs(os.path.dirname(plist), exist_ok=True)
     with open(plist, "wb") as fh:
         plistlib.dump({"Label": label, "RunAtLoad": True, "AbandonProcessGroup": True,
-                       "ProgramArguments": [shutil.which(TMUX_BIN) or TMUX_BIN, "-u"] + list(args),
-                       "EnvironmentVariables": env, "StandardErrorPath": said,
-                       "StandardOutPath": said}, fh)
+                       "ProgramArguments": list(argv), "EnvironmentVariables": env,
+                       "StandardErrorPath": said, "StandardOutPath": said}, fh)
     try:
         try:
             loaded = subprocess.run(["launchctl", "bootstrap", domain, plist],
@@ -4330,12 +4327,11 @@ def graphic_new_session(socket, args, env):
             raise TmuxError("launchctl could not be run (%s)" % type(exc).__name__)
         if loaded.returncode != 0:
             raise TmuxError("no job could be started in this user's graphic session (launchctl "
-                            "bootstrap %s: %s): nobody is logged in at this machine's screen, "
-                            "and a server started over ssh reads no keychain, so its host "
-                            "would come up logged out" % (domain, tmux_refusal(loaded)))
-        deadline, up = time.time() + GRAPHIC_START, False
+                            "bootstrap %s: %s): nobody is logged in at this machine's screen"
+                            % (domain, tmux_refusal(loaded)))
+        deadline, up = time.time() + wait, False
         while not up and time.time() < deadline:
-            up = tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0
+            up = ready()
             if not up:
                 time.sleep(0.3)
         subprocess.run(["launchctl", "bootout", "%s/%s" % (domain, label)],
@@ -4345,14 +4341,38 @@ def graphic_new_session(socket, args, env):
                 words = fh.read()
         except OSError:
             words = ""
-        return subprocess.CompletedProcess(args, 0 if up else 1, "", words if words.strip() else
-                                           "the server did not come up in %ds" % GRAPHIC_START)
+        return up, words
     finally:
         for path in (plist, said):
             try:
                 os.remove(path)
             except OSError:
                 pass
+
+
+def graphic_new_session(socket, args, env):
+    """Start the home server `socket` from this user's graphic session, for a launch run over
+    ssh. A server started in the ssh session reads no keychain, and its host comes up logged
+    out (measured 2026-12-01: « Not logged in », the same account logged in from a job of
+    `gui/<uid>`). The server the job started stays. The finished call, as `tmux_call` gives
+    one, or a TmuxError."""
+    import shutil
+    refuse_server_outside_test(socket)
+    # A server already there is tmux's own refusal on the direct path; here it would answer the
+    # wait below in place of the one asked for (a paused orchestrator whose server was never
+    # ended), so it is said first, in tmux's words.
+    if tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0:
+        return subprocess.CompletedProcess(args, 1, "", "duplicate session: %s" % HOME_SESSION)
+    try:
+        up, words = graphic_job(
+            "home.%s" % socket, [shutil.which(TMUX_BIN) or TMUX_BIN, "-u"] + list(args), env,
+            lambda: tmux_call(["-L", socket, "has-session", "-t", HOME_SESSION]).returncode == 0,
+            GRAPHIC_START)
+    except TmuxError as exc:
+        raise TmuxError("%s, and a server started over ssh reads no keychain, so its host would "
+                        "come up logged out" % exc)
+    return subprocess.CompletedProcess(args, 0 if up else 1, "", words if words.strip() else
+                                       "the server did not come up in %ds" % GRAPHIC_START)
 
 
 def make_home(socket, title, cwd, program, what):
@@ -4589,6 +4609,61 @@ def open_home_tab(socket, title, anchor, what, place=None):
                                          ended_clause(socket)))
     start_home_watch(socket, tty)
     return tty, made
+
+
+# The app a tab opened from the graphic session runs in, by LaunchServices' name, and the size it
+# asks of its window: one of the app's default size (80x25) is the latest client, and every window
+# of the server shrinks to it (seen 2026-12-02 on IznoServer). The app holds the window to the screen.
+GRAPHIC_APP = "iTerm"
+GRAPHIC_SIZE = (54, 214)
+
+
+def graphic_home_tab(socket, title, what):
+    """The tab that shows a home server made with --no-tab, on the machine it runs on: opened by
+    LaunchServices from the user's graphic session, which answers where the app answers no script
+    run over ssh. Proved by its client and armed as any home tab: an orchestrator relaunched on a
+    machine is never left running there with no window (the operator's rule, 2026-12-02). Its
+    tty; any failure ends the server and dies."""
+    import shutil
+    marker = state_file_path("attach", title, "tty")
+    path = state_file_path("attach", title, "command")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write("#!/bin/sh\n%s\ntty > %s\nprintf '\\033]0;%%s\\007\\033[8;%d;%dt' %s\n"
+                 "exec env -u TMUX -u TMUX_PANE %s -u -L %s attach -t %s\n"
+                 % (nesting_unset(), shq(marker), GRAPHIC_SIZE[0], GRAPHIC_SIZE[1], shq(title),
+                    shq(shutil.which(TMUX_BIN) or TMUX_BIN), shq(socket), HOME_SESSION))
+    os.chmod(path, 0o700)
+
+    def shown():
+        try:
+            with open(marker) as fh:
+                return fh.read().strip().startswith("/dev/")
+        except OSError:
+            return False
+    try:
+        try:
+            up, words = graphic_job("tab.%s" % socket, ["/usr/bin/open", "-a", GRAPHIC_APP, path],
+                                    {}, shown, SPAWN_TIMEOUT)
+        except TmuxError as exc:
+            up, words = False, str(exc)
+        tty = ""
+        if up:
+            with open(marker) as fh:
+                tty = fh.read().strip()
+    finally:
+        for done in (marker, path):
+            with contextlib.suppress(OSError):
+                os.remove(done)
+    if not tty or not client_on(socket, tty) or not arm_home(socket, what, [tty]):
+        die("%s: no tab of this machine shows the home server %s (%s): an orchestrator nobody can "
+            "see here is not left running; %s"
+            % (what, socket, words.strip() or ("its tab on %s shows no client" % tty if tty else
+                                               "%s opened no tab in %ds" % (GRAPHIC_APP,
+                                                                             SPAWN_TIMEOUT)),
+               ended_clause(socket)))
+    start_home_watch(socket, tty)
+    return tty
 
 
 # The arm of a home server: the clients of this machine that own it, and the two hooks that keep
@@ -7221,6 +7296,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             print("home_server=%s" % socket)
             print("home_conf=%s" % plugin_path(HOME_CONF))
             print("home_window0=%s" % title)
+            if _no_tab_asked:
+                print("home_graphic_tab=opened by %s from the graphic session" % GRAPHIC_APP)
             print("home_tab=%s" % ("none" if _no_tab_asked
                                    else "first of the window" if anchor == "leftmost"
                                    else "%s of %s" % (side, "self" if anchor == own else anchor)
@@ -7278,7 +7355,12 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             # The host runs in window 0 and the tab shows the server: what is verified is window
             # 0's tty, and a refusal ends the server with the tab.
             pane_tty = make_home(socket, title, args.dir, command, "spawn")
-            if home_no_tab():
+            if home_no_tab() and _no_tab_asked:
+                made = {"terminal": NO_TAB, "home": socket, "tty": pane_tty}
+                made["tab_tty"] = graphic_home_tab(socket, title, "spawn")
+                print("spawn: home server %s, window 0 on %s, shown in the tab on %s opened from "
+                      "the graphic session" % (socket, pane_tty, made["tab_tty"]), file=sys.stderr)
+            elif home_no_tab():
                 made = {"terminal": NO_TAB, "home": socket, "tty": pane_tty}
                 print("spawn: home server %s, window 0 on %s, no tab: attach with %s -L %s attach"
                       % (socket, pane_tty, TMUX_BIN, socket), file=sys.stderr)

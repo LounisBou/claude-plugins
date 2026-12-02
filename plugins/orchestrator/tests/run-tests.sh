@@ -11062,6 +11062,36 @@ check "a --wake --no-tab makes its orchestrator a home no tab shows, the app nev
 out=$(ORCHESTRATOR_DRY_RUN=1 SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' outside_raw '/dev/ttys800 -zsh' --dir "$WORK" --wake --no-tab --title "Orch: woken" --model a-model --effort high --prompt p 2>&1)
 check "and a shell over ssh, no session on its tty, wakes one with --no-tab and is refused without it" "1|1" \
   "$(printf '%s' "$out" | grep -c '^home_tab=none$')|$(ORCHESTRATOR_DRY_RUN=1 SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' outside_raw '/dev/ttys800 -zsh' --dir "$WORK" --wake --title "Orch: woken" --model a-model --effort high --prompt p 2>&1 | grep -c "a worker never wakes an orchestrator")"
+# Seen 2026-12-02: an orchestrator woken with --no-tab ran on IznoServer with no window there, and
+# the operator sitting at it took it for stopped. Its tab is opened from the graphic session by
+# `open -a iTerm`, proved by its client and armed; with no graphic session the server is ended.
+notab_tab() { # <what the job does: tab|none>: the tab's tty or the death, the job's line, the arm, the kill
+  ORCHESTRATOR_STATE_DIR="$OUTSTATE" "$py" -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import iterm_agent as m
+said = []
+def job(name, argv, env, ready, wait):
+    said.append(' '.join(argv[:3]) + (' attach' if '-L orch-suite attach -t home' in open(argv[3]).read() else ''))
+    if sys.argv[2] == 'none':
+        raise m.TmuxError('nobody is logged in at this machine\'s screen')
+    open(open(argv[3]).read().split('tty > ')[1].split()[0].strip(\"'\"), 'w').write('/dev/ttys950\\n')
+    return ready(), ''
+m.graphic_job = job
+m.client_on = lambda socket, tty: tty == '/dev/ttys950'
+m.arm_home = lambda socket, what, owners: said.append('arm ' + ' '.join(owners)) or True
+m.start_home_watch = lambda socket, tty: None
+m.kill_home = lambda socket: said.append('kill ' + socket) or True
+try:
+    print(m.graphic_home_tab('orch-suite', 'Orch: woken', 'spawn'))
+except SystemExit:
+    print('died')
+print('|'.join(said))" "$ROOT/skills/iterm-agents/scripts" "$1" 2>&1 | tr '\n' '#'
+}
+check "a --no-tab orchestrator gets its tab from the graphic session, armed; with none its server is ended" \
+  "/dev/ttys950#/usr/bin/open -a iTerm attach|arm /dev/ttys950#|ERROR: spawn: no tab of this machine shows the home server orch-suite (nobody is logged in at this machine's screen): an orchestrator nobody can see here is not left running; the server was ended#died#/usr/bin/open -a iTerm attach|kill orch-suite#" \
+  "$(notab_tab tab)|$(notab_tab none)"
+check "a screen's cells never written (NUL) read as spaces, so a grep of it is never binary" "a  b|" \
+  "$("$py" -c "import sys; sys.path.insert(0, sys.argv[1]); import iterm_agent as m; print('|'.join(m.screen_lines(['a\0 b\0\0', '\0'])))" "$ROOT/skills/iterm-agents/scripts")"
 out=$(ORCHESTRATOR_DRY_RUN=1 outside "$OUTORCH")
 check "and its dry run of an agent prints the launch, as before" "0|1|none" \
   "$(printf '%s' "$out" | grep -c 'outside its home session')|$(printf '%s' "$out" | grep -c '^launch=')|$(asked)"
