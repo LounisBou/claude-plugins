@@ -8,7 +8,7 @@ import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
   ROW_MARKER, ROW_REFRESH_MS, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
-  prsInFlight, type RemoteRow,
+  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, type RemoteRow,
 } from '../remote-row.ts'
 import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
@@ -796,3 +796,48 @@ test('an account of the wrong shape, or an agent count that is no whole number, 
   expect(parseRemoteRow(rowText(remote({ account: 'plan 2', agents: -1 })))).toBeNull()
 })
 
+
+// Row 722: what the workers of an orchestrator show, carried beside its row.
+const SINCE = '2026-12-02T15:26:00.000Z'
+const agentRow = (over: Partial<SessionRow> = {}): SessionRow => ({
+  role: 'worker', name: 'Impl: a', repo: null, context_percent: 5, context_tokens: 1, window: 100, model: '', busy: false, updated_at: SINCE, ...over,
+})
+
+test('the workers carried are those that wait on the operator, wrote a question in prose, or wait on something while nobody works; the others are left out', () => {
+  const workers = workersOf([
+    { name: 'Impl: quiet', row: agentRow() },
+    { name: 'Impl: idle', row: agentRow({ awaits: { since: SINCE, on: 'Run the suite', until: null } }) },
+    { name: 'Impl: asks', row: agentRow({ prose: [{ at: SINCE, text: 'Which branch ?' }] }) },
+    { name: 'Impl: dialog', row: agentRow({ waiting: 'operator', waiting_since: SINCE, blocks: 'permission dialog: Bash ls' }) },
+    { name: 'Impl: unsaid', row: agentRow({ awaits: { since: SINCE, on: null, until: null } }) },
+    { name: 'Impl: unmeasured', row: null },
+  ], true)
+  expect(workers.map(one => one.name)).toEqual(['Impl: dialog', 'Impl: asks', 'Impl: idle'])
+  expect(workers[0]).toEqual({ name: 'Impl: dialog', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } })
+  // One of the agents works: what the others wait on is no standstill, and the rest is still said.
+  expect(workersOf([{ name: 'Impl: idle', row: agentRow({ awaits: { since: SINCE, on: 'Run the suite', until: null } }) }], false)).toEqual([])
+})
+
+test('the workers file is read back whole, and refused when it holds more than it says or what no worker shows', () => {
+  const workers = workersOf([{ name: 'Impl: dialog', row: agentRow({ waiting: 'operator', waiting_since: SINCE, blocks: 'a\nb' }) }, { name: 'Impl: asks', row: agentRow({ prose: [{ at: SINCE, text: 'Which ?' }] }) }], true)
+  const file = JSON.parse(leftWorkersText('Orch: belt', workers)) as Record<string, unknown>
+  expect(parseLeftWorkers(file)).toEqual({ name: 'Orch: belt', workers })
+  // A control character is a space: the receiver refuses one.
+  expect(JSON.stringify(workers)).not.toMatch(/\\n/)
+  expect(parseLeftWorkers({ ...file, extra: 1 })).toBeNull()
+  expect(parseLeftWorkers({ ...file, name: 'someone' })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [{ name: 'Impl: nothing' }] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [{ name: 'Impl: x', wait: { since: 'never', blocks: '' } }] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [{ name: 'Impl: x', prose: [{ at: SINCE, text: '' }] }] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: Array.from({ length: 13 }, (_, n) => ({ name: `Impl: w${n}`, wait: { since: null, blocks: '' } })) })).toBeNull()
+})
+
+test('past its cap the workers file drops the last workers, the ones waiting on the operator staying', () => {
+  const many = Array.from({ length: 40 }, (_, n) => ({ name: `Impl: w${String(n).padStart(2, '0')}`, row: agentRow({ prose: [1, 2, 3].map(i => ({ at: SINCE, text: `q${i} ${'x'.repeat(230)}` })) }) }))
+  const workers = workersOf([...many, { name: 'Impl: zz dialog', row: agentRow({ waiting: 'operator', blocks: 'permission dialog: Bash ls' }) }], true)
+  expect(workers.length).toBeLessThanOrEqual(12)
+  expect(workers[0]?.name).toBe('Impl: zz dialog')
+  expect(leftWorkersText('Orch: belt', workers).length).toBeLessThanOrEqual(16 * 1024)
+  expect(parseLeftWorkers(JSON.parse(leftWorkersText('Orch: belt', workers)))).not.toBeNull()
+})

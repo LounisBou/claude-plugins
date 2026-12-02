@@ -3906,6 +3906,38 @@ test('a coordinator\'s pane draws an auditor\'s prose question, and what an orch
   expect(drawn).toContain('Agent: s-1 · Run the whole suite · no end announced')
 })
 
+// Row 722: after row 704 a remote orchestrator's own prose and wait reached the pane, its workers' did not.
+test('a coordinator\'s pane draws the workers of an orchestrator on another machine: the one on a permission dialog, its question in prose and what it waits on', async () => {
+  const pane = fleet({}, {})
+  const store = `${HOME}/.claude/claude-orchestrator/store`
+  const since = '2026-12-02T15:26:00.000Z'
+  pane.fx.files.set(`${store}/remote-rows/Orch__r`, JSON.stringify({
+    name: 'Orch: r', role: 'orchestrator', context_tokens: 47000, context_percent: 30, window: 1000000,
+    waiting: null, blocks: null, waiting_since: null, updated_at: AGO(), machine: 'mini',
+    repo: null, prs: [], held: null, account: 'plan 2', agents: 3,
+  }))
+  pane.fx.files.set(`${store}/remote-shown/Orch__r`, JSON.stringify({ awaits: { since, on: 'Watch the CI run', until: null } }) + '\n')
+  pane.fx.files.set(`${store}/remote-workers/Orch__r`, JSON.stringify({ workers: [
+    { name: 'Impl: stuck', wait: { since, blocks: 'permission dialog: Bash ls' } },
+    { name: 'Impl: asks', prose: [{ at: since, text: 'Which branch should I rebase on ?' }] },
+    { name: 'Impl: idle', awaits: { since, on: 'Run the whole suite', until: null } },
+  ] }) + '\n')
+  await pane.open()
+  const drawn = shown(await pane.draw()).join('\n')
+  // The worker on the dialog is a block of its own, as a local one is, on its machine.
+  expect(drawn).toContain('● Impl: stuck · worker · remote mini · plan 2')
+  expect(drawn).toContain('Not asked with ask — answer in the tab of Impl: asks on mini')
+  expect(drawn).toContain('Which branch should I rebase on ?')
+  expect(drawn).toContain('Nobody works — waiting on:')
+  expect(drawn).toContain('Orch: r · Watch the CI run · no end announced')
+  expect(drawn).toContain('Impl: stuck · waiting for the operator since')
+  expect(drawn).toContain('— blocks: permission dialog: Bash ls')
+  expect(drawn).toContain('Impl: idle · Run the whole suite · no end announced')
+  // A worker with nothing but a question or a wait is no block of its own.
+  expect(drawn).not.toContain('● Impl: idle')
+  expect(drawn).not.toContain('● Impl: asks')
+})
+
 test('a coordinator\'s pane says a worker on a permission dialog in what its orchestration waits on', async () => {
   const pane = fleet({ a: fleetRow('Orch: a'), 's-1': row({ name: 'Agent: s-1' }) }, { '901': 's-1' })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
