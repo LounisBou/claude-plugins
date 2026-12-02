@@ -5948,6 +5948,9 @@ def cmd_home_release(args):
             die("home-release: the resumed session %s never showed on %s after %ds; the tab on "
                 "%s is left open" % (args.resumed, args.pane_tty, SPAWN_TIMEOUT, args.tty))
         time.sleep(0.3)
+    # The one line that says « moved »: written only now that window 0 runs the session.
+    close_log("home", "session %s moved into its home session: resumed on %s" % (args.resumed, args.pane_tty),
+              echo=False)
 
     async def go(iterm2, connection):
         app = await iterm2.async_get_app(connection)

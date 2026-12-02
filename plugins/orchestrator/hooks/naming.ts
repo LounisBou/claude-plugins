@@ -16,6 +16,8 @@ import { sessionNameOf, sessionRole } from './supervision.ts'
 import { typedByOperator } from './models-guard.ts'
 import { keepingOn, standingDown } from './succession-standing.ts'
 import { ownOrchestrator } from './todo.ts'
+import { hostTasks } from './stop-gate.ts'
+import { homeOf } from './remote-row.ts'
 
 // The nouns naming holds.
 type Held = Host<'plugin' | 'env' | 'process' | 'session' | 'tool' | 'command' | 'prompt' | 'fs' | 'clock' | 'ui'>
@@ -87,7 +89,7 @@ export function register(on: On<Held>): void {
   let ending = false
   let tookOver = false
   // The move made and not yet over: what a prompt typed now must know of it.
-  const hold: HomeHold = { left: null, moving: null, tried: false, exits: 0, stale: 0, retry: null }
+  const hold: HomeHold = { left: null, moving: null, tried: false, exits: 0, stale: 0, retry: null, busy: [] }
   // A session the operator started (the launcher's own are moved by their takeover): under this
   // module from its start, so its turn end may find it an orchestrator already, resumed outside its
   // home session, and move it.
@@ -215,14 +217,24 @@ export function register(on: On<Held>): void {
     return next(e)
   })
 
+  // The work in flight as the turn's stop lists it: what the host's exit dialog would name.
+  on('classic.Stop', {}, async (_$, e, next) => {
+    hold.busy = hostTasks(e.background_tasks, e.session_crons) ?? []
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     // A subagent's turn completes inside the main one: what the main loop asked waits
     // for the main loop's own completion, never run while the turn still waits on it.
     if (e.agentId) return next(e)
     // A turn that ends after the move: a prompt typed before the move was known ran in this session.
     // The exit queued by the move is asked again, so this session ends at once and nothing else runs.
+    // Not once the exit has run and the session is still here: asked again, it would show him the dialog again.
     if (hold.left !== null) {
-      askMoveExit($, hold, 'exit after a turn that ended past the move failed')
+      if (!hold.left.answered) askMoveExit($, hold, 'exit after a turn that ended past the move failed')
       return next(e)
     }
     const homeAfterTakeover = tookOver && !e.isAborted
@@ -346,18 +358,56 @@ async function ownOrchestratorName($: Held): Promise<string | null> {
 // turned away: run here, it would go ahead of the queued exit and the old host would never end.
 // `exits` counts the exits the move queued and the host has not run; the failure turns them into `stale`,
 // the ones the command hook drops when they run, so a failed move never ends the session it left in place.
-export type HomeHold = { left: { readonly name: string } | null; moving: Promise<unknown> | null; tried: boolean; exits: number; stale: number; retry: { readonly name: string; readonly prompt: string } | null }
+type Left = { readonly name: string; readonly server: string; answered?: boolean }
+export type HomeHold = { left: Left | null; moving: Promise<unknown> | null; tried: boolean; exits: number; stale: number; retry: { readonly name: string; readonly prompt: string } | null; busy: readonly string[] }
+
+// The exit command resolves the same on « Stay » on the host's dialog as on an exit, the host ending
+// within a second only on the latter (read live, 2.1.334): still here after this, the session was kept.
+export const HOME_STAY_MS = 15_000
 
 // The exit that ends the old host once the move is made, queued until the host is idle and counted.
 function askMoveExit($: Held, hold: HomeHold, failure: string): void {
+  const mine = hold.left
   hold.exits++
   $.command.run({ command: 'exit' })
-    .catch((err: unknown) => {
+    .then(async () => {
+      if (mine === null || hold.left !== mine) return
+      const wait = $.clock.sleep(HOME_STAY_MS)
+      // It ran: no longer one to count, and no other is asked while its outcome is awaited.
+      hold.exits--
+      mine.answered = true
+      await wait
+      await keptHere($, hold, mine, 'the exit ran and this session was not ended (« Stay »)')
+    }, async (err: unknown) => {
       // An exit the host refused never runs: it is no longer one to count or to drop.
       if (hold.exits > 0) hold.exits--
       else if (hold.stale > 0) hold.stale--
-      return logLine($, 'naming', `${failure}: ${reasonOf(err)}`)
+      await logLine($, 'naming', `${failure}: ${reasonOf(err)}`)
+      if (mine !== null) await keptHere($, hold, mine, 'the host refused the exit')
     })
+    .catch((err: unknown) => logLine($, 'naming', `the exit's outcome could not be read: ${reasonOf(err)}`))
+}
+
+// The move is over with this session still here: the exits left queued are to be dropped.
+function endMove(hold: HomeHold): void {
+  hold.left = null
+  hold.stale += hold.exits
+  hold.exits = 0
+}
+
+// He kept the session, or the host refused its exit: the new home server and its tab are closed at
+// once and nothing tries the move again by itself.
+async function keptHere($: Held, hold: HomeHold, mine: Left, why: string): Promise<void> {
+  if (hold.left !== mine) return
+  endMove(hold)
+  await logLine($, 'naming', `${why}: it stays out of its home session, the home server ${mine.server} is closed and the move is not tried again`)
+  try {
+    $.ui.toast('This session stays here: its exit did not happen, so the new tab is closed and the move into a home session is not tried again.')
+  } catch (err) {
+    await logLine($, 'naming', `the ended move could not be said in the session: ${reasonOf(err)}`)
+  }
+  const closed = await $.process.run([launcherOf($.plugin.root), 'home-release', '--abandon', mine.server], { timeoutMs: HOME_MOVE_MS })
+  if (closed?.exitCode !== 0) await logLine($, 'naming', `the home server ${mine.server} could not be closed: ${String(closed?.stderr ?? '').trim().split('\n').pop()}`)
 }
 
 // The move, with what it holds: the launcher's `home`, and once it moved, the prompts held until the
@@ -366,9 +416,15 @@ async function moveHome($: Held, hold: HomeHold, name: string, prompt: string): 
   hold.tried = true
   const again = hold.retry !== null
   hold.retry = null
-  const run = movedHome($, name, prompt, waitS => {
+  // The move ends this session where it runs, and the host asks the operator before ending one with
+  // work in flight: nothing is made then. In a home server already, the launcher moves nothing.
+  if (hold.busy.length > 0 && homeOf(await $.env.get('TMUX')) === null) {
+    if (!again) await logLine($, 'naming', `the move into a home session waits: ${hold.busy.length} task(s) in flight, which ending the session would ask the operator to stop`)
+    return postpone($, hold, { name, prompt }, again, 'work runs in the background, and ending the session would ask you to stop it. It moves at the next turn end with none.')
+  }
+  const run = movedHome($, name, prompt, (server, waitS) => {
     // Armed first: a timer that cannot be armed must not leave the prompts held with nothing to free them.
-    const mine = { name }
+    const mine: Left = { name, server }
     $.clock.after(waitS * 1000 + HOME_GRACE_MS, () => failedMove($, hold, mine, waitS))
     hold.left = mine
   })
@@ -377,12 +433,16 @@ async function moveHome($: Held, hold: HomeHold, name: string, prompt: string): 
   void tracked.then(() => { if (hold.moving === tracked) hold.moving = null })
   const done = await run
   if (done !== 'held') return done
-  // His prompt held text (or could not be read): the move would have destroyed it. Tried again at
-  // the next turn end, never left for good, and said once where he types.
-  hold.retry = { name, prompt }
+  // His prompt held text (or could not be read): the move would have destroyed it.
+  return postpone($, hold, { name, prompt }, again, 'your prompt holds text the move would destroy. It moves at the next turn end with an empty prompt.')
+}
+
+// A move postponed: tried again at the next turn end, never left for good, and said once where he types.
+async function postpone($: Held, hold: HomeHold, retry: NonNullable<HomeHold['retry']>, again: boolean, why: string): Promise<null> {
+  hold.retry = retry
   if (again) return null
   try {
-    $.ui.toast('This session stays out of its home session for now: your prompt holds text the move would destroy. It moves at the next turn end with an empty prompt.')
+    $.ui.toast(`This session stays out of its home session for now: ${why}`)
   } catch (err) {
     await logLine($, 'naming', `the postponed move could not be said in the session: ${reasonOf(err)}`)
   }
@@ -391,11 +451,9 @@ async function moveHome($: Held, hold: HomeHold, name: string, prompt: string): 
 
 // The wait is over and this session still runs: the move failed, window 0's launcher closes the home
 // server and its tab, and this session says so where the operator is.
-async function failedMove($: Held, hold: HomeHold, mine: { readonly name: string }, waitS: number): Promise<void> {
+async function failedMove($: Held, hold: HomeHold, mine: Left, waitS: number): Promise<void> {
   if (hold.left !== mine) return
-  hold.left = null
-  hold.stale += hold.exits
-  hold.exits = 0
+  endMove(hold)
   await logLine($, 'naming', `the old session did not end within ${waitS}s after the move into its home session: it stays here, and the launcher closes the home server and its tab`)
   try {
     $.ui.toast(`The move into the home session did not end this session within ${waitS}s: the launcher closes the new tab, and this session stays here.`)
@@ -410,16 +468,17 @@ function waitOf(line: string): number | null {
   return seconds === undefined || Number(seconds) <= 0 ? null : Number(seconds)
 }
 
-async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session'>, name: string, prompt: string, onHeld: (waitS: number) => void): Promise<'moved' | 'home' | 'held' | null> {
+async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session'>, name: string, prompt: string, onHeld: (server: string, waitS: number) => void): Promise<'moved' | 'home' | 'held' | null> {
   try {
     const sessionId = await $.session.id()
     const done = await $.process.run(homeArgv($.plugin.root, sessionId, name, prompt), { timeoutMs: HOME_MOVE_MS })
     const first = String(done?.stdout ?? '').split('\n')[0] ?? ''
     if (done?.exitCode === 0 && first.startsWith('moved: ')) {
-      await logLine($, 'naming', `moved into its home session: ${first.slice('moved: '.length)}`)
+      // Not « moved » yet: the launcher writes that once window 0 has resumed the session.
+      await logLine($, 'naming', `home session made, window 0 resumes this session once it ends: ${first.slice('moved: '.length)}`)
       const waitS = waitOf(String(done.stdout ?? '').split('\n')[1] ?? '')
       if (waitS === null) await logLine($, 'naming', 'the launcher gave no wait for the old session: a prompt typed before it ends is not held')
-      else onHeld(waitS)
+      else onHeld(first.slice('moved: '.length).split(/[ ,]/)[0] ?? '', waitS)
       return 'moved'
     }
     if (done?.exitCode !== 0) {

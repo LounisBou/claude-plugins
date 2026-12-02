@@ -41,6 +41,8 @@ function mounted() {
     'turn.complete': callOf(complete),
     'prompt.submit': callOf(hookOf(hooks, 'prompt.submit', {})),
     'command.run': callOf(hookOf(hooks, 'command.run', { command: 'exit' })),
+    // Absent from a module that reads no task list: passed through then.
+    'classic.Stop': hooksOn(hooks, 'classic.Stop').map(callOf)[0] ?? (async (_$: World, e: Events['classic.Stop']) => e as unknown as Reply),
   }
   const matchers = {
     'session.start': start.matcher, 'tool.call': rename.matcher, 'tool.call:end': end.matcher,
@@ -482,6 +484,41 @@ test('a move kept on a prompt that holds text is said once and tried again at ea
   expect(fx.order.at(-1)).toBe('command:exit')
   await handlers['turn.complete'](fx.dollar, {}, pass)
   expect(fx.processes.length).toBe(3)
+})
+
+// Orch: refactor design, 2026-12-02: the move asked the exit of a session running a dev server in the
+// background, the host asked him « Background work is running », and the session sat on that dialog.
+test('a session with work in flight is not moved, and a « Stay » on the exit ends the move for good', async () => {
+  const { handlers } = mounted()
+  const fx = heldDollar(MOVED_WAITING)
+  let ranOn: () => void = () => undefined
+  const launched: (readonly string[])[] = []
+  const dollar: World = {
+    ...fx.dollar,
+    clock: { ...fx.dollar.clock, sleep: () => new Promise<void>(done => { ranOn = done }) },
+    process: { run: async (argv: readonly string[], opts?: ProcessRunInit) => { launched.push(argv); return fx.dollar.process.run(argv, opts) } },
+  }
+  const tasks = [{ id: 'b1', type: 'shell', status: 'running', command: 'npm run dev' }]
+  await handlers['classic.Stop'](dollar, { background_tasks: tasks, session_crons: [] }, pass)
+  await handlers['tool.call'](dollar, { name: 'Orch: refactor design' })
+  await handlers['turn.complete'](dollar, {}, pass)
+  expect(fx.processes).toEqual([])
+  expect(fx.order).toEqual(['command:rename', 'prompt'])
+  expect(fx.toasts.length).toBe(1)
+  await handlers['classic.Stop'](dollar, { background_tasks: [], session_crons: [] }, pass)
+  await handlers['turn.complete'](dollar, {}, pass)
+  expect(fx.order.at(-1)).toBe('command:exit')
+  // The exit command is over and the session is still here: he answered « Stay ».
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await handlers['turn.complete'](dollar, {}, pass)
+  ranOn()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await handlers['turn.complete'](dollar, {}, pass)
+  expect(fx.order.filter(o => o === 'command:exit').length).toBe(1)
+  expect(fx.processes.length).toBe(1)
+  expect(fx.toasts.length).toBe(2)
+  expect(launched.map(argv => argv.slice(1))).toContainEqual(['home-release', '--abandon', 'orch-S1'])
+  expect(await handlers['prompt.submit'](dollar, typed, pass)).toBe(typed)
 })
 
 test('a session the launcher opened, or that is no orchestrator, is not moved by a turn end alone', async () => {
