@@ -35,7 +35,7 @@ import {
 import { armInboxDue, closedWithOwnAnswer, resendReplies } from './remote-asked.ts'
 import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
-import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
+import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
@@ -1891,7 +1891,8 @@ async function clockNow($: Host<'clock'>): Promise<number> {
 // read judges no record dead, as the store's read keeps its rows. One moved by name alone that no
 // live record takes is closed (closeUnhosted). The answer is the entries' ids.
 async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, entries: readonly RoundEntry[], rows: Record<string, SessionRow>, alive: StoreRead['alive'], asked: ReadonlySet<string> = new Set()): Promise<Set<string>> {
-  const wanted = entries.filter(entry => entry.status === 'open' && entry.movedFrom && !entry.origin && !(entry.session !== '' && sessionKey(entry.session) in rows))
+  // Open, or answered while its asker was away and the send by name refused: both wait for the session of that name.
+  const wanted = entries.filter(entry => (entry.status === 'open' || (entry.status === 'answered' && entry.session === '' && entry.delivery?.state === 'failed')) && entry.movedFrom && !entry.origin && !(entry.session !== '' && sessionKey(entry.session) in rows))
   const hosted = new Set<string>()
   if (wanted.length === 0) return hosted
   // A question asked with `ask` moved by name alone takes the session of the record that hosts it.
@@ -1933,6 +1934,7 @@ async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   }
   try {
     await nameMovedAsked($, named)
+    await deliverHeldAnswers($, named)
   } catch (err) {
     await logLine($, 'supervision', `round: ${messageOf(err)}`)
   }
@@ -1941,7 +1943,7 @@ async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
     // (PAUSE_HOLD_MS) and for as long as that record lists it, or one of its auditors, by name.
     const sleeping = await sleepingNames($)
     const waiting = (entry: RoundEntry) => sleeping.has(withoutReference(entry.from)) || Date.now() - (pausedAt.get(entry.movedFrom ?? '') ?? -Infinity) < PAUSE_HOLD_MS
-    await closeUnhosted($, wanted.filter(entry => entry.session === '' && !hosted.has(entry.id) && !waiting(entry)), asked)
+    await closeUnhosted($, wanted.filter(entry => entry.status === 'open' && entry.session === '' && !hosted.has(entry.id) && !waiting(entry)), asked)
   }
   return hosted
 }

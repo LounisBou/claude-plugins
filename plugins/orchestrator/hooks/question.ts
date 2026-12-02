@@ -403,6 +403,43 @@ export async function nameMovedAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' |
 }
 
 /**
+ * Answers given while their asker was between two sessions (a pause), their send by name refused:
+ * the entry names no session and says the send failed. Once a live record of that name hosts it
+ * (`named`, by id, as for nameMovedAsked) its session is written and the answer sent to that
+ * session, its outcome written as any other send's. The one try: the session written, no later
+ * read takes the entry again.
+ */
+export async function deliverHeldAnswers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, named: ReadonlyMap<string, string>): Promise<void> {
+  if (named.size === 0) return
+  const dir = `${await dataDir($)}/${ROUND_DIR}`
+  const held = (entry: Asked | null): entry is Asked & { answer: AskedAnswer } =>
+    entry !== null && entry.status === 'answered' && entry.answer !== null && entry.origin === undefined && entry.sender.session === '' && entry.delivery?.state === 'failed'
+  for (const listed of await readAsked($)) {
+    const session = named.get(listed.id)
+    if (session === undefined || !held(listed)) continue
+    try {
+      let taken: (Asked & { answer: AskedAnswer }) | null = null
+      await updateOver(storeIo($), `${dir}/${listed.id}.json`, current => {
+        const fresh = current === undefined ? null : parseAsked(current)
+        if (!held(fresh)) return undefined
+        taken = { ...fresh, sender: { ...fresh.sender, session }, seq: fresh.seq + 1 }
+        return `${JSON.stringify(taken)}\n`
+      })
+      if (taken === null) continue
+      const done = taken as Asked & { answer: AskedAnswer }
+      await logLine($, 'question', `${done.id} answered while its asker was away: sent to its session ${session}`)
+      const plan: Plan = { entry: { ...done }, asker: { session, name: done.sender.name, remote: false }, deliver: 'now', answeredBy: null, answerWords: done.answer.text, relayed: false, told: false }
+      await deliverSettled($, `${dir}/${done.id}.json`, plan, done.answer.at, async () => {
+        const sent = await $.session.send({ to: { sessionId: session }, text: settledMessage({ ...done }, { session: '', name: done.answer.settler, role: 'coordinator' }) })
+        return sent?.isDelivered ? null : sent?.reason ?? 'no answer'
+      })
+    } catch (err) {
+      await logLine($, 'question', `${listed.id} not sent to its asker's new session: ${messageOf(err)}`)
+    }
+  }
+}
+
+/**
  * A prompt the operator typed in the asker's own tab (never the model's, never a command) that names
  * one open question's choice (`answersChoice`) claims that question, which leaves the pane at once.
  * Only a prompt that names exactly one open question claims: a letter two open questions both offer
