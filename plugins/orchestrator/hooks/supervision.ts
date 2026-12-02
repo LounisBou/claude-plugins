@@ -32,7 +32,7 @@ import {
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
   confirmsTakeover,
 } from './relay.ts'
-import { armInboxDue, resendReplies } from './remote-asked.ts'
+import { armInboxDue, closedWithOwnAnswer, resendReplies } from './remote-asked.ts'
 import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
 import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
@@ -2622,8 +2622,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // An answer to a question asked with `ask` not delivered, while its asker has a row here;
         // none for an entry its sender withdrew, whose answer nobody waits for any more (a
         // withdrawal by the coordinator not delivered stays drawn: its asker still waits), and none
-        // the operator cleared.
-        failed = localAsked.filter(entry => !(entry.status === 'withdrawn' && entry.answer?.by === 'sender') && (entry.status === 'answered' || entry.origin !== undefined) && entry.delivery?.state === 'failed' && entry.delivery.cleared === undefined)
+        // the operator cleared, nor for a stored one its owner closed with the answer given here.
+        failed = localAsked.filter(entry => !(entry.status === 'withdrawn' && entry.answer?.by === 'sender') && (entry.status === 'answered' || entry.origin !== undefined) && entry.delivery?.state === 'failed' && entry.delivery.cleared === undefined && !closedWithOwnAnswer(entry))
           .map(entry => ({ entry: askedAsEntry(entry), reason: entry.delivery!.reason ?? 'no answer' }))
         // A replica's answer on its way to its owner's machine, until the owner acknowledges it.
         delivering = localAsked.filter(entry => entry.origin !== undefined && (entry.delivery?.state === 'pending' || entry.delivery?.state === 'sent'))
