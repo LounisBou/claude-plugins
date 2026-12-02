@@ -39,7 +39,7 @@ import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, moveAsked, 
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
-  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
+  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
   ROWS_LEFT_DIR, rowLeftName,
   type RemoteRow, type LearntSuccessor,
 } from './remote-row.ts'
@@ -2189,7 +2189,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -3796,9 +3796,35 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
   // What it waits on while none of its agents works: the receiver says an orchestration stands still on it, so an
   // agent busy or not read (a list that did not finish) leaves it out; its questions in prose travel all the same.
   const standing = fleet.views !== undefined && !fleet.views.some(agent => agent.status === 'busy')
-  const shown = { ...(read.prose ? { prose: read.prose } : {}), ...(standing && read.awaits ? { awaits: read.awaits } : {}) }
-  const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')), shown)
-  if (row) await leaveRow($, row)
+  const shown: Shown = { ...(read.prose ? { prose: read.prose } : {}), ...(standing && read.awaits ? { awaits: read.awaits } : {}) }
+  const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')))
+  if (row) {
+    await leaveRow($, row)
+    await leaveShown($, row.name, shownOf(shown))
+  }
+}
+
+// What the session shows the pane, left beside its row for the pull (SHOWN_LEFT_DIR), a file of its own: the row's
+// line is the one a coordinator of an earlier release reads, and it refuses a line with a field it does not know.
+// Nothing to show removes the file. A failure is one log line: the next turn's end leaves it again.
+async function leaveShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, name: string, shown: Shown | null): Promise<void> {
+  const path = `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`
+  if (shown === null) {
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000 }).catch(() => null)
+    return
+  }
+  await writeAtomic($, path, leftShownText(name, shown)).catch((err: unknown) => logLine($, 'supervision', `row: what it shows not left for the pull: ${messageOf(err)}`))
+}
+
+// What a remote orchestrator shows the pane, read on its machine, kept beside its row in this store
+// (REMOTE_SHOWN_DIR): a directory no earlier release reads. None removes the file.
+export async function keepRemoteShown($: Host<'clock' | 'env' | 'fs' | 'process'>, name: string, shown: Shown | null): Promise<void> {
+  const path = `${await storeOf($)}/${remoteShownKey(name)}`
+  if (shown === null) {
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(removeArgv(path), { timeoutMs: 5000 }).catch(() => null)
+    return
+  }
+  await writeAtomic($, path, JSON.stringify(shown) + '\n')
 }
 
 // The row left where the coordinator's machine reads it over ssh (remote-pull.ts). A write that
@@ -3900,7 +3926,7 @@ export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin
 // name still runs here: a later session of an older module would be written requests it drops.
 async function forgetLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, name: string | null | undefined): Promise<void> {
   if (!name || Object.values(await readSessions($)).some(row => row.name === name)) return
-  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
+  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
 }
 
 // A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that
@@ -3960,7 +3986,20 @@ export async function readRemoteRows($: Host<'clock' | 'env' | 'fs' | 'plugin' |
     }, { tries: 5 }).catch(() => null)
     if (kept) rows.push(kept)
   }
-  return [...rows, ...await readOldRemoteRows($, entries.map(entry => entry.name))]
+  return [...await withRemoteShown($, rows), ...await readOldRemoteRows($, entries.map(entry => entry.name))]
+}
+
+// The rows with what each shows the pane, from its file beside them in the store (keepRemoteShown); a file that
+// cannot be read or is not what a row shows leaves its row as it is.
+async function withRemoteShown($: Host<'env' | 'fs'>, rows: readonly RemoteRow[]): Promise<RemoteRow[]> {
+  const store = await storeOf($)
+  return Promise.all(rows.map(async row => {
+    const text = String(await $.fs.read(`${store}/${remoteShownKey(row.name)}`).catch(() => ''))
+    let object: unknown
+    try { object = JSON.parse(text) } catch { return row }
+    const read = isRecord(object) ? parseLeftShown({ name: row.name, ...object }) : null
+    return read ? { ...row, shown: read.shown } : row
+  }))
 }
 
 // The module's one read of the old directory (oldRemoteRow), read only: no lock, no removal. A pane

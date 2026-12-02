@@ -1264,11 +1264,12 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       if (remote.stdout !== null) return { exitCode: 0, stdout: remote.stdout, stderr: '' }
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
       const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
+      const shown = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-shown/`)).map(([, text]) => `@shown ${text.trim()}`)
       const left = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_ENTRIES) && p.endsWith('.json')).map(([, text]) => `@entry ${text.trim()}`)
       const lines = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_LINES) && p.endsWith('.line')).map(([p, text]) => `@line ${p.slice(LEFT_LINES.length)} ${text.trim()}`)
       const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.entries()]
         .map(([p, text]) => (p.startsWith(`${root}/left-lines/`) ? `@line ${p.slice(root.length + '/left-lines/'.length)} ${text.trim()}` : text.trim()))])
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...left, ...lines, ...others, ''].join('\n'), stderr: '' }
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...shown, ...left, ...lines, ...others, ''].join('\n'), stderr: '' }
     }
     // The removal of the lines the pull took there: `rm -f` and their quoted paths.
     if (script.startsWith('rm -f ')) {
@@ -1548,12 +1549,25 @@ test('a question an orchestrator wrote in prose, and what its orchestration wait
     awaits: { since, on: 'Watch the CI run', until: null },
   }) + '\n')
   await leaveOwnRow(sender.dollar, 's-one')
+  // The line of the row is the sixteen fields a coordinator of an earlier release reads: what it shows is a file beside it.
+  const line = JSON.parse(sender.files.get(`${HOME}/.claude/claude-orchestrator/left-rows/Orch__belt.json`)!)
+  expect(Object.keys(line)).not.toContain('shown')
+  expect(parseRemoteRow(`${ROW_MARKER}${JSON.stringify(line)}`)).not.toBeNull()
   await pullRemoteAsked(coordinator.dollar)
   const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  expect(Object.keys(row)).not.toContain('shown')
   coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
   const merged = Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))
   expect(proseNotices(merged).map(one => [one.head.replace(/\(.*\)$/, '()'), one.text])).toEqual([['Not asked with ask — answer in the tab of Orch: belt on IznoServer ()', 'On merge claude-plugins#816 ?']])
   expect(standstillLines(merged[0]!, [])?.[0]).toMatch(/^Orch: belt · Watch the CI run · no end announced, since /)
+  // The operator typed in its tab: nothing is shown any more, the file beside the row goes, and so does the copy kept here.
+  const shownFile = `${HOME}/.claude/claude-orchestrator/store/shown/s-one`
+  sender.files.set(shownFile, '{}\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  expect([...sender.files.keys()].some(path => path.includes('/left-shown/'))).toBe(false)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  const after = Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))
+  expect(after.map(row => [row.prose ?? null, row.awaits ?? null])).toEqual([[null, null]])
 })
 
 test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {

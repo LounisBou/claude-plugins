@@ -98,37 +98,78 @@ export type RemoteRow = {
   // own facts (supervision.ts fleetOf): null for a value the sender could not read, and for a sender of an older release.
   account: string | null
   agents: number | null
-  // What the session shows the pane beside its row (supervision.ts Shown): the questions it wrote in prose and what its
-  // orchestration waits on while none of it works. Carried only when it holds one, so that no row says nothing twice.
+  // What the session shows the pane beside its row (supervision.ts Shown), read from the file the sender leaves
+  // beside the line (SHOWN_LEFT_DIR) and kept apart from it (REMOTE_SHOWN_DIR): never a field of the line, which
+  // a receiver of an earlier release refuses whole once it holds a field it does not know.
   shown?: Shown
 }
 
 // The ten fields 0.58 and 0.59 sent, still accepted as no repository and no pull request; the twelve that
 // followed, as no word on the questions held; the thirteen of the release in service, carrying the questions
 // held and no account; and the fifteen since, carrying the account and the agent count too, sixteen with the
-// home server, seventeen with what the session shows.
+// home server.
 const OLD_FIELDS = ['name', 'role', 'context_tokens', 'context_percent', 'window', 'waiting', 'blocks', 'waiting_since', 'updated_at', 'machine'] as const
 const PRS_FIELDS = [...OLD_FIELDS, 'repo', 'prs'] as const
 const FIELDS = [...PRS_FIELDS, 'held'] as const
 const ACCOUNT_FIELDS = [...FIELDS, 'account', 'agents'] as const
-// Optional on top of the sixteen: the home server and what the session shows (`shown`).
-const EXTRA_FIELDS: readonly string[] = ['home', 'shown']
+const HOME_FIELDS = [...ACCOUNT_FIELDS, 'home'] as const
 
 // A session's account and live agent count as a remote row carries them (supervision.ts fleetOf).
 export type Fleet = { account: string | null; agents: number | null }
 
-// What a row carries of a session's shown file, each text cut so that the three questions and the wait fit the row's cap.
+// Where an orchestrator leaves what its session shows the pane (prose questions, what it waits on), under its data
+// root, one file per name beside its row (ROWS_LEFT_DIR), and where the coordinator's machine keeps it, in its store.
+// A directory an earlier release never reads: the row's line is the sixteen fields it still reads.
+export const SHOWN_LEFT_DIR = 'left-shown'
+export const REMOTE_SHOWN_DIR = 'remote-shown'
 const SHOWN_TEXT_CAP = 240
 const SHOWN_PROSE_CAP = 3
 const SHOWN_ON_CAP = 200
+const SHOWN_TEXT_LINE_CAP = 2048
 const oneLine = (text: string, cap: number): string => text.replace(/[\u0000-\u001f]/g, ' ').slice(0, cap)
 
 // The shown file as it travels, null when it holds nothing to show.
 export function shownOf(shown: Shown | null): Shown | null {
   if (!shown) return null
-  const prose = (shown.prose ?? []).slice(-SHOWN_PROSE_CAP).filter(one => one.text !== '').map(one => ({ at: one.at.slice(0, STAMP_CAP), text: oneLine(one.text, SHOWN_TEXT_CAP) }))
+  const prose = (shown.prose ?? []).filter(one => one.text !== '').slice(-SHOWN_PROSE_CAP).map(one => ({ at: one.at.slice(0, STAMP_CAP), text: oneLine(one.text, SHOWN_TEXT_CAP) }))
   const awaits = shown.awaits ? { since: shown.awaits.since.slice(0, STAMP_CAP), on: shown.awaits.on === null || shown.awaits.on === '' ? null : oneLine(shown.awaits.on, SHOWN_ON_CAP), until: shown.awaits.until === null ? null : shown.awaits.until.slice(0, STAMP_CAP) } : null
   return prose.length === 0 && awaits === null ? null : { ...(prose.length > 0 ? { prose } : {}), ...(awaits ? { awaits } : {}) }
+}
+
+// The file left for the pull: the row's name and what it shows, one line.
+export function leftShownText(name: string, shown: Shown): string {
+  return JSON.stringify({ name, ...shown }) + '\n'
+}
+
+// What a receiver takes of such a file: the name of an orchestrator and what it shows, within the caps
+// (at most SHOWN_PROSE_CAP questions of one line each and the wait), nothing else; null for any other.
+export function parseLeftShown(object: Record<string, unknown>): { name: string; shown: Shown } | null {
+  const { name, ...shown } = object
+  if (typeof name !== 'string' || name.length === 0 || name.length > NAME_CAP || roleOf(name) !== 'orchestrator' || /[\u0000-\u001f]/.test(name)) return null
+  if (JSON.stringify(object).length > SHOWN_TEXT_LINE_CAP || !shownShaped(shown)) return null
+  return { name, shown }
+}
+
+function shownShaped(shown: unknown): shown is Shown {
+  if (!shown || typeof shown !== 'object' || Array.isArray(shown)) return false
+  const o = shown as Record<string, unknown>
+  const stamp = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= STAMP_CAP && Number.isFinite(Date.parse(v))
+  const line = (v: unknown, cap: number) => typeof v === 'string' && v.length > 0 && v.length <= cap && !/[\u0000-\u001f]/.test(v)
+  if (Object.keys(o).some(key => key !== 'prose' && key !== 'awaits') || (!('prose' in o) && !('awaits' in o))) return false
+  if ('prose' in o && !(Array.isArray(o['prose']) && o['prose'].length > 0 && o['prose'].length <= SHOWN_PROSE_CAP
+    && o['prose'].every((one: ProseQuestion) => !!one && typeof one === 'object' && Object.keys(one).length === 2 && stamp(one.at) && line(one.text, SHOWN_TEXT_CAP)))) return false
+  if ('awaits' in o) {
+    const w = o['awaits'] as Awaits | null
+    if (!w || typeof w !== 'object' || Object.keys(w).length !== 3 || !stamp(w.since)) return false
+    if (w.on !== null && !line(w.on, SHOWN_ON_CAP)) return false
+    if (w.until !== null && !stamp(w.until)) return false
+  }
+  return true
+}
+
+// A remote row's shown file under the store: `remote-shown/<the name, sanitised>`.
+export function remoteShownKey(name: string): string {
+  return `${REMOTE_SHOWN_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
 // A machine label as the pane shows it: the host name's own letters, cut, never empty.
@@ -141,7 +182,7 @@ export function machineLabel(raw: string): string {
 // flight (prsInFlight, and the record's open ones, supervision.ts pullRequestsOf): null for any session that is no named orchestrator — only an
 // orchestrator's row travels. The repository is the store row's own, or none when it is not
 // the receiver's shape.
-export function remoteRowOf(row: SessionRow | null, machine: string, prs: readonly string[] = [], held: readonly HeldQuestion[] | null = null, fleet: Fleet = { account: null, agents: null }, home: string | null = null, shown: Shown | null = null): RemoteRow | null {
+export function remoteRowOf(row: SessionRow | null, machine: string, prs: readonly string[] = [], held: readonly HeldQuestion[] | null = null, fleet: Fleet = { account: null, agents: null }, home: string | null = null): RemoteRow | null {
   if (!row || row.role !== 'orchestrator' || !row.name || roleOf(row.name) !== 'orchestrator') return null
   const on = row.waiting === 'operator' || row.waiting === 'done'
   const out: RemoteRow = {
@@ -162,12 +203,9 @@ export function remoteRowOf(row: SessionRow | null, machine: string, prs: readon
     agents: fleet.agents === null ? null : clampInt(fleet.agents),
   }
   if (home !== null && HOME_SHAPE.test(home)) out.home = home
-  const carried = shownOf(shown)
-  if (carried) out.shown = carried
   // The receiver refuses a line past its cap whole, so the pull requests are dropped from the
-  // end of the sorted list until the line fits, then the oldest questions: the row is sent, with fewer of them.
+  // end of the sorted list until the line fits: the row is sent, with fewer of them.
   while (out.prs.length > 0 && rowText(out).length > ROW_TEXT_CAP) out.prs.pop()
-  while (out.shown?.prose && out.shown.prose.length > 0 && rowText(out).length > ROW_TEXT_CAP) out.shown = { ...out.shown, prose: out.shown.prose.slice(1) }
   return out
 }
 
@@ -266,9 +304,8 @@ export function parseRemoteRow(body: string): RemoteRow | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
   const keys = Object.keys(o)
-  const carriesAccount = sameKeys(keys.filter(key => !EXTRA_FIELDS.includes(key)), ACCOUNT_FIELDS)
-  const carriesHome = carriesAccount && 'home' in o
-  const carriesShown = carriesAccount && 'shown' in o
+  const carriesHome = sameKeys(keys, HOME_FIELDS)
+  const carriesAccount = carriesHome || sameKeys(keys, ACCOUNT_FIELDS)
   const carriesHeld = carriesAccount || sameKeys(keys, FIELDS)
   const carriesPrs = carriesHeld || sameKeys(keys, PRS_FIELDS)
   if (!carriesPrs && !sameKeys(keys, OLD_FIELDS)) return null
@@ -294,7 +331,6 @@ export function parseRemoteRow(body: string): RemoteRow | null {
   if (carriesAccount && o['account'] !== null && !accountShaped(o['account'])) return null
   if (carriesAccount && o['agents'] !== null && !(typeof o['agents'] === 'number' && Number.isInteger(o['agents']) && num(o['agents'], NUMBER_CAP))) return null
   if (carriesHome && (typeof o['home'] !== 'string' || !HOME_SHAPE.test(o['home']))) return null
-  if (carriesShown && !shownShaped(o['shown'])) return null
   if (/[\u0000-\u001f]/.test(String(o['name']) + String(o['blocks'] ?? ''))) return null
   return {
     ...(o as unknown as RemoteRow),
@@ -314,24 +350,6 @@ function heldShaped(held: unknown): held is HeldQuestion[] {
       && typeof q['since'] === 'string' && q['since'].length > 0 && q['since'].length <= STAMP_CAP && Number.isFinite(Date.parse(q['since']))
       && typeof q['blocks'] === 'string' && q['blocks'].length <= BLOCKS_CAP && !/[\u0000-\u001f]/.test(q['blocks'])
   })
-}
-
-// What a row shows: the questions (at most SHOWN_PROSE_CAP, each a stamp and one line) and the wait, nothing else.
-function shownShaped(shown: unknown): shown is Shown {
-  if (!shown || typeof shown !== 'object' || Array.isArray(shown)) return false
-  const o = shown as Record<string, unknown>
-  const stamp = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= STAMP_CAP && Number.isFinite(Date.parse(v))
-  const line = (v: unknown, cap: number) => typeof v === 'string' && v.length <= cap && !/[\u0000-\u001f]/.test(v)
-  if (Object.keys(o).some(key => key !== 'prose' && key !== 'awaits') || (!('prose' in o) && !('awaits' in o))) return false
-  if ('prose' in o && !(Array.isArray(o['prose']) && o['prose'].length > 0 && o['prose'].length <= SHOWN_PROSE_CAP
-    && o['prose'].every((one: ProseQuestion) => !!one && typeof one === 'object' && Object.keys(one).length === 2 && stamp(one.at) && line(one.text, SHOWN_TEXT_CAP) && one.text.length > 0))) return false
-  if ('awaits' in o) {
-    const w = o['awaits'] as Awaits | null
-    if (!w || typeof w !== 'object' || Object.keys(w).length !== 3 || !stamp(w.since)) return false
-    if (w.on !== null && !(line(w.on, SHOWN_ON_CAP) && w.on.length > 0)) return false
-    if (w.until !== null && !stamp(w.until)) return false
-  }
-  return true
 }
 
 function sameKeys(keys: readonly string[], fields: readonly string[]): boolean {

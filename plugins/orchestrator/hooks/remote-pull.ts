@@ -21,8 +21,8 @@ import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { parseAsked, type Asked } from './question.ts'
 import { readdressReplica, receiveAsked } from './remote-asked.ts'
-import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey } from './remote-row.ts'
-import { enterLeftEntry, keepRemoteRow, storeOf, withdrawTakenBack } from './supervision.ts'
+import { isRemoteStale, parseLeftShown, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey, SHOWN_LEFT_DIR } from './remote-row.ts'
+import { enterLeftEntry, keepRemoteRow, keepRemoteShown, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId, SSH_ADDRESS } from './remote-round.ts'
 import { carryWaiting, parseTodoLine, rowHere, takeTodoLine } from './todo.ts'
 
@@ -61,6 +61,8 @@ export const REMOTE_SHELL = '/bin/sh -s'
 
 // The head of a line holding a row an orchestrator left under its data root (supervision.ts leaveRow).
 const ROW_LINE = '@row '
+// The head of a line holding what an orchestrator's session shows the pane, left beside its row (supervision.ts leaveShown).
+const SHOWN_LINE = '@shown '
 // Where an orchestrator leaves its closing proposal for the coordinator's machine, under its data
 // root, one file per entry (supervision.ts leaveProposal); the head of its line in a read.
 export const ENTRIES_LEFT_DIR = 'left-entries'
@@ -90,6 +92,7 @@ export const PULL_COMMAND = [
   'echo "@root $p";',
   `for f in "$p"/${ROUND_DIR}/q-*.json; do [ -f "$f" ] && { cat "$f"; echo; }; done;`,
   `for f in "$p"/${ROWS_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ROW_LINE}'; cat "$f"; echo; }; done;`,
+  `for f in "$p"/${SHOWN_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${SHOWN_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${ENTRIES_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ENTRY_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${LINES_LEFT_DIR}/*${INBOX_SUFFIX}; do [ -f "$f" ] && { printf '${LINE_LINE}%s ' "\${f##*/}"; cat "$f"; echo; }; done;`,
   'done; true',
@@ -116,9 +119,9 @@ export function inboxScript(root: string, name: string, line: string, sub = INBO
 // with the root it was read under, and how many lines under a root were no object (a file being written, or no JSON).
 type Read = { root: string; object: Record<string, unknown> }
 type Left = { root: string; name: string; text: string }
-export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; entries: Read[]; lines: Left[]; unreadable: number }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; shown: Read[]; entries: Read[]; lines: Left[]; unreadable: number }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], rows: [], entries: [], lines: [], unreadable: 0 }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], shown: [], entries: [], lines: [], unreadable: 0 }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (line.startsWith('@root /')) {
@@ -133,10 +136,10 @@ export function pulledObjects(stdout: string): Pulled {
       else pulled.unreadable++
       continue
     }
-    const head = [ROW_LINE, ENTRY_LINE].find(marker => line.startsWith(marker)) ?? ''
+    const head = [ROW_LINE, ENTRY_LINE, SHOWN_LINE].find(marker => line.startsWith(marker)) ?? ''
     try {
       const object: unknown = JSON.parse(line.slice(head.length))
-      const into = head === ROW_LINE ? pulled.rows : head === ENTRY_LINE ? pulled.entries : pulled.objects
+      const into = head === ROW_LINE ? pulled.rows : head === ENTRY_LINE ? pulled.entries : head === SHOWN_LINE ? pulled.shown : pulled.objects
       if (object !== null && typeof object === 'object' && !Array.isArray(object)) into.push({ root, object: object as Record<string, unknown> })
       else pulled.unreadable++
     } catch {
@@ -270,7 +273,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   }
   await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
   rememberRoots(machine, pulled)
-  await keepRows($, machine, pulled.rows, now)
+  await keepRows($, machine, pulled.rows, pulled.shown, now)
   await takeLines($, machine, dest, pulled.lines, signal)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
   else pulls.cause.delete(`${machine}:unreadable`)
@@ -311,7 +314,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
 // The rows orchestrators left on a machine, each stored as a row received when it passes the
 // receiver's checks, is within the stale bound and is newer than the one held; then the requests
 // kept waiting for those sessions are written into their inbox (todo.ts carryWaiting).
-async function keepRows($: Pulling, machine: string, rows: readonly Read[], now: number): Promise<void> {
+async function keepRows($: Pulling, machine: string, rows: readonly Read[], shown: readonly Read[], now: number): Promise<void> {
   const fresh: string[] = []
   for (const { object } of rows) {
     const row = parseRemoteRow(`${ROW_MARKER}${JSON.stringify(object)}`)
@@ -323,6 +326,8 @@ async function keepRows($: Pulling, machine: string, rows: readonly Read[], now:
     fresh.push(row.name)
     await seenOn($, machine, row.name)
     await keepRemoteRow($, row, true).catch((err: unknown) => logLine($, 'supervision', `the row of ${row.name} read on ${machine} was not stored: ${messageOf(err)}`))
+    await keepRemoteShown($, row.name, shown.map(one => parseLeftShown(one.object)).find(one => one?.name === row.name)?.shown ?? null)
+      .catch((err: unknown) => logLine($, 'supervision', `what ${row.name} shows, read on ${machine}, was not kept: ${messageOf(err)}`))
   }
   await carryWaiting($, machine, fresh).catch((err: unknown) => logLine($, 'todo', `the requests waiting on ${machine}: ${messageOf(err)}`))
 }
