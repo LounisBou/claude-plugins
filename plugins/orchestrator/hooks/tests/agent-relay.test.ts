@@ -273,6 +273,16 @@ test('a delivery reaches the orchestrator with its facts read on the repository,
   expect(asks.sent[0]!.text.includes('facts')).toBe(false)
 })
 
+test('a delivery is recorded with its head only when the facts bear it out', async () => {
+  const report = 'All green.\nowner/app#12 abcdef0 — gate green — blocking: none — report: /r.md\nstatus: done — PR #12'
+  const recorded = async (porcelain: string) => {
+    const fx = fake({ repo: { 'git status --porcelain': porcelain, 'git rev-parse HEAD': SHA, 'git rev-list --count': '0', 'gh pr view': viewOf(SHA) }, kept: gateOf(SHA, 'SUCCESS') })
+    await drive(mounted(), 'turn.complete', fx.dollar, turnEnd(report))
+    return (JSON.parse(fx.files.get(WAIT)!) as { delivered_head?: string }).delivered_head
+  }
+  expect([await recorded(''), await recorded(' M a.ts\n')]).toEqual([SHA, undefined])
+})
+
 // Seen 2026-11-15 (review 395, row 259's delivery): the facts were read in the directory the
 // module runs in (the host's configuration directory, head fbece9e, 1 dirty path), never the agent's checkout, and said
 // FALSE CLAIM of two clean deliveries.

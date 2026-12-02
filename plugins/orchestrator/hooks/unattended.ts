@@ -10,6 +10,7 @@ import {
   withArchived, withoutLines, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
 } from '../core/pr-ledger.ts'
 import { updateOver } from '../core/store-io.ts'
+import { closedDeliveries } from './closed-delivery.ts'
 import { launcherOf, RECORDS_DIR, recordsRegistryPath } from '../core/orchestration.ts'
 import { tabsOf, isDegradedPass, isOwnRecord, listing, liveNames, orchestrationOf, ownerOf, withDeadline, type DeclaredWait } from './stop-gate.ts'
 import { parseSessionRow, publishUnattended, sessionKey, sessionNameOf, storeOf } from './supervision.ts'
@@ -232,7 +233,9 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   if (own.some(record => namesClosedAgent(record.text))) await running()
   // github's list is asked only when a pull request carries Ready: nothing else leaves the operator's line by it.
   const autoMerge = open.some(pr => (pr.labels ?? []).some(name => name.trim().toLowerCase() === READY_LABEL.toLowerCase())) ? await autoMergeOf($) : new Set<string>()
-  const list = unattended({ open, lines: kept, live, now, autoMerge })
+  // A worker closed on its delivery, resumable, still attends its pull request.
+  const delivered = (await closedDeliveries($, orchestrationOf(row.name))).map(one => one.agent)
+  const list = unattended({ open, lines: kept, live: new Set([...live, ...delivered]), now, autoMerge })
   const toMerge = autoMerge.size === 0 ? [] : unattended({ open, lines: kept, live, now }).filter(u => u.waits?.why === 'ready' && autoMerge.has(u.repo.toLowerCase()))
   const texts = own.map(record => record.text)
   // The rows a reading names with nobody on them: none when no row could be, none when the listing is unread.

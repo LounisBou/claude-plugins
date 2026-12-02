@@ -32,6 +32,8 @@ export const RESTING_RETRY_MS = 60_000
 export type Resting = {
   session: string; name: string; tty: string; since: number; waiting: NonNullable<WaitRecord['waiting']> | null
   orchestrator: { session: string; name: string } | null
+  /** Set once its delivery is recorded (relay.ts deliveredHead): `unanswered`, the delivery's instant until its orchestrator answers it. */
+  delivered: { unanswered: string | null } | null
 }
 
 // The entries of a directory, none when it is not there; any other failure throws.
@@ -83,13 +85,13 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
 }
 
 /*
- * The launched sessions (role worker) of this machine that have not been working for IDLE_MS: its host idle, or in no
+ * The launched sessions (role worker) of this machine that have not been working for `idleMs`: its host idle, or in no
  * turn (a background shell alive) while its wait file says it delivered, or waits on background work or a merge. Left
  * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`, or a status
  * line's deadline), one spawned resident, and one a succession is handing over. Throws when the rows or the chains
  * cannot be read whole.
  */
-export async function restingSessions($: Reads, now: number): Promise<Resting[]> {
+export async function restingSessions($: Reads, now: number, idleMs: number = IDLE_MS): Promise<Resting[]> {
   const rows = await liveRows($, now)
   const chains = await chainsOf($)
   const resident = new Set(chains.flatMap(chain => parseChain(chain.text).filter(entry => entry.resident).map(entry => entry.tty)))
@@ -105,7 +107,7 @@ export async function restingSessions($: Reads, now: number): Promise<Resting[]>
   for (const [session, row] of rows) {
     if (row.role !== 'worker' || !row.name || !row.tty || !row.pid || resident.has(row.tty)) continue
     const record = hostRecordOf(await readOr($, `${row.config || await configDir($)}/sessions/${row.pid}.json`))
-    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy' || now - record.since < IDLE_MS) continue
+    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy' || now - record.since < idleMs) continue
     const wait = parseWaitRecord(await readOr($, `${store}/${waitKey(session)}`))
     const waiting = wait?.waiting ?? null
     if (record.status !== 'idle' && waiting !== 'waiting' && waiting !== 'delivered') continue
@@ -114,7 +116,8 @@ export async function restingSessions($: Reads, now: number): Promise<Resting[]>
     const held = owner === null ? undefined : orchestrators.get(owner)
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
-    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null })
+    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null,
+      delivered: waiting === 'delivered' && wait?.delivered_head ? { unanswered: wait.unanswered ?? null } : null })
   }
   return found
 }

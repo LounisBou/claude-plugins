@@ -27,6 +27,7 @@ import { standingDown } from './succession-standing.ts'
 import { todoName } from './todo-format.ts'
 import { isAskedAgainInTurn, isAskedInTurn, readAsked } from './question.ts'
 import { PLUGIN } from './audit-events.ts'
+import { HELD_DELIVERY } from './relay.ts'
 
 // The nouns the declaration holds.
 type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'settings'>
@@ -332,8 +333,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
 
   on('session.receive', {}, async ($, e, next) => {
     const out = await next(e)
-    // A line the module consumes reaches no model.
-    if (e.agentId === undefined && !fieldsOf(out)?.['consumed']) declarations.heard()
+    // A line the module consumes reaches no model, but for a delivery held to be told with others.
+    const consumed = fieldsOf(out)?.['consumed']
+    if (e.agentId === undefined && (!consumed || consumed === HELD_DELIVERY)) declarations.heard()
     return out
   }).catch(async ($, e, next) => {
     await logLine($, 'wait', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)

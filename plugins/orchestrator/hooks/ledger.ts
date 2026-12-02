@@ -283,6 +283,13 @@ export async function briefRowOf($: Held, agent: string): Promise<{ row: number;
   return brief === undefined || row === undefined ? undefined : { row: Number(row), dir: dirOf(await realOf($, brief)) }
 }
 
+/** The row an agent's cost goes on: the one its launch brief was printed for, in the record beside that brief; undefined when none. */
+export async function costRowOf($: Held, agent: string, records: readonly RecordText[]): Promise<{ record: string; row: number } | undefined> {
+  const bound = await briefRowOf($, agent)
+  const record = bound === undefined ? undefined : (await realRecords($, records)).find(r => dirOf(r.path) === bound.dir && holdsRow(r.text, bound.row))
+  return bound === undefined || record === undefined ? undefined : { record: record.path, row: bound.row }
+}
+
 /*
  * The records by their real paths, each once: the brief's directory and a record registered under another spelling of it
  * (a directory reached through a link) are compared on the same side.
@@ -529,10 +536,8 @@ async function closeOf($: Held, agent: string, records: readonly RecordText[], t
   if (tty === undefined) return { kind: 'later', why: 'the launcher does not list it idle' }
   const session = await sessionOf($, agent, tty)
   if (session === undefined) return { kind: 'later', why: `no session row of it on ${tty}`, stuck: true }
-  const bound = await briefRowOf($, agent)
-  const record = bound === undefined ? undefined : records.find(r => dirOf(r.path) === bound.dir && holdsRow(r.text, bound.row))
   // A review session's cost goes on the row its verdict counted (review-close.ts); its brief names no row.
-  const cost = review !== undefined ? review.cost : bound === undefined || record === undefined ? undefined : { record: record.path, row: bound.row }
+  const cost = review !== undefined ? review.cost : await costRowOf($, agent, records)
   const target = { agent, tty, session, ended, cost }
   const facts = await closeFacts($, target)
   return facts.kind === 'close' ? { kind: 'close', session, target } : { ...facts, session }

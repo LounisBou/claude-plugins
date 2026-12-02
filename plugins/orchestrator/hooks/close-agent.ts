@@ -46,6 +46,12 @@ async function hostOf($: Held, session: string): Promise<{ status: unknown; cwd:
   return null
 }
 
+/** The directory the host's record says the session runs in; undefined when no record of it says. */
+export async function cwdOf($: Held, session: string): Promise<string | undefined> {
+  const cwd = (await hostOf($, session))?.cwd
+  return typeof cwd === 'string' && cwd !== '' ? cwd : undefined
+}
+
 /** When the host's record says the session started, in milliseconds; undefined when no record of it says. */
 export async function startedOf($: Held, session: string): Promise<number | undefined> {
   const startedAt = (await hostOf($, session))?.startedAt

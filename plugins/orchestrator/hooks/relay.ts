@@ -305,6 +305,21 @@ export function fingerprint(wait: Wait): string {
   return `${text.length}-${hash.toString(16)}`
 }
 
+// The head the module read a delivery's pull request at, its tree clean, its commits pushed and nothing of the claim
+// false; null otherwise. A delivery with one is recorded: its session is closed on it (delivered.ts).
+export function deliveredHead(f: DeliveryFacts): string | null {
+  if (!f.pr || f.dirty !== 0 || f.unpushed !== 0 || falseClaims(f).length > 0) return null
+  return f.elsewhere || f.head === f.pr.head ? f.pr.head : null
+}
+
+// The answer a delivery is consumed with while it waits for the others: it still reaches the model, later (wait.ts).
+export const HELD_DELIVERY = 'orchestrator: a delivery, told with the others waiting'
+
+// What a delivery's report says of its sender, as its orchestrator's module reads it back (delivered.ts).
+const DELIVERS = 'reports its delivery; verify on the artifact'
+
+export const isDeliveryReport = (text: string): boolean => new RegExp(`^\\[module\\] [^\\n]+ ${DELIVERS}`).test(text.trimStart())
+
 // The report sent up: to the coordinator for an orchestrator, to its orchestrator for an
 // agent. A header naming the session and its state, the address the answer goes back to,
 // then the text the turn carried, cut past the cap and said; a wait on background work that
@@ -314,7 +329,7 @@ export function relayText(name: string, wait: Wait, since: string, context: stri
   const reply = `reply with SendMessage to: ${name}`
   if (wait.kind === 'done') return `[module] ${name} reports its work done and proposes to be closed\n${reply}`
   const header = wait.kind === 'operator' ? `[module] ${name} waits for the operator since ${since} — blocks: ${wait.blocks}`
-    : wait.kind === 'delivered' ? `[module] ${name} reports its delivery; verify on the artifact${context ? ` — context ${context}` : ''}`
+    : wait.kind === 'delivered' ? `[module] ${name} ${DELIVERS}${context ? ` — context ${context}` : ''}`
     : wait.kind === 'waiting' ? `[module] ${name} waits on its background work`
     : `[module] ${name} ${wait.kind === 'blocked' ? 'is blocked' : 'asks'}`
   const said = ('blocks' in wait && wait.kind !== 'operator' && wait.blocks ? ` — ${wait.blocks}` : '')

@@ -388,3 +388,9 @@ test('the module mounts the guard: the successor is refused there, and no hand-o
   expect(free).toEqual({ ran: true, deny: undefined })
   expect(DECLARATIONS.handedOver('s-orch-free')).toBe(true)
 })
+
+test('the unanswered delivery of a worker closed on it still holds the successor', async () => {
+  const closed = { session: 's-gone', agent: 'Agent: gone', orchestration: 'Orch: belt', unanswered: '2026-11-30T17:00:00.000Z' }
+  const { deny } = await call(world({ agents: [], files: { [`${STORE}/closed-delivered/s-gone`]: JSON.stringify(closed) } }).dollar)
+  expect(deny).toContain('Agent: gone')
+})

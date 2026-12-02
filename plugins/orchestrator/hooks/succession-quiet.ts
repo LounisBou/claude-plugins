@@ -11,6 +11,7 @@
 // that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
 // Nor does a delivery whose launch script or brief is unread or gone: it may be a review session's.
 import { chainAgents, answerDelivery, parseWaitRecord, readNoted, REFERENCED, selfOf, storeOf, waitKey, type Unread } from './supervision.ts'
+import { closedDeliveries } from './closed-delivery.ts'
 import { chainOwner, isDegradedPass, isOwnRecord, isSuccessorSpawn, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
 import { projectRecords } from './unattended.ts'
 import { readingOfAgent } from './review-close.ts'
@@ -124,13 +125,18 @@ async function unjudged($: Held, sessionId: string, unread: Unread): Promise<str
   const owner = await chainOwner($)
   if (!tty || !owner) throw new Error(`the workers of ${name} cannot be listed: no ${tty ? 'chain owner' : 'tty'}`)
   const delivered: Delivery[] = []
-  for (const agent of await chainAgents($, tty, owner, null, unread)) {
+  const agents = await chainAgents($, tty, owner, null, unread)
+  for (const agent of agents) {
     const found = await deliveryWaiting($, agent.sessionId, agent.name ?? agent.sessionId, unread)
     if (found === null) continue
     let blind = false
     const head = await reviewedHead($, found.agent, what => { blind = true; unread(what) })
     // Whether it reviewed is not known: nothing is held on it.
     if (!blind) delivered.push({ ...found, head })
+  }
+  // One closed on its delivery is read in the store, until it runs again.
+  for (const closed of await closedDeliveries($, orchestrationOf(name))) {
+    if (closed.unanswered !== null && !agents.some(agent => agent.sessionId === closed.session)) delivered.push({ agent: closed.agent, since: Date.parse(closed.unanswered) })
   }
   if (delivered.length === 0) return []
   const records = await recordTexts($, sessionId, orchestrationOf(name))

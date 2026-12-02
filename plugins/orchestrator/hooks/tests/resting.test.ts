@@ -3,6 +3,7 @@
 // one orchestrator's tick, and what it closes, tells itself and tells the operator.
 import { expect, test } from 'claude-code/testing'
 import { RESTING_TICK_MS, register as registerResting, restingTick } from '../resting.ts'
+import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -176,4 +177,37 @@ test('a session whose chain was just handed to a successor with no row yet is he
   // Past the bound with still no row, nobody holds it.
   await restingTick(dollar, NOW + HANDED_MS)
   expect(closed()).toContain('/dev/ttys002')
+})
+
+test('a recorded delivery is closed at once, its orchestrator told how to resume it', async () => {
+  const { dollar, files, prompts, closed } = world()
+  files.set(`${DATA}/store/waits/s-mine`, JSON.stringify({ name: 'Work: mine', pid: '502', waiting: 'delivered', blocks: 'delivered', delivered_head: 'a'.repeat(40) }))
+  // It has rested no time at all.
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('spawn --resume s-mine --dir "/w/clone" --title "Work: mine"')
+  expect(files.has(`${DATA}/store/closed-delivered/s-mine`)).toBe(true)
+})
+
+test('deliveries waiting together reach their orchestrator in one prompt, kept in the store until it is taken', async () => {
+  const { dollar, prompts, broken } = world()
+  const timers: number[] = []
+  dollar.clock.after = (ms: number) => { timers.push(ms); return { cancel: () => undefined } }
+  const receive = hooksOn(capture<World>(registerDelivered), 'session.receive')[0]!.handler
+  for (const name of ['Work: mine', 'Work: theirs']) {
+    const text = `<cross-session-message from="uds:/tmp/s.sock" from-name="${name}">\n[module] ${name} reports its delivery; verify on the artifact\nreply with SendMessage to: ${name}\n</cross-session-message>`
+    expect(await receive(dollar, { origin: { kind: 'peer' }, text }, async () => 'passed')).toHaveProperty('consumed')
+  }
+  expect(timers).toEqual([HOLD_MS])
+  expect(prompts).toEqual([])
+  // A prompt not taken loses nothing: the lines are read in the store, with no memory of the module.
+  broken.submit = true
+  await expect(deliveredPass(dollar, NOW)).rejects.toThrow('no host')
+  broken.submit = false
+  await deliveredPass(dollar, NOW)
+  await deliveredPass(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const name of ['Work: mine', 'Work: theirs']) expect(prompts[0]).toContain(`${name} reports its delivery`)
 })

@@ -827,3 +827,9 @@ test('under his hold, the predecessor that keeps the orchestration is still told
   files.set(flight, files.get(flight)!.replace('"s-predecessor"', '"s-orch"'))
   expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toContain('Sujets prêts sans worker : nobody on it (ligne 21)')
 })
+
+test('a pull request whose worker was closed on its delivery is not in anomaly', async () => {
+  const { dollar, files } = world()
+  files.set(`${MODULE}/store/closed-delivered/s-nine`, JSON.stringify({ session: 's-nine', agent: 'Agent: nine', orchestration: 'Orch: app', unanswered: null }))
+  expect((await readUnattended(dollar, 's-orch', NOW))?.list.map(u => u.pr)).toEqual([8])
+})
