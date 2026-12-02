@@ -724,10 +724,10 @@ function verdict(ctx: Context, id: string, args: readonly string[]): void {
   if (words === '') die(ctx, 'verdict: --words "<a few words>" is required')
   if (words.includes('\n') || words.length > VERDICT_WORDS_MAX) die(ctx, `verdict: --words is one line of at most ${VERDICT_WORDS_MAX} characters: the findings stay in their index`)
   if (findings !== '' && !findings.startsWith('/')) die(ctx, `verdict: --findings is the absolute path of the review's findings index, got: ${findings}`)
-  // A pass or a fail is a review session's reading: the row takes it only once github holds that session's
-  // record at this head, so the guard on a delivery never lifts on the word of the session that reports it.
-  if (result !== 'accepted' && !reviewPostedAt(ctx, head)) {
-    die(ctx, `verdict: no review session has posted a pass or a fail at ${head}: have a review session (\`Review: <subject>\`) record its verdict at that head with the review tool (mcp__orchestrator__review), then write this one; the session that reports a verdict is not the one that posts it`)
+  // Every verdict, an acceptance too, answers a review session's reading: the row takes it only once github holds
+  // that session's pass or fail at this head, so the guard on a delivery never lifts on the word of the session that reports it.
+  if (!reviewPostedAt(ctx, head)) {
+    die(ctx, `verdict: no review session has posted a pass or a fail at ${head}: have a review session (\`Review: <subject>\`) record its verdict at that head with the review tool (mcp__orchestrator__review), then write this one, ${result} included; the session that reports a verdict is not the one that posts it`)
   }
   const reviewedHead = text(or(field(rowOf(ctx, id)['review'], 'head'), ''))
   const unreviewed = reviewedHead === ''

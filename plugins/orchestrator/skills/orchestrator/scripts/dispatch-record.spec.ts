@@ -400,7 +400,7 @@ test('verdict --reviewed is itself the review at its head: it records the head w
   assert.match(await cli(['verdict', r, '2', '--head', 'abc1234', '--result', 'pass', '--words', 'clean']), /row 2 has no review recorded/)
 })
 
-test('verdict: a pass or a fail is written only once another session posted its review at that head, accepted never asks it', async () => {
+test('verdict: a pass or a fail is written only once another session posted its review at that head, an acceptance asks it too', async () => {
   await withGoals()
   const r = rec()
   const me = deps({ CLAUDE_CODE_SESSION_ID: 's1' })
@@ -419,8 +419,11 @@ test('verdict: a pass or a fail is written only once another session posted its 
   reviewPosted('abc1234', 'review-session', 'fail')
   assert.match(await pass('abc1234', ['--reviewed']), /^0\|row 1: pass/)
   assert.match(await pass(`abc1234${'0'.repeat(33)}`), /^0\|row 1: pass/)
-  // An acceptance is the orchestrator's: it asks no record.
-  assert.match(await cli(['verdict', r, '1', '--head', '9990000', '--result', 'accepted', '--words', 'ok'], me), /^0\|row 1: accepted/)
+  // An acceptance answers a review too: with no review session's pass or fail at its head it is refused, after a fail of one it is written.
+  const accept = (head: string): Promise<string> => cli(['verdict', r, '1', '--head', head, '--result', 'accepted', '--words', 'ok'], me)
+  assert.match(await accept('9990000'), /^1\|\|ERROR: verdict: no review session has posted a pass or a fail at 9990000: .*, accepted included/)
+  reviewPosted('9990000', 'review-session', 'fail')
+  assert.match(await accept('9990000'), /^0\|row 1: accepted/)
 })
 
 test('surface and audit', async () => {
