@@ -126,6 +126,33 @@ test('open: validated, refused without goals, warned on unplanned goals', async 
   assert.equal(await cli(['round', r, '1']), `1||ERROR: could not read ${r}\n`)
 })
 
+test('a defect closed on a merge shows its proof on each machine, and « no occurrence » names the detector read', async () => {
+  await withGoals()
+  const base = deps()
+  const d: Deps & World = { ...base, run: async argv => (argv[0] === 'hostname' ? ok('Box\n') : base.run(argv)) }
+  mkdirSync(join(dir, 'state'), { recursive: true })
+  writeFileSync(join(dir, 'state', 'remote-machines.json'), JSON.stringify({ version: 1, machines: { 'far-2': 'user@far' } }))
+  const r = rec()
+  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
+  await cli(['note', r, '1', 'o/r#9 merged; proof box 2026-11-08: the tab opened'], d)
+  assert.match(await cli(['close', r, '1', '--verdict', 'done', '--from', 'none'], d), /^1\|\|ERROR: close: .* proof in real use on far-2:/)
+  assert.equal(rows()[0]?.['state'], 'open')
+  assert.equal(await cli(['close', r, '1', '--verdict', 'proof far-2 2026-11-08: not concerned — no iTerm2 there', '--from', 'none'], d), '0||')
+
+  await cli(['open', r, '--class', 'chore', '--tier', 'light'], d)
+  assert.equal(await cli(['blocker', r, '2', 'until 2026-12-09T08:00:00Z'], d), '0||')
+  // A note written before the check: dating the row on it is refused too.
+  writeFileSync(r, `${readFileSync(r, 'utf8')}${JSON.stringify({ id: 3, class: 'chore', state: 'open', note: 'no recurrence since' })}\n`)
+  for (const args of [
+    ['blocker', r, '3', 'until 2026-12-09T08:00:00Z'],
+    ['note', r, '2', "dated 09/12, faute d'occurrence"],
+    ['defer', r, '2', '--ruling', '0 occurrence, later 2026-11-08'],
+    ['close', r, '2', '--verdict', 'the case not seen again'],
+  ]) assert.match(await cli(args, d), /^1\|\|ERROR: .*detector: <what was read>/, args[0])
+  assert.equal(await cli(['note', r, '2', '0 occurrence, detector: iterm-agent.sh list'], d), '0||')
+  assert.equal(await cli(['close', r, '2', '--verdict', 'not seen again, detector: close.log'], d), '0||')
+})
+
 test('rounds, reviews, corrections, closes, deferrals', async () => {
   await withGoals()
   const r = rec()

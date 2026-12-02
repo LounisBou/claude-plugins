@@ -892,10 +892,52 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
   noteLink(ctx, 'orchestrator.dispatch.cost', id, { session })
 }
 
+// ----- what a close or a postponement must show -----
+
+/** The line that records a proof in real use, one per machine, as the auditor reads it too. */
+const PROOF = /\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi
+const NO_OCCURRENCE = /\b(?:0|no|zero|zéro|aucune?)\s+(?:new\s+|nouvelle\s+)?occurrences?\b|faute d['’]occurrence|\bno recurrence\b|\bnot seen again\b/i
+const DETECTOR = /\bdetector:\s*\S/i
+
+/** A row's words and the ones the command adds to them. */
+const withNote = (row: Row, words = ''): string => `${typeof row['note'] === 'string' ? row['note'] : ''}\n${words}`
+
+/** Nothing seen is a fact only of what was looked at: words that claim no occurrence name it. */
+function guardOccurrence(ctx: Context, words: string): void {
+  if (NO_OCCURRENCE.test(words) && !DETECTOR.test(words)) {
+    die(ctx, `${ctx.cmd}: these words claim no occurrence: name what was read for it in them, \`detector: <what was read>\`; with nothing that measures the defect, the row is neither closed nor put off on it`)
+  }
+}
+
+/**
+ * A defect fixed by a merge is closed once the fix is seen working in real use, not on a simulated test:
+ * this machine and each one remote-machines.json names carry their dated line, one the fix does not touch too.
+ * `source` is the pull request the defect came from, whose merge is no fix.
+ */
+async function guardProof(ctx: Context, row: Row, words: string, source: string): Promise<void> {
+  const merged = prRefsOf(words).filter(ref => words.includes(`${ref} merged`) && !`/${source}`.toLowerCase().endsWith(`/${ref.toLowerCase()}`))
+  if (!isDefectClass(row['class']) || merged.length === 0) return
+  const read = await ctx.deps.run(['hostname', '-s'])
+  const here = read.status === 0 ? read.stdout.trim() : ''
+  if (here === '') die(ctx, `${ctx.cmd}: this machine's name could not be read (hostname -s): the proofs are unverified`)
+  const path = join(protectedRoot(ctx.deps.env), 'remote-machines.json')
+  const remote = field(jsonOf(path), 'machines')
+  if (isFile(path) && (typeof remote !== 'object' || remote === null)) die(ctx, `${ctx.cmd}: ${path} could not be read: the proofs are unverified`)
+  const proved = [...words.matchAll(PROOF)].map(match => match[1]?.toLowerCase())
+  const missing = [here, ...Object.keys(remote ?? {})].filter(machine => !proved.includes(machine.toLowerCase()))
+  if (missing.length > 0) {
+    die(ctx, `${ctx.cmd}: row ${text(row['id'])}: ${merged.join(', ')} merged with no proof in real use on ${missing.join(', ')}: replay the defect's own gesture there, then one \`proof <machine> <UTC date>: <what was seen>\` per machine in the note or --verdict (a machine the fix does not touch: \`proof <machine> <UTC date>: not concerned — <why>\`)`)
+  }
+}
+
 async function close(ctx: Context, id: string, args: readonly string[]): Promise<void> {
   const found = options(ctx, 'close', args, ['--verdict', '--from'])
   const verdict = last(found, '--verdict')
   if (verdict === '') die(ctx, 'close: --verdict is required')
+  const held = rowOf(ctx, id)
+  const words = withNote(held, verdict)
+  guardOccurrence(ctx, words)
+  await guardProof(ctx, held, words, last(found, '--from') || String(field(held['from'], 'pr') ?? ''))
   const from = found.some(([f]) => f === '--from') ? await fromOf(ctx, last(found, '--from')) : undefined
   const closed = stamp(ctx)
   rewrite(ctx, id, row => Object.assign(row, { state: 'closed', verdict, closed }, from === undefined ? {} : { from }))
@@ -1159,6 +1201,8 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     if (cmd === 'blocker' && !blockerValid(value)) die(ctx, `blocker: ${BLOCKER_FORMS}, got: ${value}`)
     if (cmd === 'blocker' && isParkedDefect(value, rowOf(ctx, id)['class'], rowOf(ctx, id)['agent'])) die(ctx, `blocker: row ${id}: ${PARKED_DEFECT}, got: ${value}`)
     if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> (undefer it to give it another blocker), got: ${value}`)
+    if (cmd === 'note') guardOccurrence(ctx, value)
+    else if (untilOf(value) !== undefined) guardOccurrence(ctx, withNote(rowOf(ctx, id)))
     return rewrite(ctx, id, row => {
       if (cmd === 'note' && value === '') delete row['note']
       else row[cmd] = value
@@ -1184,6 +1228,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   // The blocker is the revisit date: on that date the row goes back to the operator, relaunched or dropped.
   const blocker = rowOf(ctx, id)['blocker']
   if (typeof blocker !== 'string' || untilOf(blocker) === undefined) die(ctx, `defer: row ${id} needs a revisit date first: dispatch-record.sh blocker <record> ${id} "until <ISO UTC time>"`)
+  guardOccurrence(ctx, withNote(rowOf(ctx, id), ruling))
   // A deferred row has no agent: a stale one would hide it from the ready rows once its date falls.
   return rewrite(ctx, id, row => {
     row['deferred'] = ruling
