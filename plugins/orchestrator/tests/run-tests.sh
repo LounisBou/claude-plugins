@@ -8947,7 +8947,7 @@ if command -v tmux >/dev/null 2>&1; then
   # Run side by side, each on its own server; the witnesses run the attach alone, as the view did before.
   VRDIR="$WORK/view-relay"; rm -rf "$VRDIR"; mkdir -p "$VRDIR"
   vrpids=""
-  for vrmode in ontime twice keys paste late plain-late plain-twice plain-paste; do
+  for vrmode in ontime twice keys paste theme late plain-late plain-twice plain-paste; do
     mkdir -p "$VRDIR/$vrmode"
     "$py" -I "$ROOT/tests/view-relay-probe.py" "$ROOT" "$VRDIR/$vrmode" "$vrmode" > "$VRDIR/$vrmode.out" 2>&1 &
     vrpids="$vrpids $!"
@@ -8962,8 +8962,11 @@ if command -v tmux >/dev/null 2>&1; then
   check "answers sent a second time are not given to the pane, the first ones read by tmux" "iTerm2 3.7.8|none" "$(vrfield twice termtype)|$(vrleak twice)"
   check "the same answers sent a second time, a view run as before, are given to the pane" "leaks" "$(vrleak plain-twice)"
   check "keys typed in a view reach the pane as typed: a lone ESC, Alt-P, an arrow, a modified arrow" "b'hello\\x1b\\x1bP\\x1b[Aa\\x1b[1;5Cb'" "$(vrfield keys pane)"
-  check "a paste holding a terminal's answer reaches the pane whole, in two pieces, and a stray answer after it does not" "b'before \\x1b[?64;1;2;4;6;17;18;21;22;52c afterz'" "$(vrfield paste pane)"
-  check "the same paste and stray answer, a view run as before, are all given to the pane" "b'before \\x1b[?64;1;2;4;6;17;18;21;22;52c after\\x1b[?64;1;2cz'" "$(vrfield plain-paste pane)"
+  check "three pastes holding a terminal's answer reach the pane whole, their markers cut after ESC[20, ESC[2 and ESC[, and a stray answer after the first does not" \
+    "b'before \\x1b[?64;1;2;4;6;17;18;21;22;52c aftermid \\x1b[?64;1;2;4;6;17;18;21;22;52c endin \\x1b[?64;1;2;4;6;17;18;21;22;52c outz'" "$(vrfield paste pane)"
+  check "the same pastes and stray answer, a view run as before, are all given to the pane" \
+    "b'before \\x1b[?64;1;2;4;6;17;18;21;22;52c after\\x1b[?64;1;2cmid \\x1b[?64;1;2;4;6;17;18;21;22;52c endin \\x1b[?64;1;2;4;6;17;18;21;22;52c outz'" "$(vrfield plain-paste pane)"
+  check "the terminal's own notice of a change of theme, after the window of tmux's queries, reaches tmux, which reads it" "light|none" "$(vrfield theme theme)|$(vrleak theme)"
 else
   echo "  skip a view's window is not checked: no tmux"
 fi

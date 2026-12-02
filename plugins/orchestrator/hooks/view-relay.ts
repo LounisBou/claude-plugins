@@ -12,12 +12,16 @@
 // The relay runs the tmux client on a terminal of its own and passes every byte both ways, with one
 // exception: an answer of the terminal is passed only while a query of its kind is open (asked less than
 // WINDOW seconds ago, once per query). Any other answer is dropped. WINDOW is under tmux's 5 seconds
-// and the relay stands next to tmux, so what it passes, tmux still takes for an answer. A half answer
-// is held up to HOLD seconds for its other half. What lies between a bracketed paste's markers
-// (ESC [ 200 ~ and ESC [ 201 ~) is the user's text, whatever it holds, and passes whole, from one
-// chunk to the next. The relay ends as its tmux client does, with its status; when the terminal hangs
-// up, its client is hung up and so detached. Without a terminal on its input, or without python3, the
-// view runs tmux alone (remote-view.ts).
+// and the relay stands next to tmux, so what it passes, tmux still takes for an answer. The theme
+// report (ESC [ ? 997 ; N n) is no such answer: tmux reads it whenever it comes, as the terminal's
+// announcement of a change of theme, never as typed text, so it always passes. A half answer, or an
+// ESC [ ending a read, is held up to HOLD seconds for the rest. What lies between a bracketed paste's
+// markers (ESC [ 200 ~ and ESC [ 201 ~) is the user's text, whatever it holds, and passes whole, from
+// one chunk to the next. The one gap left: a bare ESC ending a read, ahead of the rest of a paste's start
+// marker or of an answer, is never held (an Escape key must not wait): that paste, that answer pass
+// unprotected, as before the relay. The relay ends as its tmux client does, with its status; when the
+// terminal hangs up, its client is hung up and so detached. Without a terminal on its input, or without
+// python3, the view runs tmux alone (remote-view.ts).
 //
 // No backtick and no dollar followed by a brace below: this is a template literal read as raw text.
 export const VIEW_RELAY = String.raw`import os, sys, pty, select, signal, fcntl, termios, tty, time, re, errno
@@ -36,9 +40,8 @@ CLASSES = (
     (b'\x1b[?2026$p', re.compile(rb'\x1b\[\?2026;[0-9]\$y')),
     (b'\x1b]10;?', re.compile(rb'\x1b\]10;[^\x07\x1b]*(?:\x07|\x1b\\)')),
     (b'\x1b]11;?', re.compile(rb'\x1b\]11;[^\x07\x1b]*(?:\x07|\x1b\\)')),
-    (b'\x1b[?996n', re.compile(rb'\x1b\[\?997;[0-9]+n')),
 )
-HALF = re.compile(rb'\x1b(?:\[[?>][0-9;]*\$?|\[2(?:0(?:0)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?)')
+HALF = re.compile(rb'\x1b(?:\[(?:[?>][0-9;]*\$?|2(?:0(?:0)?)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?)')
 PASTE = b'\x1b[200~'
 PASTE_END = b'\x1b[201~'
 pasting = False

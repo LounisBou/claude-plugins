@@ -9,10 +9,14 @@ usage: view-relay-probe.py <plugin root> <work dir> <mode>
   late    every answer 6 s after (tmux gave up at 5 s)  -> the pane is given nothing
   twice   every answer at once, and again 1 s after -> the pane is given nothing; tmux read the terminal's name
   keys    answers at once, then typed keys, a lone ESC and Alt-P among them -> the pane is given them as typed
-  paste   answers at once, then a bracketed paste holding a raw terminal answer, sent in two pieces, then a stray
-          answer with no query open -> the pane is given the paste whole, the stray answer not
+  paste   answers at once, then three bracketed pastes each holding a raw terminal answer, cut where the relay's
+          state crosses a read (the end marker after `ESC[20`; the start marker after `ESC[2`, after `ESC[`),
+          a stray answer after the first -> the pane is given the pastes whole, the stray answer not
+  theme   answers at once, then, after the 4 s window, the terminal's own notice of a change of theme
+          -> tmux reads it (termtype and theme are printed), the pane is given nothing
   plain-<mode>  the same, with the attach alone as the view ran it before the relay (a witness)
-It prints `pane=<bytes the pane's program was given>` and `termtype=<what tmux read of the terminal>`.
+It prints `pane=<bytes the pane's program was given>`, `termtype=<what tmux read of the terminal>` and
+`theme=<the theme tmux read at the end>`.
 """
 import fcntl, os, pty, select, struct, subprocess, sys, tempfile, termios, time
 
@@ -62,21 +66,29 @@ QUERIES = [
 ]
 # when each copy of an answer is sent after its query: the second copy of a twice comes after tmux has them all
 delays = [6.0] if mode == 'late' else [0.0, 1.0] if mode == 'twice' else [0.0]
-typed = [(2.0, b'hello'), (2.3, b'\x1b'), (2.6, b'\x1bP'), (2.9, b'\x1b[A'), (3.2, b'a\x1b[1;5Cb')] if mode == 'keys' else [
-    (2.0, b'\x1b[200~before '), (2.4, b'\x1b[?64;1;2;4;6;17;18;21;22;52c after\x1b[201~'),
-    (2.8, b'\x1b[?64;1;2c'), (3.2, b'z')] if mode == 'paste' else []
-
+DA = b'\x1b[?64;1;2;4;6;17;18;21;22;52c'
+typed = {
+    'keys': [(2.0, b'hello'), (2.3, b'\x1b'), (2.6, b'\x1bP'), (2.9, b'\x1b[A'), (3.2, b'a\x1b[1;5Cb')],
+    'paste': [
+        (2.0, b'\x1b[200~before '), (2.2, DA + b' after\x1b[20'), (2.4, b'1~'),   # the end marker cut in two
+        (2.6, b'\x1b[?64;1;2c'),                                                   # a stray answer: dropped
+        (2.8, b'\x1b[2'), (3.0, b'00~mid ' + DA + b' end\x1b[201~'),               # the start marker cut after 3 bytes
+        (3.2, b'\x1b['), (3.4, b'200~in ' + DA + b' out\x1b[201~'),                # and after 2
+        (3.6, b'z')],
+    'theme': [(5.4, b'\x1b[?997;2n')],
+}.get(mode, [])
 pid, fd = pty.fork()
 if pid == 0:
     os.execvpe('sh', ['sh', '-c', inner], env)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 200, 0, 0))
 
 start = time.time()
-duration = 8.0 if mode == 'late' else 5.0
+duration = 8.0 if mode == 'late' else 7.0 if mode == 'theme' else 5.0
 seen = {}
 buf = b''
 pending = []
 termtype = None
+theme = None
 while time.time() - start < duration:
     ready, _, _ = select.select([fd], [], [], 0.05)
     if ready:
@@ -99,6 +111,9 @@ while time.time() - start < duration:
     for item in [t for t in typed if t[0] <= now - start]:
         typed.remove(item)
         os.write(fd, item[1])
+    if theme is None and mode == 'theme' and now - start >= 6.5:
+        theme = subprocess.run(['tmux', '-L', sock, 'list-clients', '-F', '#{client_theme}'],
+                               env=env, capture_output=True, text=True).stdout.strip()
     if termtype is None and now - start >= 4.0:
         termtype = subprocess.run(['tmux', '-L', sock, 'list-clients', '-F', '#{client_termtype}'],
                                   env=env, capture_output=True, text=True).stdout.strip()
@@ -109,3 +124,4 @@ status = os.waitpid(pid, os.WNOHANG)
 subprocess.run(['tmux', '-L', sock, 'kill-server'], env=env, capture_output=True)
 print('pane=%r' % open(LOG, 'rb').read())
 print('termtype=%s' % (termtype or ''))
+print('theme=%s' % (theme or ''))
