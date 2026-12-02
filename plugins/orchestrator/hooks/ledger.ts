@@ -20,7 +20,7 @@ import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
 import { configDir, dataDir, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { briefOfLaunch, dirOf, isAgent, newestLaunch, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
-import { agentLine, closeFailedLine, holdsOf, mergeNowLine } from './ready-agent.ts'
+import { agentLine, closeFailedLine, holdsOf, mergeNowLine, releasedText } from './ready-agent.ts'
 import { closeAgent, closeFacts, startedOf, type CloseFacts as CloseNow, type ToClose } from './close-agent.ts'
 import { hasOwed, OWED_MS, owedOf, reviewersOf, settleOwed, type Owed } from './review-close.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
@@ -28,7 +28,7 @@ import { draftGuardArgv, parseGate, type GateCi } from '../core/ci-gate.ts'
 import { parseReconcile, reconcilePath } from '../core/pr-reconcile.ts'
 import { ciGatePath } from '../core/orchestration.ts'
 import { GATE_CI } from './relay.ts'
-import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish } from './unattended.ts'
+import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, wholeRecords } from './unattended.ts'
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
 
 // The nouns a write holds.
@@ -283,6 +283,13 @@ export async function briefRowOf($: Held, agent: string): Promise<{ row: number;
   return brief === undefined || row === undefined ? undefined : { row: Number(row), dir: dirOf(await realOf($, brief)) }
 }
 
+/** The row an agent's cost goes on: the one its launch brief was printed for, in the record beside that brief; undefined when none. */
+export async function costRowOf($: Held, agent: string, records: readonly RecordText[]): Promise<{ record: string; row: number } | undefined> {
+  const bound = await briefRowOf($, agent)
+  const record = bound === undefined ? undefined : (await realRecords($, records)).find(r => dirOf(r.path) === bound.dir && holdsRow(r.text, bound.row))
+  return bound === undefined || record === undefined ? undefined : { record: record.path, row: bound.row }
+}
+
 /*
  * The records by their real paths, each once: the brief's directory and a record registered under another spelling of it
  * (a directory reached through a link) are compared on the same side.
@@ -330,6 +337,62 @@ async function otherRowsOf($: Held, agent: string, records: readonly RecordText[
   const named = rowsOwnedBy(agent, undefined, records)
   const own = bound !== undefined ? rowsOwnedBy(agent, bound, records) : named.length === 1 && !blocked(named[0]!, records) ? named : []
   return named.filter(row => !own.some(mine => mine.path === row.path && mine.id === row.id))
+}
+
+/** The rows a finished agent's close releases, as the merge reads them: those that name it besides its own. */
+export async function releasableRows($: Held, agent: string, records: readonly RecordText[]): Promise<HeldRow[]> {
+  return otherRowsOf($, agent, await realRecords($, records))
+}
+
+/*
+ * Takes the agent's name off each row that still names it (`dispatch-record.sh agent <record> <id> "" <name>`, compared and
+ * cleared under the record's lock): the rows released, and why for those not (null when none failed). One that names
+ * another by then is left to it, in neither.
+ */
+export async function releaseRows($: Held, agent: string, rows: readonly HeldRow[]): Promise<{ released: HeldRow[]; failed: string | null }> {
+  const released: HeldRow[] = []
+  const failed: string[] = []
+  for (const row of rows) {
+    const ran = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'agent', row.path, String(row.id), '', agent], { timeoutMs: LEDGER_BOUND_MS })
+      .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
+    if (ran.exitCode !== 0) failed.push(`${rowName(row)} (${String(ran.stderr ?? '').trim().split('\n').at(-1) || `exit ${ran.exitCode}`})`)
+    else if (!String(ran.stdout ?? '').startsWith('kept')) {
+      released.push(row)
+      await logLine($, 'ledger', `released ${rowName(row)} of ${row.path}`)
+    }
+  }
+  return { released, failed: failed.length === 0 ? null : `rows not released: ${failed.join(', ')}` }
+}
+
+/*
+ * That a merge found other rows naming an agent of its line, kept in the store while the line is: every later tick of it
+ * asks the agent done, whatever the rows then say, a module restarted meanwhile included.
+ */
+async function heldMergePath($: Held, pk: string, agent: string): Promise<string> {
+  return `${await storeOf($)}/held-merges/${`${pk} ${agent}`.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+// Whether the merge is held for rows, marked now when rows name the agent. A mark that cannot be read counts as there;
+// one that cannot be written holds nothing, so the line is not kept and the agent not closed.
+async function heldMerge($: Held, pk: string, agent: string, named: boolean): Promise<boolean> {
+  const path = await heldMergePath($, pk, agent)
+  if (await $.fs.exists(path).catch(() => true)) return true
+  if (!named) return false
+  try {
+    await writeAtomic($, path, `${pk} ${agent}\n`)
+    return true
+  } catch (err) {
+    await logLine($, 'ledger', `the merge of ${pk} held for ${agent} not marked: ${messageOf(err)}`)
+    return false
+  }
+}
+
+// The marks of an archived line go with it.
+async function forgetHeldMerges($: Held, line: LedgerLine): Promise<void> {
+  for (const agent of everyAgentOf(line)) {
+    const path = await heldMergePath($, prKey(line.repo, line.pr), agent)
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: LEDGER_BOUND_MS }).catch(() => undefined)
+  }
 }
 
 /*
@@ -417,11 +480,14 @@ const unsentOf = (agent: string): string => `unsent ${agent}\t`
 const unsentFor = (agent: string, key: string, at: { ready?: string; ended?: string }): string =>
   unsentKey(agent, at.ready ?? (at.ended !== undefined ? `${at.ended} ended` : key))
 
+// That an agent of an ended line was only said left open on records unread: what it holds is still to be said.
+const unreadKey = (pk: string, agent: string): string => `${pk} ended unread ${agent}`
+
 // What is told of a Ready head to an agent of its line, once.
 const readyKey = (pk: string, head: string, agent: string): string => `${pk} ready ${head} ${agent}`
 
-// How a held row is named in a line.
-const rowName = (row: HeldRow): string => `row ${row.id} (${dirOf(row.path).split('/').pop()})`
+/** How a held row is named in a line. */
+export const rowName = (row: HeldRow): string => `row ${row.id} (${dirOf(row.path).split('/').pop()})`
 
 /** What the module does with an agent done with a pull request that holds nothing else, read on facts (close-agent.ts). */
 type Act = { kind: 'close'; session: string; target: ToClose } | { kind: 'refused' | 'later'; why: string; session?: string | undefined; stuck?: true } | { kind: 'gone' | 'spared' }
@@ -529,10 +595,8 @@ async function closeOf($: Held, agent: string, records: readonly RecordText[], t
   if (tty === undefined) return { kind: 'later', why: 'the launcher does not list it idle' }
   const session = await sessionOf($, agent, tty)
   if (session === undefined) return { kind: 'later', why: `no session row of it on ${tty}`, stuck: true }
-  const bound = await briefRowOf($, agent)
-  const record = bound === undefined ? undefined : records.find(r => dirOf(r.path) === bound.dir && holdsRow(r.text, bound.row))
   // A review session's cost goes on the row its verdict counted (review-close.ts); its brief names no row.
-  const cost = review !== undefined ? review.cost : bound === undefined || record === undefined ? undefined : { record: record.path, row: bound.row }
+  const cost = review !== undefined ? review.cost : await costRowOf($, agent, records)
   const target = { agent, tty, session, ended, cost }
   const facts = await closeFacts($, target)
   return facts.kind === 'close' ? { kind: 'close', session, target } : { ...facts, session }
@@ -739,7 +803,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     const head = reading.readyHeads.get(key)
     return head === undefined ? [] : everyAgentOf(line).map(agent => readyKey(key, head, agent))
   })
-  const current = new Set([...anomalyKeys, ...reading.ended.flatMap(e => [`${prKey(e.line.repo, e.line.pr)} ended`, ...everyAgentOf(e.line).map(agent => refusedKey(prKey(e.line.repo, e.line.pr), agent))]),
+  const current = new Set([...anomalyKeys, ...reading.ended.flatMap(e => [`${prKey(e.line.repo, e.line.pr)} ended`, ...everyAgentOf(e.line).flatMap(agent => [refusedKey(prKey(e.line.repo, e.line.pr), agent), unreadKey(prKey(e.line.repo, e.line.pr), agent)])]),
     ...[...reading.readyHeads].map(([key, sha]) => `${key} ready ${sha}`), ...readyAgentKeys,
     ...unmergedKeys, ...open.flatMap(pr => [ciFailingKey(prKey(pr.repo, pr.pr), pr), ciGuardKey(prKey(pr.repo, pr.pr), pr)]),
     ...reading.kept.map(line => attendedKey(prKey(line.repo, line.pr)))])
@@ -764,17 +828,21 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     : []
   // The ended lines whose agent's close waits for a later tick: kept out of the archive, and the tick kept running.
   const waiting = new Set<string>()
+  // The agents an end of this tick found holding something: the backstop, which reads the turn's reading, leaves them too.
+  const holding = new Set<string>()
   // One act per agent and tick: an agent done with two pull requests is closed once, both told. The closes run once
   // the wake that says them is delivered (`settle`), on facts read again then; one that fails then is told at the next
   // tick (`owed …` in `told`). Each close keeps what it was said for: the Ready keys and the ended lines to retry.
   const acts = new Map<string, Act>()
-  const closes = new Map<string, { agent: string; key: string; target: ToClose; ready: string[]; ended: string[]; reviews: Owed[]; silent: string[] }>()
+  const closes = new Map<string, { agent: string; key: string; target: ToClose; ready: string[]; ended: string[]; reviews: Owed[]; silent: string[]; release: readonly HeldRow[] }>()
   let chain: Promise<Chain> | undefined
   const ownChain = (): Promise<Chain> => (chain ??= chainTtys($).catch((err: unknown): Chain => ({ kind: 'later', why: `the chain unread: ${messageOf(err)}` })))
-  const actOn = async (agent: string, key: string, what: string, at: { ready?: string; ended?: string; seen?: string | undefined; review?: Owed }): Promise<{ act: Act; said: string | null }> => {
+  const actOn = async (agent: string, key: string, what: string, at: { ready?: string; ended?: string; seen?: string | undefined; review?: Owed; release?: readonly HeldRow[] }): Promise<{ act: Act; said: string | null }> => {
     const fresh = !acts.has(agent)
     const end = at.ended === undefined || at.seen === undefined ? undefined : { pk: at.ended, seen: at.seen }
-    const act = acts.get(agent) ?? await closeOf($, agent, records, reading.tabs, ownChain, at.ended !== undefined || at.review !== undefined, at.review, reading.listed === true, end)
+    // A close that releases rows asks the agent done (its last turn on `status: done`): its other rows may still be its work.
+    const ended = at.release === undefined && !askDone.has(agent) && (at.ended !== undefined || at.review !== undefined)
+    const act = acts.get(agent) ?? await closeOf($, agent, records, reading.tabs, ownChain, ended, at.review, reading.listed === true, end)
     // A session spared one pull request's end is still acted on for what it did work: nothing is kept for it.
     if (act.kind !== 'spared') acts.set(agent, act)
     // A close that waits on what is no work of the agent's, tick after tick, is told once at the bound, by name and session.
@@ -790,7 +858,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     // Facts that no longer allow the close end its silent retry: a close they allow again is said again.
     if (fresh && act.kind !== 'close') for (const key of [...told]) if (key.startsWith(unsentOf(agent))) told.delete(key)
     if (act.kind === 'close') {
-      const close = closes.get(agent) ?? { agent, key, target: act.target, ready: [], ended: [], reviews: [], silent: [] }
+      const close = closes.get(agent) ?? { agent, key, target: act.target, ready: [], ended: [], reviews: [], silent: [], release: at.release ?? [] }
       close.silent.push(unsentFor(agent, key, at))
       if (at.ready !== undefined) close.ready.push(at.ready)
       if (at.ended !== undefined) close.ended.push(at.ended)
@@ -798,9 +866,28 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       closes.set(agent, close)
     }
     // A close retried after a refusal on the prompt is said by nothing: its refusal was told.
-    const said = act.kind === 'close' ? (told.has(unsentFor(agent, key, at)) ? null : agentLine({ key, what, agent, session: act.session }))
+    const said = act.kind === 'close' ? (told.has(unsentFor(agent, key, at)) ? null : agentLine({ key, what, agent, session: act.session, releases: at.release?.map(rowName) }))
       : act.kind === 'refused' ? agentLine({ key, what, agent, open: act.why }) : null
     return { act, said }
+  }
+  /*
+   * At a pull request's end its agents are judged on the records read whole, once a tick: one unread may hold the agent's
+   * own open pull request, or the rows that ask it done, so it closes nobody. `open`: every line whose pull request has not ended.
+   */
+  const gone = new Set(reading.ended.map(e => prKey(e.line.repo, e.line.pr)))
+  let read: Promise<{ records: RecordText[]; open: LedgerLine[] } | string> | undefined
+  const whole = () => (read ??= wholeRecords($, session, reading.orchestration).then(async found => ({
+    records: await realRecords($, found),
+    open: found.flatMap(record => record.lines).filter(line => !gone.has(prKey(line.repo, line.pr))),
+  })).catch((err: unknown) => messageOf(err)))
+  // The agents a merge of this tick is held for: asked done, whichever of their ends or reviews is acted on first.
+  const askDone = new Set<string>()
+  for (const { line, state } of reading.ended) {
+    if (state !== 'MERGED') continue
+    for (const agent of everyAgentOf(line).filter(name => reading.live.has(name))) {
+      const at = await whole()
+      if (typeof at !== 'string' && await heldMerge($, prKey(line.repo, line.pr), agent, (await otherRowsOf($, agent, at.records)).length > 0)) askDone.add(agent)
+    }
   }
   // The review sessions of a round whose verdict is recorded (review-close.ts) are closed like an agent at Ready, before the lines
   // that name an agent: once, on the facts. The verdict's answer said it, so only a refusal or a failure is told, at its tick.
@@ -829,15 +916,41 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     // and each one put on it before, each closed by the module when it holds nothing else, told when it does.
     const said: string[] = []
     for (const agent of everyAgentOf(ended.line).filter(name => reading.live.has(name))) {
-      const holds = [
-        ...new Set((await otherRowsOf($, agent, records)).map(rowName)),
-        ...reading.kept.filter(line => agentsOf(line).includes(agent)).map(line => prKey(line.repo, line.pr)),
-      ]
-      if (holds.length > 0) {
-        if (first) said.push(agentLine({ key: pk, what, agent, holds }))
+      const at = await whole()
+      if (typeof at === 'string') {
+        // Kept open, its line with it: the backstop below leaves it too, and a later tick reads again. Its rows may leave it
+        // meanwhile: the merge is held, so that tick asks it done.
+        if (ended.state === 'MERGED') await heldMerge($, pk, agent, true)
+        acts.set(agent, { kind: 'later', why: at })
+        waiting.add(pk)
+        if (first) {
+          told.add(unreadKey(pk, agent))
+          said.push(agentLine({ key: pk, what, agent, waits: at }))
+        }
         continue
       }
-      const { act, said: acted } = await actOn(agent, pk, what, { ended: pk, seen: ended.seen })
+      // What it holds is said at the first tick that reads it.
+      const untold = told.delete(unreadKey(pk, agent)) || first
+      const rows = await otherRowsOf($, agent, at.records)
+      // A merge rows held asks the agent done.
+      const releasing = ended.state === 'MERGED' && await heldMerge($, pk, agent, rows.length > 0)
+      // An open pull request of its own, whatever its line's status, parked included, keeps it.
+      const prs = at.open.filter(line => everyAgentOf(line).includes(agent)).map(line => prKey(line.repo, line.pr))
+      const holds = [...new Set(rows.map(rowName)), ...prs]
+      // At a merge, a worker done is closed whatever rows name it, which are released; an open pull request of its own keeps it.
+      const release = releasing && prs.length === 0 ? rows : undefined
+      if (holds.length > 0 && release === undefined) {
+        holding.add(agent)
+        if (untold) said.push(agentLine({ key: pk, what, agent, holds }))
+        continue
+      }
+      const { act, said: acted } = await actOn(agent, pk, what, { ended: pk, seen: ended.seen, ...(release === undefined ? {} : { release }) })
+      // One with rows that is not done yet is told to its orchestrator, and its line kept: closed at the tick it is done.
+      if (release !== undefined && act.kind === 'later') {
+        waiting.add(pk)
+        if (untold) said.push(agentLine(holds.length > 0 ? { key: pk, what, agent, holds } : { key: pk, what, agent, waits: act.why }))
+        continue
+      }
       if (act.kind === 'later') waiting.add(pk)
       // A refusal is told once; a close waiting on the agent is said with the merge itself.
       const refused = refusedKey(pk, agent)
@@ -885,7 +998,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   }
   /*
    * The backstop, whatever the ledger says: an agent of this orchestration's chain, idle, whose row is closed (closedRowOf) and that
-   * holds no other row and no working line, is closed as at Ready, once done. One left open is told once.
+   * holds no other row and no open line, whatever its status, is closed as at Ready, once done. One left open is told once.
    */
   const chained = reading.listed === true && reading.tabs.size > 0 ? await ownChain() : undefined
   const ttys = chained !== undefined && 'ttys' in chained ? chained.ttys : new Set<string>()
@@ -896,7 +1009,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     if (acts.has(agent) || ours.length === 0) continue
     const row = await closedRowOf($, agent, records)
     if (row === undefined) continue
-    if (!ours.some(tab => tab.idle) || (await otherRowsOf($, agent, records)).length > 0 || reading.kept.some(line => agentsOf(line).includes(agent))) {
+    if (!ours.some(tab => tab.idle) || holding.has(agent) || (await otherRowsOf($, agent, records)).length > 0 || reading.kept.some(line => everyAgentOf(line).includes(agent))) {
       backstop = true
       continue
     }
@@ -968,6 +1081,12 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       }
       for (const key of [...told]) if (key.startsWith(unsentOf(close.agent))) told.delete(key)
       if (done.why !== null) told.add(`owed ${closeFailedLine(close.agent, close.key, done.why)}`)
+      // Rows are released only once the close is made, and said released only once they are.
+      if (done.closed && close.release.length > 0) {
+        const { released, failed } = await releaseRows($, close.agent, close.release)
+        if (released.length > 0) told.add(`owed ${closeFailedLine(close.agent, close.key, releasedText(released.map(rowName)))}`)
+        if (failed !== null) told.add(`owed ${closeFailedLine(close.agent, close.key, failed)}`)
+      }
       for (const one of close.reviews) settleOwed(one)
     }
     const byRecord = new Map<string, LedgerLine[]>()
@@ -977,6 +1096,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     for (const [path, ended] of byRecord) {
       try {
         await archive($, path, ended)
+        for (const line of ended) await forgetHeldMerges($, line)
       } catch (err) {
         await logLine($, 'ledger', `archive of ${path} failed: ${messageOf(err)}`)
       }

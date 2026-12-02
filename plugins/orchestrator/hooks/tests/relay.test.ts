@@ -953,7 +953,7 @@ test('with no record of it in the registry, the refusal of an ambiguous name is 
   const { fx, tried } = await ambiguousCoordinator({})
   expect(tried).toEqual(['Coord: e2e', 'Coord: e2e [abc]'])
   expect(fx.sent.map(s => s.to)).toEqual(['Coord: e2e [abc]'])
-  expect(fx.logged.filter(l => !l.includes('round: withdrawn by the sender'))).toEqual([])
+  expect(fx.logged.filter(l => !l.includes('round: withdrawn by the sender') && !l.includes('| resting | armed for '))).toEqual([])
 })
 
 for (const [label, end, why] of [

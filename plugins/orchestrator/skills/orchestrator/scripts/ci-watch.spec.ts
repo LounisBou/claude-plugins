@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { countBucket, firstLine, gateCall, joinNames, listed, logPath, main, parseArgs, parseGate, parseTarget, parseView, registeredCount, Said, USAGE, watch, type Deps, type Options } from './ci-watch.ts'
 import type { Ran, RunOptions } from './lib/process.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
+import { recordsRegistryPath } from '../../../core/orchestration.ts'
+import { ledgerLineOf, withLine } from '../../../core/pr-ledger.ts'
 
 const HA = 'a'.repeat(40)
 // The call every green line ends with.
@@ -34,6 +36,8 @@ interface Script {
   guardFails?: string
   repoView?: string
   repoViewFails?: string
+  /** The directory is inside a git checkout; unset, `git` answers as outside any. */
+  inClone?: boolean
   /** What the gate answers per read, `<RESULT>:<running>` (none: read from the buckets and failing names, `gateCi`), or `fail`, or `bad`. */
   gate?: string[]
   /** The head the gate speaks of (default HA). */
@@ -109,6 +113,7 @@ function fake(script: Script): Deps & { readonly calls: string[]; readonly gates
         if (script.guardFails !== undefined) return failed(script.guardFails)
         return ok(argv.includes('--dependents') ? script.dependents ?? '' : script.guard ?? '')
       }
+      if (argv[0] === 'git' && script.inClone === true) return ok('.git\n')
       const verb = `${argv[1]} ${argv[2]}`
       if (verb === 'repo view') return script.repoViewFails !== undefined ? failed(script.repoViewFails) : ok(script.repoView ?? 'acme/thing\n')
       if (verb === 'pr view') {
@@ -242,6 +247,31 @@ test('no repository named, outside a clone: refused in one line, nothing read', 
   const out = fake({ repoViewFails: '' })
   assert.equal(await main(['7'], { ORCHESTRATOR_STATE_DIR: state }, out), 5)
   assert.deepEqual(out.out, ['ci-watch: unread 7 this directory is not a clone of the repository: pass --repo <owner/repo>\n'])
+})
+
+test('no repository named, outside a clone: the one the session\'s records hold the pull request on', async () => {
+  const record = join(state, 'r.jsonl')
+  const holds = (...repos: string[]): void => writeFileSync(record, repos.reduce((text, repo) => withLine(text, ledgerLineOf({ repo, pr: 7, status: 'working', agent: 'Work: x' }, new Date())), ''))
+  mkdirSync(join(state, 'records'))
+  writeFileSync(recordsRegistryPath(state, 'sess-1'), `${join(state, 'gone.jsonl')}\n${record}\n`)
+  const env = { ORCHESTRATOR_STATE_DIR: state, CLAUDE_CODE_SESSION_ID: 'sess-1' }
+  // git speaks the operator's language: only its exit code says the directory is no checkout.
+  const outside = (inClone = false): ReturnType<typeof fake> => fake({ view: [`OPEN ${HA}`], reg: ['2'], buckets: 'build:pass', inClone, repoViewFails: 'failed to run git: fatal : ni ceci ni aucun de ses répertoires parents n\'est un dépôt git : .git\n' })
+  holds('acme/thing')
+  const found = outside()
+  assert.equal(await main(['7'], env, found), 0)
+  assert.deepEqual(found.out, [`ci-watch: green acme/thing#7 ${HA} ${GATE}\n`])
+  assert.ok(found.calls.filter(call => call.startsWith('gh pr ')).every(call => call.includes('-R acme/thing')))
+  assert.equal(existsSync(join(state, 'ci-watch', 'acme_thing-pr7.log')), true)
+  // In a checkout whose repository cannot be read, the records name nothing: the directory's is the one meant.
+  const inside = outside(true)
+  assert.equal(await main(['7'], env, inside), 5)
+  assert.equal(inside.calls.some(call => call.startsWith('gh pr ')), false)
+  // Two repositories hold the number: none is guessed.
+  holds('acme/thing', 'acme/other')
+  const two = outside()
+  assert.equal(await main(['7'], env, two), 5)
+  assert.match(two.out.join(''), /unread 7 gh repo view failed: .*: pass --repo <owner\/repo>/)
 })
 
 test('a failed repo view says why, and an empty answer is refused at once', async () => {

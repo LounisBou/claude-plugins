@@ -71,6 +71,7 @@ skills/iterm-agents/references/commands.md   the script's commands, how it build
 skills/iterm-agents/scripts/iterm-agent.sh   entry point: resolves the adapter's interpreter, runs launcher.ts
 skills/iterm-agents/scripts/launcher.ts, skills/iterm-agents/scripts/launcher.spec.ts  the command line read into a typed request, handed to the adapter
 skills/iterm-agents/scripts/agent-row.ts, skills/iterm-agents/scripts/agent-row.spec.ts  the row of the dispatch record a spawn or a rotation writes
+skills/iterm-agents/scripts/row-cost.ts, skills/iterm-agents/scripts/row-cost.spec.ts  a closed worker's cost written on its row
 skills/iterm-agents/scripts/spawn-prep.ts, skills/iterm-agents/scripts/spawn-prep.spec.ts  what a spawn's line decides alone: refusals, title, tools, gate, prompt
 skills/iterm-agents/scripts/tier.ts, skills/iterm-agents/scripts/tier.spec.ts  a tier's binding in the operator's map
 skills/iterm-agents/scripts/chains.ts, skills/iterm-agents/scripts/chains.spec.ts  the adapter's chain changes, through core's store
@@ -96,6 +97,7 @@ skills/orchestrator/scripts/rhythm.sh       an audit's net balance, from git alo
 skills/orchestrator/scripts/ci-watch.ts, skills/orchestrator/scripts/dispatch-record.ts, skills/orchestrator/scripts/rhythm.ts, skills/orchestrator/scripts/workspace.ts, skills/orchestrator/scripts/install.ts, skills/orchestrator/scripts/brief-lint.ts  what the shell launchers above run, each command documented in its launcher's header
 skills/orchestrator/scripts/shell-profile.ts  the shell file's copy and the one line of the profile that sources it, written by install.ts
 shell/profile.sh      the plugin's shell configuration, sourced from the user's profile: an interactive login shell on a terminal drops a session's nesting marks
+shell/terminal-zsh/.zshenv  the setup of a zsh in a /terminal pane: the user's own files read, then the arrows taken back from zsh-autocomplete
 skills/orchestrator/scripts/node-ts.sh         sourced by every launcher of a .ts command: runs the first node able to run TypeScript, else says so
 skills/orchestrator/scripts/lib/process.ts  what the scripts reach outside themselves, passed in so a test stands in for it
 skills/orchestrator/scripts/lib/record-paths.ts  where a dispatch record, its owner, its goals and a pull request's plan note live
@@ -187,6 +189,8 @@ hooks/tab-state.ts                   the state a window shows in its home sessio
 hooks/pr-file.ts                     the machine's one pull request file (`<state>/prs.json`), refreshed in one GraphQL call under its lock
 hooks/pr-file-format.ts              the pull request file's format, pure, read by pr-file.ts, the sweep, the coordinator's facts and the takeover
 hooks/close-agent.ts                 the module's close of an agent done with its Ready or merged pull request, an act of the tick
+hooks/delivered.ts                   a worker's delivery on its orchestrator's side: held to be told with the others in one prompt, its session closed on it
+hooks/closed-delivery.ts             the store's files of the sessions closed on their delivery
 hooks/resting.ts                     the launched sessions that are not working (`restingSessions`): told to their orchestrator, else closed once done or told to the operator once
 hooks/unpushed.ts                    whether a checkout's commits are on its remote, a pull request's pin held to its head on the origin
 hooks/ready-agent.ts                 what says an agent is done with a Ready pull request, read from the label at its head, pure

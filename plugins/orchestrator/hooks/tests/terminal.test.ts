@@ -96,6 +96,23 @@ test('in a tmux window the pane opens right of the session\'s own, in its direct
   expect(no.timers).toEqual([])
 })
 
+// zsh-autocomplete in a ~/.zshrc turns the up arrow into a history list; the pane's own setup,
+// shell/terminal-zsh, gives the arrows back (his to-do 187).
+test('a zsh pane starts on the plugin\'s setup, the operator\'s ZDOTDIR passed on, another shell as before', async () => {
+  const given = async (env: Record<string, string>) => {
+    const { start: started, run } = hooks()
+    const fx = fakeDollar(env, tmuxWorld(() => '$ '))
+    await started.handler(fx.dollar, start, passed)
+    await run.handler(fx.dollar, { command: 'terminal', args: '' }, passed)
+    const argv = fx.runs.find(one => one.includes('split-window'))!
+    return argv.filter((_, i) => argv[i - 1] === '-e')
+  }
+  const setup = 'ZDOTDIR=/plugins/orchestrator/shell/terminal-zsh'
+  expect(await given({ ...TMUX, SHELL: '/bin/zsh' })).toEqual([setup])
+  expect(await given({ ...TMUX, SHELL: '/bin/zsh', ZDOTDIR: '/me/zsh' })).toEqual([setup, 'ORCH_TERMINAL_ZDOTDIR=/me/zsh'])
+  expect(await given({ ...TMUX, SHELL: '/bin/bash' })).toEqual([])
+})
+
 test('what is typed and printed reaches the session once the screen stands still, never a key typed on the cursor line', async () => {
   let screen = '$ '
   const sent: string[] = []

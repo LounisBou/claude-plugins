@@ -2,7 +2,8 @@
 // The launched sessions that are not working, over a faked $: the store's rows, wait files, chains and host records of
 // one orchestrator's tick, and what it closes, tells itself and tells the operator.
 import { expect, test } from 'claude-code/testing'
-import { RESTING_TICK_MS, register as registerResting, restingTick } from '../resting.ts'
+import { RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
+import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -60,7 +61,11 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
   const prompts: string[] = []
   const closes: string[][] = []
   const pushes: string[] = []
+  const logs: string[] = []
+  const runs: string[][] = []
   const dropped = { next: false }
+  // What a case makes of an agent's checkout and of the launcher's close.
+  const checkout = { status: '', ahead: '0\n', closeFails: false }
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
     env: { get: async (key: string) => (key === 'HOME' ? HOME : undefined) },
@@ -80,11 +85,14 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     process: {
       run: async (argv: readonly string[]) => {
         const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' })
-        if (logLineOf(argv) !== null) return ok()
+        const log = logLineOf(argv)
+        if (log !== null) { logs.push(log); return ok() }
+        runs.push([...argv])
         const lock = lockRun(argv, files)
         if (lock !== null) return lock
         if (argv[0] === 'ps' && argv[1] === '-A') return ok(SESSIONS_HELD.map(one => `${one.pid} S+ ${one.tty}`).join('\n'))
-        if (argv[0] === 'git') return ok(argv[1] === 'rev-list' ? '0\n' : '')
+        if (argv[0] === 'git') return ok(argv[1] === 'rev-list' ? checkout.ahead : checkout.status)
+        if (argv[0] === 'bash' && argv[2] === 'close' && checkout.closeFails) return { exitCode: 1, stdout: '', stderr: 'ERROR: close: refused' }
         if (argv[0] === 'bash' && argv[2] === 'close') closes.push([...argv])
         if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
         if (argv[0] === 'rm') for (const p of argv.slice(2)) files.delete(p)
@@ -93,7 +101,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     },
   })
   const closed = () => closes.map(argv => argv[4])
-  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written }
+  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written, logs, runs, checkout }
 }
 
 test('a launched session not working is closed once done, else told once to its orchestrator or the operator with the close command', async () => {
@@ -176,4 +184,323 @@ test('a session whose chain was just handed to a successor with no row yet is he
   // Past the bound with still no row, nobody holds it.
   await restingTick(dollar, NOW + HANDED_MS)
   expect(closed()).toContain('/dev/ttys002')
+})
+
+const HEAD = 'a'.repeat(40)
+const MARK = `${DATA}/store/closed-delivered/s-mine`
+const HELD = `${DATA}/store/held-deliveries/Orch__billing`
+const LINE = '[module] Work: x reports its delivery; verify on the artifact'
+
+// The wait file of a session whose delivery is recorded.
+const deliveredBy = (files: Map<string, string>, session: string, extra: object = {}) =>
+  void files.set(`${DATA}/store/waits/${session}`, JSON.stringify({ name: session, pid: null, waiting: 'delivered', blocks: 'delivered', delivered_head: HEAD, ...extra }))
+
+// This orchestrator's chain, naming these ttys.
+const chainOf = (files: Map<string, string>, ...ttys: string[]) =>
+  void files.set(`${DATA}/chains/ttys001.jsonl`, ttys.map(tty => `${JSON.stringify({ tab_id: 't', tty: `/dev/${tty}`, owner: 'w1' })}\n`).join(''))
+
+// Timers the module arms, run by hand.
+function timersOf(dollar: ReturnType<typeof world>['dollar']): (() => Promise<void>)[] {
+  const timers: (() => Promise<void>)[] = []
+  dollar.clock.after = (_ms: number, run: () => unknown) => { timers.push(async () => { await run() }); return { cancel: () => undefined } }
+  return timers
+}
+
+const fromPeer = (name: string, body: string) => ({ origin: { kind: 'peer' }, text: `<cross-session-message from="uds:/tmp/s.sock" from-name="${name}">\n${body}\n</cross-session-message>` })
+
+test('a recorded delivery is closed at once, its orchestrator told how to resume it', async () => {
+  const { dollar, files, prompts, closed } = world()
+  deliveredBy(files, 's-mine', { unanswered: '2026-12-02T10:59:00.000Z' })
+  // It has rested no time at all.
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('spawn --resume s-mine --dir "/w/clone" --title "Work: mine"')
+  expect(JSON.parse(files.get(MARK)!)).toEqual({ session: 's-mine', agent: 'Work: mine', orchestration: 'Orch: billing', head: HEAD, unanswered: '2026-12-02T10:59:00.000Z', at: new Date(NOW).toISOString() })
+})
+
+test('deliveries waiting together reach their orchestrator in one prompt, kept in the store until it is taken', async () => {
+  const { dollar, prompts, broken } = world()
+  const timers: number[] = []
+  dollar.clock.after = (ms: number) => { timers.push(ms); return { cancel: () => undefined } }
+  const receive = hooksOn(capture<World>(registerDelivered), 'session.receive')[0]!.handler
+  for (const name of ['Work: mine', 'Work: theirs']) {
+    const text = `<cross-session-message from="uds:/tmp/s.sock" from-name="${name}">\n[module] ${name} reports its delivery; verify on the artifact\nreply with SendMessage to: ${name}\n</cross-session-message>`
+    expect(await receive(dollar, { origin: { kind: 'peer' }, text }, async () => 'passed')).toHaveProperty('consumed')
+  }
+  expect(timers).toEqual([HOLD_MS])
+  expect(prompts).toEqual([])
+  // A prompt not taken loses nothing: the lines are read in the store, with no memory of the module.
+  broken.submit = true
+  await expect(deliveredPass(dollar, NOW)).rejects.toThrow('no host')
+  broken.submit = false
+  await deliveredPass(dollar, NOW)
+  await deliveredPass(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const name of ['Work: mine', 'Work: theirs']) expect(prompts[0]).toContain(`${name} reports its delivery`)
+})
+
+test('an agent whose tree, commits, host or close forbid it stays open, unmarked and unsaid', async () => {
+  const answered = (stdout: string, exitCode = 0) => ({ exitCode, stdout, stderr: '' })
+  const forbidding: Record<string, (argv: readonly string[]) => ReturnType<typeof answered> | null> = {
+    dirty: argv => (argv[0] === 'git' && argv[1] === 'status' ? answered(' M a.ts\n') : null),
+    unpushed: argv => (argv[0] === 'git' && argv[1] === 'rev-list' ? answered('1\n') : null),
+    'close refused': argv => (argv[0] === 'bash' && argv[2] === 'close' ? answered('', 3) : null),
+    busy: () => null,
+  }
+  for (const [why, forbids] of Object.entries(forbidding)) {
+    const { dollar, files, prompts, closed } = world()
+    deliveredBy(files, 's-mine')
+    if (why === 'busy') files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'busy', statusUpdatedAt: LONG_AGO, cwd: '/w/clone' }))
+    const run = dollar.process.run
+    dollar.process.run = async (argv, init) => forbids(argv) ?? run(argv, init)
+    await deliveredPass(dollar, NOW)
+    expect([why, closed(), files.has(MARK), prompts]).toEqual([why, [], false, []])
+    if (why === 'busy') expect((await restingSessions(dollar, NOW, 0)).map(one => one.session)).not.toContain('s-mine')
+  }
+})
+
+test('of the agents that say done, only its own worker with a recorded delivery is closed, never a review session', async () => {
+  const { dollar, files, closed } = world()
+  chainOf(files, 'ttys002', 'ttys006', 'ttys005', 'ttys010')
+  deliveredBy(files, 's-mine')
+  deliveredBy(files, 's-done', { delivered_head: null })
+  deliveredBy(files, 's-lost', { waiting: 'waiting', blocks: 'the merge' })
+  deliveredBy(files, 's-theirs')
+  deliveredBy(files, 's-fresh')
+  files.set(`${DATA}/prompts/launch-Work--fresh-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `abcdef0`, base main\n')
+  expect((await restingSessions(dollar, NOW, 0)).find(one => one.session === 's-lost')?.delivered).toBe(null)
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+})
+
+test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
+  const stands: Record<string, (w: ReturnType<typeof world>) => void> = {
+    worker: ({ dollar }) => { dollar.session.id = async () => 's-mine' },
+    'held successor': ({ files }) => {
+      files.set(`${DATA}/succession/Orch: billing.hold.json`, JSON.stringify({ v: 1, words: 'hold it', at: 'T' }))
+      files.set(`${DATA}/succession/Orch: billing.flight.json`, JSON.stringify({ v: 1, name: 'Orch: billing', from: '/dev/ttys099', to: '/dev/ttys001', session: 's-before', fromOwner: 'w0', toOwner: 'w1', fromTab: 'a', toTab: 'b', landed: false }))
+    },
+    'successor confirmed': ({ files }) => { files.set(`${DATA}/store/successors/s-me`, JSON.stringify({ name: 'Orch: billing', session: 's-next' })) },
+  }
+  for (const [who, make] of Object.entries(stands)) {
+    const made = world()
+    made.files.set(HELD, JSON.stringify([LINE]))
+    deliveredBy(made.files, 's-mine')
+    make(made)
+    await deliveredPass(made.dollar, NOW)
+    expect([who, made.prompts, made.closed()]).toEqual([who, [], []])
+  }
+})
+
+test('only a worker\'s delivery report received by its orchestrator is consumed', async () => {
+  const { dollar, files } = world()
+  timersOf(dollar)
+  const receive = hooksOn(capture<World>(registerDelivered), 'session.receive')[0]!.handler
+  const report = (name: string) => `[module] ${name} reports its delivery; verify on the artifact`
+  const passed = [
+    fromPeer('Work: mine', '[module] Work: mine asks\nreply with SendMessage to: Work: mine'),
+    fromPeer('Work: mine', 'my own words'),
+    fromPeer('Orch: payments', report('Orch: payments')),
+    { ...fromPeer('Work: mine', report('Work: mine')), agentId: 'sub' },
+    { ...fromPeer('Work: mine', report('Work: mine')), origin: { kind: 'composer' } },
+  ]
+  for (const e of passed) expect(await receive(dollar, e, async () => 'passed')).toBe('passed')
+  dollar.session.id = async () => 's-mine'
+  expect(await receive(dollar, fromPeer('Work: theirs', report('Work: theirs')), async () => 'passed')).toBe('passed')
+  expect(files.has(HELD)).toBe(false)
+})
+
+test('lines left in the store are told by a module reloaded, kept when the prompt is dropped and tried again', async () => {
+  const { dollar, files, prompts, dropped } = world()
+  const timers = timersOf(dollar)
+  const hooks = capture<World>(registerDelivered)
+  files.set(HELD, JSON.stringify([LINE]))
+  files.set(`${DATA}/store/closed-delivered/s-me`, '{}')
+  await hooksOn(hooks, 'session.start')[0]!.handler(dollar, { cwd: '/w' }, async () => undefined)
+  // A session resumed is closed no longer.
+  expect(files.has(`${DATA}/store/closed-delivered/s-me`)).toBe(false)
+  expect(timers).toHaveLength(1)
+  dropped.next = true
+  await timers.shift()!()
+  expect(JSON.parse(files.get(HELD)!)).toEqual([LINE])
+  expect(timers).toHaveLength(1)
+  dropped.next = false
+  await timers.shift()!()
+  expect(prompts.at(-1)).toContain(LINE)
+  expect(JSON.parse(files.get(HELD)!)).toEqual([])
+  expect(timers).toHaveLength(0)
+  await hooksOn(hooks, 'turn.complete')[0]!.handler(dollar, {}, async () => undefined)
+  expect(timers).toHaveLength(1)
+})
+
+test('the lines a predecessor left are told by the session that holds the orchestration after it', async () => {
+  const { dollar, files, prompts } = world()
+  files.set(HELD, JSON.stringify([LINE]))
+  files.set(`${DATA}/store/sessions/s-next`, files.get(`${DATA}/store/sessions/s-me`)!)
+  dollar.session.id = async () => 's-next'
+  await deliveredPass(dollar, NOW)
+  expect(prompts.join('\n')).toContain(LINE)
+})
+
+test('held lines that cannot be read are never written over: the delivery received reaches the session as it came', async () => {
+  const { dollar, files, broken } = world()
+  timersOf(dollar)
+  files.set(HELD, JSON.stringify([LINE]))
+  broken.path = HELD
+  const receive = hooksOn(capture<World>(registerDelivered), 'session.receive')[0]!.handler
+  await expect(Promise.resolve(receive(dollar, fromPeer('Work: mine', '[module] Work: mine reports its delivery; verify on the artifact'), async () => 'passed'))).rejects.toThrow('EIO')
+  expect(JSON.parse(files.get(HELD)!)).toEqual([LINE])
+})
+
+test('a store that fails keeps no agent open unsaid: unmarked it stays open for later, closed it is said from memory', async () => {
+  const { dollar, files, prompts, closed } = world()
+  chainOf(files, 'ttys002', 'ttys006')
+  deliveredBy(files, 's-mine')
+  deliveredBy(files, 's-done')
+  const write = dollar.fs.write
+  let failing = 'closed-delivered/s-mine'
+  dollar.fs.write = async (path: string, text: string) => { if (path.includes(failing)) throw new Error('ENOSPC'); return write(path, text) }
+  await deliveredPass(dollar, NOW)
+  // The one not marked stays open, and keeps the other from nothing.
+  expect(closed()).toEqual(['/dev/ttys006'])
+  failing = 'held-deliveries'
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toContain('/dev/ttys002')
+  expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002, session s-mine) is closed on its delivery')
+})
+
+const RECORD = '/briefs/billing/dispatch-record.jsonl'
+const ROWS = [
+  { id: 647, state: 'open', label: 'a proof owed', agent: 'Work: mine', blocker: 'until 2026-12-09T08:00:00Z' },
+  { id: 674, state: 'open', label: 'another', agent: 'Work: mine' },
+]
+
+// The worker held by this orchestrator, delivered, with its record of two rows and the machine's file of pull requests.
+function delivered(prs: { pr: number; state: string; sha?: string }[], lines: number[] = [], waits: number[] = []) {
+  const made = world()
+  deliveredBy(made.files, 's-mine')
+  const line = (pr: number) => ({ v: 1, ledger: 'pr', repo: 'acme/app', pr, status: 'working', agent: 'Work: mine', since: '2026-12-02T09:00:00Z', updated: '2026-12-02T09:00:00Z' })
+  made.files.set(`${DATA}/records/s-me`, `${RECORD}\n`)
+  made.files.set(`${RECORD}.owner`, 'Orch: billing\n')
+  // A line gone to a wait keeps the worker among those that worked it.
+  const waiting = (pr: number) => ({ ...line(pr), status: 'waiting', agent: undefined, on: 'his word', worked: ['Work: mine'] })
+  made.files.set(RECORD, [...ROWS, ...lines.map(line), ...waits.map(waiting)].map(one => JSON.stringify(one)).join('\n') + '\n')
+  made.files.set(`${DATA}/prs.json`, JSON.stringify({ v: 1, at: '2026-12-02T10:59:00Z', tried: '2026-12-02T10:59:00Z', viewer: null, repos: ['acme/app'], unread: [], prs: prs.map(one => ({ repo: 'acme/app', sha: 'b'.repeat(40), ...one })) }))
+  const released = () => made.runs.filter(argv => argv[2] === 'agent').map(argv => argv.slice(3))
+  return { ...made, released }
+}
+
+for (const [label, prs, lines] of [
+  ['the head it delivered', [{ pr: 17, state: 'MERGED', sha: HEAD }], []],
+  ['the line that names it', [{ pr: 17, state: 'MERGED' }], [17]],
+] as const) {
+  test(`a held worker delivered on a pull request merged, read by ${label}, is closed and its rows released, even once its rest was told`, async () => {
+    const { dollar, files, prompts, closed, released } = delivered([{ pr: 17, state: 'OPEN', sha: HEAD }], [...lines])
+    await restingTick(dollar, NOW)
+    expect(closed()).not.toContain('/dev/ttys002')
+    expect(prompts.at(-1)).toContain('Work: mine')
+    files.set(`${DATA}/prs.json`, JSON.stringify({ v: 1, at: '2026-12-02T11:00:00Z', tried: '2026-12-02T11:00:00Z', viewer: null, repos: ['acme/app'], unread: [], prs: prs.map(one => ({ repo: 'acme/app', sha: 'b'.repeat(40), ...one })) }))
+    await restingTick(dollar, NOW + 500)
+    expect(closed()).toContain('/dev/ttys002')
+    expect(released()).toEqual([[RECORD, '647', '', 'Work: mine'], [RECORD, '674', '', 'Work: mine']])
+    expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002')
+    expect(prompts.at(-1)).toContain('released row 647 (billing), row 674 (billing): put whoever runs each on it')
+  })
+}
+
+for (const [label, prs, lines] of [
+  ['an open pull request of its own beside the merged one', [{ pr: 17, state: 'MERGED', sha: HEAD }, { pr: 21, state: 'OPEN' }], [21]],
+  ['a pull request the file does not hold beside the merged one', [{ pr: 17, state: 'MERGED', sha: HEAD }], [21]],
+  ['no merged pull request', [{ pr: 17, state: 'CLOSED', sha: HEAD }], []],
+] as const) {
+  test(`a held worker delivered with ${label} is not closed: told to its orchestrator, its rows kept`, async () => {
+    const { dollar, prompts, closed, released } = delivered([...prs], [...lines])
+    await restingTick(dollar, NOW)
+    expect(closed()).not.toContain('/dev/ttys002')
+    expect(released()).toEqual([])
+    expect(prompts.at(-1)).toContain('send it its next step')
+  })
+}
+
+test('a held worker whose own open pull request waits on its line is not closed on a merged one', async () => {
+  const { dollar, closed, released } = delivered([{ pr: 17, state: 'MERGED', sha: HEAD }, { pr: 21, state: 'OPEN' }], [], [21])
+  await restingTick(dollar, NOW)
+  expect(closed()).not.toContain('/dev/ttys002')
+  expect(released()).toEqual([])
+})
+
+test('a held worker whose last turn did not end on done is not closed on a merged pull request', async () => {
+  const { dollar, files, closed } = delivered([{ pr: 17, state: 'MERGED' }], [17])
+  files.set(`${DATA}/store/waits/s-mine`, JSON.stringify({ name: 's-mine', pid: null, waiting: 'waiting', blocks: 'the merge', delivered_head: HEAD }))
+  await restingTick(dollar, NOW)
+  expect(closed()).not.toContain('/dev/ttys002')
+})
+
+test('the line of a merged close the host dropped is said at the next reading', async () => {
+  const { dollar, files, prompts, dropped } = delivered([{ pr: 17, state: 'MERGED' }], [17])
+  dropped.next = true
+  await expect(restingTick(dollar, NOW)).rejects.toThrow('dropped')
+  dropped.next = false
+  // The closed session is gone: only the line kept can say it.
+  files.delete(`${DATA}/store/sessions/s-mine`)
+  await restingTick(dollar, NOW + 500)
+  expect(prompts.at(-1)).toContain('was done on a merged pull request and is closed')
+})
+
+// The held worker delivered on a merged pull request, which closes it unless a case keeps it.
+const onMerged = () => delivered([{ pr: 17, state: 'MERGED', sha: HEAD }], [17])
+
+for (const [label, spoil] of [
+  ['whose tree is dirty', (made: ReturnType<typeof onMerged>) => { made.checkout.status = ' M a.ts\n' }],
+  ['with unpushed commits', (made: ReturnType<typeof onMerged>) => { made.checkout.ahead = '2\n' }],
+  ['whose host turned busy since it was read resting', (made: ReturnType<typeof onMerged>) => {
+    const read = made.dollar.fs.read
+    let reads = 0
+    made.dollar.fs.read = (async (path: string) => {
+      const text = String(await read(path))
+      return path === `${SESSIONS}/502.json` && ++reads > 1 ? text.replace('"status":"shell"', '"status":"busy"').replace('"status":"idle"', '"status":"busy"') : text
+    }) as typeof read
+  }],
+  ['whose close the launcher refuses', (made: ReturnType<typeof onMerged>) => { made.checkout.closeFails = true }],
+  ['whose own open pull request is on a parked line', (made: ReturnType<typeof onMerged>) => {
+    made.files.set(RECORD, `${made.files.get(RECORD)}${JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr: 21, status: 'parked', ruling: 'later, 2026-12-02', worked: ['Work: mine'], since: '2026-12-02T09:00:00Z', updated: '2026-12-02T09:00:00Z' })}\n`)
+    made.files.set(`${DATA}/prs.json`, made.files.get(`${DATA}/prs.json`)!.replace('"prs":[', '"prs":[{"repo":"acme/app","pr":21,"state":"OPEN","sha":"c"},'))
+  }],
+  ['that is a review session', (made: ReturnType<typeof onMerged>) => {
+    made.files.set(`${DATA}/prompts/launch-Work--mine-1700000000000.sh`, "export ORCHESTRATOR_BRIEF='/briefs/billing/review.md'\n")
+    made.files.set('/briefs/billing/review.md', `# app — review: r1\n\nYou are the REVIEW worker for this round.\n\n4. The delivery: pull request 17 (acme), branch \`x\`, head \`${HEAD.slice(0, 7)}\`, base main\n`)
+  }],
+] as const) {
+  test(`a held worker ${label} is not closed on a merged pull request, and no row released`, async () => {
+    const made = onMerged()
+    spoil(made)
+    await restingTick(made.dollar, NOW)
+    // The refused close is asked, and releases nothing.
+    if (!made.checkout.closeFails) expect(made.closed()).not.toContain('/dev/ttys002')
+    expect(made.released()).toEqual([])
+    expect(made.prompts.join('\n')).not.toContain('was done on a merged pull request')
+  })
+}
+
+for (const [label, path] of [
+  ['record', RECORD], ['record\'s owner', `${RECORD}.owner`], ['registry', `${DATA}/records/s-me`], ['registries\' directory', `${DATA}/records`], ['launch prompts', `${DATA}/prompts`],
+] as const) {
+  test(`a held worker is not closed on a merged pull request while the ${label} cannot be read`, async () => {
+    const made = delivered([{ pr: 17, state: 'MERGED', sha: HEAD }, { pr: 21, state: 'OPEN' }], [21])
+    // Its open pull request is read from the record: merged alone, everything else readable, it would be closed.
+    if (path === `${DATA}/prompts`) made.files.set(RECORD, `${ROWS.map(row => JSON.stringify(row)).join('\n')}\n`)
+    made.broken.path = path
+    await restingTick(made.dollar, NOW)
+    expect(made.closed()).not.toContain('/dev/ttys002')
+    expect(made.released()).toEqual([])
+  })
+}
+
+test('arming the reading is logged with its session and the next reading due', async () => {
+  const { dollar, logs } = world()
+  await hooksOn(capture<World>(registerResting), 'session.start').at(-1)!.handler(dollar, {} as never, (async () => undefined) as never)
+  expect(logs.filter(line => line.includes('armed for session s-me, next reading due '))).toHaveLength(1)
 })

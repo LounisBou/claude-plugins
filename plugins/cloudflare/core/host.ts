@@ -103,6 +103,9 @@ export type Events = {
   'session.start': { readonly cwd: string }
   'session.measure': { readonly context: SessionContextUsage; readonly sessionId?: string }
   'session.compact': { readonly agentId?: string }
+  // The classic event a session id starts under, at the process start and again after `/resume`,
+  // `/clear` or `/branch` (`source`), its settings hook's fields as far as a module reads them.
+  'classic.SessionStart': { readonly source?: string; readonly session_id?: string }
   'session.end': { readonly sessionId: string }
   'turn.start': { readonly agentId?: string }
   'command.run': { readonly command: string; readonly args: string }

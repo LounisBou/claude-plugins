@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { orchForm, parseSessionName } from '../../../core/names.ts'
+import { isAgent } from '../../../hooks/row-owner.ts'
 import { sessionOrchestration } from '../../../core/session-orchestration.ts'
 import { recordsRegistryPath } from '../../../core/orchestration.ts'
 import { configDir, setting, type Env } from '../../../core/paths.ts'
@@ -24,10 +25,10 @@ import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|proof|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
+const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'proof', 'agent', 'escaped', 'cost', 'facts'])
 
 /**
  * What an open row waits on before it can start: nothing; a pull request merged, another row closed,
@@ -857,8 +858,19 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
     }
     recount = 'named'
   }
-  if (recount === 'counted') {
-    warn(ctx, `cost: session ${session} is already counted on row ${id} (a row written before the unpriced list takes --recount naming its unpriced session)`)
+  // What each priced session was counted for: a session counted again once it grew (a resumed one closed
+  // again) adds the difference. A session counted before this was kept is left as it is.
+  const counts = (row['session_usd'] ?? {}) as Record<string, unknown>
+  const before = recount === 'counted' ? counts[session] : undefined
+  const already = `cost: session ${session} is already counted on row ${id} (a row written before the unpriced list takes --recount naming its unpriced session)`
+  if (recount === 'counted' && typeof before !== 'number') {
+    warn(ctx, already)
+    return
+  }
+  // The launcher's close and the module both write a session's cost: one row of the record counts it.
+  const elsewhere = recount === 'new' ? readRows(ctx).find(other => asList(other['sessions']).includes(session)) : undefined
+  if (elsewhere !== undefined) {
+    warn(ctx, `cost: session ${session} is already counted on row ${text(elsewhere['id'])}, not counted again on row ${id}`)
     return
   }
   const measured = await ctx.deps.run(['python3', ctx.deps.routingPy, 'cost', '--session', session, '--json'], { stderr: 'inherit' })
@@ -870,6 +882,10 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
     die(ctx, `could not update ${ctx.record}`)
   }
   if (usd !== null && typeof usd !== 'number') die(ctx, `could not update ${ctx.record}`)
+  if (typeof before === 'number' && (usd === null || usd <= before)) {
+    warn(ctx, already)
+    return
+  }
   if (usd === null) warn(ctx, `cost: session ${session} has an unpriced model: row ${id} is marked cost_incomplete`)
   rewrite(ctx, id, r => {
     // The legacy reading (incomplete, nothing counted, no list) names every counted session
@@ -884,11 +900,12 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
       r['cost_incomplete'] = true
     } else {
       r['unpriced'] = others
-      r['cost_usd'] = asNumber(or(r['cost_usd'], 0)) + usd
+      r['cost_usd'] = asNumber(or(r['cost_usd'], 0)) + usd - asNumber(before)
       r['cost_incomplete'] = others.length > 0
+      r['session_usd'] = { ...(r['session_usd'] as Record<string, unknown> | undefined), [session]: usd }
     }
   })
-  say(ctx, `cost: row ${id} +${text(usd)} (session ${session})`)
+  say(ctx, `cost: row ${id} +${text(usd === null ? null : usd - asNumber(before))} (session ${session})`)
   noteLink(ctx, 'orchestrator.dispatch.cost', id, { session })
 }
 
@@ -898,6 +915,9 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
 const PROOF = /\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi
 const NO_OCCURRENCE = /\b(?:0|no|zero|zéro|aucune?)\s+(?:new\s+|nouvelle\s+)?occurrences?\b|faute d['’]occurrence|\bno recurrence\b|\bnot seen again\b/i
 const DETECTOR = /\bdetector:\s*\S/i
+
+// What `proof` takes: the dated line guardProof and the auditor's detector read, then what was seen.
+const PROOF_LINE = /^proof [A-Za-z0-9_-]+ \d{4}-\d{2}-\d{2}.*?: \S/i
 
 /** A row's words and the ones the command adds to them. */
 const withNote = (row: Row, words = ''): string => `${typeof row['note'] === 'string' ? row['note'] : ''}\n${words}`
@@ -1192,6 +1212,15 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'cost') return cost(ctx, id, args)
   if (cmd === 'facts') return facts(ctx, id, args)
   if (cmd === 'close') return close(ctx, id, args)
+  // proof: added to the note of a row open or closed, a merged fix being proved after its close too.
+  if (cmd === 'proof') {
+    const line = (args[0] ?? '').replace(/\s+/g, ' ').trim()
+    if (args.length !== 1 || !PROOF_LINE.test(line)) die(ctx, 'proof: give one argument, `proof <machine> <UTC date>: <what was seen>`')
+    guardOccurrence(ctx, line)
+    return rewrite(ctx, id, row => {
+      row['note'] = typeof row['note'] === 'string' && row['note'] !== '' ? `${row['note']} | ${line}` : line
+    })
+  }
   // blocker and note change an open row: what it waits on, and the judgment a successor needs on it.
   if (cmd === 'blocker' || cmd === 'note') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `${cmd}: row ${id} is not open`)
@@ -1208,11 +1237,21 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
       else row[cmd] = value
     })
   }
-  // agent: the session working the open row, a fact the launcher writes at the spawn of its brief's row.
+  // agent: the session working the open row, a fact the launcher writes at the spawn of its brief's row; `"" <name>` takes
+  // that name off the row if it still holds it (the module's close of a finished worker), and prints `kept` when it does not.
   if (cmd === 'agent') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `agent: row ${id} is not open`)
     if (truthy(rowOf(ctx, id)['deferred'])) die(ctx, `agent: row ${id} is deferred: undefer it first`)
     const name = args[0] ?? ''
+    if (name === '' && args.length === 2) {
+      let kept = false
+      rewrite(ctx, id, row => {
+        if (isAgent(row['agent'], args[1] ?? '')) delete row['agent']
+        else kept = true
+      })
+      if (kept) say(ctx, `kept: row ${id} does not name ${args[1]}`)
+      return
+    }
     if (args.length !== 1 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
     // The dispatch is the first session put on the row: its spend replaces the one read at `open`.
     const spend = rowOf(ctx, id)['agent'] === undefined ? spendOf(ctx) : undefined

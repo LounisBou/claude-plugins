@@ -1,25 +1,29 @@
 // hooks/resting.ts
 // The launched sessions of this machine that are not working (restingSessions), and what the module does with each: by
 // code, with no brief, row or pull request needed. Read every RESTING_TICK_MS by each orchestrator and the coordinator.
-// One of an orchestrator's own chain is told to it, which sends its next step or closes it. One no live orchestrator
+// One of an orchestrator's own chain is told to it, which sends its next step or closes it; one done on a merged pull
+// request, with none of its own still open, is closed instead, its other rows released and said. One no live orchestrator
 // holds is closed when its last turn ended on done and the close's facts allow it (close-agent.ts), else the operator is
 // told, with the command that closes it. Each rest is acted on once for the one it was told to, by whichever session
 // claims it first. A reading that cannot be made whole judges nothing.
 import { parseChain } from '../core/chain-entries.ts'
 import { launcherOf } from '../core/orchestration.ts'
-import { untilOf } from '../core/pr-ledger.ts'
+import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { IDLE_MS } from './auditor-causes.ts'
-import { closeAgent, closeFacts } from './close-agent.ts'
-import { messageOf, type FsEntry, type Host, type On } from './host.ts'
-import { HANDED_MS } from './ledger.ts'
-import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
+import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
+import { messageOf, type Host, type On } from './host.ts'
+import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
+import { configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
+import { readPrFile } from './pr-file.ts'
+import { releasedText } from './ready-agent.ts'
 import { chainOwnerTty } from './relay.ts'
+import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
-import { waitDeadline } from './stop-gate.ts'
+import { orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
 import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, restedKey, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
-import { readOr } from './unattended.ts'
+import { entriesOf, listedText, presentText, readOr, wholeRecords } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Reads = Host<'env' | 'fs' | 'process'>
@@ -32,25 +36,8 @@ export const RESTING_RETRY_MS = 60_000
 export type Resting = {
   session: string; name: string; tty: string; since: number; waiting: NonNullable<WaitRecord['waiting']> | null
   orchestrator: { session: string; name: string } | null
-}
-
-// The entries of a directory, none when it is not there; any other failure throws.
-async function entriesOf($: Reads, dir: string): Promise<readonly FsEntry[]> {
-  try {
-    return await $.fs.list(dir)
-  } catch (err) {
-    if (/ENOENT/.test(messageOf(err))) return []
-    throw new Error(`nothing judged, ${dir} unread: ${messageOf(err)}`)
-  }
-}
-
-// The text of a file its directory listed; a read that fails throws.
-async function listedText($: Reads, path: string): Promise<string> {
-  try {
-    return String(await $.fs.read(path))
-  } catch (err) {
-    throw new Error(`nothing judged, ${path} unread: ${messageOf(err)}`)
-  }
+  /** Set once its delivery is recorded (relay.ts deliveredHead): `unanswered`, the delivery's instant until its orchestrator answers it. */
+  delivered: { head: string; unanswered: string | null } | null
 }
 
 // The chains, which say who holds a session and which one is resident: one unread, or a text that is no chain, throws.
@@ -83,13 +70,13 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
 }
 
 /*
- * The launched sessions (role worker) of this machine that have not been working for IDLE_MS: its host idle, or in no
+ * The launched sessions (role worker) of this machine that have not been working for `idleMs`: its host idle, or in no
  * turn (a background shell alive) while its wait file says it delivered, or waits on background work or a merge. Left
  * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`, or a status
  * line's deadline), one spawned resident, and one a succession is handing over. Throws when the rows or the chains
  * cannot be read whole.
  */
-export async function restingSessions($: Reads, now: number): Promise<Resting[]> {
+export async function restingSessions($: Reads, now: number, idleMs: number = IDLE_MS): Promise<Resting[]> {
   const rows = await liveRows($, now)
   const chains = await chainsOf($)
   const resident = new Set(chains.flatMap(chain => parseChain(chain.text).filter(entry => entry.resident).map(entry => entry.tty)))
@@ -105,7 +92,7 @@ export async function restingSessions($: Reads, now: number): Promise<Resting[]>
   for (const [session, row] of rows) {
     if (row.role !== 'worker' || !row.name || !row.tty || !row.pid || resident.has(row.tty)) continue
     const record = hostRecordOf(await readOr($, `${row.config || await configDir($)}/sessions/${row.pid}.json`))
-    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy' || now - record.since < IDLE_MS) continue
+    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy' || now - record.since < idleMs) continue
     const wait = parseWaitRecord(await readOr($, `${store}/${waitKey(session)}`))
     const waiting = wait?.waiting ?? null
     if (record.status !== 'idle' && waiting !== 'waiting' && waiting !== 'delivered') continue
@@ -114,7 +101,8 @@ export async function restingSessions($: Reads, now: number): Promise<Resting[]>
     const held = owner === null ? undefined : orchestrators.get(owner)
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
-    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null })
+    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null,
+      delivered: waiting === 'delivered' && wait?.delivered_head ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null })
   }
   return found
 }
@@ -136,6 +124,39 @@ async function giveBack($: Held, claims: readonly string[]): Promise<void> {
   if (claims.length === 0) return
   const done = await $.process.run(['rm', '-f', ...claims], { timeoutMs: 5000 }).catch(() => null)
   if (done?.exitCode !== 0) await logLine($, 'resting', `claims not given back: ${claims.join(', ')}`)
+}
+
+/*
+ * Closes a worker this orchestrator holds that is done with a merged pull request: its wait `delivered`, a pull request
+ * of its own read merged (one its line names, or the head it delivered), none of its own still open, and the close's
+ * facts allow it. Its other rows are released. The line that says it, or null: it stays, told as any resting one.
+ */
+async function closeMerged($: Held, one: Resting, self: string): Promise<string | null> {
+  if (one.waiting !== 'delivered' || one.orchestrator === null) return null
+  const prompts = `${await stateDir($)}/prompts`
+  const files = (await entriesOf($, prompts)).map(entry => entry.name)
+  // A review session is closed at its verdict (review-close.ts), which puts its cost on a row.
+  if (await readingOfAgent(one.name, prompts, files, path => presentText($, path)) !== null) return null
+  const records = await wholeRecords($, self, orchestrationOf(one.orchestrator.name))
+  const file = await readPrFile($)
+  const states = new Map((file?.prs ?? []).map(pr => [prKey(pr.repo, pr.pr), pr.state]))
+  const delivered = (file?.prs ?? []).filter(pr => pr.sha === one.delivered?.head).map(pr => pr.state)
+  // Every line it worked, whatever its status.
+  const named = records.flatMap(record => record.lines).filter(line => everyAgentOf(line).includes(one.name)).map(line => states.get(prKey(line.repo, line.pr)))
+  const own = [...named, ...delivered]
+  // One the file does not hold is not known to have ended: it keeps the worker.
+  if (!own.includes('MERGED') || own.some(state => state !== 'MERGED' && state !== 'CLOSED')) return null
+  const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records) }
+  if ((await closeFacts($, target)).kind !== 'close') return null
+  const rows = await releasableRows($, one.name, records)
+  const done = await closeAgent($, target)
+  if (!done.closed) {
+    await logLine($, 'resting', `${one.name} not closed on its merged pull request: ${done.why ?? 'no reason given'}`)
+    return null
+  }
+  const { released, failed } = await releaseRows($, one.name, rows)
+  const said = [released.length > 0 ? releasedText(released.map(rowName)) : null, failed, done.why].filter((part): part is string => part !== null)
+  return `[module] ${one.name} (${one.tty}, session ${one.session}) was done on a merged pull request and is closed (resumable within the hour)${said.map(part => `; ${part}`).join('')}.`
 }
 
 // What is told of one resting session, held by this orchestrator or by none, or null when the module closed it.
@@ -163,6 +184,9 @@ async function push($: Held, line: string): Promise<void> {
   }
 }
 
+// The lines of closes whose prompt was not taken, by session: the worker they name is gone, so no later reading says them.
+const unsaid = new Map<string, string[]>()
+
 /** One reading, and how long until the next. One that fails or whose line is dropped gives its claims back. */
 export async function restingTick($: Held, now: number = Date.now()): Promise<number> {
   const self = await $.session.id()
@@ -172,10 +196,18 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
   if (pid && hostRecordOf(await readOr($, `${await configDir($)}/sessions/${pid}.json`))?.status === 'busy') return RESTING_RETRY_MS
   const claims: string[] = []
   const told: { one: Resting; line: string }[] = []
+  const closedLines: string[] = [...unsaid.get(self) ?? []]
   const said = (one: Resting, what: string) => logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) ${what}`)
   try {
     for (const one of await restingSessions($, now)) {
       if (one.orchestrator !== null && one.orchestrator.session !== self) continue
+      // Judged at every reading, claimed or not: its pull request may be merged long after the rest was told.
+      const closed = await closeMerged($, one, self).catch(async err => { await said(one, `not judged for a merged close: ${messageOf(err)}`); return null })
+      if (closed !== null) {
+        closedLines.push(closed)
+        await said(one, 'closed')
+        continue
+      }
       const path = `${store}/${restedKey(one.session)}`
       if (!await claim($, path, `${one.since} ${one.orchestrator?.session ?? 'operator'}`)) continue
       claims.push(path)
@@ -186,13 +218,15 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
         await said(one, 'closed')
       }
     }
-    if (told.length === 0) return RESTING_TICK_MS
-    const taken: unknown = await $.prompt.submit({ text: told.map(({ line }) => line).join('\n') })
+    if (told.length === 0 && closedLines.length === 0) return RESTING_TICK_MS
+    const taken: unknown = await $.prompt.submit({ text: [...closedLines, ...told.map(({ line }) => line)].join('\n') })
     if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the line: ${String(taken.drop)}`)
   } catch (err) {
+    if (closedLines.length > 0) unsaid.set(self, closedLines)
     await giveBack($, claims)
     throw err
   }
+  unsaid.delete(self)
   for (const { one, line } of told) {
     await said(one, one.orchestrator === null ? 'told to the operator' : 'told to its orchestrator')
     if (one.orchestrator === null) await push($, line)
@@ -224,7 +258,9 @@ async function armSupervisor($: Held, memory: Arming): Promise<void> {
   try {
     const sessionId = await $.session.id()
     const role = memory.armed?.sessionId === sessionId ? null : await sessionRole($, sessionId)
-    if (role === 'orchestrator' || role === 'coordinator') arm($, memory, sessionId, RESTING_TICK_MS)
+    if (role !== 'orchestrator' && role !== 'coordinator') return
+    arm($, memory, sessionId, RESTING_TICK_MS)
+    await logLine($, 'resting', `armed for session ${sessionId}, next reading due ${new Date(Date.now() + RESTING_TICK_MS).toISOString()}`)
   } catch (err) {
     await logLine($, 'resting', `not armed: ${messageOf(err)}`)
   }

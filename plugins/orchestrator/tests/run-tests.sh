@@ -8547,6 +8547,15 @@ if command -v tmux >/dev/null 2>&1; then
   i=0; while [ "$(hserver)" = up ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
   sleep 0.5
   check "closing the tab ends the server and every window it held" "down|0" "$(hserver)|$(hpanes)"
+  # Seen 2026-12-02: each home server of a proof run on mini-tech2 opened, then closed, a view tab on the
+  # operator's screen. One launched with ORCHESTRATOR_NO_VIEW carries @no-view, which remote-view.ts reads.
+  for nv in 1 ""; do
+    ORCHESTRATOR_NO_VIEW="$nv" ORCHESTRATOR_TMUX="$(command -v tmux)" ipy "ia.make_home('suite-noview$nv-$$', 'Orch: x', '$WORK', 'sleep $HMARK', 'suite')" >/dev/null 2>&1
+  done
+  check "a home server launched for a proof is marked so, and no other is" "on|" \
+    "$(env -u TMUX tmux -L "suite-noview1-$$" show-options -sqv @no-view 2>/dev/null)|$(env -u TMUX tmux -L "suite-noview-$$" show-options -sqv @no-view 2>/dev/null)"
+  env -u TMUX tmux -L "suite-noview1-$$" kill-server 2>/dev/null
+  env -u TMUX tmux -L "suite-noview-$$" kill-server 2>/dev/null
   hsrv kill-server 2>/dev/null
   # Why the arm waits for the client: an owner that never attached would never leave, so an arm
   # with no tab of this machine is refused, and the server left as it was.
@@ -9149,6 +9158,11 @@ def prompt_lines(self, tty):
     return ['─' * 40, '❯\u00a0' + text, '─' * 40]
 ia.ItermTerminal.prompt_lines = prompt_lines
 ia.INPUT_POLL = 0
+# A cost writer of the case's own, and its bound.
+if os.environ.get('ROW_COST'):
+    ia.ROW_COST = os.environ['ROW_COST']
+if os.environ.get('ROW_COST_TIMEOUT'):
+    ia.ROW_COST_TIMEOUT = float(os.environ['ROW_COST_TIMEOUT'])
 # A process table that cannot be read: nothing, or with `strict` the failure.
 if os.environ.get('PS_FAIL'):
     def failing(t, strict=False):
@@ -9159,7 +9173,9 @@ if os.environ.get('PS_FAIL'):
     ia.host_cli_on = lambda t: None
 ia.wait_gone = lambda t, timeout=None: '4242' if mode == 'survivor' else None
 ia.served_by = (lambda *a, **k: open(table, 'w').close()) if mode == 'vanish' else (lambda *a, **k: None)
-ia.cmd_spawn = lambda argv, pair_from='', old_tty='', made=None: None
+# ROTATE_DIR: a rotation whose stubbed spawn stands, so that it reaches the close of the old session.
+made_by_spawn = {'tty': '/dev/ttys902'} if os.environ.get('ROTATE_DIR') else None
+ia.cmd_spawn = lambda argv, pair_from='', old_tty='', made=None: made_by_spawn
 # The pre-check reads the tab's title: it holds the rotation's words, so the close is reached.
 ia.session_title = lambda tty, what='close': 'T'
 # No host identity: the close's proof is wait_gone's, stubbed above, and no real pid is read.
@@ -9183,7 +9199,7 @@ code = 0
 try:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         if mode == 'rotate':
-            ia.cmd_rotate(ia.args_from_line('rotate', ['--old-tty', tty, '--dir', '/x', '--title', 'T', '--tier', 'light']))
+            ia.cmd_rotate(ia.args_from_line('rotate', ['--old-tty', tty, '--dir', os.environ.get('ROTATE_DIR') or '/x', '--title', 'T', '--tier', 'light'] + (['--prompt', 'p'] if made_by_spawn else [])))
         else:
             ia.cmd_close(ia.args_from_line('close', ['--tty', tty] + sys.argv[3:]))
 except SystemExit as e:
@@ -9193,6 +9209,60 @@ print('OUT:' + out.getvalue().strip())
 print('ERR:' + err.getvalue().strip())
 PYEOF
 cprobe() { "$py" "$WORK/close_probe.py" "$ROOT/skills/iterm-agents/scripts" "$@"; }
+
+# The cost of a worker's session goes on the row its brief names once its close is proved, a rotation's included.
+CC="$WORK/close-cost"; mkdir -p "$CC/cfg/sessions" "$CC/state/routing" "$CC/briefs"
+cp "$ROOT/tests/fixtures/routing/prices.json" "$CC/state/routing/prices.json"
+printf 'You are the implementer of row 1 of the dispatch record.\n' > "$CC/briefs/phase.md"
+# $1 the closed session's id, then the probe's words.
+costprobe() { printf '{"sessionId":"%s","name":"Work: cost probe"}\n' "$1" > "$CC/cfg/sessions/4242.json"; shift
+  printf '{"id":1,"state":"open","rounds":0}\n' > "$CC/briefs/dispatch-record.jsonl"; : > "$CT_TABLE"
+  CLAUDE_CONFIG_DIR="$CC/cfg" ORCHESTRATOR_STATE_DIR="$CC/state" ORCHESTRATOR_PROJECTS_DIR="$ROOT/tests/fixtures/routing/projects" \
+    ORCHESTRATOR_HOST_ENV="${HOSTENV-[\"ORCHESTRATOR_BRIEF=$CC/briefs/phase.md\"]}" ORCHESTRATOR_MODULE_DIR="$CC/module" ROTATE_DIR="$CC" cprobe "$@"; }
+costrow() { jq -r '[((.cost_usd // 0)*10000|round/10000|tostring), ((.sessions // [])|join(","))]|join("|")' "$CC/briefs/dispatch-record.jsonl"; }
+for mode in close rotate; do
+  res=$(costprobe s-1 "$mode")
+  check "a proved close writes the worker's cost on the row its brief names ($mode)" "exit=0|0.1701|s-1" \
+    "$(printf '%s\n' "$res" | head -1)|$(costrow)"
+done
+res=$(costprobe s-404 close)
+check "a cost that cannot be written warns and leaves the close done" "exit=0|closed 1 session on /dev/ttys901|0||1" \
+  "$(printf '%s\n' "$res" | head -1)|$(field "$res" OUT)|$(costrow)|$(printf '%s\n' "$res" | grep -c 'close: warning: the cost of Work: cost probe (session s-404) is not written on row 1: ')"
+printf 'process.exit(3)\n' > "$CC/exits.mjs"
+res=$(ROW_COST="$CC/exits.mjs" costprobe s-1 close)
+check "a cost writer that exits in error warns and leaves the close done" "exit=0|closed 1 session on /dev/ttys901|1" \
+  "$(printf '%s\n' "$res" | head -1)|$(field "$res" OUT)|$(printf '%s\n' "$res" | grep -c 'close: warning: the cost of Work: cost probe (session s-1) is not written: exits.mjs exited 3')"
+res=$(ROW_COST_TIMEOUT=0.001 costprobe s-1 close)
+check "a cost writer past its bound warns and leaves the close done" "exit=0|closed 1 session on /dev/ttys901|1" \
+  "$(printf '%s\n' "$res" | head -1)|$(field "$res" OUT)|$(printf '%s\n' "$res" | grep -c 'close: warning: the cost of Work: cost probe (session s-1) is not written: .*timed out')"
+# A resumed worker's host exports no brief: the one its session started on is in its measure file.
+mkdir -p "$CC/module/measure"
+printf '{"version":1,"context_tokens":1,"context_window":2,"context_percent":50,"model":"m","updated_at":"2026-12-02T00:00:00.000Z","start":{"tokens":1,"at":"2026-12-02T00:00:00.000Z","brief":"%s","brief_bytes":1}}\n' "$CC/briefs/phase.md" > "$CC/module/measure/s-1.json"
+res=$(HOSTENV='[]' costprobe s-1 close)
+check "the close of a resumed worker writes its cost on the row its session started on" "exit=0|0.1701|s-1" \
+  "$(printf '%s\n' "$res" | head -1)|$(costrow)"
+# A home ended with its workers writes each one's cost.
+cat > "$CC/home_probe.py" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import iterm_agent as ia
+panes = [('0', '/dev/ttys910'), ('1', '/dev/ttys911'), ('2', '/dev/ttys912')]
+ia.refuse_home_title = lambda *a, **k: None
+ia.window0_session = lambda *a, **k: (panes, 'w0')
+ia.home_auditors = lambda *a, **k: []
+ia.end_home = lambda *a, **k: ('w0', [tty for _, tty in panes])
+ia.trace_home = lambda *a, **k: None
+ia.ITERM = type('Gone', (), dict(find=lambda self, tty: None))()
+ia.cli_pid_on_tty = dict(zip([tty for _, tty in panes], ['4240', '4242', '4243'])).get
+ia.close_home_tab('/dev/ttys901', 'orch-probe', 'Orch: x', (panes, ''), end_agents=True)
+PYEOF
+printf '{"sessionId":"s-1","name":"Work: one"}\n' > "$CC/cfg/sessions/4242.json"
+printf '{"sessionId":"s-2","name":"Work: two"}\n' > "$CC/cfg/sessions/4243.json"
+printf '{"id":1,"state":"open","rounds":0}\n' > "$CC/briefs/dispatch-record.jsonl"
+res=$(CLAUDE_CONFIG_DIR="$CC/cfg" ORCHESTRATOR_STATE_DIR="$CC/state" ORCHESTRATOR_PROJECTS_DIR="$ROOT/tests/fixtures/routing/projects" \
+  ORCHESTRATOR_HOST_ENV="[\"ORCHESTRATOR_BRIEF=$CC/briefs/phase.md\"]" "$py" "$CC/home_probe.py" "$ROOT/skills/iterm-agents/scripts" 2>&1)
+check "a home ended with its workers writes each worker's cost" "closed 1 session on /dev/ttys901|s-1,s-2" \
+  "$(printf '%s\n' "$res" | grep '^closed ')|$(jq -r '(.sessions // [])|join(",")' "$CC/briefs/dispatch-record.jsonl")"
 
 CL=$(mkclone "$WCSRC" cl-a feat/cl-a); HCL=$(scratch "$CL"); printf '/dev/ttys901 %s\n' "$CL" > "$CT_TABLE"
 res=$(cprobe close)

@@ -28,7 +28,7 @@ import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, 
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { commandsDirOf, isBare, isOwnCopy } from './short-names.ts'
 import {
-  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
+  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
   confirmsTakeover,
 } from './relay.ts'
@@ -453,7 +453,7 @@ export function parseSessionRow(text: string): SessionRow | null {
 // `unanswered` is the instant of an agent's delivery its orchestrator has not answered, null once it has:
 // no later turn takes it away (succession-quiet.ts reads it).
 // `overdue_sent` holds the words of the wait whose passed deadline was sent to the orchestrator (wait-deadline.ts).
-export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null; unanswered?: string | null; overdue_sent?: string | null }
+export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null; unanswered?: string | null; overdue_sent?: string | null; delivered_head?: string | null }
 
 export function waitKey(id: string): string {
   return `waits/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
@@ -545,6 +545,7 @@ function waitRecordOf(read: unknown): WaitRecord | null {
     ...kept('relayed_id', isTextOrNull),
     ...kept('unanswered', isTextOrNull),
     ...kept('overdue_sent', isTextOrNull),
+    ...kept('delivered_head', isTextOrNull),
   }
 }
 
@@ -3208,9 +3209,11 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
    */
   const checkout = wait?.kind === 'delivered' ? await $.session.root().then(root => root || $.session.cwd()).catch(() => '') : ''
   if (wait?.kind === 'delivered' && !checkout) await logLine($, 'supervision', `relay: ${name}'s checkout is unread: its delivery goes without facts`)
-  const facts = checkout
-    ? factsLine(await readDeliveryFacts((argv, timeoutMs) => $.process.run(argv, { timeoutMs: timeoutMs ?? FACTS_BOUND_MS, cwd: checkout }), whole, keptGate($)))
+  const read = checkout
+    ? await readDeliveryFacts((argv, timeoutMs) => $.process.run(argv, { timeoutMs: timeoutMs ?? FACTS_BOUND_MS, cwd: checkout }), whole, keptGate($))
     : null
+  const facts = read && factsLine(read)
+  const head = read && deliveredHead(read)
   const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts) : noStatusText(name, context, answer)
   // Checked and taken with no wait between: two tries of one state never both send it. One that
   // finds it being sent tries again later; one that finds it delivered since it started sends nothing.
@@ -3220,7 +3223,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   let sent: Awaited<ReturnType<typeof $.session.send>>
   try {
     sent = await $.session.send({ to, text })
-    if (sent?.isDelivered) await markRelayed($, sessionId, patch ?? before ?? {}, key, name, pid, held)
+    if (sent?.isDelivered) await markRelayed($, sessionId, { ...(patch ?? before), ...(head ? { delivered_head: head } : {}) }, key, name, pid, held)
   } finally {
     relayMemory.sending.delete(key)
   }
@@ -3574,7 +3577,7 @@ function successorPid(successor: LearntSuccessor): string | null {
   return successor.from?.match(/\/(\d+)\.sock$/)?.[1] ?? null
 }
 
-async function readSuccessor($: Host<'env' | 'fs'>, sessionId: string): Promise<LearntSuccessor | null> {
+export async function readSuccessor($: Host<'env' | 'fs'>, sessionId: string): Promise<LearntSuccessor | null> {
   return parseSuccessor(String(await $.fs.read(`${await storeOf($)}/${successorKey(sessionId)}`).catch(() => '')))
 }
 

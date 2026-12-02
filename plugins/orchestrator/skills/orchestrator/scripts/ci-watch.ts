@@ -8,12 +8,13 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setting, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
-import { writeAtomic } from '../../../core/store.ts'
+import { readText, writeAtomic } from '../../../core/store.ts'
 import { ENV } from '../../../core/env.ts'
 import { gateArgv, parseGate, type GateCheck, type GateCi } from '../../../core/ci-gate.ts'
 import { FORGE } from '../../../core/forge-status.ts'
 import { locatePlugin, NotInstalled } from '../../../core/locate.ts'
-import { CI_GATE_DIR, ciGatePath, CI_WATCH_DIR, ciWatchLogPath } from '../../../core/orchestration.ts'
+import { CI_GATE_DIR, ciGatePath, CI_WATCH_DIR, ciWatchLogPath, recordsRegistryPath } from '../../../core/orchestration.ts'
+import { ledgerLines } from '../../../core/pr-ledger.ts'
 import { isEntry, openLog, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import { auditRun, fullHead, scriptJournal, writeAudit, type Journal } from './lib/audit.ts'
 
@@ -192,7 +193,7 @@ export function countBucket(checks: readonly GateCheck[], bucket: string, names?
 }
 
 export interface Deps {
-  /** Runs `gh` and `python3`. */
+  /** Runs `gh`, `git` and `python3`. */
   readonly run: Run
   readonly io: Io
   readonly sleep: (seconds: number) => Promise<void>
@@ -204,6 +205,15 @@ export interface Deps {
   readonly gate: (repo: string, pr: string) => Promise<Ran>
   /** Takes the watch's start and end for the audit trail (lib/audit.ts); none, nothing is written. */
   readonly journal?: Journal
+}
+
+/** The one repository the ledgers of this session's records hold `options.pr` on; undefined for none, or several. */
+function recordedRepo({ stateDir, session, pr }: Options): string | undefined {
+  if (session === undefined) return undefined
+  const records = (readText(recordsRegistryPath(stateDir, session)) ?? '').split('\n').filter(path => path !== '')
+  const lines = records.flatMap(path => ledgerLines(readText(path) ?? '')).filter(line => String(line.pr) === pr)
+  const repos = new Map(lines.map(line => [line.repo.toLowerCase(), line.repo]))
+  return repos.size === 1 ? [...repos.values()][0] : undefined
 }
 
 /** One watch of `options.pr`; resolves to the line it says and its exit code. */
@@ -398,6 +408,10 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
     const here = await deps.run(['gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { stderr: 'pipe' })
     const advice = 'pass --repo <owner/repo>'
     const why = firstLine(here.stderr)
+    // Outside any clone (the orchestrator's briefs directory), its records name the repository: watched as if
+    // named. git's exit code tells it, its words being in the operator's language.
+    const recorded = here.status === 0 ? undefined : recordedRepo(options)
+    if (recorded !== undefined && (await deps.run(['git', 'rev-parse', '--git-dir'], { stderr: 'pipe' })).status !== 0) return watch({ ...options, repo: recorded }, deps)
     if (here.status !== 0 && why !== '') throw unread(who, `gh repo view failed: ${why}: ${advice}`)
     resolved = here.status === 0 ? chomp(here.stdout) : ''
     if (resolved === '') throw unread(who, `this directory is not a clone of the repository: ${advice}`)

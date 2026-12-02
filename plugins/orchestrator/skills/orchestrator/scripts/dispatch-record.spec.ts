@@ -7,6 +7,7 @@ import { countShots, groupBy, keyOf, main, nextId, openLine, order, parseId, par
 import type { Ran } from './lib/process.ts'
 import { scriptJournal } from './lib/audit.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
+import { proofFindings } from '../../../hooks/auditor-causes.ts'
 
 let dir = ''
 // The real path: the script resolves its record's, and macOS's temporary directory is a link.
@@ -266,8 +267,38 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
   assert.equal(Object.hasOwn(rows()[1] ?? {}, 'agent'), false)
   assert.equal(await cli(['agent', r, '2', 'Agent: a']), '1||ERROR: agent: row 2 is deferred: undefer it first\n')
   await cli(['undefer', r, '2'])
+  // `"" <name>` releases the row from that worker only: the module's close of a finished one that still named it.
+  await cli(['agent', r, '2', 'Work: two'])
+  assert.equal(await cli(['agent', r, '2', '', 'Work: other']), '0|kept: row 2 does not name Work: other\n|')
+  assert.equal(rows()[1]?.['agent'], 'Work: two')
+  assert.equal(await cli(['agent', r, '2', '', 'Work: two']), '0||')
+  assert.equal(Object.hasOwn(rows()[1] ?? {}, 'agent'), false)
+  assert.match(await cli(['agent', r, '2', '']), /agent: give the session's name/)
   await cli(['close', r, '2', '--verdict', 'done'])
   assert.equal(await cli(['agent', r, '2', 'Agent: a']), '1||ERROR: agent: row 2 is not open\n')
+})
+
+test('proof: a closed row takes its dated line per machine, and the detector then stays silent on it', async () => {
+  await withGoals()
+  const r = rec()
+  await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'one'])
+  await cli(['note', r, '1', 'carried'])
+  await cli(['close', r, '1', '--verdict', 'done'])
+  // A row closed before the close asked its proofs: written under the guard's feet.
+  writeFileSync(r, readFileSync(r, 'utf8').replace('carried', 'acme/app#12 merged'))
+  const missing = (): number => proofFindings([readFileSync(r, 'utf8')], ['mac', 'server'], Date.parse('2026-11-08T11:00:00Z')).length
+  assert.equal(missing(), 1)
+  assert.equal(await cli(['proof', r, '1', 'proof mac 2026-11-08T10:00Z: the watch said green']), '0||')
+  assert.equal(missing(), 1)
+  assert.equal(await cli(['proof', r, '1', 'proof server 2026-11-08: not concerned —\n  no auditor there']), '0||')
+  assert.equal(missing(), 0)
+  assert.equal(rows()[0]?.['note'], 'acme/app#12 merged | proof mac 2026-11-08T10:00Z: the watch said green | proof server 2026-11-08: not concerned — no auditor there')
+  // An open row with no note takes it too; what is no dated proof line is refused, and so is a claim of no occurrence with no detector.
+  await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'two'])
+  assert.equal(await cli(['proof', r, '2', 'proof mac 2026-11-08: seen']), '0||')
+  assert.equal(rows()[1]?.['note'], 'proof mac 2026-11-08: seen')
+  for (const bad of [['proof mac: seen'], ['proof mac 2026-11-08:'], ['seen on mac'], []]) assert.match(await cli(['proof', r, '2', ...bad]), /^1\|\|ERROR: proof: give one argument/)
+  assert.match(await cli(['proof', r, '2', 'proof mac 2026-11-08: 0 occurrence']), /claim no occurrence/)
 })
 
 test('blocker: the moment (until, an existing ISO UTC time) and the measure (free words) are accepted by open and blocker, the rest refused', async () => {
@@ -449,6 +480,27 @@ test('cost: measured, counted once, recounted when priced, named on a legacy row
   assert.deepEqual([rows()[1]?.['cost_usd'], rows()[1]?.['unpriced'], rows()[1]?.['cost_incomplete']], [1, [], false])
   assert.ok(later.calls.includes('python3 /p/routing.py cost --session a --json'))
   assert.equal(await cli(['cost', r, '1', '--bogus'], later), '1||ERROR: cost: unknown option --bogus\n')
+})
+
+test('cost: a session one row of the record counts is not counted on another', async () => {
+  await withGoals()
+  const r = rec()
+  await cli(['open', r, '--class', 'c', '--model', 'm'])
+  await cli(['open', r, '--class', 'c', '--model', 'm'])
+  await cli(['cost', r, '1', '--session', 'a'])
+  assert.equal(await cli(['cost', r, '2', '--session', 'a']), '0||WARNING: cost: session a is already counted on row 1, not counted again on row 2\n')
+  assert.deepEqual(rows().map(row => [row['cost_usd'], row['sessions']]), [[0.5, ['a']], [0, []]])
+})
+
+test('cost: a session counted again after it grew, a resumed one, adds the difference alone', async () => {
+  await withGoals()
+  const r = rec()
+  await cli(['open', r, '--class', 'c', '--model', 'm'])
+  await cli(['cost', r, '1', '--session', 'a'], deps({}, { cost: () => ok('{"cost_usd": 0.5}') }))
+  const grown = deps({}, { cost: () => ok('{"cost_usd": 0.75}') })
+  assert.equal(await cli(['cost', r, '1', '--session', 'a'], grown), '0|cost: row 1 +0.25 (session a)\n|')
+  assert.match(await cli(['cost', r, '1', '--session', 'a'], grown), /^0\|\|WARNING: cost: session a is already counted on row 1/)
+  assert.deepEqual([rows()[0]?.['cost_usd'], rows()[0]?.['sessions'], rows()[0]?.['cost_incomplete']], [0.75, ['a'], false])
 })
 
 test('summary: the statistics and the open rows, or one reading of them', async () => {

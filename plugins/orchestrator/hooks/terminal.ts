@@ -59,9 +59,18 @@ const ANCHOR_LINES = 12
 export const OPENED = 'Terminal opened right of this session, in its directory, on its machine. Drag the border to resize it; `exit` closes it and leaves the session. What is typed and printed there is sent to this session.'
 
 // The pane right of the session's own, started in that pane's directory (tmux expands the format);
-// its id is printed.
-export function splitArgv(bin: string, target: TabTarget): string[] {
-  return [bin, '-S', target.socket, 'split-window', '-h', '-t', target.pane, '-c', '#{pane_current_path}', '-P', '-F', '#{pane_id}']
+// its id is printed. `env`: the `NAME=value` the pane's shell starts with.
+export function splitArgv(bin: string, target: TabTarget, env: readonly string[] = []): string[] {
+  return [bin, '-S', target.socket, 'split-window', '-h', '-t', target.pane, ...env.flatMap(one => ['-e', one]), '-c', '#{pane_current_path}', '-P', '-F', '#{pane_id}']
+}
+
+// What a zsh pane starts with: ZDOTDIR on the plugin's setup, whose .zshenv gives the operator's
+// own back, reads their files and, after them, takes the arrows back from zsh-autocomplete. Their
+// files are not edited; another shell starts as before.
+async function paneEnv($: Held): Promise<string[]> {
+  if (!/(?:^|\/)zsh$/.test((await $.env.get('SHELL')) ?? '')) return []
+  const own = await $.env.get('ZDOTDIR')
+  return [`ZDOTDIR=${$.plugin.root}/shell/terminal-zsh`, ...(own ? [`ORCH_TERMINAL_ZDOTDIR=${own}`] : [])]
 }
 
 export function markArgv(bin: string, target: TabTarget, pane: string): string[] {
@@ -295,7 +304,7 @@ async function open($: Held): Promise<string> {
   const target = targetOf(await $.env.get('TMUX'), await $.env.get('TMUX_PANE'))
   if (target) {
     const bin = (await $.env.get('ORCHESTRATOR_TMUX')) || 'tmux'
-    const done = await $.process.run(splitArgv(bin, target), { timeoutMs: TMUX_TIMEOUT_MS })
+    const done = await $.process.run(splitArgv(bin, target, await paneEnv($)), { timeoutMs: TMUX_TIMEOUT_MS })
     const pane = lastLine(done.stdout)
     if (done.exitCode !== 0 || !/^%\d+$/.test(pane)) return `No terminal opened: tmux refused the pane (${lastLine(done.stderr) || `exit ${done.exitCode}`}).`
     await $.process.run(markArgv(bin, target, pane), { timeoutMs: TMUX_TIMEOUT_MS })

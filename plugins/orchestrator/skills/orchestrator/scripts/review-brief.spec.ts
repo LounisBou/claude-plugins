@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { main, parseArgs, placeholdersOf, TEMPLATE, USAGE } from './review-brief.ts'
 import { parseLensDescription } from '../../../core/lens.ts'
-import { isRound, readingOf } from '../../../hooks/review-reading.ts'
+import { costRowOf, isRound, readingOf } from '../../../hooks/review-reading.ts'
+import { rowOfBrief } from '../../../hooks/row-owner.ts'
 
 let dir = ''
 const savedMap = process.env['ORCHESTRATOR_MODELS_MAP']
@@ -24,7 +25,7 @@ test.afterEach(() => {
 const FIELDS = (): string[] => [
   '--out', join(dir, 'review-12.md'), '--repo', 'acme/app', '--pr', '12', '--title', 'a fix of the thing (row 9 THING)',
   '--spec', '/b/thing-brief.md', '--index', '/b/review-12-report.md', '--delivery-report', '/b/thing-report.md', '--branch', 'fix/thing', '--head', '0123456789abcdef0123456789abcdef01234567',
-  '--worktree', '/w/review-12', '--orchestrator', 'Orch: acme [a1b2c3]', '--reason', 'it is one small hook fix',
+  '--worktree', '/w/review-12', '--orchestrator', 'Orch: acme [a1b2c3]', '--reason', 'it is one small hook fix', '--row', 'none',
 ]
 
 function run(args: string[], template?: string): { code: number; out: string; err: string } {
@@ -308,6 +309,20 @@ test('the module reads the round off the real brief: its project, pull request a
   assert.equal(readingOf(text.replace('You are the REVIEW worker', 'You are the implementer')), null)
   // A brief printed before « worker » stays to be read.
   assert.deepEqual(readingOf(text.replace('You are the REVIEW worker', 'You are the REVIEW agent')), read)
+})
+
+test('--row names the row the review session\'s cost goes on, never one it owns; none writes no line; it is required', () => {
+  assert.equal(run([...FIELDS(), '--row', '9']).code, 0)
+  const text = readFileSync(join(dir, 'review-12.md'), 'utf8')
+  assert.equal(costRowOf(text), '9')
+  assert.equal(rowOfBrief(text), undefined)
+  assert.equal(readingOf(text)?.pr, 12)
+  assert.equal(run(FIELDS()).code, 0)
+  assert.equal(costRowOf(readFileSync(join(dir, 'review-12.md'), 'utf8')), undefined)
+  const without = FIELDS()
+  without.splice(without.indexOf('--row'), 2)
+  assert.match(run(without).err, /--row is required/)
+  assert.match(run([...FIELDS(), '--row', 'nine']).err, /--row is the id of the dispatch record's row, or none, got: nine/)
 })
 
 /** A checkout on `work`, one commit past `main`: its package.json scripts, then one commit per subject, each writing its file. */

@@ -456,6 +456,18 @@ open_questions() {
   return 0
 }
 
+# A session keeps the plugins it loaded: the module records the deploy directory they came from
+# (hooks/loaded.ts), and the sign shows while the `current` link beside it names another commit,
+# until /reload-plugins loads that one.
+reload_due() {
+  local record loaded='' installed
+  case "$session_id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  record="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/statusbar/loaded/$session_id"
+  [ -f "$record" ] && read -r loaded < "$record"
+  [ -n "$loaded" ] && installed=$(readlink "${loaded%/*}/current" 2>/dev/null) || return 1
+  [ "${installed##*/}" != "${loaded##*/}" ]
+}
+
 # >= 80% is roughly the auto-compaction threshold: context loss is close.
 if [ "$show_ctx" = "1" ]; then
   cpct=${ctx_pct%%.*}
@@ -506,6 +518,8 @@ if is_number "$q_open" && [ "$q_open" -gt 0 ]; then
   fi
   line1=$(join_sep "$line1" "${q_colour}${q_text}${RESET}")
 fi
+
+reload_due && line1=$(join_sep "$line1" "${YELLOW}⟳ /reload-plugins${RESET}")
 
 # Line 3, only while it is true: at the pace so far a quota window is used up before it resets.
 # Computed from the rate_limits above, nothing else; the 5-hour window is named first. Red when the

@@ -5,6 +5,7 @@
 // prompt's context and the session's row; and the one refusal of a done or a deferred wait.
 import { expect, test } from 'claude-code/testing'
 import { readUnattended, register as registerUnattended, unattendedRefusal } from '../unattended.ts'
+import { RESUMABLE_MS } from '../closed-delivery.ts'
 import { openOf, readOr, republish } from '../unattended.ts'
 import { register as registerWait, Declarations, ASK_FIRST, BLOCKS_MAX, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -826,4 +827,16 @@ test('under his hold, the predecessor that keeps the orchestration is still told
   const flight = `${MODULE}/succession/Orch: app.flight.json`
   files.set(flight, files.get(flight)!.replace('"s-predecessor"', '"s-orch"'))
   expect((await handlers['prompt.submit'](dollar, { text: 'go' })).context).toContain('Sujets prêts sans worker : nobody on it (ligne 21)')
+})
+
+test('a pull request whose worker was closed on its delivery is not in anomaly while the worker is resumable and the head the delivered one', async () => {
+  const listed = async (head: string, at: number) => {
+    const { dollar, files } = world()
+    files.set(`${MODULE}/store/closed-delivered/s-nine`, JSON.stringify({ session: 's-nine', agent: 'Agent: nine', orchestration: 'Orch: app', unanswered: null, head, at: new Date(at).toISOString() }))
+    return (await readUnattended(dollar, 's-orch', NOW))?.list.map(u => u.pr)
+  }
+  // The forge's head of the world's pull requests.
+  expect(await listed('a'.repeat(40), NOW - 60_000)).toEqual([])
+  expect(await listed('a'.repeat(40), NOW - RESUMABLE_MS)).toEqual([8, 9])
+  expect(await listed('d'.repeat(40), NOW - 60_000)).toEqual([8, 9])
 })
