@@ -9,6 +9,7 @@
 import { register as registerAudit } from './audit.ts'
 import { register as registerAuditorWatch } from './auditor-watch.ts'
 import { register as registerAuditorWake } from './auditor-wake.ts'
+import { register as registerResting } from './resting.ts'
 import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
 import { register as registerSuccessionQuiet } from './succession-quiet.ts'
@@ -72,6 +73,7 @@ export function register(on: On<Mod>): void {
   registerCommandsEnd(on)
   registerAuditorWatch(on)
   registerAuditorWake(on)
+  registerResting(on)
   registerNaming(on)
   registerShortCommands(on)
   registerTerminal(on)
