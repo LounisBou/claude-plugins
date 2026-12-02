@@ -3838,6 +3838,12 @@ test('a short question is one, though a stored question holds its words', () => 
   expect(proseQuestions('_Question_ : On merge ?', ['Le build est vert. On merge ?'])).toEqual([])
 })
 
+test('only the last paragraph of an answer asks the operator: a question of an earlier one reports', () => {
+  expect(proseQuestions('Voulez-vous continuer ? Je lance sinon.')).toEqual(['Voulez-vous continuer ?'])
+  expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Il attend.\n\nJe tranche.')).toEqual([])
+  expect(proseQuestions('Le build est vert.\n\nVoulez-vous continuer ? On merge ?')).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
+})
+
 test('a turn end that runs after the next turn started notes no wait, and still replaces what its own ask replaced', async () => {
   const chains = composedChains()
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })
