@@ -1631,3 +1631,53 @@ test("a delivery is kept unanswered through the agent's later turns, until its o
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('PR #12, head def.\nstatus: done — PR #12', 't5'))
   expect(typeof unanswered(fx)).toBe('string')
 })
+
+// --- a launched session's wait ----------------------------------------------------------------
+
+// The operator's to-do 181 (2026-12-02): a session that is not working never waits with no deadline.
+test('a launched session waits only with a waker and a deadline, brought to its orchestrator at that deadline', async () => {
+  const chains = mounted()
+  const fx = fake()
+  const timers: { ms: number; run: () => unknown }[] = []
+  const $ = { ...fx.dollar, clock: { after: (ms: number, run: () => unknown) => { timers.push({ ms, run }) } } }
+  const instant = (ms: number) => new Date(Date.now() + ms).toISOString().replace(/\.\d+Z$/, 'Z')
+  const stop = (line: string, refired = false, tasks: unknown[] = []) =>
+    drive(chains, 'classic.Stop', $, { session_id: 's-one', stop_hook_active: refired, last_assistant_message: line, background_tasks: tasks, session_crons: [] })
+  const refusal = async (line: string) => String(fieldsOf(await stop(line))?.['block'] ?? '')
+
+  const until = instant(3_600_000)
+  for (const line of ['status: blocked — the rebase', `status: waiting — CI — until ${until}`, `status: waiting — CI — wakes: ci-watch`, 'status: waiting — CI — wakes: ci-watch — until 2020-01-01T00:00:00Z']) {
+    expect(await refusal(line)).toContain('— wakes: <what wakes you> — until')
+    await stop(line, true)
+  }
+  const bounded = `status: blocked — the rebase — wakes: your reply — until ${until}`
+  expect(await refusal(bounded)).toBe('')
+  expect(await refusal('status: done — PR #12')).toBe('')
+
+  await drive(chains, 'turn.complete', $, turnEnd(bounded, 't1'))
+  expect(fx.sent.length).toBe(1)
+  expect(timers.at(-1)!.ms > 3_500_000 && timers.at(-1)!.ms <= 3_600_000).toBe(true)
+  await timers.at(-1)!.run()
+  expect(fx.sent[1]).toEqual({ to: ORCH, text: `[module] ${AGENT} is past its wait's deadline — status: blocked — the rebase — wakes: your reply — until ${until}\n${REPLY}` })
+  // A turn since: the deadline of the former wait says nothing.
+  await drive(chains, 'turn.complete', $, turnEnd(bounded, 't2'))
+  await drive(chains, 'turn.start', $, {})
+  await timers.at(-1)!.run()
+  expect(fx.sent.length).toBe(2)
+
+  // No status line, work still running: a wait with the module's own deadline, the command's timeout or two hours.
+  const onBash = chains.filter(hook => fieldsOf(hook.matcher)?.['tool'] === 'Bash')
+  for (const [command, timeout, expected] of [['npm test', 600_000, 600_000], ['make e2e', undefined, 7_200_000]] as const) {
+    await drive(chains, 'turn.start', $, {})
+    await drive(onBash, 'tool.call', $, { tool: 'Bash', command, run_in_background: true, ...(timeout === undefined ? {} : { timeout }) })
+    await stop('Suite running.', false, [{ type: 'shell', command, status: 'running' }])
+    await drive(chains, 'turn.complete', $, turnEnd('Suite running.', command))
+    const wait = JSON.parse(fx.files.get(WAIT)!)
+    expect(wait.waiting).toBe('waiting')
+    expect(wait.blocks).toContain(`wakes: ${command} — until `)
+    expect(timers.at(-1)!.ms > expected - 100_000 && timers.at(-1)!.ms <= expected).toBe(true)
+  }
+  expect(fx.sent.length).toBe(2)
+  await timers.at(-1)!.run()
+  expect(fx.sent[2]!.text).toContain('is past its wait\'s deadline — status: waiting — background work — wakes: make e2e')
+})

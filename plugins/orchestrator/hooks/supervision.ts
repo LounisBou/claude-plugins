@@ -581,7 +581,7 @@ export function mergeWait(seen: WaitRecord | null | undefined, now: WaitRecord |
 
 // Written under the file's lock, merged (mergeWait), through a temporary file and one rename —
 // $.fs.write is not atomic, and a wait caught mid-write would read as none.
-async function writeWait($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, record: WaitRecord): Promise<void> {
+export async function writeWait($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, record: WaitRecord): Promise<void> {
   const path = `${await storeOf($)}/${waitKey(id)}`
   const io = storeIo($)
   await withLockOver(io, path, async () => {
