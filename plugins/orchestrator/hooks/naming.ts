@@ -87,7 +87,7 @@ export function register(on: On<Held>): void {
   let ending = false
   let tookOver = false
   // The move made and not yet over: what a prompt typed now must know of it.
-  const hold: HomeHold = { left: null, moving: null, tried: false, exits: 0, stale: 0 }
+  const hold: HomeHold = { left: null, moving: null, tried: false, exits: 0, stale: 0, retry: null }
   // A session the operator started (the launcher's own are moved by their takeover): under this
   // module from its start, so its turn end may find it an orchestrator already, resumed outside its
   // home session, and move it.
@@ -277,6 +277,14 @@ export function register(on: On<Held>): void {
     // calls no rename: the end of its first turn that was not interrupted moves it, whatever the
     // turn did. An interrupted turn moves nothing, so the next turn end tries; once tried, any
     // answer of the launcher stands.
+    // A move postponed on his prompt: tried again at each turn end until it is made or answered for good.
+    else if (hold.retry !== null && hold.left === null && !ending) {
+      const { name, prompt } = hold.retry
+      if (await moveHome($, hold, name, prompt) === 'moved') {
+        askMoveExit($, hold, 'exit after the move into the home session failed')
+        return next(e)
+      }
+    }
     else if (operatorStarted && !hold.tried && !ending) {
       const name = await ownOrchestratorName($)
       if (name !== null && await moveHome($, hold, name, resumeText(name)) === 'moved') {
@@ -319,6 +327,8 @@ export function homeArgv(root: string, sessionId: string, name: string, prompt =
 // `home` (`stay: this session already runs in a home session`: it is in one), or null (a session it
 // keeps for another reason, or a move that failed; both are logged).
 const ALREADY_HOME = 'stay: this session already runs in a home session'
+// The launcher's stay on a prompt that holds text or cannot be read: a moment's, tried again (iterm_agent.py cmd_home).
+const PROMPT_HELD = 'stay: the prompt on '
 
 // The session's own name when it is an orchestrator's, else null: read where the move reads it.
 async function ownOrchestratorName($: Held): Promise<string | null> {
@@ -336,7 +346,7 @@ async function ownOrchestratorName($: Held): Promise<string | null> {
 // turned away: run here, it would go ahead of the queued exit and the old host would never end.
 // `exits` counts the exits the move queued and the host has not run; the failure turns them into `stale`,
 // the ones the command hook drops when they run, so a failed move never ends the session it left in place.
-export type HomeHold = { left: { readonly name: string } | null; moving: Promise<unknown> | null; tried: boolean; exits: number; stale: number }
+export type HomeHold = { left: { readonly name: string } | null; moving: Promise<unknown> | null; tried: boolean; exits: number; stale: number; retry: { readonly name: string; readonly prompt: string } | null }
 
 // The exit that ends the old host once the move is made, queued until the host is idle and counted.
 function askMoveExit($: Held, hold: HomeHold, failure: string): void {
@@ -354,6 +364,8 @@ function askMoveExit($: Held, hold: HomeHold, failure: string): void {
 // old session ends or the wait for it is over.
 async function moveHome($: Held, hold: HomeHold, name: string, prompt: string): Promise<'moved' | 'home' | null> {
   hold.tried = true
+  const again = hold.retry !== null
+  hold.retry = null
   const run = movedHome($, name, prompt, waitS => {
     // Armed first: a timer that cannot be armed must not leave the prompts held with nothing to free them.
     const mine = { name }
@@ -363,7 +375,18 @@ async function moveHome($: Held, hold: HomeHold, name: string, prompt: string): 
   const tracked = run.then(() => undefined, () => undefined)
   hold.moving = tracked
   void tracked.then(() => { if (hold.moving === tracked) hold.moving = null })
-  return run
+  const done = await run
+  if (done !== 'held') return done
+  // His prompt held text (or could not be read): the move would have destroyed it. Tried again at
+  // the next turn end, never left for good, and said once where he types.
+  hold.retry = { name, prompt }
+  if (again) return null
+  try {
+    $.ui.toast('This session stays out of its home session for now: your prompt holds text the move would destroy. It moves at the next turn end with an empty prompt.')
+  } catch (err) {
+    await logLine($, 'naming', `the postponed move could not be said in the session: ${reasonOf(err)}`)
+  }
+  return null
 }
 
 // The wait is over and this session still runs: the move failed, window 0's launcher closes the home
@@ -387,7 +410,7 @@ function waitOf(line: string): number | null {
   return seconds === undefined || Number(seconds) <= 0 ? null : Number(seconds)
 }
 
-async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session'>, name: string, prompt: string, onHeld: (waitS: number) => void): Promise<'moved' | 'home' | null> {
+async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session'>, name: string, prompt: string, onHeld: (waitS: number) => void): Promise<'moved' | 'home' | 'held' | null> {
   try {
     const sessionId = await $.session.id()
     const done = await $.process.run(homeArgv($.plugin.root, sessionId, name, prompt), { timeoutMs: HOME_MOVE_MS })
@@ -404,6 +427,7 @@ async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session'>, name
     } else {
       await logLine($, 'naming', `the launcher kept the session where it is: ${first.startsWith('stay: ') ? first.slice('stay: '.length) : first || 'no answer'}`)
       if (first === ALREADY_HOME) return 'home'
+      if (first.startsWith(PROMPT_HELD)) return 'held'
     }
   } catch (err) {
     await logLine($, 'naming', `the move into a home session could not run, the session stays where it is: ${reasonOf(err)}`)
