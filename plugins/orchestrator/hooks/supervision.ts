@@ -591,6 +591,23 @@ async function writeWait($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string
   })
 }
 
+// An orchestrator parked on a permission dialog waits on the operator (permission-wait.ts): its wait
+// says so, read by the pane on this machine and left with its row for a coordinator elsewhere.
+export async function holdDialogWait($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, name: string, pid: string | null, blocks: string): Promise<void> {
+  const before = await readWait($, sessionId)
+  const patch = waitPatch(before, { kind: 'operator', blocks, question: '' }, new Date().toISOString())
+  await writeWait($, sessionId, { ...before, relayed: before?.relayed ?? null, ...patch, name, pid })
+  await leaveOwnRow($, sessionId)
+}
+
+// The dialog answered: its wait cleared, unless another wait took its place.
+export async function endDialogWait($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, blocks: string): Promise<void> {
+  const wait = await readWait($, sessionId)
+  if (wait?.waiting !== 'operator' || wait.blocks !== blocks) return
+  await writeWait($, sessionId, clearedWait(wait))
+  await leaveOwnRow($, sessionId)
+}
+
 // A round entry read again and written under its lock, so its writers on this machine — the pane
 // answering, its sender withdrawing or moving it, a delivery's outcome, the coordinator's script
 // closing it — never write over each other's change: `change` is handed the entry as it stands

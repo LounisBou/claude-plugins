@@ -154,7 +154,7 @@ hooks/session-name.ts                the session's naming, pure: role prefixes, 
 hooks/guards.ts                      the guards (context gate, kill guard, turn end) and the module's one tick
 hooks/supervision.ts                 the shared store (one row per live session) and the supervision pane, opened on the operator's words and by nothing else
 hooks/relay.ts                       an orchestrator's turn end, pure: its declared wait read into the row and reported to a coordinator
-hooks/permission-wait.ts             an agent's permission dialog, told to its orchestrator as it appears, and reminded once past the busy bound
+hooks/permission-wait.ts             an agent's permission dialog, told to its orchestrator as it appears, and reminded once past the busy bound; an orchestrator's, pushed to the operator's phone and shown on its row
 hooks/removal-refusal.ts             an agent's call the host would ask for as a dangerous removal, refused before any dialog
 hooks/round.ts                       the coordinator's round on this machine, pure: the entry a wait becomes, the round's order
 hooks/remote-row.ts                  an orchestrator's row for a coordinator on another machine, pure: the fields that travel, the news rule, the receiver's checks
