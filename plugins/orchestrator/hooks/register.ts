@@ -28,7 +28,7 @@ import { register as registerTodo, registerSurface as registerTodoSurface } from
 import { register as registerQuestion, registerSettle } from './question.ts'
 import { register as registerReview } from './review.ts'
 import { register as registerLensIds } from './lens-ids.ts'
-import { register as registerCommands, registerEnd as registerCommandsEnd } from './commands.ts'
+import { register as registerCommands, registerEnd as registerCommandsEnd, registerStatusSkill } from './commands.ts'
 import { register as registerNaming } from './naming.ts'
 import { register as registerShortCommands } from './short-commands.ts'
 import { register as registerTerminal } from './terminal.ts'
@@ -77,6 +77,7 @@ export function register(on: On<Mod>): void {
   registerLensIds(on)
   registerCommands(on)
   registerCommandsEnd(on)
+  registerStatusSkill(on)
   registerAuditorWatch(on)
   registerAuditorWake(on)
   registerResting(on)

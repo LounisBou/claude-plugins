@@ -9,7 +9,7 @@
 // file's own subject under test through a fake $, the same convention as the
 // pane's; the engine entry at the bottom runs the real chain once.
 import { expect, test, mock } from 'claude-code/testing'
-import { statusText, agentsText, progressLines, parseDispatchRow, parseSleeping, sleepingText, register as registerCommands } from '../commands.ts'
+import { statusText, agentsText, progressLines, parseDispatchRow, parseSleeping, sleepingText, register as registerCommands, registerStatusSkill } from '../commands.ts'
 import type { SessionRow } from '../supervision.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
@@ -169,6 +169,7 @@ test('progress leads with the goals line of each record that has a goals.md, and
 type Fx = {
   dollar: World
   alive: string[]
+  onTty: Record<string, string>
   psFails: boolean
   files: Map<string, string>
   written: string[]
@@ -180,7 +181,7 @@ function fakeDollar(over: { failEnv?: boolean; failSession?: boolean } = {}): Fx
   const files = new Map<string, string>()
   const written: string[] = []
   const env: Record<string, string> = { HOME }
-  const fx: Fx = { dollar: hostOf(), files, written, env, sessionId: 's-one', alive: [], psFails: false }
+  const fx: Fx = { dollar: hostOf(), files, written, env, sessionId: 's-one', alive: [], onTty: {}, psFails: false }
   fx.dollar = hostOf({
     session: {
       id: async () => {
@@ -227,6 +228,8 @@ function fakeDollar(over: { failEnv?: boolean; failSession?: boolean } = {}): Fx
         if (argv[0] === 'bash' && String(argv[1]).endsWith('/skills/orchestrator/scripts/goals.sh') && argv[2] === 'line') {
           return { exitCode: 0, stdout: 'goals met=3/5 ruled_out=1 open=G3 unplanned=none\n', stderr: '' }
         }
+        // ps -t <tty> -o pid=: the pid this fixture holds on that tty.
+        if (argv[0] === 'ps' && argv[1] === '-t') return { exitCode: 0, stdout: fx.onTty[String(argv[2])] ?? '', stderr: '' }
         // ps -A -o pid=: every pid this fixture holds alive, pid 1 among them.
         if (argv[0] === 'ps' && argv[1] === '-A') {
           if (fx.psFails) throw new Error('ps did not answer in time')
@@ -400,6 +403,44 @@ test('status answers the store read through its own fs calls, dropping the stale
   // An absent store is no failure: nothing was ever written.
   const bare = fakeDollar()
   expect(await status.handler(bare.dollar, { command: 'orchestrator:orchestrator-status', args: '' })).toEqual({ text: 'Live sessions: none measured yet.' })
+})
+
+test('an orchestrator reads its own orchestration alone, through the Skill tool as at the typed command', async () => {
+  const status = mounted().registrations.find(r => r.matcher?.['command'] === 'orchestrator:status')!
+  const [skill] = hooksOn(capture<World>(registerStatusSkill), 'skill.prompt')
+  const fx = fakeDollar()
+  fx.env['ITERM_SESSION_ID'] = 'w0t0p0:MINE'
+  fx.files.set(`${SESSIONS}/s-one`, JSON.stringify({ ...row({ role: 'orchestrator', name: 'Orch: mine', context_percent: 5 }), tty: '/dev/ttys001' }) + '\n')
+  fx.files.set(`${SESSIONS}/s-worker`, JSON.stringify(row({ name: 'Agent: mine', context_percent: 85 })) + '\n')
+  fx.files.set(`${SESSIONS}/s-else`, JSON.stringify(row({ name: 'Agent: of another orchestration' })) + '\n')
+  fx.files.set(`${HOME}/.claude/claude-orchestrator/chains/ttys001.jsonl`, [
+    { tab_id: 'a', tty: '/dev/ttys002', owner: 'MINE' },
+    { tab_id: 'b', tty: '/dev/ttys003', owner: 'MINE' },
+    { tab_id: 'c', tty: '/dev/ttys004', owner: 'SOMEONE' },
+  ].map(entry => JSON.stringify(entry)).join('\n') + '\n')
+  for (const [pid, tty, sessionId, name] of [['202', 'ttys002', 's-worker', 'Agent: mine'], ['203', 'ttys003', 's-first', 'Agent: first turn'], ['204', 'ttys004', 's-else', 'Agent: of another orchestration']] as const) {
+    fx.onTty[tty] = pid
+    fx.files.set(`${HOME}/.claude/sessions/${pid}.json`, JSON.stringify({ sessionId, name, status: 'busy' }))
+  }
+  const own = [
+    'Live sessions (3), most urgent first:',
+    '  name               role          context  last measured',
+    '  Agent: mine        worker            85%  now               past the gate',
+    '  Orch: mine         orchestrator       5%  now',
+    '  Agent: first turn  worker           busy  not measured yet',
+  ].join('\n')
+  expect(await status.handler(fx.dollar, { command: 'orchestrator:status', args: '' })).toEqual({ text: own })
+  // The model's own call expands the command's text without running the command: the same answer.
+  expect(skill?.matcher).toEqual({ skill: 'orchestrator:status' })
+  const read = async () => skill!.handler(fx.dollar, { skill: 'orchestrator:status', text: 'THE STEPS' }, (async () => ({ text: 'THE STEPS' })) as never)
+  expect(await read()).toEqual({ text: expect.stringContaining(`\n${own}\n`) })
+  // No worker of its own: its own line alone.
+  fx.files.delete(`${HOME}/.claude/claude-orchestrator/chains/ttys001.jsonl`)
+  expect(await status.handler(fx.dollar, { command: 'orchestrator:status', args: '' })).toEqual({ text: [
+    'Live sessions (1), most urgent first:',
+    '  name        role          context  last measured',
+    '  Orch: mine  orchestrator       5%  now',
+  ].join('\n') })
 })
 
 test('status lists the orchestrator on another machine whose row this one received', async () => {
