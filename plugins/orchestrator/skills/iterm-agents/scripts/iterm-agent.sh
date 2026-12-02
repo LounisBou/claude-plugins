@@ -57,6 +57,8 @@
 #     (--open makes its home session the same way, the server named after the id it is given)
 #     --no-tab, with --wake or --open: the home server is made, for a line run over ssh; its tab
 #     is made by AppleScript where the app answers, else opens from the graphic session (none: it fails)
+#     ORCHESTRATOR_NO_VIEW=1 on the line marks its home server as launched for a proof: the
+#     coordinator's machine opens no view of it
 #   iterm-agent.sh spawn --dir <path> --title "Work: <subject>" --tier <tier> --resume <session id> (--prompt <text> | --prompt-file <path>)
 #     a closed agent resumed in its checkout, refused when its last turn is over an hour old
 #   iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <path> [--model <id> --effort <level>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)

@@ -8343,6 +8343,15 @@ if command -v tmux >/dev/null 2>&1; then
   i=0; while [ "$(hserver)" = up ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
   sleep 0.5
   check "closing the tab ends the server and every window it held" "down|0" "$(hserver)|$(hpanes)"
+  # Seen 2026-12-02: each home server of a proof run on mini-tech2 opened, then closed, a view tab on the
+  # operator's screen. One launched with ORCHESTRATOR_NO_VIEW carries @no-view, which remote-view.ts reads.
+  for nv in 1 ""; do
+    ORCHESTRATOR_NO_VIEW="$nv" ORCHESTRATOR_TMUX="$(command -v tmux)" ipy "ia.make_home('suite-noview$nv-$$', 'Orch: x', '$WORK', 'sleep $HMARK', 'suite')" >/dev/null 2>&1
+  done
+  check "a home server launched for a proof is marked so, and no other is" "on|" \
+    "$(env -u TMUX tmux -L "suite-noview1-$$" show-options -sqv @no-view 2>/dev/null)|$(env -u TMUX tmux -L "suite-noview-$$" show-options -sqv @no-view 2>/dev/null)"
+  env -u TMUX tmux -L "suite-noview1-$$" kill-server 2>/dev/null
+  env -u TMUX tmux -L "suite-noview-$$" kill-server 2>/dev/null
   hsrv kill-server 2>/dev/null
   # Why the arm waits for the client: an owner that never attached would never leave, so an arm
   # with no tab of this machine is refused, and the server left as it was.
