@@ -835,7 +835,8 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
   // Row 6: an agent on two rows lends neither its pull requests; a defect from a pull request no row carries.
   await open('defect')
   await cli(['agent', r, '6', 'Work: b'], d)
-  await cli(['close', r, '6', '--verdict', 'done', '--from', 'o/r#99'], d)
+  // Its words name the source too: a defect never takes the pull request it came from.
+  await cli(['close', r, '6', '--verdict', 'o/r#99 merged broke it', '--from', 'o/r#99'], d)
   await open('fix')
   await cli(['close', r, '7', '--verdict', 'done'], d)
   assert.equal(row(6)['prs'], undefined)
