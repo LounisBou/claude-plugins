@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ghlib import errors, forge  # noqa: E402
+from ghlib import errors, forge, http  # noqa: E402
 
 USAGE_EXIT = 2
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -58,6 +58,7 @@ def main(argv):
         print("error: %s" % exc, file=sys.stderr)
         return USAGE_EXIT
     owner, name = args.repo.split("/")
+    http.RESET_WAIT = 0  # the hooks module gives this post 30 s: a reset is named, not waited out
     try:
         forge.post(owner, name, args.head, args.what, args.state, args.description)
     except errors.GhError as exc:
