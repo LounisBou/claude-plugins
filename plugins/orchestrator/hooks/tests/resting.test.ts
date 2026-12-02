@@ -276,6 +276,23 @@ test('of the agents that say done, only its own worker with a recorded delivery 
   expect(closed()).toEqual(['/dev/ttys002'])
 })
 
+// torrent-mate#1012, 2026-12-02: the review recorded its pass itself, which owes no close, and stayed open.
+test('a delivered review session that recorded its verdict itself at its head is closed, one whose head holds another\'s stays', async () => {
+  const { dollar, files, closed } = world()
+  chainOf(files, 'ttys002', 'ttys006')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
+  for (const [session, launch] of [['s-mine', 'Work--mine'], ['s-done', 'Work--done']] as const) {
+    deliveredBy(files, session)
+    files.set(`${DATA}/prompts/launch-${launch}-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+    const row = `${DATA}/store/sessions/${session}`
+    files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, repo: 'Acme/App' }))
+  }
+  files.set(`${HOME}/.claude/pr-records/acme/app/${HEAD}/review.20261202T105900Z.orchestrator.json`,
+    JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+})
+
 test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
   const stands: Record<string, (w: ReturnType<typeof world>) => void> = {
     worker: ({ dollar }) => { dollar.session.id = async () => 's-mine' },

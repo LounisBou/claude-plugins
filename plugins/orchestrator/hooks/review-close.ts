@@ -80,18 +80,24 @@ export async function reviewersOf($: Held, pr: number): Promise<{ agent: string;
 /**
  * The verdict is recorded: the review sessions of the round are owed a close, and the line the verdict's
  * answer carries says them; null when the round has none (a pass read by the orchestrator alone, a session
- * closed already). `round` reads the repository and the head where the verdict was recorded, asked only once a
- * review session of the pull request is found. Nothing here refuses the verdict: a failure is a log line.
+ * closed already); one with a review session of the pull request and none owed says why in the log. `round`
+ * reads the repository and the head where the verdict was recorded, asked only once a review session of the
+ * pull request is found. Nothing here refuses the verdict: a failure is a log line.
  */
 export async function oweRound($: Held, input: { session: string; pr: number; round: () => Promise<Omit<Round, 'pr'> | null>; cost?: { record: string; row: number } | undefined }, now: number = Date.now()): Promise<string | null> {
+  const none = async (why: string): Promise<null> => {
+    await logLine($, 'review', `no review session of ${input.pr} owed a close: ${why}`).catch(() => undefined)
+    return null
+  }
   try {
     const found = await reviewersOf($, input.pr)
+    // No review session at all is the ordinary verdict of a round the orchestrator read alone: nothing to say.
     if (found.length === 0) return null
     const where = await input.round()
-    if (where === null) return null
+    if (where === null) return await none('the repository or head of the verdict not read')
     const round = { ...where, pr: input.pr }
     const agents = found.filter(one => isRound(one.read, round)).map(one => one.agent)
-    if (agents.length === 0) return null
+    if (agents.length === 0) return await none(`none reads ${roundText(round)}`)
     const text = roundText(round)
     for (const agent of agents) owed.set(keyOf(input.session, agent, text), { session: input.session, agent, round: text, at: now, cost: input.cost })
     return `review session of ${text}: ${agents.join(', ')} is closed by the module once its turn ends.`

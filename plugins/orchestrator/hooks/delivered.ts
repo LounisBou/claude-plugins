@@ -4,22 +4,24 @@
 // waiting, in one prompt; kept until that prompt is taken, so a module reloaded tells it at its start. A session whose
 // successor confirmed neither consumes nor tells. Before it tells, each agent of its own whose delivery is recorded
 // (relay.ts deliveredHead) is closed, with no rest to wait out, its line saying how to resume it. A review session is
-// not: the verdict closes it (review-close.ts), which is what puts its cost on a row.
+// not: the orchestrator's verdict closes it (review-close.ts); unless it recorded its verdict itself at the head it
+// delivered, which owes nobody a close.
 import { launcherOf } from '../core/orchestration.ts'
 import { roleOf } from '../core/names.ts'
+import { parsePrRecord } from '../core/pr-record.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { closeAgent, closeFacts, cwdOf } from './close-agent.ts'
 import { forgetClosed, keepClosed } from './closed-delivery.ts'
 import { messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { costRowOf } from './ledger.ts'
-import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
+import { configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { HELD_DELIVERY, isDeliveryReport } from './relay.ts'
 import { deliveryOf, isPeerOrigin } from './remote-row.ts'
 import { restingSessions, type Resting } from './resting.ts'
 import { readingOfAgent } from './review-close.ts'
 import { orchestrationOf } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
-import { readSuccessor, sessionNameOf, storeOf } from './supervision.ts'
+import { parseSessionRow, readSuccessor, sessionKey, sessionNameOf, storeOf } from './supervision.ts'
 import { linesOf, projectRecords, readOr } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
@@ -64,6 +66,22 @@ async function reviews($: Held, agent: string): Promise<boolean> {
   return await readingOfAgent(agent, prompts, files, path => readOr($, path)) !== null
 }
 
+// Whether github's records hold a review the session wrote itself at the head, in the repository its store row names.
+async function recordedItself($: Held, session: string, head: string): Promise<boolean> {
+  const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(session)}`))
+  if (!row?.repo) return false
+  const dir = `${row.config || await configDir($)}/pr-records/${row.repo.toLowerCase()}/${head}`
+  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (!entry.name.startsWith('review.')) continue
+    try {
+      if (parsePrRecord(JSON.parse(await readOr($, `${dir}/${entry.name}`)))?.session === session) return true
+    } catch {
+      continue
+    }
+  }
+  return false
+}
+
 // Closes one agent on its recorded delivery, when its facts allow it: the line that says it, null when it stays open.
 async function closeOne($: Held, self: string, orchestration: string, one: Resting, delivered: NonNullable<Resting['delivered']>, now: number): Promise<string | null> {
   const records = await linesOf($, await projectRecords($, await dataDir($), self, orchestration), orchestration)
@@ -95,8 +113,9 @@ async function say($: Held, self: string, orchestration: string, line: string): 
 // The agents of this session delivered are closed, one failure keeping no other open.
 async function closeDelivered($: Held, self: string, orchestration: string, now: number): Promise<void> {
   for (const one of await restingSessions($, now, 0)) {
-    if (one.delivered === null || one.orchestrator?.session !== self || await reviews($, one.name)) continue
+    if (one.delivered === null || one.orchestrator?.session !== self) continue
     try {
+      if (await reviews($, one.name) && !await recordedItself($, one.session, one.delivered.head)) continue
       const line = await closeOne($, self, orchestration, one, one.delivered, now)
       if (line !== null) await say($, self, orchestration, line)
     } catch (err) {
