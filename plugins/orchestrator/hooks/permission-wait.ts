@@ -8,11 +8,13 @@
 // runs inside the same `tool.call`, so the reminder says the dialog may still wait or the call runs on,
 // and the dialog is forgotten once reminded. The line is a side effect: the hook hands back what the chain beneath
 // answered at once, and the relay runs after it, bounded and never awaited, so no read or send of it
-// holds the dialog. Only an agent's dialog is told: any other role's is the operator's own tab. The
+// holds the dialog. An orchestrator's dialog has nobody above it in the chain: the operator is pushed on
+// their phone (the host's PushNotification) and its row waits on them (supervision.ts), on the
+// coordinator's pane, until the dialog is forgotten. Any other role's is the operator's own tab. The
 // module's one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
 // before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
-import { orchestratorOn, selfOf } from './supervision.ts'
+import { endDialogWait, holdDialogWait, orchestratorOn, selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
 import { askOfDialog, stableJson } from '../core/permission-ask.ts'
@@ -26,16 +28,22 @@ export const TARGET_ROOM = 120
 export const REASON_ROOM = 200
 // The asks and the dialogs the module remembers at once, the oldest dropped: a call that never ends leaves one.
 export const ASKS_KEPT = 50
+// The room of the phone notification: the host cuts a longer one.
+const PUSH_ROOM = 200
+// The host sends no push while it holds the person present, the last minute's input among its signs:
+// asked again after that minute, while the dialog is open.
+export const PUSH_AGAIN_MS = 60_000
 
 // An ask `tool.check` announced for a call: its id, tool, loop (a subagent's id, undefined for the
 // main one), arguments (core's stableJson) and the host's reason.
 export type Ask = { readonly id: string; readonly tool: string; readonly agent: string | undefined; readonly input: string; readonly reason: string | null }
 // A dialog shown: the ask it matched (`id` null when none did), its tool, loop and arguments, and the target the line names.
 export type Dialog = { readonly id: string | null; readonly tool: string; readonly agent: string | undefined; readonly input: string; readonly target: string; readonly reason: string | null }
-export type DialogMemory = { asks: Ask[]; open: Dialog[] }
+// `held`: the dialogs whose orchestrator's row waits on them, each with what ends that wait.
+export type DialogMemory = { asks: Ask[]; open: Dialog[]; held: Map<Dialog, () => Promise<void>> }
 
 export function newDialogMemory(): DialogMemory {
-  return { asks: [], open: [] }
+  return { asks: [], open: [], held: new Map() }
 }
 
 const textOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
@@ -114,12 +122,15 @@ export function settleLoop(memory: DialogMemory, agent: string | undefined): voi
   memory.open = memory.open.filter(d => d.agent !== agent)
 }
 
+// What the dialog asks for, as every line names it.
+const dialogWhat = (dialog: Dialog): string => (dialog.target === '' ? dialog.tool : `${dialog.tool} ${cutWords(dialog.target, TARGET_ROOM)}`)
+
 // The line the orchestrator is sent; `reminder` for the one past the busy bound, which says only what
 // is known then: the call has not ended, its dialog still open or the call running once approved.
 export function dialogLine(agent: string, dialog: Dialog, tty: string | null, reminder = false): string {
   const hours = Math.floor(NOTICE_TTL_MS / 3_600_000)
   const minutes = Math.floor((NOTICE_TTL_MS % 3_600_000) / 60_000)
-  const what = dialog.target === '' ? dialog.tool : `${dialog.tool} ${cutWords(dialog.target, TARGET_ROOM)}`
+  const what = dialogWhat(dialog)
   const reason = dialog.reason === null ? '' : ` — ${cutWords(dialog.reason.replace(/\s+/g, ' ').trim().replace(/\.$/, ''), REASON_ROOM)}`
   const tab = tty === null ? '' : ` (${tty.replace(/^\/dev\//, '')})`
   if (reminder) {
@@ -128,17 +139,55 @@ export function dialogLine(agent: string, dialog: Dialog, tty: string | null, re
   return `[module] ${agent} waits on a permission dialog: ${what}${reason}; the operator answers it in its tab${tab}`
 }
 
-type Relay = Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>
+type Relay = Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>
+
+// The operator told on their phone: the host's own notification, which says when it sends none.
+async function push($: Relay, memory: DialogMemory, dialog: Dialog, text: string, again = false): Promise<void> {
+  if (!memory.open.includes(dialog)) return
+  const answer = fieldsOf(await $.tool.call({ tool: 'PushNotification', message: cutWords(text, PUSH_ROOM), status: 'proactive' }))
+  const result = fieldsOf(answer?.['result'])
+  if (result?.['pushSent'] === true) return logLine($, 'supervision', 'permission: the operator was pushed')
+  if (result?.['disabledReason'] === 'user_present') {
+    $.clock.after(PUSH_AGAIN_MS, () => void push($, memory, dialog, text, true).catch(err => logLine($, 'supervision', `permission: ${messageOf(err)}`)))
+  }
+  if (!again) await logLine($, 'supervision', `permission: no push: ${String(answer?.['deny'] ?? result?.['disabledReason'] ?? answer?.['text'] ?? 'no answer')}`)
+}
+
+// An orchestrator's dialog still open: its row waits on the operator, and the operator is pushed.
+async function alert($: Relay, memory: DialogMemory, dialog: Dialog, name: string, pid: string | null): Promise<void> {
+  const sessionId = await $.session.id()
+  if (!memory.open.includes(dialog)) return
+  const what = dialogWhat(dialog)
+  const blocks = `permission dialog: ${what}`
+  const held = holdDialogWait($, sessionId, name, pid, blocks).catch(err => logLine($, 'supervision', `permission: the row was not held: ${messageOf(err)}`))
+  memory.held.set(dialog, () => held.then(() => endDialogWait($, sessionId, blocks)))
+  await Promise.all([held, push($, memory, dialog, `${name} waits on a permission dialog: ${what}`)])
+}
+
+// The waits of the dialogs no longer open, ended; never awaited by the call or the turn that closed them.
+function endWaits($: Relay, memory: DialogMemory): void {
+  for (const [dialog, end] of memory.held) {
+    if (memory.open.includes(dialog)) continue
+    memory.held.delete(dialog)
+    void end().catch(err => logLine($, 'supervision', `permission: the row's wait was not ended: ${messageOf(err)}`))
+  }
+}
 
 /*
  * The line sent to the agent's orchestrator within the bound, nothing sent once it passed. An agent's
  * dialog is given its reminder at the busy bound as soon as its session is known to be an agent's,
- * whatever becomes of the first line. Any other role sends and arms nothing; a failure is one log line.
+ * whatever becomes of the first line. An orchestrator's goes to the operator (alert). Any other role
+ * sends and arms nothing; a failure is one log line.
  */
 async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: number, reminder: boolean): Promise<void> {
   let who = 'this session'
   const told = await withDeadline(async (signal: AbortSignal) => {
     const self = await selfOf($, await $.session.id())
+    if (self.name && roleOf(self.name) === 'orchestrator') {
+      who = self.name
+      if (!signal.aborted) await alert($, memory, dialog, self.name, self.pid)
+      return
+    }
     if (!self.name || roleOf(self.name) !== 'worker') return
     who = self.name
     if (!reminder) {
@@ -206,6 +255,7 @@ export function register(on: On<Relay>, bound: number = PERMISSION_BOUND_MS): vo
       return await next(e)
     } finally {
       settleCall(memory, e)
+      endWaits($, memory)
     }
   }).catch(async ($, e, next) => {
     await net($, next)
@@ -216,6 +266,7 @@ export function register(on: On<Relay>, bound: number = PERMISSION_BOUND_MS): vo
       return await next(e)
     } finally {
       settleLoop(memory, e.agentId)
+      endWaits($, memory)
     }
   }).catch(async ($, e, next) => {
     await net($, next)

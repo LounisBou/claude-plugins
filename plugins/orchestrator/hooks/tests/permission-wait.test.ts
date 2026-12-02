@@ -4,16 +4,17 @@
 // reads or sends holds the dialog; the ask `tool.check` announced, bound by core's rule, gives the
 // call's id and the host's reason; the call's end, or its loop's turn end, is the dialog's answer, and
 // a dialog still open past the busy bound is reminded once. The target and the reason are cut between
-// words. An orchestrator's own dialog, a role-less session's, or one a settings hook answered sends nothing.
+// words. An orchestrator's own dialog pushes the operator's phone and holds its row waiting on him. A
+// coordinator's, a role-less session's, or one a settings hook answered sends nothing.
 import { expect, test } from 'claude-code/testing'
 import { capture, hookOf, hooksOn, hostOf, type HostParts } from '../../core/capture.ts'
 import type { Events, Host, Noun, SessionSendResult } from '../../core/host.ts'
 import { NOTICE_TTL_MS } from '../stop-gate.ts'
 import { register as registerModule } from '../register.ts'
 import {
-  cutWords, dialogLine, dialogTarget, newDialogMemory, noteAsk, openDialog, register, settleCall, settleLoop, ASKS_KEPT, REASON_ROOM, TARGET_ROOM, type Dialog,
+  cutWords, dialogLine, dialogTarget, newDialogMemory, noteAsk, openDialog, register, settleCall, settleLoop, ASKS_KEPT, PUSH_AGAIN_MS, REASON_ROOM, TARGET_ROOM, type Dialog,
 } from '../permission-wait.ts'
-import { logLineOf } from './fakes.ts'
+import { disk, lockRun, logLineOf } from './fakes.ts'
 
 type World = Host<Noun>
 
@@ -306,7 +307,7 @@ test('a second request in the same dialog sends nothing; the next dialog after t
   expect(f.sent.length).toBe(2)
 })
 
-test("an orchestrator's, a coordinator's or a role-less session's dialog sends and arms nothing, and so does one a settings hook answered", async () => {
+test("an orchestrator's, a coordinator's or a role-less session's dialog sends no line and arms nothing, and so does one a settings hook answered", async () => {
   for (const f of [fake({ name: ORCH, role: 'orchestrator' }), fake({ name: 'Coord: ops', role: 'coordinator' }), fake({ name: 'scratch notes', role: null })]) {
     const hooks = mounted()
     await hooks.check(f, CHECK, ASK)
@@ -321,6 +322,38 @@ test("an orchestrator's, a coordinator's or a role-less session's dialog sends a
   await settled()
   expect(answered.sent).toEqual([])
   expect(answered.timers).toEqual([])
+})
+
+test("an orchestrator's dialog pushes the operator's phone and holds its row waiting on him, left for a coordinator elsewhere, until the call ends", async () => {
+  const d = disk(new Map([[`${STATE}/store/sessions/s-one`, JSON.stringify({ role: 'orchestrator', name: ORCH, pid: '501', tty: '/dev/ttys005', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: true, updated_at: new Date().toISOString() })]]))
+  const called: unknown[] = []
+  const f = fake()
+  f.parts = {
+    ...f.parts,
+    session: { id: async () => 's-one' },
+    fs: { ...d.fs, list: async () => [] },
+    process: { run: async (argv: readonly string[]) => (logLineOf(argv) !== null ? { exitCode: 0, stdout: '', stderr: '' } : lockRun(argv, d.files) ?? d.process.run(argv)) },
+    clock: { ...f.parts.clock, ...d.clock },
+    // The host holds the person present at the first ask, and sends at the next.
+    tool: { call: async (input: unknown) => { called.push(input); return { result: called.length === 1 ? { pushSent: false, disabledReason: 'user_present' } : { pushSent: true } } } },
+  }
+  const left = () => JSON.parse(d.files.get(`${STATE}/left-rows/Orch__belt.json`) ?? 'null')
+  const hooks = mounted()
+  await hooks.check(f, CHECK, ASK)
+  await hooks.request(f, REQUEST)
+  await later(50, null)
+  expect(called).toEqual([{ tool: 'PushNotification', message: `${ORCH} waits on a permission dialog: Write ${FILE}`, status: 'proactive' }])
+  expect(left()).toMatchObject({ waiting: 'operator', blocks: `permission dialog: Write ${FILE}` })
+  expect(f.timers.map(t => t.ms)).toEqual([PUSH_AGAIN_MS])
+  await f.timers[0]!.run()
+  await later(50, null)
+  expect(called).toEqual([called[0], called[0]])
+  await hooks.call(f, CALL)
+  await later(50, null)
+  expect(left()).toMatchObject({ waiting: null, blocks: null })
+  // Answered: an ask again left armed sends nothing.
+  await f.timers[0]!.run()
+  expect(called.length).toBe(2)
 })
 
 test('a dialog still open past the busy bound is reminded once; one answered before its bound is reminded nothing', async () => {
