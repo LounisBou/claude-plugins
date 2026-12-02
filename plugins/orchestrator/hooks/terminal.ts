@@ -15,7 +15,8 @@
 // The watch is the module's, started with the pane: its screen is read every few seconds, and what
 // came since the last message (the commands typed and their output) is sent to the session as a
 // prompt, which wakes it, once the screen has stood still for one reading. A key typed on the
-// cursor's line sends nothing; a screen that never stands still is sent after a bound; a long
+// cursor's line sends nothing, and in a shell holds nothing back: what stands above it is sent. A
+// screen that never stands still is sent after a bound; a long
 // output keeps its last lines and says how many were cut. In tmux, while a program other than a
 // shell is in front of the pane (his words: « quand la commande … est terminée »), the session is
 // woken only by a longer stillness or a longer bound, or by the cursor's line come back to one a
@@ -48,6 +49,7 @@ const PROMPTS_KEPT = 8
 // local shell marks (his words, 2026-12-02: what is typed and printed in an ssh must reach the
 // session at the end of each command typed there).
 const SHELL = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu|pwsh|ssh|mosh-client)$/
+const REMOTE = /^(?:ssh|mosh-client)$/
 // What one message carries of a long output, and of a long line.
 export const WATCH_LINES = 60
 export const WATCH_LINE_CHARS = 400
@@ -157,14 +159,20 @@ export function watchText(label: string, lines: readonly string[]): string {
 
 // One watched terminal: how its screen is read (null once it is gone), what was last read, what
 // was last sent, and since when the screen moves. `running`: whether the last reading found a
-// program in front of the pane; `changedAt`: when the screen last changed; `prompts`: the cursor
-// lines the messages sent at a standstill ended on.
+// program in front of the pane, `remote`: a remote login; `changedAt`: when the screen last changed;
+// `prompts`: the cursor lines the messages sent at a standstill ended on, and in a remote login those
+// a command was typed on.
 export type Watch = {
   label: string; read: () => Promise<string[] | null>; seen: string[]; sent: string[]; movingSince: number | null; timer: { cancel(): void } | null
-  running?: () => boolean; changedAt?: number; prompts?: string[]
+  running?: () => boolean; remote?: () => boolean; changedAt?: number; prompts?: string[]
 }
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((line, i) => line === b[i])
+
+const withPrompt = (kept: readonly string[], line: string): string[] => [...kept.filter(prompt => prompt !== line), line].slice(-PROMPTS_KEPT)
+
+// Whether `line` is a prompt of `prompts` with something typed on it.
+const typedOn = (prompts: readonly string[], line: string): boolean => prompts.some(prompt => line.startsWith(`${prompt} `))
 
 /** One reading of a watched terminal: `gone`, `sent`, or nothing to say. Exported for its tests. */
 export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): Promise<'gone' | 'sent' | 'quiet'> {
@@ -175,18 +183,27 @@ export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): P
   }
   const running = watch.running?.() ?? false
   const hold = running ? WATCH_RUNNING_HOLD_MS : WATCH_HOLD_MS
-  if (!same(cur, watch.seen)) {
+  const cursor = cur.at(-1) ?? ''
+  const stood = same(cur, watch.seen)
+  if (!stood) {
+    // In a remote login, the line the last reading found the cursor on, a command now typed on it, is
+    // a prompt: known with no still screen, which a command typed after another may never leave.
+    const was = watch.seen.at(-1) ?? ''
+    const known = watch.prompts ?? []
+    if (watch.remote?.() && was !== '' && !typedOn(known, was) && newLines(watch.seen, cur)[0]?.startsWith(`${was} `)) watch.prompts = withPrompt(known, was)
+    // In a shell, lines above the cursor's not sent yet are a command's. It is over where only the
+    // cursor's line moved since the last reading (he types the next one: his words, 2026-12-02, each
+    // command typed in an ssh must reach the session at its end), or where a known prompt is back,
+    // bare or with the next command on it: sent at this reading.
+    const over = !running && !same(cur.slice(0, -1), watch.sent.slice(0, -1))
+      && (same(cur.slice(0, -1), watch.seen.slice(0, -1)) || (watch.prompts ?? []).includes(cursor) || typedOn(watch.prompts ?? [], cursor))
     watch.seen = cur
     watch.movingSince ??= now
     watch.changedAt = now
-    // A shell back at a prompt a message ended on: its command is over, sent at this reading
-    // rather than one reading later (his words, 2026-12-02: « une petite latence »).
-    const over = !running && (watch.prompts ?? []).includes(cur.at(-1) ?? '')
     if (!over && now - watch.movingSince < hold) return 'quiet'
   }
   if (watch.movingSince === null) return 'quiet'
   const held = now - watch.movingSince >= hold
-  const cursor = cur.at(-1) ?? ''
   // A program runs there and its screen shows no prompt a message ended on: its command is not known to be over.
   if (running && !held && !(watch.prompts ?? []).includes(cursor) && now - (watch.changedAt ?? now) < WATCH_RUNNING_STILL_MS) return 'quiet'
   watch.movingSince = null
@@ -204,7 +221,8 @@ export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): P
     return 'quiet'
   }
   watch.sent = cur
-  if (!held) watch.prompts = [...(watch.prompts ?? []).filter(line => line !== cursor), cursor].slice(-PROMPTS_KEPT)
+  // A line he is still typing is no prompt: only a screen that stood still teaches one.
+  if (!held && stood) watch.prompts = withPrompt(watch.prompts ?? [], cursor)
   return 'sent'
 }
 
@@ -215,7 +233,7 @@ const memory = { owned: false, cwd: '', watches: new Map<string, Watch>() }
 type Read = Watch['read']
 
 // A tmux pane's reader: its screen, and whether that reading found a program in front of it.
-function tmuxReader($: Held, bin: string, socket: string, pane: string): { read: Read; running: () => boolean } {
+function tmuxReader($: Held, bin: string, socket: string, pane: string): { read: Read; running: () => boolean; remote: () => boolean } {
   let command = ''
   return {
     read: async () => {
@@ -226,6 +244,7 @@ function tmuxReader($: Held, bin: string, socket: string, pane: string): { read:
       return screenLines(screen.join('\n'))
     },
     running: () => runs(command),
+    remote: () => REMOTE.test(command.trim()),
   }
 }
 
@@ -254,7 +273,7 @@ const PROMPT_TRIES = 6
 const PROMPT_WAIT_MS = 300
 
 // One watch per terminal, one reading at a time. `fresh`: the pane was made just now.
-async function arm($: Held, key: string, label: string, reader: { read: Read; running?: () => boolean }, fresh = false): Promise<void> {
+async function arm($: Held, key: string, label: string, reader: { read: Read; running?: () => boolean; remote?: () => boolean }, fresh = false): Promise<void> {
   const { read } = reader
   if (memory.watches.has(key)) return
   let first = (await read().catch(() => null)) ?? []
@@ -262,7 +281,7 @@ async function arm($: Held, key: string, label: string, reader: { read: Read; ru
     await $.clock.sleep(PROMPT_WAIT_MS)
     first = (await read().catch(() => null)) ?? []
   }
-  const watch: Watch = { label, read, seen: first, sent: first, movingSince: null, timer: null, ...(reader.running ? { running: reader.running } : {}) }
+  const watch: Watch = { label, read, seen: first, sent: first, movingSince: null, timer: null, ...(reader.running ? { running: reader.running } : {}), ...(reader.remote ? { remote: reader.remote } : {}) }
   memory.watches.set(key, watch)
   let busy = false
   watch.timer = $.clock.every(WATCH_TICK_MS, () => {

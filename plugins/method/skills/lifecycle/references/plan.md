@@ -1,19 +1,16 @@
-# The spec, the plan, the state file
+## Spec
 
-## The spec
+What and why, then `## Goals`: numbered, one measurable outcome each.
 
-Free prose plus a `## Goals` section the plan and review read: a numbered list, one measurable
-outcome each.
-
-## The plan
+## Plan
 
 One file per phase, each naming its scope and non-goals, the files it touches, the tests that
 prove it (written first) and its definition of done, every figure with its measuring command; for
 each step, the same, smaller.
 
-## The state file
+## State file
 
-`IMPLEMENTATION.md` beside the plan, the one record of progress:
+`IMPLEMENTATION.md`, beside the plan:
 
 ```
 **Codename**: <codename>

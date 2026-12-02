@@ -147,6 +147,9 @@ export type Events = {
     readonly requestId?: string
     readonly props?: { readonly bodyColumns?: number; readonly scroll?: { readonly offset: number; readonly bodyRows: number }; readonly isFocused?: boolean; readonly hasSurvey?: boolean }
   }
+  // The classic event of a turn an API failure ended, `error` the host's own class of it (`server_error`:
+  // the connection, a sleep mid-response included, or the server); `agent_id` on a subagent's.
+  'classic.StopFailure': { readonly agent_id?: string; readonly error?: string }
   // A git text the engine composed (`kind`: `commit`, `pr`, …), which the handler may rewrite.
   'attribution.text': { readonly kind: string; readonly text: string }
   // The person moving a pane's window: the tree's height the host measured.

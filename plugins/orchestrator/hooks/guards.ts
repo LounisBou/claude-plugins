@@ -29,7 +29,7 @@ import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
-  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft,
+  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft,
   type AgentWait, type BusyAgent, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
@@ -397,9 +397,10 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   // session is idle, which this very completion still holds, so it is not awaited. Tried 2026-12-01:
   // the host then loads the changed module in the former one's place, fires its session start and
   // ends the former one's timers. The commit is written first: a reload that cannot be remembered is
-  // not asked.
+  // not asked. A turn dead on an API error asks none: the reload would end the pending relaunch's timer
+  // (resume.ts); the next turn that ends otherwise asks it.
   on('turn.complete', {}, async ($, e, next) => {
-    const newer = e.agentId === undefined ? memo?.reload ?? null : null
+    const newer = e.agentId === undefined && e.reason !== 'error' ? memo?.reload ?? null : null
     if (memo && newer) {
       memo.reload = null
       try {
@@ -524,6 +525,14 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         return next(e)
       }
       const role = roleOf(name)
+      // A launched session's wait with no waker or no deadline holds its turn's end once.
+      const unbounded = role === 'worker' && !refired ? unboundedWait(String(e.last_assistant_message ?? ''), Date.now()) : null
+      if (unbounded !== null) {
+        refused = sessionId
+        const below = await next(e)
+        const theirs = fieldsOf(below)?.['block']
+        return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${unbounded}` : unbounded }
+      }
       if (!role || role === 'worker') return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)

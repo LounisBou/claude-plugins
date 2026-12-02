@@ -4619,11 +4619,12 @@ GRAPHIC_SIZE = (54, 214)
 
 
 def graphic_home_tab(socket, title, what):
-    """The tab that shows a home server made with --no-tab, on the machine it runs on: opened by
-    LaunchServices from the user's graphic session, which answers where the app answers no script
-    run over ssh. Proved by its client and armed as any home tab: an orchestrator relaunched on a
-    machine is never left running there with no window (the operator's rule, 2026-12-02). Its
-    tty; any failure ends the server and dies."""
+    """The tab that shows a home server made with --no-tab, on the machine it runs on: made by
+    AppleScript where the app answers one run over ssh, else opened by LaunchServices from the
+    user's graphic session, which answers where the app answers no such script. Proved by its
+    client and armed as any home tab: an orchestrator relaunched on a machine is never left
+    running there with no window (the operator's rule, 2026-12-02). Its tty; any failure ends the
+    server and dies."""
     import shutil
     marker = state_file_path("attach", title, "tty")
     path = state_file_path("attach", title, "command")
@@ -4641,12 +4642,34 @@ def graphic_home_tab(socket, title, what):
                 return fh.read().strip().startswith("/dev/")
         except OSError:
             return False
-    try:
+
+    def scripted():
+        """Whether the tab was made by AppleScript, where the app answers one run over ssh:
+        `open -a` of a file runs it only once the operator answered iTerm2's « Run? »
+        confirmation at that screen, never answered on a machine nobody sits at (seen
+        2026-12-02 on mini-tech2). A tab it made is waited for, never opened a second time."""
+        if not app_responsive()[0]:
+            return False
         try:
-            up, words = graphic_job("tab.%s" % socket, ["/usr/bin/open", "-a", GRAPHIC_APP, path],
-                                    {}, shown, SPAWN_TIMEOUT)
-        except TmuxError as exc:
-            up, words = False, str(exc)
+            as_spawn("/bin/sh %s" % shq(path))
+        except Unreachable:
+            return False
+        deadline = time.time() + SPAWN_TIMEOUT
+        while not shown() and time.time() < deadline:
+            time.sleep(0.3)
+        return True
+    try:
+        by_script = scripted()
+        up = by_script and shown()
+        words = "" if up or not by_script else "the tab AppleScript made ran nothing in %ds" % (
+            SPAWN_TIMEOUT)
+        if not by_script:
+            try:
+                up, words = graphic_job("tab.%s" % socket,
+                                        ["/usr/bin/open", "-a", GRAPHIC_APP, path], {}, shown,
+                                        SPAWN_TIMEOUT)
+            except TmuxError as exc:
+                up, words = False, str(exc)
         tty = ""
         if up:
             with open(marker) as fh:
@@ -4659,8 +4682,9 @@ def graphic_home_tab(socket, title, what):
         die("%s: no tab of this machine shows the home server %s (%s): an orchestrator nobody can "
             "see here is not left running; %s"
             % (what, socket, words.strip() or ("its tab on %s shows no client" % tty if tty else
-                                               "%s opened no tab in %ds" % (GRAPHIC_APP,
-                                                                             SPAWN_TIMEOUT)),
+                                               "%s opened no tab in %ds: a confirmation of "
+                                               "iTerm2 may wait on this machine's screen"
+                                               % (GRAPHIC_APP, SPAWN_TIMEOUT)),
                ended_clause(socket)))
     start_home_watch(socket, tty)
     return tty

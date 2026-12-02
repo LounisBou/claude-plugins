@@ -196,6 +196,68 @@ test('what is due together is told in one wake', async () => {
   for (const part of ['q-orch-1', 'all idle', 'row 4']) expect(prompts[0]).toContain(part)
 })
 
+// --- the sessions each wake gives -------------------------------------------------------------
+
+test('each wake ends with every session of the orchestration: its state, since when, and the wait it declared', async () => {
+  const { dollar, files, prompts } = world({ asked: LONG_AGO, orchestrator: 'busy', agent: 'idle', since: NOW - 190 * 60_000 })
+  files.set(`${DATA}/store/waits/s-agent`, JSON.stringify({ name: 'Agent: one', pid: '701', waiting: 'question', blocks: 'which\nbranch?', waiting_since: new Date(NOW - 12 * 60_000).toISOString() }))
+  await watchTick(dollar, NOW)
+  expect(prompts[0]!.endsWith([
+    'Its sessions on this machine now:',
+    '- Orch: billing: busy for 3 h 10.',
+    '- Agent: one: idle for 3 h 10, wait declared question for 12 min: which branch?',
+  ].join('\n'))).toBe(true)
+  files.delete(`${DATA}/store/waits/s-agent`)
+  await watchTick(dollar, NOW + REMIND_MS)
+  expect(prompts[1]).toContain('- Agent: one: idle for 4 h 10, no wait declared.')
+})
+
+test('a session read that fails gives the sessions as not read, never part of them', async () => {
+  const { dollar, files, prompts } = world({ asked: LONG_AGO })
+  files.set(`${DATA}/store/waits/s-agent`, 'not json')
+  await watchTick(dollar, NOW)
+  expect(prompts[0]!.endsWith('Its sessions: not read.')).toBe(true)
+  expect(prompts[0]).not.toContain('- Orch: billing:')
+})
+
+// --- a launched session at rest ---------------------------------------------------------------
+
+// The rows and ttys restingSessions reads: the orchestrator's agent a worker on its chain.
+function launched(files: Map<string, string>, agentStatus: string, since: number) {
+  files.set(`${DATA}/store/sessions/s-orch`, storeRow('orchestrator', 'Orch: billing', { pid: '601', tty: '/dev/ttys002', chain_owner: 'w1' }))
+  files.set(`${DATA}/store/sessions/s-agent`, storeRow('worker', 'Work: one', { pid: '701', tty: '/dev/ttys003' }))
+  files.set(`${SESSIONS}/701.json`, hostRecord('s-agent', 'Work: one', agentStatus, since))
+}
+
+test('a launched session of the audited orchestration at rest past the bound wakes the auditor once for that rest', async () => {
+  const { dollar, files, prompts } = world({ orchestrator: 'busy' })
+  launched(files, 'idle', NOW - IDLE_MS)
+  // Another orchestration's own session at rest is not this auditor's.
+  files.set(`${DATA}/store/sessions/s-pay`, storeRow('orchestrator', 'Orch: payments', { pid: '801', tty: '/dev/ttys004' }))
+  files.set(`${DATA}/store/sessions/s-theirs`, storeRow('worker', 'Work: theirs', { pid: '901', tty: '/dev/ttys005' }))
+  files.set(`${SESSIONS}/901.json`, hostRecord('s-theirs', 'Work: theirs', 'idle', LONG_AGO))
+  files.set(`${DATA}/chains/ttys004.jsonl`, `${JSON.stringify({ tab_id: 't', tty: '/dev/ttys005', owner: 'w2' })}\n`)
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('- Work: one has not been working for 20 min (no status line).')
+  expect(prompts[0]).toContain('- Work: one (at rest past the bound): idle for 20 min, no wait declared.')
+  expect(prompts[0]).not.toContain('Work: theirs')
+  await watchTick(dollar, NOW + 2 * REMIND_MS)
+  expect(prompts).toHaveLength(1)
+  files.set(`${SESSIONS}/701.json`, hostRecord('s-agent', 'Work: one', 'idle', NOW + 2 * REMIND_MS))
+  await watchTick(dollar, NOW + 2 * REMIND_MS + IDLE_MS)
+  expect(prompts).toHaveLength(2)
+})
+
+test('a session in no turn, a background shell kept, is told at rest and listed with the wait it declared', async () => {
+  const { dollar, files, prompts } = world({ orchestrator: 'busy' })
+  launched(files, 'shell', NOW - IDLE_MS)
+  files.set(`${DATA}/store/waits/s-agent`, JSON.stringify({ name: 'Work: one', pid: '701', waiting: 'waiting', blocks: 'the merge' }))
+  await watchTick(dollar, NOW)
+  expect(prompts[0]).toContain('- Work: one has not been working for 20 min (waiting).')
+  expect(prompts[0]).toContain('- Work: one (at rest past the bound): in no turn for 20 min, wait declared waiting: the merge')
+})
+
 // --- when nothing is told ---------------------------------------------------------------------
 
 test('an auditor in service with no watch record watches the live orchestrator its name says, written as its record once', async () => {

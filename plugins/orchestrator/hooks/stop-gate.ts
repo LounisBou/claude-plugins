@@ -10,6 +10,8 @@ import { withDeadline as cancelAtDeadline, DeadlineExceeded } from '../core/dead
 import type { WaitKind } from '../core/orchestration.ts'
 import { parseSessionName, sessionName } from '../core/names.ts'
 import type { ChainEntry } from '../core/chain-entries.ts'
+import { reportStatus } from '../core/method.ts'
+import { untilOf } from '../core/pr-ledger.ts'
 import type { Host } from './host.ts'
 
 // A parsed value that holds fields: an object, an array among them.
@@ -71,6 +73,28 @@ export function parseWatch(text: string): Watch | null {
 export function watchedIn(text: string): string | null {
   const watch = parseWatch(text)
   return watch !== null && watch.stopped === null ? watch.audited : null
+}
+
+// --- a launched session's wait (guards.ts, wait-deadline.ts) -------------------------------------
+
+// A `status: waiting` or `blocked` line ends on what wakes the session, then the wait's deadline.
+const WAIT_TERMS = /\bwakes:\s*[^\s—–;].*?\s*[—–;]\s*until\s+(\S+)$/i
+
+/** The deadline (ms) of a wait whose status line's words name its waker and an instant; undefined otherwise. */
+export function waitDeadline(reason: string): number | undefined {
+  const match = WAIT_TERMS.exec(reason)
+  return match === null ? undefined : untilOf(`until ${match[1]}`)
+}
+
+/** `ms` as a wait's line writes an instant: UTC, to the second. */
+export const instantOf = (ms: number): string => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z')
+
+/** The refusal of a turn end on a wait with no waker, or no deadline still to come; null for any other ending. */
+export function unboundedWait(answer: string, now: number): string | null {
+  const status = reportStatus(answer)
+  if (status?.status !== 'waiting' && status?.status !== 'blocked') return null
+  if ((waitDeadline(status.reason) ?? 0) > now) return null
+  return `A wait names what wakes you and a deadline still to come: end the line \`status: ${status.status} — <on what> — wakes: <what wakes you> — until <YYYY-MM-DDTHH:MM:SSZ>\` (UTC; it is ${instantOf(now)}).`
 }
 
 // --- the declared wait (hooks/wait.ts) ----------------------------------------------------------

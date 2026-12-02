@@ -1,9 +1,10 @@
 // hooks/auditor-causes.ts
 // What wakes a watching auditor, over plain values (auditor-tick.ts reads them): a question of the
 // orchestrator it audits left open, that whole orchestration at rest with open work, a defect with
-// no agent nor date, a merged fix with no proof in real use. Each is said once by its key, then
-// again at each REMIND_MS while it stands, but a merged fix, said once.
-import { isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+// no agent nor date, a merged fix with no proof in real use, a launched session at rest. Each is
+// said once by its key, then again at each REMIND_MS while it stands, but a merged fix and a rest,
+// said once. Every wake ends with the state of each session of the audited orchestration.
+import { atWord, isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { orchestrationOf } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
@@ -15,6 +16,9 @@ export const REMIND_MS = 60 * 60_000
 /** A closed row owes its proof this long: older ones are the history, never said. */
 export const PROOF_ROWS_MS = 24 * 60 * 60_000
 const PROOF_KEY = 'proof:'
+const REST_KEY = 'rest:'
+// The keys told for good, never by the hour.
+const ONCE = [PROOF_KEY, REST_KEY]
 
 /** `told`: what a reading is told by when that is not its key: the same finding whose key moved says nothing new. */
 export type Finding = { key: string; text: string; told?: string }
@@ -113,18 +117,50 @@ export function proofFindings(texts: readonly string[], machines: readonly strin
   })
 }
 
-// A finding told stays told for REMIND_MS, a merged fix's for good, by its `told` (its key when it
-// has none), whether the reading still shows it or not: a read that missed it once says it again no sooner.
+// A finding told stays told for REMIND_MS, a merged fix's and a rest's for good, by its `told` (its
+// key when it has none), whether the reading still shows it or not: a read that missed it once says
+// it again no sooner.
 export function toSay(findings: readonly Finding[], told: Readonly<Record<string, number>>, now: number): { due: Finding[]; told: Record<string, number> } {
-  const kept = Object.fromEntries(Object.entries(told).filter(([key, at]) => key.startsWith(PROOF_KEY) || now - at < REMIND_MS))
+  const kept = Object.fromEntries(Object.entries(told).filter(([key, at]) => ONCE.some(once => key.startsWith(once)) || now - at < REMIND_MS))
   const toldBy = (finding: Finding): string => finding.told ?? finding.key
   const due = findings.filter(finding => !(toldBy(finding) in kept))
   return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [toldBy(finding), now])) } }
 }
 
-export function wakeText(audited: string, findings: readonly Finding[]): string {
+/** A session of the orchestration at a wake: its rest, the wait its own file declares, and whether it is at rest past the bound. */
+export type SessionState = Rest & {
+  name: string; resting?: boolean; waiting?: string | null | undefined; blocks?: string | null | undefined; waiting_since?: string | null | undefined
+}
+
+const BLOCKS_MAX = 160
+
+const span = (ms: number): string => {
+  const total = Math.floor(Math.max(0, ms) / 60_000)
+  return total < 60 ? `${total} min` : `${Math.floor(total / 60)} h ${String(total % 60).padStart(2, '0')}`
+}
+
+/** A launched session not working (resting.ts `restingSessions`), said once for each rest, by the instant it began. */
+export function restingFindings(resting: readonly { session: string; name: string; since: number; waiting: string | null }[], now: number): Finding[] {
+  return resting.map(one => ({ key: `${REST_KEY}${one.session}:${one.since}`, text: `${one.name} has not been working for ${span(now - one.since)} (${one.waiting ?? 'no status line'})` }))
+}
+
+// A turn clears the wait, so a busy session's is none. A host in neither state is in no turn: a background shell kept.
+function stateLine(session: SessionState, now: number): string {
+  const name = `- ${session.name}${session.resting ? ' (at rest past the bound)' : ''}`
+  const state = `${session.status ?? 'in no turn'}${session.since === undefined ? '' : ` for ${span(now - session.since)}`}`
+  if (session.status === 'busy') return `${name}: ${state}.`
+  if (!session.waiting) return `${name}: ${state}, no wait declared.`
+  const since = Date.parse(session.waiting_since ?? '')
+  const wait = `wait declared ${session.waiting}${Number.isNaN(since) ? '' : ` for ${span(now - since)}`}`
+  const blocks = atWord(session.blocks ?? '', BLOCKS_MAX)
+  return `${name}: ${state}, ${wait}${blocks === '' ? '.' : `: ${blocks}`}`
+}
+
+/** `sessions`: null when one of them could not be read, said so rather than part of them given. */
+export function wakeText(audited: string, findings: readonly Finding[], sessions: readonly SessionState[] | null = null, now: number = Date.now()): string {
   return [`[module] You watch ${audited}:`, ...findings.map(finding => `- ${finding.text}.`),
-    `Send ${audited} your finding on each in this turn. Rule a question only where the operator's delegation lets you, else raise it.`].join('\n')
+    `Send ${audited} your finding on each in this turn. Rule a question only where the operator's delegation lets you, else raise it.`,
+    ...(sessions === null ? ['Its sessions: not read.'] : ['Its sessions on this machine now:', ...sessions.map(session => stateLine(session, now))])].join('\n')
 }
 
 /** What was told and first seen, each an instant by key. */

@@ -9,14 +9,17 @@
 import { register as registerAudit } from './audit.ts'
 import { register as registerAuditorWatch } from './auditor-watch.ts'
 import { register as registerAuditorWake } from './auditor-wake.ts'
+import { register as registerResting } from './resting.ts'
 import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
 import { register as registerSuccessionQuiet } from './succession-quiet.ts'
 import { endIfBackground, register as registerBackground } from './background.ts'
 import { register as registerWait } from './wait.ts'
+import { register as registerWaitDeadline } from './wait-deadline.ts'
 import { register as registerUnattended } from './unattended.ts'
 import { register as registerLedger } from './ledger.ts'
 import { register as registerGateRecheck } from './gate-recheck.ts'
+import { register as registerResume } from './resume.ts'
 import { register as registerSupervision, registerWake, registerRetries, registerPaneTool, registerStartState } from './supervision.ts'
 import { register as registerPermissionWait } from './permission-wait.ts'
 import { register as registerTodo, registerSurface as registerTodoSurface } from './todo.ts'
@@ -57,6 +60,8 @@ export function register(on: On<Mod>): void {
   // Ahead of the supervision: its turn end sends the row and writes the deck, which carry the pull requests this turn end publishes.
   registerUnattended(on)
   registerSupervision(on)
+  // Behind the supervision: it reads the wait the turn's end just wrote.
+  registerWaitDeadline(on)
   registerWake(on)
   registerRetries(on)
   registerPaneTool(on)
@@ -71,9 +76,11 @@ export function register(on: On<Mod>): void {
   registerCommandsEnd(on)
   registerAuditorWatch(on)
   registerAuditorWake(on)
+  registerResting(on)
   registerNaming(on)
   registerShortCommands(on)
   registerTerminal(on)
   registerLedger(on)
   registerGateRecheck(on)
+  registerResume(on)
 }
