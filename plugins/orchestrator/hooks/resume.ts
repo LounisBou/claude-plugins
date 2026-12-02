@@ -6,13 +6,14 @@
 // host's own class of it, never its words. An agent's dead turn is its orchestrator's to take up (the
 // stop the relay reports). A session stopped on his order, and the successor of a succession he holds,
 // are sent nothing, both read when the relaunch is due.
-import { logLine } from './module-io.ts'
+import { logLine, writeAtomic } from './module-io.ts'
+import { resumeKey, storeOf } from './supervision.ts'
 import { standingDown } from './succession-standing.ts'
 import { whoAmI } from './todo.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import { messageOf, type Host, type On } from './host.ts'
 
-type Held = Parameters<typeof whoAmI>[0] & Host<'prompt'>
+type Held = Parameters<typeof whoAmI>[0] & Host<'prompt' | 'clock'>
 
 /** The wait before each relaunch of dead turns in a row; the last one holds for every one after. */
 export const RESUME_AFTER_MS = [60_000, 120_000, 300_000] as const
@@ -22,15 +23,51 @@ export const RESUME_TEXT = '[module] Your last turn died on an API error: the ma
 
 // The relaunches of one session: the one pending, the relaunches armed since a turn last ended
 // otherwise, the turns started, which tells a dead turn another one has followed already, and the
-// session's declared waits, a stop on his order among them.
-type Memory = { pending: object | null; armed: number; turns: number; declarations: Declarations }
+// session's declared waits, a stop on his order among them, and whether the store keeps a relaunch owed.
+type Memory = { pending: object | null; armed: number; turns: number; declarations: Declarations; kept: boolean }
 
-// One relaunch armed when none is: a timer no longer the one pending sends nothing.
-async function arm($: Held, memory: Memory, sessionId: string, name: string): Promise<void> {
+// The relaunch owed, kept in the store: the instant it is due and the relaunches armed so far. A reload of the module drops
+// its timer and its memory; the session's start reads this and arms the relaunch again.
+async function keep($: Held, memory: Memory, sessionId: string, due: number, armed: number): Promise<void> {
+  memory.kept = true
+  try {
+    await writeAtomic($, `${await storeOf($)}/${resumeKey(sessionId)}`, `${JSON.stringify({ due, armed })}\n`)
+  } catch (err) {
+    await logLine($, 'resume', `the relaunch owed is not kept: ${messageOf(err)}`)
+  }
+}
+
+// Nothing is owed any more: the turn that started or ended, the relaunch sent or refused.
+async function settled($: Held, memory: Memory): Promise<void> {
+  if (!memory.kept) return
+  try {
+    memory.kept = false
+    await $.process.run(['rm', '-f', `${await storeOf($)}/${resumeKey(await $.session.id())}`], { timeoutMs: 5000 })
+  } catch (err) {
+    await logLine($, 'resume', `the relaunch owed is not cleared: ${messageOf(err)}`)
+  }
+}
+
+// What the store keeps of a relaunch owed, or null.
+function owedOf(text: string): { due: number; armed: number } | null {
+  try {
+    const read: unknown = JSON.parse(text)
+    if (typeof read !== 'object' || read === null) return null
+    const { due, armed } = read as { due?: unknown; armed?: unknown }
+    return typeof due === 'number' && Number.isFinite(due) && typeof armed === 'number' && Number.isInteger(armed) && armed > 0 ? { due, armed } : null
+  } catch {
+    return null
+  }
+}
+
+// One relaunch armed when none is: a timer no longer the one pending sends nothing. `owed`: the one a reload found kept.
+async function arm($: Held, memory: Memory, sessionId: string, name: string, owed?: { due: number; armed: number }): Promise<void> {
   if (memory.pending !== null) return
   const mine = {}
   memory.pending = mine
-  const wait = RESUME_AFTER_MS[Math.min(memory.armed++, RESUME_AFTER_MS.length - 1)]!
+  if (owed) memory.armed = owed.armed
+  const wait = owed ? Math.max(0, owed.due - Date.now()) : RESUME_AFTER_MS[Math.min(memory.armed++, RESUME_AFTER_MS.length - 1)]!
+  await keep($, memory, sessionId, owed ? owed.due : Date.now() + wait, memory.armed)
   $.clock.after(wait, async () => {
     if (memory.pending !== mine) return
     memory.pending = null
@@ -40,10 +77,12 @@ async function arm($: Held, memory: Memory, sessionId: string, name: string): Pr
       const held = await standingDown($, sessionId, async () => name)
       if (held || memory.declarations.standing()?.kind === 'stopped') {
         await logLine($, 'resume', `session ${sessionId} not relaunched: ${held ? 'its succession is held' : 'it stopped on his order'}`)
+        await settled($, memory)
         return
       }
       const taken: unknown = await $.prompt.submit({ text: RESUME_TEXT })
       if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the relaunch: ${String(taken.drop)}`)
+      await settled($, memory)
       await logLine($, 'resume', `session ${sessionId} relaunched`)
     } catch (err) {
       await logLine($, 'resume', messageOf(err))
@@ -54,7 +93,7 @@ async function arm($: Held, memory: Memory, sessionId: string, name: string): Pr
 }
 
 export function register(on: On<Held>, declarations: Declarations = DECLARATIONS): void {
-  const memory: Memory = { pending: null, armed: 0, turns: 0, declarations }
+  const memory: Memory = { pending: null, armed: 0, turns: 0, declarations, kept: false }
 
   on('classic.StopFailure', {}, async ($, e, next) => {
     try {
@@ -78,6 +117,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     if (!e.agentId) {
       memory.pending = null
       memory.turns++
+      await settled($, memory)
     }
     return next(e)
   }).catch(async ($, e, next) => {
@@ -89,6 +129,24 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     if (!e.agentId && e.reason !== 'error') {
       memory.pending = null
       memory.armed = 0
+      await settled($, memory)
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'resume', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+
+  // A reload empties the module's memory and drops its timer, and the host's session start fires at one: the relaunch
+  // still owed, kept in the store, is armed again.
+  on('session.start', {}, async ($, e, next) => {
+    try {
+      const sessionId = await $.session.id()
+      const owed = owedOf(String(await $.fs.read(`${await storeOf($)}/${resumeKey(sessionId)}`).catch(() => '')))
+      const me = owed === null ? null : await whoAmI($)
+      if (owed !== null && me !== null) await arm($, memory, sessionId, me.name, owed)
+    } catch (err) {
+      await logLine($, 'resume', messageOf(err))
     }
     return next(e)
   }).catch(async ($, e, next) => {

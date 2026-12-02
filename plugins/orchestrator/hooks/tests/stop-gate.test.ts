@@ -439,6 +439,7 @@ type Guards = {
   'prompt.submit': Hook<World, Events['prompt.submit']>
   // The guard on Bash, the last tool call it registers.
   'tool.call': Hook<World, Events['tool.call']>
+  'session.start': Hook<World, Events['session.start']>
 }
 function mounted(declarations: Declarations = new Declarations()): { handlers: Guards; matchers: { 'classic.Stop': Matcher | undefined } } {
   const hooks = capture<World>(on => registerGuards(on, declarations))
@@ -447,6 +448,7 @@ function mounted(declarations: Declarations = new Declarations()): { handlers: G
     'classic.Stop': stopHook.handler,
     'prompt.submit': hookOf(hooks, 'prompt.submit').handler,
     'tool.call': hooksOn(hooks, 'tool.call').filter(h => h.matcher?.['tool'] === 'Bash').at(-1)!.handler,
+    'session.start': hookOf(hooks, 'session.start', {}).handler,
   }
   return { handlers, matchers: { 'classic.Stop': stopHook.matcher } }
 }
@@ -1125,6 +1127,37 @@ test('what the tick told stays told through a reload of the module, a dropped wa
   expect(w.submitted.slice(1)).toEqual(['[module] a close owed'])
   await deleteSession(w.dollar, 'a1b2c3')
   expect(w.ran.some(line => line.startsWith('rm -f ') && line.includes('/store/woken/a1b2c3'))).toBe(true)
+})
+
+// Seen 2026-12-03 (row 716): a /reload-plugins empties the module's memory, the tick with it, and only a stop armed it
+// again: an idle orchestrator read no busy agent and no pull request until its next stop. The host's session start,
+// fired at a reload too, arms it from what the stop reads.
+// Mutation: the `session.start` handler removed from `register` (guards.ts): no timer is armed and these tests fall.
+test('a reload arms the tick of an idle orchestrator whose pull requests are watched, before any stop: its first tick tells an anomaly', async () => {
+  const w = prWorld([9])
+  await mounted().handlers['session.start'](w.dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+  expect(w.timers.map(t => t.ms)).toEqual([0])
+  await w.timers.shift()!.fire()
+  expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans worker depuis 2026-11-15T07:00Z) — reattach a worker, refresh its wait, or ask'])
+})
+
+test('a reload arms the tick of an orchestrator whose agent is busy, which tells the bound once past', async () => {
+  const w = busyWorld(NOTICE_TTL_MS + 5 * 60_000)
+  await mounted().handlers['session.start'](w.dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+  expect(w.timers.map(t => t.ms)).toEqual([0])
+  await w.timers.shift()!.fire()
+  expect(w.submitted.length).toBe(1)
+})
+
+test('a start arms no tick when nothing is watched or no agent is busy, nor for a session that is not an orchestrator', async () => {
+  const none = prWorld([], 0, { records: [''] })
+  await mounted().handlers['session.start'](none.dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+  expect(none.timers).toEqual([])
+  const worker = fakeDollar({ launchName: 'Agent: belt' })
+  const timers: unknown[] = []
+  const dollar = { ...worker.dollar, clock: { ...worker.dollar.clock, after: () => { timers.push(1); return { cancel: () => undefined } } } } as unknown as World
+  await mounted().handlers['session.start'](dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+  expect(timers).toEqual([])
 })
 
 // The module armed anew, as a reload leaves it: its first tick fires.

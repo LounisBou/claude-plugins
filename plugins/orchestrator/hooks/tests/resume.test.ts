@@ -34,11 +34,15 @@ function world(role: string, name: string) {
       },
       list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`))
         .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false })),
+      write: async (p: string, text: string) => { files.set(p, text) },
     },
     process: {
       run: async (argv: readonly string[]) => {
         const log = logLineOf(argv)
         if (log !== null) logs.push(log)
+        // The store's own moves and removals, over the same files.
+        if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!) ?? ''); files.delete(argv[2]!) }
+        if (argv[0] === 'rm') argv.slice(2).forEach(path => files.delete(path))
         return { exitCode: 0, stdout: '', stderr: '' }
       },
     },
@@ -119,4 +123,36 @@ test('a keeper\'s turn dead on the connection is taken up again, one relaunch pe
   const agent = world('worker', 'Work: seven')
   await on(agent.dollar, 'classic.StopFailure', { error: 'server_error' })
   expect(agent.timers).toHaveLength(0)
+})
+
+// Seen 2026-12-03 (row 717): the relaunch of a dead turn is the module's memory, a timer and a flag, and a typed
+// /reload-plugins dropped it: the keeper stayed stopped. The host's session start, fired at the reload, takes it up again.
+// Mutation: the `session.start` handler removed from `register` (resume.ts): the reloaded module relaunches nothing and this test falls.
+test('a dead turn pending its relaunch is relaunched by the module a /reload-plugins replaced, no turn having started; a turn that started meanwhile leaves none', async () => {
+  const mount = () => capture<World>(on => register(on, new Declarations()))
+  const call = <K extends keyof Events>(hooks: ReturnType<typeof mount>, dollar: World, event: K, input: Events[K]) =>
+    hooksOn(hooks, event)[0]!.handler(dollar, input, async () => undefined)
+  const { dollar, prompts, timers, files } = world('auditor', 'Audit: billing')
+  const before = mount()
+  await call(before, dollar, 'classic.StopFailure', { error: 'server_error' })
+  await call(before, dollar, 'turn.complete', { reason: 'error' })
+  expect(timers.map(timer => timer.ms)).toEqual([RESUME_AFTER_MS[0]])
+
+  // The reload: a module with no memory, its start fired. The timer of the module before it is gone.
+  const after = mount()
+  await call(after, dollar, 'session.start', { cwd: '/w' })
+  expect(timers).toHaveLength(2)
+  expect(timers[1]!.ms).toBeLessThanOrEqual(RESUME_AFTER_MS[0])
+  await timers[1]!.run()
+  expect(prompts).toEqual([RESUME_TEXT])
+  // The relaunch served, nothing is owed: a second reload relaunches nothing.
+  await call(mount(), dollar, 'session.start', { cwd: '/w' })
+  expect(timers).toHaveLength(2)
+
+  // A turn that starts before the reload answers for itself: the reloaded module owes nothing.
+  await call(after, dollar, 'classic.StopFailure', { error: 'server_error' })
+  await call(after, dollar, 'turn.start', {})
+  await call(mount(), dollar, 'session.start', { cwd: '/w' })
+  expect(timers).toHaveLength(3)
+  expect([...files.keys()].filter(path => path.includes('/resume/'))).toEqual([])
 })
