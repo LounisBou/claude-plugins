@@ -7,7 +7,7 @@
 import { hostStopOf, waitPatch } from './relay.ts'
 import { hostTasks, instantOf, waitDeadline } from './stop-gate.ts'
 import { reportStatus } from '../core/method.ts'
-import { messageOf, type Host, type On } from './host.ts'
+import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
 import { roleOf } from './session-name.ts'
 import { orchestratorOn, parseWaitRecord, publishShown, selfOf, storeOf, waitKey, writeWait, type Awaits, type WaitRecord } from './supervision.ts'
@@ -22,6 +22,8 @@ const COMMAND_KEPT = 1000
 const WAKES_SHOWN = 200
 
 type Memory = {
+  /** The latest main turn to start: an earlier one's end, run after it, notes nothing it waited on. */
+  turn: unknown
   /** When each background command's own timeout ends, by its command: the host's task list carries no timeout. */
   timeouts: Map<string, number>
   /** The work the host listed in flight at the last stop. */
@@ -124,7 +126,7 @@ async function arm($: Held, memory: Memory): Promise<void> {
 }
 
 export function register(on: On<Held>): void {
-  const memory: Memory = { timeouts: new Map(), inFlight: [], shown: [], armed: null }
+  const memory: Memory = { turn: null, timeouts: new Map(), inFlight: [], shown: [], armed: null }
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (e['run_in_background'] === true && typeof e['timeout'] === 'number') memory.timeouts.set(keyOf(String(e['command'] ?? '')), Date.now() + e['timeout'])
@@ -145,6 +147,7 @@ export function register(on: On<Held>): void {
 
   on('turn.start', {}, async ($, e, next) => {
     if (!e.agentId) {
+      memory.turn = fieldsOf(e)?.['turnId'] ?? null
       memory.armed = null
       // The session works again: it waits on nothing.
       try {
@@ -176,7 +179,7 @@ export function register(on: On<Held>): void {
     if (!e.agentId) {
       try {
         const awaits = awaitsOf(memory, String(e.answer ?? ''), Date.now())
-        await publishShown($, await $.session.id(), () => ({ awaits }))
+        await publishShown($, await $.session.id(), () => (memory.turn === null || memory.turn === e.turnId ? { awaits } : null))
       } catch (err) {
         await logLine($, 'wait-deadline', `what it waits on is not noted: ${messageOf(err)}`)
       }

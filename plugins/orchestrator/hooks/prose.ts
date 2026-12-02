@@ -6,7 +6,7 @@
 import { askedThisTurn, readAsked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
 import { reportStatus } from '../core/method.ts'
-import { messageOf, type Host, type On } from './host.ts'
+import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
 import { roleOf } from './session-name.ts'
 import { publishShown, selfOf, type ProseQuestion } from './supervision.ts'
@@ -16,8 +16,6 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'pr
 // What a session keeps of them: the latest ones, each cut.
 const KEPT = 3
 const TEXT_CAP = 300
-// A shorter sentence says nothing by itself (« Autre chose ? »).
-const WORDS_AT_LEAST = 3
 
 // The text with what is not the session's own words dropped: fenced code, headings, table and quoted lines, and
 // anything between quotes or backticks — a question of the operator's that the session quotes back is not its own.
@@ -31,29 +29,33 @@ function ownWords(text: string): string {
 
 const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
-/**
- * The questions `answer` puts in its own words: its sentences ending in « ? », but those the fields of a question
- * stored with `ask` hold (`asked`), whose block the answer rightly shows.
- */
-export function proseQuestions(answer: string, asked: readonly string[] = []): string[] {
-  const stored = asked.map(field => letters(ownWords(field)))
-  return ownWords(answer).split('\n')
+// The sentences of a text's own words that end in « ? » and hold a word, however short (« On merge ? »).
+function questionsOf(text: string): string[] {
+  return ownWords(text).split('\n')
     .flatMap(line => line.split(/(?<=[.!?][*_)\]]*)\s+/))
     .map(sentence => sentence.trim().replace(/^(?:[-*+]|\d+\.)\s+/, '').replace(/^_[^_]+_\s*:\s*/, '').replace(/\*\*/g, '').replace(/[*_)\]\s]+$/, ''))
-    .filter(sentence => sentence.endsWith('?') && sentence.split(/\s+/).filter(word => /\p{L}/u.test(word)).length >= WORDS_AT_LEAST)
-    .filter(sentence => !stored.some(field => field.includes(letters(sentence))))
+    .filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
+}
+
+/**
+ * The questions `answer` puts in its own words, but those that are whole questions of the fields of one stored
+ * with `ask` (`asked`), whose block the answer rightly shows.
+ */
+export function proseQuestions(answer: string, asked: readonly string[] = []): string[] {
+  const stored = new Set(asked.flatMap(questionsOf).map(letters))
+  return questionsOf(answer).filter(sentence => !stored.has(letters(sentence)))
 }
 
 // The turn's end: its questions added to those kept, a turn that asked with `ask` replacing the earlier ones. A
 // worker's answer ending on its status line goes to the session that launched it, never to the operator.
-async function note($: Held, answer: string): Promise<void> {
+async function note($: Held, answer: string, askedByIt: () => boolean): Promise<void> {
   const sessionId = await $.session.id()
   const role = roleOf((await selfOf($, sessionId)).name)
   if (role === null || (role === 'worker' && reportStatus(answer) !== null)) return
   const asked = (await readAsked($)).flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
   const at = new Date().toISOString()
   const found: ProseQuestion[] = proseQuestions(answer, asked).map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
-  const replaces = askedThisTurn()
+  const replaces = askedByIt()
   await publishShown($, sessionId, shown => {
     const held = replaces ? [] : shown.prose ?? []
     if (found.length === 0 && held.length === (shown.prose ?? []).length) return null
@@ -62,10 +64,25 @@ async function note($: Held, answer: string): Promise<void> {
 }
 
 export function register(on: On<Held>): void {
+  // The latest main turn to start, and whether the one before it asked: a queued message's turn starts while an
+  // end still runs. This hook is registered ahead of the question module's, which empties that at a start.
+  let latest: unknown = null
+  let askedBefore = false
+  on('turn.start', {}, async ($, e, next) => {
+    if (!e.agentId) {
+      askedBefore = askedThisTurn()
+      latest = fieldsOf(e)?.['turnId'] ?? null
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'prose', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+
   on('turn.complete', {}, async ($, e, next) => {
     if (!e.agentId && (e.reason ?? 'answer') === 'answer') {
       try {
-        await note($, String(e.answer ?? ''))
+        await note($, String(e.answer ?? ''), () => (latest === null || latest === e.turnId ? askedThisTurn() : askedBefore))
       } catch (err) {
         await logLine($, 'prose', messageOf(err))
       }

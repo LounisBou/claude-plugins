@@ -13,7 +13,7 @@ import { expect, test, type Reply } from 'claude-code/testing'
 import { capture, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type FsEntry, type Host, type Noun, type On, type ProcessRunInit, type UiElements } from '../../core/host.ts'
 import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
-import { readAsked, settle } from '../question.ts'
+import { askedInTurn, readAsked, settle } from '../question.ts'
 import { receiveAsked, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_BOUND_MS, PULL_COMMAND } from '../remote-pull.ts'
 import { type RoundEntry } from '../round.ts'
@@ -3779,4 +3779,46 @@ test('a question written in prose, and what an orchestration waits on while nobo
 test('a question the session quotes back, in « » or a quoted line, is not one it asks', () => {
   expect(proseQuestions('Vous m\'aviez demandé : « est-ce que ça\nmarche vraiment ? » ; oui.\n> et celui-là, tu le vois ?')).toEqual([])
   expect(proseQuestions('**Question :** voulez-vous que je relance ?')).toEqual(['Question : voulez-vous que je relance ?'])
+})
+
+test('a short question is one, though a stored question holds its words', () => {
+  for (const short of ['Voulez-vous continuer ?', 'Tu confirmes ?', 'On merge ?']) {
+    expect(proseQuestions(`Le build est vert. ${short}`, ['On merge infra#195 maintenant ?'])).toEqual([short])
+  }
+  // The block of a question stored with `ask` is still not one the answer asks.
+  expect(proseQuestions('_Question_ : On merge ?', ['Le build est vert. On merge ?'])).toEqual([])
+})
+
+test('a turn end that runs after the next turn started notes no wait, and still replaces what its own ask replaced', async () => {
+  const chains = composedChains()
+  const fx = fakeDollar({ launchName: 'Orch: phase-3' })
+  const file = SESSIONS.replace('/sessions', '/shown/s-one')
+  fx.files.set(file, JSON.stringify({ prose: [{ at: '2026-12-02T10:00:00.000Z', text: 'Une première question ?' }] }) + '\n')
+  await drive(chains, 'turn.start', fx.dollar, { turnId: 'first', text: '' })
+  askedInTurn('q-1')
+  // A message queued for the session: its turn starts while the end of the first still runs.
+  await drive(chains, 'turn.start', fx.dollar, { turnId: 'queued', text: '' })
+  await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, turnId: 'first', answer: 'Fait.' })
+  const held = JSON.parse(String(fx.files.get(file)))
+  expect(held.awaits ?? null).toBeNull()
+  expect(held.prose).toEqual([])
+})
+
+test('a coordinator\'s pane draws an auditor\'s prose question, and what an orchestration waits on while nobody works', async () => {
+  const pane = fleet({ a: fleetRow('Orch: a'), u: orch('Audit: a', { role: 'auditor' }), 's-1': row({ name: 'Agent: s-1' }) }, { '901': 's-1' })
+  pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
+  // The agent is idle with a command running.
+  pane.fx.files.set(`${PLAN2}/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'shell' }))
+  const store = SESSIONS.replace('/sessions', '/shown')
+  const since = '2026-12-02T15:26:00.000Z'
+  pane.fx.files.set(`${store}/a`, JSON.stringify({ awaits: { since, on: 'Watch the CI run', until: null } }) + '\n')
+  pane.fx.files.set(`${store}/s-1`, JSON.stringify({ awaits: { since, on: 'Run the whole suite', until: null } }) + '\n')
+  pane.fx.files.set(`${store}/u`, JSON.stringify({ prose: [{ at: since, text: 'Le terminal est-il celui du bureau ?' }] }) + '\n')
+  await pane.open()
+  const drawn = shown(await pane.draw()).join('\n')
+  expect(drawn).toContain('Not asked with ask — answer in the tab of Audit: a')
+  expect(drawn).toContain('Le terminal est-il celui du bureau ?')
+  expect(drawn).toContain('Nobody works — waiting on:')
+  expect(drawn).toContain('Orch: a · Watch the CI run · no end announced')
+  expect(drawn).toContain('Agent: s-1 · Run the whole suite · no end announced')
 })
