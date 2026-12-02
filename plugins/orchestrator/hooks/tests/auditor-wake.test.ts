@@ -133,6 +133,22 @@ test('no rest is said while the orchestrator waits on the operator, or its open 
   }
 })
 
+test('the rest is still told when the wait file is no operator wait (cleared, done) or the row\'s date has passed', async () => {
+  const row = { id: 4, state: 'open', label: 'x', agent: 'Agent: one' }
+  const wait = { name: 'Orch: billing', pid: '601' }
+  const open = [
+    { rows: [row], wait: { ...wait, waiting: null, last_waiting: 'operator', blocks: 'the merge' } },
+    { rows: [row], wait: { ...wait, waiting: 'done' } },
+    { rows: [{ ...row, blocker: `until ${new Date(NOW - 3600_000).toISOString().replace('.000Z', 'Z')}` }] },
+  ]
+  for (const one of open) {
+    const { dollar, prompts } = world({ agent: 'idle', since: LONG_AGO, ...one })
+    await watchTick(dollar, NOW)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('row 4')
+  }
+})
+
 test('a rest told once is not told again while the open work is the same, though a turn moved its start', async () => {
   const rows = [{ id: 4, state: 'open', label: 'x', agent: 'Agent: one' }]
   const first = world({ agent: 'idle', since: NOW - IDLE_MS, rows })
