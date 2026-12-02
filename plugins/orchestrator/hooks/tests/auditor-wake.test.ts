@@ -83,6 +83,7 @@ function world(options: Options = {}) {
         runs.push([...argv])
         const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '' })
         // The walk of the session's own name: its tty, then the host process on it.
+        if (argv[0] === 'hostname') return ok('box\n')
         if (argv[0] === 'sh' && String(argv[2]).startsWith('ps -o ppid=')) return ok('1 ttys001\n')
         if (argv[0] === 'sh' && String(argv[2]).startsWith('command -v')) return { exitCode: 1, stdout: '', stderr: '' }
         if (argv[0] === 'ps' && argv[2] === 'ttys001') return ok('  501 hostcli\n')
@@ -118,6 +119,17 @@ test('the orchestrator and its agents all idle for the bound with an open row wa
   await watchTick(dollar, NOW)
   expect(prompts).toHaveLength(1)
   for (const part of ['all idle for 20 min', 'row 4']) expect(prompts[0]).toContain(part)
+})
+
+test('a fix closed as merged and proved on one machine alone wakes the auditor once, naming the others', async () => {
+  const row = { id: 5, class: 'defect', state: 'closed', closed: new Date(NOW).toISOString(), verdict: 'app#9 merged. proof iznoserver 2026-12-01: seen' }
+  const { dollar, files, prompts } = world({ rows: [row] })
+  files.set(`${DATA}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno', 'mini-tech2': 'user@host' } }))
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const part of ['row 5', 'app#9', 'for box, mini-tech2']) expect(prompts[0]).toContain(part)
+  await watchTick(dollar, NOW + 2 * REMIND_MS)
+  expect(prompts).toHaveLength(1)
 })
 
 test('no rest is said while the orchestrator waits on the operator, or its open row waits on a date still to come', async () => {
@@ -182,6 +194,30 @@ test('what is due together is told in one wake', async () => {
   await watchTick(dollar, NOW)
   expect(prompts).toHaveLength(1)
   for (const part of ['q-orch-1', 'all idle', 'row 4']) expect(prompts[0]).toContain(part)
+})
+
+// --- the sessions each wake gives -------------------------------------------------------------
+
+test('each wake ends with every session of the orchestration: its state, since when, and the wait it declared', async () => {
+  const { dollar, files, prompts } = world({ asked: LONG_AGO, orchestrator: 'busy', agent: 'idle', since: NOW - 190 * 60_000 })
+  files.set(`${DATA}/store/waits/s-agent`, JSON.stringify({ name: 'Agent: one', pid: '701', waiting: 'question', blocks: 'which\nbranch?', waiting_since: new Date(NOW - 12 * 60_000).toISOString() }))
+  await watchTick(dollar, NOW)
+  expect(prompts[0]!.endsWith([
+    'Its sessions on this machine now:',
+    '- Orch: billing: busy for 3 h 10.',
+    '- Agent: one: idle for 3 h 10, wait declared question for 12 min: which branch?',
+  ].join('\n'))).toBe(true)
+  files.delete(`${DATA}/store/waits/s-agent`)
+  await watchTick(dollar, NOW + REMIND_MS)
+  expect(prompts[1]).toContain('- Agent: one: idle for 4 h 10, no wait declared.')
+})
+
+test('a session read that fails gives the sessions as not read, never part of them', async () => {
+  const { dollar, files, prompts } = world({ asked: LONG_AGO })
+  files.set(`${DATA}/store/waits/s-agent`, 'not json')
+  await watchTick(dollar, NOW)
+  expect(prompts[0]!.endsWith('Its sessions: not read.')).toBe(true)
+  expect(prompts[0]).not.toContain('- Orch: billing:')
 })
 
 // --- when nothing is told ---------------------------------------------------------------------

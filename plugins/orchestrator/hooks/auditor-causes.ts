@@ -1,8 +1,10 @@
 // hooks/auditor-causes.ts
 // What wakes a watching auditor, over plain values (auditor-tick.ts reads them): a question of the
 // orchestrator it audits left open, that whole orchestration at rest with open work, a defect with
-// no agent nor date. Each is said once by its key, then again at each REMIND_MS while it stands.
-import { isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+// no agent nor date, a merged fix with no proof in real use. Each is said once by its key, then
+// again at each REMIND_MS while it stands, but a merged fix, said once. Every wake ends with the
+// state of each session of the audited orchestration.
+import { atWord, isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { orchestrationOf } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
@@ -11,6 +13,9 @@ export const QUESTION_MS = 15 * 60_000
 export const IDLE_MS = 20 * 60_000
 export const DEFECT_MS = 15 * 60_000
 export const REMIND_MS = 60 * 60_000
+/** A closed row owes its proof this long: older ones are the history, never said. */
+export const PROOF_ROWS_MS = 24 * 60 * 60_000
+const PROOF_KEY = 'proof:'
 
 /** `told`: what a reading is told by when that is not its key: the same finding whose key moved says nothing new. */
 export type Finding = { key: string; text: string; told?: string }
@@ -43,20 +48,30 @@ export function idleFinding(sessions: readonly Rest[], work: readonly string[], 
   return { key: `idle:${since}`, told: `idle:${work.join(',')}`, text: `the orchestrator and its agents all idle for ${minutes(now - since)} with open work (${work.join(', ')})` }
 }
 
-/** The open rows that name an agent and the pull request lines, but those the operator put off or that wait on a date still to come. */
-export function openWork(texts: readonly string[], lines: readonly LedgerLine[], now: number = Date.now()): string[] {
-  const rows = texts.flatMap(text => text.split('\n')).flatMap(raw => {
+// The rows of the records' texts: any other line is none.
+function rowsOf(texts: readonly string[]): Record<string, unknown>[] {
+  return texts.flatMap(text => text.split('\n')).flatMap(raw => {
     let row: Record<string, unknown> | undefined
     try {
       row = fieldsOf(JSON.parse(raw))
     } catch {
       return []
     }
-    if (row === undefined || isLedgerMarked(row) || row['state'] !== 'open' || row['deferred']) return []
-    const until = typeof row['blocker'] === 'string' ? untilOf(row['blocker']) : undefined
-    if (until !== undefined && until > now) return []
-    return typeof row['agent'] === 'string' && row['agent'].trim() !== '' ? [`row ${String(row['id'])}`] : []
+    return row === undefined || isLedgerMarked(row) ? [] : [row]
   })
+}
+
+// An open row the operator did not put off and that waits on no date still to come.
+function isDue(row: Record<string, unknown>, now: number): boolean {
+  if (row['state'] !== 'open' || row['deferred']) return false
+  const until = typeof row['blocker'] === 'string' ? untilOf(row['blocker']) : undefined
+  return until === undefined || until <= now
+}
+
+/** The open rows that name an agent and the pull request lines, but those the operator put off or that wait on a date still to come. */
+export function openWork(texts: readonly string[], lines: readonly LedgerLine[], now: number = Date.now()): string[] {
+  const rows = rowsOf(texts).flatMap(row => (
+    isDue(row, now) && typeof row['agent'] === 'string' && row['agent'].trim() !== '' ? [`row ${String(row['id'])}`] : []))
   return [...rows, ...lines.filter(line => line.status !== 'parked').map(line => prKey(line.repo, line.pr))]
 }
 
@@ -73,18 +88,67 @@ export function defectFindings(defects: readonly ReadyRow[], seen: Readonly<Reco
   return { findings, seen: next }
 }
 
-// A finding told stays told for REMIND_MS, by its `told` (its key when it has none), whether the reading
-// still shows it or not: a read that missed it once says it again no sooner.
+// `<repo>#<n> merged`, the words a row's note and closing words say a merge in (dispatch-record.ts), the owner left out.
+const MERGED = /([A-Za-z0-9._-]+#\d+) merged\b/g
+
+/*
+ * The merged fixes that lack, for one of `machines`, the dated line `proof <machine> <YYYY-MM-DD…>`
+ * in the row's note or closing words: a due open row, or one closed less than PROOF_ROWS_MS ago. Which
+ * machines the fix concerns is the auditor's to judge. Keyed by the row, its state and its pull
+ * requests: said at the merge, and again only at the close.
+ */
+export function proofFindings(texts: readonly string[], machines: readonly string[], now: number): Finding[] {
+  return rowsOf(texts).flatMap(row => {
+    const closed = row['state'] === 'closed' && now - Date.parse(String(row['closed'])) < PROOF_ROWS_MS
+    if (!isDefectClass(row['class']) || !(closed || isDue(row, now))) return []
+    const words = [row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n')
+    const merged = [...new Set([...words.matchAll(MERGED)].map(match => match[1]))].sort()
+    const proved = [...words.matchAll(/\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi)].map(match => match[1]?.toLowerCase())
+    const missing = machines.filter(machine => !proved.includes(machine.toLowerCase()))
+    if (merged.length === 0 || missing.length === 0) return []
+    return [{
+      key: `${PROOF_KEY}${String(row['id'])}:${String(row['state'])}:${merged.join(',')}`,
+      text: `fix merged (${merged.join(', ')}, row ${String(row['id'])}, ${String(row['state'])}) with no dated proof of real use for ${missing.join(', ')}: `
+        + 'check it on each the fix concerns; the row\'s note or closing words hold one « proof <machine> <UTC date>: <what was seen> » per machine',
+    }]
+  })
+}
+
+// A finding told stays told for REMIND_MS, a merged fix's for good, by its `told` (its key when it
+// has none), whether the reading still shows it or not: a read that missed it once says it again no sooner.
 export function toSay(findings: readonly Finding[], told: Readonly<Record<string, number>>, now: number): { due: Finding[]; told: Record<string, number> } {
-  const kept = Object.fromEntries(Object.entries(told).filter(([, at]) => now - at < REMIND_MS))
+  const kept = Object.fromEntries(Object.entries(told).filter(([key, at]) => key.startsWith(PROOF_KEY) || now - at < REMIND_MS))
   const toldBy = (finding: Finding): string => finding.told ?? finding.key
   const due = findings.filter(finding => !(toldBy(finding) in kept))
   return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [toldBy(finding), now])) } }
 }
 
-export function wakeText(audited: string, findings: readonly Finding[]): string {
+/** A session of the orchestration at a wake: its rest, and the wait its own file declares. */
+export type SessionState = Rest & { name: string; waiting?: string | null | undefined; blocks?: string | null | undefined; waiting_since?: string | null | undefined }
+
+const BLOCKS_MAX = 160
+
+const span = (ms: number): string => {
+  const total = Math.floor(Math.max(0, ms) / 60_000)
+  return total < 60 ? `${total} min` : `${Math.floor(total / 60)} h ${String(total % 60).padStart(2, '0')}`
+}
+
+// A turn clears the wait, so a busy session's is none.
+function stateLine(session: SessionState, now: number): string {
+  const state = `${session.status ?? 'status unread'}${session.since === undefined ? '' : ` for ${span(now - session.since)}`}`
+  if (session.status !== 'idle') return `- ${session.name}: ${state}.`
+  if (!session.waiting) return `- ${session.name}: ${state}, no wait declared.`
+  const since = Date.parse(session.waiting_since ?? '')
+  const wait = `wait declared ${session.waiting}${Number.isNaN(since) ? '' : ` for ${span(now - since)}`}`
+  const blocks = atWord(session.blocks ?? '', BLOCKS_MAX)
+  return `- ${session.name}: ${state}, ${wait}${blocks === '' ? '.' : `: ${blocks}`}`
+}
+
+/** `sessions`: null when one of them could not be read, said so rather than part of them given. */
+export function wakeText(audited: string, findings: readonly Finding[], sessions: readonly SessionState[] | null = null, now: number = Date.now()): string {
   return [`[module] You watch ${audited}:`, ...findings.map(finding => `- ${finding.text}.`),
-    `Send ${audited} your finding on each in this turn. Rule a question only where the operator's delegation lets you, else raise it.`].join('\n')
+    `Send ${audited} your finding on each in this turn. Rule a question only where the operator's delegation lets you, else raise it.`,
+    ...(sessions === null ? ['Its sessions: not read.'] : ['Its sessions on this machine now:', ...sessions.map(session => stateLine(session, now))])].join('\n')
 }
 
 /** What was told and first seen, each an instant by key. */

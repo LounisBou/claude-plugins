@@ -179,6 +179,31 @@ test('while a program runs in the pane the session is woken at its end, at a lon
   expect(sent.length).toBe(4)
 })
 
+test('inside an ssh a finished command is sent while the next one is already being typed', async () => {
+  let screen = '$ '
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } } })
+  const watch: Watch = { label: '%12', read: async () => screenLines(screen), seen: ['$'], sent: ['$'], movingSince: null, timer: null, running: () => runs('ssh'), remote: () => true }
+  // No reading here ever finds the screen still.
+  let now = 0
+  const read = async (shown: string) => { screen = shown; now += WATCH_TICK_MS; return watchTick(dollar, watch, now) }
+  const last = () => sent.at(-1)!.split('\n').slice(1)
+  // The login's prompt is seen bare once, then with a command typed on it: that command is over.
+  const login = '$ ssh box\nWelcome\n'
+  const first = `${login}box% uptime\nup 2 days\n`
+  expect([await read(`${login}box% `), await read(`${first}box% wh`)]).toEqual(['quiet', 'sent'])
+  expect(last()).toEqual(['$ ssh box', 'Welcome', 'box% uptime', 'up 2 days', 'box% wh'])
+  // Back at a known prompt with the next command under way: sent at that reading.
+  const second = `${first}box% who\nizno\n`
+  expect(await read(`${second}box% cd`)).toBe('sent')
+  // A prompt never seen bare: sent once only the cursor's line has moved.
+  const third = `${second}box% cd /tmp\n`
+  expect([await read(`${third}tmp% d`), await read(`${third}tmp% dat`)]).toEqual(['quiet', 'sent'])
+  expect(last()).toEqual(['box% cd /tmp', 'tmp% dat'])
+  // The typing alone sends nothing.
+  expect([await read(`${third}tmp% date`), await read(`${third}tmp% date -u`)]).toEqual(['quiet', 'quiet'])
+})
+
 test('a dropped message is sent again with what follows it', async () => {
   let drop = true
   const sent: string[] = []

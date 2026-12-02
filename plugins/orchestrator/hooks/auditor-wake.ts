@@ -3,20 +3,22 @@
 // auditor-watch.ts writes the operator's stop in it).
 // In an auditor's session one timer reads the audited orchestration in this machine's files, never
 // the forge: the round's questions, the store's rows and the host's records of the orchestrator and
-// its agents, its dispatch records. What auditor-causes.ts finds due goes as one wake, and what was
-// told is kept in the store with the session. The launcher's listing, read for a defect alone, is
-// the same rule the orchestrator's own turn end names its defects by.
+// its agents, its dispatch records, the machines remote-machines.json names (no ssh). What
+// auditor-causes.ts finds due goes as one wake, ending with the state of each of those sessions, and
+// what was told is kept in the store with the session. The launcher's listing, read for a defect alone, is the same rule the orchestrator's own
+// turn end names its defects by.
 import { unstaffedDefects, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
-import { defectFindings, idleFinding, openWork, parseMemory, questionFindings, toSay, wakeText, type Rest } from './auditor-causes.ts'
+import { defectFindings, idleFinding, openWork, parseMemory, proofFindings, questionFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
 import { readName } from './guards.ts'
 import { readAsked } from './question.ts'
+import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { hostRecordOf, roleOf } from './session-name.ts'
 import { parseSessionName } from '../core/names.ts'
 import { launcherOf } from '../core/orchestration.ts'
 import { listing, liveNames, orchestrationOf, watchedIn, watchRecordPath } from './stop-gate.ts'
-import { chainAgents, parseSessionRow, parseWaitRecord, pidsAsked, sessionKey, sessionRole, storeOf, waitKey, watchedKey, type SessionRow } from './supervision.ts'
+import { chainAgents, parseSessionRow, parseWaitRecord, pidsAsked, readNoted, sessionKey, sessionRole, storeOf, waitKey, watchedKey, type SessionRow } from './supervision.ts'
 import { linesOf, projectRecords } from './unattended.ts'
-import { configDir, dataDir, logLine, writeAtomic } from './module-io.ts'
+import { configDir, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
 
 // The nouns the wake holds.
@@ -48,18 +50,38 @@ async function orchestratorsOf($: Held, own: string): Promise<Orchestrator[]> {
   return found
 }
 
+type SessionRest = Rest & { sessionId: string; name: string }
+
 // Each orchestrator and the agents of its chain; null when one of the reads failed, since an agent
 // left out could be the one at work.
-async function restsOf($: Held, orchestrators: readonly Orchestrator[]): Promise<Rest[] | null> {
+async function restsOf($: Held, orchestrators: readonly Orchestrator[]): Promise<SessionRest[] | null> {
   const failed: string[] = []
   const unread = (what: string): void => { failed.push(what) }
-  const rests: Rest[] = []
+  const rests: SessionRest[] = []
   for (const one of orchestrators) {
     const agents = await chainAgents($, one.tty, one.row.chain_owner ?? null, { config: one.config, pidsOn: pidsAsked($, unread) }, unread)
-    rests.push(one.rest, ...agents.map(agent => ({ status: agent.status, since: agent.since })))
+    rests.push({ ...one.rest, sessionId: one.sessionId, name: one.row.name ?? one.sessionId },
+      ...agents.map(agent => ({ status: agent.status, since: agent.since, sessionId: agent.sessionId, name: agent.name ?? agent.sessionId })))
   }
   if (failed.length === 0) return rests
   await logLine($, 'auditor-wake', `rest not judged: ${failed.join('; ')}`)
+  return null
+}
+
+// Each session once, with the wait its own file declares; null when one of those files is there and unread.
+async function statesOf($: Held, sessions: readonly SessionRest[]): Promise<SessionState[] | null> {
+  const store = await storeOf($)
+  const states: SessionState[] = []
+  const failed: string[] = []
+  for (const session of new Map(sessions.map(one => [one.sessionId, one])).values()) {
+    const path = `${store}/${waitKey(session.sessionId)}`
+    const text = await readNoted($, path, what => failed.push(what))
+    const wait = parseWaitRecord(text)
+    if (text !== '' && wait === null) failed.push(`${path}: no wait record`)
+    states.push({ ...session, waiting: wait?.waiting, blocks: wait?.blocks, waiting_since: wait?.waiting_since })
+  }
+  if (failed.length === 0) return states
+  await logLine($, 'auditor-wake', `sessions not given: ${failed.join('; ')}`)
   return null
 }
 
@@ -88,6 +110,17 @@ async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[
   const listed = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: LIST_MS }).catch(() => null)
   if (listed?.exitCode === 0) return unstaffedDefects({ ...records, live: liveNames(listing(String(listed.stdout ?? ''))), now })
   await logLine($, 'auditor-wake', "defects not read: the launcher's listing unread")
+  return null
+}
+
+// This machine and the remote ones the machine file names, where a fix is proved; null when unread.
+async function machinesOf($: Held): Promise<string[] | null> {
+  const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000 }).catch(() => null)
+  const here = run?.exitCode === 0 ? String(run.stdout ?? '').trim() : ''
+  const text = await read($, `${await stateDir($)}/${MACHINES_FILE}`)
+  const remote = text === '' ? new Map<string, string>() : parseMachines(text)
+  if (here !== '' && typeof remote !== 'string') return [here, ...remote.keys()]
+  await logLine($, 'auditor-wake', `proofs not judged: ${typeof remote === 'string' ? `${MACHINES_FILE}: ${remote}` : "this machine's name unread"}`)
   return null
 }
 
@@ -134,11 +167,12 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   const memory = parseMemory(await read($, path))
   const findings = questionFindings(await readAsked($), audited, now)
   let seen = memory.seen
+  let rests: SessionRest[] | null = null
   const orchestrators = await orchestratorsOf($, own)
   if (orchestrators.length === 0) await logLine($, 'auditor-wake', `${audited}: no live session read here, its rest and defects not judged`)
   else {
     const records = await recordsOf($, orchestrators, own)
-    const rests = await restsOf($, orchestrators)
+    rests = await restsOf($, orchestrators)
     const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines, now), now, await waitsOnOperator($, orchestrators))
     if (rest !== null) findings.push(rest)
     const defects = await defectsOf($, records, now)
@@ -147,10 +181,13 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
       findings.push(...standing.findings)
       seen = standing.seen
     }
+    const machines = await machinesOf($)
+    if (machines !== null) findings.push(...proofFindings(records.texts, machines, now))
   }
   const { due, told } = toSay(findings, memory.told, now)
   if (due.length > 0) {
-    const taken: unknown = await $.prompt.submit({ text: wakeText(audited, due) })
+    const states = rests === null ? null : await statesOf($, rests)
+    const taken: unknown = await $.prompt.submit({ text: wakeText(audited, due, states, now) })
     if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
     await logLine($, 'auditor-wake', `woken on ${due.map(finding => finding.key).join(', ')}`)
   }
