@@ -55,6 +55,13 @@ home_conf = root + '/skills/iterm-agents/tmux/home.conf'
 subprocess.check_call(['tmux', '-L', sock, '-f', home_conf, 'new-session', '-d', '-s', 'home', '-n', '0',
                        '-x', '200', '-y', '50', 'python3 ' + SINK], env=env)
 
+if mode == 'paste':
+    # The pieces of a cut marker come 0.2 s apart, and tmux keeps a cut key only for its escape-time (10 ms; 500 ms
+    # in some states, by version: 3.7 waits for a cut paste end, 3.8 for a cut start too) before it hands the
+    # pieces on as text, with or without the relay. Held longer than the gaps, tmux joins them as the terminal sent
+    # them, on every version, and what is left to see is what the relay did with them.
+    subprocess.check_call(['tmux', '-L', sock, 'set-option', '-s', 'escape-time', '3000'], env=env)
+
 QUERIES = [
     (b'\x1b[c', b'\x1b[?64;1;2;4;6;17;18;21;22;52c'),
     (b'\x1b[>c', b'\x1b[>64;2500;0c'),
