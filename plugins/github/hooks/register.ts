@@ -3245,7 +3245,10 @@ async function ghTool($: Mod, input: Events['tool.call']) {
     // The line of a gate read (the Actions runs it could not read) is shown after afterRead,
     // which parses the output: no added text may reach parseGate.
     // A merge asks the engine for the stack its pull request is in first: in a stack of several it merges nothing and answers the plan.
-    const ran = await runGhRaw($, e.command, act?.kind === 'merge' ? { ...e.args, stack: true } : e.args, e.repo)
+    // The whole stack, from its bottom, only when the caller named `stack`; else the pull request and what stands on it,
+    // so a merge into a base another pull request is open from asks nothing of that one.
+    const asked = act?.kind === 'merge' ? { ...e.args, stack: true, ...(e.args['stack'] === true ? {} : { 'stack-above': true }) } : e.args
+    const ran = await runGhRaw($, e.command, asked, e.repo)
     // A bare pr-readiness reads the state the engine printed, then what the gate misses: no label written.
     if (e.command === 'pr-readiness' && readsOnly(e.command, e.args)) return { result: await bareReadiness($, e, ran.out.trim()) }
     const plan = act?.kind === 'merge' ? parseStackPlan(ran.out) : undefined
