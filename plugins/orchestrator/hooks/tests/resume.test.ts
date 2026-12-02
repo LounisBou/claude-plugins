@@ -2,6 +2,7 @@
 // A keeper's turn dead on the connection, taken up again by the module, over a faked $ and clock.
 import { expect, test } from 'claude-code/testing'
 import { RESUME_AFTER_MS, RESUME_TEXT, register } from '../resume.ts'
+import { Declarations } from '../wait.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Noun } from '../../core/host.ts'
@@ -9,12 +10,17 @@ import type { Events, Host, Noun } from '../../core/host.ts'
 type World = Host<Noun>
 
 const HOME = '/tmp/resume-home'
-const STORE = `${HOME}/.claude/claude-orchestrator/store`
+const MODULE = `${HOME}/.claude/claude-orchestrator`
+const STORE = `${MODULE}/store`
+const SUCCESSION = `${MODULE}/succession`
 
 function world(role: string, name: string) {
   const prompts: string[] = []
   const timers: { ms: number; run: () => unknown }[] = []
   const logs: string[] = []
+  const files = new Map<string, string>([
+    [`${STORE}/sessions/s-me`, JSON.stringify({ role, name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })],
+  ])
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
     env: { get: async (key: string) => (key === 'HOME' ? HOME : undefined) },
@@ -23,10 +29,11 @@ function world(role: string, name: string) {
     prompt: { submit: async ({ text }: { text: string }) => { prompts.push(text) } },
     fs: {
       read: async (p: string) => {
-        if (p !== `${STORE}/sessions/s-me`) throw new Error('ENOENT')
-        return JSON.stringify({ role, name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })
+        if (!files.has(p)) throw new Error('ENOENT')
+        return files.get(p)!
       },
-      list: async () => [],
+      list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`))
+        .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false })),
     },
     process: {
       run: async (argv: readonly string[]) => {
@@ -36,17 +43,22 @@ function world(role: string, name: string) {
       },
     },
   })
-  return { dollar, prompts, timers, logs }
+  return { dollar, files, prompts, timers, logs }
 }
 
 // The row 670 case, 2026-12-02: the machine slept, the to-dos due were served into turns that died with no
 // network, and the auditor stayed stopped until the operator wrote.
 test('a keeper\'s turn dead on the connection is taken up again, one relaunch pending, further apart while turns keep dying', async () => {
-  const hooks = capture<World>(register)
+  const declarations = new Declarations()
+  const hooks = capture<World>(on => register(on, declarations))
   const on = <K extends keyof Events>(dollar: World, event: K, input: Events[K]) =>
     hooksOn(hooks, event)[0]!.handler(dollar, input, async () => undefined)
   const { dollar, prompts, timers } = world('auditor', 'Audit: billing')
-  const dies = () => on(dollar, 'classic.StopFailure', { error: 'server_error' })
+  // A dead turn raises its end too, as the host does.
+  const dies = async (held: World = dollar) => {
+    await on(held, 'classic.StopFailure', { error: 'server_error' })
+    await on(held, 'turn.complete', { reason: 'error' })
+  }
   const fires = () => timers.at(-1)!.run()
 
   // Another failure than the connection's, and a subagent's, arm nothing.
@@ -68,16 +80,40 @@ test('a keeper\'s turn dead on the connection is taken up again, one relaunch pe
   expect(timers.map(timer => timer.ms)).toEqual([60_000, 120_000, 300_000, 300_000])
   expect(prompts).toHaveLength(4)
 
+  // A subagent's turns leave the session's pending relaunch.
+  await dies()
+  await on(dollar, 'turn.start', { agentId: 'a-sub' })
+  await fires()
+  await dies()
+  await on(dollar, 'turn.complete', { agentId: 'a-sub', reason: 'answer' })
+  await fires()
+  expect(prompts).toHaveLength(6)
+
   // A turn that starts meanwhile says by its own end whether one is owed: the pending one sends nothing.
   await dies()
   await on(dollar, 'turn.start', {})
   await fires()
-  expect(prompts).toHaveLength(4)
+  expect(prompts).toHaveLength(6)
 
   // A turn that answers ends the run of dead ones.
   await on(dollar, 'turn.complete', { reason: 'answer' })
   await dies()
   expect(timers.at(-1)!.ms).toBe(RESUME_AFTER_MS[0])
+
+  // A session stopped on his order is sent nothing.
+  declarations.declare({ kind: 'stopped', blocks: 'stop, 10:00' })
+  await fires()
+  expect(prompts).toHaveLength(6)
+
+  // The successor of a succession he holds is sent nothing, a hold set while the relaunch waited included.
+  declarations.heard()
+  const held = world('orchestrator', 'Orch: billing')
+  await dies(held.dollar)
+  held.files.set(`${SUCCESSION}/Orch: billing.hold.json`, JSON.stringify({ v: 1, words: 'hold it', at: 'T' }))
+  held.files.set(`${SUCCESSION}/Orch: billing.flight.json`, JSON.stringify({ v: 1, name: 'Orch: billing', from: '/dev/ttys001', to: '/dev/ttys009', session: 's-predecessor', fromOwner: 'w1', toOwner: 'w9', fromTab: 'a', toTab: 'b', landed: false }))
+  expect(held.timers).toHaveLength(1)
+  await held.timers[0]!.run()
+  expect(held.prompts).toEqual([])
 
   // An agent's dead turn is its orchestrator's to take up.
   const agent = world('worker', 'Work: seven')
