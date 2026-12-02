@@ -16,6 +16,7 @@ import { HANDED_MS } from './ledger.ts'
 import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { chainOwnerTty } from './relay.ts'
 import { hostRecordOf } from './session-name.ts'
+import { waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
 import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, restedKey, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
 import { readOr } from './unattended.ts'
@@ -84,8 +85,9 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
 /*
  * The launched sessions (role worker) of this machine that have not been working for IDLE_MS: its host idle, or in no
  * turn (a background shell alive) while its wait file says it delivered, or waits on background work or a merge. Left
- * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`), one spawned
- * resident, and one a succession is handing over. Throws when the rows or the chains cannot be read whole.
+ * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`, or a status
+ * line's deadline), one spawned resident, and one a succession is handing over. Throws when the rows or the chains
+ * cannot be read whole.
  */
 export async function restingSessions($: Reads, now: number): Promise<Resting[]> {
   const rows = await liveRows($, now)
@@ -107,7 +109,7 @@ export async function restingSessions($: Reads, now: number): Promise<Resting[]>
     const wait = parseWaitRecord(await readOr($, `${store}/${waitKey(session)}`))
     const waiting = wait?.waiting ?? null
     if (record.status !== 'idle' && waiting !== 'waiting' && waiting !== 'delivered') continue
-    if (waiting === 'operator' || (waiting !== null && (untilOf(wait?.blocks ?? '') ?? 0) > now)) continue
+    if (waiting === 'operator' || (waiting !== null && (untilOf(wait?.blocks ?? '') ?? waitDeadline(wait?.blocks ?? '') ?? 0) > now)) continue
     const owner = chainOwnerTty(chains, row.tty, tty => orchestrators.has(tty))
     const held = owner === null ? undefined : orchestrators.get(owner)
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.

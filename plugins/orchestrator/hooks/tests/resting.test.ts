@@ -33,6 +33,7 @@ const SESSIONS_HELD: readonly One[] = [
   { id: 's-busy', pid: '509', tty: 'ttys009', name: 'Work: busy', status: 'busy' },
   { id: 's-fresh', pid: '510', tty: 'ttys010', name: 'Work: fresh', status: 'idle', since: NOW - IDLE_MS + 1000 },
   { id: 's-kept', pid: '511', tty: 'ttys011', name: 'Work: resident', status: 'idle' },
+  { id: 's-bounded', pid: '512', tty: 'ttys012', name: 'Work: bounded', status: 'idle', wait: { waiting: 'blocked', blocks: 'the rebase — wakes: your reply — until 2026-12-03T08:00:00Z' } },
 ]
 
 // `delivered`: sessions whose last turn ended on done besides; `shell`: sessions whose host keeps a background shell.
