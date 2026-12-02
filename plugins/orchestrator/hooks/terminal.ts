@@ -43,8 +43,11 @@ export const WATCH_RUNNING_STILL_MS = 15000
 export const WATCH_RUNNING_HOLD_MS = 300000
 // The cursor lines kept as prompts.
 const PROMPTS_KEPT = 8
-// The programs that are a shell waiting for a command, as tmux names the one in front of a pane.
-const SHELL = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu|pwsh)$/
+// The programs that are a shell waiting for a command, as tmux names the one in front of a pane. A
+// remote login (ssh, mosh) is followed as a shell: its commands end at the remote prompt, which no
+// local shell marks (his words, 2026-12-02: what is typed and printed in an ssh must reach the
+// session at the end of each command typed there).
+const SHELL = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu|pwsh|ssh|mosh-client)$/
 // What one message carries of a long output, and of a long line.
 export const WATCH_LINES = 60
 export const WATCH_LINE_CHARS = 400
@@ -176,7 +179,10 @@ export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): P
     watch.seen = cur
     watch.movingSince ??= now
     watch.changedAt = now
-    if (now - watch.movingSince < hold) return 'quiet'
+    // A shell back at a prompt a message ended on: its command is over, sent at this reading
+    // rather than one reading later (his words, 2026-12-02: « une petite latence »).
+    const over = !running && (watch.prompts ?? []).includes(cur.at(-1) ?? '')
+    if (!over && now - watch.movingSince < hold) return 'quiet'
   }
   if (watch.movingSince === null) return 'quiet'
   const held = now - watch.movingSince >= hold
