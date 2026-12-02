@@ -705,6 +705,24 @@ export function neverCopied(path: string): boolean {
 
 const underSettings = (f: string): boolean => `/${f}`.startsWith('/.claude/')
 
+/*
+ * A predicate on a listed path: whether it lies in a Python virtual environment of `src` (a directory holding `pyvenv.cfg`).
+ * Such a tree never travels: it is bound to the path it was made at, and what a global pattern (`__*__/`) names inside it
+ * would copy alone, leaving a `.venv/lib` with no `bin/python` that `uv` refuses; the checkout's agent runs `uv sync`.
+ */
+function inVirtualEnv(src: string): (rel: string) => boolean {
+  const known = new Map<string, boolean>()
+  const isEnv = (dir: string): boolean => {
+    if (dir === '' || dir === '.') return false
+    const seen = known.get(dir)
+    if (seen !== undefined) return seen
+    const found = isFile(join(src, dir, 'pyvenv.cfg')) || isEnv(dirname(dir))
+    known.set(dir, found)
+    return found
+  }
+  return rel => isEnv(dirname(rel))
+}
+
 /** Text with a final newline, so what is appended after it starts a line of its own. */
 const asLines = (text: string): string => (text === '' || text.endsWith('\n') ? text : `${text}\n`)
 
@@ -738,7 +756,8 @@ async function globalExcluded(ctx: Context, src: string, target: string, notLoca
     ? await gitList(ctx, src, ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${exclude}`])
     : [])
   const listed = await gitList(ctx, src, ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${path}`])
-  return { files: listed.filter(f => copyable(f) && !underSettings(f) && !present(join(target, f)) && !locals.has(f)), path }
+  const inEnv = inVirtualEnv(src)
+  return { files: listed.filter(f => copyable(f) && !underSettings(f) && !inEnv(f) && !present(join(target, f)) && !locals.has(f)), path }
 }
 
 /** How long the read of a branch on the origin may take before the origin counts as unreadable. */
@@ -977,7 +996,8 @@ export async function create(ctx: Context, argv: readonly string[]): Promise<voi
   //    read the way git reads them and only present files are copied.
   let excluded: string[] = []
   if (excludeText !== undefined) {
-    excluded = (await gitList(ctx, src, ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${exclude}`])).filter(f => !underSettings(f) && copyable(f))
+    const inEnv = inVirtualEnv(src)
+    excluded = (await gitList(ctx, src, ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${exclude}`])).filter(f => !underSettings(f) && copyable(f) && !inEnv(f))
     copyOrFail(ctx, src, target, excluded, 'copying the excluded files failed', fail)
   }
   say(ctx, `copied ${excluded.length} excluded files`)

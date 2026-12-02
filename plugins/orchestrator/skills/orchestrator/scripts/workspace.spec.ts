@@ -1919,3 +1919,62 @@ test("delete: a review pin whose pull request's head cannot be read on the origi
   assert.deepEqual([r.code, r.err], [1, `workspace: delete: the pin's head is on no branch of the source, and its pull request's head cannot be read on the origin (pass --discard to remove it anyway): ${pinned}\n`])
   assert.ok(existsSync(pinned))
 })
+
+// The author pushes on: the pull request's head moves to a child of the commit the pin was made at.
+function advancePull(head: string): string {
+  const other = join(dir, 'author')
+  writeFileSync(join(other, 'pr2.txt'), 'pr2\n')
+  g(other, 'add', '-A')
+  g(other, 'commit', '-q', '-m', 'Pr again')
+  g(other, 'push', '-q', 'origin', 'HEAD:refs/pull/5/head')
+  const moved = g(other, 'rev-parse', 'HEAD')
+  assert.notEqual(moved, head)
+  return moved
+}
+
+test('delete: a review pin left at an older head of its pull request, an ancestor of the new one, is held by the origin and deleted', async () => {
+  const { pinned, head } = await reviewPin()
+  advancePull(head)
+  const r = await ws(world(), 'delete', pinned)
+  assert.deepEqual([r.code, r.err, existsSync(pinned)], [0, '', false])
+})
+
+test('delete: a review pin holding a commit of its own, though the pull request moved on, is still refused', async () => {
+  const { pinned, head } = await reviewPin()
+  advancePull(head)
+  g(pinned, 'commit', '-q', '--allow-empty', '-m', 'Local')
+  const r = await ws(world(), 'delete', pinned)
+  assert.deepEqual([r.code, r.err], [1, `workspace: delete: the pin's head is on no branch of the source (pass --discard to remove it anyway): ${pinned}\n`])
+  assert.ok(existsSync(pinned))
+})
+
+test('create: what the global excludes name inside a virtual environment never travels, so no half .venv is left; the same names elsewhere do', async () => {
+  const src = pushed('venvproj')
+  const venv = join(src, '.venv')
+  mkdirSync(join(venv, 'bin'), { recursive: true })
+  mkdirSync(join(venv, 'lib', 'python3.12', 'site-packages', '__pycache__'), { recursive: true })
+  mkdirSync(join(src, 'pkg', '__pycache__'), { recursive: true })
+  writeFileSync(join(venv, '.gitignore'), '*\n')
+  writeFileSync(join(venv, 'pyvenv.cfg'), 'home = /usr/bin\n')
+  writeFileSync(join(venv, 'bin', 'python'), '#!/usr/bin/env python3\n')
+  writeFileSync(join(venv, 'lib', 'python3.12', 'site-packages', '__pycache__', 'six.cpython-312.pyc'), 'x')
+  writeFileSync(join(src, 'pkg', '__pycache__', 'm.cpython-312.pyc'), 'm')
+  writeFileSync(join(dir, 'global-ignore'), '__*__/\n')
+  writeFileSync(join(dir, 'home-gitconfig'), `[core]\n\texcludesFile = ~/../global-ignore\n`)
+  mkdirSync(join(dir, 'home'))
+  const home = process.env['HOME']
+  process.env['GIT_CONFIG_GLOBAL'] = join(dir, 'home-gitconfig')
+  process.env['HOME'] = join(dir, 'home')
+  try {
+    const r = await ws(world(), 'create', src, 'phase-1')
+    const c = join(dir, 'root', 'venvproj', 'phase-1')
+    assert.equal(r.code, 0, r.err)
+    assert.ok(!existsSync(join(c, '.venv')), 'a virtual environment is copied whole or not at all')
+    assert.equal(readFileSync(join(c, 'pkg', '__pycache__', 'm.cpython-312.pyc'), 'utf8'), 'm')
+    assert.match(r.err, /copied 1 files kept out by the global excludes/)
+  } finally {
+    process.env['GIT_CONFIG_GLOBAL'] = '/nonexistent/gitconfig'
+    if (home === undefined) delete process.env['HOME']
+    else process.env['HOME'] = home
+  }
+})

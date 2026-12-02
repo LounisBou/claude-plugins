@@ -55,7 +55,8 @@ type Over = {
   dirty?: string
   unpushed?: number
   // A checkout that is a pin of pull request `pr` at `head`; `remote`, the head the origin gives for it (null: unread).
-  pin?: { pr: number; head: string; remote: string | null }
+  // `ancestor`: whether the pin's head is an ancestor of the remote one, once fetched (false when not given).
+  pin?: { pr: number; head: string; remote: string | null; ancestor?: boolean }
   // The orchestrator's chain owner (`own` when not given; null, none), and whether its chain file fails to read.
   owner?: string | null
   chainFails?: boolean
@@ -150,6 +151,8 @@ function fake(over: Over = {}) {
           if (argv.join(' ') === 'git rev-parse --git-path workspace-pr') return answered('/src/.git/worktrees/pin/workspace-pr')
           if (argv.join(' ') === 'cat /src/.git/worktrees/pin/workspace-pr') return answered(`${over.pin.pr}`)
           if (argv.join(' ') === 'git rev-parse HEAD') return answered(over.pin.head)
+          if (argv.join(' ') === `git fetch --quiet origin refs/pull/${over.pin.pr}/head`) return answered('')
+          if (argv.slice(0, 3).join(' ') === 'git merge-base --is-ancestor') return { exitCode: over.pin.ancestor === true ? 0 : 1, stdout: '', stderr: '' }
           if (argv.join(' ') === `git ls-remote origin refs/pull/${over.pin.pr}/head`) return over.pin.remote === null ? { exitCode: 128, stdout: '', stderr: 'fatal: unreachable' } : answered(`${over.pin.remote}\trefs/pull/${over.pin.pr}/head`)
         }
         if (argv[0] === 'git' && argv[1] === 'rev-list') return { exitCode: 0, stdout: `${over.unpushed ?? 0}\n`, stderr: '' }
@@ -1127,6 +1130,15 @@ test('a merge judges each agent of its line alone: the one that holds another ro
   expect(closes(world.runs)).toEqual(['--tty /dev/ttys001 --expect-title Agent: p18'])
 })
 
+test('a merge closes the agent its line names and leaves another agent of the same row running', async () => {
+  const sibling = rowOf(8, 'open', { agent: 'Agent: p18' })
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${sibling}\n${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n`, ...P17_DONE, ...P18_DONE }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17', 'Agent: p18') })
+  const woke = await prWake(world.dollar, new Set())
+  expect(woke.lines).toEqual([closedLine('acme/app#17', 'merged')])
+  await woke.settle()
+  expect(closes(world.runs)).toEqual(['--tty /dev/ttys000 --expect-title Agent: p17'])
+})
+
 test('a merge closes the agent of its line that is idle and waits for the one that is busy: its line is kept, the busy one closed at the first tick it is idle', async () => {
   const busyHost = { [`${HOME}/.claude/sessions/417.json`]: JSON.stringify({ pid: 417, sessionId: 's-p17', cwd: '/work/s-p17', status: 'busy' }) }
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${twoAgentsLine}\n`, ...P17_DONE, ...P18_DONE, ...busyHost }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17', 'Agent: p18') })
@@ -1841,11 +1853,20 @@ test('a review session whose pin has changes or unpushed commits is left open an
 
 // A review's pin, whose commits no remote-tracking ref holds: git counts one, the origin says what the pull request's head is.
 const PINNED = 'a'.repeat(40)
-const pinAt = (remote: string | null) => reviewWorld({ unpushed: 1, pin: { pr: 17, head: PINNED, remote } })
+const pinAt = (remote: string | null, ancestor = false) => reviewWorld({ unpushed: 1, pin: { pr: 17, head: PINNED, remote, ancestor } })
 
 test('a review session whose pin is at the head the origin gives for its pull request is closed, no remote-tracking ref needed', async () => {
   drainOwed()
   const world = pinAt(PINNED)
+  await owe(world)
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(world.runs), owedOf('s-orch')]).toEqual([[], ['--tty /dev/ttys000 --expect-title Agent: review 17 r1'], []])
+})
+
+test('a review session whose pin is at an older head of its pull request, an ancestor of the one the origin gives, is closed', async () => {
+  drainOwed()
+  const world = pinAt('b'.repeat(40), true)
   await owe(world)
   const woke = await prWake(world.dollar, new Set())
   await woke.settle()
