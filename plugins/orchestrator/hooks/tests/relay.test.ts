@@ -7,14 +7,14 @@
 import { expect, test } from 'claude-code/testing'
 import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, leaveOwnRow, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, leaveOwnRow, proseNotices, readRemoteRows, standstillLines, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, moveAsked, settle, withdrawAsked } from '../question.ts'
 import { callTodo } from '../todo.ts'
 import { armInboxDue, forgetInboxTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS } from '../remote-row.ts'
+import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, withRemote } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
@@ -1286,11 +1286,12 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       if (remote.stdout !== null) return { exitCode: 0, stdout: remote.stdout, stderr: '' }
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
       const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
+      const shown = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-shown/`)).map(([, text]) => `@shown ${text.trim()}`)
       const left = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_ENTRIES) && p.endsWith('.json')).map(([, text]) => `@entry ${text.trim()}`)
       const lines = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_LINES) && p.endsWith('.line')).map(([p, text]) => `@line ${p.slice(LEFT_LINES.length)} ${text.trim()}`)
       const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.entries()]
         .map(([p, text]) => (p.startsWith(`${root}/left-lines/`) ? `@line ${p.slice(root.length + '/left-lines/'.length)} ${text.trim()}` : text.trim()))])
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...left, ...lines, ...others, ''].join('\n'), stderr: '' }
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...shown, ...left, ...lines, ...others, ''].join('\n'), stderr: '' }
     }
     // The removal of the lines the pull took there: `rm -f` and their quoted paths.
     if (script.startsWith('rm -f ')) {
@@ -1553,6 +1554,42 @@ test('an orchestrator on another account, every send to its coordinator refused,
   // The module alone carried it: the coordinator's model was handed nothing.
   expect([coordinator.sent, prompted]).toEqual([[], []])
   expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt', role: 'orchestrator' })
+})
+
+// Row 704: a prose question and an idle wait of an orchestrator on another machine reached the sender's pane only.
+test('a question an orchestrator wrote in prose, and what its orchestration waits on, reach a coordinator on another machine through its row', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const since = '2026-12-02T15:26:00.000Z'
+  // Its own agents read: none lives on its tab, so none works.
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: `${HOME}/.claude/plan`, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
+    ? { exitCode: 0, stdout: '  501 S+ ttys001\n', stderr: '' }
+    : run(argv, init)
+  sender.files.set(`${HOME}/.claude/claude-orchestrator/store/shown/s-one`, JSON.stringify({
+    prose: [{ at: since, text: 'On merge acme/app#816 ?' }],
+    awaits: { since, on: 'Watch the CI run', until: null },
+  }) + '\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  // The line of the row is the sixteen fields a coordinator of an earlier release reads: what it shows is a file beside it.
+  const line = JSON.parse(sender.files.get(`${HOME}/.claude/claude-orchestrator/left-rows/Orch__belt.json`)!)
+  expect(Object.keys(line)).not.toContain('shown')
+  expect(parseRemoteRow(`${ROW_MARKER}${JSON.stringify(line)}`)).not.toBeNull()
+  await pullRemoteAsked(coordinator.dollar)
+  const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  expect(Object.keys(row)).not.toContain('shown')
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
+  const merged = Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))
+  expect(proseNotices(merged).map(one => [one.head.replace(/\(.*\)$/, '()'), one.text])).toEqual([['Not asked with ask — answer in the tab of Orch: belt on IznoServer ()', 'On merge acme/app#816 ?']])
+  expect(standstillLines(merged[0]!, [])?.[0]).toMatch(/^Orch: belt · Watch the CI run · no end announced, since /)
+  // The operator typed in its tab: nothing is shown any more, the file beside the row goes, and so does the copy kept here.
+  const shownFile = `${HOME}/.claude/claude-orchestrator/store/shown/s-one`
+  sender.files.set(shownFile, '{}\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  expect([...sender.files.keys()].some(path => path.includes('/left-shown/'))).toBe(false)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  const after = Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))
+  expect(after.map(row => [row.prose ?? null, row.awaits ?? null])).toEqual([[null, null]])
 })
 
 test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {

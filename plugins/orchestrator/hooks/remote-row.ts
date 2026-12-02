@@ -9,7 +9,7 @@
 import { roleOf } from './session-name.ts'
 import { watchNumberOf } from '../core/orchestration.ts'
 import { isTemporary } from '../core/store-io.ts'
-import type { SessionRow } from './supervision.ts'
+import type { Awaits, ProseQuestion, SessionRow, Shown } from './supervision.ts'
 import { confirmsTakeover, type HeldQuestion, type WaitKind } from './relay.ts'
 
 // The row's fixed head, which its reader checks (parseRemoteRow): nothing a person or a model
@@ -98,6 +98,10 @@ export type RemoteRow = {
   // own facts (supervision.ts fleetOf): null for a value the sender could not read, and for a sender of an older release.
   account: string | null
   agents: number | null
+  // What the session shows the pane beside its row (supervision.ts Shown), read from the file the sender leaves
+  // beside the line (SHOWN_LEFT_DIR) and kept apart from it (REMOTE_SHOWN_DIR): never a field of the line, which
+  // a receiver of an earlier release refuses whole once it holds a field it does not know.
+  shown?: Shown
 }
 
 // The ten fields 0.58 and 0.59 sent, still accepted as no repository and no pull request; the twelve that
@@ -112,6 +116,61 @@ const HOME_FIELDS = [...ACCOUNT_FIELDS, 'home'] as const
 
 // A session's account and live agent count as a remote row carries them (supervision.ts fleetOf).
 export type Fleet = { account: string | null; agents: number | null }
+
+// Where an orchestrator leaves what its session shows the pane (prose questions, what it waits on), under its data
+// root, one file per name beside its row (ROWS_LEFT_DIR), and where the coordinator's machine keeps it, in its store.
+// A directory an earlier release never reads: the row's line is the sixteen fields it still reads.
+export const SHOWN_LEFT_DIR = 'left-shown'
+export const REMOTE_SHOWN_DIR = 'remote-shown'
+const SHOWN_TEXT_CAP = 240
+const SHOWN_PROSE_CAP = 3
+const SHOWN_ON_CAP = 200
+const SHOWN_TEXT_LINE_CAP = 2048
+const oneLine = (text: string, cap: number): string => text.replace(/[\u0000-\u001f]/g, ' ').slice(0, cap)
+
+// The shown file as it travels, null when it holds nothing to show.
+export function shownOf(shown: Shown | null): Shown | null {
+  if (!shown) return null
+  const prose = (shown.prose ?? []).filter(one => one.text !== '').slice(-SHOWN_PROSE_CAP).map(one => ({ at: one.at.slice(0, STAMP_CAP), text: oneLine(one.text, SHOWN_TEXT_CAP) }))
+  const awaits = shown.awaits ? { since: shown.awaits.since.slice(0, STAMP_CAP), on: shown.awaits.on === null || shown.awaits.on === '' ? null : oneLine(shown.awaits.on, SHOWN_ON_CAP), until: shown.awaits.until === null ? null : shown.awaits.until.slice(0, STAMP_CAP) } : null
+  return prose.length === 0 && awaits === null ? null : { ...(prose.length > 0 ? { prose } : {}), ...(awaits ? { awaits } : {}) }
+}
+
+// The file left for the pull: the row's name and what it shows, one line.
+export function leftShownText(name: string, shown: Shown): string {
+  return JSON.stringify({ name, ...shown }) + '\n'
+}
+
+// What a receiver takes of such a file: the name of an orchestrator and what it shows, within the caps
+// (at most SHOWN_PROSE_CAP questions of one line each and the wait), nothing else; null for any other.
+export function parseLeftShown(object: Record<string, unknown>): { name: string; shown: Shown } | null {
+  const { name, ...shown } = object
+  if (typeof name !== 'string' || name.length === 0 || name.length > NAME_CAP || roleOf(name) !== 'orchestrator' || /[\u0000-\u001f]/.test(name)) return null
+  if (JSON.stringify(object).length > SHOWN_TEXT_LINE_CAP || !shownShaped(shown)) return null
+  return { name, shown }
+}
+
+function shownShaped(shown: unknown): shown is Shown {
+  if (!shown || typeof shown !== 'object' || Array.isArray(shown)) return false
+  const o = shown as Record<string, unknown>
+  const stamp = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= STAMP_CAP && Number.isFinite(Date.parse(v))
+  const line = (v: unknown, cap: number) => typeof v === 'string' && v.length > 0 && v.length <= cap && !/[\u0000-\u001f]/.test(v)
+  if (Object.keys(o).some(key => key !== 'prose' && key !== 'awaits') || (!('prose' in o) && !('awaits' in o))) return false
+  if ('prose' in o && !(Array.isArray(o['prose']) && o['prose'].length > 0 && o['prose'].length <= SHOWN_PROSE_CAP
+    && o['prose'].every((one: ProseQuestion) => !!one && typeof one === 'object' && Object.keys(one).length === 2 && stamp(one.at) && line(one.text, SHOWN_TEXT_CAP)))) return false
+  if ('awaits' in o) {
+    const w = o['awaits'] as Awaits | null
+    if (!w || typeof w !== 'object' || Object.keys(w).length !== 3 || !stamp(w.since)) return false
+    if (w.on !== null && !line(w.on, SHOWN_ON_CAP)) return false
+    if (w.until !== null && !stamp(w.until)) return false
+  }
+  return true
+}
+
+// A remote row's shown file under the store: `remote-shown/<the name, sanitised>`.
+export function remoteShownKey(name: string): string {
+  return `${REMOTE_SHOWN_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
 
 // A machine label as the pane shows it: the host name's own letters, cut, never empty.
 export function machineLabel(raw: string): string {
@@ -349,6 +408,8 @@ export function asSessionRow(row: RemoteRow): SessionRow {
     waiting: row.waiting, blocks: row.blocks, waiting_since: row.waiting_since,
     machine: row.machine,
     account: row.account, agents: row.agents,
+    ...(row.shown?.prose ? { prose: row.shown.prose } : {}),
+    ...(row.shown?.awaits ? { awaits: row.shown.awaits } : {}),
   }
 }
 
