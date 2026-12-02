@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { orchForm, parseSessionName } from '../../../core/names.ts'
+import { isAgent } from '../../../hooks/row-owner.ts'
 import { sessionOrchestration } from '../../../core/session-orchestration.ts'
 import { recordsRegistryPath } from '../../../core/orchestration.ts'
 import { configDir, setting, type Env } from '../../../core/paths.ts'
@@ -1236,11 +1237,21 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
       else row[cmd] = value
     })
   }
-  // agent: the session working the open row, a fact the launcher writes at the spawn of its brief's row.
+  // agent: the session working the open row, a fact the launcher writes at the spawn of its brief's row; `"" <name>` takes
+  // that name off the row if it still holds it (the module's close of a finished worker), and prints `kept` when it does not.
   if (cmd === 'agent') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `agent: row ${id} is not open`)
     if (truthy(rowOf(ctx, id)['deferred'])) die(ctx, `agent: row ${id} is deferred: undefer it first`)
     const name = args[0] ?? ''
+    if (name === '' && args.length === 2) {
+      let kept = false
+      rewrite(ctx, id, row => {
+        if (isAgent(row['agent'], args[1] ?? '')) delete row['agent']
+        else kept = true
+      })
+      if (kept) say(ctx, `kept: row ${id} does not name ${args[1]}`)
+      return
+    }
     if (args.length !== 1 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
     // The dispatch is the first session put on the row: its spend replaces the one read at `open`.
     const spend = rowOf(ctx, id)['agent'] === undefined ? spendOf(ctx) : undefined
