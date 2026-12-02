@@ -74,6 +74,12 @@
 # lands rounds later where nobody attributes it. `summary` names the classes where the
 # drop did not pay, so the reversion is a reading rather than an impression.
 #
+# A defect row (class `defect`, `fix` or `bugfix`) whose note or closing words say `<repo>#<n> merged`, the
+# pull request it came from aside, closes only with a proof in real use per machine, this one and each
+# remote-machines.json names: `proof <machine> <date>: <what was seen>`, or `...: not concerned — <why>`.
+# Words that claim no occurrence (`0 occurrence`, `not seen again`...) at `close`, `defer`, `note` or a
+# dating `blocker` name what was read for it, `detector: <what was read>`.
+#
 # `review` records the head a review session read, and `fixed` the correction round the
 # orchestrator verified on the artifact (with no review, or a second time, it records what it was
 # given and warns). Whether a pull request is ready at its head is the github ready gate's, never
