@@ -29,7 +29,7 @@ import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
-  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft,
+  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft,
   type AgentWait, type BusyAgent, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
@@ -524,6 +524,14 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         return next(e)
       }
       const role = roleOf(name)
+      // A launched session's wait with no waker or no deadline holds its turn's end once.
+      const unbounded = role === 'worker' && !refired ? unboundedWait(String(e.last_assistant_message ?? ''), Date.now()) : null
+      if (unbounded !== null) {
+        refused = sessionId
+        const below = await next(e)
+        const theirs = fieldsOf(below)?.['block']
+        return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${unbounded}` : unbounded }
+      }
       if (!role || role === 'worker') return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
