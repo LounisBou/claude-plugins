@@ -8171,8 +8171,8 @@ check "a home tab closed from outside has the banner on its server's status line
 res=$(GATE_SOCKET=orch-s GATE_TABLESS=1 GATE_SAY='-500@human@x' closed)
 check "and so has a home no tab shows, then closed" "1|killed=server" "$(notice_set "$res" orch-s)|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SOCKET=orch-s GATE_TABLESS=1 GATE_CLIENTS=' ' GATE_SAY='-500@human@x' closed)
-check "one no client shows is kept, and told how to be closed" "1|killed=" \
-  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*no client is attached to orch-s: attach one where he sees it (`tmux -L orch-s attach`), then run it again')|$(printf '%s\n' "$res" | tail -1)"
+check "one no client shows is closed with no notice's minute: nobody reads it or types there" "1|killed=server" \
+  "$(printf '%s\n' "$res" | grep -c '^close: no client is attached to the predecessor.s tmux server')|$(printf '%s\n' "$res" | tail -1)"
 # A plain tab: the notice is its badge, put back before the kill.
 res=$(GATE_BADGE=1 GATE_SAY='-500@human@x' closed)
 check "a plain tab shows the notice with its name as its badge, then gets its badge back before it is closed" "1|1|killed=@1" \
@@ -8288,8 +8288,8 @@ check "a version that cannot be read is taken as one before 3.6: shown once, nev
   "1|1|killed=@1" \
   "$(printf '%s\n' "$res" | grep -cxF "notice@2: display-message -c c1 -d 60000 -t @1 ${NOTICE_ARGS#* @1 }")|$(printf '%s\n' "$res" | grep -c '^notice@.* -c c1 ')|$(printf '%s\n' "$res" | tail -1)"
 res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_CLIENTS='' unsent_takeover "$PEMPTY")
-check "and with no client to show it to, refuses: window 0 kept" "1|killed=" \
-  "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: .*reached no client of the home server')|$(printf '%s\n' "$res" | tail -1)"
+check "and with no client attached, nobody reads it or types there: no notice's minute, window 0 taken" "1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -c '^takeover: no client is attached to the predecessor.s tmux server')|$(printf '%s\n' "$res" | tail -1)"
 res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='0@40@PTYPED' PTYPED="$PTYPED" unsent_takeover "$PEMPTY")
 check "his three minutes run from when his box emptied, not from when it was seen busy" "hold@22" \
   "$(printf '%s\n' "$res" | grep -F "): $HOLD_SET" | head -1 | cut -c1-7)"
