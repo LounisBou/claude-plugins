@@ -95,9 +95,6 @@ export async function registered($: Host<'fs'>, state: string, sessionId: string
   return (await readOr($, recordsRegistryPath(state, sessionId))).split('\n').map(line => line.trim()).filter(Boolean)
 }
 
-// How many registries of other sessions one reading looks through.
-const REGISTRY_READ_CAP = 256
-
 // How many links one path is resolved through: a cycle of links ends here.
 const LINKS_FOLLOWED = 8
 
@@ -146,7 +143,7 @@ export async function projectRecords($: Host<'fs'>, state: string, sessionId: st
   const mine = recordsRegistryPath(state, sessionId)
   const dir = `${state}/${RECORDS_DIR}`
   const listed: readonly { name: string; kind: string }[] = await $.fs.list(dir).catch(() => [])
-  for (const entry of listed.filter(one => one.kind === 'file').slice(0, REGISTRY_READ_CAP)) {
+  for (const entry of listed.filter(one => one.kind === 'file')) {
     if (`${dir}/${entry.name}` === mine) continue
     for (const path of (await readOr($, `${dir}/${entry.name}`)).split('\n').map(line => line.trim()).filter(Boolean)) {
       if (!found.includes(path) && ownerOf(await readOr($, `${path}.owner`)) === own) await add(path)

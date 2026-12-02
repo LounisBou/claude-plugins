@@ -378,7 +378,7 @@ export function readyNote(
   const mine = (name: string): boolean => bareName(name).toLowerCase() === bareName(agent).toLowerCase()
   const ready = kept.filter(line => agentsOf(line).some(mine) && readyHead(line.repo, line.pr) !== undefined)
   if (ready.length === 0) return undefined
-  const holds = holdsOf(kept, mine, key => ready.some(line => prKey(line.repo, line.pr) === key))
+  const holds = holdsOf(kept, mine, key => kept.some(line => prKey(line.repo, line.pr) === key && readyHead(line.repo, line.pr) !== undefined))
   const names = ready.map(line => prKey(line.repo, line.pr)).join(', ')
   return holds.length === 0 ? `Ready (${names}): the module closes it once done` : `Ready ${names}, still holds ${holds.join(', ')}: tell it`
 }

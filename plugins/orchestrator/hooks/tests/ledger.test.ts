@@ -2309,3 +2309,80 @@ test('a worker that other rows name and is not done at the merge is told once, t
   expect(closes(world.runs)).toHaveLength(1)
   expect(released(world.runs)).toHaveLength(2)
 })
+
+// The worker's own acme/lib#21 on a line that no longer attends it, beside its Ready acme/app#17.
+const READY_AND_21 = { 'acme/app': READY_PR, 'acme/lib': OWN_21['acme/lib'] }
+const WAITING_21 = ledgerLine(21, 'waiting', { on: 'his word' }, 'acme/lib').replace('"on"', '"worked":["Agent: p17"],"on"')
+const READY_HELD_LINE = '[module] acme/app#17 is Ready: its worker Agent: p17 still holds acme/lib#21; tell it.'
+
+for (const [status, own] of [['parked', PARKED_21], ['waiting', WAITING_21]] as const) {
+  test(`a Ready never closes a worker whose own open pull request is on a ${status} line`, async () => {
+    const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n${own}\n`, ...P17_DONE }, forge: READY_AND_21, launcher: running('Agent: p17') })
+    const woke = await prWake(world.dollar, new Set())
+    await woke.settle()
+    expect([woke.lines, closes(world.runs)]).toEqual([[READY_HELD_LINE], []])
+  })
+}
+
+test('a Ready closes nobody while a record cannot be read: said once, judged at the tick that reads it', async () => {
+  const unreadable = { path: SECOND as string | null }
+  const world = fake({ session: 's-orch', reportsTo: null, unreadable, forge: READY_AND_21, launcher: running('Agent: p17'), rows: { ...twoRecords(`${P17_LINE}\n`, WORKING_21), ...P17_DONE } })
+  const told = new Set<string>()
+  const woke = await prWake(world.dollar, told)
+  await woke.settle()
+  expect([woke.lines, closes(world.runs), woke.watching]).toEqual([[`[module] acme/app#17 is Ready: its worker Agent: p17 left open until it is done and idle (nothing judged, ${SECOND} unread: EACCES: ${SECOND}).`], [], true])
+  expect((await prWake(world.dollar, told)).lines).toEqual([])
+  unreadable.path = null
+  const next = await prWake(world.dollar, told)
+  await next.settle()
+  expect([next.lines, closes(world.runs)]).toEqual([[READY_HELD_LINE], []])
+})
+
+test('the backstop closes nobody while a record cannot be read: an open row of the worker may be there', async () => {
+  const unreadable = { path: SECOND as string | null }
+  const world = closedRow({ unreadable }, twoRecords(`${rowOf(2, 'closed', { agent: 'Agent: p17' })}\n`, rowOf(9, 'open', { agent: 'Agent: p17' })))
+  const told = new Set<string>()
+  const woke = await prWake(world.dollar, told)
+  await woke.settle()
+  expect([woke.lines, closes(world.runs), woke.watching]).toEqual([[], [], true])
+  unreadable.path = null
+  const next = await prWake(world.dollar, told)
+  await next.settle()
+  expect([next.lines, closes(world.runs), next.watching]).toEqual([[], [], true])
+})
+
+test('a record listed only past the 256th registry is read like any other: its line ends and wakes', async () => {
+  const filler = Object.fromEntries(Array.from({ length: 256 }, (_, n) => [`${STATE}/records/s-old${n}`, '']))
+  const late = { [`${STATE}/records/s-late`]: `${SECOND}\n`, [`${SECOND}.owner`]: `${ORCH}\n`, [SECOND]: `${WORKING_21}\n` }
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: '', ...filler, ...late }, forge: { 'acme/lib': '[]' }, launcher: '' })
+  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/lib#21 merged.'])
+})
+
+// The first read of `path` fails, the turn's reading's: the strict read after it reads it.
+const failOnce = (world: ReturnType<typeof fake>, path: string) => {
+  const read = world.dollar.fs.read
+  let failed = false
+  world.dollar.fs.read = (async (at: string) => {
+    if (at !== path || failed) return read(at)
+    failed = true
+    throw new Error(`EACCES: ${at}`)
+  }) as typeof read
+}
+
+test('a record that fails to read once in the tick of a Ready: the worker\'s own open pull request in it keeps it', async () => {
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { ...twoRecords(`${P17_LINE}\n`, PARKED_21), ...P17_DONE }, forge: READY_AND_21, launcher: running('Agent: p17') })
+  failOnce(world, SECOND)
+  const woke = await prWake(world.dollar, new Set())
+  await woke.settle()
+  expect([woke.lines, closes(world.runs)]).toEqual([[READY_HELD_LINE], []])
+})
+
+for (const [label, second] of [['another row it holds', rowOf(9, 'open', { agent: 'Agent: p17' })], ['the row of its brief, still open', rowOf(8, 'open', { agent: 'Agent: p17' })], ['its own open pull request', PARKED_21]] as const) {
+  test(`a record that fails to read once in the tick of the backstop keeps the worker: ${label}`, async () => {
+    const world = closedRow({}, { ...twoRecords(`${rowOf(8, 'closed', { agent: 'Agent: p17' })}\n`, second), ...launched('/briefs/web', 'Agent: p17', 8) })
+    failOnce(world, SECOND)
+    const woke = await prWake(world.dollar, new Set())
+    await woke.settle()
+    expect([woke.lines, closes(world.runs)]).toEqual([[], []])
+  })
+}
