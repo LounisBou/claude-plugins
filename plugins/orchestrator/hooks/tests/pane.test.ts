@@ -3838,9 +3838,7 @@ test('a short question is one, though a stored question holds its words', () => 
   expect(proseQuestions('_Question_ : On merge ?', ['Le build est vert. On merge ?'])).toEqual([])
 })
 
-test('only the question a turn closes on is one, and a worker\'s prose question never reaches the operator\'s pane', async () => {
-  expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Je tranche.\n\nOn merge ?')).toEqual(['On merge ?'])
-  expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Je tranche.')).toEqual([])
+test('a worker\'s prose question never reaches the operator\'s pane', async () => {
   const raised = async (launchName: string): Promise<unknown> => {
     const chains = composedChains()
     const fx = fakeDollar({ launchName })

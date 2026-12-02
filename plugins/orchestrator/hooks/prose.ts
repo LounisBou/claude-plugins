@@ -28,27 +28,21 @@ function ownWords(text: string): string {
 
 const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
-// The sentences of a text's own words, one per entry, a list marker, a label and emphasis taken off.
-function sentencesOf(text: string): string[] {
+// The sentences of a text's own words that end in « ? » and hold a word, however short (« On merge ? »).
+function questionsOf(text: string): string[] {
   return ownWords(text).split('\n')
     .flatMap(line => line.split(/(?<=[.!?][*_)\]]*)\s+/))
     .map(sentence => sentence.trim().replace(/^(?:[-*+]|\d+\.)\s+/, '').replace(/^_[^_]+_\s*:\s*/, '').replace(/\*\*/g, '').replace(/[*_)\]\s]+$/, ''))
-    .filter(sentence => sentence !== '')
+    .filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
 }
 
-// The sentences of a text's own words that end in « ? » and hold a word, however short (« On merge ? »).
-const isQuestion = (sentence: string): boolean => sentence.endsWith('?') && /\p{L}/u.test(sentence)
-const questionsOf = (text: string): string[] => sentencesOf(text).filter(isQuestion)
-
 /**
- * The question `answer` closes on, in its own words: a sentence that reports or quotes, earlier in the text, is
- * not one asked of the operator. None when it is a whole question of the fields of one stored with `ask`
- * (`asked`), whose block the answer rightly shows.
+ * The questions `answer` puts in its own words, but those that are whole questions of the fields of one stored
+ * with `ask` (`asked`), whose block the answer rightly shows.
  */
 export function proseQuestions(answer: string, asked: readonly string[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  const closing = sentencesOf(answer).at(-1)
-  return closing !== undefined && isQuestion(closing) && !stored.has(letters(closing)) ? [closing] : []
+  return questionsOf(answer).filter(sentence => !stored.has(letters(sentence)))
 }
 
 // The turn's end: its questions added to those kept, a turn that asked with `ask` replacing the earlier ones. A
