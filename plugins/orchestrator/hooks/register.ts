@@ -17,6 +17,7 @@ import { register as registerSuccessionQuiet } from './succession-quiet.ts'
 import { endIfBackground, register as registerBackground } from './background.ts'
 import { register as registerWait } from './wait.ts'
 import { register as registerWaitDeadline } from './wait-deadline.ts'
+import { register as registerProse } from './prose.ts'
 import { register as registerUnattended } from './unattended.ts'
 import { register as registerLedger } from './ledger.ts'
 import { register as registerGateRecheck } from './gate-recheck.ts'
@@ -63,6 +64,7 @@ export function register(on: On<Mod>): void {
   registerSupervision(on)
   // Behind the supervision: it reads the wait the turn's end just wrote.
   registerWaitDeadline(on)
+  registerProse(on)
   registerWake(on)
   registerRetries(on)
   registerPaneTool(on)

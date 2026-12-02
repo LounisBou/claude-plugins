@@ -181,7 +181,8 @@ hooks/auditor-watch.ts               an auditor's watch of its orchestrator, end
 hooks/auditor-causes.ts              what wakes a watching auditor, pure: the causes, their bounds, what was already told
 hooks/auditor-wake.ts                the watching auditor's timer: the audited orchestration read in this machine's files, one wake for what is due
 hooks/wait.ts                        the declared wait: the `declare_wait` tool, its validator and its hand-on to the turn's end
-hooks/wait-deadline.ts               the deadline of a launched session's wait: the default one over its background work, and the send to its orchestrator once passed
+hooks/wait-deadline.ts               the deadline of a launched session's wait: the default one over its background work, and the send to its orchestrator once passed; and what each session waits on, noted for the pane
+hooks/prose.ts                       a question written to the operator in a turn's answer instead of asked with `ask`, raised in the supervision pane
 hooks/succession-hold.ts             his hold on a succession and the succession in flight, pure: the files the scripts and the module read
 hooks/succession-standing.ts         where this session stands under that hold: a held successor rests, its predecessor keeps the orchestration
 hooks/succession-quiet.ts            the guard on a successor's spawn: refused while an agent's delivery has no verdict, reply or close
