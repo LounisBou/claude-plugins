@@ -68,6 +68,10 @@ put(join(shared, 'left-rows', 'Orch__far.json'), `${JSON.stringify({
   name: 'Orch: far', role: 'orchestrator', context_tokens: 1000, context_percent: 10, window: 10000, waiting: null, blocks: null, waiting_since: null,
   updated_at: new Date().toISOString(), machine: 'Far', repo: null, prs: [], held: null, account: null, agents: null,
 })}\n`)
+// What the workers of that orchestrator show the pane, left beside its row (supervision.ts leaveWorkers).
+put(join(shared, 'left-workers', 'Orch__far.json'), `${JSON.stringify({
+  name: 'Orch: far', workers: [{ name: 'Impl: stuck', wait: { since: '2026-12-02T15:26:00.000Z', blocks: 'permission dialog: Bash ls' } }],
+})}\n`)
 // The closing proposal an orchestrator of the far machine left under the shared root (supervision.ts leaveProposal).
 const ENTRY_ID = 's-far-12-abcd1234'
 put(join(shared, 'left-entries', `${ENTRY_ID}.json`), `${JSON.stringify({
@@ -174,6 +178,14 @@ try {
       return ''
     }
   })()
+  const workers = (() => {
+    try {
+      return JSON.parse(readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'remote-workers', 'Orch__far'), 'utf8')) as { workers?: { name?: string }[] }
+    } catch {
+      return null
+    }
+  })()
+  check(`${shell}: the pull reads what the workers of an orchestrator show, left beside its row`, workers?.workers?.[0]?.name === 'Impl: stuck', { workers, logged })
   check(`${shell}: the pull records each line left for the coordinator, and tells it once`, list.includes("row 621's") && list.includes('the second line') && told.length === 2, { list, told, logged })
   check(`${shell}: the lines taken are removed under each root`, !existsSync(LEFT_LINE) && !existsSync(MOVED_LINE), [readdirSync(dirname(LEFT_LINE)), readdirSync(dirname(MOVED_LINE))])
   const entered = (() => {
