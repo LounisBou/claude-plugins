@@ -24,7 +24,7 @@ import { readdressReplica, receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey } from './remote-row.ts'
 import { enterLeftEntry, keepRemoteRow, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId, SSH_ADDRESS } from './remote-round.ts'
-import { carryWaiting, parseTodoLine, takeTodoLine } from './todo.ts'
+import { carryWaiting, parseTodoLine, rowHere, takeTodoLine } from './todo.ts'
 
 // The address of an owner's machine reached over ssh (SSH_ADDRESS, remote-round.ts), from its label.
 export const sshAddress = (machine: string): string => `ssh:${machine.toLowerCase()}`
@@ -338,9 +338,11 @@ async function seenOn($: Pulling, machine: string, name: string): Promise<void> 
 
 /*
  * The lines sessions of a machine left for this one (leaveLine), each taken as a line of the request
- * directory is (todo.ts takeTodoLine): recorded once by its id, told to its holder here. Those taken,
- * and those that are no request, are removed there in one write; one this session does not take stays
- * for its holder, said once, and one read again before its removal is recorded no second time.
+ * directory is (todo.ts takeTodoLine): recorded once by its id, told to its holder here. One for another
+ * session with its row here is written into this machine's request directory, which that session reads
+ * (remote-asked.ts readInbox). Those taken or written, and those that are no request, are removed there
+ * in one write; one for a session not here stays for its holder, said once, and one read again before
+ * its removal is recorded no second time.
  */
 async function takeLines($: Pulling, machine: string, dest: string, lines: readonly Left[], signal?: AbortSignal): Promise<void> {
   const taken: string[] = []
@@ -348,7 +350,7 @@ async function takeLines($: Pulling, machine: string, dest: string, lines: reado
     if (signal?.aborted) return
     const request = parseTodoLine(text)
     if (request === null) await sayOnce($, `${machine}:line:${name}`, `a line left on ${machine} is no request (${text.slice(0, 80)}): removed`)
-    else if (!await takeTodoLine($, request)) {
+    else if (!await takeTodoLine($, request) && !await handedHere($, request.to, name, text)) {
       await sayOnce($, `${machine}:left:${root}/${name}`, `a line left on ${machine} for ${request.to} (${name}) is not taken by this session: left there`)
       continue
     }
@@ -358,6 +360,16 @@ async function takeLines($: Pulling, machine: string, dest: string, lines: reado
   const run = await $.process.run(sshArgv(dest), { stdin: `rm -f ${taken.map(quoted).join(' ')}\n`, timeoutMs: SSH_TIMEOUT_MS })
     .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
   if (run.exitCode !== 0) await logLine($, 'todo', `${taken.length} line(s) taken from ${machine} not removed there (exit ${run.exitCode}): read again, recorded once`)
+}
+
+// A line for another session with its row on this machine, written into this machine's request
+// directory under its file's name, so a line read again is written once: true once written.
+async function handedHere($: Pulling, to: string, name: string, text: string): Promise<boolean> {
+  if (!await rowHere($, to)) return false
+  return writeAtomic($, `${await dataDir($)}/${ROUND_DIR}/${TODO_INBOX_DIR}/${name}`, `${text}\n`).then(() => true, async (err: unknown) => {
+    await logLine($, 'todo', `a line left for ${to} (${name}) is not written into this machine's request directory: ${messageOf(err)}`)
+    return false
+  })
 }
 
 /**
