@@ -30,6 +30,7 @@ import { ciGatePath } from '../core/orchestration.ts'
 import { GATE_CI } from './relay.ts'
 import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, wholeRecords } from './unattended.ts'
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
+import { costRowOf as reviewCostRowOf } from './review-reading.ts'
 
 // The nouns a write holds.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'tool'>
@@ -279,14 +280,17 @@ export async function briefRowOf($: Held, agent: string): Promise<{ row: number;
   const dir = `${await stateDir($)}/prompts`
   const launch = newestLaunch((await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name), agent)
   const brief = launch === undefined ? undefined : briefOfLaunch(await readOr($, `${dir}/${launch}`))
-  const row = brief === undefined ? undefined : rowOfBrief(await readOr($, brief))
+  const text = brief === undefined ? undefined : await readOr($, brief)
+  const row = text === undefined ? undefined : rowOfBrief(text) ?? reviewCostRowOf(text)
   return brief === undefined || row === undefined ? undefined : { row: Number(row), dir: dirOf(await realOf($, brief)) }
 }
 
 /** The row an agent's cost goes on: the one its launch brief was printed for, in the record beside that brief; undefined when none. */
 export async function costRowOf($: Held, agent: string, records: readonly RecordText[]): Promise<{ record: string; row: number } | undefined> {
   const bound = await briefRowOf($, agent)
-  const record = bound === undefined ? undefined : (await realRecords($, records)).find(r => dirOf(r.path) === bound.dir && holdsRow(r.text, bound.row))
+  // The record beside the brief, else in its parent: an orchestration may keep its briefs in a directory of their own.
+  const real = bound === undefined ? [] : (await realRecords($, records)).filter(r => holdsRow(r.text, bound.row))
+  const record = bound === undefined ? undefined : real.find(r => dirOf(r.path) === bound.dir) ?? real.find(r => dirOf(r.path) === dirOf(bound.dir))
   return bound === undefined || record === undefined ? undefined : { record: record.path, row: bound.row }
 }
 

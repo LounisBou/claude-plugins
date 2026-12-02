@@ -40,6 +40,15 @@ describe('the cost of a worker the launcher closes', () => {
     assert.deepEqual(d.calls.map(argv => argv.slice(2, 5)), [['cost', '/b/dispatch-record.jsonl', '355']])
   })
 
+  it('goes on the record in the brief\'s parent when none beside it holds the row: briefs kept in a directory of their own', async () => {
+    const d = deps({ '/o/briefs/review-1014-m1.md': REVIEW, '/o/dispatch.jsonl': RECORD, '/o/briefs/notes.jsonl': '{"id":1}\n' })
+    await recordCost(closed('Review: 1014 merge', '/o/briefs/review-1014-m1.md'), d)
+    assert.deepEqual(d.calls.map(argv => argv.slice(2, 5)), [['cost', '/o/dispatch.jsonl', '355']])
+    const both = deps({ [BRIEF]: PHASE, '/b/dispatch-record.jsonl': RECORD, '/dispatch.jsonl': RECORD })
+    await recordCost(closed(), both)
+    assert.deepEqual(both.calls.map(argv => argv.slice(2, 5)), [['cost', '/b/dispatch-record.jsonl', '355']])
+  })
+
   it('goes on the row of the brief its session started on, for a resumed one launched on none', async () => {
     const d = deps({ [BRIEF]: PHASE, '/b/dispatch-record.jsonl': RECORD }, undefined, BRIEF)
     await recordCost(closed('Work: x', ''), d)
