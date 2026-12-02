@@ -35,9 +35,21 @@ async function readWait($: Held, sessionId: string): Promise<WaitRecord | null> 
   return parseWaitRecord(String(await $.fs.read(`${await storeOf($)}/${waitKey(sessionId)}`).catch(() => '')))
 }
 
-// The deadline of the wait on a status line the session carries; undefined when it carries none.
+// The deadline of the wait on a status line the session carries; undefined when it carries none, or its passing was sent.
 function deadlineOf(wait: WaitRecord | null): number | undefined {
-  return wait?.waiting === 'waiting' || wait?.waiting === 'blocked' ? waitDeadline(wait.blocks ?? '') : undefined
+  if (wait?.waiting !== 'waiting' && wait?.waiting !== 'blocked') return undefined
+  return wait.overdue_sent === wait.blocks ? undefined : waitDeadline(wait.blocks ?? '')
+}
+
+// The wait noted as sent, in the store: a reloaded or resumed session sends it no second time. A note that fails is a log
+// line, never a second send from this timer.
+async function noteSent($: Held, sessionId: string, blocks: string | null): Promise<void> {
+  try {
+    const wait = await readWait($, sessionId)
+    if (wait) await writeWait($, sessionId, { ...wait, overdue_sent: blocks })
+  } catch (err) {
+    await logLine($, 'wait-deadline', `the sent deadline not noted: ${messageOf(err)}`)
+  }
 }
 
 // A launched session's turn with no status line, its work still running: that wait written with its default deadline.
@@ -62,7 +74,8 @@ async function bring($: Held): Promise<boolean> {
   const to = name === null ? null : await orchestratorOn($, tty, name, 'deadline')
   const text = `[module] ${name} is past its wait's deadline — status: ${wait?.waiting} — ${wait?.blocks}\nreply with SendMessage to: ${name}`
   const sent = to === null ? null : await $.session.send({ to, text })
-  if (!sent?.isDelivered) await logLine($, 'wait-deadline', `${name ?? sessionId}: its passed deadline was not delivered: ${sent?.reason ?? 'no orchestrator found'}`)
+  if (sent?.isDelivered) await noteSent($, sessionId, wait?.blocks ?? null)
+  else await logLine($, 'wait-deadline', `${name ?? sessionId}: its passed deadline was not delivered: ${sent?.reason ?? 'no orchestrator found'}`)
   return sent?.isDelivered === true
 }
 

@@ -9,6 +9,7 @@ import { DECLARATIONS } from '../wait.ts'
 import { parseStatus, relayText, gateText, noStatusText, NO_STATUS_KEY, hostStopOf, stopInTail, stopText, chainOwnerTty, RELAY_CAP, heldReport, readDeliveryFacts, keptCi, factsLine, falseClaims, type DeliveryFacts, type FactsRun, type KeptGate } from '../relay.ts'
 import { VERDICT_LIMIT } from '../../core/verdict.ts'
 import { register } from '../register.ts'
+import { register as registerWaitDeadline } from '../wait-deadline.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf, type Captured, type HostParts } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun } from '../../core/host.ts'
@@ -1634,13 +1635,14 @@ test("a delivery is kept unanswered through the agent's later turns, until its o
 
 // --- a launched session's wait ----------------------------------------------------------------
 
-// The operator's to-do 181 (2026-12-02): a session that is not working never waits with no deadline.
+// A session that is not working never waits with no deadline.
+const instant = (ms: number) => new Date(Date.now() + ms).toISOString().replace(/\.\d+Z$/, 'Z')
+
 test('a launched session waits only with a waker and a deadline, brought to its orchestrator at that deadline', async () => {
   const chains = mounted()
   const fx = fake()
   const timers: { ms: number; run: () => unknown }[] = []
   const $ = { ...fx.dollar, clock: { after: (ms: number, run: () => unknown) => { timers.push({ ms, run }) } } }
-  const instant = (ms: number) => new Date(Date.now() + ms).toISOString().replace(/\.\d+Z$/, 'Z')
   const stop = (line: string, refired = false, tasks: unknown[] = []) =>
     drive(chains, 'classic.Stop', $, { session_id: 's-one', stop_hook_active: refired, last_assistant_message: line, background_tasks: tasks, session_crons: [] })
   const refusal = async (line: string) => String(fieldsOf(await stop(line))?.['block'] ?? '')
@@ -1648,7 +1650,8 @@ test('a launched session waits only with a waker and a deadline, brought to its 
   const until = instant(3_600_000)
   for (const line of ['status: blocked — the rebase', `status: waiting — CI — until ${until}`, `status: waiting — CI — wakes: ci-watch`, 'status: waiting — CI — wakes: ci-watch — until 2020-01-01T00:00:00Z']) {
     expect(await refusal(line)).toContain('— wakes: <what wakes you> — until')
-    await stop(line, true)
+    // The stop after the refusal passes: one refusal a turn.
+    expect(fieldsOf(await stop(line, true))?.['block']).toBeUndefined()
   }
   const bounded = `status: blocked — the rebase — wakes: your reply — until ${until}`
   expect(await refusal(bounded)).toBe('')
@@ -1680,4 +1683,69 @@ test('a launched session waits only with a waker and a deadline, brought to its 
   expect(fx.sent.length).toBe(2)
   await timers.at(-1)!.run()
   expect(fx.sent[2]!.text).toContain('is past its wait\'s deadline — status: waiting — background work — wakes: make e2e')
+})
+
+test("a deadline is armed at a start, sent once, tried again when refused, and dropped by a later arming or turn", async () => {
+  const chains = mounted()
+  const fx = fake()
+  const timers: { ms: number; run: () => unknown }[] = []
+  let refused = false
+  const $ = {
+    ...fx.dollar,
+    clock: { after: (ms: number, run: () => unknown) => { timers.push({ ms, run }) } },
+    session: { ...fx.dollar.session, send: async (args: { to: unknown; text: string }) => (refused ? { isDelivered: false as const, reason: 'busy' } : fx.dollar.session.send(args)) },
+  }
+  const START = { cwd: '/w/agent' }
+  // A module of its own, as a reload leaves one: it knows nothing but the wait file.
+  const reloaded = () => capture<Host<Noun>>(registerWaitDeadline)
+  const waits = async (on: string) => {
+    const line = `status: blocked — ${on} — wakes: your reply — until ${instant(3_600_000)}`
+    await drive(chains, 'turn.start', $, {})
+    await drive(chains, 'turn.complete', $, turnEnd(line, on))
+    return line
+  }
+
+  await waits('the first')
+  let armed = timers.length
+  await drive(reloaded(), 'session.start', $, START)
+  expect(timers.length).toBe(armed + 1)
+  armed = timers.length
+  let sent = fx.sent.length
+  await timers.at(-1)!.run()
+  expect(fx.sent.length).toBe(sent + 1)
+  // Sent: no timer follows it, and a later reload arms none.
+  await drive(reloaded(), 'session.start', $, START)
+  expect(timers.length).toBe(armed)
+
+  await waits('the second')
+  refused = true
+  await timers.at(-1)!.run()
+  expect(timers.at(-1)!.ms).toBe(60_000)
+  refused = false
+  sent = fx.sent.length
+  await timers.at(-1)!.run()
+  expect(fx.sent.length).toBe(sent + 1)
+
+  const line = await waits('the third')
+  const own = reloaded()
+  await drive(own, 'session.start', $, START)
+  const former = timers.at(-1)!
+  await drive(own, 'turn.complete', $, turnEnd(line, 'again'))
+  sent = fx.sent.length
+  await former.run()
+  expect(fx.sent.length).toBe(sent)
+  // A turn since drops the timer, even with the wait still in the file.
+  await drive(own, 'turn.start', $, {})
+  await timers.at(-1)!.run()
+  expect(fx.sent.length).toBe(sent)
+})
+
+test('a session that was not launched is refused no wait and written no deadline', async () => {
+  const fx = fake({ name: 'Orch: other' })
+  const stopped = await drive(mounted(), 'classic.Stop', fx.dollar, { session_id: 's-one', last_assistant_message: 'status: waiting — CI', background_tasks: [], session_crons: [] })
+  expect(String(fieldsOf(stopped)?.['block'] ?? '')).not.toContain('wakes:')
+  const own = capture<Host<Noun>>(registerWaitDeadline)
+  await drive(own, 'classic.Stop', fx.dollar, { background_tasks: [{ type: 'shell', command: 'npm test', status: 'running' }], session_crons: [] })
+  await drive(own, 'turn.complete', fx.dollar, turnEnd('Suite running.'))
+  expect(fx.files.has(WAIT)).toBe(false)
 })

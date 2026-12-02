@@ -452,7 +452,8 @@ export function parseSessionRow(text: string): SessionRow | null {
 // kept, so the answer to it forgets `relayed` as forgetRelayed does on the coordinator's machine.
 // `unanswered` is the instant of an agent's delivery its orchestrator has not answered, null once it has:
 // no later turn takes it away (succession-quiet.ts reads it).
-export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null; unanswered?: string | null }
+// `overdue_sent` holds the words of the wait whose passed deadline was sent to the orchestrator (wait-deadline.ts).
+export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null; unanswered?: string | null; overdue_sent?: string | null }
 
 export function waitKey(id: string): string {
   return `waits/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
@@ -543,6 +544,7 @@ function waitRecordOf(read: unknown): WaitRecord | null {
     ...kept('pending_key', isTextOrNull),
     ...kept('relayed_id', isTextOrNull),
     ...kept('unanswered', isTextOrNull),
+    ...kept('overdue_sent', isTextOrNull),
   }
 }
 
