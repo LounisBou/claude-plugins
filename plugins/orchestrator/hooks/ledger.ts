@@ -483,6 +483,9 @@ const unsentFor = (agent: string, key: string, at: { ready?: string; ended?: str
 // That an agent of an ended line was only said left open on records unread: what it holds is still to be said.
 const unreadKey = (pk: string, agent: string): string => `${pk} ended unread ${agent}`
 
+// That an agent of a Ready head was said left open on records unread: said once, the head judged at the tick that reads them.
+const readyUnreadKey = (ready: string): string => `${ready} unread`
+
 // What is told of a Ready head to an agent of its line, once.
 const readyKey = (pk: string, head: string, agent: string): string => `${pk} ready ${head} ${agent}`
 
@@ -804,7 +807,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     return head === undefined ? [] : everyAgentOf(line).map(agent => readyKey(key, head, agent))
   })
   const current = new Set([...anomalyKeys, ...reading.ended.flatMap(e => [`${prKey(e.line.repo, e.line.pr)} ended`, ...everyAgentOf(e.line).flatMap(agent => [refusedKey(prKey(e.line.repo, e.line.pr), agent), unreadKey(prKey(e.line.repo, e.line.pr), agent)])]),
-    ...[...reading.readyHeads].map(([key, sha]) => `${key} ready ${sha}`), ...readyAgentKeys,
+    ...[...reading.readyHeads].map(([key, sha]) => `${key} ready ${sha}`), ...readyAgentKeys, ...readyAgentKeys.map(readyUnreadKey),
     ...unmergedKeys, ...open.flatMap(pr => [ciFailingKey(prKey(pr.repo, pr.pr), pr), ciGuardKey(prKey(pr.repo, pr.pr), pr)]),
     ...reading.kept.map(line => attendedKey(prKey(line.repo, line.pr)))])
   // A repository the file could not read this time keeps what was told of it: no wake again on its return.
@@ -871,8 +874,9 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     return { act, said }
   }
   /*
-   * At a pull request's end its agents are judged on the records read whole, once a tick: one unread may hold the agent's
-   * own open pull request, or the rows that ask it done, so it closes nobody. `open`: every line whose pull request has not ended.
+   * Before a close, at a pull request's end, at a Ready or on a closed row, the agent is judged on the records read whole,
+   * once a tick: one unread may hold the agent's own open pull request, or the rows that name it, so it closes nobody.
+   * `open`: every line whose pull request has not ended.
    */
   const gone = new Set(reading.ended.map(e => prKey(e.line.repo, e.line.pr)))
   let read: Promise<{ records: RecordText[]; open: LedgerLine[] } | string> | undefined
@@ -980,13 +984,17 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     for (const agent of agents.length > 0 ? agents : [line.agent ?? '']) {
       const key = readyKey(pk, head, agent)
       if (told.has(key)) continue
-      const holds = [...new Set((await otherRowsOf($, agent, records)).map(rowName)), ...holdsOf(reading.kept, other => other === agent, key => reading.readyHeads.has(key))]
-      const acted = holds.length > 0 ? null : await actOn(agent, pk, 'is Ready', { ready: key })
-      const said = acted === null ? agentLine({ key: pk, what: 'is Ready', agent, holds }) : acted.said
+      const at = await whole()
+      if (typeof at === 'string' && told.has(readyUnreadKey(key))) continue
+      const holds = typeof at === 'string' ? []
+        : [...new Set([...(await otherRowsOf($, agent, at.records)).map(rowName), ...holdsOf(at.open, other => other === agent, key => reading.readyHeads.has(key))])]
+      const acted = typeof at === 'string' || holds.length > 0 ? null : await actOn(agent, pk, 'is Ready', { ready: key })
+      const said = typeof at === 'string' ? agentLine({ key: pk, what: 'is Ready', agent, waits: at })
+        : acted === null ? agentLine({ key: pk, what: 'is Ready', agent, holds }) : acted.said
       // A close retried in silence keeps its head told, as a close said does: a refusal again takes it back.
       if (said === null && acted?.act.kind === 'close') told.add(key)
       if (said === null) continue
-      told.add(key)
+      told.add(typeof at === 'string' ? readyUnreadKey(key) : key)
       // In a repository github's auto-merge list names, the merge is this orchestrator's own: unless the operator holds it (On Hold is his pause).
       // Said with the first agent's line of this head, not again with the next.
       const held = (reading.forge.get(pk)?.labels ?? []).some(name => name.trim().toLowerCase() === HOLD_LABEL.toLowerCase())
@@ -1007,9 +1015,15 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   for (const [agent, tabs] of reading.tabs) {
     const ours = tabs.filter(tab => ttys.has(bareTty(tab.tty)))
     if (acts.has(agent) || ours.length === 0) continue
-    const row = await closedRowOf($, agent, records)
+    if (await closedRowOf($, agent, records) === undefined) continue
+    const at = await whole()
+    if (typeof at === 'string') {
+      backstop = true
+      continue
+    }
+    const row = await closedRowOf($, agent, at.records)
     if (row === undefined) continue
-    if (!ours.some(tab => tab.idle) || holding.has(agent) || (await otherRowsOf($, agent, records)).length > 0 || reading.kept.some(line => everyAgentOf(line).includes(agent))) {
+    if (!ours.some(tab => tab.idle) || holding.has(agent) || (await otherRowsOf($, agent, at.records)).length > 0 || at.open.some(line => everyAgentOf(line).includes(agent))) {
       backstop = true
       continue
     }
