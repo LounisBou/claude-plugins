@@ -2,14 +2,15 @@
 // The deadline of a launched session's wait. Its `status: waiting` or `blocked` line carries one (stop-gate.ts
 // waitDeadline, refused without by guards.ts); a turn with no status line that ends on background work still running is a
 // wait too, written here with a default deadline: the latest timeout of the commands still running, else two hours. Past
-// the deadline with no turn since, the module brings the wait to the session's orchestrator.
+// the deadline with no turn since, the module brings the wait to the session's orchestrator. Every session's turn end
+// also leaves in its shown file what it waits on and until when (`awaits`), which the pane draws while nobody works.
 import { hostStopOf, waitPatch } from './relay.ts'
 import { hostTasks, instantOf, waitDeadline } from './stop-gate.ts'
 import { reportStatus } from '../core/method.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
 import { roleOf } from './session-name.ts'
-import { orchestratorOn, parseWaitRecord, selfOf, storeOf, waitKey, writeWait, type WaitRecord } from './supervision.ts'
+import { orchestratorOn, parseWaitRecord, publishShown, selfOf, storeOf, waitKey, writeWait, type Awaits, type WaitRecord } from './supervision.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock'>
 
@@ -25,6 +26,8 @@ type Memory = {
   timeouts: Map<string, number>
   /** The work the host listed in flight at the last stop. */
   inFlight: readonly string[]
+  /** The same work, each by its description: what the pane shows. */
+  shown: readonly string[]
   /** The timer that still counts: a later turn or arming drops it. */
   armed: object | null
 }
@@ -52,13 +55,33 @@ async function noteSent($: Held, sessionId: string, blocks: string | null): Prom
   }
 }
 
+// The latest instant the timeouts of the commands still running end at; null when none says one.
+function latestEnd(memory: Memory, now: number): number | null {
+  const ends = memory.inFlight.map(task => memory.timeouts.get(keyOf(task)) ?? 0).filter(end => end > now)
+  return ends.length > 0 ? Math.max(...ends) : null
+}
+
+const UNTIL_TAIL = /\s*[—–;]\s*until\s+\S+$/i
+
+// What a turn that ended waits on: its status line's own words and deadline, else the work still running.
+function awaitsOf(memory: Memory, answer: string, now: number): Awaits {
+  const since = new Date(now).toISOString()
+  const status = reportStatus(answer)
+  if (status !== null && status.status !== 'done') {
+    const until = waitDeadline(status.reason)
+    return { since, on: `${status.status} — ${status.reason.replace(UNTIL_TAIL, '')}`, until: until === undefined ? null : instantOf(until) }
+  }
+  if (memory.shown.length === 0) return { since, on: null, until: null }
+  const end = latestEnd(memory, now)
+  return { since, on: memory.shown.join(', ').replace(/\s+/g, ' ').slice(0, WAKES_SHOWN), until: end === null ? null : instantOf(end) }
+}
+
 // A launched session's turn with no status line, its work still running: that wait written with its default deadline.
 async function writeBackgroundWait($: Held, memory: Memory, now: number): Promise<void> {
   const sessionId = await $.session.id()
   const { name, pid } = await selfOf($, sessionId)
   if (roleOf(name) !== 'worker') return
-  const ends = memory.inFlight.map(task => memory.timeouts.get(keyOf(task)) ?? 0).filter(end => end > now)
-  const until = instantOf(ends.length > 0 ? Math.max(...ends) : now + BACKGROUND_WAIT_MS)
+  const until = instantOf(latestEnd(memory, now) ?? now + BACKGROUND_WAIT_MS)
   const running = memory.inFlight.join(', ').replace(/\s+/g, ' ').slice(0, WAKES_SHOWN)
   const before = await readWait($, sessionId)
   const patch = waitPatch(before, { kind: 'waiting', blocks: `background work — wakes: ${running} — until ${until}`, question: '' }, new Date(now).toISOString())
@@ -101,7 +124,7 @@ async function arm($: Held, memory: Memory): Promise<void> {
 }
 
 export function register(on: On<Held>): void {
-  const memory: Memory = { timeouts: new Map(), inFlight: [], armed: null }
+  const memory: Memory = { timeouts: new Map(), inFlight: [], shown: [], armed: null }
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (e['run_in_background'] === true && typeof e['timeout'] === 'number') memory.timeouts.set(keyOf(String(e['command'] ?? '')), Date.now() + e['timeout'])
@@ -113,6 +136,7 @@ export function register(on: On<Held>): void {
 
   on('classic.Stop', {}, async ($, e, next) => {
     memory.inFlight = hostTasks(e.background_tasks, e.session_crons) ?? []
+    memory.shown = hostTasks(e.background_tasks, e.session_crons, 'description') ?? []
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'wait-deadline', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -120,7 +144,15 @@ export function register(on: On<Held>): void {
   })
 
   on('turn.start', {}, async ($, e, next) => {
-    if (!e.agentId) memory.armed = null
+    if (!e.agentId) {
+      memory.armed = null
+      // The session works again: it waits on nothing.
+      try {
+        await publishShown($, await $.session.id(), shown => (shown.awaits ? { awaits: null } : null))
+      } catch (err) {
+        await logLine($, 'wait-deadline', `what it waited on is not cleared: ${messageOf(err)}`)
+      }
+    }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'wait-deadline', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -140,6 +172,15 @@ export function register(on: On<Held>): void {
   })
 
   on('turn.complete', {}, async ($, e, next) => {
+    // Every end leaves the session at rest, an interrupted one too.
+    if (!e.agentId) {
+      try {
+        const awaits = awaitsOf(memory, String(e.answer ?? ''), Date.now())
+        await publishShown($, await $.session.id(), () => ({ awaits }))
+      } catch (err) {
+        await logLine($, 'wait-deadline', `what it waits on is not noted: ${messageOf(err)}`)
+      }
+    }
     if (!e.agentId && e.reason !== 'aborted' && e.isAborted !== true) {
       try {
         const answer = String(e.answer ?? '')
@@ -150,6 +191,7 @@ export function register(on: On<Held>): void {
         await logLine($, 'wait-deadline', `not armed: ${messageOf(err)}`)
       }
       memory.inFlight = []
+      memory.shown = []
     }
     return next(e)
   }).catch(async ($, e, next) => {

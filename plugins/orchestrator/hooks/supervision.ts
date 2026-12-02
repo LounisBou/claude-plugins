@@ -133,7 +133,18 @@ export type SessionRow = {
   // An orchestrator's pull requests nobody attends, read at its last turn end (unattended.ts): the
   // line its context and the coordinator's facts say, and the list the pane draws in local time.
   unattended?: UnattendedView | null
+  // The questions the session wrote to the operator instead of asking them with `ask` (prose.ts), and what it waits
+  // on since its last turn ended, null while a turn runs (wait-deadline.ts). Never in the row's own file: they live in
+  // the session's shown file, and a read merges them in (withShown).
+  prose?: Shown['prose']
+  awaits?: Shown['awaits']
 }
+
+// What a session says of itself for the pane, in its own file (`shown/<id>`).
+export type Shown = { prose?: readonly ProseQuestion[]; awaits?: Awaits | null }
+export type ProseQuestion = { at: string; text: string }
+// `on`: what would wake it, null when nothing says; `until`: its deadline, null when none is announced.
+export type Awaits = { since: string; on: string | null; until: string | null }
 
 // `open`: the pull requests its dispatch record's lines hold that the forge reads open, as `owner/name#n`, whoever
 // has a watch on them: the deck lists them beside the ones its own ci-watch files cover, so a successor keeps its predecessor's.
@@ -298,6 +309,8 @@ const WORDS = {
   send: 'send',
   choose: 'Choose',
   recommended: 'recommended',
+  prose: 'Not asked with ask — answer in the tab of',
+  nobodyWorks: 'Nobody works — waiting on:',
   notDelivered: 'not delivered',
   clearNotDelivered: 'clear « not delivered »',
   delivering: 'being delivered',
@@ -684,6 +697,42 @@ export async function publishUnattended($: Host<'clock' | 'env' | 'fs' | 'proces
   })
 }
 
+export function shownKey(id: string): string {
+  return `shown/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+export function parseShown(text: string): Shown {
+  let read: unknown
+  try {
+    read = JSON.parse(text)
+  } catch {
+    return {}
+  }
+  if (!isRecord(read)) return {}
+  const { prose, awaits } = read
+  const isProse = (value: unknown): value is ProseQuestion => isRecord(value) && isText(value['at']) && isText(value['text'])
+  const isAwaits = (value: unknown): value is Awaits => isRecord(value) && isText(value['since']) && isTextOrNull(value['on']) && isTextOrNull(value['until'])
+  return {
+    ...(Array.isArray(prose) ? { prose: prose.filter(isProse) } : {}),
+    ...(isAwaits(awaits) ? { awaits } : {}),
+  }
+}
+
+// A row with what its session's shown file says.
+async function withShown($: Host<'env' | 'fs'>, id: string, row: SessionRow): Promise<SessionRow> {
+  return { ...row, ...parseShown(String(await $.fs.read(`${await storeOf($)}/${shownKey(id)}`).catch(() => ''))) }
+}
+
+// A write of the session's own shown file, one at a time; `change` answers null to leave it.
+export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, change: (held: Shown) => Shown | null): Promise<void> {
+  await onOwnRow(async () => {
+    const path = `${await storeOf($)}/${shownKey(id)}`
+    const held = parseShown(String(await $.fs.read(path).catch(() => '')))
+    const patch = change(held)
+    if (patch) await writeAtomic($, path, JSON.stringify({ ...held, ...patch }) + '\n')
+  })
+}
+
 // One row per live session: every file under the store's sessions directory,
 // minus the dead (isStale) and the unreadable (a line caught mid-write). The
 // files of the dead and the empty ones are removed as they are met — $.fs has
@@ -725,7 +774,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
     const text = String(await $.fs.read(`${dir}/${entry.name}`).catch(() => ''))
     const row = parseSessionRow(text)
     const waits = `${await storeOf($)}/waits/${entry.name}`
-    read.push([entry.name, text, row && withWait(row, String(await $.fs.read(waits).catch(() => '')))])
+    read.push([entry.name, text, row && await withShown($, entry.name, withWait(row, String(await $.fs.read(waits).catch(() => ''))))])
   }
   const argv = livePidsArgv(read.map(([, , row]) => String(row?.pid ?? '')))
   const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null)) : undefined
@@ -746,7 +795,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
       // and keeps the successor it learnt for its own later end.
       const known = text === '' || !!row?.pid
       if (known) gone.set(`sessions/${name}`, parseSuccessor(String(await $.fs.read(`${await storeOf($)}/successors/${name}`).catch(() => ''))))
-      dead.push(`${dir}/${name}`, `${await storeOf($)}/waits/${name}`, `${await storeOf($)}/rested/${name}`, `${await storeOf($)}/gates/${name}`, `${await storeOf($)}/rows/${name}`, `${await storeOf($)}/told/${name}`, `${await storeOf($)}/inherit/${name}`)
+      dead.push(`${dir}/${name}`, `${await storeOf($)}/waits/${name}`, `${await storeOf($)}/rested/${name}`, `${await storeOf($)}/gates/${name}`, `${await storeOf($)}/rows/${name}`, `${await storeOf($)}/told/${name}`, `${await storeOf($)}/inherit/${name}`, `${await storeOf($)}/shown/${name}`)
       if (known) dead.push(`${await storeOf($)}/successors/${name}`)
     }
   }
@@ -792,7 +841,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -906,7 +955,7 @@ export function agentPaneRows(agents: readonly AgentView[]): { label: string; na
       const name = agent.name ?? agent.row?.name ?? 'unnamed'
       // The label cut in two, the name the pane draws bold and what follows it.
       const row = (parts: string[], urgency: number) => ({ label: [name, ...parts].join(' · '), name, rest: ` · ${parts.join(' · ')}`, urgency })
-      const parts = [agent.status ?? 'status unknown']
+      const parts = [agent.status ?? (agent.row?.awaits ? 'idle' : 'status unknown')]
       if (!agent.row) return row([...parts, 'not measured yet'], -1)
       const past = tripGate(agent.row.context_percent, agent.row.context_tokens, agent.row.window).tripped
       parts.push(`${agent.row.context_percent}%${past ? ' past the gate' : ''}`)
@@ -915,6 +964,32 @@ export function agentPaneRows(agents: readonly AgentView[]): { label: string; na
       return row(parts, (past ? GATE_URGENCY_FLOOR : 0) + agent.row.context_percent)
     })
     .sort((a, b) => b.urgency - a.urgency)
+}
+
+// What an orchestration waits on while none of its sessions works, the orchestrator first: a line for each session
+// that says what would wake it, and until when. Null while one works, before the orchestrator's first turn ended, and
+// once it is done.
+export function standstillLines(own: SessionRow | null, agents: readonly Pick<AgentView, 'name' | 'status' | 'row'>[], now: number = Date.now()): string[] | null {
+  if (!own?.awaits || own.waiting === 'done' || agents.some(agent => agent.status === 'busy')) return null
+  const lines = [{ name: own.name, row: own as SessionRow | null }, ...agents].flatMap(({ name, row }) => {
+    if (!row) return []
+    const who = name ?? row.name ?? 'unnamed'
+    const wait = waitLabel(row)
+    if (wait !== null) return [`${who} · ${wait}`]
+    if (!row.awaits?.on) return []
+    const { on, since, until } = row.awaits
+    const when = until === null ? `no end announced, since ${localMinute(since)}`
+      : `${Date.parse(until) < now ? 'was due at' : 'until'} ${localMinute(until)}`
+    return [`${who} · ${on} · ${when}`]
+  })
+  return lines.length > 0 ? lines : [`no session said what would wake it, since ${localMinute(own.awaits.since)}`]
+}
+
+// The questions the listed sessions wrote in prose, the oldest first, each under a head saying where to answer it.
+export function proseNotices(rows: readonly (SessionRow | null)[]): { head: string; text: string }[] {
+  return rows.flatMap(row => (row?.prose ?? []).map(one => ({ at: one.at, head: `${WORDS.prose} ${row?.name ?? 'unnamed'} (${localMinute(one.at)})`, text: one.text })))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .map(({ head, text }) => ({ head, text }))
 }
 
 // The agents of the orchestrator on `tty`: the launcher's chain entries its own
@@ -976,7 +1051,7 @@ export async function chainAgents($: Host<'env' | 'fs' | 'process'>, tty: string
       if (!record || !record.sessionId) continue
       const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(record.sessionId)}`).catch(() => '')))
       // The host's record says the agent lives: its row is shown whatever its age.
-      views.push({ name: record.name, status: record.status, row, sessionId: record.sessionId, startedAt: record.startedAt ?? null, since: record.since })
+      views.push({ name: record.name, status: record.status, row: row && await withShown($, record.sessionId, row), sessionId: record.sessionId, startedAt: record.startedAt ?? null, since: record.since })
       break
     }
   }
@@ -994,17 +1069,21 @@ const ACCOUNTS: Readonly<Record<string, string>> = { plan1: 'plan 1', plan2: 'pl
 // The agents are those alive at this drawing, each session once, over the process table this drawing read; none is
 // no count. A value the facts do not carry is null (no pid, no environment, no tty, a listing that failed, an agent
 // list not read within the bound): drawn as nothing and logged, never as « ? ».
-async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: SessionRow, home: string, table: ProcessTable | null | undefined, seen: Set<string>): Promise<Fleet> {
+async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: SessionRow, home: string, table: ProcessTable | null | undefined, seen: Set<string>): Promise<Fleet & { views?: readonly AgentView[] }> {
   if (row.machine) return gapsLogged($, row, { account: row.account ?? null, agents: row.agents ?? null }, seen)
   const config = row.config || await envConfigOf($, row, home)
   const account = config ? ACCOUNTS[planOfConfig(config, home)] ?? null : null
   const tty = row.tty || (row.pid && table ? table.get(String(row.pid))?.tty ?? null : null)
   let agents: number | null = null
+  let views: readonly AgentView[] | undefined
   if (config && tty && table && (row.chain_owner || (await chainOwnersOf($, tty)).size <= 1)) {
     const listed = await withDeadline(chainAgents($, tty, row.chain_owner ?? null, { config, pidsOn: pidsListed(table) }), await sideReadBoundMs($))
-    if (!isDegradedPass(listed)) agents = new Set(listed.map(agent => agent.sessionId)).size
+    if (!isDegradedPass(listed)) {
+      agents = new Set(listed.map(agent => agent.sessionId)).size
+      views = listed
+    }
   }
-  return gapsLogged($, row, { account, agents }, seen)
+  return { ...await gapsLogged($, row, { account, agents }, seen), ...(views ? { views } : {}) }
 }
 
 // The configuration directory a session runs on, read from the environment of its pid: the CLAUDE_CONFIG_DIR its
@@ -2104,7 +2183,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -2600,6 +2679,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       let owners = new Map<string, string>()
       let none = 'type /orchestrator-supervision to open the pane again'
       let ownUnattended: UnattendedPaneLine[] | null = null
+      let prose: { head: string; text: string }[] = []
+      // What each orchestration where nobody works waits on, by its orchestrator's block key.
+      const still = new Map<string, string[]>()
       const coordinator = pane.opened?.role === 'coordinator'
       if (coordinator) {
         const store = await readStore($)
@@ -2611,7 +2693,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         blocks = paneRows(Object.fromEntries(supervised)).map(row => (row.key === ownKey ? { ...row, head: `${row.head} (${WORDS.self})` } : row))
         const home = (await $.env.get('HOME') ?? '').replace(/\/+$/, '')
         pane.gaps ??= new Set()
-        fleet = new Map(await Promise.all(supervised.map(async ([key, row]) => [key, fleetText(await fleetOf($, row, home, store.alive, pane.gaps ?? new Set()))] as const)))
+        fleet = new Map(await Promise.all(supervised.map(async ([key, row]) => {
+          const read = await fleetOf($, row, home, store.alive, pane.gaps ?? new Set())
+          const lines = row.role === 'orchestrator' && read.views ? standstillLines(row, read.views) : null
+          if (lines !== null) still.set(key, lines)
+          return [key, fleetText(read)] as const
+        })))
+        // Every session's, the workers' among them.
+        prose = proseNotices(Object.values(merged))
         const repo = await (ownRepo.read ??= repoRead($))
         if (repo === undefined) ownRepo.read = null
         owners = repositoryOwners([repo ?? null, ...Object.values(merged).flatMap(row => [row.repo, ...('prs' in row && Array.isArray(row.prs) ? row.prs.filter(isText) : []), ...(row.unattended?.prs.map(u => u.repo) ?? [])])])
@@ -2643,8 +2732,15 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         rows = isDegradedPass(views) ? [] : agentPaneRows(views)
         none = isDegradedPass(views) ? 'the workers could not be read in time' : 'no worker running'
         // Its own pull requests nobody attends, read at its last turn end, above its agents.
-        const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(await $.session.id())}`).catch(() => '')))
+        const sessionId = await $.session.id()
+        const read = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
+        const own = read && await withShown($, sessionId, read)
         ownUnattended = own ? unattendedOfRow(own) : null
+        const agents = isDegradedPass(views) ? [] : views
+        prose = proseNotices([own, ...agents.map(agent => agent.row)])
+        const waited = own && withWait(own, String(await $.fs.read(`${await storeOf($)}/${waitKey(sessionId)}`).catch(() => '')))
+        const lines = isDegradedPass(views) ? null : standstillLines(waited, agents)
+        if (lines !== null) still.set(sessionId, lines)
       }
       const el = $.ui.resolve(e)
       const columns: number = e.props?.bodyColumns ?? 0
@@ -2661,10 +2757,22 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           ],
         })
       }
+      // A question written in prose: its head, then the sentence under it. A standstill: its head, then its lines.
+      const proseBox = (one: { head: string; text: string }, say: (words: string) => unknown): unknown => el.Box({
+        flexDirection: 'column',
+        children: [el.Text({ color: 'warning', children: one.head }), el.Box({ paddingLeft: 2, children: [say(one.text)] })],
+      })
+      const stillBox = (lines: readonly string[], say: (words: string) => unknown): unknown => el.Box({
+        flexDirection: 'column',
+        children: [el.Text({ color: 'warning', children: WORDS.nobodyWorks }), ...lines.map(line => el.Box({ paddingLeft: 2, children: [say(line)] }))],
+      })
       if (!coordinator) {
+        const plain = (words: string) => el.Text({ children: words })
         return el.Box({
           flexDirection: 'column',
           children: [
+            ...prose.map(one => proseBox(one, plain)),
+            ...[...still.values()].map(lines => stillBox(lines, plain)),
             ...(ownUnattended !== null ? ownUnattended.map(said => unattendedRow(said, 0, (words, style, outer) => el.Text({ ...style, ...outer, children: words }))) : []),
             ...(rows.length === 0
               ? [el.Text({ children: none })]
@@ -2731,6 +2839,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         })
         const textWidth = width - 2 - WAIT_LABEL_COLUMN
         const unattendedWidth = width - 2 - UNATTENDED_LABEL_COLUMN
+        const waits = still.get(row.key)
         return {
           node: el.Box({
             flexDirection: 'column',
@@ -2739,6 +2848,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
               line,
               ...(row.status !== null ? [labelled(WORDS.status, el.Text({ color: state, children: row.status }))] : []),
               ...(row.blocked !== null ? [labelled(WORDS.blocks, rich(row.blocked))] : []),
+              ...(waits ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: [stillBox(waits, rich)] })] : []),
               ...(row.unattended !== null ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: row.unattended.map(said => unattendedRow(said, 2, rich)) })] : []),
             ],
           }),
@@ -2746,6 +2856,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
             + rowsOf(`● ${row.name} · ${head}${row.fill === '' ? '' : ` · ${row.fill}`}${row.age !== null ? ` · ${row.age}` : ''}`, width)
             + (row.status !== null ? rowsOf(row.status, textWidth) : 0)
             + (row.blocked !== null ? rowsOf(takesRows(row.blocked), textWidth) : 0)
+            + (waits ? rowsOf(WORDS.nobodyWorks, width - 2) + waits.reduce((sum, line) => sum + rowsOf(takesRows(line), width - 4), 0) : 0)
             + (row.unattended ?? []).reduce((sum, said) => sum + (said.wraps ? rowsOf(takesRows(said.text), unattendedWidth) : width > 0 ? 1 : 0), 0),
         }
       }
@@ -2939,11 +3050,12 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const section: Drawn[] = [
         { node: el.Text({ bold: true, color: 'suggestion', children: title }), rows: rowsOf(title, width) },
         // Beside the questions asked with `ask`, the line still counts the orchestrators waiting with none drawn.
-        ...(askedPieces.length === 0 || waiting > 0 ? [{ node: el.Text({ children: says }), rows: rowsOf(says, width) }] : []),
+        ...((askedPieces.length === 0 && prose.length === 0) || waiting > 0 ? [{ node: el.Text({ children: says }), rows: rowsOf(says, width) }] : []),
         ...(askedPieces.length === 0 ? [] : [{
           node: el.Box({ flexDirection: 'column', children: askedPieces.map(piece => piece.node) }),
           rows: askedPieces.reduce((sum, piece) => sum + piece.rows, 0),
         }]),
+        ...prose.map(one => ({ node: proseBox(one, rich), rows: rowsOf(one.head, width) + rowsOf(takesRows(one.text), width - 2) })),
         ...notices,
         rule,
       ]
@@ -2964,7 +3076,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // keeps the held picker in view by bringing it to the window's bottom edge, where a pinned
       // line would cover it. While the « Other answer » field is drawn the track alone is left
       // out: its right margin would take columns the field counts as its own (see ANSWER_ROWS).
-      const drawnKey = JSON.stringify([answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
+      const drawnKey = JSON.stringify([answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], prose, [...still], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
       pane.drawn = drawnKey
       const measured = pane.measure && pane.measure.drawn === drawnKey ? pane.measure.contentRows : null
       const pinnedRows = keyLine !== null && width > 0 ? wrapWords(keyLine, width) : []

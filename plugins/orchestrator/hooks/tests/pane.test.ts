@@ -21,6 +21,8 @@ import { hostRecordOf } from '../session-name.ts'
 import { register as registerAll } from '../register.ts'
 import { statusText } from '../commands.ts'
 import { DECLARATIONS } from '../wait.ts'
+import { register as registerWaitDeadline } from '../wait-deadline.ts'
+import { proseQuestions, register as registerProse } from '../prose.ts'
 import { logLineOf, blockOf, lockRun } from './fakes.ts'
 import { drawScreen, textOf } from './screen.ts'
 import { GLUED_BLOCKS } from './fixtures.ts'
@@ -3739,4 +3741,42 @@ test('a pull that never answers holds the wake no longer than its bound: the wak
     forgetViews()
     forgetPulls()
   }
+})
+
+// --- what stops the work unseen --------------------------------------------------------------
+
+test('a question written in prose, and what an orchestration waits on while nobody works, are drawn in the pane', async () => {
+  const chains: Partial<Record<keyof Events, Call[]>> = {}
+  for (const hook of capture((on: On<Host<Noun>>) => {
+    registerSupervision(on)
+    registerWaitDeadline(on)
+    registerProse(on)
+  })) (chains[hook.event] ??= []).push(callOf(hook))
+  const fx = fakeDollar({ launchName: 'Orch: phase-3' })
+  fx.env['ITERM_SESSION_ID'] = 'w0t1p0:OWNER-1'
+  fx.files.set(`${SESSIONS}/s-one`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: phase-3' })) + '\n')
+  fx.files.set(`${HOME}/.claude/claude-orchestrator/chains/ttys001.jsonl`, JSON.stringify({ tab_id: 't-9', tty: '/dev/ttys009', owner: 'OWNER-1' }) + '\n')
+  // An agent idle with a command running, as the host records it.
+  fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-agent', name: 'Work: guard', status: 'shell' }))
+  fx.files.set(`${SESSIONS}/s-agent`, JSON.stringify(row({ name: 'Work: guard' })) + '\n')
+  fx.files.set(SESSIONS.replace('/sessions', '/shown/s-agent'), JSON.stringify({ awaits: { since: '2026-12-02T15:26:00.000Z', on: 'Run the whole suite', until: null } }) + '\n')
+  await drive(chains, 'turn.start', fx.dollar, { turnId: 't' })
+  await drive(chains, 'classic.Stop', fx.dollar, { background_tasks: [{ type: 'shell', status: 'running', command: 'gh run watch 12', description: 'Watch the CI run' }], session_crons: [] })
+  const answer = 'Tu m\'as écrit « tu vois ce que je tape ? » ce matin.\n\nUne question pour confirmer : le terminal est-il bien celui du bureau ?'
+  await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, answer })
+  const { handlers } = mounted(registerSupervision)
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  // The same pane draws: `handlers` holds the module memory its command opened.
+  const drawn = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
+  expect(drawn).toContain('Not asked with ask — answer in the tab of Orch: phase-3')
+  expect(drawn).toContain('Une question pour confirmer : le terminal est-il bien celui du bureau ?')
+  expect(drawn).not.toContain('tu vois ce que je tape')
+  expect(drawn).toContain('Nobody works — waiting on:')
+  expect(drawn).toContain('Orch: phase-3 · Watch the CI run · no end announced')
+  expect(drawn).toContain('Work: guard · Run the whole suite · no end announced')
+})
+
+test('a question the session quotes back, in « » or a quoted line, is not one it asks', () => {
+  expect(proseQuestions('Vous m\'aviez demandé : « est-ce que ça\nmarche vraiment ? » ; oui.\n> et celui-là, tu le vois ?')).toEqual([])
+  expect(proseQuestions('**Question :** voulez-vous que je relance ?')).toEqual(['Question : voulez-vous que je relance ?'])
 })

@@ -373,14 +373,15 @@ const dirname = (p: string) => p.split('/').slice(0, -1).join('/') || '/'
 // carries no status.
 const SETTLED_TASK = new Set(['completed', 'failed', 'killed', 'stopped'])
 
-export function hostTasks(tasks: unknown, crons: unknown): string[] | null {
+export function hostTasks(tasks: unknown, crons: unknown, first: 'command' | 'description' = 'command'): string[] | null {
   if (!Array.isArray(tasks)) return null
   const named: string[] = []
   for (const task of tasks) {
     if (!task || typeof task !== 'object') continue
     const t = task as { command?: unknown; description?: unknown; type?: unknown; status?: unknown }
     if (typeof t.status === 'string' && SETTLED_TASK.has(t.status)) continue
-    const what = [t.command, t.description, t.type].find(v => typeof v === 'string' && v.trim() !== '')
+    const namedBy = first === 'command' ? [t.command, t.description] : [t.description, t.command]
+    const what = [...namedBy, t.type].find(v => typeof v === 'string' && v.trim() !== '')
     named.push(typeof what === 'string' ? what.trim() : 'a background task')
   }
   for (const cron of Array.isArray(crons) ? crons : []) {

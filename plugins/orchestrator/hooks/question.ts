@@ -550,6 +550,11 @@ export function askedInTurn(id: string): void {
   thisTurn.push(id)
 }
 
+/** Whether the main thread's current turn asked with `ask`, a question stored before among them. */
+export function askedThisTurn(): boolean {
+  return thisTurn.length > 0 || askedAgain.size > 0
+}
+
 /** Whether the main thread's current turn asked this question. */
 export function isAskedInTurn(id: string): boolean {
   return thisTurn.includes(id)
