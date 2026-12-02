@@ -1975,7 +1975,8 @@ def self_tty():
         if not out:
             return None
         ppid, tty = (out.split() + ["", ""])[:2]
-        if tty and tty not in ("??", "-"):
+        # No terminal reads « ?? » on macOS, « ? » on Linux.
+        if tty and tty not in ("?", "??", "-"):
             return "/dev/" + tty
         pid = int(ppid)
         if pid <= 1:
@@ -8782,7 +8783,8 @@ def succession_role(own, tty, expect):
     """Whether the session on `own` bears the role of the one it closes on `tty` (orchestrator,
     auditor, coordinator): its successor, whether or not a flight was recorded. A caller whose
     own name cannot be read is taken for it, and told: the guard is never skipped unsaid. A tty
-    proved to run no host is a shell's: no successor."""
+    proved to run no host is a shell's, and a caller with no tty and no session id is a script:
+    no successor."""
     role = title_role(live_name_on(tty) or stable_title(expect))
     if role not in (ORCH, AUDIT, COORD):
         return False
@@ -8795,6 +8797,8 @@ def succession_role(own, tty, expect):
                 return False
         except Exception:
             pass
+    elif not os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return False
     print("close: this session's own name cannot be read, and %s runs a session of role %s: "
           "guarded as its succession" % (tty, role), file=sys.stderr)
     return True

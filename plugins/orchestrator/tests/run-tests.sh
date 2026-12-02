@@ -8142,12 +8142,21 @@ check "and text he types there then is read before the kill" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: just before the kill, the prompt on /dev/ttys966 holds text .*His text: «je réponds')|$(printf '%s\n' "$res" | tail -1)"
 # A caller whose own name cannot be read is guarded as the successor, and says so.
 for unread in GATE_NONAME GATE_NOSELF; do
-  res=$(export "$unread=1"; GATE_NOREPLY=1 GATE_SAY='-500@human@une question' closed)
+  res=$(export "$unread=1" CLAUDE_CODE_SESSION_ID=s-succ; GATE_NOREPLY=1 GATE_SAY='-500@human@une question' closed)
   check "a close of an auditor by a caller whose name cannot be read is still guarded ($unread)" "1|1|killed=" \
     "$(printf '%s\n' "$res" | grep -c "^close: this session's own name cannot be read, and /dev/ttys966 runs a session of role Audit: guarded")|$(kept "$res" 'une question')"
 done
 check "a close from a shell, its tty running no host, is no succession" "killed=@1" \
   "$(GATE_NONAME=1 GATE_SHELL=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' closed | tail -1)"
+check "and so is one from a script, with no tty and no session id" "killed=@1" \
+  "$(unset CLAUDE_CODE_SESSION_ID; GATE_NOSELF=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' closed | tail -1)"
+check "a process with no terminal has no tty of its own, as Linux's ps writes it too" "None|None|None|/dev/pts/3" \
+  "$(ipy "
+import types
+ia.SELF_TTY = ''
+for said in ('1 ?', '1 ??', '1 -', '1 pts/3'):
+    ia.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout=said)
+    print(ia.self_tty())" | paste -sd'|' -)"
 # The banner goes to the server of the window or the home it closes.
 notice_set() { printf '%s\n' "$1" | grep -c "^hold@[0-9]*(killed=0): -L $2 set-option -t \\\$1 status-format\[1\] .*Audit: x — succession engagée"; }
 elsewhere() { printf '%s\n' "$1" | grep '^hold@' | grep -vc ": -L $2 "; }
