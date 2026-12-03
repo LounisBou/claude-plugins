@@ -1103,6 +1103,13 @@ test('an orchestrator whose waiting pull request misses its review and its E2E i
   expect(w.submitted.length).toBe(1)
 })
 
+// Mutation: `resumeKey(id)` removed from deleteSession's removals (supervision.ts): the file of a relaunch owed stays and this test falls.
+test('a deleted session takes its kept relaunch with it', async () => {
+  const w = prWorld([9], 0)
+  await deleteSession(w.dollar, 'a1b2c3')
+  expect(w.ran.some(line => line.startsWith('rm -f ') && line.includes('/store/resume/a1b2c3'))).toBe(true)
+})
+
 // Seen 2026-11-30 (row 592): the same failing heads told to one session twice, a `/reload-plugins` between the
 // two. A reload runs `register` again (a new module memory) and ends no session.
 test('what the tick told stays told through a reload of the module, a dropped wake after it included, and goes with the session', async () => {
@@ -1158,6 +1165,30 @@ test('a start arms no tick when nothing is watched or no agent is busy, nor for 
   const dollar = { ...worker.dollar, clock: { ...worker.dollar.clock, after: () => { timers.push(1); return { cancel: () => undefined } } } } as unknown as World
   await mounted().handlers['session.start'](dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
   expect(timers).toEqual([])
+})
+
+// Mutation: the start's `standingDown` check removed (guards.ts): the held successor's start arms the tick and this test falls.
+test('a start arms no tick for the successor of a succession he holds, as a turn end does not, and arms it for the session that keeps the orchestration', async () => {
+  for (const [session, rests] of [['s-predecessor', true], ['a1b2c3', false]] as const) {
+    const w = prWorld([9])
+    const held = successionDir(w.dollar, {
+      'Orch: belt.hold.json': JSON.stringify({ v: 1, words: 'hold it', at: 'T' }),
+      'Orch: belt.flight.json': JSON.stringify({ ...SUCCESSOR_FLIGHT, session }),
+    })
+    await mounted().handlers['session.start'](held, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+    expect(w.timers.map(t => t.ms)).toEqual(rests ? [] : [0])
+  }
+})
+
+// Mutation: the start's `roleOf(name) !== 'orchestrator'` check removed (guards.ts): an agent whose record names pull requests arms the tick.
+test('a start arms no tick for an agent, whatever the record it reads names', async () => {
+  const agent = prWorld([9], 0, { launchName: 'Agent: belt', recordOwner: '' })
+  await mounted().handlers['session.start'](agent.dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+  expect(agent.timers).toEqual([])
+  // The same world with the name of an orchestrator arms it: the record is read, only the role stood in the way.
+  const orchestrator = prWorld([9], 0, { launchName: 'Orch: belt', recordOwner: '' })
+  await mounted().handlers['session.start'](orchestrator.dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+  expect(orchestrator.timers.map(t => t.ms)).toEqual([0])
 })
 
 // The module armed anew, as a reload leaves it: its first tick fires.

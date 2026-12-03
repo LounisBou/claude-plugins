@@ -156,3 +156,55 @@ test('a dead turn pending its relaunch is relaunched by the module a /reload-plu
   expect(timers).toHaveLength(3)
   expect([...files.keys()].filter(path => path.includes('/resume/'))).toEqual([])
 })
+
+const OWED = `${STORE}/resume/s-me`
+const mountedHooks = () => capture<World>(on => register(on, new Declarations()))
+const callOn = <K extends keyof Events>(hooks: ReturnType<typeof mountedHooks>, dollar: World, event: K, input: Events[K]) =>
+  hooksOn(hooks, event)[0]!.handler(dollar, input, async () => undefined)
+
+// Mutation: the wait `Math.max(0, owed.due - Date.now())` replaced by RESUME_AFTER_MS[0] (resume.ts): the relaunch waits a full minute again and this test falls.
+test('a reload arms the relaunch for what is left of its wait, the instant it was due kept in the store', async () => {
+  const { dollar, timers, files } = world('auditor', 'Audit: billing')
+  files.set(OWED, JSON.stringify({ due: Date.now() + 30_000, armed: 1 }))
+  await callOn(mountedHooks(), dollar, 'session.start', { cwd: '/w' })
+  expect(timers).toHaveLength(1)
+  expect(timers[0]!.ms).toBeGreaterThan(25_000)
+  expect(timers[0]!.ms).toBeLessThanOrEqual(30_000)
+  // Just past its time: sent at once.
+  const late = world('auditor', 'Audit: billing')
+  late.files.set(OWED, JSON.stringify({ due: Date.now() - 5_000, armed: 1 }))
+  await callOn(mountedHooks(), late.dollar, 'session.start', { cwd: '/w' })
+  expect(late.timers.map(timer => timer.ms)).toEqual([0])
+})
+
+// Mutation: the `stale` test removed from the start handler (resume.ts): a file of a relaunch long past arms one at once and this test falls.
+test('a relaunch kept past its time by more than the shortest wait, or unreadable, is dropped at the start: no timer, no prompt, the file removed', async () => {
+  for (const kept of [JSON.stringify({ due: Date.now() - 600_000, armed: 2 }), 'not json', JSON.stringify({ due: 'soon', armed: 1 })]) {
+    const { dollar, timers, prompts, files, logs } = world('auditor', 'Audit: billing')
+    files.set(OWED, kept)
+    await callOn(mountedHooks(), dollar, 'session.start', { cwd: '/w' })
+    expect(timers).toHaveLength(0)
+    expect(prompts).toEqual([])
+    expect(files.has(OWED)).toBe(false)
+    expect(logs.some(line => line.includes('the relaunch kept is dropped'))).toBe(true)
+  }
+  // A session that has no name is no keeper: its file goes too.
+  const anonymous = world('', '')
+  anonymous.files.set(OWED, JSON.stringify({ due: Date.now() + 30_000, armed: 1 }))
+  await callOn(mountedHooks(), anonymous.dollar, 'session.start', { cwd: '/w' })
+  expect(anonymous.timers).toHaveLength(0)
+  expect(anonymous.files.has(OWED)).toBe(false)
+})
+
+// Mutation: `settled` removed from the `turn.complete` handler (resume.ts): a turn that answers leaves the file and this test falls.
+test('a turn that ends otherwise than dead, with no turn start seen, clears the relaunch kept', async () => {
+  const { dollar, files } = world('auditor', 'Audit: billing')
+  const hooks = mountedHooks()
+  await callOn(hooks, dollar, 'classic.StopFailure', { error: 'server_error' })
+  expect(files.has(OWED)).toBe(true)
+  // A dead turn's own end leaves it; a turn that answers clears it.
+  await callOn(hooks, dollar, 'turn.complete', { reason: 'error' })
+  expect(files.has(OWED)).toBe(true)
+  await callOn(hooks, dollar, 'turn.complete', { reason: 'answer' })
+  expect(files.has(OWED)).toBe(false)
+})

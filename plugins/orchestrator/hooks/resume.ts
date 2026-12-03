@@ -37,12 +37,22 @@ async function keep($: Held, memory: Memory, sessionId: string, due: number, arm
   }
 }
 
+// The file of a relaunch removed; a removal that fails is said, the file then stays for the next start to judge.
+async function forget($: Held, sessionId: string): Promise<void> {
+  try {
+    const done = await $.process.run(['rm', '-f', `${await storeOf($)}/${resumeKey(sessionId)}`], { timeoutMs: 5000 })
+    if (done.exitCode !== 0) await logLine($, 'resume', `the relaunch owed is not cleared: rm exited ${done.exitCode}`)
+  } catch (err) {
+    await logLine($, 'resume', `the relaunch owed is not cleared: ${messageOf(err)}`)
+  }
+}
+
 // Nothing is owed any more: the turn that started or ended, the relaunch sent or refused.
 async function settled($: Held, memory: Memory): Promise<void> {
   if (!memory.kept) return
+  memory.kept = false
   try {
-    memory.kept = false
-    await $.process.run(['rm', '-f', `${await storeOf($)}/${resumeKey(await $.session.id())}`], { timeoutMs: 5000 })
+    await forget($, await $.session.id())
   } catch (err) {
     await logLine($, 'resume', `the relaunch owed is not cleared: ${messageOf(err)}`)
   }
@@ -142,9 +152,18 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   on('session.start', {}, async ($, e, next) => {
     try {
       const sessionId = await $.session.id()
-      const owed = owedOf(String(await $.fs.read(`${await storeOf($)}/${resumeKey(sessionId)}`).catch(() => '')))
-      const me = owed === null ? null : await whoAmI($)
-      if (owed !== null && me !== null) await arm($, memory, sessionId, me.name, owed)
+      const text = String(await $.fs.read(`${await storeOf($)}/${resumeKey(sessionId)}`).catch(() => ''))
+      if (text === '') return next(e)
+      const owed = owedOf(text)
+      // A relaunch that missed its time by more than the shortest wait was answered, or belongs to a session since gone:
+      // it is no longer owed, and the start of a resumed session is not met with a prompt about a turn long past.
+      const stale = owed !== null && owed.due + RESUME_AFTER_MS[0] < Date.now()
+      const me = owed === null || stale ? null : await whoAmI($)
+      if (owed !== null && !stale && me !== null) await arm($, memory, sessionId, me.name, owed)
+      else {
+        await logLine($, 'resume', `session ${sessionId}: the relaunch kept is dropped: ${owed === null ? 'unreadable' : stale ? 'past its time' : 'the session has no name'}`)
+        await forget($, sessionId)
+      }
     } catch (err) {
       await logLine($, 'resume', messageOf(err))
     }
