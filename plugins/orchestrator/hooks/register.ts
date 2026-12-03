@@ -27,6 +27,7 @@ import { registerCoordinatorRecord } from './coordinator-record.ts'
 import { register as registerPermissionWait } from './permission-wait.ts'
 import { register as registerTodo, registerSurface as registerTodoSurface } from './todo.ts'
 import { register as registerQuestion, registerSettle } from './question.ts'
+import { register as registerOpQuestion, registerSteps as registerOpQuestionSteps } from './op-question.ts'
 import { register as registerReview } from './review.ts'
 import { register as registerLensIds } from './lens-ids.ts'
 import { register as registerCommands, registerEnd as registerCommandsEnd, registerStatusSkill } from './commands.ts'
@@ -34,7 +35,7 @@ import { register as registerNaming } from './naming.ts'
 import { register as registerShortCommands } from './short-commands.ts'
 import { register as registerTerminal } from './terminal.ts'
 import { logLine } from './module-io.ts'
-import type { Host, On } from './host.ts'
+import type { Host, On, OnStream } from './host.ts'
 
 // Every noun of the host a domain below calls.
 type Mod = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'tool' | 'command' | 'prompt' | 'clock' | 'settings'>
@@ -76,6 +77,9 @@ export function register(on: On<Mod>): void {
   registerTodoSurface(on)
   registerQuestion(on)
   registerSettle(on)
+  registerOpQuestion(on)
+  // The host's `on` takes a streaming event's hook too (an async generator); the tests' `on` holds none.
+  registerOpQuestionSteps(on as unknown as OnStream<Mod>)
   registerReview(on)
   registerLensIds(on)
   registerCommands(on)
