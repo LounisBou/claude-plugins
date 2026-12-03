@@ -87,7 +87,7 @@ async function reviewedSince($: Held, session: string, head: string): Promise<bo
 // Closes one agent on its recorded delivery, when its facts allow it: the line that says it, null when it stays open.
 async function closeOne($: Held, self: string, orchestration: string, one: Resting, delivered: NonNullable<Resting['delivered']>, now: number): Promise<string | null> {
   const records = await linesOf($, await projectRecords($, await dataDir($), self, orchestration), orchestration)
-  const target = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records) }
+  const target = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records, one.session) }
   const cwd = await cwdOf($, one.session)
   const facts = await closeFacts($, target)
   if (facts.kind !== 'close') {

@@ -4,7 +4,7 @@
 // orchestration the creating session belongs to — an agent's, its orchestrator's — once; a session of
 // no orchestration writes nothing, and a write that fails changes nothing of the tool's answer.
 import { expect, test } from 'claude-code/testing'
-import { ciFailingLine, createdPr, HANDED_MS, prWake, register, STUCK_TICKS, stuckLine } from '../ledger.ts'
+import { briefRowOf, ciFailingLine, costRowOf, createdPr, HANDED_MS, prWake, register, STUCK_TICKS, stuckLine } from '../ledger.ts'
 import { ledgerLineOf } from '../../core/pr-ledger.ts'
 import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
 import { prWantedPath } from '../pr-file-format.ts'
@@ -2388,6 +2388,13 @@ for (const [label, second] of [['another row it holds', rowOf(9, 'open', { agent
     expect([woke.lines, closes(world.runs)]).toEqual([[], []])
   })
 }
+
+test('a resumed agent\'s cost row is read from the brief its session started on: its resumed launch exports none', async () => {
+  const measure = JSON.stringify({ context_tokens: 1, context_window: 2, context_percent: 3, model: 'm', updated_at: 't', start: { tokens: 1, at: 't', brief: '/briefs/app/ledger-brief.md', brief_bytes: 1 } })
+  const world = fake({ rows: { [`${STATE}/prompts/launch-Agent--ledger-1700000009000.sh`]: '#!/bin/sh\ncd /w && run\n', [`${STATE}/measure/s-agent.json`]: `${measure}\n`, '/briefs/app/ledger-brief.md': '# brief\n\nRow: 9\n' } })
+  expect(await briefRowOf(world.dollar, AGENT, 's-agent')).toEqual({ row: 9, dir: '/briefs/app' })
+  expect(await costRowOf(world.dollar, AGENT, [{ path: RECORD, text: `${rowOf(9, 'open')}\n` }], 's-agent')).toEqual({ record: RECORD, row: 9 })
+})
 
 test('a line whose repository the forge says no longer exists ends closed unmerged: its agent is closed, the line archived, nothing left unread', async () => {
   const trial = ledgerLine(3, 'working', { agent: 'Agent: p17' }, 'ghost/trial')

@@ -146,7 +146,7 @@ async function closeMerged($: Held, one: Resting, self: string): Promise<string 
   const own = [...named, ...delivered]
   // One the file does not hold is not known to have ended: it keeps the worker.
   if (!own.includes('MERGED') || own.some(state => state !== 'MERGED' && state !== 'CLOSED')) return null
-  const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records) }
+  const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records, one.session) }
   if ((await closeFacts($, target)).kind !== 'close') return null
   const rows = await releasableRows($, one.name, records)
   const done = await closeAgent($, target)
