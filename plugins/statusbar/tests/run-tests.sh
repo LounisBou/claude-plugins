@@ -387,7 +387,7 @@ printf '{"fast":true}\n' > "$FAST_CONFIG/claude-orchestrator/store/shown/laned"
 printf '{"prose":[]}\n' > "$FAST_CONFIG/claude-orchestrator/store/shown/plain"
 for lane in $'laned|fastlane\nctx: 10% · 100k' "plain|ctx: 10% · 100k"; do
   actual=$(ctx_payload '' 1000000 1000 0 99000 10 "${lane%%|*}" \
-    | env -u ORCHESTRATOR_STATE_DIR CLAUDE_CONFIG_DIR="$FAST_CONFIG" STATUSBAR_CONFIG="$CTX_ONLY" bash "$SCRIPT" | strip_ansi)
+    | CLAUDE_CONFIG_DIR="$FAST_CONFIG" STATUSBAR_CONFIG="$CTX_ONLY" bash "$SCRIPT" | strip_ansi)
   if [ "$actual" = "${lane#*|}" ]; then
     echo "  ok   the shown file of a ${lane%%|*} session gives « ${lane#*|} »"; pass=$((pass + 1))
   else

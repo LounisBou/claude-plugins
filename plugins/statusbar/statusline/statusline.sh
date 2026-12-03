@@ -459,13 +459,12 @@ open_questions() {
 # Whether the operator's voie rapide is on for this session: `fast` in its shown file, in the store of
 # the orchestrator's module, which writes it (docs/contracts.md).
 fast_lane() {
-  local module state
+  local module
   case "$session_id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
   module=$(jq -r '.measure.module_dir // empty' "$contract" 2>/dev/null)
   [ -n "$module" ] || return 1
-  state=${ORCHESTRATOR_STATE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/$module}
-  [ -d "$state" ] || return 1
-  jq -e '.fast == true' "$(data_root "$state")/store/shown/$session_id" >/dev/null 2>&1
+  # The module's directory is the data root of the config dir's, as for the measure file.
+  jq -e '.fast == true' "$(data_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/$module")/store/shown/$session_id" >/dev/null 2>&1
 }
 
 # A session keeps the plugins it loaded: the module records the deploy directory they came from
