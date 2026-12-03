@@ -245,19 +245,18 @@ Not producers: `start-review`, `process-comments`, a human `APPROVED` review on 
 
 A stacked PR (`pr-gate`'s `stacked`: its base heads another open PR, unprotected, not default) is ready on
 review and checks. With light CI, a `tests` pass at its head or green checks stand over a failed run
-and a running check; without it (no file, `off`), a running check blocks (`CI still running`), a failed one
+(red status then replaced) and a running check; without it (no file, `off`), a running check blocks (`CI still running`), a failed one
 blocks, and no check at all stays ready on review. File `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/light-ci/<owner>-<name>.json`:
 `{"command": [...], "prepare": [...]?, "timeoutSeconds": 600, "decided": {"at", "words"}}`, or `{"off": "<words>", "at"}`.
 Unreadable reads as on.
 
-- `mcp__github__light_ci {action: "run", pr, dir?}`: clean checkout of the head; `prepare`, then `command` (no
-  shell; `{base}`: the merge base); `tests` `pass|fail` by `light-ci`. Past 570 s nothing is written.
+- `mcp__github__light_ci {action: "run", pr, dir?}`: `prepare`, then `command` (no shell; `{base}`: merge base)
+  in a temporary worktree of the head: no local file or submodule. Past 570 s, nothing written.
 - `{action: "status", repo?}`: what the file holds.
 
 ### What the contract does not stop
 
-The guards do not see a script writing under the root or running `record.py`: they observe a
-forgotten review, norms check or E2E, and stop no forger.
+The guards do not see a script writing under the root or running `record.py`: they stop no forger.
 
 ## Pushing from the sandbox
 
