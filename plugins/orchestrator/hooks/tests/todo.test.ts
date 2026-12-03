@@ -3,7 +3,7 @@
 // alone under the store's lock; a request for another session written into that session's list first
 // and sent after, in one call; one for a session on another machine only sent, and said not recorded.
 import { expect, test } from 'claude-code/testing'
-import { SURFACE_TICK_MS, TODO_TOOL, callTodo, holdsTodos, register as registerTodo, registerSurface, surfaceDue } from '../todo.ts'
+import { SURFACE_TICK_MS, TODO_TOOL, callTodo, holdsTodos, parseTodoLine, todoLine, register as registerTodo, registerSurface, surfaceDue } from '../todo.ts'
 import { TODO_OWNER_FIELDS, dueTodos, todoItems } from '../todo-format.ts'
 import { register as registerWait, Declarations } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -128,6 +128,14 @@ test('his voie rapide is a state in force, not work due: it holds no done, no de
   await call(dollar, { action: 'wait', id: 1, waits_on: 'his ending words', why: 'a state', until: '2026-11-15T00:00:00Z', deadline: '2026-11-16T00:00:00Z' })
   expect(dueTodos(listOf(files, 'Orch: billing'), Date.parse('2026-12-01T00:00:00Z'))).toEqual([])
   expect(files.get(`${MODULE}/store/shown/s-me`)).toContain('"fast":true')
+})
+
+test('fast: true written to another session is carried to its list, over ssh too, and its message asks for no done', async () => {
+  const { dollar, files, sent } = world()
+  expect((await bare(dollar, { action: 'add', words: 'on passe en voie rapide', to: 'Coord: general', fast: true })).isError).toBe(undefined)
+  expect(listOf(files, 'Coord: general').map(item => item.fast)).toEqual([true])
+  expect([sent[0]!.text.includes('closed only on his ending words'), sent[0]!.text.includes('todo done')]).toEqual([true, false])
+  expect(parseTodoLine(todoLine('Orch: x', { words: 'w', said_at: SAID, from: 'Audit: y', fast: true }))?.set.fast).toBe(true)
 })
 
 test('add keeps the images he gave, lists them, and refuses what is no list of absolute paths', async () => {

@@ -329,7 +329,9 @@ async function keepRows($: Pulling, machine: string, rows: readonly Read[], show
     fresh.push(row.name)
     await seenOn($, machine, row.name)
     await keepRemoteRow($, row, true).catch((err: unknown) => logLine($, 'supervision', `the row of ${row.name} read on ${machine} was not stored: ${messageOf(err)}`))
-    await keepRemoteShown($, row.name, shown.map(one => parseLeftShown(one.object)).find(one => one?.name === row.name)?.shown ?? null)
+    // Its shown files, `fast` in one of its own (fastLeftName), taken together.
+    const mine = shown.map(one => parseLeftShown(one.object)).flatMap(one => (one?.name === row.name ? [one.shown] : []))
+    await keepRemoteShown($, row.name, mine.length > 0 ? Object.assign({}, ...mine) : null)
       .catch((err: unknown) => logLine($, 'supervision', `what ${row.name} shows, read on ${machine}, was not kept: ${messageOf(err)}`))
     await keepRemoteWorkers($, row.name, workers.map(one => parseLeftWorkers(one.object)).find(one => one?.name === row.name)?.workers ?? null)
       .catch((err: unknown) => logLine($, 'supervision', `what the workers of ${row.name} show, read on ${machine}, was not kept: ${messageOf(err)}`))

@@ -496,6 +496,12 @@ export function seenKey(name: string): string {
 // machine reads it there over ssh (remote-pull.ts).
 export const ROWS_LEFT_DIR = 'left-rows'
 
+// The second shown file, for `fast` alone: an earlier release refuses whole a file holding a field it does not know.
+// rowLeftName writes no `~`, so no row's file takes this name.
+export function fastLeftName(name: string): string {
+  return rowLeftName(name).replace(/\.json$/, '~fast.json')
+}
+
 export function rowLeftName(name: string): string {
   return `${name.replace(/[^A-Za-z0-9._-]/g, '_')}.json`
 }

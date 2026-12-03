@@ -40,7 +40,7 @@ import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textS
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
   remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
-  ROWS_LEFT_DIR, rowLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
+  ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
@@ -3972,7 +3972,13 @@ export async function keepRemoteWorkers($: Host<'clock' | 'env' | 'fs' | 'proces
 // line is the one a coordinator of an earlier release reads, and it refuses a line with a field it does not know.
 // Nothing to show removes the file. A failure is one log line: the next turn's end leaves it again.
 async function leaveShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, name: string, shown: Shown | null): Promise<void> {
-  const path = `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`
+  const { fast, ...rest } = shown ?? {}
+  await leaveShownFile($, rowLeftName(name), name, Object.keys(rest).length > 0 ? rest : null)
+  await leaveShownFile($, fastLeftName(name), name, fast ? { fast } : null)
+}
+
+async function leaveShownFile($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, file: string, name: string, shown: Shown | null): Promise<void> {
+  const path = `${await dataDir($)}/${SHOWN_LEFT_DIR}/${file}`
   if (shown === null) {
     if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000 }).catch(() => null)
     return
@@ -4094,7 +4100,7 @@ export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin
 // name still runs here: a later session of an older module would be written requests it drops.
 async function forgetLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, name: string | null | undefined): Promise<void> {
   if (!name || Object.values(await readSessions($)).some(row => row.name === name)) return
-  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
+  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${fastLeftName(name)}`, `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
 }
 
 // A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that

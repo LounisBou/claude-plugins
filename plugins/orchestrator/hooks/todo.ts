@@ -181,10 +181,11 @@ function parseSeen(text: string): string | null {
 
 // The message a recorded request travels as: his words, when he said them, who carried them, the item's number.
 function messageOfRequest(item: TodoItem | null, set: { words: string; said_at: string; from: string; images?: readonly string[] }, now: Date): string {
+  const closing = item?.fast ? 'His voie rapide: it holds no done, closed only on his ending words.' : `close it with todo done ${item?.id} and its outcome.`
   const head = item === null ? 'A request of the operator, for you' : `To-do ${item.id}, recorded in your list`
   const images = todoImagesLine(set)
   return `${head}, carried by ${set.from} at ${now.toISOString().slice(0, 19)}Z: « ${set.words} » (he said it at ${set.said_at}).${images ? ` His ${images}.` : ''}`
-    + (item === null ? '' : ` Read your list with todo list; close it with todo done ${item.id} and its outcome.`)
+    + (item === null ? '' : ` Read your list with todo list; ${closing}`)
 }
 
 async function add($: Held, me: { name: string }, e: Record<string, unknown>, now: Date): Promise<Answer> {
@@ -204,9 +205,10 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     words, said_at: typeof e['said_at'] === 'string' ? e['said_at'].trim() : `${now.toISOString().slice(0, 19)}Z`, from,
     ...(typeof e['label'] === 'string' ? { label: e['label'] } : {}), ...(images !== undefined && images.length > 0 ? { images } : {}),
     owner: owned.owner,
+    ...(e['fast'] === true ? { fast: true as const } : {}),
   }
   if (to === null || holderOf(to) === from) {
-    const made = await writeTodos($, me.name, text => addTodo(text, { ...set, ...(e['fast'] === true ? { fast: true as const } : {}) }, now))
+    const made = await writeTodos($, me.name, text => addTodo(text, set, now))
     return 'error' in made ? refuse(made.error) : { result: `Recorded as to-do ${made.item.id} in your list.` }
   }
   const remote = await remoteOf($, to)
@@ -292,7 +294,7 @@ export function parseTodoLine(line: string): Carried | null {
   const owner = { ...(item.rows ? { rows: item.rows } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.waits ? { waits: item.waits } : {}) }
   return {
     to: to.trim(),
-    set: { words: item.words, said_at: item.said_at, from: item.from, ...(item.label ? { label: item.label } : {}), ...(item.images ? { images: item.images } : {}), owner, ...(item.ref ? { ref: item.ref } : {}) },
+    set: { words: item.words, said_at: item.said_at, from: item.from, ...(item.label ? { label: item.label } : {}), ...(item.images ? { images: item.images } : {}), owner, ...(item.fast ? { fast: true as const } : {}), ...(item.ref ? { ref: item.ref } : {}) },
   }
 }
 
