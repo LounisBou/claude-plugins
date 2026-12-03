@@ -52,7 +52,7 @@ const isText = (value: unknown): value is string => typeof value === 'string'
 // mergeable and mergeState: GitHub's mergeability against the base (MERGEABLE, CONFLICTING, UNKNOWN) and its merge state, when listed.
 export type ListedPr = {
   number: number; draft: boolean; head: string; base: string; labels: string[]; rollup: string | null
-  mergeable?: string; mergeState?: string; statuses?: ForgeStatus[]
+  mergeable?: string; mergeState?: string; statuses?: ForgeStatus[]; commits?: number
 }
 /** What the quota had left after the listing, and when it resets (ms), when GitHub said. */
 export type Rate = { remaining?: number; resetAt?: number }
@@ -84,11 +84,12 @@ export function parseListing(text: string): Listing {
     const labels = Array.isArray(row['labels']) ? row['labels'].filter(isText) : []
     const mergeable = isText(row['mergeable']) ? row['mergeable'] : undefined
     const mergeState = isText(row['mergeState']) ? row['mergeState'] : undefined
+    const commits = typeof row['commits'] === 'number' ? { commits: row['commits'] } : {}
     const listed = row['statuses']
     const statuses = Array.isArray(listed) ? { statuses: sortedStatuses(listed.map(statusOf).filter((s): s is ForgeStatus => s !== undefined)) } : {}
     rows.push({
       number: row['number'], draft: row['draft'] === true, head, base: isText(row['base']) ? row['base'] : '', labels,
-      rollup: isText(row['rollup']) ? row['rollup'] : null, ...(mergeable === undefined ? {} : { mergeable }), ...(mergeState === undefined ? {} : { mergeState }), ...statuses,
+      rollup: isText(row['rollup']) ? row['rollup'] : null, ...(mergeable === undefined ? {} : { mergeable }), ...(mergeState === undefined ? {} : { mergeState }), ...statuses, ...commits,
     })
   }
   const rate = isRecord(raw['rate']) ? raw['rate'] : {}
@@ -214,7 +215,7 @@ export function flapWrote(prev: Flap | undefined, head: string, move: LabelMove)
 export type Seen = { head: string; label: LabelMove | undefined; own: boolean; since: number }
 
 /** Not Ready wins over Ready on a pull request carrying both, as the gate reads it. */
-function labelOf(labels: readonly string[]): LabelMove | undefined {
+export function labelOf(labels: readonly string[]): LabelMove | undefined {
   const named = labels.map((label) => label.toLowerCase())
   if (named.includes('not ready')) return 'not-ready'
   return named.includes('ready') ? 'ready' : undefined
