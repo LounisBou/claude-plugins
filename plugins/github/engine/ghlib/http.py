@@ -15,7 +15,7 @@ import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import errors
+from . import cache, errors
 
 API = "https://api.github.com"
 _MAX_RETRIES = 3
@@ -86,21 +86,21 @@ def _raise_for(status, data):
 
 
 def _send(method, url, body, headers):
-    """One attempt: (status, parsed body, response headers). Headers are read only off a refusal."""
+    """One attempt: (status, parsed body, response headers). A 304 comes back as a refusal."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
             raw = resp.read().decode()
             if not raw:
-                return resp.status, {}, {}
+                return resp.status, {}, resp.headers
             try:
-                return resp.status, json.loads(raw), {}
+                return resp.status, json.loads(raw), resp.headers
             except ValueError:
                 # Not every endpoint answers in JSON: the diff and patch media
                 # types return plain text. Hand that body back as a string
                 # instead of failing to parse it as an object.
-                return resp.status, raw, {}
+                return resp.status, raw, resp.headers
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode()
         try:
@@ -150,14 +150,17 @@ def _reset_message(headers):
     return "retry at " + text
 
 
-def _request(method, url, body, headers):
+def _request(method, url, body, headers, seen=None):
     """(status, body) of a request. A spent primary quota (x-ratelimit-remaining: 0) is asked
     once more after a reset closer than RESET_WAIT, else raises with the reset's time: asking
     before it is refused again. A secondary limit waits Retry-After, at most a minute, else 1 s
-    then 2 s, and its last refusal is returned for the caller to map."""
+    then 2 s, and its last refusal is returned for the caller to map. `seen` is given each
+    attempt's response headers."""
     waited_reset = False
     for attempt in range(_MAX_RETRIES):
         status, data, received = _send(method, url, body, headers)
+        if seen:
+            seen(received)
         if not _rate_limited(status, data):
             return status, data
         if received.get("x-ratelimit-remaining") == "0":
@@ -178,6 +181,43 @@ def _request(method, url, body, headers):
     return status, data
 
 
+def _headers(accept):
+    return {
+        "Authorization": "Bearer " + token(),
+        "Accept": accept,
+        "Content-Type": "application/json",
+        "User-Agent": "github-plugin",
+    }
+
+
+def cached(path, max_age=None, reserve=0):
+    """api-get's read of one URL: the cache's entry when younger than `max_age` seconds or
+    answered 304 to its ETag, else GitHub's answer, kept."""
+    cache.check_reserve(reserve)
+    if os.environ.get("GH_FIXTURES"):
+        return _call("GET", path)
+    url = API + path
+    entry = cache.get(url)
+    if entry and max_age is not None and time.time() - entry["at"] < max_age:
+        return entry["body"]
+    headers = _headers("application/vnd.github+json")
+    if entry and entry.get("etag"):
+        headers["If-None-Match"] = entry["etag"]
+    etags = []
+
+    def seen(received):
+        cache.note_rate(received)
+        etags.append(received.get("etag"))
+
+    status, data = _request("GET", url, None, headers, seen)
+    if status == 304 and entry:
+        data, etags = entry["body"], [entry["etag"]]
+    elif status >= 400:
+        _raise_for(status, data)
+    cache.put(url, etags[-1], data)
+    return data
+
+
 def _call(method, path, body=None, accept="application/vnd.github+json"):
     slug = _slug(method, path)
     _record({"method": method, "path": path, "body": body})
@@ -192,21 +232,16 @@ def _call(method, path, body=None, accept="application/vnd.github+json"):
                 _raise_for(status, data)
         return data
 
-    headers = {
-        "Authorization": "Bearer " + token(),
-        "Accept": accept,
-        "Content-Type": "application/json",
-        "User-Agent": "github-plugin",
-    }
-    status, data = _request(method, API + path, body, headers)
+    status, data = _request(method, API + path, body, _headers(accept))
     if status >= 400:
         _raise_for(status, data)
     return data
 
 
-def rest(method, path, body=None, paginate=False, accept="application/vnd.github+json"):
+def rest(method, path, body=None, paginate=False, accept="application/vnd.github+json", call=None):
+    call = call or _call
     if not paginate:
-        result = _call(method, path, body, accept)
+        result = call(method, path, body, accept)
         return {} if result is None else result
 
     items = []
@@ -219,7 +254,7 @@ def rest(method, path, body=None, paginate=False, accept="application/vnd.github
         # it a full-size first page still looks short and pagination silently
         # truncates.
         suffix = "%sper_page=%d" % (sep, size) if page == 1 else "%sper_page=%d&page=%d" % (sep, size, page)
-        chunk = _call(method, path + suffix, body, accept)
+        chunk = call(method, path + suffix, body, accept)
         if not chunk:
             break
         items.extend(chunk)

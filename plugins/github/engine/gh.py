@@ -7,16 +7,54 @@ argument reliably.
 """
 
 import argparse
+import http.client
 import json
 import os
+import re
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ghlib import assets, comments, errors, fmt, issues, meta, pending, pr, protect, repo, reviews, stdinjson  # noqa: E402
+from ghlib import assets, cache, comments, errors, fmt, http as transport, issues, meta, pending, pr, protect, repo, reviews, stdinjson  # noqa: E402
 
 _MODULES = (pr, comments, reviews, meta, pending, issues, assets, protect)
+
+
+# A path of the API: anything else, appended to its address, could name another host.
+_API_PATH = re.compile(r"/(?!/)[!-~]*")
+
+
+def _api_get_line(path, args):
+    """One path's line: {"path", "status": 0, "body"} or {"path", "status": 3|4|1, "error"}."""
+
+    def read(_method, url_path, _body, _accept):
+        body = transport.cached(url_path, args.max_age, args.reserve)
+        if args.paginate and body is not None and not isinstance(body, list):
+            raise errors.ApiError("--paginate takes an endpoint that answers a list")
+        return body
+
+    try:
+        if not _API_PATH.fullmatch(path):
+            raise errors.UsageError("a path starts with one / and holds no space")
+        body = transport.rest("GET", path, paginate=args.paginate, call=read)
+        return {"path": path, "status": 0, "body": body}
+    except errors.GhError as exc:
+        status = exc.code if exc.code in (errors.UsageError.code, errors.NotFound.code) else errors.ApiError.code
+        return {"path": path, "status": status, "error": exc.message}
+    except (OSError, http.client.HTTPException) as exc:
+        return {"path": path, "status": errors.ApiError.code, "error": str(exc)}
+
+
+def api_get(args):
+    """Cached REST reads (docs/contracts.md): --path exits with its status, stdin's paths with 0."""
+    cache.purge()
+    paths = [args.path] if args.path is not None else filter(None, (line.strip() for line in sys.stdin))
+    for path in paths:
+        line = _api_get_line(path, args)
+        print(json.dumps(line), flush=True)
+    if args.path is not None and line["status"]:
+        sys.exit(line["status"])
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -45,6 +83,12 @@ def build_parser():
     subparsers = parser.add_subparsers(dest="command")
     for module in _MODULES:
         module.register(subparsers)
+    sub = subparsers.add_parser("api-get")
+    sub.add_argument("--path")
+    sub.add_argument("--paginate", action="store_true")
+    sub.add_argument("--max-age", type=int)
+    sub.add_argument("--reserve", type=int, default=200)
+    sub.set_defaults(handler=api_get)
     # Accept the global flags after the subcommand as well, because
     # `gh.py pr-get --format pr-number` is the form every caller writes and the
     # form the skills document. SUPPRESS is what makes this safe: without it the

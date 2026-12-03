@@ -256,6 +256,7 @@ def refusal(code, message, **headers):
 
 class Ok(io.BytesIO):
     status = 200
+    headers = {}
 
     def __enter__(self):
         return self
@@ -339,6 +340,151 @@ check "a secondary limit waits Retry-After, then asks again" "{'ok': 1} 2 [7]" "
 check "a Retry-After beyond a minute waits a minute" "{'ok': 1} 2 [60]" "$(rl secondary-capped)"
 check "a limit with no Retry-After backs off 1 s, 2 s, then fails" "5 3 [1, 2]" "$(rl backoff)"
 check "a permission 403 is asked once" "2 1 []" "$(rl permission)"
+
+echo "== api-get: the cached REST reads D3vDeck calls =="
+
+# gh.py api-get through its own entry point, GitHub answered by a scripted urlopen under a
+# throwaway HOME, so the cache lands there.
+cat > "$WORK/apiget_case.py" <<'EOF'
+import contextlib, email.message, io, json, os, sys, tempfile, time, urllib.error
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import gh
+from ghlib import cache
+
+os.environ.update(HOME=tempfile.mkdtemp(dir=sys.argv[3]), GH_TOKEN="x", GH_FIXTURES="")
+asked = []
+
+
+def headers(**named):
+    out = email.message.Message()
+    for name, value in named.items():
+        out[name.replace("_", "-")] = str(value)
+    return out
+
+
+class Answer(io.BytesIO):
+    status = 200
+
+    def __init__(self, body, etag='"e1"', **named):
+        super().__init__(json.dumps(body).encode())
+        self.headers = headers(etag=etag, **named)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def refusal(code, body=b"", **named):
+    return urllib.error.HTTPError("http://x", code, "x", headers(**named), io.BytesIO(body))
+
+
+def quota(remaining, reset=None, **named):
+    return dict(x_ratelimit_remaining=remaining, x_ratelimit_reset=reset or int(time.time()) + 600, **named)
+
+
+def run(argv, answers=(), stdin=""):
+    """(exit code, the lines written) of one api-get; `asked` keeps what GitHub was sent."""
+    answers = list(answers)
+    del asked[:]
+
+    def urlopen(req, **_):
+        asked.append((req.full_url.replace("https://api.github.com", ""), req.get_header("If-none-match")))
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    out = io.StringIO()
+    with patch("urllib.request.urlopen", urlopen), patch("sys.stdin", io.StringIO(stdin)), contextlib.redirect_stdout(out):
+        try:
+            code = gh.main(["api-get"] + argv)
+        except SystemExit as exc:
+            code = exc.code
+    return code, [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def stored(name):
+    return os.path.join(cache.directory(), name)
+
+
+case = sys.argv[2]
+if case == "line":
+    code, lines = run(["--path", "/repos/a/b"], [Answer({"n": 1})])
+    print(code, lines == [{"path": "/repos/a/b", "status": 0, "body": {"n": 1}}], cache.directory()
+          == os.path.join(os.environ["HOME"], ".claude/plugins/data/github-lounisbou/rest-cache"))
+elif case == "etag":
+    run(["--path", "/repos/a/b"], [Answer({"n": 1})])
+    first = asked[0][1]
+    code, lines = run(["--path", "/repos/a/b"], [refusal(304)])
+    print(first, asked[0][1], code, lines[0]["body"])
+elif case == "max-age":
+    run(["--path", "/repos/a/b"], [Answer({"n": 1})])
+    code, lines = run(["--path", "/repos/a/b", "--max-age", "60"])
+    young = (code, lines[0]["body"], len(asked))
+    run(["--path", "/repos/a/b", "--max-age", "0"], [Answer({"n": 2}, etag='"e2"')])
+    print(*young, len(asked))
+elif case == "errors":
+    for path, answers in (("/repos/a/gone", [refusal(404, b'{"message": "Not Found"}')]),
+                          ("/repos/a/broken", [refusal(500, b'{"message": "boom"}')]),
+                          ("@elsewhere/x", []), ("https://elsewhere/x", []), ("//elsewhere/x", []), ("", [])):
+        code, lines = run(["--path", path], answers)
+        print(code, lines[0]["status"], lines[0]["error"].split(" (")[0], len(asked))
+elif case == "batch":
+    code, lines = run([], [Answer([1]), refusal(404, b'{"message": "Not Found"}'), Answer([3])],
+                      stdin="/one\n/two\n\n/three\n")
+    print(code, [(line["path"], line["status"]) for line in lines])
+elif case == "paginate":
+    os.environ["GH_PAGE_SIZE"] = "1"
+    run(["--path", "/list", "--paginate"], [Answer([1], '"p1"'), Answer([2], '"p2"'), Answer([], '"p3"')])
+    code, lines = run(["--path", "/list", "--paginate"], [refusal(304), refusal(304), refusal(304)])
+    print(code, lines[0]["body"], [tag for _, tag in asked])
+    code, lines = run(["--path", "/object", "--paginate"], [Answer({"total_count": 1})])
+    print(code, lines[0]["status"])
+elif case == "rate":
+    reset = int(time.time()) + 600
+    run(["--path", "/a"], [Answer({}, **quota(150, reset))])
+    run(["--path", "/search/issues?q=x"], [Answer({}, **quota(9, reset, x_ratelimit_resource="search"))])
+    print(json.load(open(stored("rate.json"))) == {"remaining": 150, "reset": reset})
+elif case == "reserve":
+    run(["--path", "/first"], [Answer({}, **quota(5000))])
+    code, lines = run([], [Answer({}, **quota(199, 4102444800))], stdin="/a\n/b\n/first\n")
+    print(code, [line["status"] for line in lines], lines[1]["error"], len(asked))
+    print(run(["--path", "/b", "--reserve", "100"], [Answer({}, **quota(199, 4102444800))])[0])  # above it
+    run(["--path", "/c", "--reserve", "100"], [Answer({}, **quota(1, int(time.time()) - 5))])
+    print(run(["--path", "/d"], [Answer({}, **quota(5000))])[0])
+elif case == "purge":
+    run(["--path", "/old"], [Answer({}, **quota(5000))])
+    run(["--path", "/kept"], [Answer({})])
+    def age(days):
+        for name in os.listdir(cache.directory()):
+            then = os.path.getmtime(stored(name)) - days * 86400
+            os.utime(stored(name), (then, then))
+
+    age(6)
+    run(["--path", "/kept", "--max-age", "999999999"])  # a read keeps its entry
+    print(len(asked), len(os.listdir(cache.directory())))
+    age(2)
+    run(["--path", "/kept", "--max-age", "999999999"])
+    print(len(asked), "rate.json" in os.listdir(cache.directory()), len(os.listdir(cache.directory())))
+EOF
+ag() { python3 "$WORK/apiget_case.py" "$GHDIR" "$1" "$WORK" 2>&1; }
+# The contract line D3vDeck reads (docs/contracts.md).
+check "api-get writes one JSON line {path,status,body}, exits 0, caches under the plugin's data" "0 True True" "$(ag line)"
+check "a second read sends If-None-Match and a 304 serves the cached body" "None \"e1\" 0 {'n': 1}" "$(ag etag)"
+check "--max-age serves a younger entry with no call" "0 {'n': 1} 0 1" "$(ag max-age)"
+check "--path exits with the line's status: 4 not found, 3 API error, 1 a path off the API, never asked" \
+  "$(off="1 1 a path starts with one / and holds no space 0"; printf '4 4 Not Found 1\n3 3 boom 1\n%s\n%s\n%s\n%s' "$off" "$off" "$off" "$off")" "$(ag errors)"
+check "paths on stdin give one line each in order and exit 0" \
+  "0 [('/one', 0), ('/two', 4), ('/three', 0)]" "$(ag batch)"
+check "--paginate caches each page by its URL, and refuses an answer that is no list" \
+  "$(printf "0 [1, 2] ['\"p1\"', '\"p2\"', '\"p3\"']\n3 3")" "$(ag paginate)"
+check "the core quota of each answer is written to rate.json, another resource's is not" "True" "$(ag rate)"
+check "under --reserve that path and the following are refused with no call, until the reset" \
+  "$(printf '0 [0, 3, 3] quota: reset 2100-01-01T00:00:00Z 1\n0\n0')" "$(ag reserve)"
+check "an entry unread for 7 days is purged, a read one and rate.json stay" "$(printf '0 3\n0 True 2')" "$(ag purge)"
 
 echo "== cli skeleton =="
 

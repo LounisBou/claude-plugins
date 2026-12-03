@@ -79,7 +79,7 @@ export const COMMANDS = [
   'pr-ready', 'pr-draft', 'label-add', 'label-remove', 'reviewer-add', 'reviewer-remove',
   'assignee-add', 'assignee-remove', 'labels-ensure', 'pr-readiness', 'issue-view', 'issue-list',
   'issue-search', 'pr-linked-issues', 'image-upload', 'auth-check', 'auto-merge-set', 'auto-merge-list',
-  'auto-deploy-set', 'auto-deploy-list', 'protect-check', 'protect-apply', 'pr-plan',
+  'auto-deploy-set', 'auto-deploy-list', 'protect-check', 'protect-apply', 'pr-plan', 'api-get',
 ]
 
 // The subcommands this module answers without the engine: the lists of repositories in
@@ -94,7 +94,7 @@ export const READS = new Set([
   'file-at-ref', 'pr-threads', 'pr-comments', 'pr-issue-comments', 'pr-reviews',
   'comment-resolved', 'comments-resolved-batch', 'review-pending', 'repo-review-comments',
   'issue-view', 'issue-list', 'issue-search', 'pr-linked-issues', 'auth-check', 'auto-merge-list',
-  'auto-deploy-list', 'protect-check', 'pr-plan',
+  'auto-deploy-list', 'protect-check', 'pr-plan', 'api-get',
 ])
 
 export const TOOL = 'mcp__github__gh'

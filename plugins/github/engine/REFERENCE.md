@@ -124,6 +124,7 @@ head; the request carries no `event`, which keeps the review pending.
 |---|---|---|
 | `image-upload` | `<file>... [--branch pr-assets] [--title T]...` | Store one or more images, return their URLs and markdown |
 | `auth-check` | | Verify the token |
+| `api-get` | `[--path P] [--paginate] [--max-age S] [--reserve N]` | Cached REST reads |
 
 ### The forge's protection
 
@@ -168,8 +169,7 @@ The file keeps its other keys, compares names in any case, is written whole unde
 
 `image-upload` stores each file on a branch (`pr-assets` by default) through the Contents API:
 a PNG, JPEG, GIF or WebP by its first bytes, named by its SHA-256, so a second upload writes
-nothing and reports `reused`. It prints the URL,
-`https://github.com/<owner>/<repo>/blob/<branch>/<blob>?raw=true`, and ready-to-paste markdown.
+nothing and reports `reused`.
 
 `--title T`, one per file in order, puts the screenshot's title in bold above its image and as
 its alt text (`writing/pull-requests.md` « Pull request descriptions »): one line,

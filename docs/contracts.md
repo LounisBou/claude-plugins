@@ -47,6 +47,31 @@ defect.
 | `ListAgents` text | host | bugs-bot | parsed once in core (`orchestration.ts`: `selfOf`, `peersOf`) | the host's structured data, once it publishes one |
 | Environment: `ORCHESTRATOR_SPAWNED`, `ORCHESTRATOR_REPORTS_TO` (the name of the orchestrator a spawned session reports to, with `spawn --orchestrator`), `ORCHESTRATOR_TIER` (the tier it was launched on, with `spawn --tier`), `ORCHESTRATOR_CONTEXT_GATE*`, `CLAUDE_GITHUB_ROOT` | orchestrator / github | norms, telemetry (`ORCHESTRATOR_SPAWNED`, and `ORCHESTRATOR_REPORTS_TO` and `ORCHESTRATOR_TIER` as the `parent` and `launch_tier` of every event of the session) | **named in core** (`env.ts`); the launcher (`iterm_agent.py` `build_command`) exports the three `ORCHESTRATOR_` names of a spawn; `npm run deps` refuses another plugin's variable core does not declare; norms reads `ORCHESTRATOR_SPAWNED` through `isSpawned`; the gate's variables reach other plugins only as the measure file's `gate_tokens` | the same |
 
+## github engine api-get (read by D3vDeck)
+
+Owner: github (`engine/gh.py` `api-get`, `engine/ghlib/cache.py`). Cached REST reads, GET only.
+Called as `python3 ~/.claude/deploys/lounisbou/current/plugins/github/engine/gh.py api-get`, in
+one of two forms:
+
+- `--path <p>`: one path; the exit code is the line's `status`.
+- paths on stdin, one per line (blank lines skipped): exit 0 once every line is written.
+
+Each path starts with one `/` (`//` and a full address are refused, never asked), query included, and gives one JSON line on stdout, in order:
+`{"path", "status": 0, "body"}`, or `{"path", "status", "error"}` with `status` 4 (not found), 1
+(not a path of the API) or 3 (anything else: API or network error, token, rate limit, quota).
+A usage error of the arguments exits 1 with an `error:` line and no JSON.
+
+- `--paginate`: every page of an endpoint that answers a list, joined; each page cached by its URL.
+- `--max-age <s>`: an entry younger than `s` seconds is served with no call. Without it, a cached
+  entry is asked again with its ETag, and a 304 serves it.
+- `--reserve <n>` (default 200): when `rate.json` holds `remaining` under `n` and a `reset` still to
+  come, that path and the following ones answer status 3, error `quota: reset <ISO UTC>`, no call.
+
+Cache: `~/.claude/plugins/data/github-lounisbou/rest-cache/`, whatever `CLAUDE_PLUGIN_DATA` says;
+one `<sha1 of the URL>.json` `{etag, body, at}` per URL, removed once unread for 7 days, and
+`rate.json` `{remaining, reset}`, the core quota GitHub last answered. A reader outside the engine
+reads the lines, not these files.
+
 ## Installer permission rules
 
 The rules an installer writes (conventions, « Permissions and security »). Each names its own
