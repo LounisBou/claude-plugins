@@ -7,11 +7,14 @@
 // `open` copies the one that holds the question, with the instant it was typed. `answer` without a text takes the visible text of the turn
 // the call ran in, so the answer in his store is the answer the session wrote him. Registered in
 // every main session, whatever its role. No guard, no refusal at a turn's end: a question never
-// opened is counted later, by hand.
+// opened is counted later, by hand. One still open OPQ_NUDGE_AFTER_MS after he typed it is
+// nudged once: the module of the session that owes it submits it back to its own session, between
+// turns, so a closed session is never written to.
 import { updateOver } from '../core/store-io.ts'
 import { roleOf } from '../core/names.ts'
 import { typedByOperator } from './models-guard.ts'
 import { machineOf, sessionNameOf } from './supervision.ts'
+import { localMinute } from './relay.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fieldsOf, messageOf, type Host, type On, type OnStream, type StreamEvents, type StreamNext } from './host.ts'
 import {
@@ -19,7 +22,12 @@ import {
   OPQ_VERSION, type OpQuestion,
 } from './op-question-format.ts'
 
-type Held = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock' | 'tool'>
+type Held = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock' | 'tool' | 'prompt'>
+
+/** How long a question stays open before its nudge; ORCHESTRATOR_OPQ_NUDGE_MS shortens it for a trial. */
+export const OPQ_NUDGE_AFTER_MS = 10 * 60 * 1000
+const NUDGE_TICK_MS = 60 * 1000
+const NUDGE_WORDS_MAX = 2000
 
 export const OPQ_TOOL = 'op_question'
 const ACTIONS = ['open', 'answer', 'withdraw'] as const
@@ -62,6 +70,11 @@ const pending = new Map<string, Set<string>>()
  */
 const said = new Map<string, string[]>()
 
+/** The sessions whose main turn is running: no nudge lands under it. */
+const busy = new Set<string>()
+
+let nudging: { cancel(): void } | null = null
+
 /** Keeps a prompt he typed in `sessionId`, at `at`, for `turn`, the running turn it was typed over (null: the next to start). */
 export function noteTyped(sessionId: string, text: string, at: string, turn: string | null = null): void {
   if (text.trim() === '') return
@@ -71,6 +84,7 @@ export function noteTyped(sessionId: string, text: string, at: string, turn: str
 /** A main turn started: the prompts waiting for the next turn are its own. */
 export function turnStarted(sessionId: string, turn: string | null): void {
   running.set(sessionId, turn)
+  busy.add(sessionId)
   if (turn !== null) typed.set(sessionId, (typed.get(sessionId) ?? []).map(one => (one.turn === null ? { ...one, turn } : one)))
 }
 
@@ -79,6 +93,7 @@ export function turnStarted(sessionId: string, turn: string | null): void {
  * whose start may come before this end runs; on a host that names no turn, every prompt is spent.
  */
 export function turnEnded(sessionId: string, turn: string | null): void {
+  busy.delete(sessionId)
   const ended = turn ?? running.get(sessionId) ?? null
   typed.set(sessionId, (typed.get(sessionId) ?? []).filter(one => one.turn !== ended))
 }
@@ -89,6 +104,9 @@ export function forgetOpQuestions(): void {
   running.clear()
   pending.clear()
   said.clear()
+  busy.clear()
+  nudging?.cancel()
+  nudging = null
 }
 
 const trimmed = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
@@ -114,6 +132,14 @@ async function nameOf($: Held, sessionId: string): Promise<string | null> {
 
 type Found = { path: string; entry: OpQuestion } | { unread: string } | null
 
+/** Whether a read or a listing failed only because there is nothing there. */
+export const isAbsent = (err: unknown): boolean => /ENOENT|no such/i.test(messageOf(err))
+
+/** The file's text, '' when it is absent: one that cannot be read gives its error, never an empty text. */
+export function textOf($: Host<'fs'>, path: string): Promise<string | { error: string }> {
+  return $.fs.read(path).then(read => String(read), (err: unknown) => (isAbsent(err) ? '' : { error: messageOf(err) }))
+}
+
 /**
  * The question `id` and its file: the month its id was opened in and the one before (his words were
  * typed in one of them), else, for an id of no instant, this month and the one before. A file absent
@@ -124,7 +150,7 @@ async function findQuestion($: Held, id: string, now: Date): Promise<Found> {
   const opened = openedAt(id) ?? now.toISOString()
   for (const at of [opened, previousMonth(opened)]) {
     const path = monthFile(root, at)
-    const text = await $.fs.read(path).then(read => String(read), (err: unknown) => (/ENOENT|no such/i.test(messageOf(err)) ? '' : { error: messageOf(err) }))
+    const text = await textOf($, path)
     if (typeof text !== 'string') {
       await logLine($, 'op-question', `${path} not read: ${text.error}`)
       return { unread: `his store was not read (${text.error}): ${id} is neither found nor closed; the module's log says why.` }
@@ -137,9 +163,13 @@ async function findQuestion($: Held, id: string, now: Date): Promise<Found> {
 
 const notFound = (id: string): string => `no question ${id} in his store (the month it was opened in, or the one before).`
 
+/** Whether `entry` was asked of this session, or of a session of its name before it. */
+const owes = (entry: OpQuestion, sessionId: string, name: string | null): boolean =>
+  entry.session === sessionId || (entry.name !== null && bare(entry.name) === bare(name))
+
 /** Why this session may not close `entry`, or null: it was asked here, or in a session of the same name before it. */
 function notOwned(entry: OpQuestion, sessionId: string, name: string | null): string | null {
-  if (entry.session === sessionId || (entry.name !== null && bare(entry.name) === bare(name))) {
+  if (owes(entry, sessionId, name)) {
     return entry.status === 'open' ? null : `${entry.id} is already ${entry.status}.`
   }
   return `${entry.id} was asked of ${entry.name ?? `session ${entry.session}`}: only that session, or the next of its name, closes it.`
@@ -253,6 +283,87 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
   }
 }
 
+const nudgeLine = (entry: OpQuestion): string => {
+  const words = entry.excerpt ?? entry.words
+  const cut = words.length <= NUDGE_WORDS_MAX ? words : `${words.slice(0, NUDGE_WORDS_MAX)} […]`
+  const typedAt = new Date(entry.at)
+  return `${entry.id}, typed on ${typedAt.getDate()}/${typedAt.getMonth() + 1} at ${localMinute(entry.at)}: « ${cut} »`
+}
+
+/**
+ * The questions this session owes, open past the delay and never nudged, claimed in the store and
+ * submitted back to it. A session that only carries the asked one's name waits twice the delay, so
+ * that the asked one, while it lives, claims first.
+ */
+export async function nudgeOverdue($: Held): Promise<void> {
+  const sessionId = await $.session.id()
+  if (busy.has(sessionId)) return
+  const set = Number(await $.env.get('ORCHESTRATOR_OPQ_NUDGE_MS'))
+  const after = set > 0 ? set : OPQ_NUDGE_AFTER_MS
+  const now = await nowOf($)
+  const root = await dataDir($)
+  let name: string | null | undefined
+  const claimed: Claim[] = []
+  const stamp = now.toISOString()
+  for (const at of [previousMonth(stamp), stamp]) {
+    const path = monthFile(root, at)
+    const text = await textOf($, path)
+    if (typeof text !== 'string') {
+      await logLine($, 'op-question', `nudge: ${path} not read: ${text.error}`)
+      continue
+    }
+    const open = opQuestionsOf(text)
+      .filter(entry => entry.status === 'open' && entry.nudged_at === undefined && now.getTime() - Date.parse(entry.at) >= after)
+    for (const entry of open) {
+      if (name === undefined) name = await nameOf($, sessionId)
+      if (!owes(entry, sessionId, name) || (entry.session !== sessionId && now.getTime() - Date.parse(entry.at) < 2 * after)) continue
+      let mine = false
+      // A claim that fails leaves its question for the next tick: those already claimed are still sent.
+      try {
+        await updateOver(storeIo($), path, current => withChanged(current, entry.id, held => {
+          mine = held.status === 'open' && held.nudged_at === undefined
+          return mine ? { ...held, nudged_at: stamp } : held
+        }))
+        if (mine) claimed.push({ path, entry })
+      } catch (err) {
+        await logLine($, 'op-question', `nudge: ${entry.id} not claimed: ${messageOf(err)}`)
+      }
+    }
+  }
+  if (claimed.length === 0) return
+  try {
+    const taken: unknown = await $.prompt.submit({
+      text: [
+        `[orchestrator module] Still unanswered, ${Math.floor(after / 60_000)} min and more after your operator asked:`,
+        ...claimed.map(one => nudgeLine(one.entry)),
+        `Answer in your message and call ${OPQ_TOOL} answer with its id, or withdraw it with the reason.`,
+      ].join('\n'),
+    })
+    const drop = fieldsOf(taken)?.['drop']
+    if (typeof drop === 'string') throw new Error(`the host dropped it: ${drop}`)
+  } catch (err) {
+    await logLine($, 'op-question', `nudge of ${claimed.map(one => one.entry.id).join(', ')} not sent, to be sent again: ${messageOf(err)}`)
+    await unclaim($, claimed, stamp)
+  }
+}
+
+type Claim = { path: string; entry: OpQuestion }
+
+/** Takes back the claim of a nudge that did not enter the session: `nudged_at` says it was received. */
+async function unclaim($: Held, claimed: readonly Claim[], stamp: string): Promise<void> {
+  for (const { path, entry } of claimed) {
+    try {
+      await updateOver(storeIo($), path, current => withChanged(current, entry.id, held => {
+        if (held.nudged_at !== stamp) return held
+        const { nudged_at: _, ...unclaimed } = held
+        return unclaimed
+      }))
+    } catch (err) {
+      await logLine($, 'op-question', `the claim of ${entry.id} not given back: ${messageOf(err)}`)
+    }
+  }
+}
+
 export function register(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     try {
@@ -274,6 +385,15 @@ export function register(on: On<Held>): void {
       })
     } catch (err) {
       await logLine($, 'op-question', `${OPQ_TOOL} not registered: ${messageOf(err)}`)
+    }
+    try {
+      const set = Number(await $.env.get('ORCHESTRATOR_OPQ_NUDGE_MS'))
+      nudging?.cancel()
+      nudging = $.clock.every(set > 0 ? Math.min(set, NUDGE_TICK_MS) : NUDGE_TICK_MS, () => {
+        void nudgeOverdue($).catch((err: unknown) => logLine($, 'op-question', `nudge: ${messageOf(err)}`))
+      })
+    } catch (err) {
+      await logLine($, 'op-question', `no nudge armed: ${messageOf(err)}`)
     }
     return next(e)
   }).catch(async ($, e, next) => {

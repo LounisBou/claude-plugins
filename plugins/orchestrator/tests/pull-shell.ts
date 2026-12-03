@@ -78,6 +78,12 @@ put(join(shared, 'left-entries', `${ENTRY_ID}.json`), `${JSON.stringify({
   id: ENTRY_ID, from: 'Orch: far', session: 's-far', kind: 'done', since: '2026-11-30T10:00:00.000Z', blocks: null, question: "Everything merged: it's \"done\" $HOME",
   choices: [], recommendation: null, status: 'open', at: '2026-11-30T10:00:00.000Z', answer: null, machine: 'Far',
 })}\n`)
+// The operator's questions there: an old one still open, whose words quote the very text the read
+// looks for, then more answered lines than the read takes, one of them quoting it too.
+const opq = (id: string, status: 'open' | 'answered', words: string): string => JSON.stringify({ v: 1, id, words, status })
+const OPQ_OLD_OPEN = opq('oq-old-open', 'open', 'is "status":"open" it\'s $HOME?')
+const OPQ_ANSWERED = [opq('oq-old-answered', 'answered', 'why "status":"open"?'), ...Array.from({ length: 60 }, (_, i) => opq(`oq-n${i + 1}`, 'answered', 'done'))]
+put(join(shared, 'op-questions', '2026-12.jsonl'), [OPQ_OLD_OPEN, ...OPQ_ANSWERED].map(line => `${line}\n`).join(''))
 put(join(coordHome, '.claude', 'claude-orchestrator', 'remote-machines.json'), JSON.stringify({ version: 1, machines: { far: DEST } }))
 // A request an orchestrator of the far machine left for the coordinator (remote-pull.ts leaveLine),
 // and the coordinator's own row, which makes it the request's holder here.
@@ -198,6 +204,15 @@ try {
   check(`${shell}: the pull enters the closing proposal an orchestrator left there, its words whole`,
     entered?.['kind'] === 'done' && entered['question'] === "Everything merged: it's \"done\" $HOME" && (entered['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { entered, logged })
   check(`${shell}: the pull stores the row an orchestrator left there`, row?.['name'] === 'Orch: far' && row['machine'] === 'Far', { row, logged })
+  const questions = (() => {
+    try {
+      return (JSON.parse(readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'op-questions', 'remote', 'far.json'), 'utf8')) as { lines: string[] }).lines
+    } catch {
+      return []
+    }
+  })()
+  check(`${shell}: the pull keeps the last 50 questions there and an older one still open`,
+    JSON.stringify(questions) === JSON.stringify([OPQ_OLD_OPEN, ...OPQ_ANSWERED.slice(-50)]), { count: questions.length, first: questions[0], logged })
   // Each push's acknowledgment lands in the inbox of the root its question was read under.
   const sharedInbox = inboxOf(shared)
   const movedInbox = inboxOf(moved)

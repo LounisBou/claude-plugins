@@ -137,12 +137,13 @@ function setNames(env: { gate?: number; gateTokens?: number }): string[] {
 // `kill $(cat <file>)`; a shell variable does not outlive a Bash call, a file does). A
 // kill by pattern reaches other sessions' processes (their dev servers, the sleep of
 // their wait loops) — but a `pkill` of a path that is the session's own (under its scratchpad)
-// reaches only its own, and passes.
+// reaches only its own, and passes, as does a kill of the process group of a recorded pid. The
+// refusal names first the kill by a pid read from ps, which always passed.
 export function killDecision(spawned: string | null | undefined, command: string, own?: Own): { deny: string } | null {
   if (!spawned) return null                        // the operator's own sessions: untouched
   const kills = detectPatternKills(command, own)
   if (kills.length === 0) return null
-  return { deny: `kill refused: this session was spawned by the launcher, and it kills only what it started, by the pid it recorded in a file (start it with \`cmd & echo $! > <file>\`, end it with \`kill $(cat <file>)\`). A kill by name or pattern can end other sessions' processes. Seen: ${kills.join(', ')}.` }
+  return { deny: `kill refused: this session was spawned by the launcher, and it kills only what it started, by pid. What passes: \`kill <pid> …\` with the pids read from ps; the pid it recorded in a file (start it with \`cmd & echo $! > <file>\`, end it with \`kill $(cat <file>)\`); the group of a run, its orphans included (start it with \`bash -c 'set -m; cmd & echo $! > <file>'\`, end it with \`kill -- -"$(cat <file>)"\`). A kill by name or pattern can end other sessions' processes. Seen: ${kills.join(', ')}.` }
 }
 
 // The kill guard's answer when it could not run whole: the mark as last read decides.

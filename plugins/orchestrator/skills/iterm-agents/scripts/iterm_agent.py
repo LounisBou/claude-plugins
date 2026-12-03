@@ -4004,8 +4004,9 @@ def orchestrator_outside_home(own, named):
     for any other caller. Read on the host session on the caller's own tty: an operator's
     plain shell has none, and keeps its tabs. Its name reads « Orch: », or, before the rename
     asked at its start is taken at the turn's end, the orchestrator `named` by --orchestrator
-    reads « Orch: » while the session carries no role name of its own. A coordinator, an
-    auditor or an agent is never one, whatever it names."""
+    reads « Orch: » or no role at all (the session's own former name) while the session
+    carries no role name of its own. A coordinator, an auditor or an agent is never one,
+    whatever it names."""
     if not own or host_cli_on(own) is None or os.environ.get("ORCHESTRATOR_AUDITOR") == "1":
         return ""
     caller = session_name_on(own) or ""
@@ -4017,7 +4018,7 @@ def orchestrator_outside_home(own, named):
     if role or registered_coord_on(own):
         return ""
     named = re.sub(r" \[[0-9A-Za-z]+\]\Z", "", current_name(named.strip()))
-    return named if title_role(named) == ORCH else ""
+    return named if title_role(named) in (ORCH, "") else ""
 
 
 def refuse_window_zero(what, tty, name):

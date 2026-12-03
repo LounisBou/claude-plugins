@@ -48,6 +48,9 @@ const SELF_ROLES: ReadonlySet<string> = new Set(['orchestrator', 'coordinator'])
 // the launcher's sessions out is the parent's, shared by every subagent it starts.
 export const MAIN_THREAD_ONLY = "only the session's main thread names or ends it"
 
+// What a session becoming an orchestrator or a coordinator is told when it calls on past its rename.
+export const holdText = (name: string) => `Refused: "${name}" is taken only when this turn ends. End the turn now, with no other tool call: you are then resumed under that name, and the task you were given, this call included, is done in that next turn.`
+
 // The prompt that resumes a session once its name is taken, so an unattended start never
 // waits on the operator for its next turn.
 export const resumeText = (name: string) => `Your name "${name}" is taken. Continue where you left off.`
@@ -86,6 +89,8 @@ export function register(on: On<Held>): void {
   // Module memory: the name asked during this turn, run at its completion. A
   // second call in the same turn replaces the first — the last word stands.
   let pending: string | null = null
+  // Whether the session that asked had neither role yet: its other calls then wait for the next turn.
+  let becoming = false
   let ending = false
   let tookOver = false
   // The move made and not yet over: what a prompt typed now must know of it.
@@ -144,11 +149,28 @@ export function register(on: On<Held>): void {
     }
     const checked = checkName(e['name'])
     if ('refused' in checked) return { result: checked.refused, isError: true }
+    // A role that cannot be read holds nothing. A session already named is not held: it renames and
+    // goes on in the same turn, whose end the stop gate may refuse until it calls its wait.
+    const role = await $.session.id().then(id => sessionRole($, id)).catch(async (err: unknown) => {
+      await logLine($, 'naming', `the renaming session's role could not be read, its calls are not held: ${reasonOf(err)}`)
+      return undefined
+    })
+    becoming = role !== undefined && !SELF_ROLES.has(role ?? '')
     pending = checked.name
     return { result: `This session is renamed "${checked.name}" when this turn ends.` }
   }).catch(async ($, e, next) => {
     await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return { result: 'the rename could not be recorded; hand the operator the /rename line instead', isError: true }
+  })
+
+  // The name and the home session come only at the turn's end: a turn that carries on with the task
+  // shows neither for as long as it lasts, and the operator reads the start as not made.
+  on('tool.call', {}, async (_$, e, next) => {
+    if (pending === null || !becoming || hold.left !== null || e.agentId || e['tool'] === `mcp__orchestrator__${RENAME_TOOL}`) return next(e)
+    return { deny: holdText(pending) }
+  }).catch(async ($, e, next) => {
+    await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
   })
 
   // A takeover that ran: its turn's end moves the session into its home session. A successor

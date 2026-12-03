@@ -30,6 +30,7 @@ import { register as registerPermissionWait } from './permission-wait.ts'
 import { register as registerTodo, registerSurface as registerTodoSurface } from './todo.ts'
 import { register as registerQuestion, registerSettle } from './question.ts'
 import { register as registerOpQuestion, registerSteps as registerOpQuestionSteps } from './op-question.ts'
+import { register as registerOpQuestionPane } from './op-question-pane.ts'
 import { register as registerReview } from './review.ts'
 import { register as registerLensIds } from './lens-ids.ts'
 import { register as registerCommands, registerEnd as registerCommandsEnd, registerStatusSkill } from './commands.ts'
@@ -84,6 +85,7 @@ export function register(on: On<Mod>): void {
   registerOpQuestion(on)
   // The host's `on` takes a streaming event's hook too (an async generator); the tests' `on` holds none.
   registerOpQuestionSteps(on as unknown as OnStream<Mod>)
+  registerOpQuestionPane(on)
   registerReview(on)
   registerLensIds(on)
   registerCommands(on)

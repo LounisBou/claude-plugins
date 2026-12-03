@@ -5,7 +5,7 @@ import { register as registerModule } from '../register.ts'
 import { refusalCode } from '../audit.ts'
 import { isSuccessorSpawn } from '../stop-gate.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { logLineOf } from './fakes.ts'
+import { logLineOf, prQueryRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Noun } from '../../core/host.ts'
 
@@ -441,4 +441,40 @@ test('a closed worker\'s head is judged by its own pull request: another reposit
   // No pull request at the head in the file: it may be in the repository unread, which holds it; none unread, it holds nothing.
   expect(await held(prFile('OPEN', 'c'.repeat(40), undefined, lost))).toBe(true)
   expect(await held(prFile('OPEN', 'c'.repeat(40)))).toBe(false)
+})
+
+test('a closed delivery ends on a review the gate recorded at its head, its row refused, or on a head moved since the file\'s last reading', async () => {
+  // The gate's record alone, no verdict on any row. The fake lists files only: here the records' directories too.
+  const recorded = async (at: string) => {
+    const record = { v: 1, repo: 'acme/app', pr: 7, head: GONE.head, kind: 'review', result: 'pass', producer: 'orchestrator', detail: 'clean', session: SELF, at }
+    const w = world({ agents: [], files: { ...MARKED(), [`${CONFIG}/pr-records/acme/app/${GONE.head}/review.json`]: JSON.stringify(record) } })
+    const list = w.dollar.fs.list
+    const under = (dir: string) => [...w.files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1).split('/')[0]!)
+    const fs = { ...w.dollar.fs, list: async (dir: string) => dir.startsWith(`${CONFIG}/pr-records`) ? [...new Set(under(dir))].map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(dir) }
+    return (await call({ ...w.dollar, fs } as World)).ran
+  }
+  expect(await recorded('2026-11-30T17:05:00Z')).toBe(true)
+  // A record older than the delivery is an earlier reading's.
+  expect(await recorded('2026-11-30T16:00:00Z')).toBe(false)
+
+  // The file was read after the delivery, then the head moved: the forge is read again.
+  const w = world({ agents: [], files: { ...MARKED(), ...prFile('OPEN', GONE.head), [`${DATA}/prs.wanted`]: `acme/app ${new Date().toISOString()}\n` } })
+  const run = w.dollar.process.run
+  const dollar = {
+    ...w.dollar,
+    fs: { ...w.dollar.fs, write: async (p: string, text: string) => { w.files.set(p, text) } },
+    process: { run: async (argv: readonly string[]) => {
+      if (argv[0] === 'mv') w.files.set(String(argv[3]), w.files.get(String(argv[2]))!)
+      return prQueryRun(argv, () => JSON.stringify([{ number: 7, sha: 'c'.repeat(40) }])) ?? run(argv)
+    } },
+  } as unknown as World
+  expect((await call(dollar)).ran).toBe(true)
+})
+
+test('a refusal on a worker that no longer exists says so and what ends it, never a message nor a verdict written by hand', async () => {
+  const { deny } = await call(world({ agents: [], files: MARKED() }).dollar)
+  for (const said of ['Agent: gone', 'no longer exists', 'brief.sh rotation', 'review verdict', 'new head']) expect(deny).toContain(said)
+  for (const unsaid of ['record the verdict', 'SendMessage on what it delivered', 'dispatch-record']) expect(deny).not.toContain(unsaid)
+  // A push just made may not be in the file yet: the line says when to try again.
+  expect(deny).toContain('A new head is seen once the machine\'s pull request file is a minute old: if the refusal came right after the push, spawn again a minute later.')
 })
