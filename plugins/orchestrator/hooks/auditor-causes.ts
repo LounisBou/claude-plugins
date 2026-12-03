@@ -17,19 +17,28 @@ export const REMIND_MS = 60 * 60_000
 export const PROOF_ROWS_MS = 24 * 60 * 60_000
 const PROOF_KEY = 'proof:'
 const REST_KEY = 'rest:'
+const QUESTION_WAIT_KEY = 'question-wait:'
 // The keys told for good, never by the hour.
-const ONCE = [PROOF_KEY, REST_KEY]
+const ONCE = [PROOF_KEY, REST_KEY, QUESTION_WAIT_KEY]
 
 /** `told`: what a reading is told by when that is not its key: the same finding whose key moved says nothing new. */
 export type Finding = { key: string; text: string; told?: string }
 
 const minutes = (ms: number): string => `${Math.floor(ms / 60_000)} min`
 
-/** The open questions `audited` asked on this machine, open QUESTION_MS or more; one he claimed in its tab is being answered. */
-export function questionFindings(asked: readonly Asked[], audited: string, now: number): Finding[] {
+/*
+ * The open questions `audited` asked on this machine, open QUESTION_MS or more; one he claimed in its tab is being
+ * answered. While its orchestrator waits on the operator (`waiting`), a question is told once, never again by the
+ * hour: the operator is the one to answer it. A new question is told as any other.
+ */
+export function questionFindings(asked: readonly Asked[], audited: string, now: number, waiting = false): Finding[] {
   return asked.filter(entry => entry.status === 'open' && !entry.claimed && !entry.origin
     && orchestrationOf(entry.sender.name) === orchestrationOf(audited) && now - Date.parse(entry.at) >= QUESTION_MS)
-    .map(entry => ({ key: `question:${entry.id}`, text: `question ${entry.id} « ${entry.subject} » open for ${minutes(now - Date.parse(entry.at))}` }))
+    .map(entry => ({
+      key: `question:${entry.id}`,
+      ...(waiting ? { told: `${QUESTION_WAIT_KEY}${entry.id}` } : {}),
+      text: `question ${entry.id} « ${entry.subject} » open for ${minutes(now - Date.parse(entry.at))}`,
+    }))
 }
 
 /** A session of the orchestration as its host record reads it: `since`, when its status began. */
