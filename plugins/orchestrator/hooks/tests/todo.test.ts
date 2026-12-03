@@ -124,7 +124,7 @@ test('his voie rapide, marked on its to-do, shows on the orchestrator\'s line un
 test('his voie rapide is a state in force, not work due: it holds no done, no deferred, and is never surfaced', async () => {
   const { dollar, files } = world()
   await bare(dollar, { action: 'add', words: 'on passe en voie rapide', fast: true })
-  expect([await holdsTodos(dollar, { kind: 'done' }), await holdsTodos(dollar, { kind: 'deferred' })]).toEqual([null, null])
+  expect([await holdsTodos(dollar, { kind: 'done', blocks: '' }), await holdsTodos(dollar, { kind: 'deferred', blocks: '' })]).toEqual([null, null])
   await call(dollar, { action: 'wait', id: 1, waits_on: 'his ending words', why: 'a state', until: '2026-11-15T00:00:00Z', deadline: '2026-11-16T00:00:00Z' })
   expect(dueTodos(listOf(files, 'Orch: billing'), Date.parse('2026-12-01T00:00:00Z'))).toEqual([])
   expect(files.get(`${MODULE}/store/shown/s-me`)).toContain('"fast":true')
