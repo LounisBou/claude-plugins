@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseLauncherArgs } from '../../../core/launcher.ts'
 import { DATA_ROOT_FILE, DATA_ROOT_VERSION } from '../../../core/orchestration.ts'
 import type { RowDeps } from './agent-row.ts'
+import { spawnRefusal } from '../../../hooks/mem-watch.ts'
 import { adapterNode, main, prepDeps, requestOf, rowDeps, runAdapter } from './launcher.ts'
 
 const io = (): { out: string[]; err: string[]; io: { out: (t: string) => void; err: (t: string) => void } } => {
@@ -107,6 +108,28 @@ describe('the launcher entry', () => {
     await rowDeps({ CLAUDE_CONFIG_DIR: config, ORCHESTRATOR_MODULE_DIR: join(dir, 'module') }, io().io).log('elsewhere')
     assert.match(readFileSync(join(dir, 'data', 'hooks-module.log'), 'utf8'), /^\S+Z \| ledger \| acme\/app#86 attached to Agent: a\n$/)
     assert.match(readFileSync(join(dir, 'module', 'hooks-module.log'), 'utf8'), / \| ledger \| elsewhere\n$/)
+  })
+
+  it('refuses a resumed spawn at critical memory pressure before the adapter, naming the figures and each process by its executable, its session or its directory', async () => {
+    const probe = {
+      config: '/config', machine: 'box',
+      run: async (argv: readonly string[]) => ({
+        code: 0,
+        stdout: argv[0] === 'sysctl' ? '4\ntotal = 2048,00M  used = 1536,00M  free = 512,00M  (encrypted)\n25769803776\n'
+          : argv[0] === 'ps' ? '  90     1    1744 node\n  80    70 1048576 node\n  70     1  204800 hostcli\n'
+            : argv[0] === 'top' ? 'Processes: 3 total\n\nPID    MEM\n90     9216M+\n' : 'p90\nn/work/checkout-a\n',
+      }),
+      read: async (path: string) => (path === '/config/sessions/70.json' ? JSON.stringify({ name: 'Orch: Acme' }) : null),
+    }
+    let adapted = false
+    const shown = io()
+    const code = await main(['spawn', '--resume', 'abc'], {}, shown.io, prepDeps({}, shown.io), async () => { adapted = true; return 0 }, undefined,
+      command => spawnRefusal(command, {}, probe))
+    assert.equal(code, 1)
+    assert.equal(adapted, false)
+    assert.equal(shown.err.join(''), 'ERROR: spawn: refused: memory on box: pressure level 4 (alert at 4, refused at 4), swap used 1.5 GiB (alert at 8.0 GiB, refused at 12.0 GiB, provisional) of 24.0 GiB memory.'
+      + ' biggest: 90 node 9.0 GiB, no session, in /work/checkout-a; 80 node 1.0 GiB, session « Orch: Acme »; 70 hostcli 0.2 GiB, session « Orch: Acme ».'
+      + ' Nothing was spawned: end or wait for the processes named, then run the same command again; the operator is pushed.\n')
   })
 })
 
