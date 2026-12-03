@@ -2993,7 +2993,11 @@ async function e2eOutcome($: Mod, run: E2eRun, dir: string | undefined, head: st
       return {
         deny: 'github: this session ran no `' + run.ran + '` in ' + cwd + ' since its head ' + head.slice(0, 7) + ' was checked out (a background run is not observed). '
           + 'Run `' + run.ran + '` alone as one foreground Bash line from ' + cwd + ' (a leading `cd ' + cwd + ' &&` is allowed; no pipe, no `;` or `&`, no second `cd`: such a line\'s exit code is not the command\'s), then record with "ran": "' + run.ran + '"'
-          + (near ? '; the closest run seen was `' + near.line + '`' : '') + '. Or give "result": "pass" or "fail" to record it as stated.',
+          + (near === undefined ? '' : near.line === run.ran && near.cwd === cwd
+            // The very line ran here, but as a pipe, a chain or two lines: say so, its text alone tells nothing.
+            ? '; `' + near.line + '` did run here, but it is not one command, so no record rests on it: run the test command by itself, then name that command in "ran"'
+            : '; the closest run seen was `' + near.line + '`')
+          + '. Or give "result": "pass" or "fail" to record it as stated.',
       }
     }
     return { result: given, detail: cut('`' + run.ran + '` at ' + head.slice(0, 7) + ' not observed in ' + cwd + tail), stated: true }
