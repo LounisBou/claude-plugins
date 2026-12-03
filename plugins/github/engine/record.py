@@ -142,6 +142,10 @@ def status_of(record):
 
 
 def records_root():
+    # PR_RECORDS_DIR moves the records alone, so a trial host keeps its login and writes nothing real.
+    named = os.environ.get("PR_RECORDS_DIR")
+    if named:
+        return named
     config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     return os.path.join(config, "pr-records")
 

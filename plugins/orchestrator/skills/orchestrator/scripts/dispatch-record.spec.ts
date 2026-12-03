@@ -426,6 +426,20 @@ test('verdict: a pass or a fail is written only once another session posted its 
   assert.match(await accept('9990000'), /^0\|row 1: accepted/)
 })
 
+test('verdict: PR_RECORDS_DIR moves the records it reads, the config dir\'s no longer count', async () => {
+  await withGoals()
+  const r = rec()
+  const trial = deps({ CLAUDE_CODE_SESSION_ID: 's1', PR_RECORDS_DIR: join(dir, 'trial-records') })
+  await cli(['open', r, '--class', 'c', '--tier', 'deep'], trial)
+  const pass = (): Promise<string> => cli(['verdict', r, '1', '--head', 'abc1234', '--result', 'pass', '--words', 'clean'], trial)
+  reviewPosted('abc1234')
+  assert.match(await pass(), /no review session has posted/)
+  const at = join(dir, 'trial-records', 'o', 'r', 'abc1234'.padEnd(40, '0'))
+  mkdirSync(at, { recursive: true })
+  writeFileSync(join(at, 'review.20261108T101112Z.review-session-pass.json'), JSON.stringify({ v: 1, repo: 'o/r', pr: 1, head: 'abc1234'.padEnd(40, '0'), kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 'review-session', at: '2026-11-08T10:11:12Z' }))
+  assert.match(await pass(), /^0\|row 1: pass/)
+})
+
 test('surface and audit', async () => {
   await withGoals()
   const r = rec()

@@ -35,9 +35,10 @@ mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd -P) || exit 2
 LAUNCHER=$PLUGIN/skills/iterm-agents/scripts/iterm-agent.sh
 CHECKOUT=$(cd "$PLUGIN/../.." && pwd)
 own_tmux_root || exit 2
+e2e_trial_env "$OUT/trial" || exit 2
 export ORCHESTRATOR_TEST_RUN=1
 SOCKS=$OWN_TMUX_ROOT
-ENVLINE="env -i HOME=$HOME USER=$USER TERM=xterm-256color LANG=fr_FR.UTF-8 PATH=$(dirname "$HOST_BIN"):$(dirname "$NODE_BIN"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} TMUX_TMPDIR=$SOCKS ORCHESTRATOR_TEST_TMUX_ROOT=$SOCKS ORCHESTRATOR_STATE_DIR=$OUT/state"
+ENVLINE="env -i HOME=$HOME USER=$USER TERM=xterm-256color LANG=fr_FR.UTF-8 PATH=$(dirname "$HOST_BIN"):$(dirname "$NODE_BIN"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} TMUX_TMPDIR=$SOCKS ORCHESTRATOR_TEST_TMUX_ROOT=$SOCKS ORCHESTRATOR_STATE_DIR=$OUT/state ${E2E_TRIAL_ENV[*]}"
 tm() { tmux -L "$SERVER" "$@"; }
 log() { printf '%s %s\n' "$(TZ=Europe/Paris date +%H:%M:%S)" "$*" | tee -a "$OUT/steps.log"; }
 cleanup() { tm kill-server 2>/dev/null; tmux -L "outer-$KIND" kill-server 2>/dev/null; }

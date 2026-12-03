@@ -16288,6 +16288,25 @@ check "the folder a run takes its scripts from is the copy its host loads first"
   "$WORK/e2e-tree/copies/under|$WORK/e2e-tree/copies/under" "${E2E_PLUGIN_ROOT:-}|${E2E_PLUGIN_ARGS[1]}"
 check "tmux-e2e.sh and pane-e2e.sh run from that copy, and tmux-e2e.sh's host loads no folder of the checkout" "1|1|1|0" \
   "$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/tmux-e2e.sh")|$(grep -c '^ROOT=\$E2E_PLUGIN_ROOT$' "$ROOT/tests/pane-e2e.sh")|$(grep -c '^exec .*--setting-sources project\$PLUGIN_DIRS ' "$ROOT/tests/tmux-e2e.sh")|$(grep -c -- '--plugin-dir "\$ROOT"' "$ROOT/tests/tmux-e2e.sh")"
+# A real host keeps the real HOME for its login: its records and its gh credential are moved by two variables (2026-12-03, row 730).
+e2e_trial_env "$WORK/e2e-trial"
+check "a trial host's records go to its own directory and its GitHub token is no credential" "GH_TOKEN=trial-host-no-credential PR_RECORDS_DIR=$WORK/e2e-trial/pr-records|yes" \
+  "${E2E_TRIAL_ENV[*]}|$([ -d "$WORK/e2e-trial/pr-records" ] && echo yes || echo no)"
+check "each script that starts a real host gives it that environment" "1|2|1|1" \
+  "$(grep -c '"\${E2E_TRIAL_ENV\[@\]}"' "$ROOT/tests/tmux-e2e.sh")|$(grep -c '"\${E2E_TRIAL_ENV\[@\]}"' "$ROOT/tests/pane-e2e.sh")|$(grep -c 'E2E_TRIAL_ENV\[\*\]' "$ROOT/tests/succession-e2e.sh")|$(grep -c '^export ORCHESTRATOR_HOST_CLI="\$SANDBOX/bin/' "$ROOT/tests/e2e.sh")"
+# e2e.sh's host is spawned by the launcher, which gives it neither the script's exports nor a login shell's: the
+# host the launch line runs, measured on its own environment. The launch line is the launcher's own (dry run), and
+# its title escape, written with no newline, precedes the host's first line.
+mkdir -p "$WORK/e2e-wrap/real" "$WORK/e2e-wrap/dir" "$WORK/e2e-wrap/state"
+printf '#!/bin/sh\nenv | grep -E "^(GH_TOKEN|PR_RECORDS_DIR)=" | sort\n' > "$WORK/e2e-wrap/real/claude"; chmod +x "$WORK/e2e-wrap/real/claude"
+e2e_trial_env "$WORK/e2e-wrap/trial"
+e2e_trial_wrapper "$WORK/e2e-wrap/bin/claude" "$WORK/e2e-wrap/real/claude"
+e2e_launch=$(ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$WORK/e2e-wrap/state" ORCHESTRATOR_HOST_CLI="$WORK/e2e-wrap/bin/claude" \
+  bash "$ROOT/skills/iterm-agents/scripts/iterm-agent.sh" spawn --dir "$WORK/e2e-wrap/dir" --tier light --title "Agent: e2e" --prompt p --trust 2>&1 | sed -n 's/^launch=//p')
+check "the host a spawn launches runs the trial wrapper" "1" "$(printf '%s' "$e2e_launch" | grep -c "exec $WORK/e2e-wrap/bin/claude ")"
+check "the host's own environment holds the trial's token and records, whatever the spawn's shell left it" \
+  "GH_TOKEN=trial-host-no-credential|PR_RECORDS_DIR=$WORK/e2e-wrap/trial/pr-records" \
+  "$(env -i HOME="$HOME" PATH="/usr/bin:/bin" /bin/sh -c "$e2e_launch" 2>/dev/null | grep -aoE '(GH_TOKEN|PR_RECORDS_DIR)=.*' | paste -sd'|' -)"
 E2E_HEAD=$' ▐▛███▛█   Claude Code v9.9.9\n▝▜██████▀  Model 1 · Claude %s\n ▝▝   ▝▝   /tmp/x'
 banner() { printf "$E2E_HEAD" "$1"; }
 check "a subscription banner is accepted whatever its plan: Max, Ultra, Pro, Team" "0|0|0|0" \

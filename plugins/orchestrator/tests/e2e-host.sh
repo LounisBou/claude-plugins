@@ -8,6 +8,8 @@
 #   e2e_banner_ok <brand> <plan> <screen>   0 when the banner reads a subscription
 #   e2e_reply_asked_twice <pane> <word> <seconds>   0 when a reply carries the word, a turn ended
 #                   on a reply that dropped one of its words asked once more
+#   e2e_trial_env <dir>   fills E2E_TRIAL_ENV, the two assignments that keep a host's writes in <dir>
+#   e2e_trial_wrapper <file> <host>   writes <file>, a host that exports E2E_TRIAL_ENV and execs <host>
 #   own_tmux_root   makes a tmux directory, sets OWN_TMUX_ROOT to it, exports TMUX_TMPDIR and
 #                   ORCHESTRATOR_TEST_TMUX_ROOT to it and unsets TMUX and TMUX_PANE; returns 1
 #                   when none can be made, and the caller then stops
@@ -40,6 +42,30 @@ e2e_plugin_args() {
     rm -rf "${copies:?}/$name" && cp -R "$dir" "$copies/$name" || return 1
     E2E_PLUGIN_ARGS+=(--plugin-dir "$copies/$name")
   done < <(jq -r '.dependencies[]? | if type == "object" then .name else . end' "$root/.claude-plugin/plugin.json")
+}
+
+# A host keeps the real HOME, for its login, so it also reaches the machine's pr-records and, through
+# gh, the operator's GitHub token (`gh auth token` reads it from the keychain, whatever GH_CONFIG_DIR
+# says): a record it writes lands in the live records and a status on the forge. PR_RECORDS_DIR moves
+# the records into <dir>; GH_TOKEN, which gh and the engine read first, holds a value that is no
+# credential, so the forge answers 401 to every call. Both go in the env -i of every host started.
+e2e_trial_env() {
+  mkdir -p "$1/pr-records" || return 1
+  E2E_TRIAL_ENV=("GH_TOKEN=trial-host-no-credential" "PR_RECORDS_DIR=$1/pr-records")
+}
+
+# A host the launcher spawns into a tab runs through the operator's login shell, and the launcher
+# starts a home server with a short list of variables: neither carries the caller's exports. The
+# assignments go in the program the launcher runs as the host (ORCHESTRATOR_HOST_CLI), which sets
+# them and execs the real one.
+e2e_trial_wrapper() {
+  local file="$1" real="$2" assignment
+  mkdir -p "$(dirname "$file")" || return 1
+  {
+    printf '#!/bin/sh\n'
+    for assignment in "${E2E_TRIAL_ENV[@]}"; do printf 'export %s=%q\n' "${assignment%%=*}" "${assignment#*=}"; done
+    printf 'exec %q "$@"\n' "$real"
+  } > "$file" && chmod +x "$file"
 }
 
 # The banner's product line reads `<model> · <Brand> <Plan>`: any plan is a subscription, and the

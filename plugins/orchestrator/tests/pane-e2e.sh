@@ -134,6 +134,7 @@ trap cleanup EXIT
 # The module and its dependencies, copied under the sandbox (tests/e2e-host.sh); from here on ROOT
 # is the module's copy, which the run's scripts run from.
 e2e_plugin_args "$ROOT" "$SANDBOX/plugins" || exit 1
+e2e_trial_env "$SANDBOX/trial" || exit 1
 ROOT=$E2E_PLUGIN_ROOT
 [ -n "$SCREENS" ] && : > "$SCREENS"
 MODULE_LOG="$(dirname "${SCREENS:-.}")/pane-e2e-module.log"
@@ -204,7 +205,7 @@ start() {
     env -i HOME="$HOME" USER="$USER" PATH="$PATH" TERM=xterm-256color FORCE_HYPERLINK=1 \
     TMUX_TMPDIR="$TMUX_TMPDIR" ORCHESTRATOR_TEST_TMUX_ROOT="$ORCHESTRATOR_TEST_TMUX_ROOT" ORCHESTRATOR_TEST_RUN=1 \
     ORCHESTRATOR_STATE_DIR="$SANDBOX/state" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" ORCHESTRATOR_COMMANDS_DIR="$COMMANDS" \
-    ORCHESTRATOR_WORKSPACES="$SANDBOX/workspaces" \
+    ORCHESTRATOR_WORKSPACES="$SANDBOX/workspaces" "${E2E_TRIAL_ENV[@]}" \
     "$HOST" --setting-sources project --strict-mcp-config --settings "$SANDBOX/settings.json" \
     "${E2E_PLUGIN_ARGS[@]}" --name "Coord: e2e"
   wait_for 'Coord: e2e' 30
@@ -756,7 +757,7 @@ start_orch() {
     env -i HOME="$HOME" USER="$USER" PATH="$PATH" TERM=xterm-256color FORCE_HYPERLINK=1 \
     TMUX_TMPDIR="$TMUX_TMPDIR" ORCHESTRATOR_TEST_TMUX_ROOT="$ORCHESTRATOR_TEST_TMUX_ROOT" ORCHESTRATOR_TEST_RUN=1 \
     ORCHESTRATOR_STATE_DIR="$SANDBOX/state" ORCHESTRATOR_MODULE_DIR="$SANDBOX/module" ORCHESTRATOR_COMMANDS_DIR="$COMMANDS" \
-    ORCHESTRATOR_WORKSPACES="$SANDBOX/workspaces" \
+    ORCHESTRATOR_WORKSPACES="$SANDBOX/workspaces" "${E2E_TRIAL_ENV[@]}" \
     "$HOST" --setting-sources project --strict-mcp-config --settings "$SANDBOX/settings.json" \
     "${E2E_PLUGIN_ARGS[@]}" --name "Orch: flow"
   local i
