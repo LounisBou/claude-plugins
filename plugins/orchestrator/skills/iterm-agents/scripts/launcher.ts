@@ -16,7 +16,7 @@
 // SIGTERM and SIGHUP sent to this process are passed on; SIGINT is not, since the terminal sends
 // it to the whole group and the adapter handles its own.
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { configDirOf } from '../../../core/env.ts'
 import { LauncherArgsError, parseLauncherArgs, type LauncherRequest } from '../../../core/launcher.ts'
 import { dataRootFileOf, dataRootOf, moduleDirOf } from '../../../core/orchestration.ts'
+import { REFUSED_FILE, spawnRefusal } from '../../../hooks/mem-watch.ts'
 import { logArgv } from '../../../hooks/module-log.ts'
 import { listing, liveNames } from '../../../hooks/stop-gate.ts'
 import { isEntry, processIo, run, type Io } from '../../orchestrator/scripts/lib/process.ts'
@@ -61,11 +62,34 @@ export function prepDeps(env: NodeJS.ProcessEnv, io: Io): PrepDeps {
 /** One `ledger` line in the hooks module's log, where the module itself writes it (module-io.ts `moduleDir`). */
 async function moduleLog(env: NodeJS.ProcessEnv, line: string): Promise<void> {
   const config = configDirOf(env, homedir())
-  const base = moduleDirOf(config)
-  const file = dataRootFileOf(base)
-  const dir = env['ORCHESTRATOR_MODULE_DIR'] || dataRootOf(base, kindOf(file) === 'file' ? readFileSync(file, 'utf8') : null)
-  const [command = 'sh', ...args] = logArgv(join(HERE, '..', '..', '..'), config, 'ledger', line, new Date(), dir)
+  const [command = 'sh', ...args] = logArgv(join(HERE, '..', '..', '..'), config, 'ledger', line, new Date(), moduleDirHere(env))
   await run([command, ...args])
+}
+
+/** The hooks module's own directory, as the module reads it (module-io.ts `moduleDir`). */
+function moduleDirHere(env: NodeJS.ProcessEnv): string {
+  const base = moduleDirOf(configDirOf(env, homedir()))
+  const file = dataRootFileOf(base)
+  return env['ORCHESTRATOR_MODULE_DIR'] || dataRootOf(base, kindOf(file) === 'file' ? readFileSync(file, 'utf8') : null)
+}
+
+/**
+ * The machine's memory refusal of a spawn or a rotation (mem-watch.ts), or null. Each refusal is appended where the
+ * orchestrators' module reads it, so the operator is pushed at the first one: a resume refused stops an orchestration.
+ */
+export async function memoryRefusal(command: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+  if (command !== 'spawn' && command !== 'rotate') return null
+  const said = await spawnRefusal(command, env, {
+    config: configDirOf(env, homedir()),
+    run: argv => run(argv).then(done => ({ code: done.status, stdout: done.stdout })),
+    read: path => Promise.resolve(kindOf(path) === 'file' ? readFileSync(path, 'utf8') : null),
+  })
+  if (said !== null) {
+    try {
+      appendFileSync(join(moduleDirHere(env), REFUSED_FILE), `${new Date().toISOString()} ${said}\n`)
+    } catch { /* the refusal is said whatever its file */ }
+  }
+  return said
 }
 
 /** The names of the sessions the adapter lists running, or null when its listing cannot be read. */
@@ -142,12 +166,17 @@ export function runAdapter(python: string, request: LauncherRequest, adapter: st
 
 export async function main(
   argv: readonly string[], env: NodeJS.ProcessEnv, io: Io, deps: PrepDeps = prepDeps(env, io),
-  adapter: typeof runAdapter = runAdapter, onRow: RowDeps = rowDeps(env, io),
+  adapter: typeof runAdapter = runAdapter, onRow: RowDeps = rowDeps(env, io), memory: typeof memoryRefusal = memoryRefusal,
 ): Promise<number> {
   const read = requestOf(argv)
   if ('said' in read) {
     io.err(`${read.said}\n`)
     return read.code
+  }
+  const refused = await memory(read.request.command, env)
+  if (refused !== null) {
+    io.err(`ERROR: ${refused}\n`)
+    return 1
   }
   let request: LauncherRequest
   try {
