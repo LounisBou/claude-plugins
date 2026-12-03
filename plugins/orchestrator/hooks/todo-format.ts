@@ -25,6 +25,8 @@ export interface TodoItem {
   readonly state: 'open' | 'closed'
   /** The operator's ruling that put the item off; absent while it is pending. */
   readonly deferred?: string
+  /** The to-do of his « voie rapide »: shown on the orchestrator's pane line and status line while open. Written only when true. */
+  readonly fast?: true
   /** What closed it: its proof, or the words that dropped it; empty while open. */
   readonly verdict: string
   /** His request, as he said it. */
@@ -78,6 +80,7 @@ export interface TodoAdd {
   readonly images?: readonly string[]
   /** Who takes it or what it waits on; the tool refuses an add without (parseOwner). */
   readonly owner?: TodoOwner
+  readonly fast?: true
   /** The id of the write that carries it to another machine. */
   readonly ref?: string
 }
@@ -166,7 +169,7 @@ export function parseOwner(e: Record<string, unknown>, holder: string, handed = 
   if (row !== undefined && !isRowId(row)) return { error: 'row is the dispatch row that takes it, a positive integer.' }
   const agent = e['agent']
   if (agent !== undefined && !filled(agent)) return { error: 'agent names the agent that takes it, by its session name.' }
-  if (filled(agent) && holderOf(agent) === holderOf(holder)) return { error: 'agent names another session than the one whose list keeps it: a to-do its holder takes itself is left aside.' }
+  if (filled(agent) && holderOf(agent) === holderOf(holder)) return { error: 'agent is the session whose list keeps it: name another one, or give a row or waits_on, why, until and deadline. For his voie rapide: only words, said_at and fast: true.' }
   const wait = parseWait(e)
   if ('error' in wait) return wait
   if (!handed && row === undefined && !filled(agent) && wait.waits === undefined) {
@@ -189,6 +192,7 @@ export function parseTodoItem(raw: unknown): TodoItem | undefined {
   if (o['images'] !== undefined && !isImageList(o['images'])) return undefined
   if (o['agent'] !== undefined && !filled(o['agent'])) return undefined
   if (o['ref'] !== undefined && !filled(o['ref'])) return undefined
+  if (o['fast'] !== undefined && o['fast'] !== true) return undefined
   if (o['told'] !== undefined && !filled(o['told'])) return undefined
   if (o['waits'] !== undefined && !isWait(o['waits'])) return undefined
   if (o['surfaced'] !== undefined && !(Array.isArray(o['surfaced']) && o['surfaced'].every(date => DATES.includes(date)))) return undefined
@@ -229,6 +233,7 @@ export function addTodo(text: string, set: TodoAdd, now: Date): { text: string; 
     from: set.from,
     ...(set.images !== undefined && set.images.length > 0 ? { images: [...set.images] } : {}),
     ...(set.owner ?? {}),
+    ...(set.fast ? { fast: true as const } : {}),
     ...(set.ref !== undefined ? { ref: set.ref } : {}),
   }
   return { text: textOf([...items, item]), item }
@@ -269,12 +274,12 @@ export function rowTodo(text: string, id: number, row: number): { text: string; 
     : { ...item, rows: [...new Set([...(item.rows ?? []), row])].sort((a, b) => a - b) }))
 }
 
-/** The list with the item's wait set anew, its surfacing started over, or why it cannot be. */
-export function waitTodo(text: string, id: number, waits: TodoWait): { text: string; item: TodoItem } | { error: string } {
+/** The list with the item's wait set anew, its surfacing started over, marked `fast` when said, or why it cannot be. */
+export function waitTodo(text: string, id: number, waits: TodoWait, fast = false): { text: string; item: TodoItem } | { error: string } {
   return change(text, id, item => {
     if (item.state === 'closed') return { error: `to-do ${id} is already closed` }
     const { surfaced: _surfaced, ...rest } = item
-    return { ...rest, waits }
+    return { ...rest, waits, ...(fast ? { fast: true as const } : {}) }
   })
 }
 

@@ -8,7 +8,8 @@ import { TODO_OWNER_FIELDS, todoItems } from '../todo-format.ts'
 import { register as registerWait, Declarations } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
 import { registerEnd, statusText } from '../commands.ts'
-import type { SessionRow } from '../supervision.ts'
+import { paneRows, parseSessionRow, parseShown, type SessionRow } from '../supervision.ts'
+import { parseLeftShown, shownOf } from '../remote-row.ts'
 import { todoCounts } from '../todo.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
@@ -102,6 +103,22 @@ test('add records his words, dated, in the caller\'s own list, named for the ses
   const second = await call(dollar, { action: 'add', words: 'another', label: 'the other' })
   expect(second.isError).toBe(undefined)
   expect(listOf(files, 'Orch: billing').map(item => [item.id, item.label, item.said_at])).toEqual([[1, 'merge acme/app#46 once ready', SAID], [2, 'the other', '2026-11-14T15:00:00Z']])
+})
+
+test('his voie rapide, marked on its to-do, shows on the orchestrator\'s line until the to-do is done', async () => {
+  const { dollar, files } = world()
+  const shown = () => files.get(`${MODULE}/store/shown/s-me`) ?? ''
+  const head = () => paneRows({ 'sessions/s-me': { ...parseSessionRow(files.get(`${MODULE}/store/sessions/s-me`)!)!, ...parseShown(shown()) } })[0]!.head
+  await call(dollar, { action: 'add', words: 'another request' })
+  expect([head(), shown().includes('fast'), files.get(`${LISTS}/Orch: billing.jsonl`)!.includes('fast')]).toEqual(['orchestrator', false, false])
+  // Naming itself is refused with the way in; the bare call is taken at once.
+  expect((await bare(dollar, { action: 'add', words: 'on passe en voie rapide', agent: 'Orch: billing' })).result).toContain('only words, said_at and fast: true')
+  expect((await bare(dollar, { action: 'add', words: 'on passe en voie rapide', said_at: SAID, fast: true })).isError).toBe(undefined)
+  expect(head()).toBe('orchestrator · voie rapide')
+  // It crosses to a coordinator on another machine with what the session shows.
+  expect(parseLeftShown({ name: 'Orch: billing', ...shownOf(parseShown(shown())) })?.shown).toEqual({ fast: true })
+  await call(dollar, { action: 'done', id: 2, outcome: 'fin de la voie rapide' })
+  expect([head(), shown().includes('fast')]).toEqual(['orchestrator', false])
 })
 
 test('add keeps the images he gave, lists them, and refuses what is no list of absolute paths', async () => {
@@ -293,7 +310,7 @@ test('the tool is registered loaded, not deferred, with flat fields', async () =
   expect(registrations).toHaveLength(1)
   expect(registrations[0]?.name).toBe(TODO_TOOL)
   expect(registrations[0]?.isDeferred).toBe(false)
-  expect(Object.keys(fieldsOf(registrations[0]?.inputSchema?.['properties']) ?? {})).toEqual(['action', 'words', 'said_at', 'to', 'label', 'images', 'id', 'outcome', 'row', 'agent', 'waits_on', 'why', 'until', 'deadline'])
+  expect(Object.keys(fieldsOf(registrations[0]?.inputSchema?.['properties']) ?? {})).toEqual(['action', 'words', 'said_at', 'to', 'label', 'images', 'id', 'outcome', 'row', 'agent', 'waits_on', 'why', 'until', 'deadline', 'fast'])
   expect(registrations[0]?.inputSchema?.['required']).toEqual(['action'])
 })
 

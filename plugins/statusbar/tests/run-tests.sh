@@ -378,6 +378,23 @@ CLAUDE_CONFIG_DIR="$DR_CONFIG" check "a data-root file of another version leaves
   "$(ctx_payload 'Orch: build' 1000000 4000 2603 290000 30)" \
 "ctx: 30% · 296k/500k"
 
+echo "== the voie rapide =="
+
+# `fast` in the session's shown file (the orchestrator's module writes it while the voie rapide is on).
+FAST_CONFIG="$WORK/fast-config"
+mkdir -p "$FAST_CONFIG/claude-orchestrator/store/shown"
+printf '{"fast":true}\n' > "$FAST_CONFIG/claude-orchestrator/store/shown/laned"
+printf '{"prose":[]}\n' > "$FAST_CONFIG/claude-orchestrator/store/shown/plain"
+for lane in $'laned|fastlane\nctx: 10% · 100k' "plain|ctx: 10% · 100k"; do
+  actual=$(ctx_payload '' 1000000 1000 0 99000 10 "${lane%%|*}" \
+    | env -u ORCHESTRATOR_STATE_DIR CLAUDE_CONFIG_DIR="$FAST_CONFIG" STATUSBAR_CONFIG="$CTX_ONLY" bash "$SCRIPT" | strip_ansi)
+  if [ "$actual" = "${lane#*|}" ]; then
+    echo "  ok   the shown file of a ${lane%%|*} session gives « ${lane#*|} »"; pass=$((pass + 1))
+  else
+    echo "  FAIL the shown file of a ${lane%%|*} session: got « $actual »"; fail=$((fail + 1))
+  fi
+done
+
 echo "== regression: consecutive empty fields =="
 
 # The separator is 0x1F rather than a tab precisely so two empty fields in a

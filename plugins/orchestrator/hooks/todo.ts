@@ -2,7 +2,8 @@
 // The `todo` tool: what the operator asks of a session that will not be done within the turn, or that
 // is for another session, recorded in the holder's own list (todo-format.ts, docs/contracts.md). No item
 // is left aside: each names who takes it (a dispatch row, an agent) or what it waits on, why, until when
-// and its deadline, and the module surfaces it to its holder when either date passes (registerSurface).
+// and its deadline (but for his voie rapide, `fast`, which waits on his own words), and the module
+// surfaces it to its holder when either date passes (registerSurface).
 // The model judges that a request is one and records it; code keeps the list, under the store's lock, and
 // holds the session's « done » while an item is open (the declared wait and the
 // coordinator's end). A request for another session is written into that session's list first, then
@@ -17,7 +18,7 @@ import {
   isImageList, parseTodoItem, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
-import { coordinatorAddress, machineOf, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
+import { coordinatorAddress, machineOf, parseSessionRow, publishShown, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
 import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
@@ -28,6 +29,7 @@ import { messageOf, type Host, type On, type Timer } from './host.ts'
 // What a list's reader and writer hold: a session's own name, and the store's lock.
 type Listing = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock'>
 type Held = Listing & Host<'tool'>
+type Shows = Parameters<typeof publishShown>[0]
 type Surfacing = Held & Host<'prompt'>
 
 export const TODO_TOOL = 'todo'
@@ -195,7 +197,8 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   if (images !== undefined && !isImageList(images)) return refuse(`images lists the absolute paths of the images he gave, at most ${TODO_IMAGES_MAX}.`)
   const from = holderOf(me.name)
   const to = typeof e['to'] === 'string' ? e['to'].trim() : null
-  const owned = parseOwner(e, to ?? me.name, to !== null && holderOf(to) !== from)
+  // His voie rapide waits on his own ending words: the bare call is enough.
+  const owned = parseOwner(e, to ?? me.name, e['fast'] === true || (to !== null && holderOf(to) !== from))
   if ('error' in owned) return refuse(owned.error)
   const set = {
     words, said_at: typeof e['said_at'] === 'string' ? e['said_at'].trim() : `${now.toISOString().slice(0, 19)}Z`, from,
@@ -203,7 +206,7 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
     owner: owned.owner,
   }
   if (to === null || holderOf(to) === from) {
-    const made = await writeTodos($, me.name, text => addTodo(text, set, now))
+    const made = await writeTodos($, me.name, text => addTodo(text, { ...set, ...(e['fast'] === true ? { fast: true as const } : {}) }, now))
     return 'error' in made ? refuse(made.error) : { result: `Recorded as to-do ${made.item.id} in your list.` }
   }
   const remote = await remoteOf($, to)
@@ -471,7 +474,7 @@ async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | '
     if ('error' in wait) return refuse(wait.error)
     if (wait.waits === undefined) return refuse('wait names what it waits on anew: waits_on, why, until and deadline.')
     const waits = wait.waits
-    const made = await writeTodos($, me.name, text => waitTodo(text, id, waits))
+    const made = await writeTodos($, me.name, text => waitTodo(text, id, waits, e['fast'] === true))
     return 'error' in made ? refuse(made.error) : { result: `To-do ${id} waits on ${waits.on} until ${waits.until}, deadline ${waits.deadline}.` }
   }
   if (action === 'row') {
@@ -504,12 +507,25 @@ export async function callTodo($: Held, e: Record<string, unknown>, now: Date = 
   if (action === undefined) return refuse(`action is one of ${ACTIONS.join(', ')}.`)
   const me = await whoAmI($)
   if (me === null) return refuse("Only an orchestrator, a coordinator or an auditor keeps a to-do list, once the host names it.")
-  if (action === 'add') return add($, me, e, now)
   if (action === 'list') {
     const open = openTodos(await readTodos($, me.name))
     return { result: open.length === 0 ? 'no open to-do.' : [`${open.length} open to-do:`, ...open.map(shown)].join('\n') }
   }
-  return closing($, me, action, e, now)
+  const answer = action === 'add' ? await add($, me, e, now) : await closing($, me, action, e, now)
+  await showFast($, me)
+  return answer
+}
+
+// Whether an open to-do of an orchestrator's list is marked `fast`, copied into what its session shows (the
+// shown file: the pane, the status line, the other machine), the field dropped, never false, once none is.
+async function showFast($: Shows, me: { name: string; role: string }): Promise<void> {
+  if (me.role !== 'orchestrator') return
+  try {
+    const fast = openTodos(await readTodos($, me.name)).some(item => item.fast)
+    await publishShown($, await $.session.id(), shown => ((shown.fast ?? false) === fast ? null : { fast: fast || undefined }))
+  } catch (err) {
+    await logLine($, 'todo', `the voie rapide not shown: ${messageOf(err)}`)
+  }
 }
 
 /** The count of open items in each list, by the list's file name (todo-format.ts's todoFile of the holder). */
@@ -592,9 +608,11 @@ export function registerSurface(on: On<Surfacing>): void {
     if (e.agentId) return next(e)
     try {
       const sessionId = await $.session.id()
-      if (armed?.sessionId === sessionId) return next(e)
       const me = await whoAmI($)
       if (me === null) return next(e)
+      // At every turn's end: a successor shows the list it took over.
+      await showFast($, me)
+      if (armed?.sessionId === sessionId) return next(e)
       armed?.timer.cancel()
       const tick = async (): Promise<void> => {
         if (running) return
@@ -629,11 +647,11 @@ export function register(on: On<Held>): void {
       await $.tool.register({
         name: TODO_TOOL,
         isDeferred: false,
-        description: "Records, as the operator said it, a request of his that will not be done within this turn or that is for another session, and closes it later; it holds this session's `done` while one is open. "
-          + 'action: `add` (words: his words as given; said_at: when he said them; to: another session, whose list is written first and which is then sent the message; label: a short name; images: the absolute paths of the images he gave with it; '
-          + 'and, unless to names another session, which then takes it, who takes it, row: a dispatch row or agent: an agent\'s session name, or what it waits on, waits_on, why, until and deadline: ISO instants; the module surfaces it when either passes), '
+        description: "Records, as the operator said it, a request of his that will not be done within this turn or that is for another session, and closes it later; it holds your `done` while one is open. "
+          + 'action: `add` (words: as given; said_at: when; to: another session, whose list is written first and which is then sent the message; label: a short name; images: the absolute paths of the images he gave with it; '
+          + 'and, unless to names another session, which then takes it, who takes it, row: a dispatch row or agent: an agent\'s session name, or what it waits on, waits_on, why, until and deadline: ISO instants), '
           + '`row` (id, row: a dispatch row it turned into), `wait` (id, waits_on, why, until, deadline: a new wait), `done` (id, outcome: the proof, a pull request, a file or a row), `drop` (id, words: his words that drop it), `defer` (id, words: his ruling that puts it off), `list`. '
-          + 'Only for an orchestrator, a coordinator or an auditor.',
+          + '`fast: true` (add, wait): his « voie rapide », shown until closed; its add needs no taker nor wait.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -651,6 +669,7 @@ export function register(on: On<Held>): void {
             why: { type: 'string' },
             until: { type: 'string' },
             deadline: { type: 'string' },
+            fast: { type: 'boolean' },
           },
           required: ['action'],
         },
