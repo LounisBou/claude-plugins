@@ -253,6 +253,14 @@ test('a review session refused a row is told the call that works, without record
   expect(fx.calls).toEqual([])
 })
 
+// Seen 2026-12-02: findings alone got « record is the absolute path … », and record and row, once added, were refused in turn.
+test('a review session passing findings alone is told the call that works, not to add a record', async () => {
+  const fx = fake('Review: demo')
+  const out = await handler()(fx.dollar, { pr: 128, verdict: 'pass', findings: '/b/x.md' })
+  expect(out).toEqual({ result: NOT_ORCHESTRATOR, isError: true })
+  expect(fx.calls).toEqual([])
+})
+
 // The launcher's side of the same title is scripts/contracts.test.ts's; this file's `Agent: review` cases hold for sessions already running.
 test('a `Review:` session records its own verdict', async () => {
   const fx = fake('Review: demo', { result: '/cfg/records/x/review.json\ngithub: acme/thing#128 Ready at 0123456: a clean review.' })

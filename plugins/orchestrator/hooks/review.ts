@@ -40,8 +40,8 @@ const FINDING = {
   severity: { type: 'string', enum: [...AUDIT_CONTRACT.finding_severities] },
 }
 
-// A review session given record and row is refused on purpose (the row is the orchestrator's): the refusal names the call that works.
-export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Review: <subject>`) a pass or a fail: the review round and the scope are theirs. A review session records its pass or fail with pr, verdict and detail alone, without record and row: that call works. The orchestrator then carries the verdict to its row with `dispatch-record.sh verdict <record> <row> --head <sha> --result <verdict> --words "<a few words>"`, which is what lets its succession go.'
+// A review session given record, row or findings is refused on purpose (the row is the orchestrator's): the refusal names the call that works.
+export const NOT_ORCHESTRATOR = 'Only an orchestrator session records an acceptance, a check plan or a dispatch row, and a review session (`Review: <subject>`) a pass or a fail: the review round and the scope are theirs. A review session records its pass or fail with pr, verdict and detail alone, without record and row nor findings: that call works. The orchestrator then carries the verdict to its row with `dispatch-record.sh verdict <record> <row> --head <sha> --result <verdict> --words "<a few words>"`, which is what lets its succession go.'
 
 // A review session's name: `Review: <subject>`, or, as sessions already running carry it, an agent
 // whose subject starts with « review ».
@@ -53,7 +53,7 @@ export function isReviewSessionName(name: string | null): boolean {
 // the head with no row. Inside an orchestration the verdict is the orchestrator's, and its review session
 // records one only on its word: on a head the orchestrator pushed itself (a fix it wrote, its principle 1),
 // the forge refuses the orchestrator's own verdict, and the fast lane stopped there (seen 2026-12-01).
-async function mayReview($: Held, input: Record<string, unknown>, target: RowTarget | null, session: string): Promise<boolean> {
+async function mayReview($: Held, input: Record<string, unknown>, target: RowTarget | string | null, session: string): Promise<boolean> {
   if (input['plan'] !== undefined || target !== null || text(input['verdict']) === ACCEPTANCE.result) return false
   return isReviewSessionName(await sessionNameOf($, session))
 }
@@ -401,10 +401,11 @@ export function register(on: On<Held>): void {
     const call = verdictCall(e)
     if (typeof call === 'string') return { result: call, isError: true }
     const target = rowTarget(e)
-    if (typeof target === 'string') return { result: target, isError: true }
     const session = await $.session.id()
     const orchestrator = await isOrchestratorSession($, session)
+    // The session before the row's fields: a review session told to complete them would then be refused the completed call.
     if (!orchestrator && !(await mayReview($, e, target, session))) return { result: NOT_ORCHESTRATOR, isError: true }
+    if (typeof target === 'string') return { result: target, isError: true }
     if (target !== null && target.findings !== '' && text(e['verdict']) === ACCEPTANCE.result) {
       const index = await $.fs.read(target.findings).catch(() => null)
       if (index === null) await logLine($, 'review', `findings index not read: ${target.findings}`)
