@@ -13759,6 +13759,8 @@ reset_homerec
 res=$(life ok "$(rot_args /dev/ttys999)")
 check "rotate of a tab that is no session is refused before the replacement is created" "1|0|1" \
   "$(sfield "$res" exit)|$(sfield "$res" calls | tr ',' '\n' | grep -c '^create ')|$(sfield "$res" ERR | grep -c 'rotate: no session found on /dev/ttys999')"
+check "and the refusal names the way out: the session is gone, a fresh worker is spawned with brief.sh rotation" "1" \
+  "$(sfield "$res" ERR | grep -c 'the session is gone: spawn a fresh worker with brief.sh rotation and spawn --brief')"
 reset_homerec
 res=$(life ok "$(rot_args /dev/ttys998 'Agent: other')")
 check "rotate of a tab whose title does not hold the expected words is refused before the replacement is created" "1|0|0|1" \
