@@ -12,6 +12,7 @@ import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { IDLE_MS } from './auditor-causes.ts'
 import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
+import { beatReload, type Ticking } from './guards.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
 import { configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
@@ -27,6 +28,8 @@ import { entriesOf, listedText, presentText, readOr, wholeRecords } from './unat
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Reads = Host<'env' | 'fs' | 'process'>
+// The beat's own nouns: the reading's, and those of the reload it asks.
+type Beating = Held & Ticking
 
 export const RESTING_TICK_MS = 5 * 60_000
 /** A session in a turn of its own, or a reading that failed, is read again this soon. */
@@ -38,6 +41,8 @@ export type Resting = {
   orchestrator: { session: string; name: string } | null
   /** Set once its delivery is recorded (relay.ts deliveredHead): `unanswered`, the delivery's instant until its orchestrator answers it. */
   delivered: { head: string; unanswered: string | null } | null
+  /** The delivery a later turn left behind: it declared no wait, so the file's wait is none and its last one `delivered`. */
+  lapsed: { head: string; unanswered: string | null } | null
 }
 
 // The chains, which say who holds a session and which one is resident: one unread, or a text that is no chain, throws.
@@ -101,8 +106,9 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
     const held = owner === null ? undefined : orchestrators.get(owner)
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
+    const delivery = wait?.delivered_head ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null,
-      delivered: waiting === 'delivered' && wait?.delivered_head ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null })
+      delivered: waiting === 'delivered' ? delivery : null, lapsed: waiting === null && wait?.last_waiting === 'delivered' ? delivery : null })
   }
   return found
 }
@@ -238,7 +244,7 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
 type Arming = { armed: { sessionId: string; timer: unknown } | null }
 
 // One timer, armed again after each reading, so a slow one never overlaps the next.
-function arm($: Held, memory: Arming, sessionId: string, delay: number): void {
+function arm($: Beating, memory: Arming, sessionId: string, delay: number): void {
   const mine = { sessionId, timer: undefined as unknown }
   memory.armed = mine
   mine.timer = $.clock.after(delay, async () => {
@@ -249,12 +255,18 @@ function arm($: Held, memory: Arming, sessionId: string, delay: number): void {
     } catch (err) {
       await logLine($, 'resting', messageOf(err))
     }
+    // After the reading, so that a reload cuts none of it short.
+    try {
+      await beatReload($)
+    } catch (err) {
+      await logLine($, 'resting', `reload not decided: ${messageOf(err)}`)
+    }
     if (memory.armed === mine) arm($, memory, sessionId, next)
   })
 }
 
 // Armed at the start too: a module reloaded under a resting orchestrator sees no turn end of its own.
-async function armSupervisor($: Held, memory: Arming): Promise<void> {
+async function armSupervisor($: Beating, memory: Arming): Promise<void> {
   try {
     const sessionId = await $.session.id()
     const role = memory.armed?.sessionId === sessionId ? null : await sessionRole($, sessionId)
@@ -266,7 +278,7 @@ async function armSupervisor($: Held, memory: Arming): Promise<void> {
   }
 }
 
-export function register(on: On<Held>): void {
+export function register(on: On<Beating>): void {
   const memory: Arming = { armed: null }
   on('session.start', {}, async ($, e, next) => {
     await armSupervisor($, memory)

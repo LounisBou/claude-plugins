@@ -407,6 +407,9 @@ async function forgetHeldMerges($: Held, line: LedgerLine): Promise<void> {
   }
 }
 
+// A line names the orchestrator itself for a pull request it opened (writeLine): nobody's worker, never closed nor said as one.
+const isOrchestrator = (name: string): boolean => roleOf(name) === 'orchestrator'
+
 /*
  * How many ticks in a row a close may wait on a fact that is no work of the agent's (its host busy or unread while its tab is
  * idle, `stuck`) before the orchestrator is told, once, to close it itself: a quarter of an hour at one tick a minute
@@ -907,7 +910,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   const askDone = new Set<string>()
   for (const { line, state } of reading.ended) {
     if (state !== 'MERGED') continue
-    for (const agent of everyAgentOf(line).filter(name => reading.live.has(name))) {
+    for (const agent of everyAgentOf(line).filter(name => reading.live.has(name) && !isOrchestrator(name))) {
       const at = await whole()
       if (typeof at !== 'string' && await heldMerge($, prKey(line.repo, line.pr), agent, (await otherRowsOf($, agent, at.records)).length > 0)) askDone.add(agent)
     }
@@ -938,7 +941,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     // Its agents are named only while they run (the launcher's listing, where a close ends them): the one put on it last
     // and each one put on it before, each closed by the module when it holds nothing else, told when it does.
     const said: string[] = []
-    for (const agent of everyAgentOf(ended.line).filter(name => reading.live.has(name))) {
+    for (const agent of everyAgentOf(ended.line).filter(name => reading.live.has(name) && !isOrchestrator(name))) {
       const at = await whole()
       if (typeof at === 'string') {
         // Kept open, its line with it: the backstop below leaves it too, and a later tick reads again. Its rows may leave it
@@ -999,16 +1002,18 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     const pk = prKey(line.repo, line.pr)
     const head = reading.readyHeads.get(pk) ?? ''
     // The agent put on it last that still runs, and each one put on it before, as a merge names them.
-    const agents = everyAgentOf(line).filter(name => reading.live.has(name))
+    const agents = everyAgentOf(line).filter(name => reading.live.has(name) && !isOrchestrator(name))
     for (const agent of agents.length > 0 ? agents : [line.agent ?? '']) {
       const key = readyKey(pk, head, agent)
       if (told.has(key)) continue
-      const at = await whole()
+      // The orchestrator's own pull request: its Ready said bare, with nothing to read or close.
+      const ownPr = isOrchestrator(agent)
+      const at = ownPr ? { records: [], open: [] } : await whole()
       if (typeof at === 'string' && told.has(readyUnreadKey(key))) continue
       const holds = typeof at === 'string' ? []
         : [...new Set([...(await otherRowsOf($, agent, at.records)).map(rowName), ...holdsOf(at.open, other => other === agent, key => reading.readyHeads.has(key))])]
-      const acted = typeof at === 'string' || holds.length > 0 ? null : await actOn(agent, pk, 'is Ready', { ready: key })
-      const said = typeof at === 'string' ? agentLine({ key: pk, what: 'is Ready', agent, waits: at })
+      const acted = ownPr || typeof at === 'string' || holds.length > 0 ? null : await actOn(agent, pk, 'is Ready', { ready: key })
+      const said = ownPr ? `[module] ${pk} is Ready.` : typeof at === 'string' ? agentLine({ key: pk, what: 'is Ready', agent, waits: at })
         : acted === null ? agentLine({ key: pk, what: 'is Ready', agent, holds }) : acted.said
       // A close retried in silence keeps its head told, as a close said does: a refusal again takes it back.
       if (said === null && acted?.act.kind === 'close') told.add(key)

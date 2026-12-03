@@ -135,6 +135,12 @@ def _unreported(placed, states, runs):
     return failed
 
 
+def _check(run):
+    """A check run's (name, app): app.id, or app.slug when that is all the payload carries."""
+    app = run.get("app") or {}
+    return run.get("name"), app.get("id", app.get("slug"))
+
+
 def _latest_runs(runs, workflows, suite_runs=None, states=None):
     """(the latest run of each check, the workflow runs still going that no check run speaks for,
     the failures no check run names).
@@ -158,7 +164,10 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
     workflow run's conclusion, or its status while it goes): that run, whose jobs
     are not all created yet, counts as running through the second value. The runs
     newer than the latest settled run of a workflow, when it succeeded, are left
-    out altogether (_after_success), those holding a failed job excepted. Every other conclusion of an older run counts."""
+    out altogether (_after_success), those holding a failed job excepted. A run of a suite the mapping
+    does not hold (the Actions listing lags the check runs) that was cancelled, skipped or has not
+    finished is left out when its check, name and app, passed at the head. Every other conclusion of
+    an older run counts."""
     if workflows is None:
         return list(runs), 0, []
     states = states or {}
@@ -182,17 +191,20 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
             going.update({suite: entries[0][1] for _, suite in entries[1:]})
     incomplete = {str((run.get("check_suite") or {}).get("id")) for run in runs if run.get("status") != "completed"}
     waiting = sum(1 for entries in placed.values() if states.get(entries[0][1]) in _GOING and entries[0][1] not in incomplete)
+    passed = {_check(run) for run in runs if run.get("status") == "completed" and run.get("conclusion") == "success"}
     kept = []
     groups = {}
     for run in runs:
-        app = run.get("app") or {}
         suite = (run.get("check_suite") or {}).get("id")
         completed = run.get("status") == "completed"
+        unsettled = not completed or run.get("conclusion") in _UNSETTLED
+        if unsettled and suite is not None and str(suite) not in workflows and _check(run) in passed:
+            continue
         if completed and run.get("conclusion") in ("skipped", "neutral", "cancelled") and str(suite) in stale:
             continue
         if completed and run.get("conclusion") == "cancelled" and str(suite) in going:
             continue
-        key = (run.get("name"), app.get("id", app.get("slug")), workflows.get(str(suite)))
+        key = _check(run) + (workflows.get(str(suite)),)
         if key[2] is None and suite is not None:
             key = key[:2] + (("suite", suite),)
         if _is_id(run.get("id")):

@@ -53,7 +53,7 @@ import { ownMissing, ownMissingBlock } from './own-readiness.ts'
 // The nouns the guards hold.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'prompt' | 'session' | 'tool' | 'clock' | 'ui' | 'settings'>
 // The nouns of a tick that asks the host to reload: the tick and the turn's end both hold the command.
-type Ticking = Held & Host<'command'>
+export type Ticking = Held & Host<'command'>
 
 // What a call beneath answered, read for the marks of one that did not go through.
 function answered(out: unknown): { isError?: unknown; deny?: unknown; isDelivered?: unknown } {
@@ -314,7 +314,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   let lastTyped: { sessionId: string; text: string; at: string } | null = null
   // The module's tick (moduleTick): armed by a stop a busy agent released or that leaves a pull
   // request of the orchestration open, it stands across the turns until a later stop arms it again.
-  const tick: TickMemory = { timer: null, told: new Map(), own: null, busy: [], busyAt: null, watch: false, anomalies: new Set(), kept: null, memo: null }
+  const tick: TickMemory = { timer: null, told: new Map(), own: null, busy: [], busyAt: null, watch: false, anomalies: new Set(), kept: null, memo: null, deciding: false }
+  mounted = tick
   // The session whose turn end this module refused, until the host fires its stop again: one refusal a turn.
   let refused: string | null = null
   on('prompt.submit', async ($, e, next) => {
@@ -630,6 +631,18 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   })
 }
 
+// The memory of the guards mounted last, for the beats below: register makes it anew.
+let mounted: TickMemory | null = null
+
+// The reload decision, asked by the five-minute beat of resting.ts and of auditor-wake.ts: a coordinator, an auditor and
+// an orchestrator with nothing watched have no module tick. Nothing for the successor of a succession he holds, as the
+// tick decides nothing for it.
+export async function beatReload($: Ticking): Promise<void> {
+  if (mounted === null) return
+  const sessionId = await $.session.id()
+  if (!await standingDown($, sessionId, () => sessionNameOf($, sessionId))) await idleReload($, mounted)
+}
+
 // --- the orchestrator's scope and its tick, read by the turn end and by a session's start ----
 
 /*
@@ -815,6 +828,8 @@ type TickMemory = {
   kept: { session: string; text: string } | null
   // The module's memory of the session's reload decisions (the prompt's and the tick's alike), see idleReload.
   memo: ReloadMemo | null
+  // A reload decision runs: a beat that falls beside the tick asks no second reload.
+  deciding: boolean
 }
 
 // The tick armed `delay` ms from now, any timer before it cancelled; a timer no longer the one armed
@@ -899,10 +914,21 @@ async function moduleTick($: Ticking, memory: TickMemory, timer: unknown): Promi
   }
 }
 
-// The reload of a newer install, decided by the module's tick of a session that takes no turn after the install:
+// One decision at a time: the module's tick and a beat of the same session may fall together.
+async function idleReload($: Ticking, tick: TickMemory): Promise<void> {
+  if (tick.deciding) return
+  tick.deciding = true
+  try {
+    await decideReload($, tick)
+  } finally {
+    tick.deciding = false
+  }
+}
+
+// The reload of a newer install, decided by the module's tick or a beat of a session that takes no turn after the install:
 // the prompt's own decision, on the same memory, and the same reload asked, once per commit. The conditions are the
 // prompt's: the role, the generation's life (or the coordinator's and the auditor's), the settle or the cap.
-async function idleReload($: Ticking, tick: TickMemory): Promise<void> {
+async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
   const sessionId = await $.session.id()
   if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null }
   const memo = tick.memo
@@ -910,8 +936,11 @@ async function idleReload($: Ticking, tick: TickMemory): Promise<void> {
     const found = await transcriptPathOf($, sessionId)
     if (found) memo.transcript = found
   }
-  const role = roleOf((await readName($, memo.transcript ?? '', sessionId)).name)
+  const { name, pid } = await readName($, memo.transcript ?? '', sessionId)
+  const role = roleOf(name)
   if (!role) return
+  // A session in a turn of its own is left to it: the turn's end or a later beat decides.
+  if (pid && hostRecordOf(String(await $.fs.read(`${await configDir($)}/sessions/${pid}.json`).catch(() => '')))?.status === 'busy') return
   let raw: string | null = null
   try { raw = await $.fs.read(measureFilePath(await configDir($), sessionId, await moduleDir($))) } catch { /* no file yet: unmeasured */ }
   if (!(role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(parseMeasure(String(raw ?? '')), Date.now())))) return
@@ -932,7 +961,7 @@ async function idleReload($: Ticking, tick: TickMemory): Promise<void> {
 }
 
 // The host is asked to load a newer installed commit: the commit is written first, so a reload that cannot be
-// remembered is not asked. Asked where a turn ends, or by the tick of a session that takes no turn after the install.
+// remembered is not asked. Asked where a turn ends, or by the tick or a beat of a session that takes no turn after the install.
 async function askReload($: Ticking, sessionId: string, newer: Newer): Promise<void> {
   await writeAtomic($, await reloadAskedPath($, sessionId), `${newer.installed}\n`)
   $.command.run({ command: 'reload-plugins' })
