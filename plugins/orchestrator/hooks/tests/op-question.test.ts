@@ -83,10 +83,10 @@ const idOf = (out: Out): string => /(oq-[A-Za-z0-9_-]+)/.exec(String(out.result)
 
 test('open copies his typed prompt byte for byte, with the instant he typed it, for every role', async () => {
   const cases: [string | null, string | null, Record<string, string>, string | null][] = [
-    ['Orch: billing [ab12cd]', 'orchestrator', {}, 'Orch: billing'],
+    ['Orch: billing [a1b2c3]', 'orchestrator', {}, 'Orch: billing'],
     ['Audit: billing 3', 'auditor', {}, 'Orch: billing'],
     ['Coord: general', 'coordinator', {}, null],
-    ['Work: fix-login', 'worker', { ORCHESTRATOR_REPORTS_TO: 'Orch: billing [ab12cd]' }, 'Orch: billing'],
+    ['Work: fix-login', 'worker', { ORCHESTRATOR_REPORTS_TO: 'Orch: billing [a1b2c3]' }, 'Orch: billing'],
     [null, null, {}, null],
   ]
   for (const [name, role, env, orchestration] of cases) {
@@ -207,7 +207,7 @@ test('answer with a text records it at once; an unknown, foreign or closed quest
   // The next session of the same name closes what its predecessor left open.
   await m.typed(mine.dollar, 'and the backup?')
   const left = idOf(await m.call(mine.dollar, { action: 'open' }))
-  const successor = world({ name: 'Orch: billing [ff00aa]', session: 's-next', files })
+  const successor = world({ name: 'Orch: billing [a1b2c3]', session: 's-next', files })
   expect((await m.call(successor.dollar, { action: 'answer', id: left, text: 'Backed up.' })).isError).toBe(undefined)
 })
 
