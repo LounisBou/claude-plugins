@@ -113,6 +113,11 @@ test('a merged fix is named with each machine that has no dated proof line, in i
   expect(proofFindings(record(proved), MACHINES, NOW)).toEqual([])
 })
 
+test('a fix said « merged <ref> » is named as one said « <ref> merged » is', () => {
+  const closed = { id: 7, class: 'defect', state: 'closed', closed: stamp(1000), verdict: 'merged LounisBou/app#9 e50ab882, merged tool#10' }
+  expect(proofFindings(record(closed), MACHINES, NOW).map(f => f.key)).toEqual(['proof:7:closed:app#9,tool#10'])
+})
+
 test('no proof is owed by a row not merged, no defect, deferred, dated later, or closed too long ago', () => {
   const merged = { id: 7, class: 'defect', state: 'open', note: 'app#9 merged', blocker: 'none' }
   const others = [
