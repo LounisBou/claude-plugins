@@ -4,9 +4,12 @@
 // the line is still on its way too, through its later turns, until its orchestrator's message
 // (supervision.ts answerDelivery); a wait file without that field says `delivered` until the next
 // turn. A verdict is the one dated on the agent's row, or, for a review session, which stands on no
-// row, on the head its brief reads (dispatch-record.sh verdict). So the refusal ends with a verdict,
-// a message or the agent's close; the delivery of a session closed on it ends with a verdict, or with its head standing
-// open no longer (closed-delivery.ts). An agent still in the turn that will deliver is not read: only
+// row, on the head its brief reads (dispatch-record.sh verdict). A delivery whose head is known is
+// judged too by a review verdict the gate recorded there since (core's pr-record.ts), its row written
+// or not: a row takes only a verdict on a head another session posted one on. So the refusal ends
+// with a verdict, a message or the agent's close; the delivery of a session closed on it ends with a
+// verdict, or with its head standing open no longer (closed-delivery.ts). An agent still in the turn
+// that will deliver is not read: only
 // that turn's last text says it delivers, and until then the host's record says `busy`, as for any
 // work. It stops no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
 // that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
@@ -17,16 +20,20 @@ import { chainOwner, isDegradedPass, isOwnRecord, isSuccessorSpawn, orchestratio
 import { projectRecords } from './unattended.ts'
 import { readingOfAgent } from './review-close.ts'
 import { isAgent } from './row-owner.ts'
+import { refreshPrFile } from './pr-file.ts'
 import { recordsRegistryPath } from '../core/orchestration.ts'
 import { isLedgerMarked } from '../core/pr-ledger.ts'
+import { parsePrRecord } from '../core/pr-record.ts'
 import { roleOf } from '../core/names.ts'
-import { fieldsOf, messageOf, type Host, type On } from './host.ts'
-import { dataDir, logLine, stateDir } from './module-io.ts'
+import { fieldsOf, messageOf, type FsEntry, type Host, type On } from './host.ts'
+import { configDir, dataDir, logLine, prRecordsRoot, stateDir } from './module-io.ts'
 
 type Held = Host<'clock' | 'plugin' | 'env' | 'fs' | 'process' | 'session'>
 
 // The bound on the reads, inside the hook's own: past it the successor starts.
 const READ_BOUND_MS = 5000
+// The part of it the pull request file's refresh may take: past it the file is read as it stands.
+const REFRESH_BOUND_MS = 3000
 
 const REFUSED = 'succession refused: '
 
@@ -60,6 +67,30 @@ export function judgedSince(text: string, { agent, since, head }: Delivery): boo
     if (typeof at !== 'string' || !(Date.parse(at) >= since - (since % 1000))) return false
     return isAgent(row['agent'], agent) || (head !== undefined && sameCommit(String(verdict?.['head'] ?? '').toLowerCase(), head))
   })
+}
+
+// Whether the pull request records hold a review verdict at `head` (either side may abbreviate it), in
+// any repository, written at the delivery's instant or after, to the second a record stamps.
+async function recordedSince($: Held, head: string, since: number): Promise<boolean> {
+  const names = async (dir: string) => (await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name)
+  const root = await prRecordsRoot($, await configDir($))
+  for (const owner of await names(root)) {
+    for (const repo of await names(`${root}/${owner}`)) {
+      const dir = `${root}/${owner}/${repo}`
+      for (const at of (await names(dir)).filter(at => sameCommit(at.toLowerCase(), head))) {
+        for (const file of await names(`${dir}/${at}`)) {
+          let record
+          try {
+            record = parsePrRecord(JSON.parse(String(await $.fs.read(`${dir}/${at}/${file}`))))
+          } catch {
+            continue
+          }
+          if (record?.kind === 'review' && Date.parse(record.at) >= since - (since % 1000)) return true
+        }
+      }
+    }
+  }
+  return false
 }
 
 // The text of `path`, null when it is not there; one that is there and unread throws.
@@ -136,14 +167,23 @@ async function unjudged($: Held, sessionId: string, unread: Unread): Promise<str
     if (!blind) delivered.push({ ...found, head })
   }
   // One closed on its delivery is read in the store, until it runs again.
-  for (const closed of await closedDeliveries($, orchestrationOf(name))) {
-    if (closed.unanswered === null || agents.some(agent => agent.sessionId === closed.session)) continue
+  const gone = (await closedDeliveries($, orchestrationOf(name))).filter(closed => !agents.some(agent => agent.sessionId === closed.session))
+  // A head may have moved since the file's last reading: it is read again first, when older than its interval.
+  if (gone.some(closed => closed.unanswered !== null)) await withDeadline(refreshPrFile($), REFRESH_BOUND_MS)
+  for (const closed of gone) {
+    if (closed.unanswered === null) continue
     const since = Date.parse(closed.unanswered)
     if (await standsOpen($, closed.head, since)) delivered.push({ agent: closed.agent, since, head: closed.head })
   }
   if (delivered.length === 0) return []
   const records = await recordTexts($, sessionId, orchestrationOf(name))
-  return delivered.filter(one => !records.some(text => judgedSince(text, one))).map(one => one.agent)
+  const waiting: string[] = []
+  for (const one of delivered) {
+    if (records.some(text => judgedSince(text, one))) continue
+    if (one.head !== undefined && await recordedSince($, one.head, one.since)) continue
+    waiting.push(one.agent)
+  }
+  return waiting
 }
 
 // Mounted after the guards: their hook on the spawn reads this refusal, and takes no hand-over from it.
