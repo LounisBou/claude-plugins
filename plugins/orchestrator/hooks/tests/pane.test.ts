@@ -3969,6 +3969,8 @@ test('a coordinator\'s pane draws the workers of an orchestrator on another mach
   const drawn = shown(await pane.draw()).join('\n')
   // The worker on the dialog is a block of its own, as a local one is, on its machine.
   expect(drawn).toContain('● Impl: stuck · worker · remote mini · plan 2')
+  // And it is one of the sessions that wait for the operator, as a local worker on a dialog is.
+  expect(drawn).toContain('none in the pane — 1 session waits for you: ask the coordinator')
   expect(drawn).toContain('Not asked with ask — answer in the tab of Impl: asks on mini')
   expect(drawn).toContain('Which branch should I rebase on ?')
   expect(drawn).toContain('Nobody works — waiting on:')
