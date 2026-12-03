@@ -1676,6 +1676,27 @@ test("a delivery is kept unanswered through the agent's later turns, until its o
   expect(typeof unanswered(fx)).toBe('string')
 })
 
+// Seen 2026-12-03 (Work: replay R1): each reply of its orchestrator got an acknowledgment ending on `status: done`,
+// counted as a new delivery to answer, and `spawn --successor` was refused four times.
+test("a done that only acknowledges its orchestrator's reply is no new delivery; one that ran a tool is", async () => {
+  const chains = mounted()
+  const fx = fake()
+  const reply = async (body: string) => {
+    await drive(chains, 'session.receive', fx.dollar, peer(ORCH, body))
+    await drive(chains, 'turn.start', fx.dollar, {})
+  }
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Report /r.md.\nstatus: done — delivered', 't1'))
+  await reply('Read.')
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Noted.\nstatus: done — read', 't2'))
+  await reply('Accepted, your work is over.')
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Noted.\nstatus: done — accepted', 't3'))
+  expect(unanswered(fx)).toBeNull()
+  await reply('Measure it once more.')
+  await drive(chains.filter(hook => JSON.stringify(hook.matcher ?? {}) === '{}'), 'tool.call', fx.dollar, { tool: 'Read' })
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Measured.\nstatus: done — measured', 't4'))
+  expect(typeof unanswered(fx)).toBe('string')
+})
+
 // --- a launched session's wait ----------------------------------------------------------------
 
 // A session that is not working never waits with no deadline.

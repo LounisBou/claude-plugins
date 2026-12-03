@@ -2246,10 +2246,11 @@ let inFlightAtStop: readonly string[] | null = null
 // The relay's memory of this session's turns (relayTurnEndTried): the turns started, the keys it
 // delivered with the count of deliveries at each (`seq` the last), the keys being sent, and the
 // turn whose end last wrote its key to the wait. A held turn end reads them to know whether its
-// session moved on. A reload forgets it, with the held turn ends.
+// session moved on. A reload forgets it, with the held turn ends. `answered` and `worked` are the
+// turn's: its orchestrator wrote to an agent that had delivered, and a tool ran.
 let relayMemory = freshRelayMemory()
 function freshRelayMemory() {
-  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0 }
+  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false }
 }
 
 // The coordinator's round reading, module memory that register and registerWake share: a reload
@@ -2578,7 +2579,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
+  on('tool.call', {}, async ($, e, next) => {
+    if (!e.agentId) relayMemory.worked = true
+    return next(e)
+  }).catch(async ($, e, next) => next(e))
   on('turn.complete', {}, async ($, e, next) => {
+    // A turn that only took its orchestrator's word in: read now, before the next message.
+    const acknowledges = relayMemory.answered && !relayMemory.worked
+    if (!e.agentId) relayMemory.answered = relayMemory.worked = false
     try {
       // A turn the person interrupted is his; any other end is read, a stop the host wrote included.
       if (!e.agentId && e.reason !== 'aborted' && e.isAborted !== true) {
@@ -2588,7 +2596,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const back = await withDeadline(takeBack($, sessionId, declarations).catch(err => logLine($, 'supervision', `succession held: ${messageOf(err)}`)), RELAY_BOUND_MS)
         if (isDegradedPass(back)) await logLine($, 'supervision', `succession held: not taken back within ${RELAY_BOUND_MS} ms`)
         const declared = { wait: declarations.current(), handedOver: declarations.handedOver(sessionId) }
-        const held = { turn: relayMemory.turns }
+        const held = { turn: relayMemory.turns, acknowledges }
         const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }), RELAY_BOUND_MS)
         if (isDegradedPass(done)) await logLine($, 'supervision', `relay: session ${sessionId}'s try 1 ${UNFINISHED}`)
         // The wait just written is what the pane shows: the row left for the pull follows it.
@@ -3256,7 +3264,7 @@ const UNFINISHED = `did not finish within ${RELAY_BOUND_MS} ms: it goes on, and 
 
 // The turn end a relay holds: the turn it ended (relayMemory.turns then) and the host's stop its
 // first read found, kept so a later try never reads a transcript a newer turn has moved on.
-type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string }
+type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string; acknowledges?: boolean }
 
 type RelayArgs = { answer: string; turnId: unknown; inFlight: readonly string[] | null; reason: string; declared: { wait: DeclaredWait | null; handedOver: boolean }; held: HeldTurnEnd }
 
@@ -3394,8 +3402,10 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     if (!movedOn(held)) await leaveProposal($, sessionId, null)
     return null
   }
-  // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there.
-  const unanswered = role === 'worker' && wait?.kind === 'delivered' ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
+  // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there, an
+  // answered delivery's acknowledgment too.
+  const unanswered = role === 'worker' && wait?.kind === 'delivered' && !(held.acknowledges && before?.unanswered === null)
+    ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
   const patch = wait
     ? { ...waitPatch(before, wait, new Date().toISOString()), ...(unanswered === undefined ? {} : { unanswered }) }
     : before?.waiting ? clearedWait(before) : null
@@ -3516,6 +3526,7 @@ export async function answerDelivery($: Host<'clock' | 'env' | 'fs' | 'process' 
   if (fromName === null || roleOf(fromName) !== 'orchestrator' || body.trimStart().startsWith('[module]')) return
   const sessionId = await $.session.id()
   const wait = await readWait($, sessionId)
+  if (wait && wait.unanswered !== undefined) relayMemory.answered = true
   if (wait?.unanswered) await writeWait($, sessionId, { ...wait, unanswered: null })
 }
 
