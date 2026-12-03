@@ -460,6 +460,36 @@ elif case == "counters":
     run(["--path", "/b", "--reserve", "0"], [Answer({}, **quota(4900, 4102448400))])
     code, lines = run(["--path", "/c"], [Answer({})])
     print(code, lines[0].get("error"), len(asked))
+elif case == "redirect":
+    # urllib's own redirect handling, with only the connection scripted.
+    import urllib.request, urllib.response
+    moves = {"/zipball": "https://elsewhere.example/z", "/renamed": "https://api.github.com/there"}
+    sent = []
+
+    def https_open(_, req):
+        sent.append((req.host, req.get_header("Authorization")))
+        to = moves.get(req.selector) if req.host == "api.github.com" else None
+        answer = urllib.response.addinfourl(io.BytesIO(b"{}"), headers(**({"location": to} if to else {})),
+                                            req.full_url, 302 if to else 200)
+        answer.msg = "x"
+        return answer
+
+    for path in ("/zipball", "/renamed"):
+        del sent[:]
+        out = io.StringIO()
+        with patch.object(urllib.request.HTTPSHandler, "https_open", https_open), contextlib.redirect_stdout(out):
+            try:
+                code = gh.main(["api-get", "--path", path])
+            except SystemExit as exc:
+                code = exc.code
+        print(code, json.loads(out.getvalue())["status"], sent)
+elif case == "binary":
+    class Binary(Answer):
+        def read(self, *_):
+            return b"PK\x80\x81"
+
+    code, lines = run([], [Binary({}), Answer({})], stdin="/zip\n/second\n")
+    print(code, [line["status"] for line in lines])
 elif case == "purge":
     run(["--path", "/old"], [Answer({}, **quota(5000))])
     run(["--path", "/kept"], [Answer({})])
@@ -491,6 +521,9 @@ check "under --reserve that path and the following are refused with no call, unt
   "$(printf '0 [0, 3, 3] quota: reset 2100-01-01T00:00:00Z 1\n0\n0')" "$(ag reserve)"
 check "of two counters answering for the token, the lowest still to reset is kept, whichever answered last" \
   "3 quota: reset 2100-01-01T00:00:00Z 0" "$(ag counters)"
+check "a redirect off api.github.com is refused before the token follows it, one within it is followed" \
+  "$(printf "1 1 [('api.github.com', 'Bearer x')]\n0 0 [('api.github.com', 'Bearer x'), ('api.github.com', 'Bearer x')]")" "$(ag redirect)"
+check "a body that is not UTF-8 is its path's error line, and the batch goes on" "0 [3, 0]" "$(ag binary)"
 check "an entry unread for 7 days is purged, a read one and rate.json stay" "$(printf '0 3\n0 True 2')" "$(ag purge)"
 
 echo "== cli skeleton =="

@@ -58,7 +58,8 @@ one of two forms:
 
 Each path starts with one `/` (`//` and a full address are refused, never asked), query included, and gives one JSON line on stdout, in order:
 `{"path", "status": 0, "body"}`, or `{"path", "status", "error"}` with `status` 4 (not found), 1
-(not a path of the API) or 3 (anything else: API or network error, token, rate limit, quota).
+(not a path of the API, or one it redirects off `api.github.com`: not followed, the token stays) or
+3 (anything else: API or network error, a body that is not UTF-8, token, rate limit, quota).
 A usage error of the arguments exits 1 with an `error:` line and no JSON.
 
 - `--paginate`: every page of an endpoint that answers a list, joined; each page cached by its URL.

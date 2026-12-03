@@ -42,12 +42,13 @@ def _api_get_line(path, args):
     except errors.GhError as exc:
         status = exc.code if exc.code in (errors.UsageError.code, errors.NotFound.code) else errors.ApiError.code
         return {"path": path, "status": status, "error": exc.message}
-    except (OSError, http.client.HTTPException) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # ValueError: a body that is not UTF-8
         return {"path": path, "status": errors.ApiError.code, "error": str(exc)}
 
 
 def api_get(args):
     """Cached REST reads (docs/contracts.md): --path exits with its status, stdin's paths with 0."""
+    transport.keep_redirects_on_api()
     cache.purge()
     paths = [args.path] if args.path is not None else filter(None, (line.strip() for line in sys.stdin))
     for path in paths:

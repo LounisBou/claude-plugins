@@ -11,6 +11,7 @@ import socket
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -83,6 +84,20 @@ def _raise_for(status, data):
         exc = errors.ApiError("%s (HTTP %s)" % (message, status))
     exc.status = status
     raise exc
+
+
+class _ApiHostOnly(urllib.request.HTTPRedirectHandler):
+    """urllib copies Authorization onto a redirect's target: one off API is not followed."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl)[:2] != urllib.parse.urlsplit(API)[:2]:
+            raise errors.UsageError("redirected off api.github.com: not followed")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def keep_redirects_on_api():
+    """For api-get's process alone, whose paths the caller chooses."""
+    urllib.request.install_opener(urllib.request.build_opener(_ApiHostOnly))
 
 
 def _send(method, url, body, headers):
