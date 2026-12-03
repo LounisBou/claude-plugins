@@ -308,6 +308,25 @@ test('after a reload, a delivered review is closed on a review another session r
   expect(logs.some(line => line.includes(`Work: done kept open: no review recorded at ${HEAD} since it started`))).toBe(true)
 })
 
+// torrent-mate#1025, Review: 1025 m1, 2026-12-02: asked to record its own verdict, it answered in a turn with no status line.
+test('a delivered review is closed on its recorded verdict though a later turn ended with no status line, a worker is not', async () => {
+  const { dollar, files, closed } = world()
+  chainOf(files, 'ttys002', 'ttys006')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
+  files.set(`${DATA}/prompts/launch-Work--mine-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+  // The wait file as that later turn leaves it: its start clears the wait, its end declares none.
+  for (const [session, pid] of [['s-mine', '502'], ['s-done', '506']] as const) {
+    deliveredBy(files, session, { waiting: null, last_waiting: 'delivered' })
+    const row = `${DATA}/store/sessions/${session}`
+    files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, repo: 'Acme/App' }))
+    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone', startedAt: NOW - 120_000 }))
+  }
+  files.set(`${HOME}/.claude/pr-records/acme/app/${HEAD}/review.20261202T105900Z.orchestrator.json`,
+    JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+})
+
 test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
   const stands: Record<string, (w: ReturnType<typeof world>) => void> = {
     worker: ({ dollar }) => { dollar.session.id = async () => 's-mine' },
