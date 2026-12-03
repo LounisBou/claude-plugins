@@ -842,6 +842,18 @@ test('a merge whose agent turned busy before the close keeps its line until the 
   expect(world.files.get(RECORD)).not.toContain('"pr":17')
 })
 
+// claude-plugins#764, #772 and #810, 2026-12-02: the line of a pull request the orchestrator opened names it as its agent.
+test('a line naming the orchestrator itself says its merge or its Ready bare: it is no worker, and its tab is none to close', async () => {
+  const rows = { [RECORD]: `${ledgerLine(17, 'working', { agent: ORCH })}\n` }
+  const own = (forge: string) => fake({ session: 's-orch', reportsTo: null, rows, forge: { 'acme/app': forge }, launcher: `w1/t1 | /dev/ttys023 | ✳ ${ORCH} | ${ORCH}`, autoMerge: { result: 'acme/app' } })
+  expect((await prWake(own('[]').dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged.'])
+  const ready = own(READY_PR)
+  const told = new Set<string>()
+  expect((await prWake(ready.dollar, told)).lines).toEqual(['[module] acme/app#17 is Ready.' + MERGE_NOW])
+  expect((await prWake(ready.dollar, told)).lines).toEqual([])
+  expect(closes(ready.runs)).toEqual([])
+})
+
 test('an agent is closed on the tab of this orchestration\'s chain: another orchestration\'s tab of the same name is never closed', async () => {
   const foreign = 'w2/t7 | /dev/ttys007 | ✳ Agent: p17 | Agent: p17'
   const rows = { [RECORD]: `${P17_LINE}\n`, ...P17_DONE, [`${STATE}/store/sessions/s-x17`]: row('agent', 'Agent: p17 [a1b2c3]', '/dev/ttys007') }
