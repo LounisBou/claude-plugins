@@ -278,7 +278,8 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
 const nudgeLine = (entry: OpQuestion): string => {
   const words = entry.excerpt ?? entry.words
   const cut = words.length <= NUDGE_WORDS_MAX ? words : `${words.slice(0, NUDGE_WORDS_MAX)} […]`
-  return `${entry.id}, typed ${entry.at.slice(0, 10)} ${localMinute(entry.at)}: « ${cut} »`
+  const typedAt = new Date(entry.at)
+  return `${entry.id}, typed on ${typedAt.getDate()}/${typedAt.getMonth() + 1} at ${localMinute(entry.at)}: « ${cut} »`
 }
 
 /**
@@ -313,7 +314,7 @@ export async function nudgeOverdue($: Held): Promise<void> {
   if (claimed.length === 0) return
   await $.prompt.submit({
     text: [
-      `[orchestrator module] Still unanswered, ${Math.round(after / 60_000)} min and more after your operator asked:`,
+      `[orchestrator module] Still unanswered, ${Math.floor(after / 60_000)} min and more after your operator asked:`,
       ...claimed.map(nudgeLine),
       `Answer in your message and call ${OPQ_TOOL} answer with its id, or withdraw it with the reason.`,
     ].join('\n'),

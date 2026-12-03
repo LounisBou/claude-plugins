@@ -52,7 +52,8 @@ function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout
       write: async (p: string, text: string) => { files.set(p, text) },
       stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { kind: 'file' as const, size: 1, mtimeMs: now } },
       exists: async (p: string) => files.has(p),
-      list: async () => [],
+      list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
+        .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false })),
     },
     process: {
       run: async (argv: readonly string[]) => {
@@ -69,7 +70,8 @@ function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout
   return { dollar, submitted, panes, at: (ms: number) => { now = ms } }
 }
 
-const machines = JSON.stringify({ version: 1, machines: { izno: 'izno', mini: 'mini' } })
+// `mini` is not in the file: its copy alone shows it, as in a session of an account with no machine file.
+const machines = JSON.stringify({ version: 1, machines: { izno: 'izno' } })
 
 test('/questions opens the pane and closes it, and draws the thread of every machine, the unanswered at its foot and an unreachable machine on a line', async () => {
   const files = new Map<string, string>([

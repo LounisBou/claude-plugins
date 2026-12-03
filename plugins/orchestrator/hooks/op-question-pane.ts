@@ -48,7 +48,10 @@ export async function readThread($: Host<'env' | 'fs'>, now: number): Promise<Th
   const machines: string[] = []
   const named = parseMachines(await read(`${await stateDir($)}/${MACHINES_FILE}`) || '{"version":1,"machines":{}}')
   if (typeof named === 'string') machines.push(`Other machines not shown: ${named}`)
-  else for (const machine of named.keys()) {
+  // The copies too: another account's session reads the same data root and may have no machine file.
+  const kept = await $.fs.list(`${root}/${OPQ_DIR}/${OPQ_REMOTE_DIR}`).then(files => files.map(file => file.name), () => [])
+  const listed = new Set([...(typeof named === 'string' ? [] : named.keys()), ...kept.filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length))])
+  for (const machine of listed) {
     const copy = parseRemoteCopy(await read(remoteCopyFile(root, machine)))
     if (copy === undefined) {
       machines.push(`${machine}: never read — a coordinator running here reads it`)
