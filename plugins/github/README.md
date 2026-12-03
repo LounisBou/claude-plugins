@@ -85,7 +85,7 @@ it. `/github:doctor` then confirms everything is ready.
   read) in one GraphQL query a repository (`pr-panel --reconcile`), and runs the gate on a pull
   request only when its head, base, draft, labels, CI rollup, records, check plan or exemption
   changed. A pull request carrying neither label gets `Not Ready`. One another machine carries (labelled,
-  and the records here of its last head holding any all copied from the forge) is listed and copied but not
+  and its records here all copied from the forge) is listed and copied but not
   gated, its reading removed; under `Ready`, a head holding none is gated once. That machine off, a change of CI alone is not
   reflected here; `pr-ready` and `pr-merge` read the gate again. An idle repository is listed
   less often, up to every five minutes; a low quota waits for its reset; touching

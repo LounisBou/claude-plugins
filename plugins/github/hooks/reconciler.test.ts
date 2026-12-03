@@ -1717,3 +1717,19 @@ test('a labelled pull request this machine holds only copies for is not gated, i
   await beat(clock, 10)
   expect([count(state.runs, 'pr-gate'), files.has(READING)]).toEqual([1, false])
 })
+
+test('a record of this machine at an earlier head keeps the pull request gated here, whatever copies the listed head holds', async ($, on) => {
+  const at = (head: string, session: string) => JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head, kind: 'e2e', result: 'pass', producer: 'p-e2e', detail: '', session, at: '2026-11-19T09:00:00Z' })
+  const next = 'c'.repeat(40)
+  const files0 = { [RECORDS + '/acme/app/' + HEAD + '/e2e.a.json']: at(HEAD, 'mac-session'), [RECORDS + '/acme/app/' + OTHER + '/e2e.a.json']: at(OTHER, 'forge'), [RECORDS + '/acme/app/' + next + '/e2e.a.json']: at(next, 'forge'), [READING]: '{}' }
+  const pulls = readyPull(['Not Ready']).map((p) => ({ ...p, head: OTHER }))
+  const { clock, files, state } = await started($, on, { pulls, files: files0 })
+  // Nothing in memory yet: the earlier heads are read.
+  await beat(clock)
+  expect([count(state.runs, 'pr-gate'), files.has(READING)]).toEqual([1, true])
+  // The record found stays in memory: a later head holding only a copy is gated too.
+  const pull = state.pulls[0]
+  if (pull) pull.head = next
+  await beat(clock, 10)
+  expect([count(state.runs, 'pr-gate'), files.has(READING)]).toEqual([2, true])
+})

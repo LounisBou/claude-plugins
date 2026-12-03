@@ -1906,15 +1906,27 @@ async function recordsAt($: Mod, root: string, repo: string, head: string): Prom
   return records
 }
 
-// Whether another machine carries the pull request: it is labelled, and the records of the last listed head holding any
-// were all copied from the forge. Only the listed head's directory is read, the verdict kept for the heads with none.
+// Whether no head but the listed one holds a record of this machine for the pull request.
+async function noOwnEarlier($: Mod, root: string, repo: string, row: ListedPr): Promise<boolean> {
+  for (const head of (await dirsOf($, root + '/' + repo)).filter((name) => name !== row.head)) {
+    const records = await recordsAt($, root, repo, head)
+    if (records === undefined || records.some((r) => r.pr === row.number && r.session !== FORGE_SESSION)) return false
+  }
+  return true
+}
+
+// Whether another machine carries the pull request: it is labelled, and its records here are all copies from the forge.
+// A record of this machine stays in memory. The earlier heads are read once, when the memory holds nothing on the pull
+// request; after that only the listed head's directory is, the verdict kept for the heads with none.
 // Under Ready, such a head is gated once here, so Ready is not left stale there.
 async function carriedElsewhere($: Mod, rec: Reconciler, root: string, repo: string, row: ListedPr): Promise<boolean> {
   const records = (await recordsAt($, root, repo, row.head))?.filter((r) => r.pr === row.number)
   if (records === undefined) return false
   const id = repo + '#' + row.number
   const atHead = records.length > 0
-  if (atHead) rec.elsewhere.set(id, records.every((r) => r.session === FORGE_SESSION))
+  if (atHead && rec.elsewhere.get(id) !== false) {
+    rec.elsewhere.set(id, records.every((r) => r.session === FORGE_SESSION) && (rec.elsewhere.has(id) || (await noOwnEarlier($, root, repo, row))))
+  }
   const label = labelOf(row.labels)
   return label !== undefined && rec.elsewhere.get(id) === true && (label !== 'ready' || atHead || rec.gated.get(id) === row.head)
 }
