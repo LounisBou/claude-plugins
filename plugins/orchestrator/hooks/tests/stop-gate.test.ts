@@ -1105,6 +1105,40 @@ test('an orchestrator whose waiting pull request misses its review and its E2E i
   expect(w.submitted.length).toBe(1)
 })
 
+// Seen 2026-12-03 (row 771): a pull request whose line waited on the operator held every turn end of its orchestrator.
+test('a pull request whose records wait on the operator or a date holds one turn end, through a reload, and no operator wait; a date passed holds each one', async () => {
+  const head = 'a'.repeat(40)
+  const line = (status: object) => JSON.stringify({ v: 1, ledger: 'pr', repo: 'acme/app', pr: 9, since: '2026-11-15T07:00:00Z', updated: '2026-11-15T07:00:00Z', ...status })
+  const row = (blocker: string) => JSON.stringify({ id: 1, state: 'open', blocker, prs: [{ pr: 'acme/app#9' }] })
+  const reading = JSON.stringify({
+    v: 1, repo: 'acme/app', pr: 9, head, base: 'main', draft: false, labels: [], ci: { result: 'SUCCESS', running: 0, failed: [] },
+    missing: ['e2e: fail at aaaaaaa by session-e2e'], at: '2026-11-15T07:00:00Z', fingerprint: 'f',
+  })
+  const devServer = { background_tasks: [{ type: 'shell', status: 'running', command: 'yarn dev' }], session_crons: [] }
+  const world = (record: string) => prWorld([9], 0, {
+    records: [`${record}\n`],
+    forge: { 'acme/app': JSON.stringify([{ number: 9, createdAt: '2026-11-15T06:00:00Z', mergeable: 'MERGEABLE', sha: head }]) },
+    files: { [`${HOME}/.claude/pr-reconcile/acme/app/9.json`]: reading },
+  })
+  const heldTwice = async (record: string) => {
+    const w = world(record)
+    const first = (await endTurn(mounted().handlers, w.dollar, devServer)).block
+    // A module mounted anew, as a reload leaves it, at the next turn's end.
+    return { w, held: [first !== undefined, (await endTurn(mounted().handlers, w.dollar, devServer)).block !== undefined] }
+  }
+
+  const onHim = await heldTwice(line({ status: 'waiting', on: "la réponse de l'opérateur" }))
+  expect(onHim.held).toEqual([true, false])
+  const waits = capture<World>(on => registerWait(on, new Declarations()))
+  const declared = await hookOf(waits, 'tool.call', { tool: `mcp__orchestrator__${WAIT_TOOL}` }).handler(onHim.w.dollar, { tool: `mcp__orchestrator__${WAIT_TOOL}`, kind: 'operator', blocks: 'the merge of acme/app#9' } as never, through as never)
+  expect(String(fieldsIn(declared).result)).not.toContain('cannot park')
+
+  const anomaly = line({ status: 'working', agent: 'Agent: gone' })
+  expect((await heldTwice(`${anomaly}\n${row('until 2099-01-01T00:00:00Z')}`)).held).toEqual([true, false])
+  expect((await heldTwice(`${anomaly}\n${row('measure the answer')}`)).held).toEqual([true, false])
+  expect((await heldTwice(`${anomaly}\n${row('until 2026-01-01T00:00:00Z')}`)).held).toEqual([true, true])
+})
+
 // A light CI run failed 8 tests, GitHub's checks turned green, the gate read the pull request ready and nobody was held: the
 // session that ran it and the orchestrator of the pull request are held on the failure, whatever the gate reads.
 test('a light CI that failed holds the turn end once and the operator wait, until replayed green, a new head or a question that names it', async () => {

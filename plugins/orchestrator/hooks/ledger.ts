@@ -31,7 +31,7 @@ import { GATE_CI } from './relay.ts'
 import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, wholeRecords } from './unattended.ts'
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
 import { costRowOf as reviewCostRowOf } from './review-reading.ts'
-import { ownMissing, ownMissingKey, ownMissingLine } from './own-readiness.ts'
+import { ownHeldKey, ownMissing, ownMissingKey, ownMissingLine } from './own-readiness.ts'
 import { redKey, redLine, redTests } from './red-tests.ts'
 
 // The nouns a write holds.
@@ -838,7 +838,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   })
   const current = new Set([...anomalyKeys, ...reading.ended.flatMap(e => [`${prKey(e.line.repo, e.line.pr)} ended`, ...everyAgentOf(e.line).flatMap(agent => [refusedKey(prKey(e.line.repo, e.line.pr), agent), unreadKey(prKey(e.line.repo, e.line.pr), agent)])]),
     ...[...reading.readyHeads].map(([key, sha]) => `${key} ready ${sha}`), ...readyAgentKeys, ...readyAgentKeys.map(readyUnreadKey),
-    ...unmergedKeys, ...owed.map(ownMissingKey), ...red.map(redKey), ...open.flatMap(pr => [ciFailingKey(prKey(pr.repo, pr.pr), pr), ciGuardKey(prKey(pr.repo, pr.pr), pr)]),
+    ...unmergedKeys, ...owed.map(ownMissingKey), ...owed.map(ownHeldKey), ...red.map(redKey), ...open.flatMap(pr => [ciFailingKey(prKey(pr.repo, pr.pr), pr), ciGuardKey(prKey(pr.repo, pr.pr), pr)]),
     ...reading.kept.map(line => attendedKey(prKey(line.repo, line.pr)))])
   // A repository the file could not read this time keeps what was told of it: no wake again on its return.
   const unread = (key: string): boolean => reading.unread.some(repo => key.startsWith(`${repo}#`))
