@@ -5,7 +5,8 @@
 // successor confirmed neither consumes nor tells. Before it tells, each agent of its own whose delivery is recorded
 // (relay.ts deliveredHead) is closed, with no rest to wait out, its line saying how to resume it. A review session is
 // closed here only once a review is recorded at the head it delivered, by any session, since it started: read on disk,
-// it also closes one whose close owed at the verdict (review-close.ts) was never owed, or lost at a reload.
+// it also closes one whose close owed at the verdict (review-close.ts) was never owed, or lost at a reload. Its
+// delivery stands through a later turn that declared no wait (its verdict recorded when asked); a worker's does not.
 import { launcherOf } from '../core/orchestration.ts'
 import { roleOf } from '../core/names.ts'
 import { parsePrRecord } from '../core/pr-record.ts'
@@ -87,7 +88,8 @@ async function reviewedSince($: Held, session: string, head: string): Promise<bo
 // Closes one agent on its recorded delivery, when its facts allow it: the line that says it, null when it stays open.
 async function closeOne($: Held, self: string, orchestration: string, one: Resting, delivered: NonNullable<Resting['delivered']>, now: number): Promise<string | null> {
   const records = await linesOf($, await projectRecords($, await dataDir($), self, orchestration), orchestration)
-  const target = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records, one.session) }
+  // A lapsed delivery's wait no longer says done: the caller has read its review's verdict, which ends it.
+  const target = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records, one.session), ended: one.delivered === null }
   const cwd = await cwdOf($, one.session)
   const facts = await closeFacts($, target)
   if (facts.kind !== 'close') {
@@ -119,13 +121,16 @@ async function say($: Held, self: string, orchestration: string, line: string): 
 // The agents of this session delivered are closed, one failure keeping no other open.
 async function closeDelivered($: Held, self: string, orchestration: string, now: number): Promise<void> {
   for (const one of await restingSessions($, now, 0)) {
-    if (one.delivered === null || one.orchestrator?.session !== self) continue
+    const delivered = one.delivered ?? one.lapsed
+    if (delivered === null || one.orchestrator?.session !== self) continue
     try {
-      if (await reviews($, one.name) && !await reviewedSince($, one.session, one.delivered.head)) {
-        await logLine($, 'delivered', `${one.name} kept open: no review recorded at ${one.delivered.head} since it started, one recorded there closes it`)
+      const review = await reviews($, one.name)
+      if (!review && one.delivered === null) continue
+      if (review && !await reviewedSince($, one.session, delivered.head)) {
+        await logLine($, 'delivered', `${one.name} kept open: no review recorded at ${delivered.head} since it started, one recorded there closes it`)
         continue
       }
-      const line = await closeOne($, self, orchestration, one, one.delivered, now)
+      const line = await closeOne($, self, orchestration, one, delivered, now)
       if (line !== null) await say($, self, orchestration, line)
     } catch (err) {
       await logLine($, 'delivered', `${one.name} not closed: ${messageOf(err)}`)

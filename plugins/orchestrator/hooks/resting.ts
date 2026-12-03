@@ -38,6 +38,8 @@ export type Resting = {
   orchestrator: { session: string; name: string } | null
   /** Set once its delivery is recorded (relay.ts deliveredHead): `unanswered`, the delivery's instant until its orchestrator answers it. */
   delivered: { head: string; unanswered: string | null } | null
+  /** The delivery a later turn left behind: it declared no wait, so the file's wait is none and its last one `delivered`. */
+  lapsed: { head: string; unanswered: string | null } | null
 }
 
 // The chains, which say who holds a session and which one is resident: one unread, or a text that is no chain, throws.
@@ -101,8 +103,9 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
     const held = owner === null ? undefined : orchestrators.get(owner)
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
+    const delivery = wait?.delivered_head ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null,
-      delivered: waiting === 'delivered' && wait?.delivered_head ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null })
+      delivered: waiting === 'delivered' ? delivery : null, lapsed: waiting === null && wait?.last_waiting === 'delivered' ? delivery : null })
   }
   return found
 }
