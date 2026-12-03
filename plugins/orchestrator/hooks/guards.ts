@@ -25,7 +25,7 @@ import { tripGate, parseMeasure, measureFilePath, newerInstalled, generationLive
 import { takeDrift } from './gauge.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import { readAsked } from './question.ts'
-import { checkoutPaths, detectPatternKills, isCheckoutRoot, type Own } from './pattern-kills.ts'
+import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
@@ -136,15 +136,14 @@ function setNames(env: { gate?: number; gateTokens?: number }): string[] {
 // what it started, by the pid it recorded in a file (`cmd & echo $! > <file>`, then
 // `kill $(cat <file>)`; a shell variable does not outlive a Bash call, a file does). A
 // kill by pattern reaches other sessions' processes (their dev servers, the sleep of
-// their wait loops) — but a `pkill` of a path that is the session's own (under its scratchpad, or
-// under its checkout where no other checkout and no ancestor's command line holds it) reaches only
-// its own, and passes, as does a kill of the process group of a recorded pid. The refusal names
-// first the kill by a pid read from ps, which always passed.
+// their wait loops) — but a `pkill` of a path that is the session's own (under its scratchpad)
+// reaches only its own, and passes, as does a kill of the process group of a recorded pid. The
+// refusal names first the kill by a pid read from ps, which always passed.
 export function killDecision(spawned: string | null | undefined, command: string, own?: Own): { deny: string } | null {
   if (!spawned) return null                        // the operator's own sessions: untouched
   const kills = detectPatternKills(command, own)
   if (kills.length === 0) return null
-  return { deny: `kill refused: this session was spawned by the launcher, and it kills only what it started, by pid. What passes: \`kill <pid> …\` with the pids read from ps; the pid it recorded in a file (start it with \`cmd & echo $! > <file>\`, end it with \`kill $(cat <file>)\`); the group of a run started with \`set -m; cmd & echo $! > <file>\`, its orphans included (\`kill -- -"$(cat <file>)"\`); \`pkill -f <absolute path>\` under its own checkout or scratchpad. A kill by name or pattern can end other sessions' processes. Seen: ${kills.join(', ')}.` }
+  return { deny: `kill refused: this session was spawned by the launcher, and it kills only what it started, by pid. What passes: \`kill <pid> …\` with the pids read from ps; the pid it recorded in a file (start it with \`cmd & echo $! > <file>\`, end it with \`kill $(cat <file>)\`); the group of a run, its orphans included (start it with \`bash -c 'set -m; cmd & echo $! > <file>'\`, end it with \`kill -- -"$(cat <file>)"\`). A kill by name or pattern can end other sessions' processes. Seen: ${kills.join(', ')}.` }
 }
 
 // The kill guard's answer when it could not run whole: the mark as last read decides.
@@ -233,60 +232,14 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
   )
 }
 
-// What the session owns, for the kill guard: its id, and its checkout with the paths of the line
-// under it probed clear. What cannot be read is left out, so the guard refuses the more.
-async function ownOf($: Held, command: string): Promise<Own> {
-  let session = ''
+// What the session owns, for the kill guard: its id. One that cannot be read is left empty, so the
+// guard refuses the more.
+async function ownOf($: Held): Promise<Own> {
   try {
-    session = await $.session.id()
+    return { session: await $.session.id() }
   } catch {
-    return { session }
+    return { session: '' }
   }
-  try {
-    const checkout = (await $.session.root()) || (await $.session.cwd())
-    if (!isCheckoutRoot(checkout, (await $.env.get('HOME')) ?? '', await configDir($))) return { session }
-    const paths = checkoutPaths(command, checkout)
-    if (paths.length === 0) return { session }
-    const ancestors = await ancestorLines($)
-    const clear = new Set<string>()
-    for (const path of paths) if (await clearOf($, checkout, path, ancestors)) clear.add(path)
-    return { session, checkout, clear }
-  } catch {
-    return { session }
-  }
-}
-
-// The command lines of the session's ancestors, from the process that runs the hooks up: a pattern
-// one of them holds (a launch prompt, an --add-dir) would end the session's own CLI or its terminal.
-async function ancestorLines($: Held): Promise<string[]> {
-  const { exitCode, stdout } = await $.process.run(['/bin/sh', '-c', 'echo $PPID; ps -A -o pid= -o ppid= -o command='], { timeoutMs: 2000 })
-  if (exitCode !== 0) throw new Error(`ps exited ${exitCode}`)
-  const [first = '', ...rows] = String(stdout ?? '').split('\n')
-  const table = new Map<string, { ppid: string; line: string }>()
-  for (const row of rows) {
-    const m = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(row)
-    if (m) table.set(m[1] ?? '', { ppid: m[2] ?? '', line: m[3] ?? '' })
-  }
-  const lines: string[] = []
-  for (let pid = first.trim(), hops = 0; pid !== '' && pid !== '0' && pid !== '1' && hops < 64; hops++) {
-    const row = table.get(pid)
-    if (row === undefined) throw new Error(`no process ${pid} among the listed`)
-    lines.push(row.line)
-    pid = row.ppid
-  }
-  return lines
-}
-
-// A path under the checkout is clear when no directory from the root's child down to it holds a
-// `.git` (another clone or worktree nested in it) and no ancestor's command line matches it.
-async function clearOf($: Held, checkout: string, path: string, ancestors: readonly string[]): Promise<boolean> {
-  const segments = path.slice(checkout.length + 1).split('/')
-  for (let k = 1; k <= segments.length; k++) {
-    if (await $.fs.exists(`${checkout}/${segments.slice(0, k).join('/')}/.git`)) return false
-  }
-  let pattern: RegExp
-  try { pattern = new RegExp(path) } catch { return false }
-  return !ancestors.some(line => pattern.test(line))
 }
 
 // prompt.submit's input carries no transcript path — that field belongs to the
@@ -532,7 +485,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       if (fallback) return fallback
       return next(e)
     }
-    const decision = killDecision(spawnedMark, command, spawnedMark && command.includes('pkill') ? await ownOf($, command) : undefined)
+    const decision = killDecision(spawnedMark, command, spawnedMark && command.includes('pkill') ? await ownOf($) : undefined)
     if (decision) return decision
     const out = await next(e)
     if (!e.agentId && isSuccessorSpawn(command) && out && !answered(out).isError && !answered(out).deny) {

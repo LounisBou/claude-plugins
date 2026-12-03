@@ -24,13 +24,9 @@ function baseName(word: string): string {
   return word.replace(/^.*\//, '')
 }
 
-/*
- * What belongs to the session, a pattern that names it reaching no other session's process: its id,
- * which its scratchpad (`/private/tmp/claude-<uid>/<project>/<session id>/…`) carries, and its own
- * checkout with the paths under it the guard probed clear: no other checkout between the root and
- * the path, and in no command line of the session's ancestors (its own CLI, its terminal's).
- */
-export type Own = { readonly session: string; readonly checkout?: string; readonly clear?: ReadonlySet<string> }
+// What belongs to the session, a pattern that names it reaching no other session's process: its id,
+// which its scratchpad (`/private/tmp/claude-<uid>/<project>/<session id>/…`) carries.
+export type Own = { readonly session: string }
 const NOTHING: Own = { session: '' }
 
 // The kills by name or pattern a command line holds, one short reason each, none when
@@ -199,47 +195,21 @@ const SEGMENT = /^[\w@:-][\w.@:-]*$/
  * those lines stay refused.
  */
 function matchesOnlyOwn(args: readonly string[], own: Own): boolean {
-  const options = args.filter(word => word.startsWith('-'))
-  const patterns = args.filter(word => !word.startsWith('-'))
-  const [path] = patterns
-  if (patterns.length !== 1 || path === undefined || !options.every(word => /^-(?:[fx]+|[0-9]{1,2}|[A-Z]{3,}[0-9]?)$/.test(word))) return false
-  if (!path.startsWith('/')) return false
-  // Under the checkout a hidden name passes (`node_modules/.bin/jest`): the root before it is literal.
-  const segments = path.slice(1).split('/')
-  if (own.checkout !== undefined && path.startsWith(`${own.checkout}/`) && own.clear?.has(path) === true) {
-    return segments.every(segment => SEGMENT.test(segment) || /^\.[\w@:-][\w.@:-]*$/.test(segment))
-  }
-  if (!segments.every(segment => SEGMENT.test(segment))) return false
+  // pkill stops reading options at its first operand: a `-…` word after the path is a second
+  // pattern. The path is the last word, every word before it an option, a signal only the first.
+  const path = args.at(-1)
+  const options = args.slice(0, -1)
+  if (path === undefined || path.startsWith('-')) return false
+  if (!options.every((word, k) => /^-[fx]+$/.test(word) || (k === 0 && SIGNAL.test(word)))) return false
+  if (!path.startsWith('/') || !path.slice(1).split('/').every(segment => SEGMENT.test(segment))) return false
   return /^[\w-]+$/.test(own.session) && new RegExp(`^(?:/private)?/tmp/claude-[0-9]+/[^/]+/${own.session}(?:/|$)`).test(path)
-}
-
-/*
- * Whether a session's root can bound a pkill: an absolute plain path that is neither `/`, nor the
- * home or one of its parents, nor the host's configuration directory, inside it or above it: every
- * session's plugins run from there, and a parent of the home holds every checkout.
- */
-export function isCheckoutRoot(root: string, home: string, config: string): boolean {
-  if (!root.startsWith('/') || !root.slice(1).split('/').every(segment => SEGMENT.test(segment))) return false
-  const within = (inner: string, outer: string): boolean => inner === outer || inner.startsWith(`${outer}/`)
-  return home !== '' && config !== '' && !within(home, root) && !within(config, root) && !within(root, config)
-}
-
-// The words of a pkill in the line that lie under the checkout: the paths the guard probes.
-export function checkoutPaths(command: string, checkout: string): string[] {
-  try {
-    return readCommands(command)
-      .filter(c => baseName(unwrapPath(c.argv).argv[0] ?? '') === 'pkill')
-      .flatMap(c => c.argv.filter(word => word.startsWith(`${checkout}/`)))
-  } catch {
-    return []
-  }
 }
 
 /*
  * Whether kill's words reach the process group of a recorded pid alone: at most one signal, then
  * `--` at most, then `-"$(cat <file>)"`, which the reader leaves as `-` and an empty word, the one
- * substitution a recorded pid. A run started with `set -m; cmd & echo $! > <file>` leads its group,
- * and the children its parent left behind keep that group.
+ * substitution a recorded pid. A run started with `bash -c 'set -m; cmd & echo $! > <file>'` leads its
+ * group (the Bash tool's zsh refuses `set -m`), and the children its parent left behind keep that group.
  */
 function groupOfRecorded(args: readonly string[], substitutions: readonly (readonly ShellCommand[])[]): boolean {
   let words = SIGNAL.test(args[0] ?? '') ? args.slice(1) : args

@@ -6,7 +6,7 @@
 // are that, and pass.
 import { expect, test } from 'claude-code/testing'
 import { guardFallback, killDecision, register as registerGuards } from '../guards.ts'
-import { detectPatternKills, isCheckoutRoot } from '../pattern-kills.ts'
+import { detectPatternKills } from '../pattern-kills.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import { fieldsOf, type CatchHook, type Events, type Hook, type Host, type Noun } from '../../core/host.ts'
@@ -699,7 +699,7 @@ test('a marked session refuses a kill by pattern and names the pid it should kee
 
 test('the deny text is the contract, reasons spliced', () => {
   expect(killDecision('1', 'pkill -f a; killall b')?.deny).toBe(
-    'kill refused: this session was spawned by the launcher, and it kills only what it started, by pid. What passes: `kill <pid> …` with the pids read from ps; the pid it recorded in a file (start it with `cmd & echo $! > <file>`, end it with `kill $(cat <file>)`); the group of a run started with `set -m; cmd & echo $! > <file>`, its orphans included (`kill -- -"$(cat <file>)"`); `pkill -f <absolute path>` under its own checkout or scratchpad. A kill by name or pattern can end other sessions\' processes. Seen: pkill, killall.',
+    'kill refused: this session was spawned by the launcher, and it kills only what it started, by pid. What passes: `kill <pid> …` with the pids read from ps; the pid it recorded in a file (start it with `cmd & echo $! > <file>`, end it with `kill $(cat <file>)`); the group of a run, its orphans included (start it with `bash -c \'set -m; cmd & echo $! > <file>\'`, end it with `kill -- -"$(cat <file>)"`). A kill by name or pattern can end other sessions\' processes. Seen: pkill, killall.',
   )
 })
 
@@ -993,70 +993,18 @@ test("the net lets an operator's own session kill by pattern when the guard coul
   expect(await net(own.dollar, e, failed)).toBe(e)
 })
 
-// A pkill of a path under the session's own checkout, probed clear by the guard, and the group of a
-// recorded pid: the orphans a run leaves behind (a jest its killed yarn left at ppid 1).
-const CLONE = '/work/ws/orphan-reap'
-const JEST = `${CLONE}/node_modules/.bin/jest`
-const CLEAR = { session: ID, checkout: CLONE, clear: new Set([JEST]) }
-
-test("a pkill of a path probed clear under the session's own checkout passes; a sibling, a path not probed, a relative pattern do not", () => {
-  for (const c of [`pkill -f ${JEST}`, `pkill -9 -f '${JEST}'`]) expect(detectPatternKills(c, CLEAR), c).toEqual([])
-  for (const c of [
-    `pkill -f /work/ws/orphan-reap-2/node_modules/.bin/jest`,                   // a checkout whose path the own one prefixes
-    `pkill -f ${CLONE}/node_modules`,                                           // under the checkout, not probed
-    `pkill -f ${CLONE}`,
-    `pkill -f '${JEST} tests/unit/x'`,
-    "pkill -f 'device-account-switch/node_modules/.bin/jest tests/unit/router/device-of-another-account'",
-    `killall ${JEST}`,
-  ]) expect(detectPatternKills(c, CLEAR), c).not.toEqual([])
-  expect(detectPatternKills(`pkill -f ${JEST}`, { session: ID, checkout: CLONE })).toEqual(['pkill'])
-})
-
+// The group of a recorded pid: the orphans a run leaves behind (a jest its killed yarn left at ppid 1).
 test('a kill of the group of a recorded pid passes; of another group still does not', () => {
   for (const c of ['kill -- -"$(cat /tmp/run.pid)"', 'kill -TERM -"$(cat run.pid)"', 'kill -9 -- "-$(cat run.pid)"']) expect(detectPatternKills(c), c).toEqual([])
   for (const c of ['kill -- -1234', 'kill -- -"$(pgrep jest)"', 'kill -- -$$', 'kill -- -"$(cat a.pid)" -1', 'kill -- -"$(cat *.pid)"']) expect(detectPatternKills(c), c).not.toEqual([])
 })
 
-test('a root bounds a pkill unless it is /, the home or above it, or the configuration directory', () => {
-  expect(isCheckoutRoot(CLONE, '/Users/me', '/Users/me/.claude')).toBe(true)
-  for (const root of ['/', '/Users', '/Users/me', '/Users/me/.claude', '/Users/me/.claude/x', 'work/x', '/work/../x', '']) {
-    expect(isCheckoutRoot(root, '/Users/me', '/Users/me/.claude'), root).toBe(false)
-  }
-  expect(isCheckoutRoot('/cfg', '/Users/me', '/cfg/inner')).toBe(false)
-})
-
-// The wiring: the guard reads the root, probes the path for a nested clone and its ancestors'
-// command lines (the hooks' process 500, its parent the CLI 400, the terminal 300).
-function cloneDollar(setup: { nested?: string; cli?: string; root?: string }): World {
-  return hostOf({
-    env: { get: async (name: string) => ({ HOME, ORCHESTRATOR_SPAWNED: '1' } as Record<string, string>)[name] },
-    fs: {
-      read: async (p: string) => { throw new Error(`unread: ${p}`) },
-      write: async () => undefined,
-      exists: async (p: string) => p === `${setup.nested}/.git`,
-    },
-    plugin: { root: '/plugins/orch-root' },
-    session: { id: async () => ID, root: async () => setup.root ?? CLONE, cwd: async () => CLONE },
-    process: {
-      run: async (argv: readonly string[]) => (argv[0] === '/bin/sh'
-        ? { exitCode: 0, stdout: `500\n  500   400 node module\n  400   300 ${setup.cli ?? 'claude --name Work'}\n  300     1 -zsh\n`, stderr: '' }
-        : { exitCode: 0, stdout: '', stderr: '' }),
-    },
-  })
-}
-
-test("a marked session's pkill under its own checkout reaches the tool; under a nested clone, held by its CLI, or from a home root it is denied", async () => {
-  const { handlers } = mounted()
-  const e = bashCall(`pkill -f ${JEST}`)
-  expect((await callBash(handlers['tool.call'], cloneDollar({}), e)).passedThrough).toBe(e)
-  for (const [setup, c] of [
-    [{ nested: `${CLONE}/node_modules` }, `pkill -f ${JEST}`],
-    [{ cli: `claude --add-dir ${CLONE}/node_modules/.bin/jest` }, `pkill -f ${JEST}`],
-    [{ root: HOME }, `pkill -f ${HOME}/x`],
-    [{}, 'pkill -f /work/ws/orphan-reap-2/node_modules/.bin/jest'],
-  ] as const) {
-    const { answer, passedThrough } = await callBash(handlers['tool.call'], cloneDollar(setup), bashCall(c))
-    expect(denyOf(answer), c).toContain(DENY_START)
-    expect(passedThrough, c).toBeNull()
-  }
+// pkill stops reading options at its first operand: a word after the path is a second pattern.
+test("a pkill of the session's scratchpad with an option or a signal after the path is still a kill", () => {
+  for (const c of [
+    `pkill -f ${SCRATCH}/server.js -f`,
+    `pkill -f ${SCRATCH}/server.js -9`,
+    `pkill ${SCRATCH}/server.js -x`,
+    `pkill -f -9 ${SCRATCH}/server.js`,                                         // a signal not first
+  ]) expect(detectPatternKills(c, OWN), c).not.toEqual([])
 })
