@@ -10,7 +10,7 @@
 // names its defects by.
 import { unstaffedDefects, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { defectFindings, idleFinding, openWork, parseMemory, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
-import { readName } from './guards.ts'
+import { beatReload, readName, type Ticking } from './guards.ts'
 import { readAsked } from './question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { restingSessions, type Resting } from './resting.ts'
@@ -25,6 +25,8 @@ import { messageOf, type Host, type On } from './host.ts'
 
 // The nouns the wake holds.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool' | 'ui' | 'settings'>
+// The beat's own nouns: the wake's, and those of the reload it asks.
+type Beating = Held & Ticking
 
 export const WATCH_TICK_MS = 5 * 60_000
 /** An auditor in a turn of its own, or a reading that failed, is read again this soon. */
@@ -216,7 +218,7 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
 type Arming = { armed: { sessionId: string; timer: unknown } | null }
 
 // One timer, armed again after each reading, so a slow one never overlaps the next.
-function arm($: Held, memory: Arming, sessionId: string, delay: number): void {
+function arm($: Beating, memory: Arming, sessionId: string, delay: number): void {
   const mine = { sessionId, timer: undefined as unknown }
   memory.armed = mine
   mine.timer = $.clock.after(delay, async () => {
@@ -227,12 +229,18 @@ function arm($: Held, memory: Arming, sessionId: string, delay: number): void {
     } catch (err) {
       await logLine($, 'auditor-wake', messageOf(err))
     }
+    // After the reading, so that a reload cuts none of it short.
+    try {
+      await beatReload($)
+    } catch (err) {
+      await logLine($, 'auditor-wake', `reload not decided: ${messageOf(err)}`)
+    }
     if (memory.armed === mine) arm($, memory, sessionId, next)
   })
 }
 
 // Armed at the start too: a module reloaded under a resting auditor sees no turn end of its own.
-async function armAuditor($: Held, memory: Arming): Promise<void> {
+async function armAuditor($: Beating, memory: Arming): Promise<void> {
   try {
     const sessionId = await $.session.id()
     if (memory.armed?.sessionId === sessionId || await sessionRole($, sessionId) !== 'auditor') return
@@ -242,7 +250,7 @@ async function armAuditor($: Held, memory: Arming): Promise<void> {
   }
 }
 
-export function register(on: On<Held>): void {
+export function register(on: On<Beating>): void {
   const memory: Arming = { armed: null }
   on('session.start', {}, async ($, e, next) => {
     await armAuditor($, memory)

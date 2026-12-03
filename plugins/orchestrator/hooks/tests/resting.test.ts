@@ -7,6 +7,7 @@ import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delive
 import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
+import { register } from '../register.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
 
@@ -554,4 +555,53 @@ test('arming the reading is logged with its session and the next reading due', a
   const { dollar, logs } = world()
   await hooksOn(capture<World>(registerResting), 'session.start').at(-1)!.handler(dollar, {} as never, (async () => undefined) as never)
   expect(logs.filter(line => line.includes('armed for session s-me, next reading due '))).toHaveLength(1)
+})
+
+// Seen 2026-12-03 (row 751): only an orchestrator's own tick asked the reload with no turn after the install, so an idle
+// coordinator, auditor or orchestrator with nothing watched ran the old commit. Their five-minute beat asks it.
+// Mutation: `await beatReload($)` removed from `arm` in resting.ts or in auditor-wake.ts: that beat's roles ask nothing.
+test('an idle coordinator, auditor and orchestrator with nothing watched ask the reload of a newer installed commit on their beat', async () => {
+  const [running, installed] = ['a'.repeat(40), 'b'.repeat(40)]
+  const cache = '/cfg/deploys/lounisbou'
+  const state = JSON.stringify({
+    version: 1, repo: 'owner/name', marketplace: 'lounisbou', skipped: [], pending: false, plugins: {},
+    history: [{ commit: installed, at: '2026-01-01T00:00:00Z' }, { commit: running, at: '2026-01-01T00:00:00Z' }],
+  })
+  // An orchestrator's generation that has lived: 170,000 tokens held.
+  const lived = JSON.stringify({ context_tokens: 170000, context_window: 1000000, context_percent: 17, model: 'a-model', updated_at: 't' })
+  for (const name of ['Coord: this Mac', 'Audit: billing', 'Orch: billing']) {
+    const files = new Map([[`${cache}/installed.json`, state], [`${DATA}/measure/s-me.json`, lived]])
+    const beats: Array<() => unknown> = []
+    const commands: string[] = []
+    const dollar = hostOf({
+      plugin: { root: `${cache}/${running}/plugins/orchestrator` },
+      env: { get: async (key: string) => ({ HOME, ORCHESTRATOR_HOST_CLI: 'hostcli' } as Record<string, string>)[key] },
+      session: { id: async () => 's-me' },
+      settings: { read: async () => ({}) },
+      command: { run: async ({ command }: { command: string }) => { commands.push(command); return {} } },
+      clock: { sleep: async () => undefined, after: (ms: number, beat: () => unknown) => { if (ms === RESTING_TICK_MS) beats.push(beat); return { cancel: () => undefined } } },
+      fs: {
+        read: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return files.get(p)! },
+        write: async (p: string, text: string) => { files.set(p, text) },
+        list: async () => [],
+        exists: async (p: string) => files.has(p),
+      },
+      process: {
+        run: async (argv: readonly string[]) => {
+          const ok = (stdout = '', exitCode = 0) => ({ exitCode, stdout, stderr: '' })
+          if (argv[0] === 'sh' && String(argv[2]).startsWith('ps ')) return ok('123 ttys001\n')
+          if (argv[0] === 'ps' && argv[1] === '-t') return ok(`  501 hostcli --name ${name}\n`)
+          if (argv[0] === 'diff') return ok(`Files ${cache}/${running}/plugins/orchestrator/hooks/guards.ts and ${cache}/${installed}/plugins/orchestrator/hooks/guards.ts differ\n`, 1)
+          if (argv[0] === 'mv') files.set(argv[3]!, files.get(argv[2]!)!)
+          return ok()
+        },
+      },
+    })
+    // The whole module mounted, and its session started: a start's other hooks fail on this host, as each may.
+    for (const hook of hooksOn(capture<World>(register), 'session.start')) {
+      await hook.handler(dollar, { cwd: '/w' } as never, (async () => undefined) as never).catch(() => undefined)
+    }
+    for (const beat of beats.splice(0)) await beat()
+    expect([name, commands]).toEqual([name, ['reload-plugins']])
+  }
 })
