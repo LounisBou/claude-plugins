@@ -7,7 +7,7 @@
 import { expect, test } from 'claude-code/testing'
 import {
   register, splitArgv, markArgv, marksArgv, ownedPanes, captureArgv, itermSessionOf, itermScript, itermReadScript, screenLines, newLines, watchText,
-  watchTick, runs, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_RUNNING_STILL_MS, WATCH_RUNNING_HOLD_MS, WATCH_LINES, type Watch,
+  watchTick, runs, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_RUNNING_STILL_MS, WATCH_RUNNING_HOLD_MS, WATCH_LINES, WATCH_HEAD_LINES, type Watch,
 } from '../terminal.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
@@ -144,14 +144,17 @@ test('what is typed and printed reaches the session once the screen stands still
   expect(sent.at(-1)).toBe('TERMINAL %12: the terminal the operator opened beside you is closed.')
 })
 
-test('the new lines are those after the last screen, a cleared screen is new as a whole, a long output keeps its end', () => {
+test('the new lines are those after the last screen, a cleared screen is new as a whole, a long output keeps its start and its end', () => {
   expect(screenLines('a  \r\nb\n\n\n')).toEqual(['a', 'b'])
   expect(newLines(['x', 'y', '$'], ['x', 'y', '$ ls', 'f1', '$'])).toEqual(['$ ls', 'f1', '$'])
   expect(newLines(['x', 'y', '$'], ['other', '$'])).toEqual(['other', '$'])
   expect(newLines([], ['a'])).toEqual(['a'])
-  const long = watchText('%12', Array.from({ length: WATCH_LINES + 5 }, (_, i) => `l${i}`))
-  expect(long.split('\n')[1]).toBe('[… 5 earlier lines cut]')
-  expect(long.split('\n').length).toBe(WATCH_LINES + 2)
+  const long = watchText('%12', ['$ ssh izno', ...Array.from({ length: WATCH_LINES + 4 }, (_, i) => `l${i}`)]).split('\n')
+  // The typed command at the start stays, the cut is in the middle, the end stays.
+  expect(long[1]).toBe('$ ssh izno')
+  expect(long[WATCH_HEAD_LINES + 1]).toBe('[… 5 lines cut]')
+  expect(long.at(-1)).toBe(`l${WATCH_LINES + 3}`)
+  expect(long.length).toBe(WATCH_LINES + 2)
   expect(watchText('%12', ['x'.repeat(500)]).split('\n')[1]!.endsWith(' […]')).toBe(true)
 })
 
