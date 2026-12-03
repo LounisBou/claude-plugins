@@ -288,7 +288,7 @@ export type DueTodo = { readonly item: TodoItem; readonly date: TodoDate }
 
 /** The open items a wait date of which passed at `now` that the module has not surfaced them for: the later date only, when both did. */
 export function dueTodos(items: readonly TodoItem[], now: number): DueTodo[] {
-  return openTodos(items).flatMap(item => {
+  return owedTodos(items).flatMap(item => {
     if (item.waits === undefined) return []
     const passed = DATES.filter(date => Date.parse(item.waits![date]) <= now)
     const date = passed.at(-1)
@@ -310,11 +310,15 @@ const isDeferred = (item: TodoItem): boolean => typeof item.deferred === 'string
 /** The items still open, put off or not. */
 export const openTodos = (items: readonly TodoItem[]): TodoItem[] => items.filter(item => item.state === 'open')
 
+// The open items that are work due. His voie rapide (`fast`) is a state in force, closed by his ending words
+// alone: it holds no done and no deferred, and is never surfaced.
+const owedTodos = (items: readonly TodoItem[]): TodoItem[] => openTodos(items).filter(item => !item.fast)
+
 /** The open items he did not put off. */
-export const pendingTodos = (items: readonly TodoItem[]): TodoItem[] => openTodos(items).filter(item => !isDeferred(item))
+export const pendingTodos = (items: readonly TodoItem[]): TodoItem[] => owedTodos(items).filter(item => !isDeferred(item))
 
 /** The open items he put off. */
-export const deferredTodos = (items: readonly TodoItem[]): TodoItem[] => openTodos(items).filter(isDeferred)
+export const deferredTodos = (items: readonly TodoItem[]): TodoItem[] => owedTodos(items).filter(isDeferred)
 
 /** `<id> (<label>)`, the way a refusal lists an item. */
 export const todoName = (item: TodoItem): string => `${item.id} (${item.label === '' ? 'no label' : item.label})`

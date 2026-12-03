@@ -3,8 +3,8 @@
 // alone under the store's lock; a request for another session written into that session's list first
 // and sent after, in one call; one for a session on another machine only sent, and said not recorded.
 import { expect, test } from 'claude-code/testing'
-import { SURFACE_TICK_MS, TODO_TOOL, callTodo, register as registerTodo, registerSurface, surfaceDue } from '../todo.ts'
-import { TODO_OWNER_FIELDS, todoItems } from '../todo-format.ts'
+import { SURFACE_TICK_MS, TODO_TOOL, callTodo, holdsTodos, register as registerTodo, registerSurface, surfaceDue } from '../todo.ts'
+import { TODO_OWNER_FIELDS, dueTodos, todoItems } from '../todo-format.ts'
 import { register as registerWait, Declarations } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
 import { registerEnd, statusText } from '../commands.ts'
@@ -119,6 +119,15 @@ test('his voie rapide, marked on its to-do, shows on the orchestrator\'s line un
   expect(parseLeftShown({ name: 'Orch: billing', ...shownOf(parseShown(shown())) })?.shown).toEqual({ fast: true })
   await call(dollar, { action: 'done', id: 2, outcome: 'fin de la voie rapide' })
   expect([head(), shown().includes('fast')]).toEqual(['orchestrator', false])
+})
+
+test('his voie rapide is a state in force, not work due: it holds no done, no deferred, and is never surfaced', async () => {
+  const { dollar, files } = world()
+  await bare(dollar, { action: 'add', words: 'on passe en voie rapide', fast: true })
+  expect([await holdsTodos(dollar, { kind: 'done' }), await holdsTodos(dollar, { kind: 'deferred' })]).toEqual([null, null])
+  await call(dollar, { action: 'wait', id: 1, waits_on: 'his ending words', why: 'a state', until: '2026-11-15T00:00:00Z', deadline: '2026-11-16T00:00:00Z' })
+  expect(dueTodos(listOf(files, 'Orch: billing'), Date.parse('2026-12-01T00:00:00Z'))).toEqual([])
+  expect(files.get(`${MODULE}/store/shown/s-me`)).toContain('"fast":true')
 })
 
 test('add keeps the images he gave, lists them, and refuses what is no list of absolute paths', async () => {
