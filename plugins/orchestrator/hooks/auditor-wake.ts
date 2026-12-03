@@ -178,16 +178,17 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   if (pid && hostRecordOf(await read($, `${await configDir($)}/sessions/${pid}.json`))?.status === 'busy') return WATCH_RETRY_MS
   const path = `${await storeOf($)}/${watchedKey(sessionId)}`
   const memory = parseMemory(await read($, path))
-  const findings = questionFindings(await readAsked($), audited, now)
+  const orchestrators = await orchestratorsOf($, own)
+  const waiting = await waitsOnOperator($, orchestrators)
+  const findings = questionFindings(await readAsked($), audited, now, waiting)
   let seen = memory.seen
   let rests: SessionRest[] | null = null
   let resting: Resting[] = []
-  const orchestrators = await orchestratorsOf($, own)
   if (orchestrators.length === 0) await logLine($, 'auditor-wake', `${audited}: no live session read here, its rest and defects not judged`)
   else {
     const records = await recordsOf($, orchestrators, own)
     rests = await restsOf($, orchestrators)
-    const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines, now), now, await waitsOnOperator($, orchestrators))
+    const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines, now), now, waiting)
     if (rest !== null) findings.push(rest)
     const defects = await defectsOf($, records, now)
     if (defects !== null) {

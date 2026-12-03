@@ -114,6 +114,19 @@ test('a question of the audited orchestrator open for the bound wakes the audito
   expect(prompts).toHaveLength(2)
 })
 
+test('a question the orchestrator waits on the operator for is told once, not again an hour later, and a new question is still told', async () => {
+  const wait = { name: 'Orch: billing', pid: '601', waiting: 'operator', blocks: 'the merge' }
+  const { dollar, files, prompts } = world({ asked: NOW - QUESTION_MS, wait })
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  await watchTick(dollar, NOW + REMIND_MS)
+  expect(prompts).toHaveLength(1)
+  files.set(`${DATA}/round/q-orch-2.json`, question(NOW - QUESTION_MS).replace('q-orch-1', 'q-orch-2'))
+  await watchTick(dollar, NOW + REMIND_MS + WATCH_TICK_MS)
+  expect(prompts).toHaveLength(2)
+  expect(prompts[1]).toContain('q-orch-2')
+})
+
 test('the orchestrator and its agents all idle for the bound with an open row wakes the auditor', async () => {
   const { dollar, prompts } = world({ agent: 'idle', since: NOW - IDLE_MS, rows: [{ id: 4, state: 'open', label: 'x', agent: 'Agent: one' }] })
   await watchTick(dollar, NOW)
