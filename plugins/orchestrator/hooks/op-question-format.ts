@@ -1,7 +1,8 @@
 // hooks/op-question-format.ts
 // The operator's own questions to the sessions, apart from the questions they ask him (the round,
 // round.ts): one file a month under the data root, `op-questions/<YYYY-MM>.jsonl`, one line a
-// question, the month its words were typed in (UTC). His words are the module's copy of the prompt
+// question, the month its words were typed in (UTC); the other machines' questions, as the
+// coordinator's pull read them there (remote-pull.ts), one copy a machine under `remote/`. His words are the module's copy of the prompt
 // he typed (op-question.ts), never the model's. Written by the orchestrator's hooks module alone,
 // under the store's lock, each line rewritten in place; a line that does not parse is kept as it is
 // and skipped by every reader. Pure: the handlers hold the $.
@@ -10,6 +11,8 @@ import { orchestrationOf } from './stop-gate.ts'
 
 export const OPQ_DIR = 'op-questions'
 export const OPQ_VERSION = 1
+/** Under OPQ_DIR: what this machine holds of the other machines' stores. */
+export const OPQ_REMOTE_DIR = 'remote'
 
 /** His words are kept whole up to this length; past it the head is kept and the cut said. */
 export const OPQ_WORDS_MAX = 8000
@@ -36,6 +39,8 @@ export interface OpQuestion {
   /** `message`: the visible text of the turn the session answered in, its steps joined; `text`: the text its call gave. */
   readonly answer: { readonly text: string; readonly at: string; readonly from: 'message' | 'text' } | null
   readonly withdrawn: { readonly reason: string; readonly at: string } | null
+  /** When the session that owes the answer was nudged, ISO; absent while it was not. */
+  readonly nudged_at?: string
 }
 
 /** The month file a question typed at `at` lives in. */
@@ -124,7 +129,34 @@ export function parseOpQuestion(line: string): OpQuestion | undefined {
     : isRecord(taken) && isText(taken['reason']) && isInstant(taken['at']) ? { reason: taken['reason'], at: taken['at'] } : undefined
   if (answer === undefined || withdrawn === undefined) return undefined
   if ((status === 'answered') !== (answer !== null) || (status === 'withdrawn') !== (withdrawn !== null)) return undefined
-  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn }
+  const nudged = read['nudged_at']
+  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn, ...(isInstant(nudged) ? { nudged_at: nudged } : {}) }
+}
+
+/**
+ * Another machine's questions as last read there: `at` the last attempt, `cause` why it failed (null
+ * when it read), `lines` the month files' lines of the last read that did.
+ */
+export interface OpqRemoteCopy {
+  readonly at: string
+  readonly cause: string | null
+  readonly lines: readonly string[]
+}
+
+export function remoteCopyFile(dataRoot: string, machine: string): string {
+  return `${dataRoot}/${OPQ_DIR}/${OPQ_REMOTE_DIR}/${machine.replace(/[^A-Za-z0-9._-]/g, '_')}.json`
+}
+
+export function parseRemoteCopy(text: string): OpqRemoteCopy | undefined {
+  let read: unknown
+  try {
+    read = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(read)) return undefined
+  const [at, cause, lines] = [read['at'], orNull(read['cause']), read['lines']]
+  return isInstant(at) && cause !== undefined && Array.isArray(lines) ? { at, cause, lines: lines.filter(isText) } : undefined
 }
 
 /** The questions a month file holds, in its order; what does not parse is skipped. */
