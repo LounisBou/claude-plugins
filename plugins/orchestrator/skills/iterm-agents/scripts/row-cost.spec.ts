@@ -8,12 +8,13 @@ const PHASE = '# p — t\n\nYou are the implementer of row 355 of the dispatch r
 const REVIEW = '# p — review: t\nCost row: 355\n\nYou are the REVIEW worker for this round.\n'
 const RECORD = '{"id":355,"state":"closed","label":"X"}\n'
 
-const deps = (files: Record<string, string>, ran: Ran = { status: 0, stdout: 'cost: row 355 +0.5 (session s-1)\n', stderr: '' }, started: string | null = null): CostDeps & { calls: string[][]; said: string[] } => {
+const deps = (files: Record<string, string>, ran: Ran = { status: 0, stdout: 'cost: row 355 +0.5 (session s-1)\n', stderr: '' }, started: string | null = null, registered: readonly string[] = []): CostDeps & { calls: string[][]; said: string[] } => {
   const calls: string[][] = []
   const said: string[] = []
   return {
     calls, said, script: '/x/dispatch-record.sh',
     startBrief: session => (session === 's-1' ? started : null),
+    registered: () => registered,
     read: path => files[path] ?? null,
     list: dir => Object.keys(files).filter(path => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')).map(path => path.slice(dir.length + 1)),
     run: async argv => {
@@ -47,6 +48,19 @@ describe('the cost of a worker the launcher closes', () => {
     const both = deps({ [BRIEF]: PHASE, '/b/dispatch-record.jsonl': RECORD, '/dispatch.jsonl': RECORD })
     await recordCost(closed(), both)
     assert.deepEqual(both.calls.map(argv => argv.slice(2, 5)), [['cost', '/b/dispatch-record.jsonl', '355']])
+  })
+
+  it('goes on a registered record outside the briefs tree when it alone holds the row and names the agent', async () => {
+    const record = '{"id":355,"state":"closed","agent":"Work: x"}\n'
+    const review = '{"id":355,"state":"closed"}\n{"v":1,"ledger":"pr","repo":"o/r","pr":12,"status":"working","agent":"Review: 12 r1","since":"2026-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z"}\n'
+    const files = { '/o/briefs/app/b.md': PHASE, '/o/briefs/app/r.md': REVIEW, '/o/builds/app/record.jsonl': record, '/o/builds/app2/record.jsonl': review, '/o/builds/web/record.jsonl': record }
+    const one = deps(files, undefined, null, ['/o/builds/app/record.jsonl', '/o/builds/app2/record.jsonl'])
+    await recordCost(closed('Work: x', '/o/briefs/app/b.md'), one)
+    await recordCost(closed('Review: 12 r1', '/o/briefs/app/r.md'), one)
+    assert.deepEqual(one.calls.map(argv => argv.slice(3, 5)), [['/o/builds/app/record.jsonl', '355'], ['/o/builds/app2/record.jsonl', '355']])
+    const two = deps(files, undefined, null, ['/o/builds/app/record.jsonl', '/o/builds/web/record.jsonl'])
+    await recordCost(closed('Work: x', '/o/briefs/app/b.md'), two)
+    assert.deepEqual(two.calls, [])
   })
 
   it('goes on the row of the brief its session started on, for a resumed one launched on none', async () => {

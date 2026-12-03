@@ -4,7 +4,7 @@
 // recorded, in the record of the brief's directory), else, for an agent whose brief names no row, the rows
 // that name it in their `agent` field (`dispatch-record.sh agent`). Pure: the reading of the files is the caller's.
 import { withoutPrefix } from '../core/names.ts'
-import { isLedgerMarked } from '../core/pr-ledger.ts'
+import { everyAgentOf, isLedgerMarked, ledgerLines } from '../core/pr-ledger.ts'
 
 /** An agent's name without its role prefix. */
 export const bareName = (name: string): string => withoutPrefix(name, 'worker').trim()
@@ -47,6 +47,29 @@ export function briefOfLaunch(script: string): string | undefined {
 
 /** A record of the orchestration: its path and its text. */
 export type RecordText = { readonly path: string; readonly text: string }
+
+// Whether the record holds row `id` and names the agent: in that row's `agent` field, or on a pull request line.
+function namesOnRow(text: string, id: number, agent: string): boolean {
+  const row = text.split('\n').flatMap(line => {
+    try {
+      const read: unknown = JSON.parse(line)
+      return typeof read === 'object' && read !== null && !isLedgerMarked(read) && (read as Record<string, unknown>)['id'] === id ? [read as Record<string, unknown>] : []
+    } catch {
+      return []
+    }
+  })[0]
+  return row !== undefined && (isAgent(row['agent'], agent) || ledgerLines(text).some(line => everyAgentOf(line).some(named => isAgent(named, agent))))
+}
+
+/**
+ * Where an agent's cost goes when no record beside its brief, or in that directory's parent, holds its row (an
+ * orchestration may keep its record outside the briefs tree): the one record that holds the row and names the agent.
+ * Undefined for none, or for several: a row id alone names nothing, ids are per record.
+ */
+export function recordNaming<T extends RecordText>(records: readonly T[], id: number, agent: string): T | undefined {
+  const found = records.filter(record => namesOnRow(record.text, id, agent))
+  return found.length === 1 ? found[0] : undefined
+}
 
 /** An open row of a record, the pair that names it: ids are per record. */
 export type HeldRow = { readonly path: string; readonly id: number }
