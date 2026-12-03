@@ -29,7 +29,7 @@ const row = (role: string, name: string, repo: string | null = 'acme/app', extra
 
 // `extra`: lines of the session's own record beside the ones it has (pull requests 7, 8, 5, 6 and 9).
 // `autoMerge`: what github's `auto-merge-list` answers (a thrown error when absent).
-type Answers = { autoMerge?: unknown; forge?: Record<string, string | null>; launcher?: string | null; ps?: string | null | undefined; extra?: string[]; session?: string }
+type Answers = { autoMerge?: unknown; forge?: Record<string, string | null>; launcher?: string | null; ps?: string | null | undefined; extra?: string[]; session?: string; unresolved?: string[]; gone?: string[] }
 
 // Pull request 11, an agent that does not run on it, last set well before.
 const ELEVEN = line(11, 'working', { agent: 'Agent: eleven' }, '2026-11-11T08:00:00Z')
@@ -81,7 +81,7 @@ function world(answers: Answers = {}) {
         const [verb, , from = '', to = ''] = argv
         if (verb === 'mv') { files.set(to, files.get(from)!); files.delete(from); return { exitCode: 0, stdout: '', stderr: '' } }
         if (argv[0] === 'rm') { for (const p of argv.slice(2)) files.delete(p); return { exitCode: 0, stdout: '', stderr: '' } }
-        const asked = prQueryRun(argv, repo => forge[repo] ?? null)
+        const asked = prQueryRun(argv, repo => (answers.unresolved?.includes(repo) ? undefined : forge[repo] ?? null), {}, answers.gone)
         if (asked !== null) return asked
         if (argv[0] === 'ps') {
           return answers.ps === undefined || answers.ps === null ? { exitCode: 1, stdout: '', stderr: '' } : { exitCode: 0, stdout: answers.ps, stderr: '' }
@@ -105,6 +105,19 @@ test('an open pull request of the record with no live agent or a stale wait is u
   expect(reading?.list.map(u => u.pr)).toEqual([8, 9])
   expect(reading?.unread).toEqual([])
   expect(reading?.line).toBe('En anomalie : acme/app#8 (sans worker depuis 2026-11-14T10:00Z), acme/app#9 (sans worker depuis 2026-11-14T10:50Z)')
+})
+
+test('a line in a repository the forge says no longer exists is read closed, none of the repositories unread; one the forge merely could not answer stays unread', async () => {
+  const ghost = JSON.stringify({ v: 1, ledger: 'pr', repo: 'ghost/trial', pr: 3, status: 'working', agent: 'Agent: trial', since: '2026-11-14T09:00:00Z', updated: '2026-11-14T10:50:00Z' })
+  const deleted = await readUnattended(world({ extra: [ghost], unresolved: ['ghost/trial'], gone: ['ghost/trial'] }).dollar, 's-orch', NOW)
+  expect(deleted?.unread).toEqual([])
+  expect(deleted?.ended.filter(e => e.line.repo === 'ghost/trial').map(e => [e.line.pr, e.state])).toEqual([[3, 'CLOSED']])
+  expect(deleted?.openKeys).not.toContain('ghost/trial#3')
+  // Unresolved with no NOT_FOUND on the repository's path (a refused token, a cut network): unknown, not closed.
+  const refused = await readUnattended(world({ extra: [ghost], unresolved: ['ghost/trial'] }).dollar, 's-orch', NOW)
+  expect(refused?.unread).toEqual(['ghost/trial'])
+  expect(refused?.ended.filter(e => e.line.repo === 'ghost/trial')).toEqual([])
+  expect(refused?.openKeys).toContain('ghost/trial#3')
 })
 
 test('a pull request whose line names a reviewer since closed is attended while the implementer put on it before still runs', async () => {

@@ -47,12 +47,16 @@ export async function closedDeliveries($: Host<'env' | 'fs'>, orchestration: str
 
 /*
  * Whether a head delivered at `since` may still stand open: false only on a reading of the machine's pull request file
- * made since, whole, that holds no open pull request at that head (merged, closed, or moved on).
+ * made since, whole, that holds no open pull request at that head (merged, closed, or moved on). A head the file holds
+ * is judged by its pull request alone, whatever repository the file reads in part; a head it does not hold may be in a
+ * repository it could not read, which holds it. A repository the forge says is gone is not unread: it holds nothing.
  */
 export async function standsOpen($: Host<'env' | 'fs'>, head: string, since: number): Promise<boolean> {
   const file = await readPrFile($)
-  if (file === undefined || file.error !== undefined || file.unread.length > 0 || !(Date.parse(file.at ?? '') > since)) return true
-  return file.prs.some(pr => pr.state === 'OPEN' && pr.sha === head)
+  if (file === undefined || file.error !== undefined || !(Date.parse(file.at ?? '') > since)) return true
+  const at = file.prs.filter(pr => pr.sha === head)
+  if (at.length === 0) return file.unread.length > 0
+  return at.some(pr => pr.state === 'OPEN')
 }
 
 export async function forgetClosed($: Host<'env' | 'fs' | 'process'>, session: string): Promise<void> {

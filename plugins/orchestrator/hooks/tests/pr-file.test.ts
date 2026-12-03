@@ -5,7 +5,7 @@
 import { expect, test } from 'claude-code/testing'
 import { changeLines, LOG_KEPT, parsePrAnswer, prQuery, refreshPrFile, reposToRead, trackedPrs, withEnded, withLogLines } from '../pr-file.ts'
 import {
-  ENDED_KEPT_MS, isFresh, READING_KEPT_MS, parsePrFile, prFilePath, prLogPath, prsOfRepo, prWantedPath, PR_FILE_INTERVAL_MS, repoOfOrigin, wantedRepos, withWanted, type FilePr, type PrFile,
+  ENDED_KEPT_MS, isFresh, READING_KEPT_MS, parsePrFile, prFilePath, prLogPath, prsOfRepo, prWantedPath, repoGone, PR_FILE_INTERVAL_MS, repoOfOrigin, wantedRepos, withWanted, type FilePr, type PrFile,
 } from '../pr-file-format.ts'
 import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
 import { hostOf } from '../../core/capture.ts'
@@ -101,6 +101,36 @@ test('the answer keeps every open pull request, the last ones ended, every recor
 
 const pr = (n: number, state: FilePr['state'], more: Partial<FilePr> = {}): FilePr =>
   ({ repo: 'acme/app', pr: n, state, draft: false, head: `b${n}`, sha: 's', author: 'me', createdAt: null, labels: [], mergeable: null, fork: null, ...more })
+
+test('only a repository the forge answers NOT_FOUND on its own path is gone, its recorded pull requests closed; every other failure leaves it unread', () => {
+  const tracked = new Map([['acme/app', [8]], ['acme/lib', [3, 4]]])
+  const answer = (error: object | undefined) => parsePrAnswer(tracked, JSON.stringify({ data: { viewer: { login: 'me' }, r0: { open: { nodes: [] } }, r1: null }, ...(error === undefined ? {} : { errors: [error] }) }))
+  const missing = { type: 'NOT_FOUND', path: ['r1'], message: "Could not resolve to a Repository with the name 'acme/lib'." }
+  const gone = answer(missing)
+  expect([gone?.gone, gone?.unread, gone?.repos]).toEqual([['acme/lib'], [], ['acme/app']])
+  expect(gone?.prs.map(p => [p.repo, p.pr, p.state])).toEqual([['acme/lib', 3, 'CLOSED'], ['acme/lib', 4, 'CLOSED']])
+  for (const other of [undefined, { ...missing, path: undefined }, { ...missing, path: ['r0'] }, { ...missing, type: 'FORBIDDEN' }, { ...missing, message: 'Bad credentials' }]) {
+    const read = answer(other)
+    expect([other, read?.gone, read?.unread, read?.prs]).toEqual([other, [], ['acme/lib'], []])
+  }
+})
+
+test('a repository gone is held closed in the file, neither read nor unread, until its lines leave the records', async () => {
+  const forge: Record<string, string | null | undefined> = { 'acme/app': JSON.stringify([{ number: 7 }]), 'acme/lib': undefined }
+  const { dollar, file, files } = world(forge as Record<string, string | null>)
+  const run = dollar.process.run
+  dollar.process.run = async (argv, init) => prQueryRun(argv, repo => forge[repo], { 'acme/app': { 8: 'CLOSED' } }, ['acme/lib']) ?? run(argv, init)
+  await refreshPrFile(dollar, NOW)
+  expect([file()?.repos, file()?.unread, file()?.gone]).toEqual([['acme/app'], [], ['acme/lib']])
+  expect(file()?.prs.filter(p => p.repo === 'acme/lib').map(p => [p.pr, p.state, p.ended])).toEqual([[3, 'CLOSED', '2026-11-17T16:00:00Z']])
+  expect(files.get(prLogPath(STATE))).toBe("2026-11-17T16:00:00Z read in part: gh exited 1: gh: Could not resolve to a Repository with the name 'acme/lib'.\n")
+  // Seen closed once: the stamp holds at the next reading.
+  await refreshPrFile(dollar, NOW + PR_FILE_INTERVAL_MS)
+  expect(file()?.prs.find(p => p.repo === 'acme/lib')?.ended).toBe('2026-11-17T16:00:00Z')
+  expect(repoGone(file(), 'acme/lib', NOW + PR_FILE_INTERVAL_MS)).toBe(true)
+  expect(repoGone(file(), 'acme/lib', NOW + READING_KEPT_MS * 2)).toBe(false)
+  expect(repoGone(file(), 'acme/app', NOW)).toBe(false)
+})
 
 test('the change log says each state change once, one line each, nothing on the first file and no CI', () => {
   const before: PrFile = { v: 1, at: 'x', tried: 'x', viewer: 'me', repos: ['acme/app'], unread: [], prs: [pr(7, 'OPEN', { draft: true, ci: 'pending' } as Partial<FilePr>), pr(8, 'OPEN'), pr(9, 'OPEN'), pr(10, 'CLOSED')] }
