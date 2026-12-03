@@ -1,0 +1,145 @@
+// hooks/tests/op-question-pane.test.ts
+// /questions over a faked $: the pane opens and closes on the command, draws this machine's
+// questions with the other machines' copies and says a machine it does not read; the coordinator's
+// pull keeps those copies; a question left open past the delay is submitted back once to the
+// session that owes it.
+import { expect, test } from 'claude-code/testing'
+import { QUESTIONS_COMMAND, QUESTIONS_PANE, register as registerPane } from '../op-question-pane.ts'
+import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, turnEnded, turnStarted } from '../op-question.ts'
+import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
+import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
+import { logLineOf, lockRun } from './fakes.ts'
+import { capture, hookOf, hostOf } from '../../core/capture.ts'
+import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
+
+type World = Host<Noun>
+
+const HOME = '/tmp/opq-pane-home'
+const ROOT = `${HOME}/.claude/claude-orchestrator`
+const MONTH = `${ROOT}/${OPQ_DIR}/2026-12.jsonl`
+const NOW = Date.parse('2026-12-03T13:00:00Z')
+
+const question = (id: string, over: Partial<OpQuestion> = {}): OpQuestion => ({
+  v: 1, id, at: '2026-12-03T12:00:00.000Z', words: `words of ${id}`, excerpt: null, session: 's-me', name: 'Orch: billing', role: 'orchestrator',
+  orchestration: 'Orch: billing', machine: 'box-1', opened_at: '2026-12-03T12:00:05.000Z', status: 'open', answer: null, withdrawn: null, ...over,
+})
+const lines = (...entries: OpQuestion[]) => entries.map(entry => `${JSON.stringify(entry)}\n`).join('')
+
+function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout: string; stderr: string } = () => ({ exitCode: 0, stdout: '', stderr: '' })) {
+  let now = NOW
+  const submitted: string[] = []
+  const panes = new Set<string>()
+  const dollar = hostOf({
+    plugin: { root: '/plugins/orch' },
+    env: { get: async (key: string) => (key === 'HOME' ? HOME : undefined) },
+    session: { id: async () => 's-me' },
+    clock: { now: async () => now, sleep: async () => undefined, after: () => ({}), every: () => ({ cancel: () => undefined }) },
+    command: { register: async () => undefined },
+    prompt: { submit: async ({ text }: { text: string }) => { submitted.push(text); return {} } },
+    ui: {
+      open: async (pane: { id: string }) => { panes.add(pane.id); return { isPlaced: true as const } },
+      close: async (pane: { id: string }) => { panes.delete(pane.id) },
+      panes: async () => [...panes].map(id => ({ id })),
+      invalidate: () => undefined,
+      scroll: async () => undefined,
+      resolve: () => ({
+        Box: (props: object) => ({ box: props }), Text: (props: object) => ({ text: props }),
+        Button: () => null, Link: () => null,
+      }),
+    },
+    fs: {
+      read: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return files.get(p)! },
+      write: async (p: string, text: string) => { files.set(p, text) },
+      stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { kind: 'file' as const, size: 1, mtimeMs: now } },
+      exists: async (p: string) => files.has(p),
+      list: async () => [],
+    },
+    process: {
+      run: async (argv: readonly string[]) => {
+        if (logLineOf(argv) !== null) return { exitCode: 0, stdout: '', stderr: '' }
+        const lock = lockRun(argv, files)
+        if (lock !== null) return lock
+        if (argv[0] === '/usr/bin/ssh') return ssh()
+        if (argv[0] === 'mv') { files.set(argv.at(-1)!, files.get(argv.at(-2)!)!); files.delete(argv.at(-2)!) }
+        if (argv[0] === 'rm') for (const p of argv.slice(2)) files.delete(p)
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    },
+  })
+  return { dollar, submitted, panes, at: (ms: number) => { now = ms } }
+}
+
+const machines = JSON.stringify({ version: 1, machines: { izno: 'izno', mini: 'mini' } })
+
+test('/questions opens the pane and closes it, and draws the thread of every machine, the unanswered at its foot and an unreachable machine on a line', async () => {
+  const files = new Map<string, string>([
+    [MONTH, lines(
+      question('oq-b-1', { status: 'answered', at: '2026-12-03T12:30:00.000Z', answer: { text: 'forty lines', at: '2026-12-03T12:31:00.000Z', from: 'text' } }),
+      question('oq-w-1', { status: 'withdrawn', withdrawn: { reason: 'an order', at: '2026-12-03T12:01:00.000Z' } }),
+    )],
+    [`${ROOT}/remote-machines.json`, machines],
+    [`${ROOT}/${OPQ_DIR}/remote/izno.json`, JSON.stringify({ at: new Date(NOW).toISOString(), cause: null, lines: [JSON.stringify(question('oq-r-1', { machine: 'IznoServer', name: 'Orch: far' }))] })],
+    [`${ROOT}/${OPQ_DIR}/remote/mini.json`, JSON.stringify({ at: new Date(NOW).toISOString(), cause: 'exit 255: no route', lines: [] })],
+  ])
+  const { dollar, panes } = world(files)
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const next = async (x: unknown) => x
+  await hookOf(hooks, 'session.start', {}).handler(dollar, { cwd: '/w' }, next as Next<Events['session.start']>)
+  const run = () => hookOf(hooks, 'command.run', { command: QUESTIONS_COMMAND }).handler(dollar, { command: QUESTIONS_COMMAND, args: '' }, next as Next<Events['command.run']>)
+  await run()
+  expect([...panes]).toEqual([QUESTIONS_PANE])
+  const drawn = JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, next as Next<Events['ui.render']>))
+  expect(drawn.indexOf('words of oq-r-1')).toBeGreaterThan(-1)
+  expect(drawn.indexOf('words of oq-r-1')).toBeLessThan(drawn.indexOf('words of oq-b-1'))
+  expect(drawn).toContain('forty lines')
+  expect(drawn).not.toContain('oq-w-1')
+  expect(drawn).toContain('Unanswered (1)')
+  expect(drawn).toContain('Orch: far · IznoServer: words of oq-r-1')
+  expect(drawn).toContain('mini: unreachable')
+  expect(drawn).toContain('exit 255: no route')
+  expect(drawn).not.toContain('izno: ')
+  await run()
+  expect([...panes]).toEqual([])
+})
+
+test('the coordinator\'s pull keeps each machine\'s questions, and keeps them with the cause when the machine no longer answers', async () => {
+  forgetPulls()
+  const files = new Map<string, string>([[`${ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { izno: 'izno' } })]])
+  const line = JSON.stringify(question('oq-r-1'))
+  let answer = { exitCode: 0, stdout: `@root /home/far\n@opq-read\n@opq ${line}\n`, stderr: '' }
+  const { dollar } = world(files, () => answer)
+  const copy = () => parseRemoteCopy(files.get(`${ROOT}/${OPQ_DIR}/remote/izno.json`) ?? '')
+  await pullRemoteAsked(dollar, NOW)
+  expect(PULL_COMMAND).toContain(`"$p"/${OPQ_DIR}/*.jsonl`)
+  expect(copy()).toEqual({ at: new Date(NOW).toISOString(), cause: null, lines: [line] })
+  answer = { exitCode: 255, stdout: '', stderr: 'ssh: no route to host' }
+  await pullRemoteAsked(dollar, NOW + PULL_EVERY_MS)
+  expect(copy()).toEqual({ at: new Date(NOW + PULL_EVERY_MS).toISOString(), cause: 'exit 255: ssh: no route to host', lines: [line] })
+})
+
+test('a question open past the delay is submitted back once, with his words, to the session that owes it, between its turns', async () => {
+  forgetOpQuestions()
+  const asked = Date.parse('2026-12-03T12:00:00.000Z')
+  const files = new Map<string, string>([[MONTH, lines(
+    question('oq-a-1'),
+    question('oq-o-1', { session: 's-other', name: 'Orch: other' }),
+    question('oq-d-1', { status: 'answered', answer: { text: 'yes', at: '2026-12-03T12:01:00.000Z', from: 'text' } }),
+  )]])
+  const { dollar, submitted, at } = world(files)
+  at(asked + OPQ_NUDGE_AFTER_MS - 1)
+  await nudgeOverdue(dollar)
+  expect(submitted).toEqual([])
+  at(asked + OPQ_NUDGE_AFTER_MS)
+  turnStarted('s-me', 't1')
+  await nudgeOverdue(dollar)
+  expect(submitted).toEqual([])
+  turnEnded('s-me', 't1')
+  await nudgeOverdue(dollar)
+  await nudgeOverdue(dollar)
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]).toContain('oq-a-1')
+  expect(submitted[0]).toContain('« words of oq-a-1 »')
+  expect(submitted[0]).not.toContain('oq-o-1')
+  expect(submitted[0]).not.toContain('oq-d-1')
+  expect(opQuestionsOf(files.get(MONTH)).map(entry => entry.nudged_at)).toEqual([new Date(asked + OPQ_NUDGE_AFTER_MS).toISOString(), undefined, undefined])
+})

@@ -19,6 +19,7 @@ import { ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
+import { OPQ_DIR, parseRemoteCopy, remoteCopyFile } from './op-question-format.ts'
 import { parseAsked, type Asked } from './question.ts'
 import { readdressReplica, receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseLeftShown, parseLeftWorkers, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey, SHOWN_LEFT_DIR, WORKERS_LEFT_DIR } from './remote-row.ts'
@@ -74,13 +75,20 @@ const ENTRY_LINE = '@entry '
 export const LINES_LEFT_DIR = 'left-lines'
 const LINE_LINE = '@line '
 const LEFT_NAME = /^[A-Za-z0-9._-]+\.line$/
+// The head of a line of the operator's questions store there (op-question-format.ts): the lines of
+// its two latest month files, the last OPQ_LINES of each, kept here for the questions pane.
+const OPQ_LINE = '@opq '
+// Said for each root before them: the read looked there, with no line when none is there.
+const OPQ_MARK = '@opq-read'
+const OPQ_LINES = 50
 
 /*
  * The read run on the owner's machine: each module root of the user's config directories once (two
  * config directories may share one through a link), its data root where its data-root file names
  * one, then a line `@root <path>`, each round object on a line of its own, and each row left there
  * on a line headed ROW_LINE, each entry left there on a line headed ENTRY_LINE, and each line left
- * there headed LINE_LINE and its file's name.
+ * there headed LINE_LINE and its file's name, and the latest lines of its questions store headed
+ * OPQ_LINE, last: an output the host cuts loses them before a round object.
  */
 export const PULL_COMMAND = [
   'seen=;',
@@ -98,6 +106,8 @@ export const PULL_COMMAND = [
   `for f in "$p"/${WORKERS_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${WORKERS_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${ENTRIES_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ENTRY_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${LINES_LEFT_DIR}/*${INBOX_SUFFIX}; do [ -f "$f" ] && { printf '${LINE_LINE}%s ' "\${f##*/}"; cat "$f"; echo; }; done;`,
+  `echo '${OPQ_MARK}';`,
+  `ls "$p"/${OPQ_DIR}/*.jsonl 2>/dev/null | tail -n 2 | while IFS= read -r f; do tail -n ${OPQ_LINES} "$f" | sed 's/^/${OPQ_LINE}/'; done;`,
   'done; true',
 ].join(' ')
 
@@ -122,9 +132,9 @@ export function inboxScript(root: string, name: string, line: string, sub = INBO
 // with the root it was read under, and how many lines under a root were no object (a file being written, or no JSON).
 type Read = { root: string; object: Record<string, unknown> }
 type Left = { root: string; name: string; text: string }
-export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; shown: Read[]; workers: Read[]; entries: Read[]; lines: Left[]; unreadable: number }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; shown: Read[]; workers: Read[]; entries: Read[]; lines: Left[]; opq: string[] | null; unreadable: number }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], rows: [], shown: [], workers: [], entries: [], lines: [], unreadable: 0 }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], shown: [], workers: [], entries: [], lines: [], opq: null, unreadable: 0 }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (line.startsWith('@root /')) {
@@ -133,6 +143,14 @@ export function pulledObjects(stdout: string): Pulled {
       continue
     }
     if (root === null || line.trim() === '') continue
+    if (line === OPQ_MARK) {
+      pulled.opq ??= []
+      continue
+    }
+    if (line.startsWith(OPQ_LINE)) {
+      pulled.opq?.push(line.slice(OPQ_LINE.length))
+      continue
+    }
     if (line.startsWith(LINE_LINE)) {
       const [name = '', ...text] = line.slice(LINE_LINE.length).split(' ')
       if (LEFT_NAME.test(name) && text.join(' ').trim() !== '') pulled.lines.push({ root, name, text: text.join(' ').trim() })
@@ -215,6 +233,18 @@ async function readRound($: Host<'process'>, dest: string): Promise<{ stdout: st
   return { stdout: String(run.stdout ?? '') }
 }
 
+// The machine's questions as read at `now`, kept for the questions pane; a read that failed
+// (`lines` null) keeps those of the last that did, and says why.
+async function keepQuestions($: Pulling, machine: string, now: number, cause: string | null, lines: readonly string[] | null): Promise<void> {
+  try {
+    const path = remoteCopyFile(await dataDir($), machine)
+    const held = lines ?? parseRemoteCopy(await $.fs.read(path).then(String, () => ''))?.lines ?? []
+    await writeAtomic($, path, JSON.stringify({ at: new Date(now).toISOString(), cause, lines: held }) + '\n')
+  } catch (err) {
+    await logLine($, 'question', `the questions of ${machine} were not kept: ${messageOf(err)}`)
+  }
+}
+
 // The roots each question of a machine was read under, by its id, and each row left there, by its
 // name after ROW_ROOT.
 export const ROW_ROOT = 'row:'
@@ -265,6 +295,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
     pulls.wait.set(machine, wait)
     pulls.next.set(machine, now + wait)
     await sayOnChange($, machine, read.cause, `the round of ${machine} could not be read over ssh (${read.cause}): read again later`)
+    await keepQuestions($, machine, now, read.cause, null)
     return
   }
   pulls.wait.delete(machine)
@@ -272,10 +303,12 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   const pulled = pulledObjects(read.stdout)
   if (pulled.roots.length === 0) {
     await sayOnChange($, machine, 'no root', `the round of ${machine} was read over ssh, but no module root is there (no ~/.claude*/claude-orchestrator)`)
+    await keepQuestions($, machine, now, 'no module root there', null)
     return
   }
   await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
   rememberRoots(machine, pulled)
+  if (pulled.opq !== null) await keepQuestions($, machine, now, null, pulled.opq)
   await keepRows($, machine, pulled.rows, pulled.shown, pulled.workers, now)
   await takeLines($, machine, dest, pulled.lines, signal)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
