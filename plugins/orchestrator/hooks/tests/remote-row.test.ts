@@ -842,7 +842,7 @@ test('past its cap the workers file drops the last workers, the ones waiting on 
   expect(parseLeftWorkers(JSON.parse(leftWorkersText('Orch: belt', workers)))).not.toBeNull()
 })
 
-// Review of claude-plugins#829, round 1: the guards and the cap of the workers carried were pinned by no test.
+// Review of row 722, round 1: the guards and the cap of the workers carried were pinned by no test.
 test('the workers of an orchestrator whose row is gone, stale or from another machine are drawn nowhere', () => {
   const now = Date.now()
   const workers: RemoteWorker[] = [{ name: 'Impl: stuck', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }]

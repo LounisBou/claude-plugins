@@ -1665,7 +1665,7 @@ test('a worker that works says nothing of what the others of its orchestrator wa
   expect(left.workers).toEqual([{ name: 'Impl: stuck', wait: { since, blocks: 'permission dialog: Bash ls' } }])
 })
 
-// Review of claude-plugins#829, round 1: the workers file follows a worker whose state changes while its orchestrator takes no
+// Review of row 722, round 1: the workers file follows a worker whose state changes while its orchestrator takes no
 // turn, and goes with the orchestrator's session.
 async function oneWorkerOnADialog() {
   const world = acrossAccounts()
