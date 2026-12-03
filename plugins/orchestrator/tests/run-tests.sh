@@ -11438,6 +11438,29 @@ check "a --no-tab orchestrator gets its tab from the graphic session, armed; wit
 check "a --no-tab tab is made by AppleScript where the app answers it, and a silent open says why" \
   "/dev/ttys950#as /bin/sh attach|arm /dev/ttys950#|1" \
   "$(notab_tab script)|$(notab_tab silent | grep -c 'iTerm opened no tab in 1s: a confirmation of iTerm2 may wait on this machine.s screen')"
+# Seen 2026-12-03: a trial's `spawn --wake --no-tab` opened a tab on the operator's screen, by a
+# job of the graphic session that no stand-in of the trial reached. The app and launchctl are
+# stand-ins here that record what reaches them, so nothing does even without the refusal.
+check "a test run opens no --no-tab tab, by AppleScript or by a job of the graphic session" \
+  "1|died|[]" \
+  "$(env -u ORCHESTRATOR_OSASCRIPT ORCHESTRATOR_STATE_DIR="$OUTSTATE" ORCHESTRATOR_SPAWN_TIMEOUT=1 "$py" -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import subprocess, iterm_agent as m
+reached = []
+def app(script, timeout=None):
+    if 'create tab' in script:
+        reached.append('applescript')
+    return 'ok', '3.5'
+def run(argv, **kw):
+    reached.append(argv[0])
+    return subprocess.CompletedProcess(argv, 1, '', 'stand-in')
+m.osascript_run, m.subprocess.run = app, run
+m.kill_home = lambda socket: True
+try:
+    m.graphic_home_tab('orch-suite', 'Orch: woken', 'spawn')
+except SystemExit:
+    print('died')
+print(reached)" "$ROOT/skills/iterm-agents/scripts" 2>"$WORK/notab-refused" | { out=$(cat); printf '%s|%s' "$(grep -c 'refused: ORCHESTRATOR_TEST_TMUX_ROOT is set' "$WORK/notab-refused")" "$(printf '%s' "$out" | tr '\n' '|')"; })"
 check "a screen's cells never written (NUL) read as spaces, so a grep of it is never binary" "a  b|" \
   "$("$py" -c "import sys; sys.path.insert(0, sys.argv[1]); import iterm_agent as m; print('|'.join(m.screen_lines(['a\0 b\0\0', '\0'])))" "$ROOT/skills/iterm-agents/scripts")"
 out=$(ORCHESTRATOR_DRY_RUN=1 outside "$OUTORCH")

@@ -1759,6 +1759,9 @@ def as_spawn(command):
     # A new window has no tab to go back to. The re-selection is guarded: the agent's tab
     # already runs, so the operator's tab closing meanwhile must not fail the spawn.
     # The script says « window » before the tty of a window it made.
+    # The system's osascript reaches the app; a test's stand-in (ORCHESTRATOR_OSASCRIPT) does not.
+    if os.environ.get(TEST_TMUX_ROOT) and OSASCRIPT == "/usr/bin/osascript":
+        raise Unreachable(TEST_TAB_REFUSAL)
     with front_kept() as kept:
         said = as_run('''
         tell application "iTerm2"
@@ -3586,6 +3589,9 @@ TMUX_BIN = os.environ.get("ORCHESTRATOR_TMUX") or "tmux"
 # Set by the test scripts (tests/e2e-host.sh) to the one directory their tmux sockets live in,
 # never by a launch.
 TEST_TMUX_ROOT = "ORCHESTRATOR_TEST_TMUX_ROOT"
+# A test run opens no tab: one opened by the app or by the graphic session is outside its
+# environment, on the operator's screen.
+TEST_TAB_REFUSAL = "refused: %s is set, and a test run opens no tab on the screen" % TEST_TMUX_ROOT
 # What a test hands the launcher and no launch does: its stand-ins, and the mark node's test
 # runner sets. Any one says a test drives this process, whether or not it took a tmux directory.
 # ORCHESTRATOR_DRY_RUN is not one: a launch is dry-run by hand too.
@@ -4317,7 +4323,10 @@ def graphic_job(name, argv, env, ready, wait):
     """Run `argv` once as a launchd job of this user's graphic session, then remove the job:
     what a launch over ssh cannot do from the ssh session (read the keychain, open a tab of the
     app). `ready` is polled for `wait` seconds. `(ready, what the job wrote)`; a TmuxError when
-    no job can start there, nobody being logged in at the machine's screen."""
+    no job can start there, nobody being logged in at the machine's screen. A tab's job is refused
+    in a test run (TEST_TAB_REFUSAL)."""
+    if name.startswith("tab.") and os.environ.get(TEST_TMUX_ROOT):
+        raise TmuxError(TEST_TAB_REFUSAL)
     import plistlib
     domain = "gui/%d" % os.getuid()
     label = "orchestrator.%s" % name
