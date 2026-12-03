@@ -157,6 +157,26 @@ test("an agent's command that climbs out of /tmp is refused before the dialog it
   expect(String(fieldsOf(given)?.['reason'])).toContain('write the real path')
 })
 
+test("a /tmp/../ that is only data in an agent's command is not a path: the host's ask stands", async () => {
+  const verdict = { decision: 'ask', reason: 'cp outside the allowed directories' }
+  const data = [
+    'cat > notes.md <<EOF\n/tmp/../private/tmp/x\nEOF',
+    'git commit -m "fix: the guard reads /tmp/../ as a path in data"',
+    'echo "/tmp/../private/tmp/x"',
+    "printf '%s\\n' 'a sentence with /tmp/../ inside' > out.txt",
+  ]
+  for (const command of data) {
+    expect(await answer(fake().parts, verdict, { ...CHECK, input: { command } }), command).toBe(verdict)
+  }
+})
+
+test("a /tmp/../ path a command opens or writes is refused, quoted or redirected", async () => {
+  for (const command of ['rm -f "/tmp/../private/tmp/x"', 'cat secret > /tmp/../private/tmp/x', 'bash -c "cp a /tmp/../private/tmp/b"']) {
+    const given = await answer(fake().parts, { decision: 'ask', reason: 'cp outside the allowed directories' }, { ...CHECK, input: { command } })
+    expect(fieldsOf(given)?.['decision'], command).toBe('deny')
+  }
+})
+
 test("a subagent's call in an agent's session, a lens's, is refused the same", async () => {
   const given = await answer(fake().parts, { decision: 'ask', reason: UNCHECKED_SCRIPT }, { ...CHECK, agentId: 'a-lens' })
   expect(fieldsOf(given)?.['decision']).toBe('deny')

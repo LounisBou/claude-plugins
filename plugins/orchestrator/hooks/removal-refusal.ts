@@ -5,11 +5,13 @@
 // the permission check's verdict is read, and an ask whose reason is one of that check's becomes a
 // deny, in a session the launcher spawned and named an agent. No verdict is ever loosened, and a
 // check the host rewords, or a session that cannot be read, keeps the host's ask: its dialog. An
-// agent's ask for a command that climbs out of `/tmp` is refused the same, read from the command. The
-// module's one hook on `tool.check` (permission-wait.ts) calls it.
+// agent's ask for a command that names a path climbing out of `/tmp` is refused the same: a word of
+// a command or a redirection's target, never text held as data. The module's one hook on
+// `tool.check` (permission-wait.ts) calls it.
 import { selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
+import { simpleCommands } from '../core/shell.ts'
 import { fieldsOf, messageOf, type Events, type Host, type ToolCheckResult } from './host.ts'
 
 /*
@@ -47,6 +49,26 @@ function firstSentence(reason: string): string {
 // `/tmp` is a link on macOS: `/tmp/..` is `/private`, so such a path lands outside the allowed folders and the host asks.
 const CLIMBS_OUT_OF_TMP = '/tmp/../'
 const CLIMB_REFUSAL = 'write the real path, without `/tmp/..`: `/tmp` is a link to `/private/tmp`, so `/tmp/../private/tmp/…` resolves to `/private/private/tmp/…`, outside the allowed folders. Write `/private/tmp/…`.'
+// The programs whose words are the text they print, not paths they touch.
+const PRINTS = /(^|\/)(echo|printf)$/
+// A redirection straight onto a path that climbs out of `/tmp`: `>`, `>>`, `>|`, `&>`, quoted or not.
+const CLIMB_REDIRECT = /&?>>?\|?\s*["']?\/tmp\/\.\.\//
+
+/**
+ * Whether a command line names a path that climbs out of `/tmp`: a word of a command (a path, one
+ * word with no blank in it, from its own program, not an `echo` or `printf` printing it) or a
+ * redirection's target. Text the line holds as data, a heredoc body or a quoted sentence, is not a
+ * path. A line the shell reader cannot read keeps the plain test: it is refused when it holds the text.
+ */
+export function climbsOutOfTmp(command: string): boolean {
+  if (!command.includes(CLIMBS_OUT_OF_TMP)) return false
+  try {
+    if (CLIMB_REDIRECT.test(command)) return true
+    return simpleCommands(command).some(argv => !PRINTS.test(argv[0] ?? '') && argv.some(word => word.includes(CLIMBS_OUT_OF_TMP) && !/\s/.test(word)))
+  } catch {
+    return true
+  }
+}
 
 /** What the agent reads in place of the dialog: what to do, whether or not its command removes anything. */
 export function refusalOf(reason: string): string {
@@ -71,7 +93,7 @@ async function spawnedAgent($: Reader): Promise<string | null> {
 export async function refuseRemoval($: Reader, e: Events['tool.check'], verdict: unknown): Promise<unknown> {
   try {
     if (e.tool !== 'Bash' || fieldsOf(verdict)?.['decision'] !== 'ask') return verdict
-    const climbs = String(fieldsOf(e.input)?.['command'] ?? '').includes(CLIMBS_OUT_OF_TMP)
+    const climbs = climbsOutOfTmp(String(fieldsOf(e.input)?.['command'] ?? ''))
     const reason = flaggedRemoval(verdict)
     if (reason === null && !climbs) return verdict
     const agent = await spawnedAgent($)
