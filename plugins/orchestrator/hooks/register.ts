@@ -10,6 +10,7 @@ import { register as registerAudit } from './audit.ts'
 import { register as registerAuditorWatch } from './auditor-watch.ts'
 import { register as registerAuditorWake } from './auditor-wake.ts'
 import { register as registerResting } from './resting.ts'
+import { register as registerRedTests } from './red-tests.ts'
 import { register as registerDelivered } from './delivered.ts'
 import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
@@ -53,6 +54,8 @@ export function register(on: On<Mod>): void {
   registerAudit(on)
   // Ahead of every hook that answers a call without its tool (the guards, the module's own tools): a dialog's call ends here whatever answers it.
   registerPermissionWait(on)
+  // Ahead of the question's tool, which answers `ask` itself: the words of a question asked are read as it returns.
+  registerRedTests(on)
   registerGauge(on)
   // Before the guards and the supervision: the turn's end reads the declared wait it hands on.
   registerWait(on)
