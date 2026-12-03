@@ -431,6 +431,15 @@ test('the hold of a closed worker ends with a verdict on its head, or once its p
   expect(await held(prFile('OPEN', GONE.head), [verdict])).toBe(false)
 })
 
+// A delivery with no pull request of its own, from a checkout at an open one's head: no verdict is ever recorded for it.
+test('a closed worker\'s delivery ends once its row is closed since, its head still an open pull request\'s', async () => {
+  const held = async (closed: string, agent = GONE.agent) => !(await call(world({ agents: [], rows: [{ id: 45, state: 'closed', label: 'a row', agent, closed }], files: { ...MARKED(), ...prFile('OPEN', GONE.head) } }).dollar)).ran
+  expect(await held('2026-11-30T17:00:00Z')).toBe(false)
+  // A row closed before the delivery, or another agent's, judges nothing of it.
+  expect(await held('2026-11-30T16:59:59Z')).toBe(true)
+  expect(await held('2026-11-30T18:00:00Z', 'Agent: gone actions')).toBe(true)
+})
+
 test('a closed worker\'s head is judged by its own pull request: another repository unread holds it only when the head is in none the file reads', async () => {
   const held = async (files: Record<string, string>) => !(await call(world({ agents: [], files: { ...MARKED(), ...files } }).dollar)).ran
   const lost = ['ghost/trial']

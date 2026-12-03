@@ -8,9 +8,10 @@
 // judged too by a review verdict the gate recorded there since (core's pr-record.ts), its row written
 // or not: a row takes only a verdict on a head another session posted one on. So the refusal ends
 // with a verdict, a message or the agent's close; the delivery of a session closed on it ends with a
-// verdict, or with its head standing open no longer (closed-delivery.ts). An agent still in the turn
-// that will deliver is not read: only that turn's last text says it delivers, and until then the host's record says `busy`, as for any
-// work. It stops no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
+// verdict, with its agent's row closed since, or with its head standing open no longer
+// (closed-delivery.ts). An agent still in the turn that will deliver is not read: only that turn's
+// last text says it delivers, and until then the host's record says `busy`, as for any work. It stops
+// no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
 // that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
 // Nor does a delivery whose launch script or brief is unread or gone: it may be a review session's.
 import { chainAgents, answerDelivery, parseWaitRecord, readNoted, REFERENCED, selfOf, storeOf, waitKey, type Unread } from './supervision.ts'
@@ -59,8 +60,12 @@ type Delivery = { agent: string; since: number; head?: string | undefined; gone?
 // One commit named twice, in full or short.
 const sameCommit = (a: string, b: string): boolean => a !== '' && (a.startsWith(b) || b.startsWith(a))
 
-/** Whether a record's text dates a verdict for the delivery at its instant or after, to the second the record stamps. */
-export function judgedSince(text: string, { agent, since, head }: Delivery): boolean {
+/**
+ * Whether a record's text judges the delivery at its instant or after, to the second the record stamps: a dated verdict,
+ * or, for a session closed on it, its agent's row closed (a delivery with no pull request takes no verdict).
+ */
+export function judgedSince(text: string, { agent, since, head, gone }: Delivery): boolean {
+  const second = since - (since % 1000)
   return text.split('\n').some(line => {
     let row: Record<string, unknown> | undefined
     try {
@@ -69,9 +74,10 @@ export function judgedSince(text: string, { agent, since, head }: Delivery): boo
       return false
     }
     if (row === undefined || isLedgerMarked(row)) return false
+    if (gone && row['state'] === 'closed' && Date.parse(String(row['closed'])) >= second && isAgent(row['agent'], agent)) return true
     const verdict = fieldsOf(fieldsOf(row['review'])?.['verdict'])
     const at = verdict?.['at']
-    if (typeof at !== 'string' || !(Date.parse(at) >= since - (since % 1000))) return false
+    if (typeof at !== 'string' || !(Date.parse(at) >= second)) return false
     return isAgent(row['agent'], agent) || (head !== undefined && sameCommit(String(verdict?.['head'] ?? '').toLowerCase(), head))
   })
 }
