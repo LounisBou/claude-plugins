@@ -995,6 +995,17 @@ export function tmuxWindow(tty: string): number | undefined {
   }
 }
 
+/** The name of the tmux window a tty is in, as it was given at its making (undefined when tmux cannot tell). */
+export function tmuxWindowName(tty: string): string | undefined {
+  try {
+    const lines = execFileSync('tmux', ['list-panes', '-a', '-F', '#{pane_tty}\t#{window_name}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).split('\n')
+    const found = lines.map(line => line.split('\t')).find(([pane]) => pane === tty)
+    return found === undefined ? undefined : found[1]
+  } catch {
+    return undefined
+  }
+}
+
 /** The launcher's verb that closes the predecessor's place: `takeover` for window 0 of a home session, `close` for a tab. */
 export function closeVerb(tty: string, paneWindow: (tty: string) => number | undefined): { verb: string; where: string } {
   if (tty !== 'none' && paneWindow(tty) === 0) {
