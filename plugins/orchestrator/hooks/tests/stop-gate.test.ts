@@ -20,6 +20,7 @@ import { register as registerRedTests, LIGHT_CI } from '../red-tests.ts'
 import { register as registerWait, ASK_FIRST, Declarations, parseDeclaration } from '../wait.ts'
 import { HELD_DELIVERY } from '../relay.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
+import { prFilePath, PR_FILE_VERSION } from '../../core/pr-file.ts'
 import { journalled, logLineOf, blockOf, prQueryRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Hook, type Host, type Matcher, type Noun, type ProcessRunInit, type ToolSpec } from '../../core/host.ts'
@@ -1144,16 +1145,31 @@ test('a light CI that failed holds the turn end once and the operator wait, unti
   expect((await endTurn(handlers, dollar, devServer)).block).toBeUndefined()
   // Its operator wait stays refused, the refusal saying the way out.
   expect(String((await declare()).result)).toContain('naming acme/app#9 and aaaaaaa')
-  // A question that names the failure lifts the hold.
+  // A question that names the pull request alone keeps the hold; one that names the failure lifts it.
+  await ran('mcp__orchestrator__ask', { question: 'Merge app#9?' }, 'Asked as q-0')
+  expect(String((await declare()).result)).toContain('light CI')
   await ran('mcp__orchestrator__ask', { question: 'Merge app#9 at aaaaaaa over its failed light CI?' }, 'Asked as q-1')
   expect(String((await declare()).result)).not.toContain('light CI')
 
-  // A worker whose own run failed is refused once too.
-  const agent = prWorld([], 0, { forge: { 'acme/app': '[]' }, launchName: 'Agent: nine' })
+  // A worker whose own run failed is refused once too, told a way out it can take: `ask` refuses a worker.
+  const agentFiles: Record<string, string> = {}
+  // Its row names its role: a session with none is walked, and found none is remembered for the tests that follow.
+  const row = JSON.stringify({ role: 'worker', name: 'Agent: nine', repo: 'acme/app', context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })
+  const agent = prWorld([], 0, { forge: { 'acme/app': '[]' }, launchName: 'Agent: nine', sessions: { a1b2c3: row }, files: agentFiles })
   const worker = listing(agent.dollar)
   await hooksOn(observed, 'tool.call').find(h => h.matcher?.['tool'] === LIGHT_CI)?.handler(worker, { tool: LIGHT_CI, action: 'run', pr: 12 } as never, (async () => ({ result: `tests fail at bbbbbbb of acme/app#12: npm test — exit 1; output /tmp/light-ci-12.log; record ${otherDir}/tests.1.light-ci.json` })) as never)
-  expect(String((await endTurn(mounted().handlers, worker)).block)).toContain('/tmp/light-ci-12.log')
+  const told = String((await endTurn(mounted().handlers, worker)).block)
+  expect(told).toContain('/tmp/light-ci-12.log')
+  expect(told).toContain('telling the session that launched you')
+  expect(told).not.toContain('`ask`')
   expect((await endTurn(mounted().handlers, worker)).block).toBeUndefined()
+  // The failure kept is lifted once its pull request is merged or closed: no replay nor new head will come.
+  const waited = async () => String(fieldsIn(await hookOf(waits, 'tool.call', { tool: `mcp__orchestrator__${WAIT_TOOL}` }).handler(worker, { tool: `mcp__orchestrator__${WAIT_TOOL}`, kind: 'operator', blocks: 'the merge' } as never, through as never)).result)
+  expect(await waited()).toContain('telling the session that launched you')
+  for (const state of ['MERGED', 'CLOSED']) {
+    agentFiles[prFilePath(STATE)] = JSON.stringify({ v: PR_FILE_VERSION, at: null, tried: '2026-11-15T09:00:00Z', prs: [{ repo: 'acme/app', pr: 12, state }] })
+    expect(await waited()).not.toContain('light CI')
+  }
 
   // The session that ran it is held too, until the head is replayed green.
   await ran(LIGHT_CI, { action: 'run', pr: 12 }, `tests fail at bbbbbbb of acme/app#12: npm test — exit 1; output /tmp/light-ci-12.log; record ${HOME}/.claude/pr-records/acme/app/${other}/tests.1.light-ci.json`)

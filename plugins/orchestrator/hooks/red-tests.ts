@@ -12,6 +12,8 @@ import { updateOver } from '../core/store-io.ts'
 import { answerText } from './audit-events.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { configDir, dataDir, logLine, prRecordsRoot, storeIo } from './module-io.ts'
+import { readPrFile } from './pr-file.ts'
+import { whoAmI } from './todo.ts'
 import { readOr, type Reading } from './unattended.ts'
 
 export const LIGHT_CI = 'mcp__github__light_ci'
@@ -96,11 +98,13 @@ export async function redTests($: Reads, session: string, reading: Reading | nul
     const red = { repo: pr.repo, pr: pr.pr, head, log }
     if (!found.has(redKey(red))) found.set(redKey(red), red)
   }
+  // A reading's forge holds open pull requests alone: one merged or closed is read in the machine's file.
+  const ended = new Set((await readPrFile($))?.prs.filter(pr => pr.state !== 'OPEN').map(pr => prKey(pr.repo, pr.pr)))
   const held: Red[] = []
   for (const red of found.values()) {
-    if (kept.asked.some(words => names(words, red))) continue
+    if (kept.asked.some(words => names(words, red)) || ended.has(prKey(red.repo, red.pr))) continue
     const forge = reading?.forge.get(prKey(red.repo, red.pr))
-    if (forge !== undefined && (forge.state !== 'OPEN' || (forge.sha !== '' && forge.sha.toLowerCase() !== red.head))) continue
+    if (forge !== undefined && forge.sha !== '' && forge.sha.toLowerCase() !== red.head) continue
     const read = parseReconcile(await readOr($, reconcilePath(await configDir($), red.repo, red.pr)))
     if (read !== undefined && read.head.toLowerCase() !== red.head) continue
     const latest = await latestAt($, red.repo, red.head)
@@ -113,27 +117,31 @@ export async function redTests($: Reads, session: string, reading: Reading | nul
 const named = (found: readonly Red[]): string =>
   found.map(red => `the light CI tests of ${prKey(red.repo, red.pr)} at ${red.head.slice(0, 7)} failed (log: ${red.log})`).join(', ')
 
-const wayOut = (found: readonly Red[]): string =>
-  `Read the log, then replay the light CI green at the head (${LIGHT_CI} run), push a new head, or ask the operator with \`ask\`, `
-  + `naming ${found.map(red => `${prKey(red.repo, red.pr)} and ${red.head.slice(0, 7)}`).join(', ')} with the light CI failure in the question.`
+// `asks`: whether `ask` takes this session's questions (a keeper's); a worker's it refuses.
+const wayOut = (found: readonly Red[], asks: boolean): string =>
+  `Read the log, then replay the light CI green at the head (${LIGHT_CI} run), push a new head, or `
+  + (asks
+    ? `ask the operator with \`ask\`, naming ${found.map(red => `${prKey(red.repo, red.pr)} and ${red.head.slice(0, 7)}`).join(', ')} with the light CI failure in the question.`
+    : 'end your turn, with no operator wait, telling the session that launched you what explains the failure.')
 
 /** What holds the turn's end, once per failure: what the session answers is its explanation for that turn. */
 export async function redBlock($: Held, session: string, reading: Reading | null): Promise<string | null> {
   const { refused } = await keptOf($, session)
   const fresh = (await redTests($, session, reading)).filter(red => !refused.includes(redKey(red)))
   if (fresh.length === 0) return null
+  const asks = await whoAmI($) !== null
   await keep($, session, kept => ({ ...kept, refused: [...kept.refused, ...fresh.map(redKey)] }))
-  return `Do not end this turn: ${named(fresh)}. ${wayOut(fresh)} If none applies, end your turn on what explains the failure: you are held here once.`
+  return `Do not end this turn: ${named(fresh)}. ${wayOut(fresh, asks)} If none applies, end your turn on what explains the failure: you are held here once.`
 }
 
 /** What refuses an operator wait; null when no failure holds. */
-export async function redRefusal($: Reads & Host<'session'>, reading: Reading | null): Promise<string | null> {
+export async function redRefusal($: Held, reading: Reading | null): Promise<string | null> {
   const found = await redTests($, await $.session.id(), reading)
-  return found.length === 0 ? null : `An operator wait cannot pass over it: ${named(found)}. ${wayOut(found)}`
+  return found.length === 0 ? null : `An operator wait cannot pass over it: ${named(found)}. ${wayOut(found, await whoAmI($) !== null)}`
 }
 
 /** The line the tick wakes the orchestrator with, once per head. */
-export const redLine = (red: Red): string => `[module] ${named([red])}. ${wayOut([red])}`
+export const redLine = (red: Red): string => `[module] ${named([red])}. ${wayOut([red], true)}`
 
 // A failed run's answer (github's light_ci.py), its output and its record named: the record's directory is the full head.
 const FAILED = /^tests fail at [0-9a-f]{7} of ([^\s#]+)#([0-9]+): [^\n]*; output ([^;\n]+); record ([^\n]+)/
