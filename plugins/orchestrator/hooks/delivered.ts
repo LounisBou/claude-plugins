@@ -7,9 +7,12 @@
 // closed here only once a review is recorded at the head it delivered, by any session, since it started: read on disk,
 // it also closes one whose close owed at the verdict (review-close.ts) was never owed, or lost at a reload. Its
 // delivery stands through a later turn that declared no wait (its verdict recorded when asked); a worker's does not.
+// A review session that recorded its own verdict on the pull request of its brief needs none of that: once it rests and a
+// turn's end was sent to its orchestrator after the verdict, it is closed, whatever its status line, the repository its
+// store row names or the head it delivered. Without a verdict of its own, only its delivery closes it.
 import { launcherOf } from '../core/orchestration.ts'
 import { roleOf } from '../core/names.ts'
-import { parsePrRecord } from '../core/pr-record.ts'
+import { parsePrRecord, type PrRecord } from '../core/pr-record.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { closeAgent, closeFacts, cwdOf, startedOf } from './close-agent.ts'
 import { forgetClosed, keepClosed } from './closed-delivery.ts'
@@ -20,9 +23,10 @@ import { HELD_DELIVERY, isDeliveryReport } from './relay.ts'
 import { deliveryOf, isPeerOrigin } from './remote-row.ts'
 import { restingSessions, type Resting } from './resting.ts'
 import { readingOfAgent } from './review-close.ts'
+import type { Reading } from './review-reading.ts'
 import { orchestrationOf } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
-import { parseSessionRow, readSuccessor, sessionKey, sessionNameOf, storeOf } from './supervision.ts'
+import { parseSessionRow, parseWaitRecord, readSuccessor, sessionKey, sessionNameOf, storeOf, waitKey } from './supervision.ts'
 import { linesOf, projectRecords, readOr } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
@@ -60,11 +64,26 @@ async function holds($: Held, self: string): Promise<{ name: string; orchestrati
   return name === null || orchestration === null || await readSuccessor($, self) !== null ? null : { name, orchestration }
 }
 
-// Whether the agent's launch brief is a review brief.
-async function reviews($: Held, agent: string): Promise<boolean> {
+// What the agent's launch brief reads, when it is a review brief; null otherwise.
+async function reviewRead($: Held, agent: string): Promise<Reading | null> {
   const prompts = `${await stateDir($)}/prompts`
   const files = (await $.fs.list(prompts).catch((): FsEntry[] => [])).map(entry => entry.name)
-  return await readingOfAgent(agent, prompts, files, path => readOr($, path)) !== null
+  return readingOfAgent(agent, prompts, files, path => readOr($, path))
+}
+
+// The review records of one head's directory; one that does not read is left out.
+async function reviewsIn($: Held, dir: string): Promise<PrRecord[]> {
+  const found: PrRecord[] = []
+  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (!entry.name.startsWith('review.')) continue
+    try {
+      const record = parsePrRecord(JSON.parse(await readOr($, `${dir}/${entry.name}`)))
+      if (record !== undefined) found.push(record)
+    } catch {
+      continue
+    }
+  }
+  return found
 }
 
 // Whether github's records hold a review at the head, written since the session started (an older one is an earlier
@@ -74,21 +93,37 @@ async function reviewedSince($: Held, session: string, head: string): Promise<bo
   const started = await startedOf($, session)
   if (!row?.repo || started === undefined) return false
   const dir = `${await prRecordsRoot($, row.config || await configDir($))}/${row.repo.toLowerCase()}/${head}`
-  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
-    if (!entry.name.startsWith('review.')) continue
-    try {
-      if (Date.parse(parsePrRecord(JSON.parse(await readOr($, `${dir}/${entry.name}`)))?.at ?? '') > started) return true
-    } catch {
-      continue
+  return (await reviewsIn($, dir)).some(record => Date.parse(record.at) > started)
+}
+
+// The head the review session recorded its own verdict at since it started, once a turn's end was sent after it (the wait
+// file's `relayed_at`: the relay writes it when the send is delivered, a status line's wait written before drops it), so
+// its last words are never lost; null otherwise. The brief names the repository, under any owner, and the pull request,
+// not the head: a round may be recorded at a head pushed after the brief.
+async function ownVerdict($: Held, one: Resting, read: Reading): Promise<string | null> {
+  const relayedAt = Date.parse(parseWaitRecord(await readOr($, `${await storeOf($)}/${waitKey(one.session)}`))?.relayed_at ?? '')
+  const started = await startedOf($, one.session)
+  if (Number.isNaN(relayedAt) || started === undefined) return null
+  const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(one.session)}`))
+  const root = await prRecordsRoot($, row?.config || await configDir($))
+  for (const owner of await $.fs.list(root).catch((): FsEntry[] => [])) {
+    const repo = `${root}/${owner.name}/${read.project.toLowerCase()}`
+    for (const head of await $.fs.list(repo).catch((): FsEntry[] => [])) {
+      // A directory untouched since the session started holds no record of its own.
+      const dir = `${repo}/${head.name}`
+      if ((head.mtimeMs ?? (await $.fs.stat(dir)).mtimeMs ?? Infinity) <= started) continue
+      const own = (await reviewsIn($, dir)).some(record => record.session === one.session && record.pr === read.pr
+        && Date.parse(record.at) > started && Date.parse(record.at) < relayedAt)
+      if (own) return head.name
     }
   }
-  return false
+  return null
 }
 
 // Closes one agent on its recorded delivery, when its facts allow it: the line that says it, null when it stays open.
 async function closeOne($: Held, self: string, orchestration: string, one: Resting, delivered: NonNullable<Resting['delivered']>, now: number): Promise<string | null> {
   const records = await linesOf($, await projectRecords($, await dataDir($), self, orchestration), orchestration)
-  // A lapsed delivery's wait no longer says done: the caller has read its review's verdict, which ends it.
+  // A wait that does not say done: the caller has read its review's verdict, which ends it.
   const target = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records, one.session), ended: one.delivered === null }
   const cwd = await cwdOf($, one.session)
   const facts = await closeFacts($, target)
@@ -121,12 +156,14 @@ async function say($: Held, self: string, orchestration: string, line: string): 
 // The agents of this session delivered are closed, one failure keeping no other open.
 async function closeDelivered($: Held, self: string, orchestration: string, now: number): Promise<void> {
   for (const one of await restingSessions($, now, 0)) {
-    const delivered = one.delivered ?? one.lapsed
-    if (delivered === null || one.orchestrator?.session !== self) continue
+    if (one.orchestrator?.session !== self) continue
     try {
-      const review = await reviews($, one.name)
-      if (!review && one.delivered === null) continue
-      if (review && !await reviewedSince($, one.session, delivered.head)) {
+      const read = await reviewRead($, one.name)
+      const verdict = read === null ? null : await ownVerdict($, one, read)
+      const delivery = one.delivered ?? one.lapsed
+      const delivered = verdict === null ? delivery : { head: verdict, unanswered: delivery?.unanswered ?? null }
+      if (delivered === null || (read === null && one.delivered === null)) continue
+      if (read !== null && verdict === null && !await reviewedSince($, one.session, delivered.head)) {
         await logLine($, 'delivered', `${one.name} kept open: no review recorded at ${delivered.head} since it started, one recorded there closes it`)
         continue
       }

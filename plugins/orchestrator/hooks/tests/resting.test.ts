@@ -4,6 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import { RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
+import { relayTurnEnd } from '../supervision.ts'
 import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -326,6 +327,45 @@ test('a delivered review is closed on its recorded verdict though a later turn e
     JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
   await deliveredPass(dollar, NOW)
   expect(closed()).toEqual(['/dev/ttys002'])
+})
+
+// Review: 866 c, 867 and 867 c, 2026-12-03: each recorded its own verdict and stayed open (no status line, no repository
+// on its row, no delivered head, a verdict at a head pushed after its brief).
+test('a review session whose own verdict is recorded is closed once a turn after it is sent, with no status line, row repository or delivered head', async () => {
+  const { dollar, files, closed } = world()
+  chainOf(files, 'ttys002', 'ttys005', 'ttys006', 'ttys008', 'ttys010', 'ttys012')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `bbbbbbb`, base main\n')
+  for (const [session, launch, pid] of [['s-mine', 'Work--mine', '502'], ['s-lost', 'Agent--lost', '505'], ['s-done', 'Work--done', '506'], ['s-fresh', 'Work--fresh', '510'], ['s-dated', 'Work--dated', '508'], ['s-bounded', 'Work--bounded', '512']] as const) {
+    files.set(`${DATA}/prompts/launch-${launch}-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+    // s-bounded started after its verdict (10:59): that record is an earlier process's.
+    const startedAt = session === 's-bounded' ? NOW - 30_000 : LONG_AGO
+    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone', startedAt }))
+    // A turn's end sent before the verdicts, or after them for s-lost, s-dated and s-bounded.
+    const sent = session === 's-mine' || session === 's-done' || session === 's-fresh' ? '58:00' : '59:30'
+    files.set(`${DATA}/store/waits/${session}`, JSON.stringify({ name: session, pid, relayed: 'no-status:t0', relayed_at: `2026-12-02T10:${sent}.000Z` }))
+  }
+  const records = `${HOME}/.claude/pr-records`
+  // s-dated's verdict is on another pull request than its brief's.
+  for (const [session, stamp, pr] of [['s-mine', '105900', 7], ['s-lost', '105901', 7], ['s-fresh', '105902', 7], ['s-dated', '105903', 8], ['s-bounded', '105904', 7]] as const) {
+    files.set(`${records}/acme/app/${HEAD}/review.20261202T${stamp}Z.orchestrator.json`,
+      JSON.stringify({ v: 1, repo: 'acme/app', pr, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '', session, at: '2026-12-02T10:59:00Z' }))
+  }
+  // The records' directories, which this world's listing leaves out.
+  const list = dollar.fs.list
+  const dir = (name: string) => [{ name, kind: 'dir' as const, size: 0, isLink: false, mtimeMs: NOW }]
+  dollar.fs.list = async (path: string) => (path === records ? dir('acme') : path === `${records}/acme/app` ? dir(HEAD) : list(path))
+  // The relay itself, after the verdicts: s-mine's turn with no status line is sent, s-lost's status line is refused.
+  // s-done is sent too, with no verdict of its own: another session's stands at its head. s-fresh, its verdict recorded,
+  // has sent nothing since.
+  const relaying = dollar as unknown as Parameters<typeof relayTurnEnd>[0]
+  for (const [session, answer, isDelivered] of [['s-mine', 'The round passes.', true], ['s-lost', 'status: blocked — the gate', false], ['s-done', 'Read.', true]] as const) {
+    Object.assign(relaying.session, { id: async () => session, send: async () => ({ isDelivered }), usage: async () => ({ context: null }), list: async () => [], root: async () => '', cwd: async () => '' })
+    await relayTurnEnd(relaying, answer, `t-${session}`)
+  }
+  dollar.session.id = async () => 's-me'
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(JSON.parse(files.get(MARK)!).head).toBe(HEAD)
 })
 
 test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
