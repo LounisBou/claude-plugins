@@ -4428,6 +4428,18 @@ test('a stacked pull request with neither a tests record nor its checks green is
   expect(seen.pull?.labels).toEqual(['Not Ready'])
 })
 
+test('a light CI run rewrites the reading the reconciler kept at once: no reader holds the head as it stood before its record', async ($, on) => {
+  const READING = '/cfg/pr-reconcile/acme/thing/12.json'
+  const seen = await world($, on, { ...PENDING, stacked: true, tree: LIGHT_CI_ON, lightCi: { exitCode: 0, stdout: 'tests pass', stderr: '', result: 'pass' } })
+  seen.files[READING] = JSON.stringify({
+    v: 1, repo: 'acme/thing', pr: 12, head: HEAD, base: 'feat-a', draft: true, labels: ['Not Ready'], ci: { result: 'PENDING', running: 1, failed: [] },
+    missing: ['tests: no record at 0123456'], at: '2026-11-01T09:00:00.000Z', fingerprint: 'before the record',
+  })
+  await $.tool.call({ tool: 'mcp__github__light_ci', action: 'run', pr: 12, repo: 'acme/thing' })
+  const written = seen.writes.filter((write) => write.path.startsWith(READING)).map((write) => JSON.parse(write.text))
+  expect(written.map((reading) => [reading.head, reading.missing, reading.labels, reading.fingerprint])).toEqual([[HEAD, [], ['Ready'], '']])
+})
+
 test('a stacked pull request is ready on its review and the light CI\'s tests passed at its head, CI still pending', async ($, on) => {
   const seen = await world($, on, { ...PENDING, stacked: true, tree: LIGHT_CI_ON, records: { ...FOUR, ...Object.fromEntries([record('tests', 'pass', '2026-11-01T10:00:00Z', { producer: 'light-ci' })]) } })
   const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
