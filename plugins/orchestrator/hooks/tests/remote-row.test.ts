@@ -8,7 +8,7 @@ import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
   ROW_MARKER, ROW_REFRESH_MS, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
-  prsInFlight, type RemoteRow,
+  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, withRemoteWorkers, type RemoteWorker, type RemoteRow,
 } from '../remote-row.ts'
 import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
@@ -796,3 +796,94 @@ test('an account of the wrong shape, or an agent count that is no whole number, 
   expect(parseRemoteRow(rowText(remote({ account: 'plan 2', agents: -1 })))).toBeNull()
 })
 
+
+// Row 722: what the workers of an orchestrator show, carried beside its row.
+const SINCE = '2026-12-02T15:26:00.000Z'
+const agentRow = (over: Partial<SessionRow> = {}): SessionRow => ({
+  role: 'worker', name: 'Impl: a', repo: null, context_percent: 5, context_tokens: 1, window: 100, model: '', busy: false, updated_at: SINCE, ...over,
+})
+
+test('the workers carried are those that wait on the operator, wrote a question in prose, or wait on something while nobody works; the others are left out', () => {
+  const workers = workersOf([
+    { name: 'Impl: quiet', row: agentRow() },
+    { name: 'Impl: idle', row: agentRow({ awaits: { since: SINCE, on: 'Run the suite', until: null } }) },
+    { name: 'Impl: asks', row: agentRow({ prose: [{ at: SINCE, text: 'Which branch ?' }] }) },
+    { name: 'Impl: dialog', row: agentRow({ waiting: 'operator', waiting_since: SINCE, blocks: 'permission dialog: Bash ls' }) },
+    { name: 'Impl: unsaid', row: agentRow({ awaits: { since: SINCE, on: null, until: null } }) },
+    { name: 'Impl: unmeasured', row: null },
+  ], true)
+  expect(workers.map(one => one.name)).toEqual(['Impl: dialog', 'Impl: asks', 'Impl: idle'])
+  expect(workers[0]).toEqual({ name: 'Impl: dialog', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } })
+  // One of the agents works: what the others wait on is no standstill, and the rest is still said.
+  expect(workersOf([{ name: 'Impl: idle', row: agentRow({ awaits: { since: SINCE, on: 'Run the suite', until: null } }) }], false)).toEqual([])
+})
+
+test('the workers file is read back whole, and refused when it holds more than it says or what no worker shows', () => {
+  const workers = workersOf([{ name: 'Impl: dialog', row: agentRow({ waiting: 'operator', waiting_since: SINCE, blocks: 'a\nb' }) }, { name: 'Impl: asks', row: agentRow({ prose: [{ at: SINCE, text: 'Which ?' }] }) }], true)
+  const file = JSON.parse(leftWorkersText('Orch: belt', workers)) as Record<string, unknown>
+  expect(parseLeftWorkers(file)).toEqual({ name: 'Orch: belt', workers })
+  // A control character is a space: the receiver refuses one.
+  expect(JSON.stringify(workers)).not.toMatch(/\\n/)
+  expect(parseLeftWorkers({ ...file, extra: 1 })).toBeNull()
+  expect(parseLeftWorkers({ ...file, name: 'someone' })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [{ name: 'Impl: nothing' }] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [{ name: 'Impl: x', wait: { since: 'never', blocks: '' } }] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: [{ name: 'Impl: x', prose: [{ at: SINCE, text: '' }] }] })).toBeNull()
+  expect(parseLeftWorkers({ ...file, workers: Array.from({ length: 13 }, (_, n) => ({ name: `Impl: w${n}`, wait: { since: null, blocks: '' } })) })).toBeNull()
+})
+
+test('past its cap the workers file drops the last workers, the ones waiting on the operator staying', () => {
+  const many = Array.from({ length: 40 }, (_, n) => ({ name: `Impl: w${String(n).padStart(2, '0')}`, row: agentRow({ prose: [1, 2, 3].map(i => ({ at: SINCE, text: `q${i} ${'x'.repeat(230)}` })) }) }))
+  const workers = workersOf([...many, { name: 'Impl: zz dialog', row: agentRow({ waiting: 'operator', blocks: 'permission dialog: Bash ls' }) }], true)
+  expect(workers.length).toBeLessThanOrEqual(12)
+  expect(workers[0]?.name).toBe('Impl: zz dialog')
+  expect(leftWorkersText('Orch: belt', workers).length).toBeLessThanOrEqual(16 * 1024)
+  expect(parseLeftWorkers(JSON.parse(leftWorkersText('Orch: belt', workers)))).not.toBeNull()
+})
+
+// Review of row 722, round 1: the guards and the cap of the workers carried were pinned by no test.
+test('the workers of an orchestrator whose row is gone, stale or from another machine are drawn nowhere', () => {
+  const now = Date.now()
+  const workers: RemoteWorker[] = [{ name: 'Impl: stuck', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }]
+  const live = remote({ name: 'Orch: live', workers })
+  const stale = remote({ name: 'Orch: stale', workers, updated_at: new Date(now - REMOTE_STALE_AFTER_MS - 60000).toISOString() })
+  const rows = withRemote({}, [live, stale], now, REMOTE_STALE_AFTER_MS)
+  // The stale row is no row of the pane (withRemote): nobody under it either.
+  expect(Object.values(withRemoteWorkers(rows, [live, stale])).map(row => row.name)).toEqual(['Orch: live', 'Impl: stuck'])
+  // A row of the same name read from another machine than the one drawn does not carry its workers under the drawn one.
+  const elsewhere = remote({ name: 'Orch: live', machine: 'another-mac', workers: [{ name: 'Impl: elsewhere', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }] })
+  expect(Object.values(withRemoteWorkers(rows, [elsewhere])).map(row => row.name)).toEqual(['Orch: live'])
+})
+
+test('a worker named like a row already in the pane is not drawn twice: the local row wins', () => {
+  const local = JSON.parse(storeRow({ name: 'Impl: stuck', role: 'worker', context_percent: 40 })) as SessionRow
+  const far = remote({ name: 'Orch: live', workers: [{ name: 'Impl: stuck', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }, { name: 'Impl: other', wait: { since: SINCE, blocks: 'permission dialog: Bash ls' } }] })
+  const rows = withRemoteWorkers(withRemote({ 'sessions/x': local }, [far], Date.now(), REMOTE_STALE_AFTER_MS), [far])
+  const named = Object.values(rows).filter(row => row.name === 'Impl: stuck')
+  expect(named.length).toBe(1)
+  expect(named[0]).toBe(local)
+  expect(Object.values(rows).map(row => row.name).sort()).toEqual(['Impl: other', 'Impl: stuck', 'Orch: live'])
+})
+
+// Twelve workers each at the caps of what they show: more than the file may hold.
+const FULL = (n: number) => agentRow({
+  waiting: 'operator', waiting_since: SINCE, blocks: 'b'.repeat(300),
+  prose: [1, 2, 3].map(i => ({ at: SINCE, text: `q${n}${i} ${'t'.repeat(300)}` })),
+  awaits: { since: SINCE, on: 'o'.repeat(300), until: SINCE },
+})
+
+test('the workers file never passes 16 KiB: the sender drops the last workers, and the receiver refuses a file that does', () => {
+  const agents = Array.from({ length: 12 }, (_, n) => ({ name: `Impl: ${'n'.repeat(100)}${String(n).padStart(2, '0')}`, row: FULL(n) }))
+  const kept = workersOf(agents, true)
+  expect(kept.length).toBeGreaterThan(0)
+  expect(kept.length).toBeLessThan(12)
+  expect(leftWorkersText('x'.repeat(120), kept).length).toBeLessThanOrEqual(16 * 1024)
+  expect(parseLeftWorkers(JSON.parse(leftWorkersText('Orch: belt', kept)))).not.toBeNull()
+  // The same twelve, none dropped: an otherwise valid file the receiver refuses whole.
+  const all = Array.from({ length: 12 }, (_, n) => ({ name: agents[n]!.name, wait: { since: SINCE, blocks: 'b'.repeat(200) }, prose: [1, 2, 3].map(() => ({ at: SINCE, text: 't'.repeat(240) })), awaits: { since: SINCE, on: 'o'.repeat(200), until: SINCE } }))
+  const over = JSON.parse(leftWorkersText('Orch: belt', all)) as Record<string, unknown>
+  expect(JSON.stringify(over).length).toBeGreaterThan(16 * 1024)
+  expect(parseLeftWorkers(over)).toBeNull()
+  expect(parseLeftWorkers({ ...over, workers: all.slice(0, 2) })).not.toBeNull()
+})

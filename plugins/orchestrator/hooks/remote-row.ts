@@ -9,7 +9,7 @@
 import { roleOf } from './session-name.ts'
 import { watchNumberOf } from '../core/orchestration.ts'
 import { isTemporary } from '../core/store-io.ts'
-import type { Awaits, ProseQuestion, SessionRow, Shown } from './supervision.ts'
+import type { AgentView, Awaits, ProseQuestion, SessionRow, Shown } from './supervision.ts'
 import { confirmsTakeover, type HeldQuestion, type WaitKind } from './relay.ts'
 
 // The row's fixed head, which its reader checks (parseRemoteRow): nothing a person or a model
@@ -102,6 +102,9 @@ export type RemoteRow = {
   // beside the line (SHOWN_LEFT_DIR) and kept apart from it (REMOTE_SHOWN_DIR): never a field of the line, which
   // a receiver of an earlier release refuses whole once it holds a field it does not know.
   shown?: Shown
+  // What the workers of the session show the pane (RemoteWorker), read from the file the sender leaves beside the line
+  // (WORKERS_LEFT_DIR) and kept apart from it (REMOTE_WORKERS_DIR), for the same reason as `shown`.
+  workers?: readonly RemoteWorker[]
 }
 
 // The ten fields 0.58 and 0.59 sent, still accepted as no repository and no pull request; the twelve that
@@ -170,6 +173,103 @@ function shownShaped(shown: unknown): shown is Shown {
 // A remote row's shown file under the store: `remote-shown/<the name, sanitised>`.
 export function remoteShownKey(name: string): string {
   return `${REMOTE_SHOWN_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+// Where an orchestrator leaves what its workers show the pane, under its data root, one file per name beside its row, and
+// where the coordinator's machine keeps it, in its store: directories an earlier release never reads, as for SHOWN_LEFT_DIR.
+export const WORKERS_LEFT_DIR = 'left-workers'
+export const REMOTE_WORKERS_DIR = 'remote-workers'
+const WORKERS_CAP = 12
+const WORKERS_LINE_CAP = 16 * 1024
+
+// One worker of an orchestrator as its row carries it: its name and what the pane draws of it, from its wait on the
+// operator (a permission dialog), the questions it wrote in prose and what it waits on while its orchestration stands still.
+// A worker that shows none of them is not carried.
+export type RemoteWorker = Shown & { name: string; wait?: { since: string | null; blocks: string } }
+
+// The workers an orchestrator's pane lists, read from its agents (supervision.ts fleetOf), the ones waiting on the operator
+// first, cut to WORKERS_CAP. `standing`: none of its agents works, which alone makes what a worker waits on worth saying.
+export function workersOf(agents: readonly Pick<AgentView, 'name' | 'row'>[], standing: boolean): RemoteWorker[] {
+  const out: RemoteWorker[] = []
+  for (const { name: agentName, row } of agents) {
+    const name = oneLine(agentName ?? row?.name ?? '', NAME_CAP)
+    if (!row || name === '') continue
+    const shown = shownOf({ prose: row.prose ?? [], awaits: standing && row.awaits?.on ? row.awaits : null })
+    const wait = row.waiting === 'operator' ? { since: row.waiting_since ? String(row.waiting_since).slice(0, STAMP_CAP) : null, blocks: cleanBlocks(row.blocks ?? '') } : null
+    if (wait === null && shown === null) continue
+    out.push({ name, ...(wait ? { wait } : {}), ...(shown ?? {}) })
+  }
+  out.sort((a, b) => Number(b.wait !== undefined) - Number(a.wait !== undefined) || a.name.localeCompare(b.name))
+  const kept = out.slice(0, WORKERS_CAP)
+  while (kept.length > 0 && leftWorkersText('x'.repeat(NAME_CAP), kept).length > WORKERS_LINE_CAP) kept.pop()
+  return kept
+}
+
+// The file left for the pull: the orchestrator's name and its workers, one line.
+export function leftWorkersText(name: string, workers: readonly RemoteWorker[]): string {
+  return JSON.stringify({ name, workers }) + '\n'
+}
+
+// What a receiver takes of such a file: an orchestrator's name and at most WORKERS_CAP workers within the caps, nothing
+// else; null for any other.
+export function parseLeftWorkers(object: Record<string, unknown>): { name: string; workers: RemoteWorker[] } | null {
+  const { name, workers } = object
+  if (Object.keys(object).length !== 2 || typeof name !== 'string' || name.length === 0 || name.length > NAME_CAP || roleOf(name) !== 'orchestrator' || /[\u0000-\u001f]/.test(name)) return null
+  if (JSON.stringify(object).length > WORKERS_LINE_CAP || !Array.isArray(workers) || workers.length === 0 || workers.length > WORKERS_CAP || !workers.every(workerShaped)) return null
+  return { name, workers: workers as RemoteWorker[] }
+}
+
+function workerShaped(worker: unknown): worker is RemoteWorker {
+  if (!worker || typeof worker !== 'object' || Array.isArray(worker)) return false
+  const { name, wait, ...shown } = worker as Record<string, unknown>
+  if (typeof name !== 'string' || name.length === 0 || name.length > NAME_CAP || /[\u0000-\u001f]/.test(name)) return false
+  if (wait === undefined && Object.keys(shown).length === 0) return false
+  if (wait !== undefined) {
+    const w = wait as Record<string, unknown> | null
+    if (!w || typeof w !== 'object' || Object.keys(w).length !== 2) return false
+    if (w['since'] !== null && !(typeof w['since'] === 'string' && w['since'].length > 0 && w['since'].length <= STAMP_CAP && Number.isFinite(Date.parse(w['since'])))) return false
+    if (typeof w['blocks'] !== 'string' || w['blocks'].length > BLOCKS_CAP || /[\u0000-\u001f]/.test(w['blocks'])) return false
+  }
+  return Object.keys(shown).length === 0 || shownShaped(shown)
+}
+
+// A remote row's workers file under the store: `remote-workers/<the name, sanitised>`.
+export function remoteWorkersKey(name: string): string {
+  return `${REMOTE_WORKERS_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+// The workers of a remote row as the store rows the pane draws: no measure, so no figure and no age, the account of
+// their orchestrator, and the machine they run on.
+export function workerRows(row: RemoteRow): SessionRow[] {
+  return (row.workers ?? []).map(worker => ({
+    role: 'worker', name: worker.name, repo: null,
+    context_percent: 0, context_tokens: 0, window: 0, model: '', busy: false, updated_at: '',
+    waiting: worker.wait ? 'operator' : null, blocks: worker.wait?.blocks ?? null, waiting_since: worker.wait?.since ?? null,
+    machine: row.machine, account: row.account, agents: 0,
+    ...(worker.prose ? { prose: worker.prose } : {}),
+    ...(worker.awaits ? { awaits: worker.awaits } : {}),
+  }))
+}
+
+// The workers of a remote row as the agents of its orchestrator the standstill lines read (supervision.ts standstillLines).
+export function workerViews(row: RemoteRow): Pick<AgentView, 'name' | 'status' | 'row'>[] {
+  return workerRows(row).map(one => ({ name: one.name, status: null, row: one }))
+}
+
+// The rows with the workers of every remote orchestrator drawn in them added, each under its orchestrator's key; one whose
+// name a row already carries is left out (local wins).
+export function withRemoteWorkers(rows: Record<string, SessionRow>, remote: readonly RemoteRow[]): Record<string, SessionRow> {
+  const names = new Set(Object.values(rows).map(row => row.name))
+  const out = { ...rows }
+  for (const row of remote) {
+    const key = remoteKey(row.name)
+    if (rows[key]?.machine !== row.machine) continue
+    for (const worker of workerRows(row)) {
+      if (names.has(worker.name)) continue
+      out[`${key}/${(worker.name ?? '').replace(/[^A-Za-z0-9._-]/g, '_')}`] = worker
+    }
+  }
+  return out
 }
 
 // A machine label as the pane shows it: the host name's own letters, cut, never empty.
