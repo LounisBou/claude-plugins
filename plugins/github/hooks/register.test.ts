@@ -1745,7 +1745,7 @@ test('a stack that runs CI on every pull request merges bottom-up, each next ret
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 2 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 2, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toBeUndefined()
   expect(walked(runs)).toEqual(['merge 1', 'retarget 2 to main', 'merge 2', 'retarget 3 to main', 'merge 3'])
   expect(String(out.result)).toContain('merged bottom-up')
@@ -1758,7 +1758,7 @@ test('a stack whose stacked pull requests run no CI merges top-down, the bottom 
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toBeUndefined()
   expect(walked(runs)).toEqual(['merge 3', 'merge 2', 'merge 1'])
 })
@@ -1769,7 +1769,7 @@ test('every member meets the ready gate: a red one stops the walk, naming it and
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.isError).toBe(true)
   expect(String(out.result)).toContain('stopped at acme/thing#2')
   expect(String(out.result)).toContain('merged so far: acme/thing#1')
@@ -1783,7 +1783,7 @@ test('a red first member of the walk stops it before any merge, as a deny', asyn
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toContain('stopped at acme/thing#2')
   expect(out.deny).toContain('merged so far: none')
   expect(walked(runs)).toEqual([])
@@ -1799,7 +1799,7 @@ test('a deny rule on one member of the stack stops the walk before any merge', a
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toContain('stopped at acme/thing#3: denied by a rule on pr 3')
   expect(walked(runs)).toEqual([])
 })
@@ -1810,7 +1810,7 @@ test('a retarget the engine refuses stops the walk at that member', async ($, on
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.isError).toBe(true)
   expect(String(out.result)).toContain('stopped at acme/thing#2: it could not be retargeted to main')
   expect(String(out.result)).toContain('merged so far: acme/thing#1')
@@ -1822,7 +1822,7 @@ test('a merge the engine fails stops the walk; each member is pinned to the head
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 3, sha: HEAD.slice(0, 7), method: 'squash' }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 3, sha: HEAD.slice(0, 7), method: 'squash', stack: true }, repo: 'acme/thing' })
   expect(String(out.result)).toContain('stopped at acme/thing#2: error: Head branch was modified')
   expect(String(out.result)).toContain('merged so far: acme/thing#3')
   const merges = runs.filter((r) => r.command === 'pr-merge' && r.args['stack'] !== true)
@@ -1838,7 +1838,7 @@ test('outside auto-merge each merge of the stack is asked once, the named one in
   stubAutoMerge(on, {}, {}, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toBeUndefined()
   expect(asked.length).toBe(2)
   expect(walked(runs)).toEqual(['merge 1', 'retarget 2 to main', 'merge 2'])
@@ -1851,7 +1851,7 @@ test('a deny rule on the retarget of a member stops the walk before any merge', 
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toContain('stopped at acme/thing#2: no retargets')
   expect(walked(runs)).toEqual([])
 })
@@ -1880,6 +1880,19 @@ test('a merge asks the engine for the stack above the pull request alone, the wh
   expect(probes.map((r) => r.args['stack-above'] === true)).toEqual([true, false])
 })
 
+test('a merge without stack merges the named pull request alone and names those open on its head', async ($, on) => {
+  const runs: GhRun[] = []
+  const member = (pr: number, depth: number, base: string) => ({ pr, depth, head: 'feat/' + pr, base })
+  const plan = JSON.stringify({ stack: { order: 'bottom-up', why: '', base: 'main', members: [member(1, 0, 'main'), member(2, 1, 'feat/1'), member(3, 1, 'feat/1'), member(4, 2, 'feat/2')] } })
+  await stubMod(on, runs, [], stackReply(plan), undefined, stackGate)
+  stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
+  await startSession($)
+
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  expect(walked(runs)).toEqual(['merge 1'])
+  expect(String(out.result)).toContain('2 PR reposent sur cette tête : stack: true pour les emporter (acme/thing#2, acme/thing#3)')
+})
+
 test('what the engine said on stderr reading the stack reaches the answer of the walk', async ($, on) => {
   const runs: GhRun[] = []
   const reply = (e: NounEvents['process.run']): ProcessRunResult => {
@@ -1892,7 +1905,7 @@ test('what the engine said on stderr reading the stack reaches the answer of the
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(String(out.result)).toContain('cannot read whether feat/a is a stacked base: boom')
 })
 
@@ -1958,7 +1971,7 @@ test('a top-down walk gets past a member whose head the merge above moved, with 
   stubAutoMerge(on, DATA, { ...LISTED, ...LIGHT_CI_FILE }, [], [], world.records)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toBeUndefined()
   expect(out.isError).toBeUndefined()
   expect(walked(runs)).toEqual(['merge 3', 'merge 2', 'merge 1'])
@@ -1974,7 +1987,7 @@ test('a head the walk did not move alone is refused for the light CI, the member
   stubAutoMerge(on, DATA, { ...LISTED, ...LIGHT_CI_FILE }, [], [], world.records)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.isError).toBe(true)
   expect(String(out.result)).toContain('stopped at acme/thing#2')
   expect(String(out.result)).toContain('tests: no record at')
@@ -1991,7 +2004,7 @@ test('a top-down walk is refused before any merge when a member is not ready at 
   stubAutoMerge(on, DATA, { ...LISTED, ...LIGHT_CI_FILE }, [], [], records)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(out.deny).toContain('stopped at acme/thing#2')
   expect(walked(runs)).toEqual([])
 })
@@ -2012,7 +2025,7 @@ test('the head the caller pinned for the named pull request is the one merged: a
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, sha: headOf(1) }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, sha: headOf(1), stack: true }, repo: 'acme/thing' })
   expect(String(out.deny ?? out.result)).toContain('the head moved: ' + headOf(1) + ' given')
   expect(walked(runs)).toEqual([])
 })
@@ -2026,7 +2039,7 @@ test('an explicit ask rule on the retarget is asked, and the walk stops when it 
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
-  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1 }, repo: 'acme/thing' })
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 1, stack: true }, repo: 'acme/thing' })
   expect(asked.length).toBe(1)
   expect(asked[0]).toContain('pr-update')
   expect(String(out.result)).toContain('stopped at acme/thing#2: the user refused gh pr-update')

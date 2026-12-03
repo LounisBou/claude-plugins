@@ -18,7 +18,7 @@ import {
 } from './e2e-scope.ts'
 import { parsePlan, PLAN_DIR, PLAN_WRITER, planExcuses, needText, planInput, planPath, planText, WAIVED, type CheckPlan, type Excused, type Waivable } from './check-plan.ts'
 import { normalise } from './guards.ts'
-import { holdsStack, mergeOrder, parseStackPlan, stackMergedLine, stackStoppedLine, walkedHead, type StackPlan } from './stack.ts'
+import { holdsStack, mergeOrder, parseStackPlan, stackLeftLine, stackMergedLine, stackStoppedLine, walkedHead, type StackPlan } from './stack.ts'
 import {
   failingPath, fingerprintOf, FLAP_UNDONE, flapCheck, flapWrote, FOREIGN_CEILING_MS, foreignGivenUp, foreignHold, GATES_PER_TICK, LEASE_FILE, leaseDue, leaseOf, nextListing, OUTAGE_OVER_MS, parseLease, parseListing, PUBLISH_WAIT_MS, QUOTA_LOW, QUOTA_WAIT_MS, reconciledRepos, RETRY_MS,
   listedPath, parseSeen, seenLabel, seenPath, seenText, seenWrote, sortedStatuses, takenLease, TICK_MS,
@@ -3302,14 +3302,22 @@ async function ghTool($: Mod, input: Events['tool.call']) {
     // The line of a gate read (the Actions runs it could not read) is shown after afterRead,
     // which parses the output: no added text may reach parseGate.
     // A merge asks the engine for the stack its pull request is in first: in a stack of several it merges nothing and answers the plan.
-    // The whole stack, from its bottom, only when the caller named `stack`; else the pull request and what stands on it,
-    // so a merge into a base another pull request is open from asks nothing of that one.
+    // The whole stack, from its bottom, is walked only when the caller named `stack`. Else the plan, read above the pull
+    // request only, names what is open on its head, and the pull request merges alone.
     const asked = act?.kind === 'merge' ? { ...e.args, stack: true, ...(e.args['stack'] === true ? {} : { 'stack-above': true }) } : e.args
-    const ran = await runGhRaw($, e.command, asked, e.repo)
+    let ran = await runGhRaw($, e.command, asked, e.repo)
     // A bare pr-readiness reads the state the engine printed, then what the gate misses: no label written.
     if (e.command === 'pr-readiness' && readsOnly(e.command, e.args)) return { result: await bareReadiness($, e, ran.out.trim()) }
-    const plan = act?.kind === 'merge' ? parseStackPlan(ran.out) : undefined
+    let plan = act?.kind === 'merge' ? parseStackPlan(ran.out) : undefined
     if (act?.kind === 'merge' && !plan && holdsStack(ran.out)) return { result: 'github: the engine answered a stack this module cannot read, and merged nothing: ' + ran.out.trim().slice(0, 300), isError: true }
+    // Read before the merge: GitHub retargets those pull requests when it deletes the head merged.
+    let left = ''
+    if (plan && e.args['stack'] !== true) {
+      const repo = (await targetRepo($, e).catch(() => undefined)) ?? e.repo ?? 'the origin repository'
+      left = withNote(stackLeftLine(repo, plan), ran.err)
+      ran = await runGhRaw($, e.command, e.args, e.repo)
+      plan = undefined
+    }
     if (plan) {
       const walked = await mergeStack($, e, plan, ran.err, pinned)
       if (watch) {
@@ -3319,6 +3327,7 @@ async function ghTool($: Mod, input: Events['tool.call']) {
       return walked
     }
     let result = (readsOnly(e.command, e.args) ? ran.out : withNote(ran.out, ran.err)) || '(no output)'
+    if (left) result = withNote(result, left)
     if (ready) await ready.ran()
     if (e.command === 'pr-create') await noteCreated($, ran.out)
     result = await afterRead($, e, result)
