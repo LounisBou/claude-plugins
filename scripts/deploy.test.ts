@@ -68,11 +68,16 @@ interface Fake {
   during: (() => void) | undefined
   /** The configuration directory each install step ran for, in order. */
   readonly steps: string[]
+  /** Every `claude` command times out, as behind a dialog nobody answers. */
+  hung: boolean
 }
 
 /** A host that installs as the real one does: an update takes the version of the directory pointed at. */
 function fake(now = Date.UTC(2026, 0, 20)): Fake {
   let pointed = ''
+  const claude = (): void => {
+    if (self.hung) throw new Error('spawnSync claude ETIMEDOUT')
+  }
   const self: Fake = {
     calls: [],
     green: A,
@@ -91,7 +96,9 @@ function fake(now = Date.UTC(2026, 0, 20)): Fake {
     failStep: false,
     during: undefined,
     steps: [],
+    hung: false,
     host: {
+      version: claude,
       api: path => {
         self.calls.push(`api ${path}`)
         return runsOf({ sha: self.green })
@@ -109,16 +116,20 @@ function fake(now = Date.UTC(2026, 0, 20)): Fake {
         if (self.failSmoke) throw new Error(`${dir}/scripts/deploy.ts --status: SyntaxError`)
       },
       repoint: (dir, config) => {
+        claude()
         if (basename(config) === self.failRepoint) throw new Error(`repoint of ${basename(config)} refused`)
         self.repointed.push(config)
         pointed = dir
         self.calls.push(`repoint ${dir.slice(-1)}`)
       },
-      installed: () => [
-        ...[...self.versions].map(([id, version]) => ({ id, version, scope: 'user' })),
-        ...[...self.projectVersions].map(([id, version]) => ({ id, version, scope: 'project', projectPath: PROJECT })),
-        { id: 'other@elsewhere', version: '0.0.1', scope: 'user' },
-      ],
+      installed: () => {
+        claude()
+        return [
+          ...[...self.versions].map(([id, version]) => ({ id, version, scope: 'user' })),
+          ...[...self.projectVersions].map(([id, version]) => ({ id, version, scope: 'project', projectPath: PROJECT })),
+          { id: 'other@elsewhere', version: '0.0.1', scope: 'user' },
+        ]
+      },
       // As the real host: without a scope, the entry of the project the scheduler runs in (the project's) is the one updated.
       update: (id, scope, projectPath) => {
         if (self.failUpdate) throw new Error('update refused')
@@ -462,6 +473,24 @@ describe('the deploy', () => {
     assert.deepEqual(state.history, [{ commit: A, at: '2026-01-20T00:00:00.000Z' }])
     assert.deepEqual(state.plugins, { alpha: '1.2.3+aaaaaaa' })
     assert.equal(state.pending, false)
+  })
+
+  // Seen 2026-12-03 on mini-tech2: a Gatekeeper dialog held every `claude`, and each run ended on one ETIMEDOUT per configuration.
+  it('names why once when claude does not start, with or without a new commit', () => {
+    const root = home()
+    const box = { ...sandbox(), env: { CLAUDE_CONFIG_DIR: join(root, '.claude') }, root: join(root, '.claude', DEPLOYS_DIR, MARKETPLACE) }
+    enable(box, { [ALPHA]: true })
+    const f = fake()
+    deploy(box, f.host)
+    f.hung = true
+    for (const green of [A, B]) {
+      f.green = green
+      box.err.length = 0
+      assert.equal(deploy(box, f.host), 1)
+      assert.deepEqual(box.err, ["deploy: the claude CLI does not start (claude --version: spawnSync claude ETIMEDOUT): on macOS, look for a Gatekeeper dialog waiting on this machine's screen (a quarantined claude binary)"])
+      assert.equal(`deploy: ${stateIn(box).lastError?.message}`, box.err[0])
+    }
+    assert.equal(stateIn(box).history[0]?.commit, A)
   })
 
   it('does nothing when the green commit is installed', () => {
