@@ -442,6 +442,20 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
     return next(e)
   })
 
+  // A reload empties the module's memory, the tick's with it, and the host's session start fires at one too:
+  // an orchestrator at rest has its tick armed again, with no stop to wait for.
+  on('session.start', {}, async ($, e, next) => {
+    try {
+      await armTickAtStart($, tick)
+    } catch (err) {
+      if (!(err instanceof GateUnread)) await logLine($, 'guards', `session start: tick not armed: ${reasonOf(err)}`)
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'guards', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+
   // The kill guard. tool.call's input carries the tool's arguments beside the tool's name —
   // `e.command`, never a nested `input` — and the deny the engine documents for
   // the event is `{ deny: reason }`, the decision's own shape already, the
@@ -549,35 +563,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         swept = true
         await runSweep($, state, root, until)
       }
-      // The agents of this session are the chain entries its own session wrote, still
-      // running one by the listing's glyph.
-      const rows = listing(await mustRun($, ['bash', launcherOf(root), 'list'], "the launcher's listing", until))
-      const chain = await quietly($, () => $.fs.read(chainPath(state, tty)), until, '')
-      const owner = await chainOwner($)
-      if (!owner) {
-        // Without the owner no chain entry is counted, and the log says why no agent of its own was seen.
-        await logLine($, 'guards', 'stop gate: ITERM_SESSION_ID is not set: no chain entry is counted')
-      }
-      const entries = parseChain(String(chain))
-      // The ledger lines of this orchestration's records, read once whichever act needs them first.
-      let recordsOnce: RecordText[] | undefined
-      const recordsOf = async (): Promise<RecordText[]> => {
-        if (recordsOnce !== undefined) return recordsOnce
-        try {
-          const own = orchestrationOf(name)
-          const records = await ownRecords($, await registeredRecords($, state, sessionId, own, until), own, until)
-          const texts = await readRecords($, records, until)
-          recordsOnce = records.map((path, n) => ({ path, text: texts[n] ?? '' }))
-        } catch (err) {
-          await logLine($, 'guards', `stop gate: ledger unread: ${reasonOf(err)}`)
-          recordsOnce = []
-        }
-        return recordsOnce
-      }
-      let ledgerOnce: ReturnType<typeof ledgerLines> | undefined
-      const ledgerOf = async () => (ledgerOnce ??= (await recordsOf()).flatMap(record => ledgerLines(record.text)))
-      const hostStatus = await hostStatuses($, entries.filter(entry => entry.owner === owner).map(entry => entry.tty), until)
-      const agents = ownAgents(rows, entries, owner, hostStatus)
+      const { entries, owner, agents, recordsOf, ledgerOf } = await ownScope($, { state, root, tty, name, sessionId, until })
       // An orchestrator's idle agent whose question nobody answered nor put to the operator holds its turn's end once.
       if (role === 'orchestrator' && !refired && agents.some(agent => agent.state === 'idle')) {
         const questions = unansweredQuestions(agents, await quietly($, () => agentWaits($), until, new Map()),
@@ -612,19 +598,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         }
       }
       if (role !== 'orchestrator') return next(e)
-      // Past its bound in one turn, a busy agent wakes the session at the tick, as a pull request
-      // of the orchestration merged, closed or entering the anomaly does.
-      const busyNow = agents.filter(agent => agent.state === 'busy')
-      tick.own = pid
-      if (busyNow.length > 0) {
-        tick.busy = busyNow
-        tick.busyAt = 0
-      }
-      // An agent of its own on a closed row arms it too, for the backstop (ledger.ts), with no line.
-      tick.watch = (await ledgerOf()).length > 0 || await fileWanted($, state, Date.now()) || hasOwed(sessionId)
-        || await quietly($, async () => onClosedRow($, agents.map(agent => agent.label), await recordsOf()), until, false)
-      if (busyNow.length > 0 || tick.watch) armTick($, tick, 0)
-      await logLine($, 'guards', `stop gate: tick ${busyNow.length > 0 || tick.watch ? 'armed' : 'not armed'}: watch ${tick.watch} (${(await ledgerOf()).length} ledger lines), ${busyNow.length} busy workers, pid ${pid}`)
+      await armOwnTick($, tick, { state, agents, recordsOf, ledgerOf }, sessionId, pid, until)
       // What the pull requests read of each idle agent say its window should show (over, or Ready: done).
       const read: { tty: string; pr: { state: string; ready?: boolean | undefined } }[] = []
       for (const agent of agents) {
@@ -656,6 +630,80 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
     await logLine($, 'guards', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
+}
+
+// --- the orchestrator's scope and its tick, read by the turn end and by a session's start ----
+
+/*
+ * What an orchestrator's session owns, read once: the chain entries its own session wrote that a
+ * listing's glyph or the host's record say still run an agent, and the ledger lines of its
+ * orchestration's records, which `recordsOf` and `ledgerOf` read the first time an act asks.
+ */
+async function ownScope($: Held, from: { state: string; root: string; tty: string; name: string; sessionId: string; until: number }) {
+  const { state, root, tty, name, sessionId, until } = from
+  // The agents of this session are the chain entries its own session wrote, still
+  // running one by the listing's glyph.
+  const rows = listing(await mustRun($, ['bash', launcherOf(root), 'list'], "the launcher's listing", until))
+  const chain = await quietly($, () => $.fs.read(chainPath(state, tty)), until, '')
+  const owner = await chainOwner($)
+  if (!owner) {
+    // Without the owner no chain entry is counted, and the log says why no agent of its own was seen.
+    await logLine($, 'guards', 'stop gate: ITERM_SESSION_ID is not set: no chain entry is counted')
+  }
+  const entries = parseChain(String(chain))
+  // The ledger lines of this orchestration's records, read once whichever act needs them first.
+  let recordsOnce: RecordText[] | undefined
+  const recordsOf = async (): Promise<RecordText[]> => {
+    if (recordsOnce !== undefined) return recordsOnce
+    try {
+      const own = orchestrationOf(name)
+      const records = await ownRecords($, await registeredRecords($, state, sessionId, own, until), own, until)
+      const texts = await readRecords($, records, until)
+      recordsOnce = records.map((path, n) => ({ path, text: texts[n] ?? '' }))
+    } catch (err) {
+      await logLine($, 'guards', `stop gate: ledger unread: ${reasonOf(err)}`)
+      recordsOnce = []
+    }
+    return recordsOnce
+  }
+  let ledgerOnce: ReturnType<typeof ledgerLines> | undefined
+  const ledgerOf = async () => (ledgerOnce ??= (await recordsOf()).flatMap(record => ledgerLines(record.text)))
+  const hostStatus = await hostStatuses($, entries.filter(entry => entry.owner === owner).map(entry => entry.tty), until)
+  const agents = ownAgents(rows, entries, owner, hostStatus)
+  return { entries, owner, agents, recordsOf, ledgerOf }
+}
+
+/*
+ * The module's tick armed from the scope: past its bound in one turn, a busy agent wakes the session
+ * at the tick, as a pull request of the orchestration merged, closed or entering the anomaly does.
+ * Run by the turn end that passes and by the session's start, a reload's too, which empties the
+ * module's memory under an orchestrator that may take no turn after it.
+ */
+async function armOwnTick($: Held, tick: TickMemory, scope: Pick<Awaited<ReturnType<typeof ownScope>>, 'agents' | 'recordsOf' | 'ledgerOf'> & { state: string }, sessionId: string, pid: string | null, until: number): Promise<void> {
+  const { state, agents, recordsOf, ledgerOf } = scope
+  const busyNow = agents.filter(agent => agent.state === 'busy')
+  tick.own = pid
+  if (busyNow.length > 0) {
+    tick.busy = busyNow
+    tick.busyAt = 0
+  }
+  // An agent of its own on a closed row arms it too, for the backstop (ledger.ts), with no line.
+  tick.watch = (await ledgerOf()).length > 0 || await fileWanted($, state, Date.now()) || hasOwed(sessionId)
+    || await quietly($, async () => onClosedRow($, agents.map(agent => agent.label), await recordsOf()), until, false)
+  if (busyNow.length > 0 || tick.watch) armTick($, tick, 0)
+  await logLine($, 'guards', `stop gate: tick ${busyNow.length > 0 || tick.watch ? 'armed' : 'not armed'}: watch ${tick.watch} (${(await ledgerOf()).length} ledger lines), ${busyNow.length} busy workers, pid ${pid}`)
+}
+
+// A session's start, a reload's too: an orchestrator that is not standing down has its tick armed as its turn end would.
+async function armTickAtStart($: Held, tick: TickMemory): Promise<void> {
+  const sessionId = await $.session.id()
+  const until = Date.now() + await stopDeadline($)
+  const { tty, name, pid } = await readName($, await transcriptPathOf($, sessionId), sessionId, until)
+  if (!tty || !name || roleOf(name) !== 'orchestrator') return
+  if (await standingDown($, sessionId, async () => name)) return
+  const state = await dataDir($)
+  const scope = await ownScope($, { state, root: $.plugin.root, tty, name, sessionId, until })
+  await armOwnTick($, tick, { ...scope, state }, sessionId, pid, until)
 }
 
 // --- the sweep (stop_gate.py:595-642) -----------------------------------------------------

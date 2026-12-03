@@ -516,6 +516,13 @@ export function wokenKey(id: string): string {
   return `woken/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// The relaunch of a turn dead on the connection that is still owed (`resume/<session>`: the instant it is due and the relaunches
+// armed since a turn last ended otherwise, resume.ts): kept so a reload of the module, which drops its timer, takes it up again.
+// It goes with the session's row.
+export function resumeKey(id: string): string {
+  return `resume/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 // What an auditor's watch already told it and first saw (`watched/<session>`, auditor-causes.ts's memory),
 // kept as `woken/` is; it goes with the session's row.
 export function watchedKey(id: string): string {
@@ -854,7 +861,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
