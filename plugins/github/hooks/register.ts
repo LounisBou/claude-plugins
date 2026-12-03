@@ -1318,8 +1318,33 @@ async function forgeBringsNothing($: Mod, repo: string, pr: number, head: string
 // exemption to reach the forge. Whoever follows, Ready is held over a Not Ready this machine did not set (`held`: when it may go). act: an explicit
 // act (pr-ready, pr-merge, pr-readiness ready) follows: its hold has no ceiling.
 async function followGate($: Mod, repo: string, pr: number, known?: Gate, always = false, unlabelled = false, watch?: Watch, act = false): Promise<Followed> {
-  const followed = await readGate($, repo, pr, known, always, unlabelled, watch, act)
-  return act ? followed : undraftForCi($, repo, pr, followed, watch)
+  const read = await readGate($, repo, pr, known, always, unlabelled, watch, act)
+  const followed = act ? read : await undraftForCi($, repo, pr, read, watch)
+  // The reconciler writes its own reading (reconcilePr).
+  if (!watch) await refreshReading($, repo, pr, followed)
+  return followed
+}
+
+// The reading the reconciler kept of a pull request, rewritten by a gate read outside it (a tool's, after the record it wrote):
+// the orchestrator reads that file, and would act on the head as it stood before until the next beat. None kept: nothing to correct.
+// No fingerprint: a reconciler started afresh reads the gate again.
+async function refreshReading($: Mod, repo: string, pr: number, followed: Followed): Promise<void> {
+  const { gate, missing } = followed.unwritten ?? followed
+  if (!gate || !missing) return
+  try {
+    const config = await configDir($)
+    if (!config) return
+    const path = reconcilePath(config, repo, pr)
+    const kept = parseReconcile((await textOf($, path)) ?? '')
+    if (!kept) return
+    const reading = {
+      ...kept, head: gate.head, base: gate.base ?? kept.base, draft: followed.draft ?? gate.draft, labels: followed.labels ?? gate.labels, ci: gate.ci, missing,
+      at: new Date(await nowMs($)).toISOString(), fingerprint: '',
+    }
+    await writeAtomicOver(journalIoOf($), path, JSON.stringify(reading) + '\n')
+  } catch (err: unknown) {
+    note($, 'github: the kept reading of ' + repo + '#' + pr + ' was not rewritten: ' + reasonOf(err).trim(), 'debug')
+  }
 }
 
 // Pull requests (repo#pr@head) taken out of draft for their CI by this instance: a head the operator put back to draft is not taken out again.
