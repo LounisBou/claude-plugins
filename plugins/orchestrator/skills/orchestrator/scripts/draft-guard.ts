@@ -25,8 +25,11 @@
 // segment (`a / b` reads `a`), and, when that job is `uses: ./.github/workflows/<file>` (a local
 // reusable workflow), the called file at the same sha and its job named by the second segment. A
 // job is a guard when its own block, the called job's block for a reusable one, contains
-// `pull_request.draft`. Anything unread, unmatched or unparseable is NOT a guard: the default is
-// the red reported, never a red lost.
+// `pull_request.draft`; never when its own `if:` (or the calling job's), read over all its lines,
+// stops it on a draft (`draft == false`, `!= true`, `!github.event.pull_request.draft`): such a job
+// cannot fail on purpose there, and one that ran all the same (a label let it) fails for real.
+// Anything unread, unmatched or unparseable is NOT a guard: the default is the red reported, never
+// a red lost.
 //
 // `dependents` answers the checks in bucket `pass` whose job, in the workflow file of the run's
 // head sha, lists in its `needs` (`needs: a`, `needs: [a, b]`, or a block list) the job of a guard
@@ -53,6 +56,7 @@ import { isEntry, processIo, type Io } from './lib/process.ts'
 export const CACHE_MAX_AGE_MS = 7 * 24 * 3600 * 1000
 export const CALL_TIMEOUT_MS = 30_000
 const DRAFT_TEST = 'pull_request.draft'
+const STOPS_ON_DRAFT = /pull_request\.draft\s*(?:==\s*false|!=\s*true)|!\s*github\.event\.pull_request\.draft/
 const LINK_RUN = /\/actions\/runs\/(\d+)(?:\/|$)/
 const LOCAL_WORKFLOW = /^\.\/(\.github\/workflows\/[^/\s]+\.ya?ml)$/
 const SEGMENT_SEPARATOR = ' / '
@@ -158,7 +162,18 @@ export function needsOf(block: readonly string[]): string[] {
   return found
 }
 
-const testsDraft = (block: readonly string[]): boolean => block.some(line => line.includes(DRAFT_TEST))
+/** A job block's own `if:` with its continuation lines (the deeper ones below it), joined; '' when it has none. */
+function conditionOf(block: readonly string[]): string {
+  const child = indent(block.slice(1).find(line => line.trim() !== '') ?? '')
+  const at = block.findIndex((line, n) => n > 0 && indent(line) === child && /^\s*if\s*:/.test(line))
+  if (at < 0) return ''
+  const rest = block.slice(at + 1)
+  const end = rest.findIndex(line => indent(line) <= child)
+  return [block[at] ?? '', ...(end < 0 ? rest : rest.slice(0, end))].map(line => line.trim()).join(' ')
+}
+
+const stopsOnDraft = (block: readonly string[]): boolean => STOPS_ON_DRAFT.test(conditionOf(block))
+const testsDraft = (block: readonly string[]): boolean => !stopsOnDraft(block) && block.some(line => line.includes(DRAFT_TEST))
 
 /**
  * Is the check `name`, produced by a job of the workflow file `path`, a draft guard? `readFile(path)`
@@ -169,7 +184,7 @@ export function classify(name: string, readFile: (path: string) => string, path:
   const jobs = jobsOf(readFile(path))
   const id = findJobId(jobs, (segments[0] ?? '').trim())
   const block = id === null ? undefined : jobs.get(id)
-  if (block === undefined) return false
+  if (block === undefined || stopsOnDraft(block)) return false
   const uses = field(block, 'uses')
   if (uses === null) return testsDraft(block)
   const local = LOCAL_WORKFLOW.exec(uses)?.[1]
