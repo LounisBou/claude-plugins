@@ -145,6 +145,20 @@ test('a review brief\'s cost row is its row, and its cost goes on the record bes
   expect(await costRowOf($, 'Review: 1014 merge', [{ path: '/elsewhere/dispatch.jsonl', text: record.text }])).toBeUndefined()
 })
 
+test('a record kept outside the briefs tree takes the cost when it alone holds the row and names the agent', async () => {
+  const name = 'launch-Work--menu-1700000000000.sh'
+  const files = new Map([
+    [`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)],
+    [`${PROTECTED}/prompts/${name}`, '#!/bin/sh\nexport ORCHESTRATOR_BRIEF=/o/briefs/app/menu.md && run\n'],
+    ['/o/briefs/app/menu.md', 'You are the implementer of row 4 of the dispatch record.\n'],
+  ])
+  const { $ } = hostOver(files)
+  const record = { path: '/o/builds/app/record.jsonl', text: '{"id":4,"state":"closed","agent":"Work: menu"}\n' }
+  const other = { path: '/o/builds/web/record.jsonl', text: '{"id":4,"state":"open","agent":"Work: web"}\n' }
+  expect(await costRowOf($, 'Work: menu', [other, record])).toEqual({ record: record.path, row: 4 })
+  expect(await costRowOf($, 'Work: menu', [record, { ...record, path: other.path }])).toBeUndefined()
+})
+
 test('a holder\'s to-do list is read under the data root, never one left on the protected root', async () => {
   const item = (label: string): string => `${JSON.stringify({ v: 1, id: 1, opened: '2026-11-21T09:00:00Z', label, state: 'open', verdict: '', words: 'w', said_at: '2026-11-21T09:00:00Z', from: 'Orch: o', agent: 'Agent: a' })}\n`
   const files = new Map([[`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)], [todoPath(DATA, 'Orch: o'), item('shared')], [todoPath(PROTECTED, 'Orch: o'), item('stale')]])

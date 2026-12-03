@@ -1,22 +1,23 @@
 // row-cost — the cost of a worker the launcher closes (`close`, a rotation's included), written on its row
 // once the close is proved: the row its brief names (`Row: <id>`, hooks/row-owner.ts) or, for a review brief,
-// the row its cost goes on (`Cost row: <id>`, hooks/review-reading.ts), in the dispatch record beside the brief,
-// by `dispatch-record.sh cost`, which counts a session once and, run again once it grew, adds the difference.
+// the row its cost goes on (`Cost row: <id>`, hooks/review-reading.ts), in the dispatch record beside the brief
+// (else in its parent, else the one the closing session registered that holds the row and names the agent), by `dispatch-record.sh cost`, which counts a session once and, run again once it grew, adds the difference.
 // The adapter (iterm_agent.py) reads the session and the brief of the host before it ends it; a resumed host
 // exports no brief, and the one its session started on is read in its measure file (core's orchestration.ts).
 //
 //   row-cost.ts <session id> <session name> <brief|"">
 //
 // The session is already closed when this is said: what cannot be written is a warning, never a failure.
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { configDirOf } from '../../../core/env.ts'
 import { roleOf } from '../../../core/names.ts'
-import { dataRootFileOf, dataRootOf, measureFilePath, moduleDirOf, parseMeasure } from '../../../core/orchestration.ts'
+import { dataRootFileOf, dataRootOf, measureFilePath, moduleDirOf, parseMeasure, recordsRegistryPath } from '../../../core/orchestration.ts'
 import { costRowOf } from '../../../hooks/review-reading.ts'
-import { rowOfBrief } from '../../../hooks/row-owner.ts'
+import { recordNaming, rowOfBrief } from '../../../hooks/row-owner.ts'
+import { stateRoot } from '../../orchestrator/scripts/dispatch-record.ts'
 import { isEntry, run, type Run } from '../../orchestrator/scripts/lib/process.ts'
 
 /** The session the launcher closed: its id, its name and the brief its host was launched on, '' when none. */
@@ -36,6 +37,8 @@ export interface CostDeps {
   readonly script: string
   /** The brief the session started on, or null when no measure of it names one. */
   readonly startBrief: (session: string) => string | null
+  /** The records the closing session registered, each once. */
+  readonly registered: () => readonly string[]
   /** One line of the close, said on stderr. */
   readonly say: (line: string) => void
 }
@@ -65,7 +68,9 @@ export async function recordCost(closed: Closed, deps: CostDeps): Promise<void> 
   const holding = (dir: string): string[] => deps.list(dir).filter(name => name.endsWith('.jsonl') && !name.endsWith('.archive.jsonl'))
     .map(name => join(dir, name)).filter(path => holdsRow(deps.read(path) ?? '', Number(row)))
   const beside = holding(dirname(brief))
-  const records = beside.length > 0 ? beside : holding(dirname(dirname(brief)))
+  const near = beside.length > 0 ? beside : holding(dirname(dirname(brief)))
+  const named = near.length > 0 ? undefined : recordNaming(deps.registered().map(path => ({ path, text: deps.read(path) ?? '' })), Number(row), title)
+  const records = named === undefined ? near : [named.path]
   const [record] = records
   if (record === undefined || records.length > 1) {
     return deps.say(`${unwritten}: ${record === undefined ? `no dispatch record beside ${brief} holds row ${row}` : `row ${row} is in ${records.join(', ')}`}`)
@@ -96,6 +101,18 @@ if (isEntry(import.meta.url)) {
     say: line => process.stderr.write(`${line}\n`),
     startBrief: id => parseMeasure(read(measureFilePath(config, id, moduleDir)) ?? '')?.start?.brief ?? null,
     read,
+    registered: () => {
+      const closer = process.env['CLAUDE_CODE_SESSION_ID'] ?? ''
+      const listed = closer === '' ? '' : read(recordsRegistryPath(stateRoot(process.env), closer)) ?? ''
+      // By their real paths: one record registered under two spellings is one record, not two candidates.
+      return [...new Set(listed.split('\n').map(line => line.trim()).filter(Boolean).map(path => {
+        try {
+          return realpathSync(path)
+        } catch {
+          return path
+        }
+      }))]
+    },
     list: dir => {
       try {
         return readdirSync(dir)

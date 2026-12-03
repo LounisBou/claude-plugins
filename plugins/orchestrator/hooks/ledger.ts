@@ -19,7 +19,7 @@ import { orchestratorOn, parseSessionRow, recordedName, REFERENCED, sessionKey, 
 import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
 import { configDir, dataDir, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
-import { briefOfLaunch, dirOf, isAgent, newestLaunch, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
+import { briefOfLaunch, dirOf, isAgent, newestLaunch, recordNaming, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
 import { agentLine, closeFailedLine, holdsOf, mergeNowLine, releasedText } from './ready-agent.ts'
 import { closeAgent, closeFacts, startedOf, type CloseFacts as CloseNow, type ToClose } from './close-agent.ts'
 import { hasOwed, OWED_MS, owedOf, reviewersOf, settleOwed, type Owed } from './review-close.ts'
@@ -294,12 +294,12 @@ export async function briefRowOf($: Held, agent: string, session?: string): Prom
   return brief === undefined || row === undefined ? undefined : { row: Number(row), dir: dirOf(await realOf($, brief)) }
 }
 
-/** The row an agent's cost goes on: the one its launch brief was printed for, in the record beside that brief; undefined when none. */
+/** The row an agent's cost goes on: the one its launch brief was printed for, in the record beside that brief, else the one that names it; undefined when none. */
 export async function costRowOf($: Held, agent: string, records: readonly RecordText[], session?: string): Promise<{ record: string; row: number } | undefined> {
   const bound = await briefRowOf($, agent, session)
   // The record beside the brief, else in its parent: an orchestration may keep its briefs in a directory of their own.
   const real = bound === undefined ? [] : (await realRecords($, records)).filter(r => holdsRow(r.text, bound.row))
-  const record = bound === undefined ? undefined : real.find(r => dirOf(r.path) === bound.dir) ?? real.find(r => dirOf(r.path) === dirOf(bound.dir))
+  const record = bound === undefined ? undefined : real.find(r => dirOf(r.path) === bound.dir) ?? real.find(r => dirOf(r.path) === dirOf(bound.dir)) ?? recordNaming(real, bound.row, agent)
   return bound === undefined || record === undefined ? undefined : { record: record.path, row: bound.row }
 }
 
