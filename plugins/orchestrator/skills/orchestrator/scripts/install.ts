@@ -293,7 +293,9 @@ export function main(argv: readonly string[], deps: Deps): number {
   let pruned = 0
   for (const entry of isDir(measure) ? readdirSync(measure, { withFileTypes: true, recursive: true }) : []) {
     const path = join(entry.parentPath, entry.name)
-    if (!entry.isFile() || !entry.name.endsWith('.json') || live.has(entry.name.slice(0, -'.json'.length))) continue
+    // A session's measure file and its brief file (gauge-core.ts, keptBriefPath) go the same way.
+    const session = entry.name.replace(/\.(json|brief)$/, '')
+    if (!entry.isFile() || session === entry.name || live.has(session)) continue
     if (deps.now().getTime() - statSync(path).mtimeMs <= PRUNE_MS) continue
     remove(path, '-f')
     pruned++

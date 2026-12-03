@@ -62,6 +62,7 @@ Python launcher.
 | `views/<machine>-<socket>.sh` | protected | the coordinator's hooks, opening a remote view | one rename, under `<path>.lock`, held across the process table read again, the server's check and the opening |
 | dispatch records, `records/<session>` | data | `dispatch-record.ts` | under core's lock |
 | `measure/<id>.json` | module | the session's own gauge | one writer, replaced whole in one rename, removed (never emptied) at compaction, kept at session end and pruned by `install.sh` past 90 days; read as unmeasured when empty or partial |
+| `measure/<id>.brief` | module | the session's own gauge | the brief path of a launch that exports one, replaced whole in one rename; kept at compaction and session end for a resumed session's cost, pruned by `install.sh` as `measure/<id>.json` |
 | module log | module | every process | appends, refusing a link |
 | `close.log` | data | the launcher | appends, refusing a link |
 | `iterm-restart/<UTC time>/` (`state.json`, `report.md`, `log`) | protected | the coordinator's `restart`, then the process it starts | one writer at a time, `state.json` in one rename, it and `report.md` their owner's alone to read (they hold the lines that resume a session); a state that is not the user's own, under this root, is not read |

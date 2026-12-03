@@ -26,7 +26,8 @@ import { hasOwed, OWED_MS, owedOf, reviewersOf, settleOwed, type Owed } from './
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { draftGuardArgv, parseGate, type GateCi } from '../core/ci-gate.ts'
 import { parseReconcile, reconcilePath } from '../core/pr-reconcile.ts'
-import { ciGatePath, measureFilePath, parseMeasure } from '../core/orchestration.ts'
+import { ciGatePath, measureFilePath } from '../core/orchestration.ts'
+import { keptBrief, keptBriefPath } from './gauge-core.ts'
 import { GATE_CI } from './relay.ts'
 import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, wholeRecords } from './unattended.ts'
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
@@ -277,13 +278,14 @@ export function register(on: On<Held>, now: () => Date = () => new Date(), bound
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => afterCall($, e, next, now, bound)).catch(net)
 }
 
-// The brief a session started on, as its measure file keeps it (gauge.ts); undefined when none is kept.
+// The brief a session started on, as the gauge keeps it (gauge-core.ts, keptBrief); undefined when none is kept.
 async function startBriefOf($: Held, session: string): Promise<string | undefined> {
-  return parseMeasure(await readOr($, measureFilePath(await configDir($), session, await moduleDir($))))?.start?.brief ?? undefined
+  const measure = measureFilePath(await configDir($), session, await moduleDir($))
+  return keptBrief(await readOr($, keptBriefPath(measure)), await readOr($, measure))
 }
 
 // The row an agent's launch brief was printed for and that brief's directory; undefined when it names none. A resumed
-// launch exports no brief: then the one its session started on (`session`, in its measure file), as row-cost.ts reads it.
+// launch exports no brief: then the one its session (`session`) started on, as row-cost.ts reads it.
 export async function briefRowOf($: Held, agent: string, session?: string): Promise<{ row: number; dir: string } | undefined> {
   const dir = `${await stateDir($)}/prompts`
   const launch = newestLaunch((await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name), agent)

@@ -2,7 +2,7 @@
 // The measurement rules, pure, with no host API in reach so the boundaries stay testable. The
 // measure file's shape and path and the gate are core's (orchestration.ts), read here.
 import { deployedAt, installedOver, parseDeployState } from '../core/deploy-state.ts'
-import { launcherOf, type MeasureStart } from '../core/orchestration.ts'
+import { launcherOf, parseMeasure, type MeasureStart } from '../core/orchestration.ts'
 
 export { hasFigures, measureFilePath, parseMeasure, tripGate, type MeasureReading, type MeasureStart } from '../core/orchestration.ts'
 
@@ -13,6 +13,15 @@ export function startOf(
   brief: { path: string; bytes: number | null } | null,
 ): MeasureStart {
   return kept ?? { tokens: reading.context_tokens, at: reading.updated_at, brief: brief?.path ?? null, brief_bytes: brief?.bytes ?? null }
+}
+
+// The file of a session's brief, beside its measure file: a compaction removes the measure, its start with it, and a
+// resumed launch exports no brief.
+export const keptBriefPath = (measure: string): string => measure.replace(/\.json$/, '.brief')
+
+// The brief a session started on, from the texts of those two files: its own file, else the measure's start.
+export function keptBrief(own: string | null, measure: string | null): string | undefined {
+  return own?.trim() || (parseMeasure(measure ?? '')?.start?.brief ?? undefined)
 }
 
 // A commit installed over the one this session runs, not yet told to it, with the directories both
