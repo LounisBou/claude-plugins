@@ -50,6 +50,8 @@ export const KEEP_MS = 14 * 24 * 3_600_000
 const COMMAND_TIMEOUT_MS = 5 * 60_000
 /** Past the install's own deadline, so that it is the one that stops and cleans up. */
 const STEP_TIMEOUT_MS = INSTALL_TIMEOUT_MS + 60_000
+/** `claude --version` answers in seconds, on a loaded machine too: past this it does not start. */
+const START_TIMEOUT_MS = 60_000
 /** Longer than any deploy (the commands of one, each at its timeout): a lock this old was left by one that died. */
 const LOCK_STALE_MS = 6 * 60 * 60_000
 const SHA = /^[0-9a-f]{40}$/
@@ -208,6 +210,8 @@ export interface Host {
   readonly extract: (repo: string, commit: string, into: string) => void
   /** Runs the tree's own `scripts/deploy.ts --status`, which the scheduler runs once it is installed; throws when it fails. */
   readonly smoke: (dir: string) => void
+  /** Starts `claude` and nothing more; throws when it does not answer. */
+  readonly version: () => void
   /** Points the marketplace of the configuration directory `config` at the directory. */
   readonly repoint: (dir: string, config: string) => void
   /** The installed plugins, one entry per scope a plugin is installed at: `<name>@<marketplace>`, the version the host records, its scope. */
@@ -238,6 +242,7 @@ export function processHost(): Host {
       commandOf('tar', ['-xzf', '-', '-C', into, '--strip-components=1'], { input: Buffer.from(archive) })
     },
     smoke: dir => void commandOf(process.execPath, ['--experimental-strip-types', '--no-warnings', join(dir, 'scripts', 'deploy.ts'), '--status']),
+    version: () => void commandOf('claude', ['--version'], { timeout: START_TIMEOUT_MS }),
     repoint: (dir, config) => void commandOf('claude', ['plugin', 'marketplace', 'add', dir], { env: { ...process.env, CLAUDE_CONFIG_DIR: config } }),
     installed: () => {
       const list: unknown = JSON.parse(String(commandOf('claude', ['plugin', 'list', '--json'], { encoding: 'utf8' })))
@@ -332,6 +337,21 @@ function recordFailure(paths: Paths, message: string, now: number, io: Io): void
 function readState(paths: Paths): State | undefined {
   const text = readText(paths.state)
   return text === undefined ? undefined : parseState(text)
+}
+
+/** Fails once, naming the cause, where `claude` does not start: every command of it would time out, one by one. */
+function assertStarts(host: Host): void {
+  try {
+    host.version()
+  } catch (error) {
+    throw new Error(`the claude CLI does not start (claude --version: ${messageOf(error)}): on macOS, look for a Gatekeeper dialog waiting on this machine's screen (a quarantined claude binary)`)
+  }
+}
+
+/** The installed plugins, from a `claude` that starts. */
+function listed(host: Host): Installed[] {
+  assertStarts(host)
+  return host.installed()
 }
 
 /** Points the marketplace at `dir` in every configuration directory sharing the plugins of `config`, `config` first; one that cannot be pointed fails the run, named. */
@@ -489,7 +509,7 @@ function dueSteps(paths: Paths, host: Host, enabled: readonly string[], io: Io):
   if (state === undefined) return []
   return INSTALL_STEPS.filter(step => {
     const id = `${step.plugin}@${MARKETPLACE}`
-    return carries(state, id) && enabled.includes(id) && !isDone(step, paths, io) && host.installed().some(plugin => plugin.id === id)
+    return carries(state, id) && enabled.includes(id) && !isDone(step, paths, io) && listed(host).some(plugin => plugin.id === id)
   })
 }
 
@@ -531,6 +551,7 @@ function install(paths: Paths, host: Host, state: State, enabled: readonly strin
   } catch (error) {
     throw new Error(`${commit.slice(0, 7)} does not run: ${error instanceof Error ? error.message : String(error)}`)
   }
+  assertStarts(host)
   repointAll(host, dir, paths.config)
   const link = join(paths.root, `current${TEMPORARY}${process.pid}`)
   remove(link)
@@ -588,7 +609,7 @@ function deploy(paths: Paths, host: Host, args: readonly string[], enabled: read
       if (state !== undefined && current !== undefined) {
         refreshLaunchers(paths, join(paths.root, current), io)
         // Settings change without a commit here: a plugin they now enable is installed by this run.
-        if (absent(enabled, host.installed).some(id => carries(state, id))) install(paths, host, state, enabled, io)
+        if (absent(enabled, () => listed(host)).some(id => carries(state, id))) install(paths, host, state, enabled, io)
       }
     }
     return
