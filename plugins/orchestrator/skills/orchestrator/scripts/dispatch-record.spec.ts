@@ -135,6 +135,22 @@ test('open: validated, refused without goals, warned on unplanned goals', async 
   assert.equal(await cli(['round', r, '1']), `1||ERROR: could not read ${r}\n`)
 })
 
+test('a close that says « merged <ref> » owes its proofs as « <ref> merged » does, and no other number\'s', async () => {
+  await withGoals()
+  const base = deps()
+  const d: Deps & World = { ...base, run: async argv => (argv[0] === 'hostname' ? ok('Box\n') : base.run(argv)) }
+  const r = rec()
+  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
+  assert.match(await cli(['close', r, '1', '--verdict', 'merged torrent-mate#10 59c143cb', '--from', 'none'], d), /^1\|\|ERROR: close: .*torrent-mate#10 merged with no proof in real use on Box:/)
+  // A number that only starts another's is not said merged.
+  assert.equal(await cli(['close', r, '1', '--verdict', 'o/r#9 set aside, merged o/r#95', '--from', 'o/r#95'], d), '0||')
+  // The pull request the row's own review read is its delivery: named as --from, its merge still owes the proofs.
+  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
+  await cli(['verdict', r, '2', '--head', 'abc1234', '--result', 'fail', '--words', 'x', '--reviewed'], d)
+  await cli(['facts', r, '2', '--head', 'abc1234', '--pr', 'o/torrent-mate#11'], d)
+  assert.match(await cli(['close', r, '2', '--verdict', 'merged torrent-mate#11 59c143cb', '--from', 'o/torrent-mate#11'], d), /^1\|\|ERROR: close: .*torrent-mate#11 merged with no proof/)
+})
+
 test('a defect closed on a merge shows its proof on each machine, and « no occurrence » names the detector read', async () => {
   await withGoals()
   const base = deps()

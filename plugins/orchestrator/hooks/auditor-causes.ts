@@ -100,8 +100,9 @@ export function defectFindings(defects: readonly ReadyRow[], seen: Readonly<Reco
   return { findings, seen: next }
 }
 
-// `<repo>#<n> merged`, the words a row's note and closing words say a merge in (dispatch-record.ts), the owner left out.
-const MERGED = /([A-Za-z0-9._-]+#\d+) merged\b/g
+// `<repo>#<n> merged` or `merged <repo>#<n>`, the words a row's note and closing words say a merge in
+// (dispatch-record.ts), the owner left out.
+const MERGED = [/([A-Za-z0-9._-]+#\d+) merged\b/g, /\bmerged (?:[A-Za-z0-9._-]+\/)?([A-Za-z0-9._-]+#\d+)/g]
 
 /*
  * The merged fixes that lack, for one of `machines`, the dated line `proof <machine> <YYYY-MM-DD…>`
@@ -114,7 +115,7 @@ export function proofFindings(texts: readonly string[], machines: readonly strin
     const closed = row['state'] === 'closed' && now - Date.parse(String(row['closed'])) < PROOF_ROWS_MS
     if (!isDefectClass(row['class']) || !(closed || isDue(row, now))) return []
     const words = [row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n')
-    const merged = [...new Set([...words.matchAll(MERGED)].map(match => match[1]))].sort()
+    const merged = [...new Set(MERGED.flatMap(said => [...words.matchAll(said)].map(match => match[1])))].sort()
     const proved = [...words.matchAll(/\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi)].map(match => match[1]?.toLowerCase())
     const missing = machines.filter(machine => !proved.includes(machine.toLowerCase()))
     if (merged.length === 0 || missing.length === 0) return []
