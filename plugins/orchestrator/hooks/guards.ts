@@ -48,7 +48,7 @@ import { hasOwed } from './review-close.ts'
 import { boundedReading, projectRecords } from './unattended.ts'
 import { PR_FILE_INTERVAL_MS } from './pr-file-format.ts'
 import { fileWanted } from './pr-file.ts'
-import { ownMissing, ownMissingBlock } from './own-readiness.ts'
+import { ownHeldKey, ownMissing, ownMissingBlock } from './own-readiness.ts'
 import { redBlock } from './red-tests.ts'
 
 // The nouns the guards hold.
@@ -602,7 +602,12 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // failed, does not end its turn once.
       if (role === 'orchestrator' && !refired && !declarations.handedOver(sessionId)) {
         const reading = (await ledgerOf()).length > 0 ? await quietly($, () => boundedReading($, sessionId), until, null) : null
-        const owed = reading === null ? [] : await quietly($, () => ownMissing($, reading), until, [])
+        const found = reading === null ? [] : await quietly($, () => ownMissing($, reading), until, [])
+        // One whose records wait is held once, kept with what the tick told so a reload keeps it; the rest at every turn end.
+        if (found.length > 0) await quietly($, () => recallTold($, tick, new Set()), until, undefined)
+        const owed = found.filter(one => one.waits === undefined || !tick.anomalies.has(ownHeldKey(one)))
+        for (const one of owed) if (one.waits !== undefined) tick.anomalies.add(ownHeldKey(one))
+        if (owed.length > 0) await quietly($, () => keepTold($, tick), until, undefined)
         const red = await quietly($, () => redBlock($, sessionId, reading), until, null)
         const holds = [...(owed.length > 0 ? [ownMissingBlock(owed)] : []), ...(red === null ? [] : [red])].join('\n\n')
         if (holds !== '') {
