@@ -132,6 +132,13 @@ async function nameOf($: Held, sessionId: string): Promise<string | null> {
 
 type Found = { path: string; entry: OpQuestion } | { unread: string } | null
 
+/** Whether a read or a listing failed only because there is nothing there. */
+export const isAbsent = (err: unknown): boolean => /ENOENT|no such/i.test(messageOf(err))
+
+/** The file's text, '' when it is absent: one that cannot be read gives its error, never an empty text. */
+export const textOf = ($: Host<'fs'>, path: string): Promise<string | { error: string }> =>
+  $.fs.read(path).then(read => String(read), (err: unknown) => (isAbsent(err) ? '' : { error: messageOf(err) }))
+
 /**
  * The question `id` and its file: the month its id was opened in and the one before (his words were
  * typed in one of them), else, for an id of no instant, this month and the one before. A file absent
@@ -142,7 +149,7 @@ async function findQuestion($: Held, id: string, now: Date): Promise<Found> {
   const opened = openedAt(id) ?? now.toISOString()
   for (const at of [opened, previousMonth(opened)]) {
     const path = monthFile(root, at)
-    const text = await $.fs.read(path).then(read => String(read), (err: unknown) => (/ENOENT|no such/i.test(messageOf(err)) ? '' : { error: messageOf(err) }))
+    const text = await textOf($, path)
     if (typeof text !== 'string') {
       await logLine($, 'op-question', `${path} not read: ${text.error}`)
       return { unread: `his store was not read (${text.error}): ${id} is neither found nor closed; the module's log says why.` }
@@ -295,30 +302,65 @@ export async function nudgeOverdue($: Held): Promise<void> {
   const now = await nowOf($)
   const root = await dataDir($)
   let name: string | null | undefined
-  const claimed: OpQuestion[] = []
-  for (const at of [previousMonth(now.toISOString()), now.toISOString()]) {
+  const claimed: Claim[] = []
+  const stamp = now.toISOString()
+  for (const at of [previousMonth(stamp), stamp]) {
     const path = monthFile(root, at)
-    const open = opQuestionsOf(await $.fs.read(path).then(String, () => ''))
+    const text = await textOf($, path)
+    if (typeof text !== 'string') {
+      await logLine($, 'op-question', `nudge: ${path} not read: ${text.error}`)
+      continue
+    }
+    const open = opQuestionsOf(text)
       .filter(entry => entry.status === 'open' && entry.nudged_at === undefined && now.getTime() - Date.parse(entry.at) >= after)
     for (const entry of open) {
       if (name === undefined) name = await nameOf($, sessionId)
       if (!owes(entry, sessionId, name) || (entry.session !== sessionId && now.getTime() - Date.parse(entry.at) < 2 * after)) continue
       let mine = false
-      await updateOver(storeIo($), path, current => withChanged(current, entry.id, held => {
-        mine = held.status === 'open' && held.nudged_at === undefined
-        return mine ? { ...held, nudged_at: now.toISOString() } : held
-      }))
-      if (mine) claimed.push(entry)
+      // A claim that fails leaves its question for the next tick: those already claimed are still sent.
+      try {
+        await updateOver(storeIo($), path, current => withChanged(current, entry.id, held => {
+          mine = held.status === 'open' && held.nudged_at === undefined
+          return mine ? { ...held, nudged_at: stamp } : held
+        }))
+        if (mine) claimed.push({ path, entry })
+      } catch (err) {
+        await logLine($, 'op-question', `nudge: ${entry.id} not claimed: ${messageOf(err)}`)
+      }
     }
   }
   if (claimed.length === 0) return
-  await $.prompt.submit({
-    text: [
-      `[orchestrator module] Still unanswered, ${Math.floor(after / 60_000)} min and more after your operator asked:`,
-      ...claimed.map(nudgeLine),
-      `Answer in your message and call ${OPQ_TOOL} answer with its id, or withdraw it with the reason.`,
-    ].join('\n'),
-  })
+  try {
+    const taken: unknown = await $.prompt.submit({
+      text: [
+        `[orchestrator module] Still unanswered, ${Math.floor(after / 60_000)} min and more after your operator asked:`,
+        ...claimed.map(one => nudgeLine(one.entry)),
+        `Answer in your message and call ${OPQ_TOOL} answer with its id, or withdraw it with the reason.`,
+      ].join('\n'),
+    })
+    const drop = fieldsOf(taken)?.['drop']
+    if (typeof drop === 'string') throw new Error(`the host dropped it: ${drop}`)
+  } catch (err) {
+    await logLine($, 'op-question', `nudge of ${claimed.map(one => one.entry.id).join(', ')} not sent, to be sent again: ${messageOf(err)}`)
+    await unclaim($, claimed, stamp)
+  }
+}
+
+type Claim = { path: string; entry: OpQuestion }
+
+/** Takes back the claim of a nudge that did not enter the session: `nudged_at` says it was received. */
+async function unclaim($: Held, claimed: readonly Claim[], stamp: string): Promise<void> {
+  for (const { path, entry } of claimed) {
+    try {
+      await updateOver(storeIo($), path, current => withChanged(current, entry.id, held => {
+        if (held.nudged_at !== stamp) return held
+        const { nudged_at: _, ...unclaimed } = held
+        return unclaimed
+      }))
+    } catch (err) {
+      await logLine($, 'op-question', `the claim of ${entry.id} not given back: ${messageOf(err)}`)
+    }
+  }
 }
 
 export function register(on: On<Held>): void {

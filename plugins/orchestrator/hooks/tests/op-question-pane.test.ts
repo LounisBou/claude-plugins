@@ -5,7 +5,7 @@
 // session that owes it.
 import { expect, test } from 'claude-code/testing'
 import { QUESTIONS_COMMAND, QUESTIONS_PANE, register as registerPane, shortAnswer } from '../op-question-pane.ts'
-import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, turnEnded, turnStarted } from '../op-question.ts'
+import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, register as registerOpQuestion, turnEnded, turnStarted } from '../op-question.ts'
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -151,4 +151,80 @@ test('a question open past the delay is submitted back once, with his words, to 
   expect(submitted[0]).not.toContain('oq-o-1')
   expect(submitted[0]).not.toContain('oq-d-1')
   expect(opQuestionsOf(files.get(MONTH)).map(entry => entry.nudged_at)).toEqual([new Date(asked + OPQ_NUDGE_AFTER_MS).toISOString(), undefined, undefined])
+})
+
+test('a nudge the host drops, or that fails, gives its claim back, and a later claim that fails does not lose the earlier ones', async () => {
+  forgetOpQuestions()
+  const asked = Date.parse('2026-12-03T12:00:00.000Z')
+  const files = new Map<string, string>([[MONTH, lines(question('oq-a-1'), question('oq-a-2'))]])
+  const { dollar, submitted, at } = world(files)
+  const nudged = () => opQuestionsOf(files.get(MONTH)).map(entry => entry.nudged_at)
+  const submit = dollar.prompt.submit
+  at(asked + OPQ_NUDGE_AFTER_MS)
+  dollar.prompt.submit = async () => ({ drop: 'a Stop stands' })
+  await nudgeOverdue(dollar)
+  expect(nudged()).toEqual([undefined, undefined])
+  dollar.prompt.submit = async () => { throw new Error('refused') }
+  await nudgeOverdue(dollar)
+  expect(nudged()).toEqual([undefined, undefined])
+  // The second claim's write fails.
+  dollar.prompt.submit = submit
+  const write = dollar.fs.write
+  let writes = 0
+  dollar.fs.write = (async (path: string, text: string) => {
+    if (path.startsWith(MONTH) && ++writes === 2) throw new Error('EACCES')
+    await write(path, text)
+  }) as typeof write
+  await nudgeOverdue(dollar)
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]).toContain('oq-a-1')
+  expect(submitted[0]).not.toContain('oq-a-2')
+  expect(nudged()).toEqual([new Date(asked + OPQ_NUDGE_AFTER_MS).toISOString(), undefined])
+})
+
+test('a month of the store that cannot be read is said on a line, never drawn as an empty store', async () => {
+  const files = new Map<string, string>([[MONTH, lines(question('oq-a-1'))]])
+  const { dollar } = world(files)
+  const read = dollar.fs.read
+  dollar.fs.read = (async (path: string) => {
+    if (path === MONTH) throw new Error('EACCES: permission denied')
+    return read(path)
+  }) as typeof read
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const next = async (x: unknown) => x
+  const drawn = JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, next as Next<Events['ui.render']>))
+  expect(drawn).toContain('Not read: 2026-12.jsonl (EACCES: permission denied)')
+  expect(drawn).not.toContain('No question of yours')
+  expect(drawn).not.toContain('Nothing unanswered')
+  // An absent file stays an empty one: nothing is said of the month before, which has none.
+  expect(drawn).not.toContain('2026-11')
+})
+
+test('the nudge is armed at session start, and a session of the asked one\'s name takes its question only after twice the delay', async () => {
+  forgetOpQuestions()
+  const asked = Date.parse('2026-12-03T12:00:00.000Z')
+  const files = new Map<string, string>([
+    [MONTH, lines(question('oq-n-1', { session: 's-before' }))],
+    [`${ROOT}/store/sessions/s-me`, JSON.stringify({ role: 'orchestrator', name: 'Orch: billing', updated_at: '2026-12-03T12:00:00.000Z' })],
+  ])
+  const { dollar, submitted, at } = world(files)
+  let tick: (() => void) | null = null
+  dollar.clock.every = ((_ms: number, run: () => void) => {
+    tick = run
+    return { cancel: () => undefined }
+  }) as typeof dollar.clock.every
+  const hooks = capture(registerOpQuestion as (on: On<World>) => void)
+  const next = async (x: unknown) => x
+  await hookOf(hooks, 'session.start', {}).handler(dollar, { cwd: '/w' }, next as Next<Events['session.start']>)
+  expect(tick).not.toBeNull()
+  const fire = async (ms: number) => {
+    at(ms)
+    tick!()
+    await new Promise(done => setTimeout(done, 50))
+  }
+  await fire(asked + 2 * OPQ_NUDGE_AFTER_MS - 1)
+  expect(submitted).toEqual([])
+  await fire(asked + 2 * OPQ_NUDGE_AFTER_MS)
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]).toContain('oq-n-1')
 })

@@ -4,11 +4,13 @@
 // end so that he scrolls back up; at its foot the ones still unanswered, with the session that owes
 // each, and one line for each other machine whose questions are missing or old. This machine's are
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
+// A file that is there and cannot be read has its line too: it is never drawn as an empty one.
 // Nothing is answered or written from here. Redrawn when the store moves, as the supervision pane
 // watches its round.
 import { dataDir, logLine, stateDir } from './module-io.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { localMinute } from './relay.ts'
+import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
 import { messageOf, type Host, type On, type Timer } from './host.ts'
 
@@ -30,7 +32,7 @@ const SCROLL_AFTER_DRAW_MS = 150
 type Memory = { owned: boolean; ticker: Timer | null; seen: string; sinceDraw: number; thread: string }
 const memory: Memory = { owned: false, ticker: null, seen: '', sinceDraw: 0, thread: '' }
 
-export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[] }
+export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
 // The day is said only for another day than today, in the machine's local time.
 function when(iso: string, now: number): string {
@@ -39,22 +41,39 @@ function when(iso: string, now: number): string {
   return `${day}${localMinute(iso)}`
 }
 
-/** His questions, withdrawn ones left out, oldest first, with a line per machine not read as it is now. */
-export async function readThread($: Host<'env' | 'fs'>, now: number): Promise<Thread> {
+/** His questions, withdrawn ones left out, oldest first, with a line per machine not read as it is now and per file not read. */
+export async function readThread($: Host<'plugin' | 'env' | 'fs' | 'process'>, now: number): Promise<Thread> {
   const root = await dataDir($)
-  const read = (path: string) => $.fs.read(path).then(String, () => '')
+  const unread: string[] = []
+  const failed = async (path: string, error: string): Promise<void> => {
+    unread.push(`Not read: ${path.slice(path.lastIndexOf('/') + 1)} (${error})`)
+    await logLine($, 'op-question', `pane: ${path} not read: ${error}`)
+  }
+  // Null once its failure is said; an absent file is an empty one.
+  const read = async (path: string): Promise<string | null> => {
+    const text = await textOf($, path)
+    if (typeof text === 'string') return text
+    await failed(path, text.error)
+    return null
+  }
+  const entriesOf = async (dir: string) => $.fs.list(dir).catch(async (err: unknown) => {
+    if (!isAbsent(err)) await failed(dir, messageOf(err))
+    return []
+  })
   const iso = new Date(now).toISOString()
   const found = new Map<string, OpQuestion>()
   const keep = (text: string) => { for (const entry of opQuestionsOf(text)) found.set(entry.id, entry) }
-  for (const at of [previousMonth(iso), iso]) keep(await read(monthFile(root, at)))
+  for (const at of [previousMonth(iso), iso]) keep(await read(monthFile(root, at)) ?? '')
   const machines: string[] = []
   const named = parseMachines(await read(`${await stateDir($)}/${MACHINES_FILE}`) || '{"version":1,"machines":{}}')
   if (typeof named === 'string') machines.push(`Other machines not shown: ${named}`)
   // The copies too: another account's session reads the same data root and may have no machine file.
-  const kept = await $.fs.list(`${root}/${OPQ_DIR}/${OPQ_REMOTE_DIR}`).then(files => files.map(file => file.name), () => [])
+  const kept = (await entriesOf(`${root}/${OPQ_DIR}/${OPQ_REMOTE_DIR}`)).map(file => file.name)
   const listed = new Set([...(typeof named === 'string' ? [] : named.keys()), ...kept.filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length))])
   for (const machine of listed) {
-    const copy = parseRemoteCopy(await read(remoteCopyFile(root, machine)))
+    const text = await read(remoteCopyFile(root, machine))
+    if (text === null) continue
+    const copy = parseRemoteCopy(text)
     if (copy === undefined) {
       machines.push(`${machine}: never read — a coordinator running here reads it`)
       continue
@@ -64,7 +83,7 @@ export async function readThread($: Host<'env' | 'fs'>, now: number): Promise<Th
     else if (now - Date.parse(copy.at) > REMOTE_OLD_MS) machines.push(`${machine}: not read since ${when(copy.at, now)} — no coordinator running here`)
   }
   const entries = [...found.values()].filter(entry => entry.status !== 'withdrawn').sort((a, b) => a.at.localeCompare(b.at))
-  return { entries, machines }
+  return { entries, machines, unread }
 }
 
 /** The answer's first non-empty lines, ANSWER_CHARS at most, then what is left. */
@@ -103,13 +122,15 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
     })
   }
   const open = thread.entries.filter(entry => entry.status === 'open')
+  // With a file not read, an empty thread or foot says nothing about what he asked.
+  const whole = thread.unread.length === 0
   return el.Box({
     flexDirection: 'column',
     children: [
-      ...(thread.entries.length === 0 ? [text('No question of yours in the store.')] : thread.entries.slice(-SHOWN).map(block)),
-      text(open.length === 0 ? 'Nothing unanswered.' : `Unanswered (${open.length})`, open.length === 0 ? { dimColor: true } : { bold: true, color: 'warning' }),
+      ...(thread.entries.length === 0 && whole ? [text('No question of yours in the store.')] : thread.entries.slice(-SHOWN).map(block)),
+      ...(open.length === 0 && !whole ? [] : [text(open.length === 0 ? 'Nothing unanswered.' : `Unanswered (${open.length})`, open.length === 0 ? { dimColor: true } : { bold: true, color: 'warning' })]),
       ...open.map(entry => text(`• ${when(entry.at, now)} · ${asker(entry)}: ${asked(entry).replace(/\s+/g, ' ').replace(new RegExp(`^(.{${FOOT_WORDS}}).+$`), '$1…')}`, { color: 'warning' })),
-      ...thread.machines.map(line => text(line, { color: 'error' })),
+      ...[...thread.unread, ...thread.machines].map(line => text(line, { color: 'error' })),
     ],
   })
 }

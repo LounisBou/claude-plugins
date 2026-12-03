@@ -76,11 +76,16 @@ export const LINES_LEFT_DIR = 'left-lines'
 const LINE_LINE = '@line '
 const LEFT_NAME = /^[A-Za-z0-9._-]+\.line$/
 // The head of a line of the operator's questions store there (op-question-format.ts): the lines of
-// its two latest month files, the last OPQ_LINES of each, kept here for the questions pane.
+// its two latest month files, the last OPQ_LINES of each and every earlier one still open, kept here
+// for the questions pane.
 const OPQ_LINE = '@opq '
 // Said for each root before them: the read looked there, with no line when none is there.
 const OPQ_MARK = '@opq-read'
 const OPQ_LINES = 50
+// As JSON.stringify writes an open line; inside his words the quotes are escaped, so it matches none.
+const OPQ_OPEN = '"status":"open"'
+// An awk program, in file order: a line is rewritten in place, so an old open one keeps its place.
+const OPQ_PICK = `{ l[NR] = $0 } END { for (i = 1; i <= NR; i++) if (i > NR - ${OPQ_LINES} || index(l[i], ${JSON.stringify(OPQ_OPEN)})) print "${OPQ_LINE}" l[i] }`
 
 /*
  * The read run on the owner's machine: each module root of the user's config directories once (two
@@ -107,7 +112,7 @@ export const PULL_COMMAND = [
   `for f in "$p"/${ENTRIES_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ENTRY_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${LINES_LEFT_DIR}/*${INBOX_SUFFIX}; do [ -f "$f" ] && { printf '${LINE_LINE}%s ' "\${f##*/}"; cat "$f"; echo; }; done;`,
   `echo '${OPQ_MARK}';`,
-  `ls "$p"/${OPQ_DIR}/*.jsonl 2>/dev/null | tail -n 2 | while IFS= read -r f; do tail -n ${OPQ_LINES} "$f" | sed 's/^/${OPQ_LINE}/'; done;`,
+  `ls "$p"/${OPQ_DIR}/*.jsonl 2>/dev/null | tail -n 2 | while IFS= read -r f; do awk '${OPQ_PICK}' "$f"; done;`,
   'done; true',
 ].join(' ')
 
