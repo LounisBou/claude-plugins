@@ -33,7 +33,7 @@ export interface OpQuestion {
   /** When the asked session opened it, ISO. */
   readonly opened_at: string
   readonly status: OpQuestionStatus
-  /** `message`: the final text of the turn the session answered in; `text`: the text its call gave. */
+  /** `message`: the visible text of the turn the session answered in, its steps joined; `text`: the text its call gave. */
   readonly answer: { readonly text: string; readonly at: string; readonly from: 'message' | 'text' } | null
   readonly withdrawn: { readonly reason: string; readonly at: string } | null
 }
@@ -53,6 +53,13 @@ export function previousMonth(at: string): string {
 export function opQuestionId(sessionId: string, now: Date, random: number = Math.random()): string {
   const session = sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 12) || 'session'
   return `oq-${session}-${now.getTime().toString(36)}-${Math.floor(random * 36 ** 4).toString(36).padStart(4, '0')}`
+}
+
+/** The instant the question `id` was opened, ISO, read from its id; null for an id of another shape. */
+export function openedAt(id: string): string | null {
+  const match = /^oq-.+-([0-9a-z]+)-[0-9a-z]{4}$/.exec(id)
+  const ms = match === null ? NaN : parseInt(match[1]!, 36)
+  return Number.isFinite(ms) && ms > 0 && ms < 8.64e15 ? new Date(ms).toISOString() : null
 }
 
 /** His words as kept: whole, or their head with the cut said. */

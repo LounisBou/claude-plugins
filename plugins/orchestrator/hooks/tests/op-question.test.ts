@@ -1,11 +1,11 @@
 // hooks/tests/op-question.test.ts
 // The operator's own questions over a faked $: his words taken from the prompt he typed, never the
-// model's, opened in his store before the answer is sought, answered with the turn's final text or
-// a given one, withdrawn with a reason; and the tools a session's role is refused left unregistered.
+// model's and spent at the end of the turn that takes them, opened in his store before the answer is
+// sought, answered with the turn's visible text or a given one, withdrawn with a reason.
 import { expect, test } from 'claude-code/testing'
 import { OPQ_DESCRIPTION, OPQ_REMINDER, OPQ_TOOL, forgetOpQuestions, keepStepText, register as registerOpQuestion } from '../op-question.ts'
 import { OPQ_DIR, excerptIn, keptWords, monthFile, opQuestionsOf, orchestrationFor, parseOpQuestion, previousMonth, OPQ_WORDS_MAX, type OpQuestion } from '../op-question-format.ts'
-import { register as registerReview } from '../review.ts'
+import { register as registerModule } from '../register.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On, ToolSpec } from '../../core/host.ts'
@@ -65,7 +65,7 @@ function mounted() {
     start: (dollar: World, registered: ToolSpec[]) => hookOf(hooks, 'session.start', {}).handler({ ...dollar, tool: { ...dollar.tool, register: async (spec: ToolSpec) => { registered.push(spec) } } }, { cwd: '/w' }, next as Next<Events['session.start']>),
     typed: (dollar: World, text: string, over: Record<string, unknown> = {}) =>
       hookOf(hooks, 'prompt.submit', {}).handler(dollar, { origin: { kind: 'composer' }, text, ...over }, next as Next<Events['prompt.submit']>),
-    began: (dollar: World) => hookOf(hooks, 'turn.start', {}).handler(dollar, {}, next as Next<Events['turn.start']>),
+    began: (dollar: World, over: Record<string, unknown> = {}) => hookOf(hooks, 'turn.start', {}).handler(dollar, over, next as Next<Events['turn.start']>),
     step: async (dollar: World, answer: string) => {
       const stream = keepStepText(dollar, { turnId: 't' }, async function* () { yield { kind: 'text' }; return { turnId: 't', index: 0, answer, toolUses: [] } })
       let read = await stream.next()
@@ -253,22 +253,130 @@ test('the format reads back what it writes, skips what is none, and names the mo
   expect(orchestrationFor('coordinator', 'Coord: general', null)).toBe(null)
 })
 
-// --- the tools a role is refused, left unregistered (the payment of op_question's text) --------
+// --- his words last as long as the turn that takes them ---------------------------------------
 
-async function registeredBy(register: (on: On<World>) => void, name: string | null): Promise<string[]> {
-  const { dollar } = world({ name })
-  const registered: ToolSpec[] = []
-  const withTool = { ...dollar, tool: { ...dollar.tool, register: async (spec: ToolSpec) => { registered.push(spec) } } } as World
-  await hookOf(capture(register), 'session.start', {}).handler(withTool, { cwd: '/w' }, (async (x: unknown) => x) as Next<Events['session.start']>)
-  return registered.map(spec => spec.name)
-}
+test('his prompt is spent at the end of the turn it started: a turn a module wake starts later is refused « no words of his started this turn »', async () => {
+  forgetOpQuestions()
+  const { dollar, files, at } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  await m.typed(dollar, 'combien de lignes fait le README')
+  await m.began(dollar, { turnId: 't-his' })
+  expect((await m.call(dollar, { action: 'open' })).isError).toBe(undefined)
+  await m.ended(dollar, { reason: 'answer', answer: 'Sept.', turnId: 't-his' })
+  at('2026-12-03T11:00:00Z')
+  await m.typed(dollar, '[module] a pull request merged', { origin: { kind: 'plugin' } })
+  await m.began(dollar, { turnId: 't-woken' })
+  const refused = await m.call(dollar, { action: 'open' })
+  expect(refused.isError).toBe(true)
+  expect(String(refused.result)).toContain('No words of his started this turn')
+  expect(stored(files).length).toBe(1)
+})
 
-test('review is registered for an orchestrator, a review session and a session of no name, never for a worker, an auditor or a coordinator', async () => {
-  const review = registerReview as (on: On<World>) => void
-  expect(await registeredBy(review, 'Orch: billing')).toEqual(['review'])
-  expect(await registeredBy(review, 'Review: billing-840')).toEqual(['review'])
-  expect(await registeredBy(review, null)).toEqual(['review'])
-  expect(await registeredBy(review, 'Work: fix-login')).toEqual([])
-  expect(await registeredBy(review, 'Audit: billing 3')).toEqual([])
-  expect(await registeredBy(review, 'Coord: general')).toEqual([])
+test('a prompt typed over a running turn is that turn\'s: opened there, refused in the woken turn after it', async () => {
+  forgetOpQuestions()
+  const { dollar, files, at } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  await m.typed(dollar, '[module] a pull request merged', { origin: { kind: 'plugin' } })
+  await m.began(dollar, { turnId: 't-woken' })
+  at('2026-12-03T09:10:00Z')
+  // The host names the running turn on a prompt typed over it, and hands it to that turn.
+  await m.typed(dollar, 'où en est la PR 840', { turnId: 't-woken' })
+  // A queued message's turn may start before the running one's end has run: his prompt stays the running turn's.
+  await m.began(dollar, { turnId: 't-next' })
+  expect((await m.call(dollar, { action: 'open' })).isError).toBe(undefined)
+  expect(stored(files).map(entry => [entry.words, entry.at])).toEqual([['où en est la PR 840', '2026-12-03T09:10:00.000Z']])
+  await m.ended(dollar, { reason: 'answer', answer: 'x', turnId: 't-woken' })
+  expect((await m.call(dollar, { action: 'open' })).isError).toBe(true)
+})
+
+test('a prompt typed at rest waits for the turn that starts next; an aborted turn spends it too', async () => {
+  forgetOpQuestions()
+  const { dollar } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  await m.typed(dollar, 'and the deploy')
+  await m.ended(dollar, { reason: 'answer', answer: 'x', turnId: 't-before' })
+  await m.began(dollar, { turnId: 't-his' })
+  expect((await m.call(dollar, { action: 'open' })).isError).toBe(undefined)
+  await m.ended(dollar, { reason: 'aborted', isAborted: true, turnId: 't-his' })
+  await m.began(dollar, { turnId: 't-woken' })
+  expect((await m.call(dollar, { action: 'open' })).isError).toBe(true)
+})
+
+test('answer\'s result tells an interrupted turn to call answer again in the next one', async () => {
+  forgetOpQuestions()
+  const { dollar } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  await m.typed(dollar, 'combien de lignes')
+  const id = idOf(await m.call(dollar, { action: 'open' }))
+  expect(String((await m.call(dollar, { action: 'answer', id })).result)).toContain('call answer again in the next turn')
+})
+
+// --- his store, read and written ---------------------------------------------------------------
+
+test('a question opened months ago is still answered: its month is read from its id', async () => {
+  forgetOpQuestions()
+  const { dollar, files, at } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  at('2026-11-30T23:58:00Z')
+  await m.typed(dollar, 'and the backup')
+  at('2026-11-30T23:59:00Z')
+  const id = idOf(await m.call(dollar, { action: 'open' }))
+  at('2027-02-02T10:00:00Z')
+  expect((await m.call(dollar, { action: 'answer', id, text: 'Backed up.' })).isError).toBe(undefined)
+  expect(stored(files, '2026-11')[0]).toMatchObject({ status: 'answered', answer: { text: 'Backed up.' } })
+})
+
+test('a store that cannot be read is said and logged, never taken for « no question »', async () => {
+  forgetOpQuestions()
+  const { dollar, logs } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  await m.typed(dollar, 'and the deploy')
+  const id = idOf(await m.call(dollar, { action: 'open' }))
+  const blind = { ...dollar, fs: { ...dollar.fs, read: async (p: string) => (p.includes(`/${OPQ_DIR}/`) ? Promise.reject(new Error('EACCES: permission denied')) : dollar.fs.read(p)) } } as World
+  for (const call of [{ action: 'answer', id }, { action: 'answer', id, text: 'x' }, { action: 'withdraw', id, reason: 'r' }]) {
+    const out = await m.call(blind, call)
+    expect(out.isError).toBe(true)
+    expect(String(out.result)).toContain('his store was not read (EACCES')
+    expect(String(out.result)).not.toContain('no question')
+  }
+  expect(logs.some(line => line.includes('op-question') && line.includes('not read: EACCES'))).toBe(true)
+})
+
+test('one answer the turn fails to write is logged by its id, and the turn\'s other answers are still written', async () => {
+  forgetOpQuestions()
+  const { dollar, files, logs, at } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  at('2026-11-30T23:58:00Z')
+  await m.typed(dollar, 'first question')
+  const first = idOf(await m.call(dollar, { action: 'open' }))
+  await m.ended(dollar, { reason: 'answer', answer: 'later' })
+  at('2026-12-03T09:00:00Z')
+  await m.typed(dollar, 'second question')
+  const second = idOf(await m.call(dollar, { action: 'open' }))
+  await m.call(dollar, { action: 'answer', id: first })
+  await m.call(dollar, { action: 'answer', id: second })
+  const failing = { ...dollar, fs: { ...dollar.fs, write: async (p: string, text: string) => { if (p.includes('2026-11')) throw new Error('ENOSPC'); return dollar.fs.write(p, text) } } } as World
+  await m.ended(failing, { reason: 'answer', answer: 'Both answered.' })
+  expect(stored(files, '2026-11')[0]?.status).toBe('open')
+  expect(stored(files)[0]).toMatchObject({ id: second, status: 'answered', answer: { text: 'Both answered.' } })
+  expect(logs.some(line => line.includes(`answer of ${first} not recorded: `) && line.includes('ENOSPC'))).toBe(true)
+})
+
+// --- the step hook, as the module registers it ---------------------------------------------------
+
+test('the module registers the step hook, and the answer recorded is the text that hook kept', async () => {
+  forgetOpQuestions()
+  const steps = capture(registerModule as (on: On<World>) => void).filter(hook => (hook.event as string) === 'turn.step')
+  expect(steps.map(hook => hook.handler)).toEqual([keepStepText])
+  const step = steps[0]!.handler as unknown as typeof keepStepText
+  const { dollar, files } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  await m.began(dollar)
+  await m.typed(dollar, 'combien de lignes fait le README')
+  const id = idOf(await m.call(dollar, { action: 'open' }))
+  await m.call(dollar, { action: 'answer', id })
+  const stream = step(dollar, { turnId: 't' }, async function* () { yield { kind: 'text' }; return { turnId: 't', index: 0, answer: 'Le README fait 7 lignes.', toolUses: [] } })
+  while ((await stream.next()).done !== true) { /* the response passes on */ }
+  await m.ended(dollar, { reason: 'answer', answer: 'Attente déclarée.' })
+  expect(stored(files)[0]?.answer?.text).toBe('Le README fait 7 lignes.')
 })

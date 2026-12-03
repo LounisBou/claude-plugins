@@ -341,24 +341,9 @@ async function closeLine($: Held, e: Record<string, unknown>, call: Record<strin
   return oweRound($, { session: await $.session.id(), pr: Number(call['pr']), round, cost })
 }
 
-// Whether the session may record a verdict, as its start reads it: an orchestrator, a review
-// session, or a session whose role is not known yet (an operator's, named after its first turn).
-// Any other never sees the tool, whose text is the longest the module registers; the call's own
-// refusal (NOT_ORCHESTRATOR) stays, for a role read wrong.
-async function reviewsAtStart($: Held): Promise<boolean> {
-  try {
-    const name = await sessionNameOf($, await $.session.id())
-    return roleOf(name) === null || roleOf(name) === 'orchestrator' || isReviewSessionName(name)
-  } catch (err) {
-    await logLine($, 'review', `role at start not read: ${messageOf(err)}`)
-    return true
-  }
-}
-
 export function register(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     try {
-      if (!(await reviewsAtStart($))) return next(e)
       await $.tool.register({
         name: REVIEW_TOOL,
         isDeferred: false,

@@ -3,8 +3,8 @@
 // session itself before it seeks the answer (its judgment: he dictates, a « ? » proves nothing),
 // then answered or withdrawn (op-question-format.ts holds the file). His words are never the
 // model's: each prompt he types in this session (`prompt.submit` of his keyboard or of Remote
-// Control, typed over a running turn too) is kept here, and `open` copies the one that holds the
-// question, with the instant it was typed. `answer` without a text takes the visible text of the turn
+// Control, typed over a running turn too) is kept here until the end of the turn that takes it, and
+// `open` copies the one that holds the question, with the instant it was typed. `answer` without a text takes the visible text of the turn
 // the call ran in, so the answer in his store is the answer the session wrote him. Registered in
 // every main session, whatever its role. No guard, no refusal at a turn's end: a question never
 // opened is counted later, by hand.
@@ -13,9 +13,9 @@ import { roleOf } from '../core/names.ts'
 import { typedByOperator } from './models-guard.ts'
 import { machineOf, sessionNameOf } from './supervision.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
-import { messageOf, type Host, type On, type OnStream, type StreamEvents, type StreamNext } from './host.ts'
+import { fieldsOf, messageOf, type Host, type On, type OnStream, type StreamEvents, type StreamNext } from './host.ts'
 import {
-  excerptIn, keptWords, monthFile, opQuestionId, opQuestionsOf, orchestrationFor, previousMonth, sameQuestion, withChanged, withQuestion,
+  excerptIn, keptWords, monthFile, openedAt, opQuestionId, opQuestionsOf, orchestrationFor, previousMonth, sameQuestion, withChanged, withQuestion,
   OPQ_VERSION, type OpQuestion,
 } from './op-question-format.ts'
 
@@ -34,10 +34,23 @@ export const OPQ_REMINDER = '[orchestrator module] The operator typed this. If i
 type Answer = { result: string; isError?: true }
 const refuse = (result: string): Answer => ({ result, isError: true })
 
-/** His prompts this module read, by session: the latest last, a few kept. */
-type Typed = { text: string; at: string }
+/**
+ * His prompts this module read, by session, the latest last, each with the turn that takes it: the
+ * running turn the host names on a prompt typed over it (the host of 2026-12-03 hands it to that
+ * turn), else the next turn to start (null until it starts). The end of that turn forgets them: a
+ * turn a module wake or a peer starts later holds no words of his.
+ */
+type Typed = { text: string; at: string; turn: string | null }
 const TYPED_KEPT = 20
 const typed = new Map<string, Typed[]>()
+
+/** The main turn running, by session, as its start named it; null when the host names none. */
+const running = new Map<string, string | null>()
+
+const turnOf = (e: unknown): string | null => {
+  const turn = fieldsOf(e)?.['turnId']
+  return typeof turn === 'string' && turn !== '' ? turn : null
+}
 
 /** The questions whose answer is the visible text of the running turn, by session. */
 const pending = new Map<string, Set<string>>()
@@ -49,15 +62,31 @@ const pending = new Map<string, Set<string>>()
  */
 const said = new Map<string, string[]>()
 
-/** Keeps a prompt he typed in `sessionId`, at `at`. */
-export function noteTyped(sessionId: string, text: string, at: string): void {
+/** Keeps a prompt he typed in `sessionId`, at `at`, for `turn`, the running turn it was typed over (null: the next to start). */
+export function noteTyped(sessionId: string, text: string, at: string, turn: string | null = null): void {
   if (text.trim() === '') return
-  typed.set(sessionId, [...(typed.get(sessionId) ?? []), { text, at }].slice(-TYPED_KEPT))
+  typed.set(sessionId, [...(typed.get(sessionId) ?? []), { text, at, turn }].slice(-TYPED_KEPT))
+}
+
+/** A main turn started: the prompts waiting for the next turn are its own. */
+export function turnStarted(sessionId: string, turn: string | null): void {
+  running.set(sessionId, turn)
+  if (turn !== null) typed.set(sessionId, (typed.get(sessionId) ?? []).map(one => (one.turn === null ? { ...one, turn } : one)))
+}
+
+/**
+ * A main turn ended: the prompts it took are spent. A prompt typed at rest waits for its own turn,
+ * whose start may come before this end runs; on a host that names no turn, every prompt is spent.
+ */
+export function turnEnded(sessionId: string, turn: string | null): void {
+  const ended = turn ?? running.get(sessionId) ?? null
+  typed.set(sessionId, (typed.get(sessionId) ?? []).filter(one => one.turn !== ended))
 }
 
 /** Forgets every prompt and pending answer: a test's fresh module. */
 export function forgetOpQuestions(): void {
   typed.clear()
+  running.clear()
   pending.clear()
   said.clear()
 }
@@ -83,16 +112,30 @@ async function nameOf($: Held, sessionId: string): Promise<string | null> {
   }
 }
 
-/** The question `id` and its file, looked for in this month's file and the one before. */
-async function findQuestion($: Held, id: string, now: Date): Promise<{ path: string; entry: OpQuestion } | null> {
+type Found = { path: string; entry: OpQuestion } | { unread: string } | null
+
+/**
+ * The question `id` and its file: the month its id was opened in and the one before (his words were
+ * typed in one of them), else, for an id of no instant, this month and the one before. A file absent
+ * holds none; a file that cannot be read is said, never taken for an empty one.
+ */
+async function findQuestion($: Held, id: string, now: Date): Promise<Found> {
   const root = await dataDir($)
-  for (const at of [now.toISOString(), previousMonth(now.toISOString())]) {
+  const opened = openedAt(id) ?? now.toISOString()
+  for (const at of [opened, previousMonth(opened)]) {
     const path = monthFile(root, at)
-    const entry = opQuestionsOf(String(await $.fs.read(path).catch(() => ''))).find(one => one.id === id)
+    const text = await $.fs.read(path).then(read => String(read), (err: unknown) => (/ENOENT|no such/i.test(messageOf(err)) ? '' : { error: messageOf(err) }))
+    if (typeof text !== 'string') {
+      await logLine($, 'op-question', `${path} not read: ${text.error}`)
+      return { unread: `his store was not read (${text.error}): ${id} is neither found nor closed; the module's log says why.` }
+    }
+    const entry = opQuestionsOf(text).find(one => one.id === id)
     if (entry !== undefined) return { path, entry }
   }
   return null
 }
+
+const notFound = (id: string): string => `no question ${id} in his store (the month it was opened in, or the one before).`
 
 /** Why this session may not close `entry`, or null: it was asked here, or in a session of the same name before it. */
 function notOwned(entry: OpQuestion, sessionId: string, name: string | null): string | null {
@@ -105,7 +148,8 @@ function notOwned(entry: OpQuestion, sessionId: string, name: string | null): st
 /** Closes `id` under the file's lock, as `close` makes it; null once written, else why not. */
 async function closeQuestion($: Held, id: string, sessionId: string, name: string | null, now: Date, close: (entry: OpQuestion) => OpQuestion): Promise<string | null> {
   const found = await findQuestion($, id, now)
-  if (found === null) return `no question ${id} in his store (this month or the one before).`
+  if (found === null) return notFound(id)
+  if ('unread' in found) return found.unread
   let refused: string | null = null
   await updateOver(storeIo($), found.path, current => withChanged(current, id, entry => {
     refused = notOwned(entry, sessionId, name)
@@ -117,7 +161,7 @@ async function closeQuestion($: Held, id: string, sessionId: string, name: strin
 async function open($: Held, e: Record<string, unknown>, sessionId: string, now: Date): Promise<Answer> {
   const kept = typed.get(sessionId) ?? []
   const latest = kept.at(-1)
-  if (latest === undefined) return refuse('No words of his reached this session since its module started: there is nothing of his to open.')
+  if (latest === undefined) return refuse('No words of his started this turn or reached it while it ran: there is nothing of his to open.')
   const excerpt = trimmed(e['excerpt'])
   const prompt = excerpt === null ? latest : kept.findLast(one => excerptIn(one.text, excerpt))
   if (prompt === undefined) {
@@ -151,11 +195,12 @@ async function answer($: Held, e: Record<string, unknown>, sessionId: string, no
   const text = trimmed(e['text'])
   if (text === null) {
     const found = await findQuestion($, id, now)
-    if (found === null) return refuse(`no question ${id} in his store (this month or the one before).`)
+    if (found === null) return refuse(notFound(id))
+    if ('unread' in found) return refuse(found.unread)
     const refused = notOwned(found.entry, sessionId, name)
     if (refused !== null) return refuse(refused)
     pending.set(sessionId, new Set([...(pending.get(sessionId) ?? []), id]))
-    return { result: `The text you write in this turn is recorded as the answer of ${id} when the turn ends: write the answer there. An interrupted turn records nothing.` }
+    return { result: `The text you write in this turn is recorded as the answer of ${id} when the turn ends: write the answer there. An interrupted turn records nothing: call answer again in the next turn, whose text it then takes.` }
   }
   const refused = await closeQuestion($, id, sessionId, name, now, entry => ({ ...entry, status: 'answered', answer: { text, at: now.toISOString(), from: 'text' } }))
   return refused === null ? { result: `Answer of ${id} recorded.` } : refuse(refused)
@@ -199,8 +244,12 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
   const now = await nowOf($)
   const name = await nameOf($, sessionId)
   for (const id of ids) {
-    const refused = await closeQuestion($, id, sessionId, name, now, entry => ({ ...entry, status: 'answered', answer: { text: whole, at: now.toISOString(), from: 'message' } }))
-    if (refused !== null) await logLine($, 'op-question', `answer of ${id} not recorded: ${refused}`)
+    try {
+      const refused = await closeQuestion($, id, sessionId, name, now, entry => ({ ...entry, status: 'answered', answer: { text: whole, at: now.toISOString(), from: 'message' } }))
+      if (refused !== null) await logLine($, 'op-question', `answer of ${id} not recorded: ${refused}`)
+    } catch (err) {
+      await logLine($, 'op-question', `answer of ${id} not recorded: ${messageOf(err)}`)
+    }
   }
 }
 
@@ -239,7 +288,7 @@ export function register(on: On<Held>): void {
     try {
       const fields = e as Record<string, unknown>
       if (e.agentId === undefined && typedByOperator(String(e.origin?.kind ?? '')) && fields['command'] === undefined && fields['isMeta'] !== true) {
-        noteTyped(await $.session.id(), String(e.text ?? ''), (await nowOf($)).toISOString())
+        noteTyped(await $.session.id(), String(e.text ?? ''), (await nowOf($)).toISOString(), turnOf(e))
         return next({ ...e, context: [...(e.context ?? []), OPQ_REMINDER] })
       }
     } catch (err) {
@@ -254,7 +303,9 @@ export function register(on: On<Held>): void {
   on('turn.start', {}, async ($, e, next) => {
     if (e.agentId === undefined) {
       try {
-        said.set(await $.session.id(), [])
+        const sessionId = await $.session.id()
+        said.set(sessionId, [])
+        turnStarted(sessionId, turnOf(e))
       } catch (err) {
         await logLine($, 'op-question', `turn start: ${messageOf(err)}`)
       }
@@ -271,6 +322,11 @@ export function register(on: On<Held>): void {
       await answerFromTurn($, e)
     } catch (err) {
       await logLine($, 'op-question', `answer: ${messageOf(err)}`)
+    }
+    try {
+      turnEnded(await $.session.id(), turnOf(e))
+    } catch (err) {
+      await logLine($, 'op-question', `turn end: ${messageOf(err)}`)
     }
     return next(e)
   }).catch(async ($, e, next) => {
