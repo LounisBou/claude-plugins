@@ -110,13 +110,13 @@ describe('the launcher entry', () => {
     assert.match(readFileSync(join(dir, 'module', 'hooks-module.log'), 'utf8'), / \| ledger \| elsewhere\n$/)
   })
 
-  it('refuses a resumed spawn at critical memory pressure before the adapter, naming the figures and an orphan by its directory', async () => {
+  it('refuses a resumed spawn at critical memory pressure before the adapter, naming the figures and each process by its executable, its session or its directory', async () => {
     const probe = {
-      config: '/config',
+      config: '/config', machine: 'box',
       run: async (argv: readonly string[]) => ({
         code: 0,
         stdout: argv[0] === 'sysctl' ? '4\ntotal = 2048,00M  used = 1536,00M  free = 512,00M  (encrypted)\n25769803776\n'
-          : argv[0] === 'ps' ? '  90     1    1744 node vitest\n  80    70 1048576 node build\n  70     1  204800 claude\n'
+          : argv[0] === 'ps' ? '  90     1    1744 /usr/local/bin/node\n  80    70 1048576 /usr/local/bin/node\n  70     1  204800 /opt/bin/hostcli\n'
             : argv[0] === 'top' ? 'Processes: 3 total\n\nPID    MEM\n90     9216M+\n' : 'p90\nn/work/checkout-a\n',
       }),
       read: async (path: string) => (path === '/config/sessions/70.json' ? JSON.stringify({ name: 'Orch: Acme' }) : null),
@@ -127,8 +127,8 @@ describe('the launcher entry', () => {
       command => spawnRefusal(command, {}, probe))
     assert.equal(code, 1)
     assert.equal(adapted, false)
-    assert.equal(shown.err.join(''), 'ERROR: spawn: refused: memory: pressure level 4 (alert at 4, refused at 4), swap used 1.5 GiB (alert at 8.0 GiB, refused at 12.0 GiB, provisional) of 24.0 GiB memory.'
-      + ' biggest: 90 9.0 GiB node vitest — no session (parent launchd: an app, or an orphan), in /work/checkout-a; 80 1.0 GiB node build — session « Orch: Acme »; 70 0.2 GiB claude — session « Orch: Acme ».'
+    assert.equal(shown.err.join(''), 'ERROR: spawn: refused: memory on box: pressure level 4 (alert at 4, refused at 4), swap used 1.5 GiB (alert at 8.0 GiB, refused at 12.0 GiB, provisional) of 24.0 GiB memory.'
+      + ' biggest: 90 node 9.0 GiB, no session, in /work/checkout-a; 80 node 1.0 GiB, session « Orch: Acme »; 70 hostcli 0.2 GiB, session « Orch: Acme ».'
       + ' Nothing was spawned: end or wait for the processes named, then run the same command again; the operator is pushed.\n')
   })
 })

@@ -5,8 +5,9 @@
 // spawn, a resumed one included, and a rotation at the refusal limits (launcher.ts); each orchestrator's and the
 // coordinator's module reads the machine every minute, tells its own session when the state changes (alert, refusal,
 // calm again) and again every 30 minutes while it lasts, and the first of them on the machine pushes the operator.
-// Each line names the biggest processes and those that grew since the last reading, each with the session that
-// started it, else, an orphan or none, its working directory and its command.
+// Each line names the biggest processes and those that grew since the last reading by their executable, never its
+// arguments, each with the session that started it, else its working directory. The phone's push carries the machine,
+// the figure and its limit, and the two biggest by owner and size, within the 200 characters it shows.
 // The reading and the refusal, pure but for the probe they are given; the module's tick is mem-watch-tick.ts.
 import { hostRecordOf } from './session-name.ts'
 
@@ -18,12 +19,17 @@ export type Reading = { level: number; swapBytes: number; memBytes: number }
 export type Limits = { alertLevel: number; refuseLevel: number; alertSwap: number; refuseSwap: number }
 export type State = 'calm' | 'alert' | 'refuse'
 /** A process, its size the memory it holds compressed or swapped included (top's MEM), else its resident size, in KiB. */
-export type Proc = { pid: number; ppid: number; kb: number; command: string }
-/** What a reading needs of its process: a command's status and output, a file's text or null. */
-export type Probe = { run: (argv: [string, ...string[]]) => Promise<{ code: number | null; stdout: string }>; read: (path: string) => Promise<string | null>; config: string }
+export type Proc = { pid: number; ppid: number; kb: number; exe: string }
+/** One process named: its executable, its size, what it grew by, and who started it (a session) or where it runs. */
+export type Culprit = { pid: number; exe: string; kb: number; grew: number; session: string | null; dir: string | null }
+/** What a reading needs of its process: a command's status and output, a file's text or null, and the machine's name. */
+export type Probe = {
+  run: (argv: [string, ...string[]]) => Promise<{ code: number | null; stdout: string }>; read: (path: string) => Promise<string | null>; config: string; machine: string
+}
 
 export const READ_ARGV: [string, ...string[]] = ['sysctl', '-n', 'kern.memorystatus_vm_pressure_level', 'vm.swapusage', 'hw.memsize']
-export const PS_ARGV: [string, ...string[]] = ['ps', '-axo', 'pid=,ppid=,rss=,command=']
+// `comm`: the executable's path alone, never the arguments a secret may travel in.
+export const PS_ARGV: [string, ...string[]] = ['ps', '-axo', 'pid=,ppid=,rss=,comm=']
 /*
  * The biggest by footprint: the resident size misses what the compressor holds, and the compressor full is what kills
  * (a 1 GiB orphan read 1.7 MiB resident, 1 GiB here). About 0.6 s of one core, read only while not calm.
@@ -85,7 +91,7 @@ export function procsOf(ps: string, top: string): Proc[] {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
     if (!match) return []
     const pid = Number(match[1])
-    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? Number(match[3]), command: match[4] ?? '' }]
+    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? Number(match[3]), exe: (match[4] ?? '').trim().split('/').pop() ?? '' }]
   })
 }
 
@@ -96,27 +102,62 @@ export async function readProcs(probe: Probe): Promise<Proc[]> {
   return ps?.code === 0 ? procsOf(ps.stdout, top?.code === 0 ? top.stdout : '') : []
 }
 
-/** Who started the process: the session of its nearest host ancestor, else its working directory and command. */
-async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<string> {
+/** Who started the process: the session of its nearest host ancestor, else the directory it runs in. */
+async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<{ session: string | null; dir: string | null }> {
   for (let at: Proc | undefined = proc, hops = 0; at !== undefined && at.pid > 1 && hops < 40; at = byPid.get(at.ppid), hops++) {
     const name = hostRecordOf((await probe.read(`${probe.config}/sessions/${at.pid}.json`)) ?? '')?.name
-    if (name) return `session « ${name} »`
+    if (name) return { session: name, dir: null }
   }
   const cwd = (await probe.run(['lsof', '-a', '-p', String(proc.pid), '-d', 'cwd', '-Fn']).catch(() => null))?.stdout.split('\n').find(line => line.startsWith('n'))?.slice(1)
-  return `no session${proc.ppid === 1 ? ' (parent launchd: an app, or an orphan)' : ''}, in ${cwd ?? 'an unread directory'}`
+  return { session: null, dir: cwd ?? null }
 }
 
-/** The biggest processes, and those grown since `before` (pid to kilobytes), each with its owner, one clause each. */
-export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<number, number> | null, probe: Probe): Promise<string> {
+/** The five biggest processes, and the three grown most since `before` (pid to KiB, 256 MiB or more), each named. */
+export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<number, number> | null, probe: Probe): Promise<{ biggest: Culprit[]; growing: Culprit[] }> {
   const byPid = new Map(procs.map(proc => [proc.pid, proc]))
-  const said = async (proc: Proc, grew = 0): Promise<string> =>
-    `${proc.pid} ${gib(proc.kb * 1024)}${grew > 0 ? ` (+${gib(grew * 1024)} in a minute)` : ''} ${proc.command.slice(0, 80)} — ${await ownerOf(proc, byPid, probe)}`
+  const named = (proc: Proc, grew = 0): Promise<Culprit> => ownerOf(proc, byPid, probe).then(owner => ({ pid: proc.pid, exe: proc.exe, kb: proc.kb, grew, ...owner }))
   const biggest = [...procs].sort((a, b) => b.kb - a.kb).slice(0, 5)
   const grown = before === null ? [] : procs.map(proc => ({ proc, grew: proc.kb - (before.get(proc.pid) ?? proc.kb) }))
     .filter(one => one.grew >= 256 * 1024).sort((a, b) => b.grew - a.grew).slice(0, 3)
-  const parts = [`biggest: ${(await Promise.all(biggest.map(proc => said(proc)))).join('; ')}`]
-  if (grown.length > 0) parts.push(`growing: ${(await Promise.all(grown.map(one => said(one.proc, one.grew)))).join('; ')}`)
+  return { biggest: await Promise.all(biggest.map(proc => named(proc))), growing: await Promise.all(grown.map(one => named(one.proc, one.grew))) }
+}
+
+const ownerText = (one: Culprit): string => (one.session !== null ? `session « ${one.session} »` : `no session, in ${one.dir ?? 'an unread directory'}`)
+
+/** The culprits in a session's line: pid, executable, size, growth and owner, no argument. */
+export function culpritsText(culprits: { biggest: readonly Culprit[]; growing: readonly Culprit[] }): string {
+  const said = (one: Culprit): string => `${one.pid} ${one.exe} ${gib(one.kb * 1024)}${one.grew > 0 ? ` (+${gib(one.grew * 1024)} in a minute)` : ''}, ${ownerText(one)}`
+  const parts = [`biggest: ${culprits.biggest.map(said).join('; ')}`]
+  if (culprits.growing.length > 0) parts.push(`growing: ${culprits.growing.map(said).join('; ')}`)
   return parts.join('. ')
+}
+
+/** The figure that set the state against its limit, or the two figures when calm. */
+export function triggerOf(reading: Reading, limits: Limits): string {
+  const swap = `swap ${gib(reading.swapBytes)}`
+  const state = stateOf(reading, limits)
+  if (state === 'calm') return `pressure ${reading.level}, ${swap}`
+  const [level, bytes] = state === 'refuse' ? [limits.refuseLevel, limits.refuseSwap] : [limits.alertLevel, limits.alertSwap]
+  return reading.level >= level ? `pressure ${reading.level} ≥ ${level}` : `${swap} ≥ ${gib(bytes)}`
+}
+
+export const PUSH_ROOM = 200
+
+/*
+ * The phone's text: the machine, the state, the figure against its limit, then the two biggest by owner and size. What
+ * does not fit is dropped whole, never cut: a directory shortened to its last name first, then the second culprit.
+ */
+export function pushText(head: string, reading: Reading, limits: Limits, biggest: readonly Culprit[], machine: string): string {
+  const start = `${machine}: ${head}, ${triggerOf(reading, limits)}`
+  const owner = (one: Culprit, short: boolean): string =>
+    one.session !== null ? `« ${one.session} »` : short ? `…/${(one.dir ?? one.exe).split('/').pop()}` : one.dir ?? one.exe
+  const tries = [[2, false], [2, true], [1, false], [1, true]] as const
+  for (const [n, short] of tries) {
+    const named = biggest.slice(0, n).map(one => `${owner(one, short)} ${gib(one.kb * 1024)}`)
+    const text = named.length > 0 ? `${start}. Biggest: ${named.join(', ')}` : start
+    if (text.length <= PUSH_ROOM) return text
+  }
+  return start.slice(0, PUSH_ROOM)
 }
 
 /** The machine's reading now, or null where it cannot be read. */
@@ -131,6 +172,6 @@ export async function spawnRefusal(command: string, env: Readonly<Record<string,
   if (reading === null) return null
   const limits = limitsOf(env, reading.memBytes)
   if (stateOf(reading, limits) !== 'refuse') return null
-  return `${command}: refused: memory: ${figuresOf(reading, limits)}. ${await culpritsOf(await readProcs(probe), null, probe)}.`
+  return `${command}: refused: memory on ${probe.machine}: ${figuresOf(reading, limits)}. ${culpritsText(await culpritsOf(await readProcs(probe), null, probe))}.`
     + ' Nothing was spawned: end or wait for the processes named, then run the same command again; the operator is pushed.'
 }

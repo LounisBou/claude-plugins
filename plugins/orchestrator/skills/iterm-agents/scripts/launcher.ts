@@ -17,7 +17,7 @@
 // it to the whole group and the adapter handles its own.
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -80,7 +80,7 @@ function moduleDirHere(env: NodeJS.ProcessEnv): string {
 export async function memoryRefusal(command: string, env: NodeJS.ProcessEnv): Promise<string | null> {
   if (command !== 'spawn' && command !== 'rotate') return null
   const said = await spawnRefusal(command, env, {
-    config: configDirOf(env, homedir()),
+    config: configDirOf(env, homedir()), machine: hostname().split('.')[0] ?? 'this machine',
     run: argv => run(argv).then(done => ({ code: done.status, stdout: done.stdout })),
     read: path => Promise.resolve(kindOf(path) === 'file' ? readFileSync(path, 'utf8') : null),
   })

@@ -1,37 +1,92 @@
 // hooks/mem-watch-tick.ts
 // The memory watch's reading in each orchestrator's and the coordinator's session (mem-watch.ts says what it reads):
-// every minute, one short line in the module's log per machine, its own session told when the state changes and every
-// 30 minutes while an alert or a refusal lasts, and the operator pushed once per change, by whichever session reads first.
+// every minute, one short line in the module's log per machine, and, on the same rule for the session's own line and
+// the operator's push (`decide`), a rise said at its first reading, a fall only once it has held three readings, and
+// a state said again no sooner than 30 minutes. The push goes first, by whichever session of the machine reads first,
+// and is given back when the host did not send it; the line is submitted without waiting on the session to be idle.
 import { roleOf } from '../core/names.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { messageOf, type Host, type On } from './host.ts'
-import { culpritsOf, figuresOf, gib, limitsOf, readProcs, readReading, REFUSED_FILE, stateOf, type Probe, type State } from './mem-watch.ts'
+import { fieldsOf, messageOf, type Host, type On } from './host.ts'
+import { culpritsOf, culpritsText, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, type Probe, type State } from './mem-watch.ts'
 import { configDir, logLine, moduleDir, storeIo } from './module-io.ts'
 import { sessionNameOf } from './supervision.ts'
 
 /** About a minute; not 60 s exactly, the period of the module's other timers, which their tests pick by it. */
 export const MEM_TICK_MS = 59_000
-/** While an alert or a refusal lasts, it is said again this often, not at every reading: each line wakes every orchestrator. */
+/** A state is said again no sooner than this: each line wakes every orchestrator, and each push rings the phone. */
 export const MEM_REPEAT_MS = 30 * 60_000
+/** A fall (refusal to alert, anything to calm) is said only once it has held this many readings. */
+export const MEM_HOLD_READINGS = 3
 const STATE_FILE = 'mem-watch.json'
+const RANK: Record<State, number> = { calm: 0, alert: 1, refuse: 2 }
+
+/** What was said: the state, when, how many readings in a row fell below it, and when each state was last said. */
+export type Told = { state: State; at: number; below: number; said: Partial<Record<State, number>> }
+export const NOTHING_TOLD: Told = { state: 'calm', at: 0, below: 0, said: {} }
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
-type Machine = { state: State; pushedState: State; pushedAt: number; loggedAt: number; refusedSeen: string }
-type Memory = { armed: { sessionId: string } | null; told: { state: State; at: number }; before: Map<number, number> | null }
+type Machine = { push: Told; loggedAt: number; refusedSeen: string }
+export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null }
 
-function probeOf($: Held, config: string): Probe {
+/** What is said of a reading in `seen`: a rise at once, a fall once it held, the same state every 30 minutes. */
+export function decide(told: Told, seen: State, now: number): { told: Told; say: boolean } {
+  const due = (state: State) => now - (told.said[state] ?? -Infinity) >= MEM_REPEAT_MS
+  const to = (say: boolean): { told: Told; say: boolean } => ({ told: { state: seen, at: now, below: 0, said: say ? { ...told.said, [seen]: now } : told.said }, say })
+  if (RANK[seen] > RANK[told.state]) return to(due(seen))
+  if (RANK[seen] < RANK[told.state]) return told.below + 1 < MEM_HOLD_READINGS ? { told: { ...told, below: told.below + 1 }, say: false } : to(due(seen))
+  const again = seen !== 'calm' && due(seen)
+  return { told: again ? { ...told, at: now, below: 0, said: { ...told.said, [seen]: now } } : { ...told, below: 0 }, say: again }
+}
+
+function toldOf(value: unknown): Told {
+  const fields = fieldsOf(value)
+  const state = fields?.['state']
+  return state === 'calm' || state === 'alert' || state === 'refuse'
+    ? { state, at: Number(fields?.['at']) || 0, below: Number(fields?.['below']) || 0, said: (fieldsOf(fields?.['said']) ?? {}) as Told['said'] }
+    : NOTHING_TOLD
+}
+
+async function readMachineFile($: Held, path: string): Promise<Machine> {
+  try {
+    const fields = fieldsOf(JSON.parse(String(await $.fs.read(path))))
+    return { push: toldOf(fields?.['push']), loggedAt: Number(fields?.['loggedAt']) || 0, refusedSeen: String(fields?.['refusedSeen'] ?? '') }
+  } catch {
+    return { push: NOTHING_TOLD, loggedAt: 0, refusedSeen: '' }
+  }
+}
+
+function probeOf($: Held, config: string, machine: string): Probe {
   return {
-    config,
+    config, machine,
     run: argv => $.process.run(argv, { timeoutMs: 10_000 }).then(done => ({ code: done.exitCode, stdout: String(done.stdout) })),
     read: path => $.fs.read(path).then(text => String(text), () => null),
   }
 }
 
-/** One reading of this session's: the log line, its own line when due, and the operator's push when the machine's is due. */
+// The line to this session, not awaited: the host takes a prompt once the session is idle. One the host drops or
+// refuses is not counted as told, so the next reading says it again.
+function submitLine($: Held, memory: Memory, told: Told, previous: Told, text: string): void {
+  void (async () => $.prompt.submit({ text }))()
+    .then(taken => (taken && typeof taken === 'object' && 'drop' in taken && taken.drop ? `the host dropped it: ${String(taken.drop)}` : null), (err: unknown) => messageOf(err))
+    .then(async failed => {
+      if (failed === null) return
+      if (memory.told === told) memory.told = previous
+      await logLine($, 'mem-watch', `line not submitted, said again at the next reading: ${failed}`)
+    })
+    .catch(() => undefined)
+}
+
+/** One reading of this session's: the minute's log line, the operator's push when the machine's is due, its own line when due. */
 export async function memTick($: Held, memory: Memory, now: number = Date.now()): Promise<void> {
-  const probe = probeOf($, await configDir($))
+  const host = await $.process.run(['hostname', '-s'], { timeoutMs: 5_000 }).catch(() => null)
+  const probe = probeOf($, await configDir($), String(host?.stdout ?? '').trim() || 'this machine')
   const reading = await readReading(probe)
-  if (reading === null) return
+  const dir = await moduleDir($)
+  const path = `${dir}/${STATE_FILE}`
+  if (reading === null) {
+    await logLine($, 'mem-watch', `no reading: \`${['sysctl', '-n', 'kern.memorystatus_vm_pressure_level', 'vm.swapusage', 'hw.memsize'].join(' ')}\` failed or was not whole`)
+    return
+  }
   const env = {
     ORCHESTRATOR_MEMWATCH_ALERT_LEVEL: await $.env.get('ORCHESTRATOR_MEMWATCH_ALERT_LEVEL'),
     ORCHESTRATOR_MEMWATCH_REFUSE_LEVEL: await $.env.get('ORCHESTRATOR_MEMWATCH_REFUSE_LEVEL'),
@@ -40,48 +95,51 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   }
   const limits = limitsOf(env, reading.memBytes)
   const state = stateOf(reading, limits)
-  // The processes are read only while not calm; the first such reading is told at the next, with what grew in between.
+  // The processes are read only while not calm; what grew is measured against the reading before, from the second on.
   const before = memory.before
   const procs = state === 'calm' ? [] : await readProcs(probe)
   memory.before = state === 'calm' ? null : new Map(procs.map(proc => [proc.pid, proc.kb]))
-  const settling = state !== 'calm' && before === null
-  const dir = await moduleDir($)
   const refused = String(await $.fs.read(`${dir}/${REFUSED_FILE}`).catch(() => '')).trim().split('\n').pop() ?? ''
   const io = storeIo($)
-  // The machine's file: one log line a minute and one push per change, whichever session reads first.
-  const machine = await withLockOver(io, `${dir}/${STATE_FILE}`, async () => {
-    let held: Machine = { state: 'calm', pushedState: 'calm', pushedAt: 0, loggedAt: 0, refusedSeen: '' }
-    try {
-      held = { ...held, ...JSON.parse((await io.read(`${dir}/${STATE_FILE}`)) ?? '{}') }
-    } catch { /* a file that is no state starts again */ }
+  // The machine's file: one log line a minute, and the push claimed by the first session that reads it due.
+  const machine = await withLockOver(io, path, async () => {
+    const held = await readMachineFile($, path)
     const log = now - held.loggedAt >= MEM_TICK_MS - 5_000
+    const pushed = decide(held.push, state, now)
     const newRefusal = refused !== '' && refused !== held.refusedSeen
-    const push = (!settling && (state !== held.pushedState || (state !== 'calm' && now - held.pushedAt >= MEM_REPEAT_MS))) || newRefusal
-    await writeAtomicOver(io, `${dir}/${STATE_FILE}`, JSON.stringify({
-      state, pushedState: push ? state : held.pushedState, pushedAt: push ? now : held.pushedAt, loggedAt: log ? now : held.loggedAt, refusedSeen: refused,
-    }))
-    return { log, push, newRefusal }
+    const push = pushed.say || newRefusal
+    await writeAtomicOver(io, path, JSON.stringify({ push: pushed.told, loggedAt: log ? now : held.loggedAt, refusedSeen: refused }))
+    return { log, push, newRefusal, held, claimed: pushed.told }
   })
   if (machine.log) await logLine($, 'mem-watch', `level ${reading.level} swap ${gib(reading.swapBytes)} ${state}`)
-  const own = !settling && (state !== memory.told.state || (state !== 'calm' && now - memory.told.at >= MEM_REPEAT_MS))
-  if (!own && !machine.push) return
-  const head = state === 'calm' ? 'memory calm again' : state === 'alert' ? 'memory alert' : 'memory critical: new spawns, resumes and rotations are refused'
-  const culprits = state === 'calm' ? '' : ` ${await culpritsOf(procs, before, probe)}.`
-  const line = `[module] ${head}: ${figuresOf(reading, limits)}.${culprits}${machine.newRefusal ? ` Refused: ${refused}` : ''}`
-  if (own) {
-    memory.told = { state, at: now }
-    await $.prompt.submit({ text: line })
-  }
+  const previous = memory.told
+  const own = decide(previous, state, now)
+  memory.told = own.told
+  if (!own.say && !machine.push) return
+  const head = state === 'calm' ? 'memory calm again' : state === 'alert' ? 'memory alert' : 'memory critical, spawns, resumes and rotations refused'
+  const culprits = state === 'calm' ? null : await culpritsOf(procs, before, probe)
   if (machine.push) {
+    const text = `${machine.newRefusal ? 'spawn refused, ' : ''}${pushText(head, reading, limits, culprits?.biggest ?? [], probe.machine)}`
+    let failed: string | null
     try {
-      // The phone shows 200 characters: the state, the figures and the first culprits, the refusal first when there is one.
-      const short = `${machine.newRefusal ? 'spawn refused, ' : ''}${head}: pressure ${reading.level}, swap ${gib(reading.swapBytes)}.${culprits}`
-      const answer: unknown = await $.tool.call({ tool: 'PushNotification', message: short.slice(0, 200), status: 'proactive' })
-      await logLine($, 'mem-watch', `pushed (${JSON.stringify(answer)?.slice(0, 120)}): ${short.slice(0, 200)}`)
+      const answer = fieldsOf(await $.tool.call({ tool: 'PushNotification', message: text, status: 'proactive' }))
+      const result = fieldsOf(answer?.['result'])
+      failed = result?.['pushSent'] === true ? null : String(answer?.['deny'] ?? result?.['disabledReason'] ?? answer?.['text'] ?? 'no answer')
     } catch (err) {
-      await logLine($, 'mem-watch', `no push: ${messageOf(err)}`)
+      failed = messageOf(err)
+    }
+    if (failed === null) await logLine($, 'mem-watch', `pushed: ${text}`)
+    else {
+      // Given back while this claim is still the file's: the next reading, here or in another session, pushes again.
+      await withLockOver(io, path, async () => {
+        const current = await readMachineFile($, path)
+        if (current.push.at !== machine.claimed.at || current.push.state !== machine.claimed.state) return
+        await writeAtomicOver(io, path, JSON.stringify({ push: machine.held.push, loggedAt: current.loggedAt, refusedSeen: machine.held.refusedSeen }))
+      })
+      await logLine($, 'mem-watch', `no push, tried again at the next reading: ${failed}`)
     }
   }
+  if (own.say) submitLine($, memory, own.told, previous, `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}`)
 }
 
 function arm($: Held, memory: Memory, sessionId: string): void {
@@ -107,7 +165,7 @@ async function armSupervisor($: Held, memory: Memory): Promise<void> {
 }
 
 export function register(on: On<Held>): void {
-  const memory: Memory = { armed: null, told: { state: 'calm', at: 0 }, before: null }
+  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null }
   on('session.start', {}, async ($, e, next) => {
     await armSupervisor($, memory)
     return next(e)
