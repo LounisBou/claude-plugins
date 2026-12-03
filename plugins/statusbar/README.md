@@ -164,6 +164,10 @@ In an orchestration session, the context segment shows the tokens against the
 orchestrator's context gate, read from the session's measure file the orchestrator plugin
 writes (`docs/contracts.md` of the repository, « Measure file »).
 
+While the operator's voie rapide is on for an orchestration, line 1 of its orchestrator's session
+says `fastlane`, read from the session's shown file the orchestrator plugin writes
+(`docs/contracts.md` of the repository, « To-do list »).
+
 Where the plugins run from a deploy directory, line 1 ends with `⟳ /reload-plugins` while the session
 runs older plugins than the installed ones: the hooks module records what the session loaded
 (`<config dir>/statusbar/loaded/<session id>`), and the script compares it with the deploy's
