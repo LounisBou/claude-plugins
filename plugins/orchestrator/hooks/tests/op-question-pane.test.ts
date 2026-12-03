@@ -71,7 +71,7 @@ function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout
 }
 
 // `mini` is not in the file: its copy alone shows it, as in a session of an account with no machine file.
-const machines = JSON.stringify({ version: 1, machines: { izno: 'izno' } })
+const machines = JSON.stringify({ version: 1, machines: { far: 'far' } })
 
 test('/questions opens the pane and closes it, and draws the thread of every machine, the unanswered at its foot and an unreachable machine on a line', async () => {
   const files = new Map<string, string>([
@@ -80,7 +80,7 @@ test('/questions opens the pane and closes it, and draws the thread of every mac
       question('oq-w-1', { status: 'withdrawn', withdrawn: { reason: 'an order', at: '2026-12-03T12:01:00.000Z' } }),
     )],
     [`${ROOT}/remote-machines.json`, machines],
-    [`${ROOT}/${OPQ_DIR}/remote/izno.json`, JSON.stringify({ at: new Date(NOW).toISOString(), cause: null, lines: [JSON.stringify(question('oq-r-1', { machine: 'IznoServer', name: 'Orch: far' }))] })],
+    [`${ROOT}/${OPQ_DIR}/remote/far.json`, JSON.stringify({ at: new Date(NOW).toISOString(), cause: null, lines: [JSON.stringify(question('oq-r-1', { machine: 'box-2', name: 'Orch: far' }))] })],
     [`${ROOT}/${OPQ_DIR}/remote/mini.json`, JSON.stringify({ at: new Date(NOW).toISOString(), cause: 'exit 255: no route', lines: [] })],
   ])
   const { dollar, panes } = world(files)
@@ -96,21 +96,21 @@ test('/questions opens the pane and closes it, and draws the thread of every mac
   expect(drawn).toContain('forty lines')
   expect(drawn).not.toContain('oq-w-1')
   expect(drawn).toContain('Unanswered (1)')
-  expect(drawn).toContain('Orch: far · IznoServer: words of oq-r-1')
+  expect(drawn).toContain('Orch: far · box-2: words of oq-r-1')
   expect(drawn).toContain('mini: unreachable')
   expect(drawn).toContain('exit 255: no route')
-  expect(drawn).not.toContain('izno: ')
+  expect(drawn).not.toContain('far: ')
   await run()
   expect([...panes]).toEqual([])
 })
 
 test('the coordinator\'s pull keeps each machine\'s questions, and keeps them with the cause when the machine no longer answers', async () => {
   forgetPulls()
-  const files = new Map<string, string>([[`${ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { izno: 'izno' } })]])
+  const files = new Map<string, string>([[`${ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { far: 'far' } })]])
   const line = JSON.stringify(question('oq-r-1'))
   let answer = { exitCode: 0, stdout: `@root /home/far\n@opq-read\n@opq ${line}\n`, stderr: '' }
   const { dollar } = world(files, () => answer)
-  const copy = () => parseRemoteCopy(files.get(`${ROOT}/${OPQ_DIR}/remote/izno.json`) ?? '')
+  const copy = () => parseRemoteCopy(files.get(`${ROOT}/${OPQ_DIR}/remote/far.json`) ?? '')
   await pullRemoteAsked(dollar, NOW)
   expect(PULL_COMMAND).toContain(`"$p"/${OPQ_DIR}/*.jsonl`)
   expect(copy()).toEqual({ at: new Date(NOW).toISOString(), cause: null, lines: [line] })
