@@ -32,7 +32,7 @@ An orchestrator's tab is a real terminal that holds a tmux session of its own, i
 
 ## Reading the placement
 
-The launcher chooses the terminal from where the caller runs: **inside a home session** — `$TMUX` set and the session carrying the mark the plugin's configuration gives it — a worker is a window made with `new-window -d`, which never takes the operator's view; **anywhere else** (a plain tab, or a tmux session the operator made by hand) it is an iTerm2 tab, exactly as before.
+The launcher chooses the terminal from where the caller runs: **inside a home session** — `$TMUX` set and the session carrying the mark the plugin's configuration gives it — a worker is a window made with `new-window -d`, which never takes the operator's view; **anywhere else** (a plain tab, or a hand-made tmux session) an iTerm2 tab, refused to an orchestrator, even unnamed.
 
 ## Layout convention
 
