@@ -9,8 +9,7 @@
 // or not: a row takes only a verdict on a head another session posted one on. So the refusal ends
 // with a verdict, a message or the agent's close; the delivery of a session closed on it ends with a
 // verdict, or with its head standing open no longer (closed-delivery.ts). An agent still in the turn
-// that will deliver is not read: only
-// that turn's last text says it delivers, and until then the host's record says `busy`, as for any
+// that will deliver is not read: only that turn's last text says it delivers, and until then the host's record says `busy`, as for any
 // work. It stops no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
 // that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
 // Nor does a delivery whose launch script or brief is unread or gone: it may be a review session's.
@@ -40,14 +39,22 @@ const REFUSED = 'succession refused: '
 /** The refusal's line: whose deliveries wait, and what ends the wait. */
 // It offers no close: offered one (seen 2026-12-01), an orchestrator closed three agents whose deliveries waited and
 // handed over 43 s after the first refusal, none of them judged.
-export const refusalText = (agents: readonly string[]): string =>
-  `${REFUSED}no verdict or reply yet on the delivery of ${agents.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), or answer it with SendMessage on what it delivered, then spawn again. A worker closed on its delivery takes no message: a verdict on its head ends it, as does its pull request merged, closed or at a new head. Closing an agent to pass leaves its delivery unjudged to your successor: judge it first.`
+export function refusalText(live: readonly string[], gone: readonly string[]): string {
+  const said: string[] = []
+  if (live.length > 0) said.push(`no verdict or reply yet on the delivery of ${live.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), or answer it with SendMessage on what it delivered, then spawn again. Closing an agent to pass leaves its delivery unjudged to your successor: judge it first.`)
+  // A rotation writes nothing the guard reads: what it pushes does.
+  if (gone.length > 0) said.push(`no verdict yet on the delivery of ${gone.join(', ')}, and that worker no longer exists (closed, or dead in a crash): no message reaches it. Take its row over with a rotation (brief.sh rotation): the wait ends once its pull request is at a new head (or merged, or closed), or on a review verdict the review tool records at its head. Then spawn again.`)
+  return REFUSED + said.join(' ')
+}
 
 /** Whether a deny is this guard's. */
 export const isQuietRefusal = (deny: string): boolean => deny.startsWith(REFUSED)
 
-/** A delivery waiting: whose, since when (ms), and the head it reviewed when it is a review session's. */
-type Delivery = { agent: string; since: number; head?: string | undefined }
+/**
+ * A delivery waiting: whose, since when (ms), the head it reviewed when it is a review session's, or the one delivered
+ * when its session is closed (`gone`).
+ */
+type Delivery = { agent: string; since: number; head?: string | undefined; gone?: boolean }
 
 // One commit named twice, in full or short.
 const sameCommit = (a: string, b: string): boolean => a !== '' && (a.startsWith(b) || b.startsWith(a))
@@ -150,7 +157,7 @@ async function reviewedHead($: Held, agent: string, unread: Unread): Promise<str
 
 // The agents of the orchestrator `sessionId` whose delivery has no verdict and no reply; none for
 // any other session.
-async function unjudged($: Held, sessionId: string, unread: Unread): Promise<string[]> {
+async function unjudged($: Held, sessionId: string, unread: Unread): Promise<Delivery[]> {
   const { name, tty, late } = await selfOf($, sessionId)
   if (name === null && late) throw new Error('this session\'s name was not read in time')
   if (name === null || roleOf(name) !== 'orchestrator') return []
@@ -173,15 +180,15 @@ async function unjudged($: Held, sessionId: string, unread: Unread): Promise<str
   for (const closed of gone) {
     if (closed.unanswered === null) continue
     const since = Date.parse(closed.unanswered)
-    if (await standsOpen($, closed.head, since)) delivered.push({ agent: closed.agent, since, head: closed.head })
+    if (await standsOpen($, closed.head, since)) delivered.push({ agent: closed.agent, since, head: closed.head, gone: true })
   }
   if (delivered.length === 0) return []
   const records = await recordTexts($, sessionId, orchestrationOf(name))
-  const waiting: string[] = []
+  const waiting: Delivery[] = []
   for (const one of delivered) {
     if (records.some(text => judgedSince(text, one))) continue
     if (one.head !== undefined && await recordedSince($, one.head, one.since)) continue
-    waiting.push(one.agent)
+    waiting.push(one)
   }
   return waiting
 }
@@ -195,7 +202,7 @@ export function register(on: On<Held>, boundMs: number = READ_BOUND_MS): void {
       const waiting = await withDeadline(unjudged($, await $.session.id(), what => { unread.push(what) }), boundMs)
       for (const what of unread) await logLine($, 'succession', `quiet check: unread, it holds nothing: ${what}`)
       if (isDegradedPass(waiting)) await logLine($, 'succession', `quiet check: not read within ${boundMs} ms: the successor starts`)
-      else if (waiting.length > 0) return { deny: refusalText(waiting) }
+      else if (waiting.length > 0) return { deny: refusalText(waiting.filter(one => !one.gone).map(one => one.agent), waiting.filter(one => one.gone).map(one => one.agent)) }
     } catch (err) {
       await logLine($, 'succession', `quiet check: ${messageOf(err)}: the successor starts`)
     }

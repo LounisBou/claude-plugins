@@ -470,3 +470,9 @@ test('a closed delivery ends on a review the gate recorded at its head, its row 
   } as unknown as World
   expect((await call(dollar)).ran).toBe(true)
 })
+
+test('a refusal on a worker that no longer exists says so and what ends it, never a message nor a verdict written by hand', async () => {
+  const { deny } = await call(world({ agents: [], files: MARKED() }).dollar)
+  for (const said of ['Agent: gone', 'no longer exists', 'brief.sh rotation', 'review verdict', 'new head']) expect(deny).toContain(said)
+  for (const unsaid of ['record the verdict', 'SendMessage on what it delivered', 'dispatch-record']) expect(deny).not.toContain(unsaid)
+})
