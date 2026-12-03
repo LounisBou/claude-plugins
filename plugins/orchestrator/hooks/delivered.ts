@@ -7,9 +7,9 @@
 // closed here only once a review is recorded at the head it delivered, by any session, since it started: read on disk,
 // it also closes one whose close owed at the verdict (review-close.ts) was never owed, or lost at a reload. Its
 // delivery stands through a later turn that declared no wait (its verdict recorded when asked); a worker's does not.
-// A review session that recorded its own verdict on the pull request of its brief needs none of that: once its host has rested
-// HOLD_MS and the relay of a turn's end is written after the verdict, it is closed, whatever its status line, the
-// repository its store row names or the head it delivered. Without a verdict of its own, only its delivery closes it.
+// A review session that recorded its own verdict on the pull request of its brief needs none of that: once it rests and a
+// turn's end was sent to its orchestrator after the verdict, it is closed, whatever its status line, the repository its
+// store row names or the head it delivered. Without a verdict of its own, only its delivery closes it.
 import { launcherOf } from '../core/orchestration.ts'
 import { roleOf } from '../core/names.ts'
 import { parsePrRecord, type PrRecord } from '../core/pr-record.ts'
@@ -96,16 +96,14 @@ async function reviewedSince($: Held, session: string, head: string): Promise<bo
   return (await reviewsIn($, dir)).some(record => Date.parse(record.at) > started)
 }
 
-// The head the review session recorded its own verdict at since it started, once its host has rested and the relay of a
-// turn's end is written after it (the wait file's `relayed`, written once the send is delivered), so its last words are
-// never lost; null otherwise. The brief names the repository, under any owner, and the pull request, not the head: a
-// round may be recorded at a head pushed after the brief.
-async function ownVerdict($: Held, one: Resting, read: Reading, now: number): Promise<string | null> {
-  const path = `${await storeOf($)}/${waitKey(one.session)}`
-  if (now - one.since < HOLD_MS || !parseWaitRecord(await readOr($, path))?.relayed) return null
-  const relayedAt = (await $.fs.stat(path)).mtimeMs ?? 0
+// The head the review session recorded its own verdict at since it started, once a turn's end was sent after it (the wait
+// file's `relayed_at`: the relay writes it when the send is delivered, a status line's wait written before drops it), so
+// its last words are never lost; null otherwise. The brief names the repository, under any owner, and the pull request,
+// not the head: a round may be recorded at a head pushed after the brief.
+async function ownVerdict($: Held, one: Resting, read: Reading): Promise<string | null> {
+  const relayedAt = Date.parse(parseWaitRecord(await readOr($, `${await storeOf($)}/${waitKey(one.session)}`))?.relayed_at ?? '')
   const started = await startedOf($, one.session)
-  if (started === undefined) return null
+  if (Number.isNaN(relayedAt) || started === undefined) return null
   const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(one.session)}`))
   const root = await prRecordsRoot($, row?.config || await configDir($))
   for (const owner of await $.fs.list(root).catch((): FsEntry[] => [])) {
@@ -161,7 +159,7 @@ async function closeDelivered($: Held, self: string, orchestration: string, now:
     if (one.orchestrator?.session !== self) continue
     try {
       const read = await reviewRead($, one.name)
-      const verdict = read === null ? null : await ownVerdict($, one, read, now)
+      const verdict = read === null ? null : await ownVerdict($, one, read)
       const delivery = one.delivered ?? one.lapsed
       const delivered = verdict === null ? delivery : { head: verdict, unanswered: delivery?.unanswered ?? null }
       if (delivered === null || (read === null && one.delivered === null)) continue

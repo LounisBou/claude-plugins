@@ -469,7 +469,7 @@ export function parseSessionRow(text: string): SessionRow | null {
 // `unanswered` is the instant of an agent's delivery its orchestrator has not answered, null once it has:
 // no later turn takes it away (succession-quiet.ts reads it).
 // `overdue_sent` holds the words of the wait whose passed deadline was sent to the orchestrator (wait-deadline.ts).
-export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null; unanswered?: string | null; overdue_sent?: string | null; delivered_head?: string | null }
+export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'relayed'> & { name: string | null; pid: string | null; last_waiting?: WaitKind | null; pending?: string | null; pending_key?: string | null; relayed_id?: string | null; unanswered?: string | null; overdue_sent?: string | null; delivered_head?: string | null; relayed_at?: string | null }
 
 export function waitKey(id: string): string {
   return `waits/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
@@ -576,6 +576,7 @@ function waitRecordOf(read: unknown): WaitRecord | null {
     ...kept('unanswered', isTextOrNull),
     ...kept('overdue_sent', isTextOrNull),
     ...kept('delivered_head', isTextOrNull),
+    ...kept('relayed_at', isTextOrNull),
   }
 }
 
@@ -3549,7 +3550,8 @@ async function markRelayed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
   relayMemory.markedAt = held.turn
   try {
     const over = movedOn(held) ? await readWait($, sessionId) : own
-    await writeWait($, sessionId, { ...(over ?? {}), relayed: key, name, pid })
+    // `relayed_at` dates the send: a review session is closed only after one made past its verdict (delivered.ts).
+    await writeWait($, sessionId, { ...(over ?? {}), relayed: key, relayed_at: new Date().toISOString(), name, pid })
   } catch (err) {
     await logLine($, 'supervision', `relay: ${name}'s turn end was sent, its relayed mark not written: ${messageOf(err)}`)
   }
