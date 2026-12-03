@@ -69,8 +69,9 @@ A usage error of the arguments exits 1 with an `error:` line and no JSON.
 
 Cache: `~/.claude/plugins/data/github-lounisbou/rest-cache/`, whatever `CLAUDE_PLUGIN_DATA` says;
 one `<sha1 of the URL>.json` `{etag, body, at}` per URL, removed once unread for 7 days, and
-`rate.json` `{remaining, reset}`, the core quota GitHub last answered. A reader outside the engine
-reads the lines, not these files.
+`rate.json` `{remaining, reset}`, the lowest core quota answered whose reset is still to come
+(GitHub answers one token from more than one counter). A reader outside the engine reads the lines,
+not these files.
 
 ## Installer permission rules
 

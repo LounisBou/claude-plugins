@@ -455,6 +455,11 @@ elif case == "reserve":
     print(run(["--path", "/b", "--reserve", "100"], [Answer({}, **quota(199, 4102444800))])[0])  # above it
     run(["--path", "/c", "--reserve", "100"], [Answer({}, **quota(1, int(time.time()) - 5))])
     print(run(["--path", "/d"], [Answer({}, **quota(5000))])[0])
+elif case == "counters":
+    run(["--path", "/a"], [Answer({}, **quota(100, 4102444800))])
+    run(["--path", "/b", "--reserve", "0"], [Answer({}, **quota(4900, 4102448400))])
+    code, lines = run(["--path", "/c"], [Answer({})])
+    print(code, lines[0].get("error"), len(asked))
 elif case == "purge":
     run(["--path", "/old"], [Answer({}, **quota(5000))])
     run(["--path", "/kept"], [Answer({})])
@@ -484,6 +489,8 @@ check "--paginate caches each page by its URL, and refuses an answer that is no 
 check "the core quota of each answer is written to rate.json, another resource's is not" "True" "$(ag rate)"
 check "under --reserve that path and the following are refused with no call, until the reset" \
   "$(printf '0 [0, 3, 3] quota: reset 2100-01-01T00:00:00Z 1\n0\n0')" "$(ag reserve)"
+check "of two counters answering for the token, the lowest still to reset is kept, whichever answered last" \
+  "3 quota: reset 2100-01-01T00:00:00Z 0" "$(ag counters)"
 check "an entry unread for 7 days is purged, a read one and rate.json stay" "$(printf '0 3\n0 True 2')" "$(ag purge)"
 
 echo "== cli skeleton =="

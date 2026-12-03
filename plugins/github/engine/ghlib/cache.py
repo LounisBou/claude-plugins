@@ -1,4 +1,4 @@
-"""What api-get keeps on disk: one entry per URL, and the core quota last answered."""
+"""What api-get keeps on disk: one entry per URL, and the lowest core quota still to reset."""
 
 import hashlib
 import json
@@ -70,6 +70,13 @@ def purge():
             pass  # removed by a concurrent call
 
 
+def _live_rate():
+    """rate.json while its reset is still to come, else None."""
+    rate = _load(_RATE)
+    whole = isinstance(rate.get("remaining"), int) and isinstance(rate.get("reset"), int)
+    return rate if whole and rate["reset"] > time.time() else None
+
+
 def note_rate(headers):
     # Search and the other resources count their own, far smaller quotas.
     if (headers.get("x-ratelimit-resource") or "core") != "core":
@@ -78,13 +85,15 @@ def note_rate(headers):
         rate = {key: int(headers.get("x-ratelimit-" + key)) for key in ("remaining", "reset")}
     except (TypeError, ValueError):
         return
-    _save(_RATE, rate)
+    # GitHub answers one token from more than one counter: a higher one does not hide a lower one.
+    held = _live_rate()
+    if held is None or rate["remaining"] <= held["remaining"]:
+        _save(_RATE, rate)
 
 
 def check_reserve(reserve):
     """Refuse a read once fewer than `reserve` calls remain before a reset still to come."""
-    rate = _load(_RATE)
-    remaining, reset = rate.get("remaining"), rate.get("reset")
-    if isinstance(remaining, int) and isinstance(reset, int) and remaining < reserve and reset > time.time():
-        at = datetime.fromtimestamp(reset, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rate = _live_rate()
+    if rate and rate["remaining"] < reserve:
+        at = datetime.fromtimestamp(rate["reset"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         raise errors.RateLimited("quota: reset " + at)
