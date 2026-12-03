@@ -241,7 +241,7 @@ export function falseClaims(f: DeliveryFacts): string[] {
   if (f.unpushed !== null && f.unpushed > 0) wrong.push('commits unpushed')
   if (f.elsewhere) {
     if (f.claimed && f.pr && !f.pr.head.startsWith(f.claimed.head)) wrong.push(`named head ${f.claimed.head} is not #${f.pr.number}'s head`)
-  } else {
+  } else if (f.claimed) {
     if (f.head && f.pr && f.head !== f.pr.head) wrong.push('local head is not the pull request\'s')
     if (f.claimed && f.head && !f.head.startsWith(f.claimed.head)) wrong.push(`named head ${f.claimed.head} is not the local head`)
   }
@@ -260,8 +260,9 @@ export function factsLine(f: DeliveryFacts): string {
   const head = !f.head ? 'head unread'
     : f.elsewhere ? `checkout head ${h7(f.head)} (${f.elsewhere.checkout}, not compared), ${f.elsewhere.named}#${f.pr ? `${f.pr.number}'s head ${h7(f.pr.head)}` : `${f.claimed?.pr ?? '?'} unread${f.ciWhy ? `, CI unread (${f.ciWhy})` : ''}`}`
     : !f.pr ? `head ${h7(f.head)}, pull request unread${f.ciWhy ? `, CI unread (${f.ciWhy})` : ''}`
+    : !f.claimed ? `head ${h7(f.head)}, no pull request named`
     : f.head === f.pr.head ? `head ${h7(f.head)} = #${f.pr.number}'s head` : `head ${h7(f.head)} ≠ #${f.pr.number}'s head ${h7(f.pr.head)}`
-  const ci = f.pr ? `, CI ${f.pr.ci}${f.pr.ciWhy ? ` (${f.pr.ciWhy})` : ''} at ${h7(f.pr.head)}` : ''
+  const ci = f.pr && f.claimed ? `, CI ${f.pr.ci}${f.pr.ciWhy ? ` (${f.pr.ciWhy})` : ''} at ${h7(f.pr.head)}` : ''
   const wrong = falseClaims(f)
   const said = wrong.length > 0 ? `FALSE CLAIM of delivery (${wrong.join('; ')}) — ` : ''
   const unheld = f.elsewhere && !f.pr && f.claimed ? `DELIVERY NOT CHECKED (${f.elsewhere.named}#${f.claimed.pr} not read: named head ${f.claimed.head} is held to nothing) — ` : ''
