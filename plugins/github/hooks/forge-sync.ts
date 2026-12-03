@@ -9,7 +9,7 @@ import {
   FORGE, forgeContext, forgeDescription, parseForgeDescription, parseRecordStatus, trustedStatuses,
   type ForgeName, type ForgePost, type ForgeRecord, type ForgeStatus,
 } from '../core/forge-status.ts'
-import { KINDS, type PrRecord } from '../core/pr-record.ts'
+import { KINDS, SCRIPTED, type PrRecord } from '../core/pr-record.ts'
 import { planInput, type CheckPlan, type Checks } from './check-plan.ts'
 import { parseExemption, type Exemption } from './e2e-scope.ts'
 import { supersedes } from './ready.ts'
@@ -99,6 +99,19 @@ function newestByKind(records: readonly PrRecord[]): Map<string, PrRecord> {
     if (!kept || supersedes(record, kept)) newest.set(record.kind, record)
   }
   return newest
+}
+
+/*
+ * The post that replaces the failed light CI status of a head whose checks are green: the gate reads them over the failed
+ * run (core's readiness.ts), so a red status would say the opposite. Its body is no record: it is never copied as a pass,
+ * and the failed record stays on the machine that wrote it. Undefined when the forge shows no such failure.
+ */
+export function supersededTests(statuses: readonly ForgeStatus[], viewer: string, head: string): ForgePost | undefined {
+  const status = trustedStatuses(statuses, viewer).get(SCRIPTED.kind)
+  const failed = status && parseRecordStatus(status)
+  if (failed?.result !== 'fail') return undefined
+  const description = forgeDescription(failed.at, 'superseded: green checks at ' + head.slice(0, 7) + ', ' + failed.producer + ' failed ' + failed.at)
+  return description ? { name: SCRIPTED.kind, state: FORGE.states.pass, description } : undefined
 }
 
 /** What to import and what to post at one head: the records of the forge that decide here, the newer side of the plan and the exemption. */

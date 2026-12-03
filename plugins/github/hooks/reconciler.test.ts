@@ -1013,6 +1013,23 @@ test('no more than POSTS_PER_TICK statuses are posted at one beat, the others at
   expect(state.posted).toHaveLength(POSTS_PER_TICK + 2)
 })
 
+test('a failed light CI status on a head whose checks are green is replaced by a success that is never copied as a pass', async ($, on) => {
+  const pulls = pullWith([status('readiness/tests', 'failure', 'v1 2026-11-19T09:00:00Z fail light-ci')])
+  const { clock, state } = await started($, on, { pulls, viewer: 'operator' })
+  // The gate reads the head at the first beat; its reading says the checks green at the next.
+  await beat(clock, 2)
+  const said = 'v1 2026-11-19T09:00:00Z superseded: green checks at aaaaaaa, light-ci failed 2026-11-19T09:00:00Z'
+  expect(state.posted).toEqual(['tests a ' + said])
+  expect(state.order).toContain('post tests success')
+  // The listing then carries the status as posted: nothing is posted again, and no record is copied from it.
+  state.copied.length = 0
+  const pull = state.pulls[0]
+  if (pull) pull.statuses = [status('readiness/tests', 'success', said)]
+  await clock.advance(IDLE_MAX_MS)
+  await clock.settle()
+  expect([state.posted.length, state.copied]).toEqual([1, []])
+})
+
 test('a check plan the other machine posted is written here', async ($, on) => {
   const pulls = pullWith([status('readiness/plan', 'success', 'v1 2026-11-19T09:00:00Z e2e=none norms=required review=required/2')])
   const { clock, state, files } = await started($, on, { pulls, viewer: 'operator' })
