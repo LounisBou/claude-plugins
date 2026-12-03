@@ -14,7 +14,7 @@ test.afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const ORCH = 'Orch: belt [a1b2c3]'
 
-function world(gitOut: Record<string, string> = {}, paneWindow: (tty: string) => number | undefined = () => undefined, words: (tty: string) => Sent = () => []) {
+function world(gitOut: Record<string, string> = {}, paneWindow: (tty: string) => number | undefined = () => undefined, words: (tty: string) => Sent = () => [], paneName: (tty: string) => string | undefined = () => undefined) {
   const state = join(dir, 'state')
   const briefs = join(dir, 'briefs')
   const worktree = join(dir, 'ws')
@@ -36,7 +36,7 @@ function world(gitOut: Record<string, string> = {}, paneWindow: (tty: string) =>
   const out: string[] = []
   const err: string[] = []
   const io = { out: (t: string) => { out.push(t) }, err: (t: string) => { err.push(t) } }
-  const deps: Deps = { env, now: () => new Date('2026-11-15T12:00:00Z'), git: (_dir, args) => gitOut[args.join(' ')], paneWindow, words }
+  const deps: Deps = { env, now: () => new Date('2026-11-15T12:00:00Z'), git: (_dir, args) => gitOut[args.join(' ')], paneWindow, words, paneName }
   const run = (...argv: string[]) => main(argv, io, deps)
   const phase = (...extra: string[]) => run('phase', '--record', record, '--row', '2', '--plan', plan, '--worktree', worktree, '--branch', 'feat/routes',
     '--orchestrator', ORCH, '--out', join(briefs, 'routes.md'), '--repo', 'acme/app', ...extra)
@@ -266,6 +266,17 @@ test('rotation: the rotate line carries --expect-title for a window of a home se
       '--tty', '/dev/ttys012', '--title', 'Agent: api routes', '--out', join(w.briefs, 'routes-r1.md'), '--repo', 'acme/app')
     assert.equal(/ --expect-title 'Agent: api routes'\n$/.test(w.text()), expected)
   }
+})
+
+test('rotation: the rotate line expects the replaced window\'s name, not the new title the replacement takes', () => {
+  // The window keeps the name it got at its making: the launcher refuses a --expect-title that is not in it.
+  const w = world({}, () => 3, () => [], () => 'Work: succession guard')
+  const phaseBrief = join(w.briefs, 'routes.md')
+  writeFileSync(phaseBrief, '# brief\n')
+  assert.equal(w.run('rotation', '--record', w.record, '--row', '2', '--phase-brief', phaseBrief, '--worktree', w.worktree, '--orchestrator', ORCH,
+    '--tty', '/dev/ttys012', '--title', 'Work: succession guard 2', '--out', join(w.briefs, 'routes-r1.md'), '--repo', 'acme/app'), 0)
+  assert.match(w.text(), / --right-of self --expect-title 'Work: succession guard'\n$/)
+  assert.doesNotMatch(w.text(), /--expect-title 'Work: succession guard 2'/)
 })
 
 test('the command line: a flag unknown, a value missing, a relative path, a bad row is refused', () => {

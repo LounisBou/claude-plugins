@@ -37,7 +37,7 @@ import { sentOn, wordsSection, type Sent } from './lib/operator-words.ts'
 import { isEntry, processIo, type Io } from './lib/process.ts'
 import { goalsFileOf } from './lib/record-paths.ts'
 import { placeholdersOf } from './review-brief.ts'
-import { fill, projectOf, tmuxWindow } from './succession.ts'
+import { fill, projectOf, tmuxWindow, tmuxWindowName } from './succession.ts'
 
 export const USAGE = 'usage: brief.sh {phase|rotation|audit|auditor-takeover|coordinator-takeover} --<field> <value>... (see header)'
 
@@ -113,6 +113,8 @@ export interface Deps {
   readonly git: (dir: string, args: readonly string[]) => string | undefined
   /** The index of the home-session window a tty is, undefined for a tab (default: tmux's own answer). */
   readonly paneWindow?: (tty: string) => number | undefined
+  /** The name of the window a tty is in: the replaced agent's title, which the launcher guards on (default: tmux's own answer). */
+  readonly paneName?: (tty: string) => string | undefined
   /** What the operator sent the session on a tty (default: the launcher's `words`). */
   readonly words?: (tty: string) => Sent
 }
@@ -330,16 +332,17 @@ function spawnArgsOf(row: Row): string {
 /**
  * The launcher's line that starts the replacement on the rotation brief and closes the old agent. For a
  * window of a home session (`window`) it carries `--expect-title`, which the launcher requires there: the
- * window's name is fixed, and the tty printed here may be another agent's by the time the line runs. An
- * agent already gone (`isGone`) has nothing to rotate: its line is a `spawn` with the row's launch flags (`launch`).
+ * window's name is fixed, and the tty printed here may be another agent's by the time the line runs. `expect` is
+ * that name, the replaced agent's window: the new agent's title is not in it. An agent already gone (`isGone`)
+ * has nothing to rotate: its line is a `spawn` with the row's launch flags (`launch`).
  */
-export function rotateLine(f: Fields, window = false, launch = ''): string {
+export function rotateLine(f: Fields, window = false, launch = '', expect = f['title'] ?? ''): string {
   const q = shellQuote
   if (isGone(f)) return [LAUNCHER, 'spawn', '--dir', q(f['worktree'] ?? ''), '--trust', '--right-of', 'self', launch,
     '--title', q(f['title'] ?? ''), '--brief', q(f['out'] ?? ''), '--orchestrator', q(f['orchestrator'] ?? '')].filter(part => part !== '').join(' ')
   return [LAUNCHER, 'rotate', '--old-tty', f['tty'] ?? '', '--dir', q(f['worktree'] ?? ''), '--title', q(f['title'] ?? ''),
     '--brief', q(f['out'] ?? ''), '--orchestrator', q(f['orchestrator'] ?? ''), '--right-of', 'self',
-    ...(window ? ['--expect-title', q(f['title'] ?? '')] : [])].join(' ')
+    ...(window ? ['--expect-title', q(expect)] : [])].join(' ')
 }
 
 /** The line the rotation prints after its brief: `rotate`, or `spawn` for an agent already gone. */
@@ -350,7 +353,9 @@ function rotationSaid(f: Fields, deps: Deps): string {
     return launch === '' ? 'spawn: none — the row names neither a tier nor a model with its effort: choose the launch before spawning'
       : `spawn: ${rotateLine(f, false, launch)}`
   }
-  return `rotate: ${rotateLine(f, (deps.paneWindow ?? tmuxWindow)(f['tty'] ?? '') !== undefined)}`
+  const tty = f['tty'] ?? ''
+  const window = (deps.paneWindow ?? tmuxWindow)(tty) !== undefined
+  return `rotate: ${rotateLine(f, window, '', (deps.paneName ?? tmuxWindowName)(tty) ?? f['title'] ?? '')}`
 }
 
 /** A subject as a file name takes it. */
