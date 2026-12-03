@@ -23,6 +23,7 @@ import { RETROSPECTIVE_CONTRACT, retrospectiveStartArgv } from '../core/learning
 import { boundedReading, holdsDone, projectRecords, readyRefusal, waitingOnMerge } from './unattended.ts'
 import { prKey, unattendedLine, type Unattended } from '../core/pr-ledger.ts'
 import { ownRefusal } from './own-readiness.ts'
+import { redRefusal } from './red-tests.ts'
 import { holdsTodos, openFor, ownOrchestrator, whoAmI } from './todo.ts'
 import { standingDown } from './succession-standing.ts'
 import { todoName } from './todo-format.ts'
@@ -362,6 +363,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     // Nor does it park a pull request that misses the review or the E2E only the session gives.
     const owes = away || e['kind'] !== 'operator' ? null : await ownRefusal($, reading)
     if (owes !== null) return { result: owes, isError: true }
+    // Nor does it wait over a light CI that failed, until the failure is replayed, left behind or asked of him.
+    const red = away || e['kind'] !== 'operator' ? null : await redRefusal($, reading)
+    if (red !== null) return { result: red, isError: true }
     const parsed = parseDeclaration(e, asked, merging)
     if ('error' in parsed) return { result: parsed.error, isError: true }
     // A done or a deferred wait is held while a pull request is unattended (unattended.ts).

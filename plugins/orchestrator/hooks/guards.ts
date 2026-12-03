@@ -49,6 +49,7 @@ import { boundedReading, projectRecords } from './unattended.ts'
 import { PR_FILE_INTERVAL_MS } from './pr-file-format.ts'
 import { fileWanted } from './pr-file.ts'
 import { ownMissing, ownMissingBlock } from './own-readiness.ts'
+import { redBlock } from './red-tests.ts'
 
 // The nouns the guards hold.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'prompt' | 'session' | 'tool' | 'clock' | 'ui' | 'settings'>
@@ -547,6 +548,16 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         const theirs = fieldsOf(below)?.['block']
         return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${unbounded}` : unbounded }
       }
+      // A worker whose own light CI run failed does not end its turn once.
+      if (role === 'worker' && !refired) {
+        const red = await quietly($, () => redBlock($, sessionId, null), Date.now() + await stopDeadline($), null)
+        if (red !== null) {
+          refused = sessionId
+          const below = await next(e)
+          const theirs = fieldsOf(below)?.['block']
+          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${red}` : red }
+        }
+      }
       if (!role || role === 'worker') return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
@@ -574,14 +585,18 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${questionsLeft(questions)}` : questionsLeft(questions) }
         }
       }
-      // Whatever else it runs, an orchestrator whose pull request misses the review or the E2E only it gives does not end its turn once.
-      if (role === 'orchestrator' && !refired && !declarations.handedOver(sessionId) && (await ledgerOf()).length > 0) {
-        const owed = await quietly($, async () => { const reading = await boundedReading($, sessionId); return reading === null ? [] : ownMissing($, reading) }, until, [])
-        if (owed.length > 0) {
+      // Whatever else it runs, an orchestrator whose pull request misses the review or the E2E only it gives, or whose light CI
+      // failed, does not end its turn once.
+      if (role === 'orchestrator' && !refired && !declarations.handedOver(sessionId)) {
+        const reading = (await ledgerOf()).length > 0 ? await quietly($, () => boundedReading($, sessionId), until, null) : null
+        const owed = reading === null ? [] : await quietly($, () => ownMissing($, reading), until, [])
+        const red = await quietly($, () => redBlock($, sessionId, reading), until, null)
+        const holds = [...(owed.length > 0 ? [ownMissingBlock(owed)] : []), ...(red === null ? [] : [red])].join('\n\n')
+        if (holds !== '') {
           refused = sessionId
           const below = await next(e)
           const theirs = fieldsOf(below)?.['block']
-          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${ownMissingBlock(owed)}` : ownMissingBlock(owed) }
+          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${holds}` : holds }
         }
       }
       // With no owner, a chain that has entries says nothing of which of them runs.

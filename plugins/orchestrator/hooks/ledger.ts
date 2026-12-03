@@ -32,6 +32,7 @@ import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, repub
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
 import { costRowOf as reviewCostRowOf } from './review-reading.ts'
 import { ownMissing, ownMissingKey, ownMissingLine } from './own-readiness.ts'
+import { redKey, redLine, redTests } from './red-tests.ts'
 
 // The nouns a write holds.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'tool'>
@@ -815,6 +816,13 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     told.add(ownMissingKey(one))
     lines.push(ownMissingLine(one))
   }
+  // A light CI that failed on one of them, or in this session's own run: told once per head, and kept told while it holds.
+  const red = await redTests($, await $.session.id(), reading)
+  for (const one of red) {
+    if (told.has(redKey(one))) continue
+    told.add(redKey(one))
+    lines.push(redLine(one))
+  }
   // A file a session of an earlier version refreshed reads no base: what was told of the head stays, whatever its base head.
   const unmergedKeys = unmerged.flatMap(([key, pr]) => pr.baseSha !== undefined ? [conflictKey(key, pr)]
     : [...told].filter(toldKey => toldKey.startsWith(`${key} conflict ${pr.sha} `)))
@@ -830,7 +838,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
   })
   const current = new Set([...anomalyKeys, ...reading.ended.flatMap(e => [`${prKey(e.line.repo, e.line.pr)} ended`, ...everyAgentOf(e.line).flatMap(agent => [refusedKey(prKey(e.line.repo, e.line.pr), agent), unreadKey(prKey(e.line.repo, e.line.pr), agent)])]),
     ...[...reading.readyHeads].map(([key, sha]) => `${key} ready ${sha}`), ...readyAgentKeys, ...readyAgentKeys.map(readyUnreadKey),
-    ...unmergedKeys, ...owed.map(ownMissingKey), ...open.flatMap(pr => [ciFailingKey(prKey(pr.repo, pr.pr), pr), ciGuardKey(prKey(pr.repo, pr.pr), pr)]),
+    ...unmergedKeys, ...owed.map(ownMissingKey), ...red.map(redKey), ...open.flatMap(pr => [ciFailingKey(prKey(pr.repo, pr.pr), pr), ciGuardKey(prKey(pr.repo, pr.pr), pr)]),
     ...reading.kept.map(line => attendedKey(prKey(line.repo, line.pr)))])
   // A repository the file could not read this time keeps what was told of it: no wake again on its return.
   const unread = (key: string): boolean => reading.unread.some(repo => key.startsWith(`${repo}#`))
