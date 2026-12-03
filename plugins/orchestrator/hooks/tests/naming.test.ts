@@ -7,7 +7,7 @@ import type { Reply } from 'claude-code/testing'
 import { journalled, logLineOf } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type CapturedOn } from '../../core/capture.ts'
 import type { Events, Host, Noun, ProcessRunInit, ToolSpec } from '../../core/host.ts'
-import { checkName, END_TOOL, register as registerNaming, RENAME_TOOL, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
+import { checkName, END_TOOL, register as registerNaming, RENAME_TOOL, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, holdText, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
 
 type World = Host<Noun>
 
@@ -722,4 +722,35 @@ test('end_session is refused to the predecessor of a held succession in flight, 
     heldSuccession(fx, 'Orch: belt', 'a1b2c3', landed)
     expect((await handlers['tool.call:end'](fx.dollar, {})).isError).toBe(refused)
   }
+})
+
+// His report of 2026-12-03: the name is taken only at the turn's end, and a start that carried a task
+// went on for minutes in that turn, with no name and no home session to be seen.
+test('a session becoming an orchestrator runs no other tool until its turn ends', async () => {
+  const hooks = capture<World>(registerNaming)
+  const hold = hooksOn(hooks, 'tool.call').find(h => Object.keys(h.matcher ?? {}).length === 0)
+  const call = async (dollar: World, e: Events['tool.call']) =>
+    hold === undefined ? ran : callOf(hold)(dollar, e, async () => ran)
+  const ran = { result: 'ran' }
+  const rename = callOf(hooksOn(hooks, 'tool.call').find(h => h.matcher?.['tool'] === `mcp__orchestrator__${RENAME_TOOL}`)!)
+  const complete = callOf(hookOf(hooks, 'turn.complete'))
+  const fx = fakeDollar()
+  const bash = { tool: 'Bash', command: 'sleep 600' }
+  await rename(fx.dollar, { name: 'Orch: belt' })
+  expect(await call(fx.dollar, bash)).toEqual({ deny: holdText('Orch: belt') })
+  // A subagent's call and a second rename are not held.
+  expect(await call(fx.dollar, { ...bash, agentId: 'sub-1' })).toBe(ran)
+  expect(await call(fx.dollar, { tool: `mcp__orchestrator__${RENAME_TOOL}` })).toBe(ran)
+  // The turn's end frees the session, whatever the rename does then.
+  fx.dollar.command.run = () => Promise.reject(new Error('refused'))
+  await complete(fx.dollar, { isAborted: false }, pass)
+  expect(await call(fx.dollar, bash)).toBe(ran)
+  // An interrupted turn frees it too.
+  await rename(fx.dollar, { name: 'Orch: belt' })
+  await complete(fx.dollar, { isAborted: true }, pass)
+  expect(await call(fx.dollar, bash)).toBe(ran)
+  // An orchestrator already named renames and goes on in the same turn (its ask and declared wait).
+  fx.dollar.fs.read = async () => JSON.stringify({ updated_at: '2026-12-03T15:00:00Z', name: 'Orch: belt' })
+  await rename(fx.dollar, { name: 'Orch: belt 2' })
+  expect(await call(fx.dollar, bash)).toBe(ran)
 })
