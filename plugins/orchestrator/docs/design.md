@@ -192,7 +192,7 @@ hooks/tab-state.ts                   the state a window shows in its home sessio
 hooks/pr-file.ts                     the machine's one pull request file (`<state>/prs.json`), refreshed in one GraphQL call under its lock
 hooks/pr-file-format.ts              the pull request file's format, pure, read by pr-file.ts, the sweep, the coordinator's facts and the takeover
 hooks/close-agent.ts                 the module's close of an agent done with its Ready or merged pull request, an act of the tick
-hooks/delivered.ts                   a worker's delivery on its orchestrator's side: held to be told with the others in one prompt, its session closed on it
+hooks/delivered.ts                   a worker's delivery on its orchestrator's side: held to be told with the others in one prompt, its session closed on it; a review session closed on its own recorded verdict
 hooks/closed-delivery.ts             the store's files of the sessions closed on their delivery
 hooks/resting.ts                     the launched sessions that are not working (`restingSessions`): told to their orchestrator, else closed once done or told to the operator once
 hooks/mem-watch.ts, hooks/mem-watch-tick.ts  the machine's memory: the reading, the limits and the spawn's refusal (the launcher's); the minute's reading in each orchestrator's and the coordinator's session, its lines and the operator's push

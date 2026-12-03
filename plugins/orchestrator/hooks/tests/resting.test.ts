@@ -328,6 +328,34 @@ test('a delivered review is closed on its recorded verdict though a later turn e
   expect(closed()).toEqual(['/dev/ttys002'])
 })
 
+// Review: 866 c, 867 and 867 c, 2026-12-03: each recorded its own verdict and stayed open (no status line, no repository
+// on its row, no delivered head, a verdict at a head pushed after its brief).
+test('a review session whose own verdict is recorded is closed once its turn is relayed, with no status line, row repository or delivered head', async () => {
+  const { dollar, files, closed } = world()
+  chainOf(files, 'ttys002', 'ttys005', 'ttys006')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `bbbbbbb`, base main\n')
+  for (const [session, launch, pid] of [['s-mine', 'Work--mine', '502'], ['s-lost', 'Agent--lost', '505'], ['s-done', 'Work--done', '506']] as const) {
+    files.set(`${DATA}/prompts/launch-${launch}-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone', startedAt: LONG_AGO }))
+    // The wait file as the relay of a turn with no status line leaves it.
+    files.set(`${DATA}/store/waits/${session}`, JSON.stringify({ name: session, pid, relayed: 'no-status:t1' }))
+  }
+  // s-lost has recorded its verdict, its turn not relayed yet; s-done has recorded none, another session's stands at its head.
+  files.set(`${DATA}/store/waits/s-lost`, JSON.stringify({ name: 's-lost', pid: '505' }))
+  const records = `${HOME}/.claude/pr-records`
+  for (const [session, stamp] of [['s-mine', '105900'], ['s-lost', '105901']] as const) {
+    files.set(`${records}/acme/app/${HEAD}/review.20261202T${stamp}Z.orchestrator.json`,
+      JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '', session, at: '2026-12-02T10:59:00Z' }))
+  }
+  // The records' directories, which this world's listing leaves out.
+  const list = dollar.fs.list
+  const dir = (name: string) => [{ name, kind: 'dir' as const, size: 0, isLink: false, mtimeMs: NOW }]
+  dollar.fs.list = async (path: string) => (path === records ? dir('acme') : path === `${records}/acme/app` ? dir(HEAD) : list(path))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(JSON.parse(files.get(MARK)!).head).toBe(HEAD)
+})
+
 test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
   const stands: Record<string, (w: ReturnType<typeof world>) => void> = {
     worker: ({ dollar }) => { dollar.session.id = async () => 's-mine' },
