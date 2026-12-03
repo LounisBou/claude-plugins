@@ -323,6 +323,12 @@ def run(args):
         written = record.write(tests)
     except OSError as exc:
         raise Failure("cannot write the tests record (its status is on the forge): %s (%s)" % (exc, outcome))
+    # The log's path beside the record: whoever reads a failed record names its output with it.
+    try:
+        with open(written[:-len(".json")] + ".output", "w", encoding="utf-8") as fh:
+            fh.write(log_path + "\n")
+    except OSError:
+        pass  # The record stands without it, and this answer names the log.
     print("tests %s at %s of %s#%d: %s; output %s; record %s" % (result, head[:7], nwo, args.pr, detail, log_path, written))
     return 0
 

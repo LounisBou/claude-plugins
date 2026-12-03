@@ -3439,6 +3439,9 @@ out=$(lcrun 2>"$LC/err"); log=$(printf '%s' "$out" | sed -E 's/.*; output ([^;]+
 tree=$(sed -n 's/^light-ci: ran in \(.*\), a detached worktree of '"$LCHEAD"', removed$/\1/p' "$log")
 check "light_ci run covers the head's files only, in a worktree of its own that it names in the log and removes" "pass 1 gone 1" \
   "$(lcrecord | cut -d' ' -f1) $([ -n "$tree" ] && [ "$tree" != "$LC/co" ] && echo 1 || echo 0) $([ -n "$tree" ] && [ ! -e "$tree" ] && echo gone || echo kept) $(lcgit worktree list | wc -l | tr -d ' ')"
+written=$(printf '%s' "$out" | sed -E 's/.*; record (.*)$/\1/')
+check "light_ci run names its output beside its record, where whoever reads a failed record finds it" "$log" \
+  "$(cat "${written%.json}.output" 2>/dev/null)"
 rm -f "$log"; rm -rf "$LC/co/tests"
 
 # status: what the project file holds.
