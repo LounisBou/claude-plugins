@@ -146,6 +146,26 @@ test('classify: an inline draft test, a local reusable workflow, and what is no 
   assert.throws(() => classify('wip-check / wip-check', read({ 'ci.yml': WF_CI }), 'ci.yml'), Unread)
 })
 
+test('classify: a job whose own condition stops it on a draft is no guard, the condition read over its lines', () => {
+  const stopped = `jobs:
+  test:
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.draft == false ||
+      contains(github.event.pull_request.labels.*.name, 'run-ci-on-draft')
+    runs-on: u
+  unless:
+    if: \${{ !github.event.pull_request.draft }}
+    runs-on: u
+  caller:
+    if: github.event.pull_request.draft != true
+    uses: ./.github/workflows/wip-check.yml
+`
+  const files: Record<string, string> = { 'ci.yml': stopped, '.github/workflows/wip-check.yml': WF_WIP }
+  const read = (path: string): string => files[path] ?? ''
+  assert.deepEqual(['test', 'unless', 'caller / wip-check'].map(name => classify(name, read, 'ci.yml')), [false, false, false])
+})
+
 test('guards: the failing checks that are guards, each head classified once and cached', () => {
   const cache = join(dir, 'cache')
   const fake = api(FILES, RUNS)

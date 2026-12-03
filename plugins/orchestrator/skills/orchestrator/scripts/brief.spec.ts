@@ -131,6 +131,16 @@ test('phase: the brief carries the push, the draft pull request and the turn\'s 
   assert.deepEqual(lintOf(brief), [])
 })
 
+// Seen 2026-12-02: a repository whose default branch is `develop` and whose rules ask for a ready pull request got
+// « Draft pull request on `origin/main` ». The remote is asked: a local clone's `origin/HEAD` names its source's branch.
+test('phase without --base: the base is the origin\'s head branch, and the draft yields to a repository that asks for a ready pull request', () => {
+  const w = world({ 'ls-remote --symref origin HEAD': 'ref: refs/heads/develop\tHEAD\nabc123\tHEAD', 'symbolic-ref --short refs/remotes/origin/HEAD': 'origin/feat/other' })
+  assert.equal(w.phase(), 0)
+  const brief = readFileSync(join(w.briefs, 'routes.md'), 'utf8')
+  for (const part of ['from `origin/develop`', 'Draft pull request on `origin/develop`', 'ready for review', '`draft: false`'])
+    assert.ok(brief.includes(part), `the brief holds ${part}`)
+})
+
 // `--mode` is what a dispatch line written before still passes: accepted and ignored for one release.
 test('phase: a line that still passes --mode, build or investigate, is not refused, and its brief is the one printed without it', () => {
   const w = world()
