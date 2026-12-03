@@ -11367,6 +11367,11 @@ check "a session of another role, unnamed by --orchestrator, keeps its tab" "0|i
 out=$(outside '/dev/ttys800 claude' --orchestrator "Agent: x")
 check "a host session with no role name and no orchestrator named keeps its tab" "0|iterm" \
   "$(printf '%s' "$out" | grep -c 'outside its home session')|$(asked)"
+# His report of 2026-12-03: a worker spawned before the rename, under the session's own former
+# name, opened an iTerm2 tab without a word.
+out=$(outside '/dev/ttys800 claude' --orchestrator "geonative-api-41 [3de2bd]")
+check "a session with no role naming itself without one is refused, and iTerm2 is never asked" "1|1|none" \
+  "$(printf '%s' "$out" | grep -c "this session is an orchestrator ('geonative-api-41') outside its home session")|$(printf '%s' "$out" | grep -c 'end the turn: its end moves you into your home session')|$(asked)"
 # A coordinator opened by hand, with no --name, is known by its own record.
 out=$(OUT_COORD='{"name":"Coord: machine","tty":"/dev/ttys800"}' outside '/dev/ttys800 claude' --orchestrator "Orch: rev [52cb36]")
 check "a coordinator opened by hand without a name, known by its record, keeps its tab" "0|iterm" \
