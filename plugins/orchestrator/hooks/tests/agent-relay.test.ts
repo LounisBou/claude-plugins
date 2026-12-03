@@ -82,6 +82,16 @@ test('the facts line says each fact, and a false claim of delivery plainly, firs
   expect(factsLine({ dirty: null, unpushed: null, head: SHA, pr: null, claimed: null })).toBe('facts (read by the module): tree unread, unpushed unread, head abcdef0, pull request unread')
 })
 
+// Seen 2026-12-03 (row 647, a replay delivery): its report named no pull request, gh read the checkout's branch's (#647,
+// head 96ac68c) and the line said a FALSE CLAIM of delivery: a delivery naming none gets no comparison with a pull request.
+test('a delivery naming no pull request gets no PR comparison and no FALSE CLAIM', () => {
+  const unnamed: DeliveryFacts = { dirty: 0, unpushed: 0, head: SHA, pr: { number: 647, head: OTHER, ci: 'green' }, claimed: null }
+  expect(falseClaims(unnamed)).toEqual([])
+  expect(factsLine(unnamed)).toBe('facts (read by the module): tree clean, 0 unpushed, head abcdef0, no pull request named')
+  // A delivery naming a pull request keeps its comparison.
+  expect(falseClaims({ ...unnamed, claimed: { pr: 647, head: 'abcdef0' } })).toEqual(['local head is not the pull request\'s'])
+})
+
 test('the facts are read from git in the checkout, gh on the pull request the verdict line names, and the gate reading ci-watch kept', async () => {
   const calls: string[] = []
   const answers: Record<string, string> = {
