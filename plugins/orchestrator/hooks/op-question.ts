@@ -136,8 +136,9 @@ type Found = { path: string; entry: OpQuestion } | { unread: string } | null
 export const isAbsent = (err: unknown): boolean => /ENOENT|no such/i.test(messageOf(err))
 
 /** The file's text, '' when it is absent: one that cannot be read gives its error, never an empty text. */
-export const textOf = ($: Host<'fs'>, path: string): Promise<string | { error: string }> =>
-  $.fs.read(path).then(read => String(read), (err: unknown) => (isAbsent(err) ? '' : { error: messageOf(err) }))
+export function textOf($: Host<'fs'>, path: string): Promise<string | { error: string }> {
+  return $.fs.read(path).then(read => String(read), (err: unknown) => (isAbsent(err) ? '' : { error: messageOf(err) }))
+}
 
 /**
  * The question `id` and its file: the month its id was opened in and the one before (his words were
