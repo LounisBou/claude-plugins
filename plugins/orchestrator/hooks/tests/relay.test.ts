@@ -1593,6 +1593,27 @@ test('a question an orchestrator wrote in prose, and what its orchestration wait
   expect(after.map(row => [row.prose ?? null, row.awaits ?? null])).toEqual([[null, null]])
 })
 
+// An earlier release refuses whole a left file holding a field it does not know: `fast` goes in a file of its own.
+test('the voie rapide crosses to another machine in a file of its own, the shown file an earlier release reads unchanged', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const since = '2026-12-02T15:26:00.000Z'
+  const home = `${HOME}/.claude/claude-orchestrator`
+  const prose = [{ at: since, text: 'On merge acme/app#816 ?' }]
+  sender.files.set(`${home}/store/shown/s-one`, JSON.stringify({ prose, fast: true }) + '\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  expect(Object.keys(JSON.parse(sender.files.get(`${home}/left-shown/Orch__belt.json`)!))).toEqual(['name', 'prose'])
+  const merged = async (now?: number) => {
+    await pullRemoteAsked(coordinator.dollar, now)
+    return Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))[0]!
+  }
+  const on = await merged()
+  expect([on.fast, on.prose]).toEqual([true, prose])
+  sender.files.set(`${home}/store/shown/s-one`, JSON.stringify({ prose }) + '\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  expect([...sender.files.keys()].filter(path => path.includes('/left-shown/'))).toEqual([`${home}/left-shown/Orch__belt.json`])
+  expect((await merged(Date.now() + PULL_EVERY_MS)).fast).toBe(undefined)
+})
+
 // Row 722: the workers of an orchestrator on another machine, stopped, their prose and their waits, reached no pane after row 704.
 test('the workers of an orchestrator on another machine — one on a permission dialog, one with a question in prose, one idle with a wait — reach a coordinator through the pull', async () => {
   const { sender, coordinator } = acrossAccounts()

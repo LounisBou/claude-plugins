@@ -136,7 +136,8 @@ export function shownOf(shown: Shown | null): Shown | null {
   if (!shown) return null
   const prose = (shown.prose ?? []).filter(one => one.text !== '').slice(-SHOWN_PROSE_CAP).map(one => ({ at: one.at.slice(0, STAMP_CAP), text: oneLine(one.text, SHOWN_TEXT_CAP) }))
   const awaits = shown.awaits ? { since: shown.awaits.since.slice(0, STAMP_CAP), on: shown.awaits.on === null || shown.awaits.on === '' ? null : oneLine(shown.awaits.on, SHOWN_ON_CAP), until: shown.awaits.until === null ? null : shown.awaits.until.slice(0, STAMP_CAP) } : null
-  return prose.length === 0 && awaits === null ? null : { ...(prose.length > 0 ? { prose } : {}), ...(awaits ? { awaits } : {}) }
+  const fast = shown.fast === true
+  return prose.length === 0 && awaits === null && !fast ? null : { ...(prose.length > 0 ? { prose } : {}), ...(awaits ? { awaits } : {}), ...(fast ? { fast } : {}) }
 }
 
 // The file left for the pull: the row's name and what it shows, one line.
@@ -158,7 +159,8 @@ function shownShaped(shown: unknown): shown is Shown {
   const o = shown as Record<string, unknown>
   const stamp = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= STAMP_CAP && Number.isFinite(Date.parse(v))
   const line = (v: unknown, cap: number) => typeof v === 'string' && v.length > 0 && v.length <= cap && !/[\u0000-\u001f]/.test(v)
-  if (Object.keys(o).some(key => key !== 'prose' && key !== 'awaits') || (!('prose' in o) && !('awaits' in o))) return false
+  if (Object.keys(o).some(key => key !== 'prose' && key !== 'awaits' && key !== 'fast') || Object.keys(o).length === 0) return false
+  if ('fast' in o && o['fast'] !== true) return false
   if ('prose' in o && !(Array.isArray(o['prose']) && o['prose'].length > 0 && o['prose'].length <= SHOWN_PROSE_CAP
     && o['prose'].every((one: ProseQuestion) => !!one && typeof one === 'object' && Object.keys(one).length === 2 && stamp(one.at) && line(one.text, SHOWN_TEXT_CAP)))) return false
   if ('awaits' in o) {
@@ -494,6 +496,12 @@ export function seenKey(name: string): string {
 // machine reads it there over ssh (remote-pull.ts).
 export const ROWS_LEFT_DIR = 'left-rows'
 
+// The second shown file, for `fast` alone: an earlier release refuses whole a file holding a field it does not know.
+// rowLeftName writes no `~`, so no row's file takes this name.
+export function fastLeftName(name: string): string {
+  return rowLeftName(name).replace(/\.json$/, '~fast.json')
+}
+
 export function rowLeftName(name: string): string {
   return `${name.replace(/[^A-Za-z0-9._-]/g, '_')}.json`
 }
@@ -510,6 +518,7 @@ export function asSessionRow(row: RemoteRow): SessionRow {
     account: row.account, agents: row.agents,
     ...(row.shown?.prose ? { prose: row.shown.prose } : {}),
     ...(row.shown?.awaits ? { awaits: row.shown.awaits } : {}),
+    ...(row.shown?.fast ? { fast: true } : {}),
   }
 }
 

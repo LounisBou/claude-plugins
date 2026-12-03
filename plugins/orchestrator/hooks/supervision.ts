@@ -40,7 +40,7 @@ import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textS
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
   remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
-  ROWS_LEFT_DIR, rowLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
+  ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
@@ -138,10 +138,12 @@ export type SessionRow = {
   // the session's shown file, and a read merges them in (withShown).
   prose?: Shown['prose']
   awaits?: Shown['awaits']
+  fast?: Shown['fast']
 }
 
 // What a session says of itself for the pane, in its own file (`shown/<id>`).
-export type Shown = { prose?: readonly ProseQuestion[]; awaits?: Awaits | null }
+// `fast`: the operator's « voie rapide » is on (todo.ts showFast); written only when true.
+export type Shown = { prose?: readonly ProseQuestion[]; awaits?: Awaits | null; fast?: true | undefined }
 export type ProseQuestion = { at: string; text: string }
 // `on`: what would wake it, null when nothing says; `until`: its deadline, null when none is announced.
 export type Awaits = { since: string; on: string | null; until: string | null }
@@ -300,6 +302,7 @@ const WORDS = {
   sessions: 'Sessions',
   noSession: 'no live session',
   self: 'this session',
+  fast: 'voie rapide',
   status: 'Status',
   blocks: 'Blocks',
   other: 'Other answer',
@@ -723,12 +726,13 @@ export function parseShown(text: string): Shown {
     return {}
   }
   if (!isRecord(read)) return {}
-  const { prose, awaits } = read
+  const { prose, awaits, fast } = read
   const isProse = (value: unknown): value is ProseQuestion => isRecord(value) && isText(value['at']) && isText(value['text'])
   const isAwaits = (value: unknown): value is Awaits => isRecord(value) && isText(value['since']) && isTextOrNull(value['on']) && isTextOrNull(value['until'])
   return {
     ...(Array.isArray(prose) ? { prose: prose.filter(isProse) } : {}),
     ...(isAwaits(awaits) ? { awaits } : {}),
+    ...(fast === true ? { fast } : {}),
   }
 }
 
@@ -941,7 +945,7 @@ export function paneRows(rows: Record<string, SessionRow>): PaneRow[] {
       const measured = row.updated_at !== ''
       const past = measured && tripGate(row.context_percent, row.context_tokens, row.window).tripped
       const name = row.name ?? 'unnamed'
-      const head = [row.role ?? 'no role', ...(row.machine ? [`remote ${row.machine}`] : [])].join(' · ')
+      const head = [row.role ?? 'no role', ...(row.fast ? [WORDS.fast] : []), ...(row.machine ? [`remote ${row.machine}`] : [])].join(' · ')
       const percent = measured ? `${row.context_percent}%` : ''
       const fill = measured ? `${percent}${past ? ' past the gate' : ''}` : ''
       const age = measured ? ageLabel(row.updated_at, now) : null
@@ -2808,6 +2812,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       let owners = new Map<string, string>()
       let none = 'type /orchestrator-supervision to open the pane again'
       let ownUnattended: UnattendedPaneLine[] | null = null
+      let ownFast = false
       let prose: { head: string; text: string }[] = []
       // What each orchestration where nobody works waits on, by its orchestrator's block key.
       const still = new Map<string, string[]>()
@@ -2870,6 +2875,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const read = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
         const own = read && await withShown($, sessionId, read)
         ownUnattended = own ? unattendedOfRow(own) : null
+        ownFast = own?.fast === true
         const agents = isDegradedPass(views) ? [] : views
         prose = proseNotices([own, ...agents.map(agent => agent.row)])
         const waited = own && withWait(own, String(await $.fs.read(`${await storeOf($)}/${waitKey(sessionId)}`).catch(() => '')))
@@ -2905,6 +2911,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         return el.Box({
           flexDirection: 'column',
           children: [
+            ...(ownFast ? [el.Text({ color: 'warning', children: WORDS.fast })] : []),
             ...prose.map(one => proseBox(one, plain)),
             ...[...still.values()].map(lines => stillBox(lines, plain)),
             ...(ownUnattended !== null ? ownUnattended.map(said => unattendedRow(said, 0, (words, style, outer) => el.Text({ ...style, ...outer, children: words }))) : []),
@@ -3932,7 +3939,7 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
   // What it waits on while none of its agents works: the receiver says an orchestration stands still on it, so an
   // agent busy or not read (a list that did not finish) leaves it out; its questions in prose travel all the same.
   const standing = fleet.views !== undefined && !fleet.views.some(agent => agent.status === 'busy')
-  const shown: Shown = { ...(read.prose ? { prose: read.prose } : {}), ...(standing && read.awaits ? { awaits: read.awaits } : {}) }
+  const shown: Shown = { ...(read.prose ? { prose: read.prose } : {}), ...(standing && read.awaits ? { awaits: read.awaits } : {}), ...(read.fast ? { fast: true } : {}) }
   const row = remoteRowOf(withWait(measured, waitText), await machineOf($), prs, openQuestions(parseWaitRecord(waitText)), fleet, homeOf(await $.env.get('TMUX')))
   if (row) {
     await leaveRow($, row)
@@ -3978,7 +3985,13 @@ export async function keepRemoteWorkers($: Host<'clock' | 'env' | 'fs' | 'proces
 // line is the one a coordinator of an earlier release reads, and it refuses a line with a field it does not know.
 // Nothing to show removes the file. A failure is one log line: the next turn's end leaves it again.
 async function leaveShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, name: string, shown: Shown | null): Promise<void> {
-  const path = `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`
+  const { fast, ...rest } = shown ?? {}
+  await leaveShownFile($, rowLeftName(name), name, Object.keys(rest).length > 0 ? rest : null)
+  await leaveShownFile($, fastLeftName(name), name, fast ? { fast } : null)
+}
+
+async function leaveShownFile($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, file: string, name: string, shown: Shown | null): Promise<void> {
+  const path = `${await dataDir($)}/${SHOWN_LEFT_DIR}/${file}`
   if (shown === null) {
     if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000 }).catch(() => null)
     return
@@ -4100,7 +4113,7 @@ export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin
 // name still runs here: a later session of an older module would be written requests it drops.
 async function forgetLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, name: string | null | undefined): Promise<void> {
   if (!name || Object.values(await readSessions($)).some(row => row.name === name)) return
-  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
+  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${fastLeftName(name)}`, `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
 }
 
 // A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that

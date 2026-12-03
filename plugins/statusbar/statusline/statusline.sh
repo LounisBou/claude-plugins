@@ -456,6 +456,17 @@ open_questions() {
   return 0
 }
 
+# Whether the operator's voie rapide is on for this session: `fast` in its shown file, in the store of
+# the orchestrator's module, which writes it (docs/contracts.md).
+fast_lane() {
+  local module
+  case "$session_id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  module=$(jq -r '.measure.module_dir // empty' "$contract" 2>/dev/null)
+  [ -n "$module" ] || return 1
+  # The module's directory is the data root of the config dir's, as for the measure file.
+  jq -e '.fast == true' "$(data_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/$module")/store/shown/$session_id" >/dev/null 2>&1
+}
+
 # A session keeps the plugins it loaded: the module records the deploy directory they came from
 # (hooks/loaded.ts), and the sign shows while the `current` link beside it names another commit,
 # until /reload-plugins loads that one.
@@ -518,6 +529,8 @@ if is_number "$q_open" && [ "$q_open" -gt 0 ]; then
   fi
   line1=$(join_sep "$line1" "${q_colour}${q_text}${RESET}")
 fi
+
+fast_lane && line1=$(join_sep "$line1" "${YELLOW}fastlane${RESET}")
 
 reload_due && line1=$(join_sep "$line1" "${YELLOW}⟳ /reload-plugins${RESET}")
 
