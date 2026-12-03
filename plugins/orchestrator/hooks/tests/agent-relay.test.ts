@@ -298,6 +298,24 @@ test('a delivery is recorded with its head only when the facts bear it out', asy
   expect(deliveredHead({ ...FACTS, head: null })).toBe(null)
 })
 
+// Seen 2026-12-03 (Work: trial 856): a peer's message after the delivery opened a second turn, whose `done` named no
+// pull request on a pinned checkout; its write took the head of the first one away, and nothing closed the agent.
+test('a second delivery that reads and names no pull request keeps the head recorded, while the checkout stands on it', async () => {
+  const repo: Record<string, string> = { 'git status --porcelain': '', 'git rev-parse HEAD': SHA, 'git rev-list --count': '0', 'gh pr view': viewOf(SHA) }
+  const fx = fake({ repo, kept: gateOf(SHA, 'SUCCESS') })
+  const hooks = mounted()
+  const recorded = () => (JSON.parse(fx.files.get(WAIT)!) as { delivered_head?: string }).delivered_head
+  await drive(hooks, 'turn.complete', fx.dollar, turnEnd('owner/app#12 abcdef0 — gate green — blocking: none — report: /r.md\nstatus: done — PR #12'))
+  delete repo['gh pr view']
+  await drive(hooks, 'turn.complete', fx.dollar, turnEnd('The auditor accepts it.\nstatus: done — accepted'))
+  expect([recorded(), fx.logged.filter(line => line.includes('records no head'))]).toEqual([SHA, []])
+  // A checkout that moved on holds the old head no longer: nothing is recorded, said in the log.
+  repo['git rev-parse HEAD'] = OTHER
+  await drive(hooks, 'turn.complete', fx.dollar, turnEnd('One more commit.\nstatus: done — pushed'))
+  expect(recorded()).toBe(undefined)
+  expect(fx.logged.some(line => line.includes('records no head')), fx.logged.join(' | ')).toBe(true)
+})
+
 // Seen 2026-11-15 (review 395, row 259's delivery): the facts were read in the directory the
 // module runs in (the host's configuration directory, head fbece9e, 1 dirty path), never the agent's checkout, and said
 // FALSE CLAIM of two clean deliveries.
@@ -1655,6 +1673,31 @@ test("a delivery is kept unanswered through the agent's later turns, until its o
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('CI runs.\nstatus: waiting — CI again', 't4'))
   expect(unanswered(fx)).toBeNull()
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('PR #12, head def.\nstatus: done — PR #12', 't5'))
+  expect(typeof unanswered(fx)).toBe('string')
+})
+
+// Seen 2026-12-03 (Work: replay R1): each reply of its orchestrator got an acknowledgment ending on `status: done`,
+// counted as a new delivery to answer, and `spawn --successor` was refused four times.
+test("a done that only acknowledges its orchestrator's reply is no new delivery; one that ran a tool is", async () => {
+  const chains = mounted()
+  const fx = fake()
+  const reply = async (body: string) => {
+    await drive(chains, 'session.receive', fx.dollar, peer(ORCH, body))
+    await drive(chains, 'turn.start', fx.dollar, {})
+  }
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Report /r.md.\nstatus: done — delivered', 't1'))
+  // The relay's own send of that delivery is a SendMessage call too, as in a real session: no work of the turn's.
+  const call = (tool: string) => drive(chains.filter(hook => JSON.stringify(hook.matcher ?? {}) === '{}'), 'tool.call', fx.dollar, { tool })
+  await call('SendMessage')
+  await reply('Read.')
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Noted.\nstatus: done — read', 't2'))
+  expect(unanswered(fx)).toBeNull()
+  await reply('Accepted, your work is over.')
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Noted.\nstatus: done — accepted', 't3'))
+  expect(unanswered(fx)).toBeNull()
+  await reply('Measure it once more.')
+  await call('Read')
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Measured.\nstatus: done — measured', 't4'))
   expect(typeof unanswered(fx)).toBe('string')
 })
 
