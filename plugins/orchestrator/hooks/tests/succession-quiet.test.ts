@@ -475,4 +475,6 @@ test('a refusal on a worker that no longer exists says so and what ends it, neve
   const { deny } = await call(world({ agents: [], files: MARKED() }).dollar)
   for (const said of ['Agent: gone', 'no longer exists', 'brief.sh rotation', 'review verdict', 'new head']) expect(deny).toContain(said)
   for (const unsaid of ['record the verdict', 'SendMessage on what it delivered', 'dispatch-record']) expect(deny).not.toContain(unsaid)
+  // A push just made may not be in the file yet: the line says when to try again.
+  expect(deny).toContain('A new head is seen once the machine\'s pull request file is a minute old: if the refusal came right after the push, spawn again a minute later.')
 })

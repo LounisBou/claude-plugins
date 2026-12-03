@@ -43,7 +43,7 @@ export function refusalText(live: readonly string[], gone: readonly string[]): s
   const said: string[] = []
   if (live.length > 0) said.push(`no verdict or reply yet on the delivery of ${live.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), or answer it with SendMessage on what it delivered, then spawn again. Closing an agent to pass leaves its delivery unjudged to your successor: judge it first.`)
   // A rotation writes nothing the guard reads: what it pushes does.
-  if (gone.length > 0) said.push(`no verdict yet on the delivery of ${gone.join(', ')}, and that worker no longer exists (closed, or dead in a crash): no message reaches it. Take its row over with a rotation (brief.sh rotation): the wait ends once its pull request is at a new head (or merged, or closed), or on a review verdict the review tool records at its head. Then spawn again.`)
+  if (gone.length > 0) said.push(`no verdict yet on the delivery of ${gone.join(', ')}, and that worker no longer exists (closed, or dead in a crash): no message reaches it. Take its row over with a rotation (brief.sh rotation): the wait ends once its pull request is at a new head (or merged, or closed), or on a review verdict the review tool records at its head. Then spawn again. A new head is seen once the machine's pull request file is a minute old: if the refusal came right after the push, spawn again a minute later.`)
   return REFUSED + said.join(' ')
 }
 
