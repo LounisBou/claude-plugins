@@ -75,6 +75,12 @@ export function walkedHead(commits: unknown, head: string, start: string, merged
 
 const named = (repo: string, prs: number[]): string => prs.map((pr) => repo + '#' + pr).join(', ')
 
+/** What a merge without `stack` says of the pull requests open on its head (depth 1 of the plan read above it). */
+export function stackLeftLine(repo: string, plan: StackPlan): string {
+  const on = plan.members.filter((m) => m.depth === 1).map((m) => m.pr)
+  return on.length + ' PR reposent sur cette tête : stack: true pour les emporter (' + named(repo, on) + ')'
+}
+
 /** What the walk answers when every member is merged. */
 export function stackMergedLine(repo: string, plan: StackPlan, merged: string[]): string {
   return 'github: the stack of ' + repo + ' merged ' + plan.order + ' (' + plan.why + '):\n' + merged.join('\n')
