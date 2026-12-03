@@ -150,7 +150,7 @@ query($owner:String!, $name:String!, $first:Int!) {
       nodes {
         number isDraft headRefOid baseRefName mergeable mergeStateStatus
         labels(first:20) { nodes { name } }
-        commits(last:1) { nodes { commit {
+        commits(last:1) { totalCount nodes { commit {
           statusCheckRollup { state contexts(first:100) { pageInfo { hasNextPage } nodes {
             __typename ... on CheckRun { status conclusion } ... on StatusContext { context state }
           } } }
@@ -204,6 +204,8 @@ def _reconcile_row(pull):
         "head": (pull.get("headRefOid") or "").lower(),
         "base": pull.get("baseRefName") or "",
         "labels": [(n or {}).get("name") or "" for n in ((pull.get("labels") or {}).get("nodes") or [])],
+        # Kept for a head no gate reads here, whose records a later head may carry.
+        "commits": (pull.get("commits") or {}).get("totalCount"),
         # The CI the reconciler watches (its fingerprint, whether something runs): the gate's copies are no CI.
         "rollup": _ci_rollup(rollup),
         "statuses": [

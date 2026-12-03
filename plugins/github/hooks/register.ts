@@ -933,7 +933,7 @@ async function writeKept($: Mod, path: string, repo: string, pr: number, head: s
 
 // The commit count the gate read at its head, kept for when that head is an earlier one; a count
 // that changed at the same head (a base merged into it) drops the fingerprint taken over the other.
-async function keepCount($: Mod, gate: Gate): Promise<void> {
+async function keepCount($: Mod, gate: Pick<Gate, 'state' | 'commits' | 'repo' | 'pr' | 'head'>): Promise<void> {
   if (gate.state !== 'open' || !countOf(gate.commits)) return
   const path = await fingerprintPath($, gate.repo, gate.pr, gate.head)
   if (path && (await keptOf($, path))?.commits !== gate.commits) await writeKept($, path, gate.repo, gate.pr, gate.head, { commits: gate.commits })
@@ -1479,6 +1479,8 @@ type Reconciler = {
   // A move held back, by repo#pr, for the fingerprint it was read at: the gate is not read again before `until` (ms), nor while the
   // same copies are missing. `since`: when this fingerprint was first held.
   held: Map<string, { fingerprint: string; until: number; unpublished: string; since: number }>
+  // The head each pull request's gate last read here.
+  gated: Map<string, string>
   edgeSeen: number
   counts: Counts
   // The lines said and not yet forgotten, each with where it went, and whether this beat said one: a beat that said none lets the same failures be said again.
@@ -1818,6 +1820,7 @@ async function reconcilePr(
   const reading = readingOf(repo, row, gate, followed.missing, followed.labels ?? gate.labels, followed.draft ?? gate.draft, at.now, kept)
   await writeAtomicOver(io, reconcilePath(at.config, repo, row.number), JSON.stringify(reading) + '\n')
   rec.kept.set(key, kept)
+  rec.gated.set(key, row.head)
   rec.failed.delete(key)
 }
 
@@ -1903,21 +1906,22 @@ async function recordsAt($: Mod, root: string, repo: string, head: string): Prom
 }
 
 // Whether another machine carries the pull request: it is labelled, and of its records this machine holds only copies
-// from the forge. Under Ready the listed head must hold one: a head moved there is gated, so Ready is not left stale.
-async function carriedElsewhere($: Mod, root: string, repo: string, row: ListedPr): Promise<boolean> {
+// from the forge. Under Ready, a listed head holding none is gated once here, so Ready is not left stale there.
+async function carriedElsewhere($: Mod, rec: Reconciler, root: string, repo: string, row: ListedPr): Promise<boolean> {
   const label = labelOf(row.labels)
   if (!label) return false
   let copied = false
+  let atHead = false
   for (const head of [row.head, ...(await dirsOf($, root + '/' + repo)).filter((name) => name !== row.head)]) {
     const records = await recordsAt($, root, repo, head)
     if (records === undefined) return false
     for (const record of records.filter((r) => r.pr === row.number)) {
       if (record.session !== FORGE_SESSION) return false
       copied = true
+      atHead ||= head === row.head
     }
-    if (label === 'ready' && !copied) return false
   }
-  return copied
+  return copied && (label !== 'ready' || atHead || rec.gated.get(repo + '#' + row.number) === row.head)
 }
 
 /*
@@ -2095,7 +2099,9 @@ async function reconcileTick($: Mod): Promise<void> {
         const held = rec.held.get(flapKey(repo, row.number))
         if (held?.fingerprint === fingerprint && now < held.until && held.unpublished === unpublishedKey(rec.unpublished.get(flapKey(repo, row.number)))) continue
         // The machine that carries it gates it: no gate here, and no reading left for the orchestrator to take as current.
-        if (await carriedElsewhere($, root, repo, row)) {
+        if (await carriedElsewhere($, rec, root, repo, row)) {
+          // The commit count a gate would have kept: without it a later head carries none of this one's records.
+          await keepCount($, { state: 'open', repo, pr: row.number, head: row.head, ...(row.commits === undefined ? {} : { commits: row.commits }) })
           const removed = await $.process.run(['rm', '-f', '--', reconcilePath(config, repo, row.number)], { timeoutMs: 10_000 })
           if (removed.exitCode === 0) rec.kept.set(key, fingerprint)
           rec.held.delete(flapKey(repo, row.number))
@@ -2126,7 +2132,7 @@ async function startReconciler($: Mod): Promise<void> {
   const rec: Reconciler = {
     // The same session started again (resume, clear, compact) keeps its name, and with it the lease it holds.
     me: reconciler?.me ?? (session || 'session') + ':' + Math.random().toString(36).slice(2, 10), running: false, repos: new Map(), kept: new Map(), failed: new Map(), synced: new Map(), flaps: reconciler?.flaps ?? new Map(),
-    unpublished: new Map(), held: new Map(),
+    unpublished: new Map(), held: new Map(), gated: new Map(),
     edgeSeen: 0, said: reconciler?.said ?? new Set(), saidNow: false, told: reconciler?.told ?? new Map(), outage: reconciler?.outage, archived: reconciler?.archived ?? new Set(), quotaUntil: 0, session,
     journaled: { since: '', ticks: 0, listings: 0, gates: 0, moves: 0 }, journaledAt: 0,
     counts: { since: Number.isFinite(now) ? new Date(now).toISOString() : '', ticks: 0, listings: 0, gates: 0, moves: 0, posts: 0 },

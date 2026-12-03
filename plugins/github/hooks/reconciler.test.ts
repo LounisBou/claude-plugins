@@ -26,6 +26,7 @@ type Pull = {
   number: number; draft: boolean; head: string; base: string; labels: string[]; rollup: string | null; mergeable?: string; mergeState?: string; statuses?: Status[]
   // The gate's CI answer, in place of the one the rollup gives.
   ci?: Record<string, unknown>
+  commits?: number
 }
 
 // The gate's answer for a listed mergeability: pr-gate reads REST's mergeable and mergeable_state, null while computed.
@@ -1700,14 +1701,18 @@ for (const [whose, files, expected] of [['another\'s', {}, LOGGED], ['the sessio
 
 test('a labelled pull request this machine holds only copies for is not gated, its reading removed; a head moved under Ready is gated once', async ($, on) => {
   const copy = JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'p-review', detail: '', session: 'forge', at: '2026-11-19T09:00:00Z' })
-  const { clock, files, state } = await started($, on, { pulls: readyPull(['Ready']), files: { [RECORDS + '/acme/app/' + HEAD + '/review.a.json']: copy, [READING]: '{}' } })
+  const pulls = readyPull(['Ready']).map((p) => ({ ...p, commits: 2 }))
+  const { clock, files, state } = await started($, on, { pulls, files: { [RECORDS + '/acme/app/' + HEAD + '/review.a.json']: copy, [READING]: '{}' } })
   await beat(clock)
   expect([count(state.runs, 'pr-gate'), files.has(READING)]).toEqual([0, false])
+  // Its commit count is kept all the same, for the records a later head may carry.
+  expect(files.get('/data/github/fingerprint.acme%2Fapp.7.' + HEAD + '.json')?.text).toContain('"commits":2')
   const pull = state.pulls[0]
   if (pull) pull.head = 'c'.repeat(40)
   await beat(clock, 10)
   expect([count(state.runs, 'pr-gate'), state.labelled]).toEqual([1, ['7 not-ready']])
-  // Under Not Ready, with no record at the new head, a change of CI is the other machine's to read.
+  // Ready put back by the other machine at that head is not gated again, nor is a change of its CI.
+  if (pull) pull.labels = ['Ready']
   if (pull) pull.rollup = 'PENDING'
   await beat(clock, 10)
   expect([count(state.runs, 'pr-gate'), files.has(READING)]).toEqual([1, false])
