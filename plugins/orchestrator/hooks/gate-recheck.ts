@@ -101,32 +101,50 @@ export async function recheck($: Held, sessionId: string, checked: Map<string, C
   return told
 }
 
+/** The one timer armed, the session it was armed for, what was checked for it, and whether a look is under way. */
+type Arming = { armed: { sessionId: string; timer: Timer } | null; readonly checked: Map<string, Checked>; running: boolean }
+
+// Armed once per session id (a /clear's new session arms its own); answers the look it runs, null when nothing was armed.
+async function arm($: Held, memory: Arming): Promise<(() => Promise<void>) | null> {
+  const sessionId = await $.session.id()
+  if (memory.armed?.sessionId === sessionId || !await isOrchestratorSession($, sessionId)) return null
+  memory.armed?.timer.cancel()
+  memory.checked.clear()
+  const tick = async (): Promise<void> => {
+    if (memory.running) return
+    memory.running = true
+    try {
+      await recheck($, sessionId, memory.checked)
+    } catch (err) {
+      await logLine($, 'gate-recheck', messageOf(err))
+    } finally {
+      memory.running = false
+    }
+  }
+  memory.armed = { sessionId, timer: $.clock.every(RECHECK_TICK_MS, () => void tick()) }
+  return tick
+}
+
 export function register(on: On<Held>): void {
-  let armed: { sessionId: string; timer: Timer } | null = null
-  const checked = new Map<string, Checked>()
-  let running = false
-  // Armed at an orchestrator's turn end, once per session id: a /clear's new session arms its own.
+  const memory: Arming = { armed: null, checked: new Map(), running: false }
+  // Armed at the start too, with no look at once: a module reloaded under a resting orchestrator sees no turn end of its own.
+  on('session.start', {}, async ($, e, next) => {
+    try {
+      await arm($, memory)
+    } catch (err) {
+      await logLine($, 'gate-recheck', messageOf(err))
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'gate-recheck', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+  // At an orchestrator's turn end, the arming is followed by a first look.
   on('turn.complete', {}, async ($, e, next) => {
     if (e.agentId) return next(e)
     try {
-      const sessionId = await $.session.id()
-      if (armed?.sessionId !== sessionId && await isOrchestratorSession($, sessionId)) {
-        armed?.timer.cancel()
-        checked.clear()
-        const tick = async (): Promise<void> => {
-          if (running) return
-          running = true
-          try {
-            await recheck($, sessionId, checked)
-          } catch (err) {
-            await logLine($, 'gate-recheck', messageOf(err))
-          } finally {
-            running = false
-          }
-        }
-        armed = { sessionId, timer: $.clock.every(RECHECK_TICK_MS, () => void tick()) }
-        await tick()
-      }
+      const look = await arm($, memory)
+      if (look !== null) await look()
     } catch (err) {
       await logLine($, 'gate-recheck', messageOf(err))
     }

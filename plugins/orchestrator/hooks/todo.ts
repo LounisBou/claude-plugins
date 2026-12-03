@@ -17,7 +17,7 @@ import {
   isImageList, parseTodoItem, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
-import { coordinatorAddress, machineOf, parseSessionRow, readOldRemoteRows, sessionKey, sessionRole, storeOf, walkedName } from './supervision.ts'
+import { coordinatorAddress, machineOf, parseSessionRow, readOldRemoteRows, sessionKey, sessionNameOf, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
 import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
@@ -583,32 +583,54 @@ export async function surfaceDue($: Surfacing, name: string, now: number = Date.
   return due
 }
 
-// The reading armed at a keeper's turn end, once per session id (a /clear's new session arms its own),
-// read at once and every SURFACE_TICK_MS after.
+/** The one timer armed, the session it was armed for, and whether a reading is under way. */
+type Surface = { armed: { sessionId: string; timer: Timer } | null; running: boolean }
+
+// The timer armed for this holder; answers the reading it runs.
+function armSurface($: Surfacing, memory: Surface, sessionId: string, name: string): () => Promise<void> {
+  memory.armed?.timer.cancel()
+  const tick = async (): Promise<void> => {
+    if (memory.running) return
+    memory.running = true
+    try {
+      await surfaceDue($, name)
+    } catch (err) {
+      await logLine($, 'todo', `surface: ${messageOf(err)}`)
+    } finally {
+      memory.running = false
+    }
+  }
+  memory.armed = { sessionId, timer: $.clock.every(SURFACE_TICK_MS, () => void tick()) }
+  return tick
+}
+
+// The reading armed at a keeper's turn end and at its session's start, once per session id (a /clear's new
+// session arms its own), read every SURFACE_TICK_MS, and at once when a turn end armed it. The start's is for a
+// module reloaded under a resting session, which sees no turn end of its own: nothing is submitted during it.
 export function registerSurface(on: On<Surfacing>): void {
-  let armed: { sessionId: string; timer: Timer } | null = null
-  let running = false
+  const memory: Surface = { armed: null, running: false }
+  on('session.start', {}, async ($, e, next) => {
+    try {
+      const sessionId = await $.session.id()
+      // Not whoAmI: it keeps « no name » a minute, and the first turn's end would then arm nothing.
+      const name = memory.armed?.sessionId === sessionId ? null : await sessionNameOf($, sessionId)
+      if (name && KEEPERS.includes(roleOf(name) ?? '')) armSurface($, memory, sessionId, name)
+    } catch (err) {
+      await logLine($, 'todo', `surface: ${messageOf(err)}`)
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'todo', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
   on('turn.complete', {}, async ($, e, next) => {
     if (e.agentId) return next(e)
     try {
       const sessionId = await $.session.id()
-      if (armed?.sessionId === sessionId) return next(e)
+      if (memory.armed?.sessionId === sessionId) return next(e)
       const me = await whoAmI($)
       if (me === null) return next(e)
-      armed?.timer.cancel()
-      const tick = async (): Promise<void> => {
-        if (running) return
-        running = true
-        try {
-          await surfaceDue($, me.name)
-        } catch (err) {
-          await logLine($, 'todo', `surface: ${messageOf(err)}`)
-        } finally {
-          running = false
-        }
-      }
-      armed = { sessionId, timer: $.clock.every(SURFACE_TICK_MS, () => void tick()) }
-      await tick()
+      await armSurface($, memory, sessionId, me.name)()
     } catch (err) {
       await logLine($, 'todo', `surface: ${messageOf(err)}`)
     }

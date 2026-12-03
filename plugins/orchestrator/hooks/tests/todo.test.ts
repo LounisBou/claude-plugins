@@ -621,6 +621,20 @@ test('the reading is armed at a keeper\'s turn end, once per session, read at on
   expect(armed).toEqual([])
 })
 
+test('a start arms a keeper\'s reading with no read at once: a module reloaded under an idle session tells its due to-do at the beat', async () => {
+  const start = hooksOn(capture<World>(registerSurface), 'session.start').at(-1)!.handler
+  const { dollar, prompts } = surfacing()
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT, until: '2026-11-01T09:00:00Z' })
+  const beats: [number, () => void][] = []
+  dollar.clock.every = (ms: number, beat: () => void) => { beats.push([ms, beat]); return { cancel: () => undefined } }
+  await start(dollar, { cwd: '/work' }, async () => undefined)
+  expect(beats.map(([ms]) => ms)).toEqual([SURFACE_TICK_MS])
+  expect(prompts).toEqual([])
+  beats[0]![1]()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(prompts).toHaveLength(1)
+})
+
 // --- his hold on a succession -----------------------------------------------------------------
 
 const SUCCESSION = `${MODULE}/succession`
