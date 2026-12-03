@@ -9241,6 +9241,15 @@ def write_cost(spent):
               % (spent[1], spent[0], exc), file=sys.stderr)
 
 
+def no_session(what, tty):
+    """The refusal of a tty with no session behind it. A rotation's names the way out: its old
+    worker is gone, and the fresh one is spawned by brief.sh rotation, not by the rotation."""
+    said = "%s: no session found on %s" % (what, tty)
+    if what == "rotate":
+        said += "; the session is gone: spawn a fresh worker with brief.sh rotation and spawn --brief"
+    return said
+
+
 def close_refusals(what, tty, expect):
     """Everything a close of the session on `tty` refuses before it kills, read and never
     changed, dying with the refusal in `what`'s name. A rotation spawns its replacement
@@ -9265,7 +9274,7 @@ def close_refusals(what, tty, expect):
             if name is None:
                 name = session_title(tty, what)
                 if name is None:
-                    die("%s: no session found on %s" % (what, tty))
+                    die(no_session(what, tty))
             refuse_home_agents(what, socket, (window0_session(what, socket) or ([], ""))[0], tty)
         return None, name, ""
     term = terminal_for(tty)
@@ -9276,7 +9285,7 @@ def close_refusals(what, tty, expect):
         return term, None, ""
     name = session_title(tty, what)
     if name is None:
-        die("%s: no session found on %s" % (what, tty))
+        die(no_session(what, tty))
     refuse_title(what, tty, name, expect)
     return term, name, ""
 
@@ -9601,7 +9610,7 @@ def old_session(tty, found_on, title, window, expect):
     except Unread as exc:
         sid, old["why"] = None, str(exc)
     if sid == "":
-        die("rotate: no session found on %s" % tty)
+        die(no_session("rotate", tty))
     if sid:
         old["session"] = sid
         return old
@@ -9613,7 +9622,7 @@ def old_session(tty, found_on, title, window, expect):
             die("rotate: refused: the session on %s can be told from another neither by its id "
                 "(%s) nor by its title (%s): nothing was spawned" % (tty, old["why"], exc))
         if name is None:
-            die("rotate: no session found on %s" % tty)
+            die(no_session("rotate", tty))
         old["title"] = stable_title(name)
         if not re.search(r"\w", old["title"]):
             die("rotate: refused: the session on %s can be told from another neither by its id "
