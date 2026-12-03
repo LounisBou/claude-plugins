@@ -21,7 +21,9 @@ const REDRAW_MS = 60 * 1000
 // A machine is read every half minute while a coordinator runs here: past this, nobody reads it.
 export const REMOTE_OLD_MS = 3 * 60 * 1000
 const SHOWN = 100
-const ANSWER_MAX = 4000
+// His choice of 2026-12-03 (to-do 220): an answer is read whole in the session that wrote it.
+const ANSWER_LINES = 3
+const ANSWER_CHARS = 240
 const FOOT_WORDS = 80
 const SCROLL_AFTER_DRAW_MS = 150
 
@@ -65,6 +67,21 @@ export async function readThread($: Host<'env' | 'fs'>, now: number): Promise<Th
   return { entries, machines }
 }
 
+/** The answer's first non-empty lines, ANSWER_CHARS at most, then what is left. */
+export function shortAnswer(answer: string): string[] {
+  const lines = answer.split('\n').filter(line => line.trim() !== '')
+  const shown: string[] = []
+  let room = ANSWER_CHARS
+  for (const line of lines.slice(0, ANSWER_LINES)) {
+    if (room <= 0) break
+    shown.push(line.slice(0, room))
+    room -= line.length
+  }
+  const left = lines.length - shown.length
+  if (left > 0) return [...shown, `… (+${left} ligne${left > 1 ? 's' : ''})`]
+  return room < 0 ? [...shown, '…'] : shown
+}
+
 const asker = (entry: OpQuestion): string => `${entry.name ?? `session ${entry.session.slice(0, 8)}`} · ${entry.machine}`
 const asked = (entry: OpQuestion): string => entry.excerpt ?? entry.words
 
@@ -74,15 +91,14 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
   const block = (entry: OpQuestion) => {
     const open = entry.status === 'open'
     const head = `${when(entry.at, now)} · ${asker(entry)}${open ? ' · unanswered' : ''}${open && entry.nudged_at !== undefined ? `, nudged ${when(entry.nudged_at, now)}` : ''}`
-    const answer = entry.answer?.text.trim() ?? ''
-    const lines = (answer.length <= ANSWER_MAX ? answer : `${answer.slice(0, ANSWER_MAX)}\n[… cut]`).split('\n')
+    const lines = shortAnswer(entry.answer?.text.trim() ?? '')
     return el.Box({
       flexDirection: 'column',
       marginBottom: 1,
       children: [
         text(head, open ? { color: 'warning' } : { dimColor: true }),
         text(`❯ ${asked(entry)}`, { bold: true }),
-        ...(answer === '' ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: lines.map(line => text(line)) })]),
+        ...(lines.length === 0 ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: lines.map(line => text(line)) })]),
       ],
     })
   }

@@ -4,7 +4,7 @@
 // pull keeps those copies; a question left open past the delay is submitted back once to the
 // session that owes it.
 import { expect, test } from 'claude-code/testing'
-import { QUESTIONS_COMMAND, QUESTIONS_PANE, register as registerPane } from '../op-question-pane.ts'
+import { QUESTIONS_COMMAND, QUESTIONS_PANE, register as registerPane, shortAnswer } from '../op-question-pane.ts'
 import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, turnEnded, turnStarted } from '../op-question.ts'
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
@@ -102,6 +102,13 @@ test('/questions opens the pane and closes it, and draws the thread of every mac
   expect(drawn).not.toContain('far: ')
   await run()
   expect([...panes]).toEqual([])
+})
+
+test('an answer is shown as its first three lines, 240 characters at most, then how many are left', () => {
+  expect(shortAnswer('one\n\ntwo\nthree')).toEqual(['one', 'two', 'three'])
+  expect(shortAnswer('one\n\ntwo\n  \nthree\nfour\n\nfive')).toEqual(['one', 'two', 'three', '… (+2 lignes)'])
+  expect(shortAnswer('a'.repeat(200) + '\n' + 'b'.repeat(100) + '\nc')).toEqual(['a'.repeat(200), 'b'.repeat(40), '… (+1 ligne)'])
+  expect(shortAnswer('a'.repeat(500))).toEqual(['a'.repeat(240), '…'])
 })
 
 test('the coordinator\'s pull keeps each machine\'s questions, and keeps them with the cause when the machine no longer answers', async () => {
