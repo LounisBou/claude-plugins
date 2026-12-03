@@ -13,7 +13,7 @@ function world() {
   const files = new Map<string, string>([['/cfg/sessions/70.json', JSON.stringify({ name: 'Orch: Acme' })]])
   // What the machine reads now, and what the host does with a push and a prompt.
   const machine = { level: 1, swapGib: 0 }
-  const host = { pushSent: true, submit: 'take' as 'take' | 'drop' | 'hang' }
+  const host = { pushSent: true, submit: 'take' as 'take' | 'drop' | 'hang' | 'late', late: [] as ((answer: unknown) => void)[] }
   const pushes: string[] = []
   const prompts: string[] = []
   const logs: string[] = []
@@ -31,6 +31,7 @@ function world() {
     prompt: {
       submit: ({ text }: { text: string }) => {
         prompts.push(text)
+        if (host.submit === 'late') return new Promise(resolve => { host.late.push(resolve) })
         return host.submit === 'hang' ? new Promise(() => undefined) : Promise.resolve(host.submit === 'drop' ? { drop: 'busy' } : undefined)
       },
     },
@@ -48,7 +49,11 @@ function world() {
         if (lock !== null) return lock
         if (argv[0] === 'hostname') return ok('box\n')
         if (argv[0] === 'sysctl') return ok(`${machine.level}\ntotal = 20480,00M  used = ${(machine.swapGib * 1024).toFixed(2)}M  free = 0,00M\n${24 * GIB}\n`)
-        if (argv[0] === 'ps') return ok('  90     1 1048576 /usr/local/bin/node\n  80    70 2097152 /usr/local/bin/node\n  70     1  204800 /opt/bin/hostcli\n')
+        // The kernel's name under `ucomm`; under any other column, the title a process gave itself, its arguments in it.
+        if (argv[0] === 'ps') {
+          return ok(String(argv[2]).endsWith('ucomm=') ? '  90     1 1048576 node\n  80    70 2097152 node\n  70     1  204800 hostcli\n'
+            : '  90     1 1048576 npm exec --token=FAKESECRET tool\n  80    70 2097152 /usr/local/bin/node\n  70     1  204800 /opt/bin/hostcli\n')
+        }
         if (argv[0] === 'top') return ok('PID    MEM\n90     3072M\n')
         if (argv[0] === 'lsof') return ok(`p90\nn/work/${'deep/'.repeat(30)}checkout-a\n`)
         if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
@@ -57,7 +62,7 @@ function world() {
       },
     },
   })
-  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null }
+  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null, lines: 0 }
   // `n` readings a minute apart from `from`, each with the figures `at` gives.
   const readings = async (n: number, from: number, at: (i: number) => { level: number; swapGib: number } = () => machine) => {
     for (let i = 0; i < n; i++) {
@@ -125,4 +130,65 @@ test('the push names the machine, the figure against its limit and the two bigge
   // The session's line names each by its executable, never an argument.
   expect(prompts[0]).toContain('biggest: 90 node 3.0 GiB, no session, in /work/')
   expect(prompts[0]).toContain('80 node 2.0 GiB, session « Orch: Acme »')
+})
+
+test('back to critical after calm again is said at once, whatever was said within the half hour', async () => {
+  const { pushes, prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
+  await readings(3, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 0 }))
+  await readings(1, NOW + 4 * MEM_TICK_MS, () => ({ level: 4, swapGib: 0 }))
+  expect([pushes.length, prompts.length]).toEqual([3, 3])
+  expect(prompts.at(-1)).toContain('memory critical')
+  expect(pushes.at(-1)).toContain('memory critical')
+})
+
+test('a fall is said only once three readings of the same lower state held', async () => {
+  const { prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
+  await readings(3, NOW + MEM_TICK_MS, i => ({ level: 1, swapGib: i === 1 ? 0 : 9 }))
+  expect(prompts).toHaveLength(1)
+})
+
+test('a line the host drops long after it was submitted is said again at the next reading', async () => {
+  const { host, prompts, logs, readings, settle } = world()
+  host.submit = 'late'
+  await readings(3, NOW, () => ({ level: 4, swapGib: 0 }))
+  expect(prompts).toHaveLength(1)
+  host.late[0]!({ drop: 'busy' })
+  await settle()
+  host.submit = 'take'
+  await readings(1, NOW + 3 * MEM_TICK_MS)
+  expect(prompts).toHaveLength(2)
+  expect(logs.some(line => line.includes('line not submitted, said again at the next reading: the host dropped it: busy'))).toBe(true)
+})
+
+test('a refusal push holds in 200 characters, its prefix counted, and never carries an argument', async () => {
+  const { files, pushes, prompts, readings } = world()
+  files.set('/cfg/sessions/70.json', JSON.stringify({ name: `Orch: ${'a long orchestration name '.repeat(2).trim()}` }))
+  files.set('/mod/mem-watch-refused', `${new Date(NOW).toISOString()} spawn: refused: memory on box\n`)
+  await readings(1, NOW, () => ({ level: 1, swapGib: 13 }))
+  expect(pushes[0]!.startsWith('spawn refused, box: memory critical')).toBe(true)
+  expect(pushes[0]!.length).toBeLessThanOrEqual(200)
+  for (const text of [...pushes, ...prompts]) expect(text).not.toContain('FAKESECRET')
+  expect(prompts[0]).toContain('90 node 3.0 GiB')
+})
+
+test('a refusal push the host never sends is tried again no longer once memory is calm', async () => {
+  const { host, files, pushes, readings } = world()
+  host.pushSent = false
+  files.set('/mod/mem-watch-refused', `${new Date(NOW).toISOString()} spawn: refused: memory on box\n`)
+  await readings(2, NOW, () => ({ level: 4, swapGib: 0 }))
+  const tried = pushes.length
+  await readings(40, NOW + 2 * MEM_TICK_MS, () => ({ level: 1, swapGib: 0 }))
+  expect(pushes.length - tried).toBeLessThanOrEqual(1)
+  expect(pushes.slice(tried).every(text => !text.startsWith('spawn refused'))).toBe(true)
+})
+
+test('a calm again the host does not send is not tried again', async () => {
+  const { host, pushes, readings } = world()
+  await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
+  host.pushSent = false
+  await readings(40, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 0 }))
+  expect(pushes).toHaveLength(2)
+  expect(pushes[1]).toContain('memory calm again')
 })

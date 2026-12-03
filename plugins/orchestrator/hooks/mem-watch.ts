@@ -28,8 +28,11 @@ export type Probe = {
 }
 
 export const READ_ARGV: [string, ...string[]] = ['sysctl', '-n', 'kern.memorystatus_vm_pressure_level', 'vm.swapusage', 'hw.memsize']
-// `comm`: the executable's path alone, never the arguments a secret may travel in.
-export const PS_ARGV: [string, ...string[]] = ['ps', '-axo', 'pid=,ppid=,rss=,comm=']
+/*
+ * `ucomm`: the kernel's name of the executable (16 characters at most), which a process cannot rewrite; `comm` is its
+ * argv[0], which a process that sets its title fills with its arguments (npm does), a secret among them.
+ */
+export const PS_ARGV: [string, ...string[]] = ['ps', '-axo', 'pid=,ppid=,rss=,ucomm=']
 /*
  * The biggest by footprint: the resident size misses what the compressor holds, and the compressor full is what kills
  * (a 1 GiB orphan read 1.7 MiB resident, 1 GiB here). About 0.6 s of one core, read only while not calm.
@@ -91,7 +94,7 @@ export function procsOf(ps: string, top: string): Proc[] {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
     if (!match) return []
     const pid = Number(match[1])
-    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? Number(match[3]), exe: (match[4] ?? '').trim().split('/').pop() ?? '' }]
+    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? Number(match[3]), exe: (match[4] ?? '').trim() }]
   })
 }
 
@@ -147,8 +150,8 @@ export const PUSH_ROOM = 200
  * The phone's text: the machine, the state, the figure against its limit, then the two biggest by owner and size. What
  * does not fit is dropped whole, never cut: a directory shortened to its last name first, then the second culprit.
  */
-export function pushText(head: string, reading: Reading, limits: Limits, biggest: readonly Culprit[], machine: string): string {
-  const start = `${machine}: ${head}, ${triggerOf(reading, limits)}`
+export function pushText(head: string, reading: Reading, limits: Limits, biggest: readonly Culprit[], machine: string, prefix = ''): string {
+  const start = `${prefix}${machine}: ${head}, ${triggerOf(reading, limits)}`
   const owner = (one: Culprit, short: boolean): string =>
     one.session !== null ? `« ${one.session} »` : short ? `…/${(one.dir ?? one.exe).split('/').pop()}` : one.dir ?? one.exe
   const tries = [[2, false], [2, true], [1, false], [1, true]] as const
