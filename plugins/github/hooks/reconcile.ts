@@ -214,7 +214,7 @@ export function flapWrote(prev: Flap | undefined, head: string, move: LabelMove)
 export type Seen = { head: string; label: LabelMove | undefined; own: boolean; since: number }
 
 /** Not Ready wins over Ready on a pull request carrying both, as the gate reads it. */
-function labelOf(labels: readonly string[]): LabelMove | undefined {
+export function labelOf(labels: readonly string[]): LabelMove | undefined {
   const named = labels.map((label) => label.toLowerCase())
   if (named.includes('not ready')) return 'not-ready'
   return named.includes('ready') ? 'ready' : undefined

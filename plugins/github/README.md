@@ -84,7 +84,10 @@ it. `/github:doctor` then confirms everything is ready.
   repositories it follows (records written within 30 days, and those the orchestrator's `prs.json`
   read) in one GraphQL query a repository (`pr-panel --reconcile`), and runs the gate on a pull
   request only when its head, base, draft, labels, CI rollup, records, check plan or exemption
-  changed. A pull request carrying neither label gets `Not Ready`. An idle repository is listed
+  changed. A pull request carrying neither label gets `Not Ready`. One another machine carries (labelled,
+  and of its records here only copies from the forge) is listed and copied but not gated, its reading
+  removed; under `Ready`, a head holding no copy is gated. That machine off, a change of CI alone is not
+  reflected here; `pr-ready` and `pr-merge` read the gate again. An idle repository is listed
   less often, up to every five minutes; a low quota waits for its reset; touching
   `<config>/pr-reconcile/.edge` lists at the next beat. A GitHub that cannot be reached is one
   line an outage, with its first reason; the outage is over, said in one line, at a listing that goes

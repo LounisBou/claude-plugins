@@ -1697,3 +1697,18 @@ for (const [whose, files, expected] of [['another\'s', {}, LOGGED], ['the sessio
     expect(lines(state, 'not taken out of draft for its CI')).toEqual(expected)
   })
 }
+
+test('a labelled pull request this machine holds only copies for is not gated, its reading removed; a head moved under Ready is gated once', async ($, on) => {
+  const copy = JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'p-review', detail: '', session: 'forge', at: '2026-11-19T09:00:00Z' })
+  const { clock, files, state } = await started($, on, { pulls: readyPull(['Ready']), files: { [RECORDS + '/acme/app/' + HEAD + '/review.a.json']: copy, [READING]: '{}' } })
+  await beat(clock)
+  expect([count(state.runs, 'pr-gate'), files.has(READING)]).toEqual([0, false])
+  const pull = state.pulls[0]
+  if (pull) pull.head = 'c'.repeat(40)
+  await beat(clock, 10)
+  expect([count(state.runs, 'pr-gate'), state.labelled]).toEqual([1, ['7 not-ready']])
+  // Under Not Ready, with no record at the new head, a change of CI is the other machine's to read.
+  if (pull) pull.rollup = 'PENDING'
+  await beat(clock, 10)
+  expect([count(state.runs, 'pr-gate'), files.has(READING)]).toEqual([1, false])
+})

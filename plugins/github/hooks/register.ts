@@ -20,7 +20,7 @@ import { parsePlan, PLAN_DIR, PLAN_WRITER, planExcuses, needText, planInput, pla
 import { normalise } from './guards.ts'
 import { holdsStack, mergeOrder, parseStackPlan, stackLeftLine, stackMergedLine, stackStoppedLine, walkedHead, type StackPlan } from './stack.ts'
 import {
-  failingPath, fingerprintOf, FLAP_UNDONE, flapCheck, flapWrote, FOREIGN_CEILING_MS, foreignGivenUp, foreignHold, GATES_PER_TICK, LEASE_FILE, leaseDue, leaseOf, nextListing, OUTAGE_OVER_MS, parseLease, parseListing, PUBLISH_WAIT_MS, QUOTA_LOW, QUOTA_WAIT_MS, reconciledRepos, RETRY_MS,
+  failingPath, fingerprintOf, FLAP_UNDONE, flapCheck, flapWrote, FOREIGN_CEILING_MS, foreignGivenUp, foreignHold, GATES_PER_TICK, labelOf, LEASE_FILE, leaseDue, leaseOf, nextListing, OUTAGE_OVER_MS, parseLease, parseListing, PUBLISH_WAIT_MS, QUOTA_LOW, QUOTA_WAIT_MS, reconciledRepos, RETRY_MS,
   listedPath, parseSeen, seenLabel, seenPath, seenText, seenWrote, sortedStatuses, takenLease, TICK_MS,
   type Counts, type Flap, type LabelMove, type ListedPr, type Listing, type Local, type Schedule, type Seen,
 } from './reconcile.ts'
@@ -1902,6 +1902,24 @@ async function recordsAt($: Mod, root: string, repo: string, head: string): Prom
   return records
 }
 
+// Whether another machine carries the pull request: it is labelled, and of its records this machine holds only copies
+// from the forge. Under Ready the listed head must hold one: a head moved there is gated, so Ready is not left stale.
+async function carriedElsewhere($: Mod, root: string, repo: string, row: ListedPr): Promise<boolean> {
+  const label = labelOf(row.labels)
+  if (!label) return false
+  let copied = false
+  for (const head of [row.head, ...(await dirsOf($, root + '/' + repo)).filter((name) => name !== row.head)]) {
+    const records = await recordsAt($, root, repo, head)
+    if (records === undefined) return false
+    for (const record of records.filter((r) => r.pr === row.number)) {
+      if (record.session !== FORGE_SESSION) return false
+      copied = true
+    }
+    if (label === 'ready' && !copied) return false
+  }
+  return copied
+}
+
 /*
  * Copies one head between this machine and the forge (forge-sync.ts): the newer copies the forge holds of its records,
  * its plan and its repository's exemption are written here, and the plan and the exemption this machine holds newer are
@@ -2076,6 +2094,13 @@ async function reconcileTick($: Mod): Promise<void> {
         // A move held back is tried again once its time has come, or the copies it waited for have reached the forge.
         const held = rec.held.get(flapKey(repo, row.number))
         if (held?.fingerprint === fingerprint && now < held.until && held.unpublished === unpublishedKey(rec.unpublished.get(flapKey(repo, row.number)))) continue
+        // The machine that carries it gates it: no gate here, and no reading left for the orchestrator to take as current.
+        if (await carriedElsewhere($, root, repo, row)) {
+          const removed = await $.process.run(['rm', '-f', '--', reconcilePath(config, repo, row.number)], { timeoutMs: 10_000 })
+          if (removed.exitCode === 0) rec.kept.set(key, fingerprint)
+          rec.held.delete(flapKey(repo, row.number))
+          continue
+        }
         if (gates >= GATES_PER_TICK) break
         // A beat can outlast what the lease had left: it is held again before each gate, the time read anew.
         if (!(await holdLease($, rec, io, config, await nowMs($)))) return
