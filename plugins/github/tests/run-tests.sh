@@ -2928,6 +2928,9 @@ check "pr-checks reads the second page of check runs" "SUCCESS" \
   "$(gh8 pr-checks 12 --format checks-status | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"])')"
 seq8 other-workflow "$PASSED,$(job 21 harness 210 in_progress null)" "$PASSEDWF,$(WF 21 in_progress null 210 2)"
 check "#907 sequence: a run going after a success holds nothing back, its workflow's success speaks" "SUCCESS   3" "$(ci8)"
+# The Actions runs listing lags the check runs: the runs a label write has just cancelled or started are in no listed suite.
+seq8 unlisted "$PASSED,$(job 41 changes 400 completed '"cancelled"'),$(job 42 guards 400 in_progress null)" "$PASSEDWF"
+check "a cancelled or unfinished run of a suite not listed yet decides nothing over the check's success" "SUCCESS   3" "$(ci8)"
 seq8 never "$(job 21 harness 210 in_progress null),$(job 1 changes 50 completed '"success"')" "$(WF 5 completed '"success"' 50 1),$(WF 21 in_progress null 210 2)"
 check "#907 sequence: a workflow that never succeeded at the head still holds it" "PENDING   2" "$(ci8)"
 # Ready stays: the same sequence through the guard's decision (hooks/ready.ts), read through bun.
