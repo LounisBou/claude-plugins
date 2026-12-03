@@ -23,6 +23,7 @@ import { register as registerLedger } from './ledger.ts'
 import { register as registerGateRecheck } from './gate-recheck.ts'
 import { register as registerResume } from './resume.ts'
 import { register as registerSupervision, registerWake, registerRetries, registerPaneTool, registerStartState } from './supervision.ts'
+import { registerCoordinatorRecord } from './coordinator-record.ts'
 import { register as registerPermissionWait } from './permission-wait.ts'
 import { register as registerTodo, registerSurface as registerTodoSurface } from './todo.ts'
 import { register as registerQuestion, registerSettle } from './question.ts'
@@ -66,6 +67,8 @@ export function register(on: On<Mod>): void {
   registerWaitDeadline(on)
   registerProse(on)
   registerWake(on)
+  // Beside the round's wake: a resumed coordinator re-registers its record before any reader of it runs at this start.
+  registerCoordinatorRecord(on)
   registerRetries(on)
   registerPaneTool(on)
   registerStartState(on)

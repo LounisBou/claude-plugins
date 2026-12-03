@@ -40,8 +40,8 @@ import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textS
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
   remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
-  ROWS_LEFT_DIR, rowLeftName,
-  type RemoteRow, type LearntSuccessor,
+  ROWS_LEFT_DIR, rowLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
+  type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
 import { newViewsMemory, syncViews } from './remote-view.ts'
@@ -516,6 +516,13 @@ export function wokenKey(id: string): string {
   return `woken/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// The relaunch of a turn dead on the connection that is still owed (`resume/<session>`: the instant it is due and the relaunches
+// armed since a turn last ended otherwise, resume.ts): kept so a reload of the module, which drops its timer, takes it up again.
+// It goes with the session's row.
+export function resumeKey(id: string): string {
+  return `resume/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 // What an auditor's watch already told it and first saw (`watched/<session>`, auditor-causes.ts's memory),
 // kept as `woken/` is; it goes with the session's row.
 export function watchedKey(id: string): string {
@@ -854,7 +861,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -1447,6 +1454,21 @@ async function turnStartRow($: Held, ownRepo: OwnRepo): Promise<void> {
   const existing = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
   if (existing !== null) return
   await writeOwnRow($, sessionId, currentReading(), await originOf($, ownRepo))
+  await refreshDeck($)
+}
+
+// A session's start with no prompt (a `--resume`) takes no turn, so turnStartRow never runs and the pane lists no session
+// until its first turn. Its row is written at the start: none yet, or the predecessor's (the pid of the process it was
+// measured in is no longer this one's, and the pane's next read would sweep it). A row of this very process, a reload in
+// the middle of a turn, keeps its figures and its age.
+async function startRow($: Held): Promise<void> {
+  const sessionId = await $.session.id()
+  const existing = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
+  if (existing !== null) {
+    const walked = await walkWithinBound($, sessionId)
+    if (!existing.pid || !walked.pid || String(existing.pid) === String(walked.pid)) return
+  }
+  await writeOwnRow($, sessionId, currentReading(), await originOf($, { read: null }))
   await refreshDeck($)
 }
 
@@ -2367,7 +2389,14 @@ export function registerStartState(on: On<Held>): void {
     } catch (err) {
       await logLine($, 'supervision', `tab-state: ${messageOf(err)}`)
     }
-    // A `--resume` with no prompt takes no turn, so no turn's start puts its role's pane back.
+    // A `--resume` with no prompt takes no turn, so no turn's start writes its own row (startRow) or puts its role's pane back:
+    // the row first, so the pane drawn lists the session.
+    try {
+      const written = await withDeadline(startRow($), RELAY_BOUND_MS)
+      if (isDegradedPass(written)) await logLine($, 'supervision', `row: did not finish within ${RELAY_BOUND_MS} ms`)
+    } catch (err) {
+      await logLine($, 'supervision', `row: ${messageOf(err)}`)
+    }
     try {
       const restored = await withDeadline(restorePane($, shownPane), RELAY_BOUND_MS)
       if (isDegradedPass(restored)) await logLine($, 'supervision', `pane: did not finish within ${RELAY_BOUND_MS} ms`)
@@ -2777,7 +2806,10 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (coordinator) {
         const store = await readStore($)
         const local = store.rows
-        const merged = withRemote(local, await readRemoteRows($), Date.now(), REMOTE_STALE_AFTER_MS)
+        const remote = await readRemoteRows($)
+        const merged = withRemoteWorkers(withRemote(local, remote, Date.now(), REMOTE_STALE_AFTER_MS), remote)
+        // The workers a remote orchestrator's sender read, by its row's key: the agents its standstill lines name.
+        const crews = new Map(remote.map(row => [remoteKey(row.name), workerViews(row)] as const))
         // Every session of a role but the implementer agents, which are there while they wait on the operator
         // (a permission dialog); the pane's own marked as itself.
         const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && (row.role !== 'worker' || row.waiting === 'operator'))
@@ -2788,7 +2820,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         fleet = new Map(await Promise.all(supervised.map(async ([key, row]) => {
           const read = await fleetOf($, row, home, store.alive, pane.gaps ?? new Set())
           // A remote row's sender read its agents: the wait it carries is the one of an orchestration that stands still.
-          const lines = row.role !== 'orchestrator' ? null : read.views ? standstillLines(row, read.views) : row.machine ? standstillLines(row, []) : null
+          const lines = row.role !== 'orchestrator' ? null : read.views ? standstillLines(row, read.views) : row.machine ? standstillLines(row, crews.get(key) ?? []) : null
           if (lines !== null) still.set(key, lines)
           return [key, fleetText(read)] as const
         })))
@@ -2957,8 +2989,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // A waiting row whose question asked with `ask` the pane holds, drawn or next in line, is not one
       // the operator is left without.
       const askedHere = new Set(asked.map(entry => sessionKey(entry.sender.session)))
-      const waiting = blocks.filter(row => row.role === 'orchestrator' && row.waiting === 'operator' && !askedHere.has(row.key)).length
-      const waitsFor = `${waiting} orchestrator${waiting === 1 ? ' waits' : 's wait'} for you: ask the coordinator`
+      // A worker is drawn only while it waits on the operator (a permission dialog): it is one of those who wait for him.
+      const waits = blocks.filter(row => (row.role === 'orchestrator' || row.role === 'worker') && row.waiting === 'operator' && !askedHere.has(row.key))
+      const waiting = waits.length
+      const noun = waits.every(row => row.role === 'orchestrator') ? 'orchestrator' : 'session'
+      const waitsFor = `${waiting} ${noun}${waiting === 1 ? ' waits' : 's wait'} for you: ask the coordinator`
       const says = waiting === 0 ? WORDS.none : asked.length > 0 ? waitsFor : `${WORDS.none} in the pane — ${waitsFor}`
       // Where the surface draws a picker, the choices are one Select: it holds the arrows while it
       // has the ring, where a focused pane taller than its body scrolls on them, and a click only
@@ -3889,7 +3924,41 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
   if (row) {
     await leaveRow($, row)
     await leaveShown($, row.name, shownOf(shown))
+    await leaveWorkers($, row.name, workersOf(fleet.views ?? [], standing))
   }
+}
+
+// The workers file left again from the agents read now, with no turn of the orchestrator: a worker's wait on the operator
+// ends at its own tab, and nothing tells its idle orchestrator. A coordinator on this machine reads the store: nothing is left.
+async function refreshLeftWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, own: SessionRow, name: string): Promise<void> {
+  if ((await coordinatorAddress($))?.local) return
+  const read = await withShown($, sessionId, own)
+  const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
+  const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
+  const standing = fleet.views !== undefined && !fleet.views.some(agent => agent.status === 'busy')
+  await leaveWorkers($, name, workersOf(fleet.views ?? [], standing))
+}
+
+// What the workers of the orchestrator show the pane, left beside its row for the pull (WORKERS_LEFT_DIR), a file of its own
+// as for leaveShown. No worker to show, or none read, removes the file. A failure is one log line: the next turn's end leaves it again.
+async function leaveWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, name: string, workers: readonly RemoteWorker[]): Promise<void> {
+  const path = `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`
+  if (workers.length === 0) {
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000 }).catch(() => null)
+    return
+  }
+  await writeAtomic($, path, leftWorkersText(name, workers)).catch((err: unknown) => logLine($, 'supervision', `row: what its workers show not left for the pull: ${messageOf(err)}`))
+}
+
+// What the workers of a remote orchestrator show the pane, read on its machine, kept beside its row in this store
+// (REMOTE_WORKERS_DIR). None removes the file.
+export async function keepRemoteWorkers($: Host<'clock' | 'env' | 'fs' | 'process'>, name: string, workers: readonly RemoteWorker[] | null): Promise<void> {
+  const path = `${await storeOf($)}/${remoteWorkersKey(name)}`
+  if (workers === null) {
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(removeArgv(path), { timeoutMs: 5000 }).catch(() => null)
+    return
+  }
+  await writeAtomic($, path, JSON.stringify({ workers }) + '\n')
 }
 
 // What the session shows the pane, left beside its row for the pull (SHOWN_LEFT_DIR), a file of its own: the row's
@@ -3929,11 +3998,15 @@ async function leaveRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, 
  * this machine keeps armed (remote-asked.ts): module code, no turn.
  */
 export async function refreshLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, now = Date.now()): Promise<void> {
-  const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(await $.session.id())}`).catch(() => '')))
+  const sessionId = await $.session.id()
+  const own = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
   if (own?.role !== 'orchestrator' || !own.name) return
   const path = `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(own.name)}`
   const left = parseRemoteRow(`${ROW_MARKER}${String(await $.fs.read(path).catch(() => ''))}`)
-  if (left === null || now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
+  if (left === null) return
+  // What its workers show changes with no turn of its own (a dialog answered at the worker's tab): read again at each tick.
+  await refreshLeftWorkers($, sessionId, own, own.name)
+  if (now - Date.parse(left.updated_at) < ROW_REFRESH_MS) return
   await writeAtomic($, path, JSON.stringify({ ...left, updated_at: new Date(now).toISOString() }) + '\n')
     .catch((err: unknown) => logLine($, 'supervision', `row: the left row not stamped again: ${messageOf(err)}`))
 }
@@ -4014,7 +4087,7 @@ export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin
 // name still runs here: a later session of an older module would be written requests it drops.
 async function forgetLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, name: string | null | undefined): Promise<void> {
   if (!name || Object.values(await readSessions($)).some(row => row.name === name)) return
-  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
+  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
 }
 
 // A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that
@@ -4074,7 +4147,7 @@ export async function readRemoteRows($: Host<'clock' | 'env' | 'fs' | 'plugin' |
     }, { tries: 5 }).catch(() => null)
     if (kept) rows.push(kept)
   }
-  return [...await withRemoteShown($, rows), ...await readOldRemoteRows($, entries.map(entry => entry.name))]
+  return [...await withRemoteWorkersRead($, await withRemoteShown($, rows)), ...await readOldRemoteRows($, entries.map(entry => entry.name))]
 }
 
 // The rows with what each shows the pane, from its file beside them in the store (keepRemoteShown); a file that
@@ -4087,6 +4160,19 @@ async function withRemoteShown($: Host<'env' | 'fs'>, rows: readonly RemoteRow[]
     try { object = JSON.parse(text) } catch { return row }
     const read = isRecord(object) ? parseLeftShown({ name: row.name, ...object }) : null
     return read ? { ...row, shown: read.shown } : row
+  }))
+}
+
+// The rows with the workers each one's orchestrator shows, from its file beside them in the store (keepRemoteWorkers); a file
+// that cannot be read or is not what a row's workers show leaves its row as it is.
+async function withRemoteWorkersRead($: Host<'env' | 'fs'>, rows: readonly RemoteRow[]): Promise<RemoteRow[]> {
+  const store = await storeOf($)
+  return Promise.all(rows.map(async row => {
+    const text = String(await $.fs.read(`${store}/${remoteWorkersKey(row.name)}`).catch(() => ''))
+    let object: unknown
+    try { object = JSON.parse(text) } catch { return row }
+    const read = isRecord(object) ? parseLeftWorkers({ name: row.name, ...object }) : null
+    return read ? { ...row, workers: read.workers } : row
   }))
 }
 

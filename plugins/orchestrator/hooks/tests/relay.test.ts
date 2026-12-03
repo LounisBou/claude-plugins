@@ -14,7 +14,7 @@ import { callTodo } from '../todo.ts'
 import { armInboxDue, forgetInboxTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, withRemote } from '../remote-row.ts'
+import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, withRemote, withRemoteWorkers, workerViews } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
@@ -1287,11 +1287,12 @@ function sshTo(coordinator: ReturnType<typeof fake>, sender: ReturnType<typeof f
       const objects = [...sender.files.entries()].filter(([p]) => p.startsWith(`${ROUND}/q-`)).map(([, text]) => text.trim())
       const rows = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-rows/`)).map(([, text]) => `@row ${text.trim()}`)
       const shown = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-shown/`)).map(([, text]) => `@shown ${text.trim()}`)
+      const workers = [...sender.files.entries()].filter(([p]) => p.startsWith(`${HOME}/.claude/claude-orchestrator/left-workers/`)).map(([, text]) => `@workers ${text.trim()}`)
       const left = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_ENTRIES) && p.endsWith('.json')).map(([, text]) => `@entry ${text.trim()}`)
       const lines = [...sender.files.entries()].filter(([p]) => p.startsWith(LEFT_LINES) && p.endsWith('.line')).map(([p, text]) => `@line ${p.slice(LEFT_LINES.length)} ${text.trim()}`)
       const others = [...remote.roots.entries()].flatMap(([root, files]) => [`@root ${root}`, ...[...files.entries()]
         .map(([p, text]) => (p.startsWith(`${root}/left-lines/`) ? `@line ${p.slice(root.length + '/left-lines/'.length)} ${text.trim()}` : text.trim()))])
-      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...shown, ...left, ...lines, ...others, ''].join('\n'), stderr: '' }
+      return { exitCode: 0, stdout: [`@root ${ORCH_ROOT}`, ...objects, ...rows, ...shown, ...workers, ...left, ...lines, ...others, ''].join('\n'), stderr: '' }
     }
     // The removal of the lines the pull took there: `rm -f` and their quoted paths.
     if (script.startsWith('rm -f ')) {
@@ -1590,6 +1591,134 @@ test('a question an orchestrator wrote in prose, and what its orchestration wait
   await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
   const after = Object.values(withRemote({}, await readRemoteRows(coordinator.dollar), Date.now(), REMOTE_STALE_AFTER_MS))
   expect(after.map(row => [row.prose ?? null, row.awaits ?? null])).toEqual([[null, null]])
+})
+
+// Row 722: the workers of an orchestrator on another machine, stopped, their prose and their waits, reached no pane after row 704.
+test('the workers of an orchestrator on another machine — one on a permission dialog, one with a question in prose, one idle with a wait — reach a coordinator through the pull', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const since = '2026-12-02T15:26:00.000Z'
+  const home = `${HOME}/.claude/claude-orchestrator`
+  const plan = `${HOME}/.claude/plan`
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: plan, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
+  // Three agents on its tab, none busy.
+  sender.files.set(`${home}/chains/ttys001.jsonl`, ['ttys005', 'ttys006', 'ttys007'].map(tty => `${JSON.stringify({ tab_id: `t-${tty}`, tty: `/dev/${tty}`, owner: 'OWN-1' })}\n`).join(''))
+  const agents = [['771', 'ttys005', 's-w1', 'Impl: stuck'], ['772', 'ttys006', 's-w2', 'Impl: asks'], ['773', 'ttys007', 's-w3', 'Impl: idle']] as const
+  for (const [pid, , id, name] of agents) {
+    sender.files.set(`${plan}/sessions/${pid}.json`, JSON.stringify({ sessionId: id, name, status: 'idle' }))
+    sender.files.set(`${home}/store/sessions/${id}`, JSON.stringify({ role: 'worker', name, pid, repo: null, context_percent: 5, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: since }) + '\n')
+  }
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
+    ? { exitCode: 0, stdout: `  501 S+ ttys001\n${agents.map(([pid, tty]) => `  ${pid} S+ ${tty}\n`).join('')}`, stderr: '' }
+    : run(argv, init)
+  sender.files.set(`${home}/store/waits/s-w1`, JSON.stringify({ name: 'Impl: stuck', pid: '771', waiting: 'operator', waiting_since: since, blocks: 'permission dialog: Bash ls', relayed: null }) + '\n')
+  sender.files.set(`${home}/store/shown/s-w2`, JSON.stringify({ prose: [{ at: since, text: 'Which branch ?' }] }) + '\n')
+  sender.files.set(`${home}/store/shown/s-w3`, JSON.stringify({ awaits: { since, on: 'Run the whole suite', until: null } }) + '\n')
+  sender.files.set(`${home}/store/shown/s-one`, JSON.stringify({ awaits: { since, on: 'Watch the CI run', until: null } }) + '\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  // A file of its own beside the row: the row's line stays the sixteen fields a coordinator of an earlier release reads.
+  const left = `${home}/left-workers/Orch__belt.json`
+  expect(JSON.parse(sender.files.get(`${home}/left-rows/Orch__belt.json`)!)).not.toHaveProperty('workers')
+  expect(JSON.parse(sender.files.get(left)!).workers.map((one: { name: string }) => one.name)).toEqual(['Impl: stuck', 'Impl: asks', 'Impl: idle'])
+  await pullRemoteAsked(coordinator.dollar)
+  const row = JSON.parse(coordinator.files.get(PULLED_ROW)!)
+  coordinator.files.set(PULLED_ROW, JSON.stringify({ ...row, machine: 'IznoServer' }) + '\n')
+  const remote = await readRemoteRows(coordinator.dollar)
+  const merged = withRemoteWorkers(withRemote({}, remote, Date.now(), REMOTE_STALE_AFTER_MS), remote)
+  expect(Object.values(merged).map(one => [one.role, one.name, one.waiting])).toEqual([['orchestrator', 'Orch: belt', null], ['worker', 'Impl: stuck', 'operator'], ['worker', 'Impl: asks', null], ['worker', 'Impl: idle', null]])
+  expect(proseNotices(Object.values(merged)).map(one => [one.head.replace(/\(.*\)$/, '()'), one.text])).toEqual([['Not asked with ask — answer in the tab of Impl: asks on IznoServer ()', 'Which branch ?']])
+  const lines = standstillLines(Object.values(merged)[0]!, workerViews(remote[0]!)) ?? []
+  expect(lines.map(line => line.replace(/,? since \d\d:\d\d/, ''))).toEqual([
+    'Orch: belt · Watch the CI run · no end announced',
+    'Impl: stuck · waiting for the operator — blocks: permission dialog: Bash ls',
+    'Impl: idle · Run the whole suite · no end announced',
+  ])
+  // A worker that works leaves nothing to say of what the others wait on; one that no longer shows anything goes with its file.
+  sender.files.set(`${home}/store/waits/s-w1`, JSON.stringify({ name: 'Impl: stuck', pid: '771', waiting: null, waiting_since: null, blocks: null, relayed: null }) + '\n')
+  sender.files.set(`${home}/store/shown/s-w2`, '{}\n')
+  sender.files.set(`${home}/store/shown/s-w3`, '{}\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  expect(sender.files.has(left)).toBe(false)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect((await readRemoteRows(coordinator.dollar)).map(one => one.workers ?? null)).toEqual([null])
+})
+
+test('a worker that works says nothing of what the others of its orchestrator wait on, and a worker on a dialog is still drawn', async () => {
+  const { sender } = acrossAccounts()
+  const since = '2026-12-02T15:26:00.000Z'
+  const home = `${HOME}/.claude/claude-orchestrator`
+  const plan = `${HOME}/.claude/plan`
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: plan, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
+  sender.files.set(`${home}/chains/ttys001.jsonl`, ['ttys005', 'ttys006'].map(tty => `${JSON.stringify({ tab_id: `t-${tty}`, tty: `/dev/${tty}`, owner: 'OWN-1' })}\n`).join(''))
+  for (const [pid, id, name, status] of [['771', 's-w1', 'Impl: stuck', 'idle'], ['772', 's-w2', 'Impl: busy', 'busy']]) {
+    sender.files.set(`${plan}/sessions/${pid}.json`, JSON.stringify({ sessionId: id, name, status }))
+    sender.files.set(`${home}/store/sessions/${id}`, JSON.stringify({ role: 'worker', name, pid, repo: null, context_percent: 5, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: since }) + '\n')
+  }
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
+    ? { exitCode: 0, stdout: '  501 S+ ttys001\n  771 S+ ttys005\n  772 S+ ttys006\n', stderr: '' }
+    : run(argv, init)
+  sender.files.set(`${home}/store/waits/s-w1`, JSON.stringify({ name: 'Impl: stuck', pid: '771', waiting: 'operator', waiting_since: since, blocks: 'permission dialog: Bash ls', relayed: null }) + '\n')
+  sender.files.set(`${home}/store/shown/s-w1`, JSON.stringify({ awaits: { since, on: 'Run the whole suite', until: null } }) + '\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  const left = JSON.parse(sender.files.get(`${home}/left-workers/Orch__belt.json`)!)
+  expect(left.workers).toEqual([{ name: 'Impl: stuck', wait: { since, blocks: 'permission dialog: Bash ls' } }])
+})
+
+// Review of row 722, round 1: the workers file follows a worker whose state changes while its orchestrator takes no
+// turn, and goes with the orchestrator's session.
+async function oneWorkerOnADialog() {
+  const world = acrossAccounts()
+  const { sender } = world
+  const since = '2026-12-02T15:26:00.000Z'
+  const home = `${HOME}/.claude/claude-orchestrator`
+  const plan = `${HOME}/.claude/plan`
+  sender.files.set(ROW, JSON.stringify({ ...JSON.parse(sender.files.get(ROW)!), config: plan, tty: 'ttys001', chain_owner: 'OWN-1' }) + '\n')
+  sender.files.set(`${home}/chains/ttys001.jsonl`, `${JSON.stringify({ tab_id: 't-ttys005', tty: '/dev/ttys005', owner: 'OWN-1' })}\n`)
+  sender.files.set(`${plan}/sessions/771.json`, JSON.stringify({ sessionId: 's-w1', name: 'Impl: stuck', status: 'idle' }))
+  sender.files.set(`${home}/store/sessions/s-w1`, JSON.stringify({ role: 'worker', name: 'Impl: stuck', pid: '771', repo: null, context_percent: 5, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: since }) + '\n')
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
+    ? { exitCode: 0, stdout: '  501 S+ ttys001\n  771 S+ ttys005\n', stderr: '' }
+    : run(argv, init)
+  const dialog = JSON.stringify({ name: 'Impl: stuck', pid: '771', waiting: 'operator', waiting_since: since, blocks: 'permission dialog: Bash ls', relayed: null }) + '\n'
+  sender.files.set(`${home}/store/waits/s-w1`, dialog)
+  return { ...world, home, since, dialog, left: `${home}/left-workers/Orch__belt.json` }
+}
+
+test('a worker whose dialog is answered while its orchestrator takes no turn leaves the file on the next tick of the inbox timer', async () => {
+  const { chains, sender, home, left } = await oneWorkerOnADialog()
+  await leaveOwnRow(sender.dollar, 's-one')
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  const tick = sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS).at(-1)!
+  expect(JSON.parse(sender.files.get(left)!).workers.map((one: { name: string }) => one.name)).toEqual(['Impl: stuck'])
+  // Still on its dialog: a tick leaves the same file.
+  await tick.fn()
+  expect(JSON.parse(sender.files.get(left)!).workers[0].wait.blocks).toBe('permission dialog: Bash ls')
+  // The dialog answered at the worker's tab: nothing tells its idle orchestrator, its row is fresh, and its file goes at the tick.
+  sender.files.set(`${home}/store/waits/s-w1`, JSON.stringify({ name: 'Impl: stuck', pid: '771', waiting: null, waiting_since: null, blocks: null, relayed: null }) + '\n')
+  await sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS).at(-1)!.fn()
+  expect(sender.files.has(left)).toBe(false)
+})
+
+test('a worker that waits on the operator after its orchestrator took its last turn is left at the next tick of the inbox timer', async () => {
+  const { chains, sender, home, dialog, left } = await oneWorkerOnADialog()
+  sender.files.delete(`${home}/store/waits/s-w1`)
+  await leaveOwnRow(sender.dollar, 's-one')
+  await drive(chains, 'session.start', sender.dollar, STARTED)
+  expect(sender.files.has(left)).toBe(false)
+  sender.files.set(`${home}/store/waits/s-w1`, dialog)
+  await sender.later.filter(t => t.ms === TODO_INBOX_EVERY_MS).at(-1)!.fn()
+  expect(JSON.parse(sender.files.get(left)!).workers).toEqual([{ name: 'Impl: stuck', wait: { since: '2026-12-02T15:26:00.000Z', blocks: 'permission dialog: Bash ls' } }])
+})
+
+test("the end of an orchestrator's session takes the file of its workers with its row", async () => {
+  const { chains, sender, home, left } = await oneWorkerOnADialog()
+  await leaveOwnRow(sender.dollar, 's-one')
+  expect(sender.files.has(left)).toBe(true)
+  await drive(chains, 'session.end', sender.dollar, { sessionId: 's-one' })
+  expect(sender.files.has(left)).toBe(false)
+  expect(sender.files.has(`${home}/left-rows/Orch__belt.json`)).toBe(false)
 })
 
 test('a row read over ssh replaces no newer row held, and one past the stale bound is not stored', async () => {

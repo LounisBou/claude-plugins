@@ -15,6 +15,11 @@ export async function configDir($: Host<'env'>): Promise<string> {
   return configDirOf({ CLAUDE_CONFIG_DIR: await $.env.get('CLAUDE_CONFIG_DIR') }, (await $.env.get('HOME')) ?? '')
 }
 
+/** The pull request records' root: PR_RECORDS_DIR, else `pr-records` under `config`, the host's configuration directory. */
+export async function prRecordsRoot($: Host<'env'>, config: string): Promise<string> {
+  return (await $.env.get('PR_RECORDS_DIR')) || `${config}/pr-records`
+}
+
 /**
  * The protected root the scripts share: ORCHESTRATOR_STATE_DIR, else the config dir's
  * claude-orchestrator. Only what runs or is trusted is read there (core's orchestration.ts names

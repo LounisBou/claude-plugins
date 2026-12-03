@@ -53,12 +53,16 @@ export function prQueryArgv(tracked: ReadonlyMap<string, readonly number[]>): st
   return ['gh', 'api', 'graphql', '-f', `query=${prQuery(tracked)}`]
 }
 
-/** What one answer read: the viewer, the pull requests kept, the repositories read and not, the cost and the repositories whose open list ran past its page. */
+/**
+ * What one answer read: the viewer, the pull requests kept, the repositories read and not, the repositories the forge says
+ * no longer exist (`gone`: their recorded pull requests are held closed), the cost and the repositories whose open list ran past its page.
+ */
 export interface PrAnswer {
   readonly viewer: string
   readonly prs: FilePr[]
   readonly repos: string[]
   readonly unread: string[]
+  readonly gone: string[]
   readonly cost: number | null
   readonly truncated: string[]
 }
@@ -77,10 +81,26 @@ function nodePr(repo: string, node: unknown): FilePr | undefined {
   })
 }
 
+/*
+ * The aliases of the repositories the forge answers do not exist: an error typed NOT_FOUND whose path is the repository's alias.
+ * An error with no such path, or any other type (a refused token, a network failure), names no repository gone.
+ */
+function goneAliases(errors: unknown): Set<string> {
+  const gone = new Set<string>()
+  if (!Array.isArray(errors)) return gone
+  for (const error of errors) {
+    const { type, path, message } = (error ?? {}) as { type?: unknown; path?: unknown; message?: unknown }
+    const alias = Array.isArray(path) ? path[0] : undefined
+    if (type === 'NOT_FOUND' && typeof alias === 'string' && /^r\d+$/.test(alias) && typeof message === 'string' && message.startsWith('Could not resolve to a Repository')) gone.add(alias)
+  }
+  return gone
+}
+
 /**
  * The forge's answer to prQuery read: per repository, its open pull requests, its last ones merged or
  * closed, and those the records name, whatever their state; a repository the answer has no data for
- * is unread. Undefined when the answer is no data at all.
+ * is unread, unless the forge says it does not exist: gone, each of its recorded pull requests then closed.
+ * Undefined when the answer is no data at all.
  */
 export function parsePrAnswer(tracked: ReadonlyMap<string, readonly number[]>, stdout: string): PrAnswer | undefined {
   let value: unknown
@@ -95,12 +115,19 @@ export function parsePrAnswer(tracked: ReadonlyMap<string, readonly number[]>, s
   const viewer = (d['viewer'] as { login?: unknown } | null | undefined)?.login
   if (typeof viewer !== 'string') return undefined
   const cost = (d['rateLimit'] as { cost?: unknown } | null | undefined)?.cost
-  const answer: PrAnswer = { viewer, prs: [], repos: [], unread: [], cost: typeof cost === 'number' ? cost : null, truncated: [] }
+  const answer: PrAnswer = { viewer, prs: [], repos: [], unread: [], gone: [], cost: typeof cost === 'number' ? cost : null, truncated: [] }
+  const missing = goneAliases((value as { errors?: unknown }).errors)
   ;[...tracked].forEach(([repo, numbers], i) => {
     const r = d[`r${i}`] as Record<string, unknown> | null | undefined
     const open = r?.['open'] as { nodes?: unknown; pageInfo?: { hasNextPage?: unknown } } | undefined
     if (typeof r !== 'object' || r === null || !Array.isArray(open?.nodes)) {
-      answer.unread.push(repo)
+      if (r === null && missing.has(`r${i}`)) {
+        answer.gone.push(repo)
+        for (const n of numbers) {
+          const pr = filePrOf({ repo, pr: n, state: 'CLOSED' })
+          if (pr !== undefined) answer.prs.push(pr)
+        }
+      } else answer.unread.push(repo)
       return
     }
     answer.repos.push(repo)
@@ -250,7 +277,8 @@ async function refreshUnder($: Held, state: string, before: PrFile | undefined, 
     : {
       // A repository whose open list ran past its page is read only in part: unread for every reader.
       v: PR_FILE_VERSION, at, tried: at, viewer: answer.viewer, repos: answer.repos.filter(repo => !truncated.includes(repo)), unread: [...answer.unread, ...truncated],
-      ...(answer.cost === null ? {} : { cost: answer.cost }), ...(partial === undefined ? {} : { partial }), prs: withEnded(before, answer.prs, answer.repos, now, at),
+      ...(answer.gone.length === 0 ? {} : { gone: answer.gone }),
+      ...(answer.cost === null ? {} : { cost: answer.cost }), ...(partial === undefined ? {} : { partial }), prs: withEnded(before, answer.prs, [...answer.repos, ...answer.gone], now, at),
     }
   const lines = answer === undefined
     ? (tracked.size > 0 ? [`${at} refresh failed: ${failure}`] : [])

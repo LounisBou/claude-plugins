@@ -42,6 +42,8 @@ type Over = {
   race?: string
   // The forge's open pull requests by repository (prQueryRun), and those asked by number it reads closed.
   forge?: Record<string, string>
+  // The repositories the forge answers do not exist (NOT_FOUND on their path).
+  gone?: string[]
   closed?: Record<string, Record<number, 'MERGED' | 'CLOSED'>>
   // What the launcher's `list` prints: the agents running (empty when none is given); null when it cannot be read.
   // Its `close` drops the session on that tty from it, or fails when `closeFails`.
@@ -165,7 +167,7 @@ function fake(over: Over = {}) {
         if (argv[0] === 'bash' && argv[2] === 'cost' && over.costFails) return { exitCode: 1, stdout: '', stderr: 'ERROR: cost: could not measure session s-p17' }
         if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
         if (argv[0] === 'rm') for (const p of argv.slice(2)) files.delete(p)
-        const asked = prQueryRun(argv, repo => over.forge?.[repo] ?? null, over.closed)
+        const asked = prQueryRun(argv, repo => (over.gone?.includes(repo) ? undefined : over.forge?.[repo] ?? null), over.closed, over.gone)
         if (asked !== null) return asked
         return { exitCode: argv[0] === 'ps' ? 1 : 0, stdout: '', stderr: '' }
       },
@@ -2392,4 +2394,18 @@ test('a resumed agent\'s cost row is read from the brief its session started on:
   const world = fake({ rows: { [`${STATE}/prompts/launch-Agent--ledger-1700000009000.sh`]: '#!/bin/sh\ncd /w && run\n', [`${STATE}/measure/s-agent.json`]: `${measure}\n`, '/briefs/app/ledger-brief.md': '# brief\n\nRow: 9\n' } })
   expect(await briefRowOf(world.dollar, AGENT, 's-agent')).toEqual({ row: 9, dir: '/briefs/app' })
   expect(await costRowOf(world.dollar, AGENT, [{ path: RECORD, text: `${rowOf(9, 'open')}\n` }], 's-agent')).toEqual({ record: RECORD, row: 9 })
+})
+
+test('a line whose repository the forge says no longer exists ends closed unmerged: its agent is closed, the line archived, nothing left unread', async () => {
+  const trial = ledgerLine(3, 'working', { agent: 'Agent: p17' }, 'ghost/trial')
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ROWS}${trial}\n`, ...P17_DONE }, forge: { 'acme/app': JSON.stringify([{ number: 7 }]) }, gone: ['ghost/trial'], launcher: running('Agent: p17') })
+  const woke = await prWake(world.dollar, new Set())
+  // The record's other line (acme/app#7, nobody on it) is told apart, as in any tick.
+  expect(woke.lines[0]).toBe(closedLine('ghost/trial#3', 'closed unmerged'))
+  await woke.settle()
+  expect(closes(world.runs)).toEqual(['--tty /dev/ttys000 --expect-title Agent: p17'])
+  expect(world.files.get(RECORD)).not.toContain('ghost/trial')
+  expect(world.files.get('/briefs/app/dispatch-record.archive.jsonl')).toContain('"repo":"ghost/trial"')
+  expect(world.files.get(RECORD)).toContain('"pr":7')
+  expect((await prWake(world.dollar, new Set())).lines.filter(one => one.includes('ghost/trial'))).toEqual([])
 })

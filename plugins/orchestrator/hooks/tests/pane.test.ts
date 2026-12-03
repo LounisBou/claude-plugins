@@ -1388,6 +1388,20 @@ test('a question asked with ask alone takes the place of the none line, and one 
   expect(await countedRows(render)).toBe(drawScreen(await render({ bodyColumns: 200 }), 198).length)
 })
 
+// Row 723: a worker stopped on a permission dialog is drawn (it waits on the operator), and counted.
+test('a worker waiting on a permission dialog is counted in the line that says who waits for the operator, and the section is no longer none', async () => {
+  const dialog = { ...row({ role: 'worker', name: 'Agent: belt' }), waiting: 'operator' as const, waiting_since: SINCE, blocks: 'permission dialog: Bash ls' }
+  const drawn = texts(await paneTree({ a: orch('Orch: a'), w: dialog }))
+  expect(drawn).toContain('Agent: belt')
+  expect(drawn).toContain('none in the pane — 1 session waits for you: ask the coordinator')
+  expect(drawn).not.toContain('none')
+  const both = texts(await paneTree({ a: orch('Orch: a', { waiting: 'operator', waiting_since: SINCE }), w: dialog }))
+  expect(both).toContain('none in the pane — 2 sessions wait for you: ask the coordinator')
+  const running = texts(await paneTree({ a: orch('Orch: a'), w: row({ role: 'worker', name: 'Agent: belt' }) }))
+  expect(running).toContain('none')
+  expect(running.some(t => /wait/.test(t) && /for you/.test(t))).toBe(false)
+})
+
 test('beside questions asked with ask alone, the section still counts the orchestrators waiting with none drawn, never the asker the pane draws', async () => {
   const rows = { low: orch('Orch: low', { waiting: 'operator', waiting_since: SINCE }), w1: orch('Orch: w1', { waiting: 'operator', waiting_since: SINCE }) }
   const asked = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z')
@@ -2355,6 +2369,35 @@ test('a start with the role\'s pane kept open and none shown opens it, once, wit
   mounted(registerSupervision)
   await mounted(registerStartState).handlers['session.start'](left.dollar, startEvent, (x: unknown) => x)
   expect(left.opened).toEqual([])
+})
+
+// Row 724: the coordinator's own row is written at a turn's start, so one resumed with no prompt listed no session.
+test('a start with no row of its own writes it, before the pane is put back: the Sessions list holds the session, not « no live session »', async () => {
+  const fx = fakeDollar({ launchName: 'Coord: main' })
+  fx.files.set(RECORD, JSON.stringify({ name: 'Coord: main [abc]', tty: '/dev/ttys001' }))
+  fx.files.set(KEPT_OPEN, 'open\n')
+  const { handlers } = mounted(registerSupervision)
+  expect(fx.files.has(`${SESSIONS}/s-one`)).toBe(false)
+  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  expect(parseSessionRow(String(fx.files.get(`${SESSIONS}/s-one`)))?.role).toBe('coordinator')
+  expect(fx.opened.length).toBe(1)
+  const drawn = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
+  expect(drawn).toContain('Coord: main')
+  expect(drawn).not.toContain('no live session')
+})
+
+test('a start leaves its own process\'s row as it is, a reload in the middle of a turn keeping its figures; a row of another process, the predecessor\'s, is written again', async () => {
+  const mine = coordinatorSession()
+  mine.files.set(`${SESSIONS}/s-one`, JSON.stringify({ ...row({ role: 'coordinator', name: 'Coord: main', context_percent: 41 }), pid: '501', tty: '/dev/ttys001' }) + '\n')
+  const before = String(mine.files.get(`${SESSIONS}/s-one`))
+  mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](mine.dollar, startEvent, (x: unknown) => x)
+  expect(String(mine.files.get(`${SESSIONS}/s-one`))).toBe(before)
+  const resumed = coordinatorSession()
+  resumed.files.set(`${SESSIONS}/s-one`, JSON.stringify({ ...row({ role: 'coordinator', name: 'Coord: main', context_percent: 41 }), pid: '9999', tty: '/dev/ttys001' }) + '\n')
+  mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](resumed.dollar, startEvent, (x: unknown) => x)
+  expect(parseSessionRow(String(resumed.files.get(`${SESSIONS}/s-one`)))?.pid).toBe('501')
 })
 
 test('the record\'s removal is said, and nothing writes it again for a pane closed or for an orchestrator\'s', async () => {
@@ -3904,6 +3947,40 @@ test('a coordinator\'s pane draws an auditor\'s prose question, and what an orch
   expect(drawn).toContain('Nobody works — waiting on:')
   expect(drawn).toContain('Orch: a · Watch the CI run · no end announced')
   expect(drawn).toContain('Agent: s-1 · Run the whole suite · no end announced')
+})
+
+// Row 722: after row 704 a remote orchestrator's own prose and wait reached the pane, its workers' did not.
+test('a coordinator\'s pane draws the workers of an orchestrator on another machine: the one on a permission dialog, its question in prose and what it waits on', async () => {
+  const pane = fleet({}, {})
+  const store = `${HOME}/.claude/claude-orchestrator/store`
+  const since = '2026-12-02T15:26:00.000Z'
+  pane.fx.files.set(`${store}/remote-rows/Orch__r`, JSON.stringify({
+    name: 'Orch: r', role: 'orchestrator', context_tokens: 47000, context_percent: 30, window: 1000000,
+    waiting: null, blocks: null, waiting_since: null, updated_at: AGO(), machine: 'mini',
+    repo: null, prs: [], held: null, account: 'plan 2', agents: 3,
+  }))
+  pane.fx.files.set(`${store}/remote-shown/Orch__r`, JSON.stringify({ awaits: { since, on: 'Watch the CI run', until: null } }) + '\n')
+  pane.fx.files.set(`${store}/remote-workers/Orch__r`, JSON.stringify({ workers: [
+    { name: 'Impl: stuck', wait: { since, blocks: 'permission dialog: Bash ls' } },
+    { name: 'Impl: asks', prose: [{ at: since, text: 'Which branch should I rebase on ?' }] },
+    { name: 'Impl: idle', awaits: { since, on: 'Run the whole suite', until: null } },
+  ] }) + '\n')
+  await pane.open()
+  const drawn = shown(await pane.draw()).join('\n')
+  // The worker on the dialog is a block of its own, as a local one is, on its machine.
+  expect(drawn).toContain('● Impl: stuck · worker · remote mini · plan 2')
+  // And it is one of the sessions that wait for the operator, as a local worker on a dialog is.
+  expect(drawn).toContain('none in the pane — 1 session waits for you: ask the coordinator')
+  expect(drawn).toContain('Not asked with ask — answer in the tab of Impl: asks on mini')
+  expect(drawn).toContain('Which branch should I rebase on ?')
+  expect(drawn).toContain('Nobody works — waiting on:')
+  expect(drawn).toContain('Orch: r · Watch the CI run · no end announced')
+  expect(drawn).toContain('Impl: stuck · waiting for the operator since')
+  expect(drawn).toContain('— blocks: permission dialog: Bash ls')
+  expect(drawn).toContain('Impl: idle · Run the whole suite · no end announced')
+  // A worker with nothing but a question or a wait is no block of its own.
+  expect(drawn).not.toContain('● Impl: idle')
+  expect(drawn).not.toContain('● Impl: asks')
 })
 
 test('a coordinator\'s pane says a worker on a permission dialog in what its orchestration waits on', async () => {

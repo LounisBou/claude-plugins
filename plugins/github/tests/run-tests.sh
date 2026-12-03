@@ -3158,6 +3158,8 @@ check "record.py prints one error line on a usage error" "1" \
   "$(rec --repo acme/thing --pr 12 --head 0123 --kind review --result pass --producer x 2>&1 >/dev/null | grep -c '^error: ')"
 check "record.py writes nothing on a usage error" "no" \
   "$(rm -rf "$WORK/cfgrec2"; env CLAUDE_CONFIG_DIR="$WORK/cfgrec2" python3 "$RECORD" --repo acme/thing --pr 12 --head 0123 --kind review --result pass --producer x 2>/dev/null; [ -e "$WORK/cfgrec2/pr-records" ] && echo yes || echo no)"
+check "record.py writes under PR_RECORDS_DIR and not under the config dir when it is set" "yes|no" \
+  "$(rm -rf "$WORK/cfgrec4" "$WORK/trialrec"; env CLAUDE_CONFIG_DIR="$WORK/cfgrec4" PR_RECORDS_DIR="$WORK/trialrec" python3 "$RECORD" --repo acme/thing --pr 12 --head "$HEAD40" --kind e2e --result fail --producer x >/dev/null 2>&1; [ -d "$WORK/trialrec/acme/thing/$HEAD40" ] && printf yes || printf no; printf '|'; [ -e "$WORK/cfgrec4/pr-records" ] && echo yes || echo no)"
 path=$(recbase --kind review --result fail --session forge --at 2026-11-19T10:00:00Z)
 check "record.py writes a record copied from the forge at the instant it gives" "2026-11-19T10:00:00Z review.20261119T100000Z.pr-review.json" \
   "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["at"])' "$path") $(basename "$path")"

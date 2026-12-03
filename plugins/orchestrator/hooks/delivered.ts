@@ -14,7 +14,7 @@ import { closeAgent, closeFacts, cwdOf, startedOf } from './close-agent.ts'
 import { forgetClosed, keepClosed } from './closed-delivery.ts'
 import { messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { costRowOf } from './ledger.ts'
-import { configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
+import { configDir, dataDir, logLine, prRecordsRoot, stateDir, storeIo } from './module-io.ts'
 import { HELD_DELIVERY, isDeliveryReport } from './relay.ts'
 import { deliveryOf, isPeerOrigin } from './remote-row.ts'
 import { restingSessions, type Resting } from './resting.ts'
@@ -72,7 +72,7 @@ async function reviewedSince($: Held, session: string, head: string): Promise<bo
   const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(session)}`))
   const started = await startedOf($, session)
   if (!row?.repo || started === undefined) return false
-  const dir = `${row.config || await configDir($)}/pr-records/${row.repo.toLowerCase()}/${head}`
+  const dir = `${await prRecordsRoot($, row.config || await configDir($))}/${row.repo.toLowerCase()}/${head}`
   for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
     if (!entry.name.startsWith('review.')) continue
     try {
