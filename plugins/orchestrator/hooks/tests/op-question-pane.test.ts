@@ -108,7 +108,7 @@ test('the coordinator\'s pull keeps each machine\'s questions, and keeps them wi
   forgetPulls()
   const files = new Map<string, string>([[`${ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { far: 'far' } })]])
   const line = JSON.stringify(question('oq-r-1'))
-  let answer = { exitCode: 0, stdout: `@root /home/far\n@opq-read\n@opq ${line}\n`, stderr: '' }
+  let answer = { exitCode: 0, stdout: `@root /tmp/opq-far\n@opq-read\n@opq ${line}\n`, stderr: '' }
   const { dollar } = world(files, () => answer)
   const copy = () => parseRemoteCopy(files.get(`${ROOT}/${OPQ_DIR}/remote/far.json`) ?? '')
   await pullRemoteAsked(dollar, NOW)
