@@ -92,7 +92,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
     children: [
       ...(thread.entries.length === 0 ? [text('No question of yours in the store.')] : thread.entries.slice(-SHOWN).map(block)),
       text(open.length === 0 ? 'Nothing unanswered.' : `Unanswered (${open.length})`, open.length === 0 ? { dimColor: true } : { bold: true, color: 'warning' }),
-      ...open.map(entry => text(`• ${when(entry.at, now)} · ${asker(entry)}: ${asked(entry).replace(/\s+/g, ' ').slice(0, FOOT_WORDS)}`, { color: 'warning' })),
+      ...open.map(entry => text(`• ${when(entry.at, now)} · ${asker(entry)}: ${asked(entry).replace(/\s+/g, ' ').replace(new RegExp(`^(.{${FOOT_WORDS}}).+$`), '$1…')}`, { color: 'warning' })),
       ...thread.machines.map(line => text(line, { color: 'error' })),
     ],
   })
