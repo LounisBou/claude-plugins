@@ -2247,7 +2247,7 @@ let inFlightAtStop: readonly string[] | null = null
 // delivered with the count of deliveries at each (`seq` the last), the keys being sent, and the
 // turn whose end last wrote its key to the wait. A held turn end reads them to know whether its
 // session moved on. A reload forgets it, with the held turn ends. `answered` and `worked` are the
-// turn's: its orchestrator wrote to an agent that had delivered, and a tool ran.
+// turn's: its orchestrator wrote to an agent that had delivered, and a tool other than SendMessage ran.
 let relayMemory = freshRelayMemory()
 function freshRelayMemory() {
   return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false }
@@ -2580,7 +2580,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
   on('tool.call', {}, async ($, e, next) => {
-    if (!e.agentId) relayMemory.worked = true
+    // A SendMessage is no work: the relay's own send of the turn before is one, and so is a word of acknowledgment.
+    if (!e.agentId && e['tool'] !== 'SendMessage') relayMemory.worked = true
     return next(e)
   }).catch(async ($, e, next) => next(e))
   on('turn.complete', {}, async ($, e, next) => {

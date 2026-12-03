@@ -1686,13 +1686,17 @@ test("a done that only acknowledges its orchestrator's reply is no new delivery;
     await drive(chains, 'turn.start', fx.dollar, {})
   }
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Report /r.md.\nstatus: done — delivered', 't1'))
+  // The relay's own send of that delivery is a SendMessage call too, as in a real session: no work of the turn's.
+  const call = (tool: string) => drive(chains.filter(hook => JSON.stringify(hook.matcher ?? {}) === '{}'), 'tool.call', fx.dollar, { tool })
+  await call('SendMessage')
   await reply('Read.')
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Noted.\nstatus: done — read', 't2'))
+  expect(unanswered(fx)).toBeNull()
   await reply('Accepted, your work is over.')
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Noted.\nstatus: done — accepted', 't3'))
   expect(unanswered(fx)).toBeNull()
   await reply('Measure it once more.')
-  await drive(chains.filter(hook => JSON.stringify(hook.matcher ?? {}) === '{}'), 'tool.call', fx.dollar, { tool: 'Read' })
+  await call('Read')
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Measured.\nstatus: done — measured', 't4'))
   expect(typeof unanswered(fx)).toBe('string')
 })
