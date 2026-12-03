@@ -52,6 +52,8 @@ const SHELL = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu|pwsh|ssh|mosh-client)
 const REMOTE = /^(?:ssh|mosh-client)$/
 // What one message carries of a long output, and of a long line.
 export const WATCH_LINES = 60
+// Of a long output, the lines kept from its start: where the typed command is (his row 653 trial, 2026-12-03).
+export const WATCH_HEAD_LINES = 20
 export const WATCH_LINE_CHARS = 400
 // How many lines above the cursor's place the last screen in the new one.
 const ANCHOR_LINES = 12
@@ -155,14 +157,20 @@ export function newLines(prev: readonly string[], cur: readonly string[]): strin
   return [...cur]
 }
 
-/** The message one reading sends: the new lines, the last WATCH_LINES of them, each cut to WATCH_LINE_CHARS. */
+/**
+ * The message one reading sends: the new lines, each cut to WATCH_LINE_CHARS. Past WATCH_LINES, the cut is
+ * in the middle: the first WATCH_HEAD_LINES (the typed command) and the end are kept.
+ */
 export function watchText(label: string, lines: readonly string[]): string {
   const cut = Math.max(0, lines.length - WATCH_LINES)
-  const shown = lines.slice(cut).map(line => (line.length > WATCH_LINE_CHARS ? `${line.slice(0, WATCH_LINE_CHARS)} […]` : line))
+  const fit = (line: string): string => (line.length > WATCH_LINE_CHARS ? `${line.slice(0, WATCH_LINE_CHARS)} […]` : line)
+  const head = cut > 0 ? lines.slice(0, WATCH_HEAD_LINES) : []
+  const tail = lines.slice(cut > 0 ? WATCH_HEAD_LINES + cut : 0)
   return [
     `TERMINAL ${label}: what was typed and printed in the terminal the operator opened beside you with /terminal, since your last reading. Follow it: he works there, and nothing here asks you to type in it.`,
-    ...(cut > 0 ? [`[… ${cut} earlier line${cut === 1 ? '' : 's'} cut]`] : []),
-    ...shown,
+    ...head.map(fit),
+    ...(cut > 0 ? [`[… ${cut} line${cut === 1 ? '' : 's'} cut]`] : []),
+    ...tail.map(fit),
   ].join('\n')
 }
 
