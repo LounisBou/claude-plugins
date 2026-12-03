@@ -136,7 +136,7 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
         if (current.push.at !== machine.claimed.at || current.push.state !== machine.claimed.state) return
         await writeAtomicOver(io, path, JSON.stringify({ push: machine.held.push, loggedAt: current.loggedAt, refusedSeen: machine.held.refusedSeen }))
       })
-      await logLine($, 'mem-watch', `no push, tried again at the next reading: ${failed}`)
+      await logLine($, 'mem-watch', `no push, tried again at the next reading: ${failed}: ${text}`)
     }
   }
   if (own.say) submitLine($, memory, own.told, previous, `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}`)
