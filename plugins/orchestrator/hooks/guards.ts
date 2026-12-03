@@ -94,6 +94,12 @@ export function gateAnnouncement(gate: { tripped: boolean; words: string }, role
   return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${held === undefined ? roleLine(role, root) : `Do not succeed: ${heldBy(held)}. Go on in this session.`}`
 }
 
+// The line a session past the gate reads once when a compaction brings it back under: the figure
+// re-read now, so the model stops quoting the height it held before the compaction.
+export function clearedAnnouncement(reading: { context_tokens: number; context_percent: number }): string {
+  return `CONTEXT GATE CLEARED: this session is back under the gate at ${reading.context_tokens.toLocaleString('en-US')} tokens (${reading.context_percent}%). Quote this figure, not an earlier one.`
+}
+
 // A newer commit installed under a running session is loaded by the reload the module asks at the
 // turn's end (the operator, 2026-12-01: « on peut pas déclencher automatiquement les reload-plugins
 // même ? »). This line is for the reload that did not load it. The commits are named short, as the
@@ -334,7 +340,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
     const answer = () => next(blocks.length === 0 ? e : { ...e, context: blocks.reduce<readonly string[]>(joinContext, e.context ?? []) })
     try {
       const sessionId = await $.session.id()
-      if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null }
+      if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null, past: false }
       if (tick.memo.transcript === null) {
         // A miss is looked up again: a young session's transcript appears with
         // its first turn, and a memo of the miss would pin it forever.
@@ -380,6 +386,12 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       const held = gate.tripped && role === 'orchestrator' && name !== null ? (await holdOn($, name))?.hold : undefined
       const announcement = gateAnnouncement(gate, role, root, setNames(env), held)
       if (announcement) blocks.push(announcement)
+      // Past the gate, then under it again (a compaction): said once, with the figure read now.
+      if (gate.tripped) tick.memo.past = true
+      else if (tick.memo.past) {
+        tick.memo.past = false
+        blocks.push(clearedAnnouncement(reading))
+      }
     } catch (err) {
       // A gate that cannot measure lets the prompt through and says so once in
       // the log; the log's own failure stays quiet (the every-handler-logs rule).
@@ -826,7 +838,7 @@ async function inTime<T>($: Held, work: () => Promise<T>, until: number): Promis
 
 // What the module keeps of the session's reload decisions: its transcript's place, the commit last decided, whether
 // a newer one was acted on, the one a turn's end asks the host to load and the one it asked for.
-type ReloadMemo = { sessionId: string; transcript: string | null; toldCommit: string | null; announced: boolean; reload: Newer | null; asked: Newer | null }
+type ReloadMemo = { sessionId: string; transcript: string | null; toldCommit: string | null; announced: boolean; reload: Newer | null; asked: Newer | null; past: boolean }
 
 /*
  * The module's tick and its memory: one timer, armed by a stop while an agent is busy or a pull
@@ -945,7 +957,7 @@ async function idleReload($: Ticking, tick: TickMemory): Promise<void> {
 // prompt's: the role, the generation's life (or the coordinator's and the auditor's), the settle or the cap.
 async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
   const sessionId = await $.session.id()
-  if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null }
+  if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null, past: false }
   const memo = tick.memo
   if (memo.transcript === null) {
     const found = await transcriptPathOf($, sessionId)

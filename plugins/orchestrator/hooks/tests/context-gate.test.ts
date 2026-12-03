@@ -196,6 +196,19 @@ test('past the gate the role line rides the prompt as one context block', async 
   })
 })
 
+test('a session brought back under the gate by a compaction is told once, with the figure re-read', async () => {
+  const MEASURED_20 = JSON.stringify({ context_tokens: 20000, context_window: 100000, context_percent: 20, model: 'a-model', updated_at: 't' })
+  const setup: Setup = { transcript: ANSWERED_RENAMED, measure: MEASURED_84 }
+  const { dollar } = fakeDollar(setup)
+  const hooks = mounted()
+  await submit(hooks, dollar)
+  setup.measure = MEASURED_20
+  const once = await submit(hooks, dollar)
+  expect(once.context).toEqual(['CONTEXT GATE CLEARED: this session is back under the gate at 20,000 tokens (20%). Quote this figure, not an earlier one.'])
+  const again = await submit(hooks, dollar)
+  expect(again.context ?? []).toEqual([])
+})
+
 test('past the gate, an orchestrator whose succession he holds reads his words in place of the order to succeed', async () => {
   const setup = { transcript: '{"type":"assistant","message":{"role":"assistant","content":"an answer"}}\n', measure: MEASURED_84, launchName: 'Orch: belt' }
   const free = (await submit(mounted(), fakeDollar(setup).dollar)).context?.[0]
