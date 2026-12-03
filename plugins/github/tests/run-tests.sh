@@ -3430,6 +3430,17 @@ check_status "light_ci run refuses a pull request number of 0 with exit 2" 2 lc 
 check "light_ci.py imports nothing outside the standard library and the engine" "" \
   "$(grep -E '^(import|from) ' "$LIGHT" | grep -vE '^(import|from) (argparse|json|os|re|signal|subprocess|sys|tempfile|time|record|ghlib)( |$)')"
 
+# The run covers the head's files only. A file the checkout hides from git status (here through .git/info/exclude,
+# as workspace.sh copies a source's untracked tests) is not run: the command fails when it sees one.
+mkdir -p "$LC/co/tests"; printf 'foreign\n' > "$LC/co/tests/foreign.test"; printf 'tests/\n' >> "$LC/co/.git/info/exclude"
+lcproject '{"command": ["python3", "-c", "import os, sys; sys.exit(1 if os.path.exists(\"tests/foreign.test\") or os.environ.get(\"PWD\") != os.getcwd() else 0)"]}'
+sleep 1
+out=$(lcrun 2>"$LC/err"); log=$(printf '%s' "$out" | sed -E 's/.*; output ([^;]+); record .*/\1/')
+tree=$(sed -n 's/^light-ci: ran in \(.*\), a detached worktree of '"$LCHEAD"', removed$/\1/p' "$log")
+check "light_ci run covers the head's files only, in a worktree of its own that it names in the log and removes" "pass 1 gone 1" \
+  "$(lcrecord | cut -d' ' -f1) $([ -n "$tree" ] && [ "$tree" != "$LC/co" ] && echo 1 || echo 0) $([ -n "$tree" ] && [ ! -e "$tree" ] && echo gone || echo kept) $(lcgit worktree list | wc -l | tr -d ' ')"
+rm -f "$log"; rm -rf "$LC/co/tests"
+
 # status: what the project file holds.
 lcproject '{"command": ["npx", "jest"], "decided": {"at": "2026-11-14T18:30:00Z", "words": "A"}}'
 check "light_ci status names a configured command and its decision" \

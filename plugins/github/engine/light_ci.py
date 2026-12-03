@@ -3,7 +3,8 @@
 
 run --pr N: from a clean checkout of the pull request's head, runs the repository's
 `prepare` then `command` (argument lists, no shell, each under its timeout) as its
-project file declares them, and writes the tests record of the command's exit code at
+project file declares them, in a temporary detached worktree of the head, so that
+only the head's files are run, and writes the tests record of the command's exit code at
 that head (record.py, producer light-ci), once its status is on the forge. status: what the project file holds; with no file,
 the repository has no light CI.
 
@@ -119,8 +120,8 @@ def git(*args):
     return done.returncode, done.stdout.strip(), done.stderr.strip()
 
 
-def local_head():
-    code, out, err = git("rev-parse", "HEAD")
+def local_head(*where):
+    code, out, err = git(*where, "rev-parse", "HEAD")
     if code != 0 or not _SHA.match(out.lower()):
         raise Failure("the checkout has no commit to read: %s" % (err or "git rev-parse HEAD exited %d" % code))
     return out.lower()
@@ -142,19 +143,43 @@ def merge_base(base):
     return out.lower()
 
 
+class HeadTree:
+    """A detached worktree of the head outside the checkout, removed whatever happens: it holds the head's files and
+    no other, where the checkout may hold untracked or ignored ones that git status does not show."""
+
+    def __init__(self, head):
+        self.head = head
+
+    def __enter__(self):
+        self.parent = tempfile.TemporaryDirectory(prefix="light-ci-tree-")
+        self.path = os.path.join(os.path.realpath(self.parent.name), "tree")
+        code, _, err = git("worktree", "add", "--quiet", "--detach", self.path, self.head)
+        if code != 0:
+            self.parent.cleanup()
+            raise Failure("cannot make a worktree of %s: %s" % (self.head[:7], err or "git worktree add exited %d" % code))
+        return self.path
+
+    def __exit__(self, *exc):
+        # The files first, with no time limit (prepare leaves large trees there); git then only drops this one entry.
+        self.parent.cleanup()
+        git("worktree", "remove", "--force", self.path)
+
+
 # ---- running ----
 
 def substituted(words, base_sha):
     return [w.replace(BASE, base_sha) if base_sha else w for w in words]
 
 
-def execute(words, timeout, log):
+def execute(words, timeout, log, cwd):
     """(exit code or None on a timeout, seconds): the words run as a program, no shell, its output to the log.
     The program leads a session of its own, so a timeout ends it and every process it started, not the program
     alone (npm, pest --parallel and docker leave children behind)."""
     started = time.monotonic()
     try:
-        proc = subprocess.Popen(words, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        # PWD says the same directory as cwd: a command may read it (`sh -c '... "$PWD"'`).
+        proc = subprocess.Popen(words, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                cwd=cwd, env=dict(os.environ, PWD=cwd))
     except OSError as exc:
         raise Failure("cannot run %s: %s" % (words[0], exc))
     try:
@@ -248,28 +273,33 @@ def run(args):
         return Failure("%s stopped at the tool's budget of %ds, nothing recorded: a light CI runs within it" % (what, args.budget))
 
     fd, log_path = tempfile.mkstemp(prefix="light-ci-%s-%s-%d-" % (owner.lower(), name.lower(), args.pr), suffix=".log")
-    with os.fdopen(fd, "w+", encoding="utf-8", errors="replace") as log:
-        if project["prepare"]:
-            prepare = substituted(project["prepare"], base_sha)
+    with os.fdopen(fd, "w+", encoding="utf-8", errors="replace") as log, HeadTree(head) as tree:
+        try:
+            if project["prepare"]:
+                prepare = substituted(project["prepare"], base_sha)
+                limit, budgeted = allowed()
+                code, _ = execute(prepare, max(limit, 1), log, tree)
+                if code is None and budgeted:
+                    raise cut("prepare")
+                if code != 0:
+                    why = "timed out after %ds" % limit if code is None else "exited %d" % code
+                    raise Failure("prepare %s %s, no tests run, nothing recorded; output: %s" % (" ".join(prepare), why, log_path))
+            log.flush()
             limit, budgeted = allowed()
-            code, _ = execute(prepare, max(limit, 1), log)
+            if limit < 1:
+                raise cut("the run")
+            code, seconds = execute(command, limit, log, tree)
             if code is None and budgeted:
-                raise cut("prepare")
-            if code != 0:
-                why = "timed out after %ds" % limit if code is None else "exited %d" % code
-                raise Failure("prepare %s %s, no tests run, nothing recorded; output: %s" % (" ".join(prepare), why, log_path))
-        log.flush()
-        limit, budgeted = allowed()
-        if limit < 1:
-            raise cut("the run")
-        code, seconds = execute(command, limit, log)
-        if code is None and budgeted:
-            raise cut("the tests")
-        log.flush()
-        log.seek(0)
-        count = test_count(log.read())
-    if local_head() != head:
-        raise Failure("the checkout moved off %s while the tests ran: nothing recorded" % head[:7])
+                raise cut("the tests")
+            log.flush()
+            log.seek(0)
+            count = test_count(log.read())
+            if local_head("-C", tree) != head:
+                raise Failure("the checkout moved off %s while the tests ran: nothing recorded" % head[:7])
+        finally:
+            # Last, so the output starts with the command's own; written on a failure too.
+            log.seek(0, os.SEEK_END)
+            log.write("light-ci: ran in %s, a detached worktree of %s, removed\n" % (tree, head))
     result = "pass" if code == 0 else "fail"
     detail = detail_of(command, code, seconds, count, project["timeout"])
     session = args.session if args.session is not None else os.environ.get("CLAUDE_CODE_SESSION_ID", "")
