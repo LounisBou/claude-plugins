@@ -699,7 +699,7 @@ test('a marked session refuses a kill by pattern and names the pid it should kee
 
 test('the deny text is the contract, reasons spliced', () => {
   expect(killDecision('1', 'pkill -f a; killall b')?.deny).toBe(
-    'kill refused: this session was spawned by the launcher, and it kills only what it started, by the pid it recorded in a file (start it with `cmd & echo $! > <file>`, end it with `kill $(cat <file>)`). A kill by name or pattern can end other sessions\' processes. Seen: pkill, killall.',
+    'kill refused: this session was spawned by the launcher, and it kills only what it started, by pid. What passes: `kill <pid> …` with the pids read from ps; the pid it recorded in a file (start it with `cmd & echo $! > <file>`, end it with `kill $(cat <file>)`); the group of a run, its orphans included (start it with `bash -c \'set -m; cmd & echo $! > <file>\'`, end it with `kill -- -"$(cat <file>)"`). A kill by name or pattern can end other sessions\' processes. Seen: pkill, killall.',
   )
 })
 
@@ -991,4 +991,20 @@ test("the net lets an operator's own session kill by pattern when the guard coul
   const failed = pastBudget()
   const e = bashCall('pkill -f vite')
   expect(await net(own.dollar, e, failed)).toBe(e)
+})
+
+// The group of a recorded pid: the orphans a run leaves behind (a jest its killed yarn left at ppid 1).
+test('a kill of the group of a recorded pid passes; of another group still does not', () => {
+  for (const c of ['kill -- -"$(cat /tmp/run.pid)"', 'kill -TERM -"$(cat run.pid)"', 'kill -9 -- "-$(cat run.pid)"']) expect(detectPatternKills(c), c).toEqual([])
+  for (const c of ['kill -- -1234', 'kill -- -"$(pgrep jest)"', 'kill -- -$$', 'kill -- -"$(cat a.pid)" -1', 'kill -- -"$(cat *.pid)"']) expect(detectPatternKills(c), c).not.toEqual([])
+})
+
+// pkill stops reading options at its first operand: a word after the path is a second pattern.
+test("a pkill of the session's scratchpad with an option or a signal after the path is still a kill", () => {
+  for (const c of [
+    `pkill -f ${SCRATCH}/server.js -f`,
+    `pkill -f ${SCRATCH}/server.js -9`,
+    `pkill ${SCRATCH}/server.js -x`,
+    `pkill -f -9 ${SCRATCH}/server.js`,                                         // a signal not first
+  ]) expect(detectPatternKills(c, OWN), c).not.toEqual([])
 })
