@@ -13,7 +13,8 @@
 //
 // Each fills a template of the plugin (`templates/`) from what the state already holds: `phase` from
 // the dispatch record's row, the plan's phase (its file, or its section with --phase), the spec
-// `goals.md` names and the sections of it that phase cites, and the base's head; `rotation` from the
+// `goals.md` names and the sections of it that phase cites, and the base's head (--base, else origin's
+// head branch, here and in `rotation`); `rotation` from the
 // row, git (branch, head, the commits landed since the base, what is uncommitted), the plan's open
 // items and the replaced agent's last report, the agent's two lines (in flight, decisions) when it
 // gave them, and says the launcher's line that starts the replacement on it (`rotate`, or `spawn` for an
@@ -196,9 +197,18 @@ const CHECK_RULES = [
 /** The delivery lines: the push, the draft pull request and the turn's last line. */
 const deliveryOf = (branch: string, base: string, report: string): string => [
   `- Push with one bare command, \`git push -u origin ${branch}\`.`,
-  `- Draft pull request on \`${base}\`, opened with the github tool's \`pr-create --draft\`, never \`Ready\`: that is the github ready gate's; its title and description follow the rules that tool shows. Figures once, on the final head. You never watch its checks.`,
+  `- Draft pull request on \`${base}\`, opened with the github tool's \`pr-create --draft\` (where the repository's own instructions ask for a pull request opened ready for review, \`pr-create\` with \`draft: false\` instead). Never put the \`Ready\` label: that is the github ready gate's; its title and description follow the rules that tool shows. Figures once, on the final head. You never watch its checks.`,
   `- Your turn ends on \`<repo>#<pr> <head7> — <verdict> — blocking: <file:line, …|none> — report: ${report}\`, then the status line. You may be closed when your pull request is Ready: the orchestrator resumes you or starts a fresh worker for later work.`,
 ].join('\n')
+
+/*
+ * The base a brief names when none is given: the head branch the origin itself answers. The checkout's
+ * `origin/HEAD` is not it: a clone of a local source records the branch that source had checked out.
+ */
+function defaultBase(worktree: string, deps: Deps): string {
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(deps.git(worktree, ['ls-remote', '--symref', 'origin', 'HEAD']) ?? '')?.[1]
+  return `origin/${branch ?? 'main'}`
+}
 
 function phaseValues(f: Fields, deps: Deps): Values {
   const found = openRow(f)
@@ -215,7 +225,7 @@ function phaseValues(f: Fields, deps: Deps): Values {
   if (planned && spec === '') return { error: `--spec is required: no goals.md beside ${f['record']} names one` }
   const worktree = f['worktree'] ?? ''
   if (!existsSync(worktree)) return { error: `no checkout at ${worktree}` }
-  const base = f['base'] ?? 'origin/main'
+  const base = f['base'] ?? defaultBase(worktree, deps)
   const label = typeof row['label'] === 'string' ? row['label'] : ''
   const note = typeof row['note'] === 'string' && row['note'] !== '' ? ` — note: ${row['note']}` : ''
   const out = f['out'] ?? ''
@@ -274,7 +284,7 @@ function rotationValues(f: Fields, deps: Deps): Values {
     return { error: `no checkout at ${worktree}: make it again from the pushed branch, \`workspace.sh create <the ${basename(dirname(worktree))} repository> ${basename(worktree)} --base ${pushed}\`, then print this brief again` }
   }
   if (phaseBrief === undefined) return { error: `no phase brief at ${f['phase-brief']}` }
-  const base = f['base'] ?? 'origin/main'
+  const base = f['base'] ?? defaultBase(worktree, deps)
   const branch = deps.git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']) ?? 'a branch this command could not read'
   const plan = f['plan'] === undefined ? undefined : readText(f['plan'])
   if (f['plan'] !== undefined && plan === undefined) return { error: `no plan file at ${f['plan']}` }
