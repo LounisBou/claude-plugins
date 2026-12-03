@@ -307,9 +307,11 @@ export function fingerprint(wait: Wait): string {
 }
 
 // The head the module read a delivery's pull request at, its tree clean, its commits pushed and nothing of the claim
-// false; null otherwise. A delivery with one is recorded: its session is closed on it (delivered.ts).
-export function deliveredHead(f: DeliveryFacts): string | null {
-  if (!f.pr || f.dirty !== 0 || f.unpushed !== 0 || falseClaims(f).length > 0) return null
+// false; null otherwise. A delivery with one is recorded: its session is closed on it (delivered.ts). One that reads
+// and names no pull request keeps the head `before` it, while the checkout still stands on it.
+export function deliveredHead(f: DeliveryFacts, before: string | null = null): string | null {
+  if (f.dirty !== 0 || f.unpushed !== 0 || falseClaims(f).length > 0) return null
+  if (!f.pr) return !f.claimed && f.head === before ? before : null
   return f.elsewhere || f.head === f.pr.head ? f.pr.head : null
 }
 

@@ -3453,7 +3453,8 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     ? await readDeliveryFacts((argv, timeoutMs) => $.process.run(argv, { timeoutMs: timeoutMs ?? FACTS_BOUND_MS, cwd: checkout }), whole, keptGate($))
     : null
   const facts = read && factsLine(read)
-  const head = read && deliveredHead(read)
+  const head = read && deliveredHead(read, before?.delivered_head ?? null)
+  if (read && !head) await logLine($, 'delivered', `${name} records no head, so it is not closed on this delivery: ${facts}`)
   const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts) : noStatusText(name, context, answer)
   // Checked and taken with no wait between: two tries of one state never both send it. One that
   // finds it being sent tries again later; one that finds it delivered since it started sends nothing.
