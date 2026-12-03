@@ -1148,6 +1148,35 @@ test('a reload arms the tick of an idle orchestrator whose pull requests are wat
   expect(w.submitted).toEqual(['[module] acme/app#9 en anomalie (sans worker depuis 2026-11-15T07:00Z) — reattach a worker, refresh its wait, or ask'])
 })
 
+// Seen 2026-12-03 (row 745): an idle orchestrator took no turn after a newer install, so the reload asked at a
+// turn's end never came, and the session ran the old commit. Its tick asks it, on the prompt's conditions.
+test('an idle orchestrator whose tick runs asks the reload of a newer installed commit, with no turn after the install', async () => {
+  const RUNNING = 'a'.repeat(40)
+  const INSTALLED = 'b'.repeat(40)
+  const state = JSON.stringify({
+    version: 1, repo: 'owner/name', marketplace: 'lounisbou', skipped: [], pending: false, plugins: {},
+    history: [{ commit: INSTALLED, at: '2026-01-01T00:00:00Z' }, { commit: RUNNING, at: '2026-01-01T00:00:00Z' }],
+  })
+  // An orchestrator's generation that has lived: 170,000 tokens held.
+  const lived = JSON.stringify({ context_tokens: 170000, context_window: 1000000, context_percent: 17, model: 'a-model', updated_at: 't' })
+  const w = prWorld([9], 0, { files: { '/cfg/deploys/lounisbou/installed.json': state, [`${HOME}/.claude/claude-orchestrator/measure/a1b2c3.json`]: lived } })
+  const base = w.dollar
+  const commands: string[] = []
+  const dollar = {
+    ...base,
+    plugin: { root: `/cfg/deploys/lounisbou/${RUNNING}/plugins/orchestrator` },
+    process: { ...base.process, run: async (argv: readonly string[], init?: ProcessRunInit) => (
+      argv[0] === 'diff' ? { exitCode: 1, stdout: `Files /cfg/deploys/lounisbou/${RUNNING}/plugins/orchestrator/hooks/guards.ts and /cfg/deploys/lounisbou/${INSTALLED}/plugins/orchestrator/hooks/guards.ts differ\n`, stderr: '' }
+        : base.process.run(argv, init)
+    ) },
+    command: { run: async ({ command }: { command: string }) => { commands.push(command); return {} } },
+  } as unknown as World
+  await mounted().handlers['session.start'](dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
+  expect(w.timers.map(t => t.ms)).toEqual([0])
+  await w.timers.shift()!.fire()
+  expect(commands).toEqual(['reload-plugins'])
+})
+
 test('a reload arms the tick of an orchestrator whose agent is busy, which tells the bound once past', async () => {
   const w = busyWorld(NOTICE_TTL_MS + 5 * 60_000)
   await mounted().handlers['session.start'](w.dollar, { cwd: '/tmp/h/work/repo' } as Events['session.start'], through)
