@@ -2,8 +2,9 @@
 // The Ready gate re-checked on the pull requests an open question of the session names: once per
 // new install and once per hour, the session told in one line when the gate now reads Ready.
 import { expect, test } from 'claude-code/testing'
-import { isDue, questionPrs, recheck, saysReady, readyText, RECHECK_EVERY_MS, type Checked } from '../gate-recheck.ts'
-import { hostOf } from '../../core/capture.ts'
+import { isDue, questionPrs, recheck, register, saysReady, readyText, RECHECK_EVERY_MS, RECHECK_TICK_MS, type Checked } from '../gate-recheck.ts'
+import { capture, hooksOn, hostOf } from '../../core/capture.ts'
+import type { Host, Noun } from '../../core/host.ts'
 
 const STATE = '/state'
 const OWN = 'a'.repeat(40)
@@ -93,4 +94,25 @@ test('the gate is run on the session\'s own open question after an hour and unde
   w.files.delete(`${STATE}/round/q1.json`)
   await recheck(w.$, 's-orch', checked)
   expect(checked.size).toBe(0)
+})
+
+test('a start arms an orchestrator\'s re-check with no look at once: a module reloaded under an idle session runs the gate at its beats', async () => {
+  const start = hooksOn(capture<Host<Noun>>(register), 'session.start').at(-1)!.handler
+  const w = world(() => ({ result: 'ready' }))
+  w.files.set('/home/.claude/claude-orchestrator/store/sessions/s-orch',
+    JSON.stringify({ role: 'orchestrator', name: 'Orch: infra', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(ASKED_AT).toISOString() }))
+  w.at(ASKED_AT + RECHECK_EVERY_MS)
+  const beats: [number, () => void][] = []
+  w.$.session.id = async () => 's-orch'
+  w.$.clock.every = (ms: number, beat: () => void) => { beats.push([ms, beat]); return { cancel: () => undefined } }
+  await start(w.$, { cwd: '/work' }, async () => undefined)
+  expect(beats.map(([ms]) => ms)).toEqual([RECHECK_TICK_MS])
+  expect(w.calls).toEqual([])
+  // The first beat sees the question, the next one runs the gate.
+  for (let n = 0; n < 2; n++) {
+    beats[0]![1]()
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  expect(w.calls).toHaveLength(1)
+  expect(w.prompts).toHaveLength(1)
 })

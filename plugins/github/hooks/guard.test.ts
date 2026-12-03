@@ -1889,7 +1889,9 @@ test('an E2E "ran" given as a whole compound line, with no cd, is refused, and t
   await $.tool.call({ tool: 'Bash', command: line })
   const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: line })
   expect(out.deny).toContain('Run `' + line + '` alone as one foreground Bash line from /work')
-  expect(out.deny).toContain('the closest run seen was `' + line + '`')
+  // The very line ran: the refusal says it is not one command, never that the closest run is that same line.
+  expect(out.deny).toContain('`' + line + '` did run here, but it is not one command')
+  expect(out.deny).not.toContain('the closest run seen')
   expect(recordRun(seen)).toBeUndefined()
 })
 
