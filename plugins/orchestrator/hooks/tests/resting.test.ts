@@ -333,18 +333,22 @@ test('a delivered review is closed on its recorded verdict though a later turn e
 // on its row, no delivered head, a verdict at a head pushed after its brief).
 test('a review session whose own verdict is recorded is closed once a turn after it is sent, with no status line, row repository or delivered head', async () => {
   const { dollar, files, closed } = world()
-  chainOf(files, 'ttys002', 'ttys005', 'ttys006', 'ttys010')
+  chainOf(files, 'ttys002', 'ttys005', 'ttys006', 'ttys008', 'ttys010', 'ttys012')
   files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `bbbbbbb`, base main\n')
-  for (const [session, launch, pid] of [['s-mine', 'Work--mine', '502'], ['s-lost', 'Agent--lost', '505'], ['s-done', 'Work--done', '506'], ['s-fresh', 'Work--fresh', '510']] as const) {
+  for (const [session, launch, pid] of [['s-mine', 'Work--mine', '502'], ['s-lost', 'Agent--lost', '505'], ['s-done', 'Work--done', '506'], ['s-fresh', 'Work--fresh', '510'], ['s-dated', 'Work--dated', '508'], ['s-bounded', 'Work--bounded', '512']] as const) {
     files.set(`${DATA}/prompts/launch-${launch}-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
-    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone', startedAt: LONG_AGO }))
-    // An earlier turn's end, sent before the verdicts (10:59); s-lost's was sent after them.
-    files.set(`${DATA}/store/waits/${session}`, JSON.stringify({ name: session, pid, relayed: 'no-status:t0', relayed_at: `2026-12-02T10:${session === 's-lost' ? '59:30' : '58:00'}.000Z` }))
+    // s-bounded started after its verdict (10:59): that record is an earlier process's.
+    const startedAt = session === 's-bounded' ? NOW - 30_000 : LONG_AGO
+    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone', startedAt }))
+    // A turn's end sent before the verdicts, or after them for s-lost, s-dated and s-bounded.
+    const sent = session === 's-mine' || session === 's-done' || session === 's-fresh' ? '58:00' : '59:30'
+    files.set(`${DATA}/store/waits/${session}`, JSON.stringify({ name: session, pid, relayed: 'no-status:t0', relayed_at: `2026-12-02T10:${sent}.000Z` }))
   }
   const records = `${HOME}/.claude/pr-records`
-  for (const [session, stamp] of [['s-mine', '105900'], ['s-lost', '105901'], ['s-fresh', '105902']] as const) {
+  // s-dated's verdict is on another pull request than its brief's.
+  for (const [session, stamp, pr] of [['s-mine', '105900', 7], ['s-lost', '105901', 7], ['s-fresh', '105902', 7], ['s-dated', '105903', 8], ['s-bounded', '105904', 7]] as const) {
     files.set(`${records}/acme/app/${HEAD}/review.20261202T${stamp}Z.orchestrator.json`,
-      JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '', session, at: '2026-12-02T10:59:00Z' }))
+      JSON.stringify({ v: 1, repo: 'acme/app', pr, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '', session, at: '2026-12-02T10:59:00Z' }))
   }
   // The records' directories, which this world's listing leaves out.
   const list = dollar.fs.list
