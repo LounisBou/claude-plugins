@@ -1,7 +1,7 @@
 // hooks/gauge.ts
 import { gateThresholds } from '../core/env.ts'
 import { gateTokensOf, MEASURE_DIR, MEASURE_VERSION } from '../core/orchestration.ts'
-import { measureFilePath, hasFigures, parseMeasure, startOf, type MeasureReading, type MeasureStart } from './gauge-core.ts'
+import { measureFilePath, hasFigures, keptBriefPath, parseMeasure, startOf, type MeasureReading, type MeasureStart } from './gauge-core.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { removeArgv } from '../core/store-io.ts'
 import { configDir, logLine, moduleDir, writeAtomic } from './module-io.ts'
@@ -106,6 +106,8 @@ export function register(on: On<Gauge>): void {
         return next(e)
       }
       const figures = { context_tokens: tokens, updated_at: updatedAt }
+      const known = starts.get(sessionId)
+      const launched = known ? null : await startBrief($)
       const reading: MeasureReading = {
         version: MEASURE_VERSION,
         context_tokens: tokens,
@@ -114,10 +116,12 @@ export function register(on: On<Gauge>): void {
         model: String(model ?? 'unavailable'),
         updated_at: updatedAt,
         gate_tokens: gateTokensOf(window, await gateEnv($)),
-        start: starts.get(sessionId) ?? startOf(await keptStart($, sessionId), figures, await startBrief($)),
+        start: known ?? startOf(await keptStart($, sessionId), figures, launched),
       }
       starts.set(sessionId, reading.start!)
       await writeMeasure($, sessionId, reading)
+      // Written by a launch that exports its brief, never removed with the measure (gauge-core.ts, keptBriefPath).
+      if (launched) await writeAtomic($, keptBriefPath(measureFilePath(await configDir($), sessionId, await moduleDir($))), `${launched.path}\n`)
       if (lastModel !== null && lastModel !== reading.model) {
         pendingDrift = driftAnnouncement(reading.model, lastModel)
         await $.ui.toast(pendingDrift)

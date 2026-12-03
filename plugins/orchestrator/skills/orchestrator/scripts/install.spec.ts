@@ -259,6 +259,15 @@ test('a measure file is pruned past 90 days unless a live session owns it; the o
   assert.deepEqual(readdirSync(join(state, 'stop-gate')), ['a.mheads'])
 })
 
+test('a session\'s brief file is pruned as its measure file is', () => {
+  const old = new Date(NOW.getTime() - 91 * 24 * 3600 * 1000)
+  for (const id of ['s-gone', 's-live', 's-fresh']) put(join(state, 'measure', `${id}.brief`), '/briefs/a.md\n')
+  for (const id of ['s-gone', 's-live']) utimesSync(join(state, 'measure', `${id}.brief`), old, old)
+  put(join(home, '.claude', 'sessions', '11.json'), { sessionId: 's-live' })
+  go(['install'], { alive: [11] })
+  assert.deepEqual(readdirSync(join(state, 'measure')).sort(), ['s-fresh.brief', 's-live.brief'])
+})
+
 test('the terminal tooling environment on macOS: usable, built, or said missing', () => {
   const lines = (machine: Machine): string => {
     const out = go(['install'], { platform: 'darwin', ...machine }).out

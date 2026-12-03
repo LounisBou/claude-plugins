@@ -2,6 +2,7 @@
 import { expect, test } from 'claude-code/testing'
 import { tripGate, parseMeasure, measureFilePath, newerInstalled, runtimeChanges, runtimeDiffArgv, generationLived, type Newer } from '../gauge-core.ts'
 import { currentReading, driftAnnouncement, writeMeasure, takeDrift, register as registerGauge } from '../gauge.ts'
+import { briefRowOf } from '../ledger.ts'
 import { logLineOf, disk, emptied, MEASURES } from './fakes.ts'
 import { capture, hooksOn, hostOf, type HostParts } from '../../core/capture.ts'
 import type { Events, SessionContextUsage } from '../../core/host.ts'
@@ -332,6 +333,28 @@ test('the measure file keeps the session\'s start: its first figure and the brie
   expect(fileOf('s-plain').start).toMatchObject({ tokens: 90000, brief: null, brief_bytes: null })
   await measure($('s-gone', { ORCHESTRATOR_BRIEF: '/w/gone.md' }))
   expect(fileOf('s-gone').start).toMatchObject({ brief: '/w/gone.md', brief_bytes: null })
+})
+
+// A compaction removes the measure file, its start with it, and a resumed launch exports no brief:
+// the brief has a file of its own, which no later measure without one rewrites.
+test('a resumed session\'s cost row is found after a compaction removed its measure', async () => {
+  const handlers = gaugeHooks()
+  const d = disk(new Map([['/briefs/app/row.md', '# brief\n\nRow: 9\n']]))
+  const launch = (env: Record<string, string>) => ({
+    ...d,
+    fs: { ...d.fs, list: async () => [] },
+    session: { id: async () => 's-resumed', usage: async () => ({ context: { tokens: 1, window: 2, percent: 3 } }), model: async () => 'a-model' },
+    env: { get: async (name: string) => ({ CLAUDE_CONFIG_DIR: '/tmp/cfg', ...env } as Record<string, string>)[name] },
+    ui: { toast: () => undefined, invalidate: () => undefined },
+  })
+  const first = launch({ ORCHESTRATOR_BRIEF: '/briefs/app/row.md' })
+  await handlers['session.measure'](first, MEASURED)
+  await handlers['session.end'](first, { sessionId: 's-resumed' } as Events['session.end'])
+  const resumed = launch({})
+  await handlers['session.compact'](resumed, {} as Events['session.compact'])
+  await handlers['session.measure'](resumed, MEASURED)
+  expect(await briefRowOf(hostOf(resumed), 'Agent: x', 's-resumed')).toEqual({ row: 9, dir: '/briefs/app' })
+  takeDrift()
 })
 
 test('a session start removes the module\'s own empty measure files older than a day, and nothing else', async () => {

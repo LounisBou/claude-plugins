@@ -3,7 +3,7 @@
 // the row its cost goes on (`Cost row: <id>`, hooks/review-reading.ts), in the dispatch record beside the brief
 // (else in its parent, else the one the closing session registered that holds the row and names the agent), by `dispatch-record.sh cost`, which counts a session once and, run again once it grew, adds the difference.
 // The adapter (iterm_agent.py) reads the session and the brief of the host before it ends it; a resumed host
-// exports no brief, and the one its session started on is read in its measure file (core's orchestration.ts).
+// exports no brief, and the one its session started on is read where the gauge keeps it (hooks/gauge-core.ts).
 //
 //   row-cost.ts <session id> <session name> <brief|"">
 //
@@ -14,7 +14,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { configDirOf } from '../../../core/env.ts'
 import { roleOf } from '../../../core/names.ts'
-import { dataRootFileOf, dataRootOf, measureFilePath, moduleDirOf, parseMeasure, recordsRegistryPath } from '../../../core/orchestration.ts'
+import { dataRootFileOf, dataRootOf, measureFilePath, moduleDirOf, recordsRegistryPath } from '../../../core/orchestration.ts'
+import { keptBrief, keptBriefPath } from '../../../hooks/gauge-core.ts'
 import { costRowOf } from '../../../hooks/review-reading.ts'
 import { recordNaming, rowOfBrief } from '../../../hooks/row-owner.ts'
 import { stateRoot } from '../../orchestrator/scripts/dispatch-record.ts'
@@ -35,7 +36,7 @@ export interface CostDeps {
   readonly run: Run
   /** `dispatch-record.sh`. */
   readonly script: string
-  /** The brief the session started on, or null when no measure of it names one. */
+  /** The brief the session started on, or null when none is kept. */
   readonly startBrief: (session: string) => string | null
   /** The records the closing session registered, each once. */
   readonly registered: () => readonly string[]
@@ -99,7 +100,10 @@ if (isEntry(import.meta.url)) {
     run,
     script: join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'orchestrator', 'scripts', 'dispatch-record.sh'),
     say: line => process.stderr.write(`${line}\n`),
-    startBrief: id => parseMeasure(read(measureFilePath(config, id, moduleDir)) ?? '')?.start?.brief ?? null,
+    startBrief: id => {
+      const measure = measureFilePath(config, id, moduleDir)
+      return keptBrief(read(keptBriefPath(measure)), read(measure)) ?? null
+    },
     read,
     registered: () => {
       const closer = process.env['CLAUDE_CODE_SESSION_ID'] ?? ''
