@@ -960,10 +960,14 @@ function guardOccurrence(ctx: Context, words: string): void {
 /**
  * A defect fixed by a merge is closed once the fix is seen working in real use, not on a simulated test:
  * this machine and each one remote-machines.json names carry their dated line, one the fix does not touch too.
- * `source` is the pull request the defect came from, whose merge is no fix.
+ * `source` is the pull request the defect came from, whose merge is no fix, unless the row's own reviews read
+ * it: it is then the row's delivery.
  */
 async function guardProof(ctx: Context, row: Row, words: string, source: string): Promise<void> {
-  const merged = prRefsOf(words).filter(ref => words.includes(`${ref} merged`) && !`/${source}`.toLowerCase().endsWith(`/${ref.toLowerCase()}`))
+  // Said in either order: `<ref> merged`, or `merged <ref>`.
+  const saidMerged = (ref: string): boolean => words.includes(`${ref} merged`) || new RegExp(`\\bmerged ${ref.replaceAll('.', '\\.')}(?!\\d)`).test(words)
+  const delivered = [...objects(row['prs']).map(pr => pr['pr']), field(row['surface'], 'pr')].some(pr => String(pr).toLowerCase() === source.toLowerCase())
+  const merged = prRefsOf(words).filter(ref => saidMerged(ref) && (delivered || !`/${source}`.toLowerCase().endsWith(`/${ref.toLowerCase()}`)))
   if (!isDefectClass(row['class']) || merged.length === 0) return
   const read = await ctx.deps.run(['hostname', '-s'])
   const here = read.status === 0 ? read.stdout.trim() : ''
