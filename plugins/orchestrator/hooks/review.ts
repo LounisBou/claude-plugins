@@ -137,12 +137,23 @@ export function wordsOf(input: Record<string, unknown>): string {
   return words.slice(0, WORDS_MAX).trimEnd()
 }
 
-// Level 1 written into the row, at the checkout's head: the record script's line, or why not.
-async function writeRow($: Held, input: Record<string, unknown>, target: RowTarget, call: Record<string, unknown>): Promise<{ line: string; ok: boolean }> {
-  const dir = text(input['dir'])
-  const head = await $.process.run(['git', 'rev-parse', 'HEAD'], { ...(dir ? { cwd: dir } : {}), timeoutMs: ROW_RUN_MS })
-  const sha = head.stdout.trim()
-  if (head.exitCode !== 0 || sha === '') return { line: `no head read in ${dir || 'the session\'s directory'}: ${head.stderr.trim()}`, ok: false }
+// The head github's answer says the gate's record is written at: the directory of its path line
+// (`<records>/<owner>/<name>/<head>/<file>.json`, core's pr-record.ts), or null when the line names none.
+function recordHead(gate: string): string | null {
+  return /^\/.*\/([0-9a-f]{40})\/[^/]+\.json$/.exec(gate.split('\n')[0] ?? '')?.[1] ?? null
+}
+
+// Level 1 written into the row, at the head the gate's record was just written at: a checkout removed
+// since (a closed review session's) loses no row. A record line that names no head leaves the checkout's.
+// The record script's line, or why not.
+async function writeRow($: Held, input: Record<string, unknown>, target: RowTarget, call: Record<string, unknown>, gate: string): Promise<{ line: string; ok: boolean }> {
+  let sha = recordHead(gate) ?? ''
+  if (sha === '') {
+    const dir = text(input['dir'])
+    const head = await $.process.run(['git', 'rev-parse', 'HEAD'], { ...(dir ? { cwd: dir } : {}), timeoutMs: ROW_RUN_MS })
+    sha = head.stdout.trim()
+    if (head.exitCode !== 0 || sha === '') return { line: `no head read in ${dir || 'the session\'s directory'}: ${head.stderr.trim()}`, ok: false }
+  }
   // What the record script reads of the session's environment: its owner, its registry, its state.
   const read: Record<string, string | undefined> = {
     PATH: await $.env.get('PATH'),
@@ -440,7 +451,7 @@ export function register(on: On<Held>): void {
     // Level 1 after the count, so its rounds include this one. The gate's record is written: a row that
     // fails is a warning on a success, never an error, so the audit trail keeps the verdict
     // (audit-events.ts answerText) and nobody writes the record twice.
-    const row = await writeRow($, e, target, call).catch((err: unknown) => ({ line: messageOf(err), ok: false }))
+    const row = await writeRow($, e, target, call, written.result).catch((err: unknown) => ({ line: messageOf(err), ok: false }))
     if (row.ok) return said(answerLines(answer.result, counted, row.line))
     return said(`${answerLines(answer.result, counted, null)}\nWARNING: the gate's record is written, the row is not: write it with dispatch-record.sh verdict, never this tool again: ${row.line}`)
   }).catch(async ($, e, next) => {

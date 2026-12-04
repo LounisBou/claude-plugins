@@ -531,6 +531,23 @@ test('a head that cannot be read writes no row, a warning on the verdict\'s succ
   expect(fx.runs.filter((r) => r.argv[2] === 'verdict')).toEqual([])
 })
 
+test('a verdict whose checkout is gone writes the row at the head the gate\'s record was written at', async () => {
+  const fx = rowFake()
+  const head = 'fedcba9876543210fedcba9876543210fedcba98'
+  const gate = `/cfg/pr-records/acme/thing/${head}/review.20261204T090324Z.orchestrator.json\ngithub: Ready`
+  fx.dollar.tool.call = async () => ({ result: gate })
+  // The review session's checkout was removed with it: nothing starts there.
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
+    if (init?.cwd === '/work/gone') throw new Error('$.process.run(git) failed to start: ENOENT: no such file or directory, posix_spawn \'git\'')
+    return run(argv, init)
+  }
+  const out = await handler()(fx.dollar, { ...FAILED, dir: '/work/gone', record: '/b/record.jsonl', row: 4 })
+  const argv = fx.runs.find((r) => r.argv[2] === 'verdict')?.argv ?? []
+  expect(argv.slice(argv.indexOf('--head'), argv.indexOf('--head') + 2)).toEqual(['--head', head])
+  expect(out).toEqual({ result: `${gate} · row 4: fail\n${ROUNDS}` })
+})
+
 test('a row run that throws is a warning on the verdict\'s success', async () => {
   const fx = rowFake()
   fx.dollar.process.run = async (argv: readonly string[]) => {
