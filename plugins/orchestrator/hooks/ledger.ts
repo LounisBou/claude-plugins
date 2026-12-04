@@ -1068,9 +1068,10 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     if (act.kind === 'refused') toldClosedRows.add(toldKey)
     lines.push(said)
   }
-  // The agent a red or a conflict is for: one of the line still running, the one put on it last first, never a review session, which reads only.
+  // The agent a red or a conflict is for: one of the line still running, the one put on it last first, never a review session, which reads only,
+  // nor the orchestrator itself, named on the line of a pull request it opened.
   const workerOf = async (line: LedgerLine | undefined, pr: number): Promise<string | undefined> => {
-    const running = line === undefined ? [] : agentsOf(line).filter(name => reading.live.has(name))
+    const running = line === undefined ? [] : agentsOf(line).filter(name => reading.live.has(name) && !isOrchestrator(name))
     if (running.length === 0) return undefined
     const reviewers = new Set((await reviewersOf($, pr)).map(one => one.agent))
     return running.find(name => !reviewers.has(name))
