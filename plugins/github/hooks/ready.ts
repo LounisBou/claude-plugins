@@ -49,6 +49,8 @@ export type Gate = {
   draft: boolean
   head: string
   labels: string[]
+  // Whether its author is the account that reads; absent when either cannot be read.
+  mine?: boolean
   // The pull request's commit count at this head.
   commits?: number
   // GitHub's mergeability of the head against its base: false or dirty when it conflicts, null while GitHub computes it.

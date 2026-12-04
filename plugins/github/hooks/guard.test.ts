@@ -116,6 +116,8 @@ type World = {
   unlistable?: string
   // Whether pr-gate reads the pull request stacked (on feat-a); omitted, it says nothing of it.
   stacked?: boolean
+  // What pr-gate says of the author being the account that reads; omitted, it is; null, the engine could not read it.
+  mine?: boolean | null
   // What light_ci.py answers; with a result, it writes a tests record of that result at the head, by light-ci.
   lightCi?: { exitCode: number; stdout: string; stderr: string; result?: string }
   // What engine/forge_status.py answers on stderr when it fails; omitted, it posts.
@@ -172,6 +174,7 @@ function gateOf(w: World, pull?: Pull) {
     ...(w.mergeable === undefined ? {} : { mergeable: w.mergeable }),
     ...(w.mergeable_state === undefined ? {} : { mergeable_state: w.mergeable_state }),
     ci: { result: 'SUCCESS', failed: [], running: 0, skipped: [], total: 1, ...(w.ci ?? {}) },
+    ...(w.mine === null ? {} : { mine: w.mine ?? true }),
   }
 }
 
@@ -2663,6 +2666,46 @@ test('a read of a Ready pull request whose CI turned red puts Not Ready back', a
   expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'not-ready' }]])
 })
 
+// ---- a pull request that is not the account's own ----
+
+const unasked = (seen: Seen) => commands(seen).filter((c) => c === 'pr-readiness' || c === 'pr-ready')
+
+for (const [whose, mine] of [['of another author', false], ['whose author or account is unread', null]] as const) {
+  for (const [path, w, call] of [
+    ['a pr-gate read of a draft awaiting its CI', { labels: [], ci: { result: 'PENDING', skipped: ['test'] } }, gh('pr-gate', { pr: 12 })],
+    ['a pr-checks read of a Ready one whose CI failed', { labels: ['Ready'], ci: { result: 'FAILURE', failed: ['lint'] } }, gh('pr-checks', { pr: 12 })],
+    ['a record that completes the proofs', { git: CLEAN }, e2eCall],
+    ['a merge refused on a Ready one', { ...REVIEW_FAILED, labels: ['Ready'], autoMerge: ['acme/thing'] }, gh('pr-merge', { pr: 12 })],
+  ] as const) {
+    test('a pull request ' + whose + ' gets no label and no undraft from ' + path, async ($, on) => {
+      const seen = await world($, on, { ...(w as World), mine })
+      await $.tool.call(call)
+      expect(unasked(seen)).toEqual([])
+    })
+  }
+}
+
+test('on a pull request of another author a merge puts no Ready, and the label a session asks for is written', async ($, on) => {
+  const seen = await world($, on, { mine: false, autoMerge: ['acme/thing'] })
+  await $.tool.call(gh('pr-merge', { pr: 12 }))
+  expect(commands(seen)).toContain('pr-merge')
+  expect(unasked(seen)).toEqual([])
+  await $.tool.call(gh('pr-readiness', { pr: 12, state: 'not-ready' }))
+  await $.tool.call(gh('label-add', { pr: 12, names: ['bug'] }))
+  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'not-ready' }]])
+  expect(commands(seen)).toContain('label-add')
+})
+
+test('the label left unwritten while the account was unread is written at the next read that names it', async ($, on) => {
+  const w: World = { mine: null }
+  const seen = await world($, on, w)
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([])
+  w.mine = true
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'ready' }]])
+})
+
 // ---- the gate takes a draft out of draft for its CI ----
 
 test('a read of a draft with every record at its head and its CI not run takes it out of draft for the CI, still Not Ready', async ($, on) => {
@@ -2937,7 +2980,7 @@ test('records that cannot be listed are an unverified readiness to the guard', a
 })
 
 test('a head with no records directory holds none: a Ready pull request goes back to Not Ready', async ($, on) => {
-  const gate = { repo: 'acme/thing', pr: 12, state: 'open', draft: true, head: MOVED, labels: ['Ready'],
+  const gate = { repo: 'acme/thing', pr: 12, state: 'open', draft: true, head: MOVED, labels: ['Ready'], mine: true,
     ci: { result: 'SUCCESS', failed: [], running: 0, skipped: [], total: 1 } }
   const seen = await world($, on, { gate })
   await $.tool.call(gh('pr-gate', { pr: 12 }))

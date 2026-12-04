@@ -1347,6 +1347,10 @@ async function refreshReading($: Mod, repo: string, pr: number, followed: Follow
   }
 }
 
+// Whether the module may write on a pull request unasked: the account's own only, an unread author or account being
+// another's. The reconciler's (watch) are its own already, by its listing (listRepo).
+const ownedBy = (gate: Gate, watch?: Watch): boolean => watch !== undefined || gate.mine === true
+
 // Pull requests (repo#pr@head) taken out of draft for their CI by this instance: a head the operator put back to draft is not taken out again.
 const undraftedForCi = new Set<string>()
 
@@ -1354,7 +1358,7 @@ const undraftedForCi = new Set<string>()
 // repository: no session has to know the undraft or ask for it. What else it misses is the ready guard's, so a draft missing a record stays one.
 async function undraftForCi($: Mod, repo: string, pr: number, followed: Followed, watch?: Watch): Promise<Followed> {
   const { gate, missing } = followed
-  if (!gate || !missing || !(followed.draft ?? gate.draft) || gate.state !== 'open' || !ciOnlyMissing(missing)) return followed
+  if (!gate || !missing || !ownedBy(gate, watch) || !(followed.draft ?? gate.draft) || gate.state !== 'open' || !ciOnlyMissing(missing)) return followed
   // A draft carrying neither label is read as Not Ready: leaving draft for its CI puts it on.
   const labels = followed.labels ?? gate.labels
   const labelled = labels.some((label) => [READY, NOT_READY].includes(label.toLowerCase()))
@@ -1429,6 +1433,7 @@ async function readGate($: Mod, repo: string, pr: number, known?: Gate, always =
     if (ceiling !== undefined && foreignGivenUp(seen, move, listedAt, ceiling)) note($, gateHeldGivenUpLine(repo, pr, gate.head, FOREIGN_CEILING_MS / 60_000), watch ? 'debug' : 'transcript')
   }
   if (watch && (await watch.flap(gate, move))) return { missing, gate }
+  if (!ownedBy(gate, watch)) return { missing, gate }
   let now: HeadRead
   try {
     now = parseHeadRead(await runGh($, 'pr-gate', { pr, 'head-only': true }, repo))
@@ -2245,7 +2250,7 @@ async function heldNotReady($: Mod, name: string, repo: string, pr: number, r: R
   const gate = r.gate
   if (!gate) throw new Error('the gate of ' + repo + '#' + pr + ' was not read')
   let labels = gate.labels
-  if (carriesReady(gate)) {
+  if (carriesReady(gate) && ownedBy(gate)) {
     try {
       await labelNotReady($, repo, pr, gate.head)
       labels = [...labels.filter((label) => ![READY, NOT_READY].includes(label.toLowerCase())), 'Not Ready']

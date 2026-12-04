@@ -213,7 +213,7 @@ function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string
     }
     if (command === 'pr-gate' && pull) {
       return done(JSON.stringify({
-        repo: 'acme/app', pr: pull.number, state: 'open', draft: pull.draft, head: pull.head, labels: pull.labels, commits: 1, base: pull.base, stacked: false,
+        repo: 'acme/app', pr: pull.number, state: 'open', draft: pull.draft, head: pull.head, labels: pull.labels, commits: 1, base: pull.base, stacked: false, mine: (pull.author ?? 'operator') === state.viewer,
         ...mergeableOf(pull.mergeable),
         ci: pull.ci ?? { result: pull.rollup === 'SUCCESS' ? 'SUCCESS' : 'PENDING', failed: [], running: pull.rollup === 'SUCCESS' ? 0 : 1, skipped: [], total: 1, checks: [{ name: 'ci', bucket: 'pass' }] },
       }))
