@@ -260,6 +260,17 @@ async function transcriptPathOf($: Held, sessionId: string): Promise<string> {
   return ''
 }
 
+// Whether a chain marks this tty's agent resident (`spawn --resident`): it stays up between its own background commands.
+async function isResident($: Held, tty: string | null): Promise<boolean> {
+  const dir = `${await dataDir($)}/chains`
+  for (const entry of await $.fs.list(dir).catch(() => [])) {
+    if (!entry.name.endsWith('.jsonl')) continue
+    const text = await $.fs.read(`${dir}/${entry.name}`).catch(() => '')
+    if (parseChain(String(text)).some(agent => agent.resident && agent.tty === tty)) return true
+  }
+  return false
+}
+
 // The bound of the comparison of two installed commits.
 const RUNTIME_DIFF_MS = 5000
 // The bound of the home servers' reload: one tmux round trip per server.
@@ -348,7 +359,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         const found = await transcriptPathOf($, sessionId)
         if (found) tick.memo.transcript = found
       }
-      const { name } = await readName($, tick.memo.transcript ?? '', sessionId)
+      const { name, tty } = await readName($, tick.memo.transcript ?? '', sessionId)
       const role = roleOf(name)
       if (!role) return answer()                       // a session never spoken to
       // The auditor's and the coordinator's lines name a file: the plugin's own
@@ -368,8 +379,9 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // once per commit, and has the home servers read its conf; an orchestrator only once its
       // generation has lived. A commit a reload was already asked for, by a module since replaced,
       // is told instead: asked again, it would be asked at every turn. A worker ends at its merge
-      // and keeps its version.
-      if (role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(reading, Date.now()))) {
+      // and keeps its version, unless it was spawned resident: it ends at none.
+      if (role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(reading, Date.now()))
+        || (role === 'worker' && await isResident($, tty))) {
         const newer = await newerInstalled($.plugin.root, (path: string) => $.fs.read(path), tick.memo.toldCommit, Date.now(), tick.memo.announced)
         if (newer && await changesRuntime($, newer)) {
           tick.memo.announced = true

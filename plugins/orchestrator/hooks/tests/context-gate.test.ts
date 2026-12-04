@@ -89,6 +89,8 @@ type Setup = {
   hold?: string
   // The commit a module of the session, since replaced, already asked a reload for.
   asked?: string
+  // The one chain on the disk, as the launcher writes it.
+  chain?: string
 }
 
 function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: string[][]; commands: string[] } {
@@ -99,6 +101,7 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
   const ran: string[][] = []
   const env: Record<string, string> = { HOME, ORCHESTRATOR_HOST_CLI: '/usr/local/bin/host', ...(setup.env ?? {}) }
   const succession = `${HOME}/.claude/claude-orchestrator/succession`
+  const chains = `${HOME}/.claude/claude-orchestrator/chains`
   const dollar = hostOf({
     session: {
       id: async () => {
@@ -118,6 +121,7 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
         }
         if (p === '/cfg/deploys/lounisbou/installed.json' && setup.installed !== undefined) return setup.installed
         if (p.includes('/store/reloads/') && setup.asked !== undefined) return `${setup.asked}\n`
+        if (p === `${chains}/ttys009.jsonl` && setup.chain !== undefined) return setup.chain
         if (p === `${succession}/Orch: belt.hold.json` && setup.hold !== undefined) return JSON.stringify({ v: 1, words: setup.hold, at: 'T' })
         throw new Error(`unread: ${p}`)
       },
@@ -133,7 +137,9 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
           ? [{ name: '-a-project', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }]
           : p === succession && setup.hold !== undefined
             ? [{ name: 'Orch: belt.hold.json', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }]
-            : []
+            : p === chains && setup.chain !== undefined
+              ? [{ name: 'ttys009.jsonl', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }]
+              : []
       ),
       exists: async (p: string) => p === TRANSCRIPT && setup.transcript !== undefined,
     },
@@ -356,6 +362,18 @@ test("a newer installed commit is loaded by a reload asked at the turn's end, on
     await complete(handlers, dollar)
     expect(commands).toEqual(['reload-plugins'])
     expect(written.some(line => line.includes(`reload asked: commit ${INSTALLED.slice(0, 7)} of the plugins is installed and this session runs ${RUNNING.slice(0, 7)}`))).toBe(true)
+  }
+})
+
+// The bugs-bot agent is a worker by its name and ends at no merge: spawned --resident, its chain entry says so.
+test('a worker spawned resident is reloaded at its turn end as a newer commit is installed, any other worker is not', async () => {
+  const entry = (resident: boolean) => `{"tab_id": "9", "tty": "/dev/ttys001", "owner": "S-LAUNCHER"${resident ? ', "resident": true' : ''}}\n`
+  for (const [chain, asked] of [[entry(true), ['reload-plugins']], [entry(false), []]] as const) {
+    const { dollar, commands } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Agent: Demo Bugs', chain })
+    const handlers = mounted()
+    await submit(handlers, dollar, { text: 'the wait ended', origin: { kind: 'task-notification' } })
+    await complete(handlers, dollar)
+    expect(commands).toEqual([...asked])
   }
 })
 
