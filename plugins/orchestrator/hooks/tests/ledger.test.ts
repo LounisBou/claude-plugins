@@ -1810,6 +1810,20 @@ test('while a review runs, a failed check and a conflict name the implementer, n
     .toEqual("[module] acme/app#17 CI en échec à aaaaaaa : lint ; personne n'y travaille, mets-y un worker.")
 })
 
+test('a failed check and a conflict on a pull request the orchestrator opened name no worker: its own session is none', async () => {
+  const own = (forge: object) => fake({
+    session: 's-orch', reportsTo: null, gate: { 17: gateJson('FAILURE', AT_A, ['lint']) }, launcher: `w1/t1 | /dev/ttys023 | ✳ ${ORCH} | ${ORCH}`,
+    rows: { [RECORD]: `${ledgerLine(17, 'working', { agent: ORCH })}\n` },
+    forge: { 'acme/app': JSON.stringify([{ number: 17, createdAt: '2026-11-15T06:00:00Z', sha: AT_A, draft: false, ...forge }]) },
+  })
+  const red = "[module] acme/app#17 CI en échec à aaaaaaa : lint ; personne n'y travaille, mets-y un worker."
+  const lines = [
+    ...(await prWake(own({ mergeable: 'MERGEABLE' }).dollar, new Set(), T0)).lines,
+    ...(await prWake(own({ mergeable: 'CONFLICTING', baseSha: 'c'.repeat(40) }).dollar, new Set(), T0)).lines,
+  ]
+  expect(lines).toEqual([red, '[module] acme/app#17 is conflicting with its base main: no worker on it, put one to rebase it (references/rebase.md).', red])
+})
+
 // The verdict recorded: the module owes the close (review-close.ts), its cost on row 4 of the record.
 const owe = (world: ReturnType<typeof fake>, session = 's-orch') => oweRound(world.dollar, { session, pr: 17, round: async () => ({ repo: 'acme/app', head: HEAD17 }), cost: { record: RECORD, row: 4 } })
 const reviewWorld = (over: Over = {}, status: 'idle' | 'busy' = 'idle') => fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${rowOf(4, 'open', { label: 'P17 acme/app#17' })}\n`, ...reviewSession(status) }, forge: { 'acme/app': '[]' }, launcher: REVIEW_TAB, ...over })
