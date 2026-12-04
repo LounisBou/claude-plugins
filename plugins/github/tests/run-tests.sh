@@ -2667,6 +2667,23 @@ check "pr-status under a --format answers the full pull request to that format" 
 
 check "pr-gate reads a pull request with no base as not stacked" "False" \
   "$(gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["stacked"])')"
+# Whose pull request it is: its author against the token's account, asked once per token and kept as the login alone.
+gate8 mine "${PULL8%\}},\"user\":{\"login\":\"operator\"}}" '{"statuses":[]}' '{"check_runs":[]}'
+MINEHOME="$WORK/home-mine"
+mine8() {
+  env HOME="$MINEHOME" GH_FIXTURES="$F8" GH_TOKEN="${1:-first-token}" GH_REPO=acme/thing python3 "$GHDIR/gh.py" pr-gate 12 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin).get("mine", "absent"))'
+}
+asked8() { grep -c '"path": "/user"' "$F8/sent.jsonl"; }
+printf '%s' '{"__status":401,"message":"Bad credentials"}' > "$F8/GET_user.json"
+UNREAD8=$(mine8)
+printf '%s' '{"login":"operator","email":"op@example.org"}' > "$F8/GET_user.json"
+READ8="$(mine8)|$(mine8)|$(asked8)"
+check "pr-gate says nothing of the owner while the account cannot be read, and reads it again, once" "absent|True|True|2" "$UNREAD8|$READ8"
+check "the account is kept as its login alone, no token written" "operator|0" \
+  "$(cat "$MINEHOME"/.claude/plugins/data/github-lounisbou/rest-cache/*.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["body"])')|$(grep -r first-token "$MINEHOME" | grep -c .)"
+printf '%s' '{"login":"colleague"}' > "$F8/GET_user.json"
+check "another token's account is asked again, and the pull request is not its own" "False|3" "$(mine8 second-token)|$(asked8)"
 gate8 conflict '{"number":12,"state":"open","draft":false,"commits":3,"mergeable":false,"mergeable_state":"dirty","head":{"sha":"'$GATEHEAD'","ref":"feat"},"labels":[]}' '{"statuses":[]}' '{"check_runs":[]}'
 check "pr-gate answers the head's mergeability and its state, read with the pull request" \
   "False dirty" \

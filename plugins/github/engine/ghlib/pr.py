@@ -12,7 +12,7 @@ import sys
 import time
 from urllib.parse import quote
 
-from . import bodies, errors, fmt, forge, http, meta, related, repo, stack, writing
+from . import bodies, cache, errors, fmt, forge, http, meta, related, repo, stack, writing
 
 
 def _current_branch():
@@ -611,6 +611,24 @@ def _light_changed(owner, name, pull):
     return counted
 
 
+def _viewer():
+    """The login of the token's account, "" when it cannot be read. Asked once per token and kept in rest-cache
+    under the /user URL and the token's digest: the login alone, a failed read not at all."""
+    key = "%s/user#%s" % (http.API, hashlib.sha256(http.token().encode()).hexdigest())
+    entry = cache.get(key)
+    if entry:
+        return entry["body"]
+    try:
+        login = (http.rest("GET", "/user") or {}).get("login") or ""
+        if login:
+            cache.put(key, None, login)
+    except (errors.GhError, OSError) as exc:
+        why = exc.message if isinstance(exc, errors.GhError) else exc
+        print("error: cannot read the token's account: %s" % why, file=sys.stderr)
+        return ""
+    return login
+
+
 def pr_gate(args):
     owner, name = repo.owner_repo()
     try:
@@ -646,6 +664,11 @@ def pr_gate(args):
     changed = _light_changed(owner, name, pull)
     if changed is not None:
         gate["changed"] = changed
+    # Whether the pull request is the reader's own, which the module's unasked writes need: absent when unread.
+    author = (pull.get("user") or {}).get("login")
+    viewer = _viewer() if author else ""
+    if viewer:
+        gate["mine"] = author == viewer
     # GitHub's mergeability of the head against its base, as the pull request answers it: null while GitHub computes it.
     # Carried only when the answer holds the field, so an answer without it is not read as still computing.
     for key in ("mergeable", "mergeable_state"):

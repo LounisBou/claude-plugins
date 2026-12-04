@@ -27,7 +27,7 @@ below, and the `args` object holds the subcommand's arguments.
 | `pr-panel` | `[--reconcile]` | The open PRs, newest first (at most 100), for the `/prs` pane, in one GraphQL query: `[{"number", "title", "url", "draft", "comments", "ci", "failed"}]`, `ci` (`SUCCESS`, `FAILURE`, `PENDING`, `?`) from the head's status check rollup, not the gate's reading. `--reconcile`: the reconciler's, `{"viewer", "rows", "rate"}` |
 | `pr-status` | `<pr>` | Five lines (`pr-summary`): state, mergeable, head, labels, checks. `--json` or a `--format`: the full pull request |
 | `pr-checks` | `<pr>` | Verdict, counts, failed and skipped names (`checks-summary`); `--json`: commit status and check runs |
-| `pr-gate` | `<pr> [--head-only]` | `{"repo", "pr", "state", "draft", "head", "labels", "commits", "changed", "mergeable", "mergeable_state" (`null` while computed), "ci": {"result", "failed", "running", "skipped", "total", "checks"}}`, the reads the ready guard decides on (below). `--head-only`: the first six fields, one read |
+| `pr-gate` | `<pr> [--head-only]` | `{"repo", "pr", "state", "draft", "head", "labels", "commits", "changed", "mergeable", "mergeable_state" (`null` while computed), "mine" (own PR), "ci": {"result", "failed", "running", "skipped", "total", "checks"}}`, the reads the ready guard decides on (below). `--head-only`: the first six fields, one read |
 | `pr-fingerprint` | `<pr> <head> [--count K] [--merges]` | `{"head", "commits", "fingerprint"}` of the PR's K (default: all) commits ending at that head, by first parents, no merge; `--merges` adds `diff` (the PR's diff and its file modes), alone at a merge |
 | `pr-diff` | `<pr>` | Unified diff as plain text |
 | `pr-files` | `<pr>` | Totals, a line per changed path (`files-summary`); `--json`: with the patches, paginated |
@@ -280,11 +280,10 @@ question, naming what is missing. Refused too: a shell merge or undraft naming n
 (`-F query=@file`, `--input`, a shell expansion), `gh.py --stdin-json` from Bash. A `Ready` put by
 `label-add` or the shell is no act.
 
-**The gate puts `Ready`.** After a record is written, or a `pr-gate` or `pr-checks` read through
+**The gate puts `Ready`**, unasked writes only on a `mine` PR. After a record is written, or a `pr-gate` or `pr-checks` read through
 the tool, the module rereads readiness at the open PR's head just before writing and
 puts `Ready` when nothing is missing, `Not Ready` back otherwise. A head in conflict with its base is missing (`conflict with base`); on the Ready path so is an
-unknown mergeability, read again by the next gate. It never touches the draft state:
-a PR out of draft, for its CI or by the operator, stays out.
+unknown mergeability, read again by the next gate. It never redrafts a PR.
 
 A PR carrying `Not Ready` with no passed check at its head leaves draft for its CI, still `Not Ready`: by the gate at its read when only CI is
 missing and no check ran or every failure is the draft's own (`ci.draft_failed`), else unasked by `pr-ready --for-ci` or `gh pr ready`. Back to draft (`pr-draft`, `gh pr ready
