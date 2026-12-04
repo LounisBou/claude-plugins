@@ -85,6 +85,23 @@ test('of two sessions taking the lease, one holds it; the other takes it once it
   expect(parseLease(first)).toEqual({ v: 1, holder: 's1', until: T0 + LEASE_MS, counts: COUNTS })
 })
 
+test('a running lease of another commit, or of none, goes to the session of the installed commit alone', () => {
+  const installed = { commit: 'b'.repeat(40), installed: true }
+  const stale = { commit: 'a'.repeat(40), installed: false }
+  // Code from before the lease carried a commit, then a session whose commit another was installed over.
+  for (const held of [takenLease(undefined, 's1', T0, COUNTS), takenLease(undefined, 's1', T0, COUNTS, stale)]) {
+    expect(leaseOf(parseLease(held), 's2', T0 + 1000, stale)).toBe('other')
+    expect(takenLease(held, 's2', T0 + 1000, COUNTS, stale)).toBeUndefined()
+    expect(leaseOf(parseLease(held), 's2', T0 + 1000, installed)).toBe('free')
+    expect(parseLease(takenLease(held, 's2', T0 + 1000, COUNTS, installed))).toEqual({ v: 1, holder: 's2', until: T0 + 1000 + LEASE_MS, counts: COUNTS, commit: installed.commit })
+  }
+  // Never back, and not between two sessions of the installed commit.
+  const taken = takenLease(undefined, 's2', T0, COUNTS, installed)
+  expect(takenLease(taken, 's1', T0 + 1000, COUNTS)).toBeUndefined()
+  expect(takenLease(taken, 's1', T0 + 1000, COUNTS, stale)).toBeUndefined()
+  expect(takenLease(taken, 's3', T0 + 1000, COUNTS, installed)).toBeUndefined()
+})
+
 test('the holder renews its lease only when it runs low; a lease that does not parse is free', () => {
   const lease = parseLease(takenLease(undefined, 's1', T0, COUNTS))
   expect(leaseDue(lease, 's1', T0 + TICK_MS)).toBe(false)

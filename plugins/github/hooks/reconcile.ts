@@ -144,8 +144,10 @@ export function reconciledRepos(records: ReadonlyArray<{ repo: string; mtimeMs: 
 
 /** What the reconciler counted since it took the lease: its beats, its listings (one GitHub call each), its gates, and its statuses posted (one call each). */
 export type Counts = { since: string; ticks: number; listings: number; gates: number; moves: number; posts?: number }
-/** The machine's lease: who reconciles, until when (ms), and what it counted. */
-export type Lease = { v: number; holder: string; until: number; counts?: Counts }
+/** The machine's lease: who reconciles, until when (ms), what it counted, and the deployed commit its holder runs. */
+export type Lease = { v: number; holder: string; until: number; counts?: Counts; commit?: string }
+/** The deployed commit a session runs, and whether it is the installed one. */
+export type Runs = { commit: string; installed: boolean }
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
 
@@ -162,18 +164,23 @@ export function parseLease(text: string | undefined): Lease | undefined {
   const counts = isRecord(c) && isText(c['since']) && isCount(c['ticks']) && isCount(c['listings']) && isCount(c['gates']) && isCount(c['moves'])
     ? { since: c['since'], ticks: c['ticks'], listings: c['listings'], gates: c['gates'], moves: c['moves'], ...(isCount(c['posts']) ? { posts: c['posts'] } : {}) }
     : undefined
-  return { v: LEASE_VERSION, holder: raw['holder'], until: raw['until'], ...(counts ? { counts } : {}) }
+  return { v: LEASE_VERSION, holder: raw['holder'], until: raw['until'], ...(counts ? { counts } : {}), ...(isText(raw['commit']) ? { commit: raw['commit'] } : {}) }
 }
 
-/** Whose the lease is at `now`: this reconciler's, another's still running, or nobody's (none, unreadable or run out). */
-export function leaseOf(lease: Lease | undefined, me: string, now: number): 'mine' | 'other' | 'free' {
+/**
+ * Whose the lease is at `now`: this reconciler's, another's still running, or nobody's (none, unreadable or run out). To a
+ * session of the installed commit, another's of another commit, or of none, is nobody's: a session never reloaded would
+ * renew it for as long as it lives. Never the reverse, and not between two sessions of the installed commit.
+ */
+export function leaseOf(lease: Lease | undefined, me: string, now: number, runs?: Runs): 'mine' | 'other' | 'free' {
   if (!lease || !(now < lease.until)) return 'free'
-  return lease.holder === me ? 'mine' : 'other'
+  if (lease.holder === me) return 'mine'
+  return runs?.installed && lease.commit !== runs.commit ? 'free' : 'other'
 }
 
 /** Whether this reconciler must write the lease at `now`: it is free, or its own runs out within LEASE_RENEW_MS. */
-export function leaseDue(lease: Lease | undefined, me: string, now: number): boolean {
-  const whose = leaseOf(lease, me, now)
+export function leaseDue(lease: Lease | undefined, me: string, now: number, runs?: Runs): boolean {
+  const whose = leaseOf(lease, me, now, runs)
   return whose === 'free' || (whose === 'mine' && lease !== undefined && lease.until - now < LEASE_RENEW_MS)
 }
 
@@ -181,9 +188,9 @@ export function leaseDue(lease: Lease | undefined, me: string, now: number): boo
  * The lease's text once `me` takes or renews it at `now`, read under the lease's lock; undefined, nothing written,
  * when another holds it still: of two sessions taking it at once, the second reads the first's and stands aside.
  */
-export function takenLease(current: string | undefined, me: string, now: number, counts: Counts): string | undefined {
-  if (leaseOf(parseLease(current), me, now) === 'other') return undefined
-  return JSON.stringify({ v: LEASE_VERSION, holder: me, until: now + LEASE_MS, counts }) + '\n'
+export function takenLease(current: string | undefined, me: string, now: number, counts: Counts, runs?: Runs): string | undefined {
+  if (leaseOf(parseLease(current), me, now, runs) === 'other') return undefined
+  return JSON.stringify({ v: LEASE_VERSION, holder: me, until: now + LEASE_MS, counts, commit: runs?.commit }) + '\n'
 }
 
 /** The label a gate puts. */
