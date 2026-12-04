@@ -206,6 +206,7 @@ function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string
       if (state.panelFails !== undefined && (state.panelFailsRepo === undefined || state.panelFailsRepo === request['repo'])) return done('', 1, state.panelFails)
       return done(JSON.stringify({ rows: (request['repo'] === 'acme/other' ? state.otherPulls : state.pulls).map((p) => ({ author: 'operator', ...p })), ...(state.archived && request['repo'] === 'acme/app' ? { archived: true } : {}), viewer: state.viewer, rate: { remaining: state.remaining, resetAt: state.resetAt, cost: 1 } }))
     }
+    if (command === 'pr-get') return done(JSON.stringify(state.pulls.map((p) => ({ number: p.number, labels: p.labels.map((name) => ({ name })) }))))
     const pull = state.pulls.find((p) => p.number === Number(args['pr']))
     if (command === 'pr-gate' && state.gateFails) return done('', 1, state.gateError)
     if (command === 'pr-gate' && pull && args['head-only'] && state.headMoves) {
@@ -281,6 +282,17 @@ test('a base retargeted reads the gate again at the next listing', async ($, on)
   await clock.advance(IDLE_MAX_MS)
   await clock.settle()
   expect(count(state.runs, 'pr-gate')).toBe(2)
+})
+
+test('a Ready pull request of the account whose gate cannot be read after a push is left to the reconciler, which puts Not Ready at the pushed head', async ($, on) => {
+  on('tool.call', () => ({ result: 'ran' }))
+  const { clock, state } = await started($, on, { pulls: [{ number: 7, draft: false, head: HEAD, base: 'main', labels: ['Ready'], rollup: 'SUCCESS' }] })
+  state.gateFails = true
+  await $.tool.call({ tool: 'Bash', command: 'git push https://github.com/acme/app.git feat' })
+  expect(state.labelled).toEqual([])
+  state.gateFails = false
+  await beat(clock)
+  expect(state.labelled).toEqual(['7 not-ready'])
 })
 
 // The review and E2E records passing at HEAD, so that the pull request is ready on its records alone.

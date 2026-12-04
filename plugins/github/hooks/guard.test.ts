@@ -1278,6 +1278,7 @@ test('a push by URL reads the repository and the branch from the command', async
   await $.tool.call(bash('git push https://github.com/o/r.git HEAD:feat'))
   expect(seen.runs.filter((r) => r.command).map((r) => [r.command, r.repo, r.args])).toEqual([
     ['pr-get', 'o/r', { branch: 'feat' }],
+    ['pr-gate', 'o/r', { pr: 4 }],
     ['pr-readiness', 'o/r', { pr: 4, state: 'not-ready' }],
   ])
 })
@@ -2676,6 +2677,7 @@ for (const [whose, mine] of [['of another author', false], ['whose author or acc
     ['a pr-checks read of a Ready one whose CI failed', { labels: ['Ready'], ci: { result: 'FAILURE', failed: ['lint'] } }, gh('pr-checks', { pr: 12 })],
     ['a record that completes the proofs', { git: CLEAN }, e2eCall],
     ['a merge refused on a Ready one', { ...REVIEW_FAILED, labels: ['Ready'], autoMerge: ['acme/thing'] }, gh('pr-merge', { pr: 12 })],
+    ['a push to the branch of a Ready one', { pulls: { feat: [{ number: 12, labels: [{ name: 'Ready' }] }] } }, bash('git push https://github.com/acme/thing.git feat')],
   ] as const) {
     test('a pull request ' + whose + ' gets no label and no undraft from ' + path, async ($, on) => {
       const seen = await world($, on, { ...(w as World), mine })
