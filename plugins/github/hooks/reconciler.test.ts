@@ -27,6 +27,8 @@ type Pull = {
   // The gate's CI answer, in place of the one the rollup gives.
   ci?: Record<string, unknown>
   commits?: number
+  // The login the listing names as its author; the account that reads, unless said.
+  author?: string
 }
 
 // The gate's answer for a listed mergeability: pr-gate reads REST's mergeable and mergeable_state, null while computed.
@@ -38,8 +40,8 @@ const mergeableOf = (mergeable: string | undefined): Record<string, unknown> => 
 
 // The machine and GitHub as the reconciler sees them: files by path with their mtimes, the open pull requests of
 // acme/app, the quota the listing reports, every engine run by its subcommand and every line the module said.
-// `gateFails` makes the gate fail; `panelFails` makes the listing fail with that text on stderr. With `viewer`, the listing
-// names the account that reads; `posted` and `copied` are the statuses posted and the records copied from the forge.
+// `gateFails` makes the gate fail; `panelFails` makes the listing fail with that text on stderr. The listing names `viewer`,
+// 'operator' unless said, as the account that reads; `posted` and `copied` are the statuses posted and the records copied from the forge.
 function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string>; remaining?: number; resetAt?: string; viewer?: string; other?: Pull[] } = {}) {
   const files = new Map<string, { text: string; mtime: number }>()
   const dirs = new Map<string, number>()
@@ -52,6 +54,7 @@ function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string
   if (over.other) put(RECORDS + '/acme/other/' + OTHER + '/review.x.json', '{}', T0 - 24 * 3600 * 1000)
   for (const [path, text] of Object.entries(over.files ?? {})) put(path, text)
   const state = {
+    viewer: over.viewer ?? 'operator',
     pulls: over.pulls ?? [{ number: 7, draft: false, head: HEAD, base: 'main', labels: [] as string[], rollup: 'SUCCESS' }],
     remaining: over.remaining ?? 4000, resetAt: over.resetAt ?? '2026-11-19T11:00:00Z',
     runs: [] as string[],
@@ -201,7 +204,7 @@ function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string
     if (command === 'pr-panel') {
       state.listedRepos.push(String(request['repo']))
       if (state.panelFails !== undefined && (state.panelFailsRepo === undefined || state.panelFailsRepo === request['repo'])) return done('', 1, state.panelFails)
-      return done(JSON.stringify({ rows: request['repo'] === 'acme/other' ? state.otherPulls : state.pulls, ...(state.archived && request['repo'] === 'acme/app' ? { archived: true } : {}), ...(over.viewer ? { viewer: over.viewer } : {}), rate: { remaining: state.remaining, resetAt: state.resetAt, cost: 1 } }))
+      return done(JSON.stringify({ rows: (request['repo'] === 'acme/other' ? state.otherPulls : state.pulls).map((p) => ({ author: 'operator', ...p })), ...(state.archived && request['repo'] === 'acme/app' ? { archived: true } : {}), viewer: state.viewer, rate: { remaining: state.remaining, resetAt: state.resetAt, cost: 1 } }))
     }
     const pull = state.pulls.find((p) => p.number === Number(args['pr']))
     if (command === 'pr-gate' && state.gateFails) return done('', 1, state.gateError)
@@ -411,6 +414,33 @@ test('a pull request no longer listed open loses its reading', async ($, on) => 
   state.pulls = []
   await beat(clock)
   expect(files.has(READING)).toBe(false)
+})
+
+test('a pull request of another author, or of none, gets no gate, label, undraft, post or reading', async ($, on) => {
+  const other = (number: number, author: string) => ({ number, draft: true, head: String(number).repeat(40), base: 'main', labels: [] as string[], rollup: 'SUCCESS', statuses: [] as Status[], author })
+  const own = { number: 7, draft: false, head: HEAD, base: 'main', labels: [] as string[], rollup: 'SUCCESS' }
+  const plan = (pr: number) => JSON.stringify({ v: 1, repo: 'acme/app', pr, e2e: { need: 'required', reason: '' }, norms: { need: 'required', reason: '' }, review: { need: 'required', reason: '', max: 2 }, at: '2026-11-19T09:00:00Z' })
+  const reading = (pr: number) => CFG + '/pr-reconcile/acme/app/' + pr + '.json'
+  const kept = { [reading(8)]: '{}', '/data/github/check-plans/acme/app/8.json': plan(8) }
+  const { clock, state, files } = await started($, on, { pulls: [other(8, 'colleague'), other(9, ''), own], files: kept })
+  await beat(clock, 3)
+  expect(state.runs.filter((run) => run !== 'pr-panel')).toEqual(['pr-gate', 'pr-gate head', 'pr-readiness not-ready'])
+  expect(state.labelled).toEqual(['7 not-ready'])
+  expect(state.posted).toEqual([])
+  expect([files.has(reading(7)), files.has(reading(8)), files.has(reading(9))]).toEqual([true, false, false])
+})
+
+test('a listing that names no account writes nothing and removes no kept reading', async ($, on) => {
+  const { clock, state, files } = await started($, on)
+  await beat(clock)
+  const before = [files.get(READING)?.text, [...state.labelled]]
+  state.viewer = ''
+  const pull = state.pulls[0]
+  if (pull) pull.head = 'c'.repeat(40)
+  await beat(clock, 10)
+  expect(count(state.runs, 'pr-panel')).toBeGreaterThan(1)
+  expect(count(state.runs, 'pr-gate')).toBe(1)
+  expect([files.get(READING)?.text, state.labelled]).toEqual(before)
 })
 
 test('no more than GATES_PER_TICK gates are read at one beat, the others at the next', async ($, on) => {
@@ -786,7 +816,7 @@ test('a status another account posted is never copied', async ($, on) => {
 
 test('a listing that names no account copies nothing either way', async ($, on) => {
   const pulls = pullWith([status('readiness/review', 'success', 'v1 2026-11-19T09:00:00Z pass orchestrator')])
-  const { clock, state } = await started($, on, { pulls, files: { [RECORDS + '/acme/app/' + HEAD + '/review.a.json']: reviewAt('2026-11-19T08:00:00Z') } })
+  const { clock, state } = await started($, on, { pulls, files: { [RECORDS + '/acme/app/' + HEAD + '/review.a.json']: reviewAt('2026-11-19T08:00:00Z') }, viewer: '' })
   await beat(clock)
   expect([state.copied, state.posted]).toEqual([[], []])
 })
@@ -1274,7 +1304,7 @@ test('a post the forge refuses does not hold back the kept listing: what the for
 })
 
 test('a listing that names no account imports nothing: the kept listing is not renewed and the hold stays, past the ceiling', async ($, on) => {
-  const { clock, state, files } = await started($, on, { pulls: readyPull(['Not Ready']), files: passingRecords() })
+  const { clock, state, files } = await started($, on, { pulls: readyPull(['Not Ready']), files: passingRecords(), viewer: '' })
   await beat(clock, PUBLISH_WAIT_MS / TICK_MS + 3)
   expect(files.has(LISTED)).toBe(false)
   expect(files.get(FAILING)?.text).toMatch(/^\d+\n$/)

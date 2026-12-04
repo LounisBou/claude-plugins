@@ -1661,8 +1661,12 @@ async function listRepo($: Mod, rec: Reconciler, repo: string, now: number): Pro
     rec.outage = now - since >= OUTAGE_OVER_MS ? undefined : { ...rec.outage, answeringSince: since }
     if (!rec.outage) note($, 'github: GitHub answers again; listings resumed', shown ? 'transcript' : 'debug')
   }
-  const changed = JSON.stringify(before?.rows ?? null) !== JSON.stringify(listing.rows)
-  const schedule = nextListing(before?.schedule, now, changed, listing.rows, listing.rate)
+  // The reconciler acts unasked under the token's user: it keeps that user's pull requests only, one of no known author
+  // being another's. Whatever it does (copy, post, gate, label, undraft, reading), it does over these rows.
+  const { viewer } = listing
+  const rows = viewer ? listing.rows.filter((row) => row.author === viewer) : []
+  const changed = JSON.stringify(before?.rows ?? null) !== JSON.stringify(rows)
+  const schedule = nextListing(before?.schedule, now, changed, rows, listing.rate)
   // The quota is the account's: once low, no repository is listed and no gate read before its reset.
   if (listing.rate.remaining !== undefined && listing.rate.remaining < QUOTA_LOW) rec.quotaUntil = Math.max(rec.quotaUntil, schedule.nextAt)
   if (listing.archived) {
@@ -1671,8 +1675,10 @@ async function listRepo($: Mod, rec: Reconciler, repo: string, now: number): Pro
     sayOnce($, rec, 'github: the reconciler leaves ' + repo + ' alone: it is archived (read-only), its pull requests are neither read nor posted to', 'archived ' + repo)
     return 'archived'
   }
-  rec.repos.set(repo, { rows: listing.rows, schedule, ...(listing.viewer !== undefined ? { viewer: listing.viewer } : {}), listedAt: now })
-  return 'listed'
+  // A listing that names no account tells no pull request from another's: nothing is written on one, and no kept reading
+  // is removed as closed. It imported nothing, which the marker says.
+  rec.repos.set(repo, { rows, schedule, ...(viewer ? { viewer } : {}), listedAt: now })
+  return viewer ? 'listed' : 'failed'
 }
 
 // The readings of a repository's pull requests no longer open, removed once a listing says so.
@@ -2075,7 +2081,7 @@ async function reconcileTick($: Mod): Promise<void> {
       if (listed.has(repo)) await dropClosed($, rec, config, repo, rows)
       // The forge's copies first, so the gate reads the same truth on both machines.
       let copied = data ? await readExemption($, repo) : undefined
-      let imported = true
+      let imported = entry.viewer !== undefined
       for (const row of rows) {
         const synced = await syncForge($, rec, at, repo, entry, row, copied, budget)
         if (!synced.imported) imported = false

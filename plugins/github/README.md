@@ -84,7 +84,9 @@ it. `/github:doctor` then confirms everything is ready.
   repositories it follows (records written within 30 days, and those the orchestrator's `prs.json`
   read) in one GraphQL query a repository (`pr-panel --reconcile`), and runs the gate on a pull
   request only when its head, base, draft, labels, CI rollup, records, check plan or exemption
-  changed. A pull request carrying neither label gets `Not Ready`. One another machine carries (labelled,
+  changed. It acts on the pull requests of the token's user only: any other is neither copied, posted,
+  gated nor labelled, and its kept reading is removed; a listing that names no account does nothing.
+  A pull request carrying neither label gets `Not Ready`. One another machine carries (labelled,
   and its records here all copied from the forge) is listed and copied but not
   gated, its reading removed; under `Ready`, a head holding none is gated once. That machine off, a change of CI alone is not
   reflected here; `pr-ready` and `pr-merge` read the gate again. An idle repository is listed
