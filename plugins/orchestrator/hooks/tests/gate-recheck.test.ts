@@ -20,14 +20,16 @@ const question = (id: string, extra: Record<string, unknown> = {}) => JSON.strin
 
 const installed = (commit: string) => JSON.stringify({ version: 1, repo: 'o/n', marketplace: 'lounisbou', history: [{ commit, at: '2026-11-15T11:00:00Z' }], skipped: [], pending: false, plugins: {} })
 
-function world(answer: () => unknown) {
+function world(answer: () => unknown, gate: () => unknown = () => ({ result: JSON.stringify({ mine: true }) })) {
   const files = new Map<string, string>([
     [`${STATE}/round/q1.json`, question('q1')],
     [`${STATE}/round/q2.json`, question('q2', { status: 'answered', answer: { text: 'A', by: 'tab', at: 't', settler: 'x' } })],
     [`${STATE}/round/q3.json`, question('q3', { sender: { session: 's-other', name: 'Orch: web', role: 'orchestrator', machine: 'here' } })],
     ['/cfg/deploys/lounisbou/installed.json', installed(OWN)],
   ])
+  // The pr-readiness calls, and apart from them the pr-gate reads that precede each.
   const calls: unknown[] = []
+  const reads: unknown[] = []
   const prompts: string[] = []
   let now = ASKED_AT + 60_000
   const $ = hostOf({
@@ -38,10 +40,14 @@ function world(answer: () => unknown) {
       list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
     },
     clock: { now: async () => now },
-    tool: { call: async (input: unknown) => { calls.push(input); return answer() } },
+    tool: { call: async (input: Record<string, unknown>) => {
+      if (input['command'] === 'pr-gate') { reads.push(input); return gate() }
+      calls.push(input)
+      return answer()
+    } },
     prompt: { submit: async (input: { text: string }) => { prompts.push(input.text); return undefined } },
   })
-  return { $, files, calls, prompts, at: (ms: number) => { now = ms } }
+  return { $, files, calls, reads, prompts, at: (ms: number) => { now = ms } }
 }
 
 test('the pull requests a question names in its text, once each', () => {
@@ -94,6 +100,26 @@ test('the gate is run on the session\'s own open question after an hour and unde
   w.files.delete(`${STATE}/round/q1.json`)
   await recheck(w.$, 's-orch', checked)
   expect(checked.size).toBe(0)
+})
+
+test('Ready is asked only where pr-gate says the pull request is the account\'s own; a failed read is no check, tried again at the next beat', async () => {
+  let gate: unknown = { result: 'github: HTTP 502', isError: true }
+  const w = world(() => ({ result: 'ready' }), () => gate)
+  const checked = new Map<string, Checked>()
+  const lookAt = (ms: number) => { w.at(ASKED_AT + ms); return recheck(w.$, 's-orch', checked) }
+  await lookAt(60_000)
+  await lookAt(RECHECK_EVERY_MS)
+  gate = { result: JSON.stringify({ mine: false }) }
+  await lookAt(RECHECK_EVERY_MS + RECHECK_TICK_MS)
+  expect(w.reads).toEqual(Array(2).fill({ tool: 'mcp__github__gh', command: 'pr-gate', args: { pr: 219 }, repo: 'acme/infra' }))
+  // Another author's: checked, so not read again before its next due. An author or account unread is another's.
+  await lookAt(RECHECK_EVERY_MS + 2 * RECHECK_TICK_MS)
+  expect(w.reads).toHaveLength(2)
+  gate = { result: JSON.stringify({}) }
+  await lookAt(3 * RECHECK_EVERY_MS)
+  expect(w.reads).toHaveLength(3)
+  expect(w.calls).toEqual([])
+  expect(w.prompts).toEqual([])
 })
 
 test('a start arms an orchestrator\'s re-check with no look at once: a module reloaded under an idle session runs the gate at its beats', async () => {

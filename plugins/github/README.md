@@ -240,7 +240,7 @@ The module puts `Ready` itself: after a record is written, and after a
 and puts `Ready` when nothing is missing, or `Not Ready` back on a pull request that
 carries `Ready` and no longer is ready, with one line of its own. That label
 is the gate's act, not the session's, though a read brought it about. What the module
-writes unasked (that label, the `Not Ready` of a refused act, the draft left for CI) it writes on
+writes unasked (that label, the `Not Ready` of a refused act or after a push, the draft left for CI) it writes on
 the token user's own pull requests only (`pr-gate`'s `mine`): none while the author or the account
 cannot be read, and the next gate that reads both writes it. The account is asked once per token and
 its login kept in the engine's `rest-cache`. What a session asks for is not held. The head

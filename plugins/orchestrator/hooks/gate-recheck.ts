@@ -3,7 +3,7 @@
 // subject, context or question), re-checked against the Ready gate while
 // the question stays open: once per new install of the plugins and once per hour, through the
 // github plugin's own `pr-readiness ready`, which puts Ready only when its gate reads the pull request
-// ready at its head. When it does, the session is told in one line, with the hint to settle the
+// ready at its head, and only on a pull request its `pr-gate` says is the account's own (`mine`). When it does, the session is told in one line, with the hint to settle the
 // question withdrawn. An observation: a check that fails is a log line, never a refusal.
 import { deployedAt, parseDeployState } from '../core/deploy-state.ts'
 import { readAsked, type Asked } from './question.ts'
@@ -55,6 +55,17 @@ export function readyText(entry: Pick<Asked, 'id' | 'subject'>, ref: PrRef): str
   return `[module] ${ref.repo}#${ref.pr} is Ready now: the Ready gate passes at its head. Your open question ${entry.id} (« ${entry.subject} ») asked about it: settle it withdrawn (mcp__orchestrator__settle {"id": "${entry.id}", "outcome": "withdrawn", "reason": "${ref.repo}#${ref.pr} is Ready"}) and go on.`
 }
 
+// Whether pr-gate says the pull request is the account's own; undefined when it gave no answer.
+async function readMine($: Held, ref: PrRef): Promise<boolean | undefined> {
+  const fields = fieldsOf(await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-gate', args: { pr: ref.pr }, repo: ref.repo }))
+  if (fields === undefined || fields['isError'] === true || fields['deny'] !== undefined) return undefined
+  try {
+    return fieldsOf(JSON.parse(String(fields['result'])))?.['mine'] === true
+  } catch {
+    return undefined
+  }
+}
+
 // The commit the continuous deploy installed last, or null when the plugin runs from no deploy
 // directory or the state cannot be read: then only the hour makes a check due.
 async function installedCommit($: Held): Promise<string | null> {
@@ -88,7 +99,11 @@ export async function recheck($: Held, sessionId: string, checked: Map<string, C
         continue
       }
       if (!isDue(last, now, install)) continue
+      const mine = await readMine($, ref)
+      // No answer is no check made: the next beat tries again.
+      if (mine === undefined) continue
       checked.set(key, { at: now, install, told: false })
+      if (!mine) continue
       const answer = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-readiness', args: { pr: ref.pr, state: 'ready' }, repo: ref.repo })
       if (!saysReady(answer)) continue
       checked.set(key, { at: now, install, told: true })

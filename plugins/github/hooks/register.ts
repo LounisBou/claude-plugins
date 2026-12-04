@@ -2586,7 +2586,7 @@ function stdoutOf(result: unknown): string {
   return String((isRecord(out) ? out['stdout'] : undefined) ?? '')
 }
 
-// A push moves the head of the branches it names: a pull request of theirs
+// A push moves the head of the branches it names: a pull request of theirs, the account's own,
 // that carries Ready goes back to Not Ready. A branch or a repository read
 // with any doubt is left alone, with one line saying so.
 // After a push this session ran, its checkout's head is one it pushed.
@@ -2657,7 +2657,8 @@ async function followPushes($: Mod, line: string): Promise<void> {
       const repo = match[1] + '/' + match[2]
       for (const branch of branches) {
         for (const pull of parsePulls(await runGh($, 'pr-get', { branch }, repo))) {
-          if (!pull.labels.includes('ready')) continue
+          // Unasked, so on the account's own pull request only, as the gate's writes.
+          if (!pull.labels.includes('ready') || !ownedBy(parseGate(await runGh($, 'pr-gate', { pr: pull.number }, repo)))) continue
           await labelNotReady($, repo, pull.number)
           note($, 'github: ' + repo + '#' + pull.number + ' back to Not Ready after the push to ' + branch)
         }
