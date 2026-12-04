@@ -100,6 +100,10 @@ test('a running lease of another commit, or of none, goes to the session of the 
   expect(takenLease(taken, 's1', T0 + 1000, COUNTS)).toBeUndefined()
   expect(takenLease(taken, 's1', T0 + 1000, COUNTS, stale)).toBeUndefined()
   expect(takenLease(taken, 's3', T0 + 1000, COUNTS, installed)).toBeUndefined()
+  // Run out, a session behind may take it first: it has no priority, the installed commit's takes it back at its next beat.
+  const grabbed = takenLease(taken, 's1', T0 + LEASE_MS, COUNTS, stale)
+  expect(parseLease(grabbed)?.holder).toBe('s1')
+  expect(parseLease(takenLease(grabbed, 's2', T0 + LEASE_MS + TICK_MS, COUNTS, installed))?.holder).toBe('s2')
 })
 
 test('the holder renews its lease only when it runs low; a lease that does not parse is free', () => {
