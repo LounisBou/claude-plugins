@@ -22,8 +22,9 @@ import { holdsStack, mergeOrder, parseStackPlan, stackLeftLine, stackMergedLine,
 import {
   failingPath, fingerprintOf, FLAP_UNDONE, flapCheck, flapWrote, FOREIGN_CEILING_MS, foreignGivenUp, foreignHold, GATES_PER_TICK, labelOf, LEASE_FILE, leaseDue, leaseOf, nextListing, OUTAGE_OVER_MS, parseLease, parseListing, PUBLISH_WAIT_MS, QUOTA_LOW, QUOTA_WAIT_MS, reconciledRepos, RETRY_MS,
   listedPath, parseSeen, seenLabel, seenPath, seenText, seenWrote, sortedStatuses, takenLease, TICK_MS,
-  type Counts, type Flap, type LabelMove, type ListedPr, type Listing, type Local, type Schedule, type Seen,
+  type Counts, type Flap, type LabelMove, type ListedPr, type Listing, type Local, type Runs, type Schedule, type Seen,
 } from './reconcile.ts'
+import { deployedAt, parseDeployState } from '../core/deploy-state.ts'
 import { parseReconcile, reconcileEdgePath, reconcilePath, reconcileRoot, RECONCILE_VERSION } from '../core/pr-reconcile.ts'
 import { dataRootFileOf, dataRootOf, moduleDirOf } from '../core/orchestration.ts'
 import { prFilePath, prFileRepos } from '../core/pr-file.ts'
@@ -1745,14 +1746,28 @@ async function journalCounts($: Mod, rec: Reconciler, io: ReturnType<typeof jour
   }
 }
 
+// The deployed commit this module runs, and whether it is the installed one (none pending); undefined outside a deploy.
+// A state that cannot be read says not installed: the session then takes no running lease from another.
+async function runsOf($: Mod): Promise<Runs | undefined> {
+  const deployed = deployedAt(String($.plugin.root))
+  if (!deployed) return undefined
+  let installed = false
+  try {
+    const state = parseDeployState((await textOf($, deployed.state)) ?? '')
+    installed = !state.pending && state.history[0]?.commit === deployed.commit
+  } catch { /* no state read */ }
+  return { commit: deployed.commit, installed }
+}
+
 // Holds the lease at `now`: takes or renews it when due, its counts journaled. False when another session holds it.
 async function holdLease($: Mod, rec: Reconciler, io: ReturnType<typeof journalIoOf>, config: string, now: number): Promise<boolean> {
   const leasePath = reconcileRoot(config) + '/' + LEASE_FILE
   const lease = parseLease(await textOf($, leasePath))
-  const whose = leaseOf(lease, rec.me, now)
+  const runs = await runsOf($)
+  const whose = leaseOf(lease, rec.me, now, runs)
   if (whose === 'other') return false
-  if (!leaseDue(lease, rec.me, now)) return true
-  if ((await updateOver(io, leasePath, (current) => takenLease(current, rec.me, now, rec.counts))) === undefined) return false
+  if (!leaseDue(lease, rec.me, now, runs)) return true
+  if ((await updateOver(io, leasePath, (current) => takenLease(current, rec.me, now, rec.counts, runs))) === undefined) return false
   await journalCounts($, rec, io, config, now)
   return true
 }
@@ -2047,7 +2062,7 @@ async function reconcileTick($: Mod): Promise<void> {
     const root = await recordsRoot($)
     if (!Number.isFinite(now) || !config || !root) return
     const leasePath = reconcileRoot(config) + '/' + LEASE_FILE
-    if (leaseOf(parseLease(await textOf($, leasePath)), rec.me, now) === 'other') return
+    if (leaseOf(parseLease(await textOf($, leasePath)), rec.me, now, await runsOf($)) === 'other') return
     const repos = (await followedRepos($, config, root, now)).filter((repo) => !rec.archived.has(repo))
     if (repos.length === 0) return
     const io = journalIoOf($)
