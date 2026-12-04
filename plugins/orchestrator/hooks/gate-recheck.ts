@@ -59,8 +59,10 @@ export function readyText(entry: Pick<Asked, 'id' | 'subject'>, ref: PrRef): str
 async function readMine($: Held, ref: PrRef): Promise<boolean | undefined> {
   const fields = fieldsOf(await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-gate', args: { pr: ref.pr }, repo: ref.repo }))
   if (fields === undefined || fields['isError'] === true || fields['deny'] !== undefined) return undefined
+  // The line the engine prints on stderr while it succeeds follows the JSON in the answer.
+  const text = String(fields['result'])
   try {
-    return fieldsOf(JSON.parse(String(fields['result'])))?.['mine'] === true
+    return fieldsOf(JSON.parse(text.slice(0, text.lastIndexOf('}') + 1)))?.['mine'] === true
   } catch {
     return undefined
   }

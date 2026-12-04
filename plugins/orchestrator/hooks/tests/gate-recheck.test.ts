@@ -120,6 +120,10 @@ test('Ready is asked only where pr-gate says the pull request is the account\'s 
   expect(w.reads).toHaveLength(3)
   expect(w.calls).toEqual([])
   expect(w.prompts).toEqual([])
+  // The account's own, the engine's stderr line after the JSON: asked.
+  gate = { result: `${JSON.stringify({ mine: true }, null, 2)}\nerror: cannot read the Actions runs of ${OWN}: HTTP 403` }
+  await lookAt(4 * RECHECK_EVERY_MS)
+  expect(w.calls).toHaveLength(1)
 })
 
 test('a start arms an orchestrator\'s re-check with no look at once: a module reloaded under an idle session runs the gate at its beats', async () => {
