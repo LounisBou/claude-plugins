@@ -3897,7 +3897,7 @@ def status(context, state, description, login):
 contexts = [status("ci/legacy", "SUCCESS", "build", "ci-bot"), status("readiness/review", "FAILURE", "v1 2026-11-19T10:00:00Z fail orchestrator", "operator")]
 nodes = [{"number": 9, "isDraft": False, "headRefOid": "a" * 40, "baseRefName": "main", "labels": {"nodes": []},
           "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}, "status": {"contexts": contexts}}}]}},
-         {"number": 8, "isDraft": False, "headRefOid": "b" * 40, "baseRefName": "main", "labels": {"nodes": []},
+         {"number": 8, "isDraft": False, "headRefOid": "b" * 40, "baseRefName": "main", "labels": {"nodes": []}, "author": {"login": "colleague"},
           "commits": {"nodes": [{"commit": {"statusCheckRollup": None, "status": None}}]}}]
 json.dump({"rateLimit": {"remaining": 4321, "resetAt": "2026-11-19T11:00:00Z", "cost": 1}, "viewer": {"login": "operator"},
            "repository": {"pullRequests": {"nodes": nodes}}}, open(sys.argv[1], "w"))
@@ -3908,6 +3908,12 @@ check "pr-panel --reconcile answers the readiness/ statuses of each head, lowerc
 import json, sys
 a = json.load(sys.stdin)
 print("|".join([a["viewer"]] + ["%d %s" % (r["number"], json.dumps([[s["context"], s["state"], s["description"], s["creator"]] for s in r["statuses"]])) for r in a["rows"]]))')"
+check "pr-panel --reconcile asks and answers each pull request's author, empty when GitHub names none" ":colleague|True" \
+  "$(env GH_FIXTURES="$FS" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" pr-panel --reconcile | python3 -c '
+import json, sys
+a = json.load(sys.stdin)
+query = json.loads(open(sys.argv[1]).read().splitlines()[-1])["query"]
+print(":".join(r["author"] for r in a["rows"]) + "|" + str("author { login }" in query))' "$FS/sent.jsonl")"
 
 # The listing says whether the forge holds the repository archived (read-only), in the same request: the reconciler
 # reads and posts nothing there.

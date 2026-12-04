@@ -149,6 +149,7 @@ query($owner:String!, $name:String!, $first:Int!) {
     pullRequests(states:OPEN, first:$first, orderBy:{field:CREATED_AT, direction:DESC}) {
       nodes {
         number isDraft headRefOid baseRefName mergeable mergeStateStatus
+        author { login }
         labels(first:20) { nodes { name } }
         commits(last:1) { totalCount nodes { commit {
           statusCheckRollup { state contexts(first:100) { pageInfo { hasNextPage } nodes {
@@ -201,6 +202,8 @@ def _reconcile_row(pull):
     return {
         "number": pull.get("number"),
         "draft": bool(pull.get("isDraft")),
+        # The reconciler writes only on the viewer's own; empty for a deleted account.
+        "author": (pull.get("author") or {}).get("login") or "",
         "head": (pull.get("headRefOid") or "").lower(),
         "base": pull.get("baseRefName") or "",
         "labels": [(n or {}).get("name") or "" for n in ((pull.get("labels") or {}).get("nodes") or [])],
