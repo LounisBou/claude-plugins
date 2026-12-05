@@ -307,7 +307,48 @@ test('after a reload, a delivered review is closed on a review another session r
   await timers.shift()!()
   expect(closed()).toEqual(['/dev/ttys002'])
   // The one kept says why, as a pass that skips silently leaves its case unreadable (Review: 1013 merge, 2026-12-02).
-  expect(logs.some(line => line.includes(`Work: done kept open: no review recorded at ${HEAD} since it started`))).toBe(true)
+  expect(logs.some(line => line.includes(`Work: done kept open: no review read at ${HEAD} (1 recorded there, none since it started), no verdict of its own (no relayed turn end)`))).toBe(true)
+})
+
+// Review: 1971 r1, 2026-12-04: its own review stood at its head, and the log said six times that none was recorded.
+test('a delivered review kept open says which input its readings lacked, and that none is recorded only when they met none', async () => {
+  const { dollar, files, closed, logs } = world()
+  chainOf(files, 'ttys002', 'ttys005', 'ttys006', 'ttys008', 'ttys010')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
+  const OTHER = 'c'.repeat(40)
+  // What each one lacks: s-mine a repository on its row and a relayed turn end, s-lost a repository and a turn end sent after
+  // its verdict (10:59), s-done a start time, s-fresh a record since it started; s-dated lacks nothing, and its head holds none.
+  const lacks = [
+    { session: 's-mine', launch: 'Work--mine', pid: '502', repo: null, startedAt: LONG_AGO, wait: {} },
+    { session: 's-lost', launch: 'Agent--lost', pid: '505', repo: null, startedAt: LONG_AGO, wait: { relayed_at: '2026-12-02T10:58:00.000Z' } },
+    { session: 's-done', launch: 'Work--done', pid: '506', repo: 'Acme/App', startedAt: undefined, wait: { relayed_at: '2026-12-02T10:59:30.000Z' } },
+    { session: 's-fresh', launch: 'Work--fresh', pid: '510', repo: 'Acme/App', startedAt: NOW - 30_000, wait: { relayed_at: '2026-12-02T10:59:45.000Z' } },
+    { session: 's-dated', launch: 'Work--dated', pid: '508', repo: 'Acme/App', startedAt: LONG_AGO, wait: { relayed_at: '2026-12-02T10:59:30.000Z', delivered_head: OTHER } },
+  ]
+  for (const { session, launch, pid, repo, startedAt, wait } of lacks) {
+    deliveredBy(files, session, wait)
+    files.set(`${DATA}/prompts/launch-${launch}-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+    const row = `${DATA}/store/sessions/${session}`
+    files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, repo }))
+    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone', startedAt }))
+  }
+  const records = `${HOME}/.claude/pr-records`
+  for (const [session, stamp] of [['s-mine', '105900'], ['s-lost', '105901']] as const) {
+    files.set(`${records}/acme/app/${HEAD}/review.20261202T${stamp}Z.orchestrator.json`,
+      JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session, at: '2026-12-02T10:59:00Z' }))
+  }
+  // The records' directories, which this world's listing leaves out.
+  const list = dollar.fs.list
+  const dir = (name: string) => [{ name, kind: 'dir' as const, size: 0, isLink: false, mtimeMs: NOW }]
+  dollar.fs.list = async (path: string) => (path === records ? dir('acme') : path === `${records}/acme/app` ? dir(HEAD) : list(path))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual([])
+  const kept = (name: string) => logs.find(line => line.includes(`${name} kept open: `))?.split(' kept open: ')[1]
+  expect(kept('Work: mine')).toBe(`no review read at ${HEAD} (no repository on its row), no verdict of its own (no relayed turn end)`)
+  expect(kept('Agent: lost')).toBe(`no review read at ${HEAD} (no repository on its row), no verdict of its own (1 recorded since it started, none before its relayed turn end)`)
+  expect(kept('Work: done')).toBe(`no review read at ${HEAD} (no start time read), no verdict of its own (no start time read)`)
+  expect(kept('Work: fresh')).toBe(`no review read at ${HEAD} (2 recorded there, none since it started), no verdict of its own (none recorded in the 1 head(s) written since it started)`)
+  expect(kept('Work: dated')).toBe(`no review recorded at ${OTHER} since it started, one recorded there closes it`)
 })
 
 // torrent-mate#1025, Review: 1025 m1, 2026-12-02: asked to record its own verdict, it answered in a turn with no status line.

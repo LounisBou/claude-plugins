@@ -86,38 +86,50 @@ async function reviewsIn($: Held, dir: string): Promise<PrRecord[]> {
   return found
 }
 
-// Whether github's records hold a review at the head, written since the session started (an older one is an earlier
-// reading's), in the repository its store row names.
-async function reviewedSince($: Held, session: string, head: string): Promise<boolean> {
+/** Why a reading found no review, for the log: `none` when it read every input and met no record at all. */
+type Unread = { why: string; none: boolean }
+
+// A reading that lacked an input, each one named.
+const lacking = (...inputs: (string | false)[]): Unread => ({ why: inputs.filter(Boolean).join(', '), none: false })
+
+// Null when github's records hold a review at the head, written since the session started (an older one is an earlier
+// reading's), in the repository its store row names; else why none was read.
+async function unreviewedSince($: Held, session: string, head: string): Promise<Unread | null> {
   const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(session)}`))
   const started = await startedOf($, session)
-  if (!row?.repo || started === undefined) return false
+  if (!row?.repo || started === undefined) return lacking(!row?.repo && 'no repository on its row', started === undefined && 'no start time read')
   const dir = `${await prRecordsRoot($, row.config || await configDir($))}/${row.repo.toLowerCase()}/${head}`
-  return (await reviewsIn($, dir)).some(record => Date.parse(record.at) > started)
+  const records = await reviewsIn($, dir)
+  if (records.some(record => Date.parse(record.at) > started)) return null
+  return { why: records.length === 0 ? 'none recorded there' : `${records.length} recorded there, none since it started`, none: records.length === 0 }
 }
 
 // The head the review session recorded its own verdict at since it started, once a turn's end was sent after it (the wait
 // file's `relayed_at`: the relay writes it when the send is delivered, a status line's wait written before drops it), so
-// its last words are never lost; null otherwise. The brief names the repository, under any owner, and the pull request,
-// not the head: a round may be recorded at a head pushed after the brief.
-async function ownVerdict($: Held, one: Resting, read: Reading): Promise<string | null> {
+// its last words are never lost; else why none was read. The brief names the repository, under any owner, and the pull
+// request, not the head: a round may be recorded at a head pushed after the brief.
+async function ownVerdict($: Held, one: Resting, read: Reading): Promise<string | Unread> {
   const relayedAt = Date.parse(parseWaitRecord(await readOr($, `${await storeOf($)}/${waitKey(one.session)}`))?.relayed_at ?? '')
   const started = await startedOf($, one.session)
-  if (Number.isNaN(relayedAt) || started === undefined) return null
+  if (Number.isNaN(relayedAt) || started === undefined) return lacking(Number.isNaN(relayedAt) && 'no relayed turn end', started === undefined && 'no start time read')
   const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(one.session)}`))
   const root = await prRecordsRoot($, row?.config || await configDir($))
+  // The heads read, and its own records since it started that no relayed turn end follows.
+  const met = { heads: 0, unsent: 0 }
   for (const owner of await $.fs.list(root).catch((): FsEntry[] => [])) {
     const repo = `${root}/${owner.name}/${read.project.toLowerCase()}`
     for (const head of await $.fs.list(repo).catch((): FsEntry[] => [])) {
       // A directory untouched since the session started holds no record of its own.
       const dir = `${repo}/${head.name}`
       if ((head.mtimeMs ?? (await $.fs.stat(dir)).mtimeMs ?? Infinity) <= started) continue
-      const own = (await reviewsIn($, dir)).some(record => record.session === one.session && record.pr === read.pr
-        && Date.parse(record.at) > started && Date.parse(record.at) < relayedAt)
-      if (own) return head.name
+      const own = (await reviewsIn($, dir)).filter(record => record.session === one.session && record.pr === read.pr && Date.parse(record.at) > started)
+      if (own.some(record => Date.parse(record.at) < relayedAt)) return head.name
+      met.heads += 1
+      met.unsent += own.length
     }
   }
-  return null
+  if (met.unsent > 0) return { why: `${met.unsent} recorded since it started, none before its relayed turn end`, none: false }
+  return { why: `none recorded in the ${met.heads} head(s) written since it started`, none: true }
 }
 
 // Closes one agent on its recorded delivery, when its facts allow it: the line that says it, null when it stays open.
@@ -159,12 +171,18 @@ async function closeDelivered($: Held, self: string, orchestration: string, now:
     if (one.orchestrator?.session !== self) continue
     try {
       const read = await reviewRead($, one.name)
-      const verdict = read === null ? null : await ownVerdict($, one, read)
+      const tried = read === null ? null : await ownVerdict($, one, read)
+      const verdict = typeof tried === 'string' ? tried : null
+      const own = typeof tried === 'string' ? null : tried
       const delivery = one.delivered ?? one.lapsed
       const delivered = verdict === null ? delivery : { head: verdict, unanswered: delivery?.unanswered ?? null }
       if (delivered === null || (read === null && one.delivered === null)) continue
-      if (read !== null && verdict === null && !await reviewedSince($, one.session, delivered.head)) {
-        await logLine($, 'delivered', `${one.name} kept open: no review recorded at ${delivered.head} since it started, one recorded there closes it`)
+      const since = own === null ? null : await unreviewedSince($, one.session, delivered.head)
+      if (own !== null && since !== null) {
+        // None recorded is said only of readings made whole that met no record: any other names what it lacked or set aside.
+        const why = own.none && since.none ? `no review recorded at ${delivered.head} since it started, one recorded there closes it`
+          : `no review read at ${delivered.head} (${since.why}), no verdict of its own (${own.why})`
+        await logLine($, 'delivered', `${one.name} kept open: ${why}`)
         continue
       }
       const line = await closeOne($, self, orchestration, one, delivered, now)
