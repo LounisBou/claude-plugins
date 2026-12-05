@@ -451,6 +451,13 @@ test('a push names its remote and the branches it moves', () => {
   expect(bashPushes('git push origin feat').pushes.length).toBe(1)
 })
 
+test('a redirection after a push is neither its remote nor a branch it moves', () => {
+  expect(bashPushes('git push 2>&1 | tail -1').pushes).toEqual([{ branches: [], current: 'upstream' }])
+  expect(bashPushes('git push origin feat/x 2>&1').pushes).toEqual([{ remote: 'origin', branches: ['feat/x'] }])
+  expect(bashPushes('git push -u origin HEAD 2>/dev/null').pushes).toEqual([{ remote: 'origin', branches: [], current: 'branch' }])
+  expect(bashPushes('git push origin main >out.txt 2>&1').pushes).toEqual([{ remote: 'origin', branches: ['main'] }])
+})
+
 test('the pull request gh pr create printed is read from its URL', () => {
   expect(createdPr('https://github.com/o/r/pull/7\n')).toEqual({ repo: 'o/r', pr: 7 })
   expect(createdPr('Creating pull request\nhttps://github.com/o/r/pull/7')).toEqual({ repo: 'o/r', pr: 7 })
