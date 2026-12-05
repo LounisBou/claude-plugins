@@ -79,7 +79,20 @@ describe('simpleCommands', () => {
   })
 
   it('skips arithmetic and the targets of redirections and here-strings', () => {
-    assert.deepEqual(commands('echo $((1 << 2)) 2>&1 > out <<< in; (cd x && ls)'), [['echo', '', '2'], ['cd', 'x'], ['ls']])
+    assert.deepEqual(commands('echo $((1 << 2)) 2>&1 > out <<< in; (cd x && ls)'), [['echo', ''], ['cd', 'x'], ['ls']])
+  })
+
+  it('drops a redirection whole: its file-descriptor number, its operator and its target', () => {
+    for (const redirection of ['2>&1', '2>/dev/null', '2> err.txt', '>out.txt', '>>out.txt', '<in.txt', '&>out.txt', '1>&2', '>out.txt 2>&1', '\\\n2>&1', '3<<<text']) {
+      assert.deepEqual(commands(`git push origin feat/x ${redirection}`), [['git', 'push', 'origin', 'feat/x']], redirection)
+    }
+    assert.deepEqual(commands('git push 2>&1 | tail -1'), [['git', 'push'], ['tail', '-1']])
+    assert.deepEqual(commands('cat 3<<EOF\ngit push\nEOF\n(ls)2>&1'), [['cat'], ['ls']])
+  })
+
+  it('keeps a number that is a word of the command: apart from the operator, quoted, escaped or inside a longer word', () => {
+    assert.deepEqual(commands('gh pr view 2 >out.txt'), [['gh', 'pr', 'view', '2']])
+    assert.deepEqual(commands('echo "2">f \\2>f a2>f ""2>f `date`2>f'), [['date'], ['echo', '2', '2', 'a2', '2', '2']])
   })
 
   it('keeps escapes and ANSI quotes as text', () => {

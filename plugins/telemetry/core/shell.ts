@@ -337,6 +337,9 @@ function tokenize(command: string): ShellCommand[] {
   // One character per character of cur: '1' when it was quoted or escaped, '0' when not.
   let curq = ''
   let started = 0
+  // Where the word being read began in s, when it began with a plain character: 0 when none is
+  // being read or it began otherwise (a quote, an escape), -1 right after a substitution.
+  let from = 0
   const add = (text: string, quoted: boolean): void => { cur += text; curq += (quoted ? '1' : '0').repeat(text.length) }
   const HD = ['']
   const HS = [0]
@@ -356,6 +359,7 @@ function tokenize(command: string): ShellCommand[] {
     cur = ''
     curq = ''
     started = dq[d] ? 1 : 0
+    from = -1
   }
   function flushWord(): void {
     if (started) {
@@ -366,6 +370,12 @@ function tokenize(command: string): ShellCommand[] {
     cur = ''
     curq = ''
     started = 0
+    from = 0
+  }
+  // A redirection's file-descriptor number (`2>&1`, `2>file`, `3<<EOF`) belongs to its operator
+  // at j and is no word of the command: digits alone, unquoted, written right before it.
+  function dropFd(j: number): void {
+    if (from > 0 && /^\d+$/.test(s.slice(from - 1, j - 1))) { cur = ''; curq = ''; started = 0 }
   }
   function flushCmd(): void {
     if ((words[d] ?? []).length > 0) {
@@ -516,12 +526,12 @@ function tokenize(command: string): ShellCommand[] {
     else if (c === ';') { flushWord(); flushCmd(); i++ }
     else if (c === '&') { flushWord(); if (n1 !== '>') flushCmd(); i++ }
     else if (c === '<' && n1 === '<') {
-      flushWord()
+      dropFd(i); flushWord()
       if (at(i + 2) === '<') { sk[d] = 2; i += 3 }
       else i = heredoc(i + 2)
     }
     else if (c === '<' || c === '>') {
-      flushWord(); i++
+      dropFd(i); flushWord(); i++
       while (/[<>&|]/.test(at(i))) i++
       sk[d] = 1
     }
@@ -529,7 +539,7 @@ function tokenize(command: string): ShellCommand[] {
     // one inside a word (`repos/{owner}/x`, `{a,b}`) stays part of it.
     else if (c === '{' && n1 === '}') { add('{}', true); started = 1; i += 2 }
     else if ((c === '{' || c === '}') && !started && /^[\s;&|()<>]?$/.test(n1)) { i++ }
-    else { add(c, false); started = 1; i++ }
+    else { if (!started && from === 0) from = i; add(c, false); started = 1; i++ }
   }
   flushWord(); flushCmd()
   while (d > 0) pop()

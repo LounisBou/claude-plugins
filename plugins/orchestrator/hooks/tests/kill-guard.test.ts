@@ -773,6 +773,7 @@ test("a pkill of a path of the session's own scratchpad is no kill of another's"
     `pkill -f /tmp/claude-501/p/${ID}/x`,
     `sudo pkill -f ${SCRATCH}/dev.sh`,
     `git status && pkill -f ${SCRATCH}/dev.sh`,
+    `pkill -f ${SCRATCH}/dev.sh 2>/dev/null`,                                   // a redirection is no second pattern
   ]) expect(detectPatternKills(c, OWN), c).toEqual([])
 })
 
@@ -802,7 +803,6 @@ test('a pkill of a name, of a path that is not the session\'s scratchpad, or one
     `pkill -f ${SCRATCH}/a ${SCRATCH}/b`,
     `pkill -f ${SCRATCH}/dev.sh node`,
     `pkill -f ${SCRATCH}/dev.sh 1`,                                             // a second pattern, however short
-    `pkill -f ${SCRATCH}/dev.sh 2>/dev/null`,                                   // the reader leaves the descriptor as a word
     `pkill ${SCRATCH}/$(pgrep x)`,
     `pgrep node | xargs pkill -f ${SCRATCH}/x`,
     'pkill -f /private/tmp',
