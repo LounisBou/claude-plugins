@@ -244,8 +244,9 @@ ending it would ask you to stop that work: it moves at the next turn end with no
 A prompt typed in the old tab after the move is refused,
 naming the new tab; an old session that does not end, or that you keep with « Stay »,
 is said in its tab and the module log, and its server and new tab are closed. Click a block, or press `C-b n` / `C-b p`, to switch; a bar too
-narrow for every tab shows those around the current one, and the wheel anywhere on it, or a click on its `<` or `>`
-marker, selects the tab before or after. `C-b C-b`
+narrow for every tab shows those around the current one. The wheel anywhere on it, a swipe there (sideways from tmux 3.3,
+or up and down) or a click on its `<` or `>` marker selects the tab before or after, a swipe stopping at the first and
+last tab. `C-b C-b`
 sends a Ctrl-B to the program in the pane. Closing the tab ends the server,
 the orchestrator and every agent, once the tab's client is attached; a successor a
 takeover moved into window 0 ends the same way. An
