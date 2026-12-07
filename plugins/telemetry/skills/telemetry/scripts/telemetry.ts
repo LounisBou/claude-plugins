@@ -21,7 +21,7 @@
 //
 // <dir> is the host's configuration directory; the store is <dir>/telemetry. The operator's
 // ~/.env (TELEMETRY_ENV_FILE in tests) is read for its secrets, which never leave this process.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -34,7 +34,7 @@ import { planArchive } from './lib/archive.ts'
 import { apiCalls, callFields, callTotals, END_SLACK_AFTER_MS, lastTurn } from './lib/cache.ts'
 import { failingNotice, runAuto } from './lib/auto.ts'
 import { baseName, errors } from './lib/errors.ts'
-import { exportExclusive, logsRepo, machineName, type Git } from './lib/export.ts'
+import { exportExclusive, logsRepo, machineName, type Git, type GitResult } from './lib/export.ts'
 import { parseOptions, report, type Check, type Gh } from './lib/report.ts'
 import { parseEnvFile, type EnvSecrets } from './lib/redact.ts'
 import { append, check, eventsDir, parseEvent } from './lib/store.ts'
@@ -43,8 +43,11 @@ import { summarize, summarizeFile, transcriptOf } from './lib/transcript.ts'
 
 export const USAGE = 'usage: telemetry.ts {append|check|export [--auto [--foreground]]|backfill [--calls]|sweep [--auto]|errors [--since <ISO>] [--orchestration <name> [--plugins]]|report [--week <YYYY-MM-DD>] [--tool <owner/name>]...} --config <dir> [<transcript>...]'
 
-/** A git command is never left running past this. */
-export const GIT_TIMEOUT_MS = 60_000
+/** A git command is never left running past this: a fetch or a push of tens of MB takes minutes on a slow link. */
+export const GIT_TIMEOUT_MS = 300_000
+
+/** gh and the report's scripts are never left running past this. */
+const TOOL_TIMEOUT_MS = 60_000
 
 /** A command-line export waits this long for another export's lock before saying so. */
 export const EXPORT_WAIT_MS = 90_000
@@ -368,21 +371,29 @@ export function run(args: readonly string[], deps: Deps): number {
   }
 }
 
+/** A command's result; one that gave no exit code says why first, so a failure is never mute. */
+function outcome(result: SpawnSyncReturns<string>, timeoutMs: number): GitResult {
+  const { status, signal, error, stdout, stderr } = result
+  const timedOut = (error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT'
+  const why = status !== null ? '' : timedOut ? `timed out after ${timeoutMs / 1000} s` : (error?.message ?? `killed by ${signal}`)
+  return { status: status ?? 1, stdout: stdout ?? '', stderr: [why, stderr].filter(Boolean).join('\n') }
+}
+
 /** git under a deadline, never prompting for a credential. */
-export const realGit: Git = (args, cwd) => {
+export const realGit = (args: readonly string[], cwd?: string, timeoutMs = GIT_TIMEOUT_MS): GitResult => {
   const result = spawnSync('git', [...args], {
     cwd,
     encoding: 'utf8',
-    timeout: GIT_TIMEOUT_MS,
+    timeout: timeoutMs,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   })
-  return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? (result.error?.message ?? '') }
+  return outcome(result, timeoutMs)
 }
 
 /** gh under a deadline, never prompting. */
-export const realGh: Gh = args => {
-  const result = spawnSync('gh', [...args], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS, env: { ...process.env, GH_PROMPT_DISABLED: '1' } })
-  return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? (result.error?.message ?? '') }
+export const realGh = (args: readonly string[], timeoutMs = TOOL_TIMEOUT_MS): GitResult => {
+  const result = spawnSync('gh', [...args], { encoding: 'utf8', timeout: timeoutMs, env: { ...process.env, GH_PROMPT_DISABLED: '1' } })
+  return outcome(result, timeoutMs)
 }
 
 /**
@@ -392,7 +403,7 @@ export const realGh: Gh = args => {
  */
 export const realCheck: Check = (checkout, script) => {
   if (!existsSync(join(checkout, 'scripts', `${script}.ts`))) return { status: 1, stdout: '', stderr: `no scripts/${script}.ts in it, so it is not the tooling's checkout` }
-  const result = spawnSync('npm', ['run', '-s', script, '--', '--json'], { cwd: checkout, encoding: 'utf8', timeout: GIT_TIMEOUT_MS })
+  const result = spawnSync('npm', ['run', '-s', script, '--', '--json'], { cwd: checkout, encoding: 'utf8', timeout: TOOL_TIMEOUT_MS })
   return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr || (result.error?.message ?? '') }
 }
 

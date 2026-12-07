@@ -363,6 +363,11 @@ test('gh and the repository of a directory, read for real: a failure is a status
   })
 })
 
+test('git and gh cut at their deadline say they timed out, not a mute exit 1', () => {
+  assert.deepEqual(realGit(['-c', 'alias.hang=!sleep 5', 'hang'], undefined, 200), { status: 1, stdout: '', stderr: 'timed out after 0.2 s' })
+  assert.equal(realGh(['--version'], 1).stderr, 'timed out after 0.001 s')
+})
+
 test('a checkout\'s script is run for real with --json: its answer is read whatever its status, a missing script is a failure with no figures', () => {
   harness((_config, deps) => {
     const dir = join(deps.cwd, 'tooling')
