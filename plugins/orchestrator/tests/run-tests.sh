@@ -11912,10 +11912,25 @@ if command -v tmux >/dev/null 2>&1; then
   check "a click on a gap between two tabs moves nothing, one on the tab beside it selects it" "7|7|8" "$w1|$w2|$w3"
   tabsrv set -gw window-status-separator "$tabsep"
 
+  # The bar takes one wheel step each quarter of a second: two notches are sent further apart.
   tabselect 7 '^<.*Tab-07.*>$'
-  tabmouse 64 0; w1=$(tabwait 6); tabmouse 65 79; w2=$(tabwait 7)
-  tabmouse 65 0; w3=$(tabwait 8); tabmouse 64 79; w4=$(tabwait 7)
+  tabmouse 64 0; w1=$(tabwait 6); sleep 0.4; tabmouse 65 79; w2=$(tabwait 7); sleep 0.4
+  tabmouse 65 0; w3=$(tabwait 8); sleep 0.4; tabmouse 64 79; w4=$(tabwait 7)
   check "the wheel over either marker moves one tab, up to the left and down to the right" "6|7|8|7" "$w1|$w2|$w3|$w4"
+
+  # A trackpad swipe arrives as a burst of reports, sideways as the buttons 66 and 67, up and down
+  # as the wheel. <button>: twenty of them in one write on a tab block, and the tab then selected.
+  tabswipe() {
+    local r='' i=0
+    while [ $i -lt 20 ]; do r="$r$(printf '\033[<%s;41;12M' "$1")"; i=$((i+1)); done
+    sleep 0.4; tabterm send-keys -t term -l "$r"; sleep 0.4; tabcur
+  }
+  tabselect 7 '^<.*Tab-07.*>$'
+  w1=$(tabswipe 67); w2=$(tabswipe 66); w3=$(tabswipe 65); w4=$(tabswipe 64)
+  tabselect 14 '^<.*Tab-14'; w5=$(tabswipe 67)
+  tabselect 0 'Tab-00.*>$'; w6=$(tabswipe 66)
+  check "a swipe on the bar, sideways or up and down, moves one tab, and none past the first or the last" \
+    "8|7|8|7|14|0" "$w1|$w2|$w3|$w4|$w5|$w6"
 
   # A pane in copy mode with vi keys reads that table first: a catch-all there takes every mouse
   # key the table does not name, which tmux would otherwise look up in the root table.
@@ -12464,8 +12479,9 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
   greport 65 3 24
   gdown=$(gwait two gwindow)
-  gsrv select-window -t home:one; gwait one gwindow >/dev/null
-  greport 64 3 24
+  # The wheel stops at the first window: for the way back, `two` is put before the window in a view.
+  gsrv swap-window -d -s home:one -t home:two; gsrv select-window -t home:one; gwait one gwindow >/dev/null
+  gapart; greport 64 3 24
   check "the wheel on the tab bar moves to the next and the previous window from a view" "two|two" "$gdown|$(gwait two gwindow)"
   gstart "$HOMECONF" "$GPLAIN"
   gsrv set-buffer 'middle pasted'
