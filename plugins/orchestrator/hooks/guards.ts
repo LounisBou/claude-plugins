@@ -45,7 +45,7 @@ import { configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, writeAtomic 
 import { onClosedRow, prWake } from './ledger.ts'
 import type { RecordText } from './row-owner.ts'
 import { hasOwed } from './review-close.ts'
-import { boundedReading, projectRecords } from './unattended.ts'
+import { boundedReading, projectRecords, readyRefusal } from './unattended.ts'
 import { PR_FILE_INTERVAL_MS } from './pr-file-format.ts'
 import { fileWanted } from './pr-file.ts'
 import { ownHeldKey, ownMissing, ownMissingBlock } from './own-readiness.ts'
@@ -309,14 +309,15 @@ async function changesRuntime($: Held, newer: Newer): Promise<boolean> {
   return run.exitCode === 1 && runtimeChanges(String(run.stdout ?? ''), newer, await loadedPlugins($)).length > 0
 }
 
-// Whether the last declared wait still stands for a turn that declared none: the turns since brought
-// nothing new (wait.ts, `standing`), and every question it waits on is still open.
+// Whether the last declared wait still stands for a turn that declared none: nothing since ended it
+// (wait.ts, `standing`), the questions it waits on are the session's open ones, none answered in its tab
+// nor asked since, and no row is ready with nobody on it, which declaring it again would refuse.
 async function stillWaits($: Held, wait: DeclaredWait | null, sessionId: string): Promise<boolean> {
   if (wait === null) return false
   const asked = wait.asked ?? []
   if (asked.length === 0) return true
-  const open = new Set((await readAsked($)).filter(entry => entry.status === 'open' && entry.sender.session === sessionId).map(entry => entry.id))
-  return asked.every(id => open.has(id))
+  const open = new Set((await readAsked($)).filter(entry => entry.status === 'open' && !entry.claimed && entry.sender.session === sessionId).map(entry => entry.id))
+  return open.size === asked.length && asked.every(id => open.has(id)) && readyRefusal(await boundedReading($, sessionId)) === null
 }
 
 // `declarations`: the waits this session's turns declared and its hand-over (wait.ts), read at the turn's end (supervision.ts).
@@ -602,6 +603,9 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       if (!role || role === 'worker') return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
+      // An operator wait on its questions, unchanged, is this turn's own: published again, nothing to declare.
+      if (declarations.current() === null && !declarations.handedOver(sessionId) && declarations.standing()?.asked?.length
+        && await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, false)) declarations.keep()
       // Nothing but an agent of its own could wake it. A host that lists no tasks says nothing of them.
       const resting = !refired && declarations.current() === null && !declarations.handedOver(sessionId)
         && hostTasks(e.background_tasks, e.session_crons)?.length === 0

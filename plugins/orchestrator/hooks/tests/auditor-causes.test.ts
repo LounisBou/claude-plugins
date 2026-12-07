@@ -155,6 +155,20 @@ test('a finding that vanishes for one reading is not said again within the hour'
   expect(toSay([finding], missed.told, NOW + 2000).due).toEqual([])
 })
 
+test('a defect is said once while it stands, and again only once it was gone for the hour and came back', () => {
+  const finding = { key: 'defect:12:LOSTWAKE', text: 't' }
+  let told = toSay([finding], {}, NOW).told
+  for (let hours = 1; hours <= 3; hours += 1) {
+    const read = toSay([finding], told, NOW + hours * REMIND_MS)
+    expect(read.due).toEqual([])
+    told = read.told
+  }
+  const gone = toSay([], told, NOW + 3 * REMIND_MS + 1000)
+  expect(toSay([finding], gone.told, NOW + 3 * REMIND_MS + 2000).due).toEqual([])
+  const long = toSay([], told, NOW + 4 * REMIND_MS)
+  expect(toSay([finding], long.told, NOW + 4 * REMIND_MS + 1000).due).toEqual([finding])
+})
+
 test('the wake names the orchestrator, every finding, and asks that each be sent to it in the turn', () => {
   const text = wakeText('Orch: billing', [{ key: 'a', text: 'first one' }, { key: 'b', text: 'second one' }])
   for (const part of ['[module]', 'Orch: billing', 'first one', 'second one', 'in this turn']) expect(text).toContain(part)

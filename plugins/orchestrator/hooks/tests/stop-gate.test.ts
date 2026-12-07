@@ -690,7 +690,7 @@ test('in a turn the round wake opened, the last declared wait still stands: the 
   }
 })
 
-test('a turn the round wake did not open ends the standing wait, a module wake that brings news among them', async () => {
+test('a turn the round wake did not open ends the standing wait, a module wake that brings news among them, but an operator wait on open questions', async () => {
   const opened = [
     '[module] acme/app#1 merged', '[module] acme/app#1 en anomalie (sans worker depuis 10:00) — reattach a worker, refresh its wait, or ask',
     '[module] acme/app#1 is Ready now: the Ready gate passes at its head.', '[module] A to-do of your list is due:', 'a report', '',
@@ -701,7 +701,7 @@ test('a turn the round wake did not open ends the standing wait, a module wake t
       declarations.declare(wait)
       await waitHears(declarations).start(framed(text))
       const { dollar } = fakeDollar({ round: ASKED_ROUND })
-      expect([text, (await endTurn(mounted(declarations).handlers, dollar)).block]).toEqual([text, NOTHING_WAKES])
+      expect([text, (await endTurn(mounted(declarations).handlers, dollar)).block]).toEqual([text, wait === WAITS_ON_ASKED ? undefined : NOTHING_WAKES])
     }
   }
 })
@@ -746,22 +746,53 @@ test('an entry queued behind a turn before it declared its wait is not forgotten
   expect((await endTurn(mounted(declarations).handlers, fakeDollar({}).dollar)).block).toBe(NOTHING_WAKES)
 })
 
-test('something new that reaches the session during the wake\'s turn ends the standing wait: the stop is refused', async () => {
-  const news: Array<(hears: ReturnType<typeof waitHears>) => Promise<unknown>> = [
-    ...[{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'peer' }, { kind: 'task-notification' }, { kind: 'plugin', name: 'github' }]
-      .map(origin => (hears: ReturnType<typeof waitHears>) => hears.prompt(origin)),
-    hears => hears.receive({ text: 'a report' }),
-  ]
-  for (const arrives of news) {
+test('his own words that reach the session during the wake\'s turn end the standing wait: the stop is refused', async () => {
+  for (const origin of [{ kind: 'composer' }, { kind: 'bridge' }]) {
     const declarations = declaredEarlier(WAITS_ON_ASKED)
-    await arrives(waitHears(declarations))
+    await waitHears(declarations).prompt(origin)
     const { dollar } = fakeDollar({ round: ASKED_ROUND })
     expect((await endTurn(mounted(declarations).handlers, dollar)).block).toBe(NOTHING_WAKES)
   }
 })
 
+test('an operator wait on its open questions stands whatever else reaches the session, and is that turn\'s own while something runs', async () => {
+  const news: Array<(hears: ReturnType<typeof waitHears>) => Promise<unknown>> = [
+    ...[{ kind: 'peer' }, { kind: 'task-notification' }, { kind: 'plugin', name: 'github' }].map(origin => (hears: ReturnType<typeof waitHears>) => hears.prompt(origin)),
+    hears => hears.receive({ text: 'a report' }),
+    hears => hears.receive({ consumed: HELD_DELIVERY }),
+  ]
+  const running = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  for (const launchName of RESTING) {
+    for (const [arrives, tasks] of [...news.map(one => [one, AT_REST] as const), [news[0]!, running] as const]) {
+      const declarations = new Declarations()
+      declarations.declare(WAITS_ON_ASKED)
+      const hears = waitHears(declarations)
+      await arrives(hears)
+      await hears.start('a report')
+      const { dollar } = fakeDollar({ launchName, round: ASKED_ROUND })
+      expect((await endTurn(mounted(declarations).handlers, dollar, tasks)).block).toBeUndefined()
+      expect(declarations.current()).toEqual(WAITS_ON_ASKED)
+    }
+  }
+})
+
+test('an operator wait that changed stands no longer: a question answered in the tab, another asked, or a row ready with nobody on it', async () => {
+  const orchestrator = JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', repo: 'acme/app', context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() })
+  const changed: Setup[] = [
+    { round: { 'q-a1b2c3-1.json': askedHere({ claimed: { typed: 'A', at: '2026-11-14T10:05:00Z' } }) } },
+    { round: { ...ASKED_ROUND, 'q-a1b2c3-2.json': askedHere({ id: 'q-a1b2c3-2', subject: 'another' }) } },
+    { round: ASKED_ROUND, sessions: { a1b2c3: orchestrator }, records: ['{"id":6,"state":"open","label":"SIX: nobody on it","blocker":"none"}\n'] },
+  ]
+  for (const setup of changed) {
+    const declarations = new Declarations()
+    declarations.declare(WAITS_ON_ASKED)
+    declarations.turnStarted('a report')
+    expect((await endTurn(mounted(declarations).handlers, fakeDollar(setup).dollar)).block).toBe(NOTHING_WAKES)
+  }
+})
+
 test('a delivery held to be told with others ends the standing wait, though consumed', async () => {
-  const declarations = declaredEarlier(WAITS_ON_ASKED)
+  const declarations = declaredEarlier({ kind: 'done', blocks: '' })
   await waitHears(declarations).receive({ consumed: HELD_DELIVERY })
   const { dollar } = fakeDollar({ round: ASKED_ROUND })
   expect((await endTurn(mounted(declarations).handlers, dollar)).block).toBe(NOTHING_WAKES)

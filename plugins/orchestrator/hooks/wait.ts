@@ -2,9 +2,10 @@
 // The declared wait: `declare_wait({kind, blocks})`, the structured act by which a turn says
 // what will wake it, read at the turn's end in place of the wording of its last line
 // (docs/conventions.md, « Guards and consent »). A declaration belongs to the turn that made
-// it: the next turn's start makes it stale, and a stale one is never read. One wait outlives its turn,
+// it: the next turn's start makes it stale, and a stale one is never read. A wait outlives its turn
 // through a turn opened by a wake the module said brings nothing new (`keepsThrough`), while nothing
-// else reaches the session: the turn end's refusal (guards.ts) takes it for that turn's own (`keep`).
+// else reaches the session, and an operator wait on questions asked with `ask` through any turn but one
+// his own words reach: the turn end (guards.ts), while it is unchanged, takes it for that turn's own (`keep`).
 //
 // An operator wait is refused while a row of the record is ready with nobody on it (unattended.ts, `readyRefusal`).
 // A stopped wait is the session stopped on the operator's order, his words in its blocks: no row, to-do or pull request
@@ -30,6 +31,7 @@ import { todoName } from './todo-format.ts'
 import { isAskedAgainInTurn, isAskedInTurn, readAsked } from './question.ts'
 import { PLUGIN } from './audit-events.ts'
 import { HELD_DELIVERY } from './relay.ts'
+import { typedByOperator } from './models-guard.ts'
 
 // The nouns the declaration holds.
 type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'settings'>
@@ -80,6 +82,9 @@ export function parseDeclaration(input: unknown, asked: readonly { id: string; b
   return { wait: { kind, blocks, ...(e.urgent === true ? { urgent: true as const } : {}), asked: asked.map(question => question.id) } }
 }
 
+// An operator wait on questions asked with `ask`: whether it still stands is read from them (guards.ts).
+const onQuestions = (wait: DeclaredWait | null): boolean => wait?.kind === 'operator' && (wait.asked?.length ?? 0) > 0
+
 // The declarations of one session, by turn: a declaration is current only in the turn that
 // made it. Pure over its own memory, so the gate's tests drive it turn by turn.
 export class Declarations {
@@ -100,7 +105,7 @@ export class Declarations {
     this.turn += 1
     if (this.wake !== null && prompt.includes(this.wake)) this.wake = null
     // A stop on his order ends on his word alone, or on what else reaches the session (`heard`): a wake of the module is neither.
-    else if (this.last?.kind !== 'stopped') this.last = null
+    else if (this.last?.kind !== 'stopped' && !onQuestions(this.last)) this.last = null
   }
 
   declare(wait: DeclaredWait): void {
@@ -114,12 +119,13 @@ export class Declarations {
     this.wake = wake
   }
 
-  // Something the module did not submit reached the session: the last wait stands no longer.
-  heard(): void {
-    this.last = null
+  // Something the module did not submit reached the session: the last wait stands no longer, but one on
+  // open questions, which only the operator's own words (`byHim`) end.
+  heard(byHim = false): void {
+    if (byHim || !onQuestions(this.last)) this.last = null
   }
 
-  // The last wait declared, while the turns since brought nothing new.
+  // The last wait declared, while the turns since brought nothing that ends it.
   standing(): DeclaredWait | null {
     return this.last
   }
@@ -171,7 +177,7 @@ function afterDeclaring(wait: DeclaredWait): string {
   const asked = wait.asked?.find(isAskedInTurn)
   const id = asked ?? wait.asked?.find(isAskedAgainInTurn)
   if (id === undefined) return 'End the turn now.'
-  return `End the turn with the block of ${id} as its last text${asked === undefined ? ' if you show it again' : ''}, even if already written above.`
+  return `End the turn with the block of ${id} as its last text${asked === undefined ? ' if you show it again' : ''}.`
 }
 
 // The session's own open questions asked with `ask`, in the order asked; none when they cannot be read.
@@ -294,7 +300,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           + '`done` (every goal met or ruled out), `deferred` (only work the operator deferred is left; blocks: « <n> items »), '
           + '`stopped` (the operator ordered this session to stop; blocks: his words and their time). '
           + 'A command, monitor, subagent or worker you started wakes you by itself: declare nothing for it. '
-          + 'An `operator` wait waits on the questions this session asked with `ask`.',
+          + 'An `operator` wait waits on the questions this session asked with `ask`, and stands while they stay open: do not declare it again.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -323,10 +329,10 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
 
-  // What is new to the session ends its standing wait: a prompt the module did not submit (the
+  // What is new to the session ends its standing wait (`heard`): a prompt the module did not submit (the
   // operator's, a peer's, a notification, another plugin's), or a delivery its model will read.
   on('prompt.submit', {}, async ($, e, next) => {
-    if (e.agentId === undefined && !(e.origin?.kind === 'plugin' && fieldsOf(e.origin)?.['name'] === PLUGIN)) declarations.heard()
+    if (e.agentId === undefined && !(e.origin?.kind === 'plugin' && fieldsOf(e.origin)?.['name'] === PLUGIN)) declarations.heard(typedByOperator(String(e.origin?.kind ?? '')))
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'wait', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)

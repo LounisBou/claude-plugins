@@ -547,7 +547,19 @@ test('add keeps the row or the agent that takes it, or the wait, its dates as UT
     [undefined, undefined, { on: WAIT.waits_on, why: WAIT.why, until: '2026-11-15T09:00:00Z', deadline: WAIT.deadline }],
   ])
   const listed = String((await bare(dollar, { action: 'list' })).result)
-  for (const part of ['rows 339', 'taken by Agent: belt-p3 [2]', `waits on ${WAIT.waits_on} (${WAIT.why}) until 2026-11-15T09:00:00Z, deadline ${WAIT.deadline}`]) expect(listed).toContain(part)
+  for (const part of ['rows 339', 'taken by Agent: belt-p3 [2]', `waits until 2026-11-15T09:00:00Z, deadline ${WAIT.deadline}`]) expect(listed).toContain(part)
+})
+
+test('list gives one line an item, and with its id the item whole: his words, when he said them, what it waits on and why', async () => {
+  const { dollar } = surfacing()
+  const words = `port the fix\nto the other branch too, ${'and say how it went '.repeat(8)}`
+  await bare(dollar, { action: 'add', words, ...WAIT })
+  const listed = String((await bare(dollar, { action: 'list' })).result)
+  expect(listed.split('\n')).toHaveLength(2)
+  expect(listed).not.toContain(WAIT.why)
+  const whole = String((await bare(dollar, { action: 'list', id: 1 })).result)
+  for (const part of [words.trim(), 'said ', `waits on ${WAIT.waits_on} (${WAIT.why})`]) expect(whole).toContain(part)
+  expect((await bare(dollar, { action: 'list', id: 9 })).isError).toBe(true)
 })
 
 test('add to another session records the owner in its list', async () => {
@@ -667,6 +679,46 @@ test('a start arms a keeper\'s reading with no read at once: a module reloaded u
   beats[0]![1]()
   await new Promise(resolve => setTimeout(resolve, 20))
   expect(prompts).toHaveLength(1)
+})
+
+test('a to-do due while the session takes turns is said beside its next prompt, once, and the beat wakes nothing; a session with no turn since is woken', async () => {
+  const hooks = capture<World>(registerSurface)
+  const turn = (event: 'turn.start' | 'turn.complete') => hooksOn(hooks, event).at(-1)!.handler
+  const submit = hooksOn(hooks, 'prompt.submit').at(-1)!.handler
+  const { dollar, prompts, files } = surfacing()
+  const beats: (() => void)[] = []
+  let later = 0
+  dollar.clock.now = async () => Date.now() + later
+  dollar.clock.every = (_ms: number, beat: () => void) => { beats.push(beat); return { cancel: () => undefined } }
+  const beat = async () => { beats[0]!(); await new Promise(resolve => setTimeout(resolve, 20)) }
+  const said = async (text: string) => fieldsOf(await submit(dollar, { text, origin: { kind: 'peer' } }, async x => x))?.['context']
+  await turn('turn.complete')(dollar, {}, async () => undefined)
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT, until: '2026-11-01T09:00:00Z' })
+  // Just after a turn, then during one: the session is active.
+  await beat()
+  await turn('turn.start')(dollar, {}, async () => undefined)
+  await beat()
+  expect(prompts).toEqual([])
+  expect(listOf(files, 'Orch: billing')[0]?.surfaced).toBe(undefined)
+  expect(String(await said('a report'))).toContain('to-do 1 (port the fix)')
+  expect(listOf(files, 'Orch: billing')[0]?.surfaced).toEqual(['until', 'deadline'])
+  expect(await said('another report')).toBe(undefined)
+  // The next one falls due, and no turn comes for a whole beat.
+  await turn('turn.complete')(dollar, {}, async () => undefined)
+  await bare(dollar, { action: 'add', words: 'the second', ...WAIT, until: '2026-11-01T09:00:00Z' })
+  later = SURFACE_TICK_MS
+  await beat()
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('to-do 2 (the second)')
+})
+
+test('todo wait keeps what the item waits on and why when only the dates are given anew', async () => {
+  const { dollar, files } = surfacing()
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT })
+  const dates = { until: '2026-11-16T09:00:00Z', deadline: '2026-11-19T18:00:00Z' }
+  expect((await bare(dollar, { action: 'wait', id: 1, ...dates })).isError).toBe(undefined)
+  expect(listOf(files, 'Orch: billing')[0]?.waits).toEqual({ on: WAIT.waits_on, why: WAIT.why, ...dates })
+  expect((await bare(dollar, { action: 'wait', id: 1 })).isError).toBe(true)
 })
 
 // --- his hold on a succession -----------------------------------------------------------------
