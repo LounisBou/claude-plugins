@@ -6,7 +6,8 @@
 // (relay.ts deliveredHead) is closed, with no rest to wait out, its line saying how to resume it. A review session is
 // closed here only once a review is recorded at the head it delivered, by any session, since it started: read on disk,
 // it also closes one whose close owed at the verdict (review-close.ts) was never owed, or lost at a reload. Its
-// delivery stands through a later turn that declared no wait (its verdict recorded when asked); a worker's does not.
+// delivery stands through a later turn that declared no wait (its verdict recorded when asked), once that turn's end is
+// sent; a worker's does not.
 // A review session that recorded its own verdict on the pull request of its brief needs none of that: once it rests and a
 // turn's end was sent to its orchestrator after the verdict, it is closed, whatever its status line, the repository its
 // store row names or the head it delivered. Without a verdict of its own, only its delivery closes it.

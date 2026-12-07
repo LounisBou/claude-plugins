@@ -370,6 +370,57 @@ test('a delivered review is closed on its recorded verdict though a later turn e
   expect(closed()).toEqual(['/dev/ttys002'])
 })
 
+// A delivered review, its verdict recorded, whose later turn ends with no status line, as the relay is about to send it:
+// its delivery was sent before (relayed_at), so only that turn's own send may close it.
+function lateTurn(send: () => Promise<{ isDelivered: boolean }>) {
+  const made = world()
+  const { dollar, files } = made
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
+  files.set(`${DATA}/prompts/launch-Work--mine-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+  deliveredBy(files, 's-mine', { waiting: null, last_waiting: 'delivered', relayed: 'delivery', relayed_at: '2026-12-02T10:58:00.000Z' })
+  const row = `${DATA}/store/sessions/s-mine`
+  files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, repo: 'Acme/App' }))
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone', startedAt: LONG_AGO }))
+  files.set(`${HOME}/.claude/pr-records/acme/app/${HEAD}/review.20261202T105900Z.orchestrator.json`,
+    JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
+  const relaying = dollar as unknown as Parameters<typeof relayTurnEnd>[0]
+  Object.assign(relaying.session, { id: async () => 's-mine', send, usage: async () => ({ context: null }), list: async () => [], root: async () => '', cwd: async () => '' })
+  // The turn end is read by its session, the passes by its orchestrator.
+  const relay = (turn: string) => relayTurnEnd(relaying, 'One more thing the round did not read.', turn)
+  const asOrchestrator = () => { dollar.session.id = async () => 's-me' }
+  return { ...made, relay, asOrchestrator }
+}
+
+test('a delivered review is not closed while its later turn with no status line is being sent, and is at the pass after the send', async () => {
+  let reached!: () => void
+  let deliver!: () => void
+  const sending = new Promise<void>(done => { reached = done })
+  const { dollar, closed, relay, asOrchestrator } = lateTurn(async () => {
+    reached()
+    await new Promise<void>(done => { deliver = done })
+    return { isDelivered: true }
+  })
+  const turn = relay('t-late-sent')
+  await sending
+  asOrchestrator()
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual([])
+  deliver()
+  await turn
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+})
+
+test('a delivered review whose later turn with no status line is refused stays open, told as resting to its orchestrator', async () => {
+  const { dollar, closed, prompts, relay, asOrchestrator } = lateTurn(async () => ({ isDelivered: false }))
+  await relay('t-late-refused')
+  asOrchestrator()
+  await deliveredPass(dollar, NOW)
+  await restingTick(dollar, NOW)
+  expect(closed()).not.toContain('/dev/ttys002')
+  expect(prompts.join('\n')).toContain('Work: mine (/dev/ttys002, session s-mine) has not been working for 720 min (no status line)')
+})
+
 // Review: 866 c, 867 and 867 c, 2026-12-03: each recorded its own verdict and stayed open (no status line, no repository
 // on its row, no delivered head, a verdict at a head pushed after its brief).
 test('a review session whose own verdict is recorded is closed once a turn after it is sent, with no status line, row repository or delivered head', async () => {

@@ -106,7 +106,8 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
     const held = owner === null ? undefined : orchestrators.get(owner)
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
-    const delivery = wait?.delivered_head ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
+    // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
+    const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null,
       delivered: waiting === 'delivered' ? delivery : null, lapsed: waiting === null && wait?.last_waiting === 'delivered' ? delivery : null })
   }
