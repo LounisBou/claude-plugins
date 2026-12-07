@@ -591,20 +591,21 @@ test("a successor's takeover turn moves it into its home session, then ends it t
   expect(fx.processes.length).toBe(1)
 })
 
-test("a successor the launcher finds already in its home session goes on to step 4 there, the answer logged", async () => {
+test("a successor the launcher finds already in its home session is given no turn of its own: step 4 stands beside its next prompt, once", async () => {
   const { handlers } = mounted()
   const fx = movingDollar({ exitCode: 0, stdout: 'stay: this session already runs in a home session\n' })
   await handlers['tool.call:takeover'](fx.dollar, { command: TAKEOVER_LINE }, async () => ({ result: 'printed' }))
   await handlers['turn.complete'](fx.dollar, {}, pass)
   expect(fx.processes.length).toBe(1)
-  expect(fx.order).toEqual(['prompt'])
-  expect(fx.submits).toEqual([{ text: TAKEN_OVER_HOME_TEXT }])
+  expect(fx.submits).toEqual([])
   expect(fx.logged.some(line => line.includes('the launcher kept the session where it is: this session already runs in a home session'))).toBe(true)
   expect(TAKEN_OVER_HOME_TEXT).toContain('step 4')
   expect(TAKEN_OVER_HOME_TEXT).not.toContain('did not happen')
-  // The wake is for the takeover's turn alone: the next turn wakes nothing.
+  const peer = { text: 'done', origin: { kind: 'peer' } }
+  expect(await handlers['prompt.submit'](fx.dollar, peer, pass)).toEqual({ ...peer, context: [TAKEN_OVER_HOME_TEXT] })
+  expect(await handlers['prompt.submit'](fx.dollar, peer, pass)).toBe(peer)
   await handlers['turn.complete'](fx.dollar, {}, pass)
-  expect(fx.submits.length).toBe(1)
+  expect(fx.submits).toEqual([])
 })
 
 test("a successor whose move does not happen is woken in its tab, the launcher's answer logged", async () => {
@@ -682,6 +683,9 @@ test('the takeover is read on the succession script, by either of its names', ()
   expect(runsTakeover('node /p/scripts/succession.ts takeover rec')).toBe(true)
   expect(runsTakeover('/p/scripts/succession.sh check rec')).toBe(false)
   expect(runsTakeover('/p/scripts/iterm-agent.sh takeover --tty /dev/ttys1')).toBe(false)
+  expect(runsTakeover('R=/w/rec.jsonl; cd /w && timeout 600 bash "$B/scripts/succession.sh" takeover $R')).toBe(true)
+  // The predecessor's spawn of its successor carries the line in its prompt: it runs no takeover.
+  expect(runsTakeover('"$B/iterm-agent.sh" spawn --successor --prompt "Load the skill, then run <the base directory that skill load printed>/scripts/succession.sh takeover $R --tty /dev/ttys010, and execute what it prints."')).toBe(false)
 })
 
 // --- his hold on a succession -----------------------------------------------------------------

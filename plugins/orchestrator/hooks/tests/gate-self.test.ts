@@ -1,10 +1,9 @@
 // hooks/tests/gate-self.test.ts
-// An agent crossing its context gate is told in its own session (relay.ts gateSelfText, sent by
-// supervision.ts reportGate), once per crossing, whether or not its orchestrator is reached; the
-// orchestrator still gets its own line once, at the measure that crossed, even while the host holds
-// the agent's own line for the end of its turn.
+// An agent crossing its context gate is submitted nothing in its own session (the gate's line stands
+// beside its next prompt, context-gate.test.ts); its orchestrator gets one line, at the measure that
+// crossed (supervision.ts reportGate).
 import { expect, test } from 'claude-code/testing'
-import { gateSelfText, gateText } from '../relay.ts'
+import { gateText } from '../relay.ts'
 import { reportGate } from '../supervision.ts'
 import { logLineOf } from './fakes.ts'
 
@@ -13,18 +12,14 @@ const GATE = `${HOME}/.claude/claude-orchestrator/store/gates/s-one`
 const AGENT = 'Agent: belt-p3'
 const ORCH = 'Orch: belt'
 
-// How the host answers each of the agent's own lines in turn, the rest taken at once: `hold` keeps it
-// for the end of the agent's turn (release), `hold-drop` keeps it and drops it then, `reject` refuses it.
-type Submit = 'take' | 'hold' | 'hold-drop' | 'reject'
 // How each send to the orchestrator answers in turn, the rest delivered: delivered or not, `hang`
 // never answering, `late` delivered at release, `throw` failing.
 type Deliver = boolean | 'hang' | 'late' | 'throw'
 
-function fake(over: { orchestrator?: boolean; drop?: boolean; submits?: Submit[]; deliver?: Deliver[] } = {}) {
+function fake(over: { orchestrator?: boolean; deliver?: Deliver[] } = {}) {
   const files = new Map<string, string>()
   const submitted: string[] = []
   const held: (() => void)[] = []
-  const submits = [...over.submits ?? []]
   const deliver = [...over.deliver ?? []]
   const sent: { to: unknown; text: string }[] = []
   const logged: string[] = []
@@ -62,17 +57,7 @@ function fake(over: { orchestrator?: boolean; drop?: boolean; submits?: Submit[]
         return { exitCode: line !== null ? 0 : 1, stdout: '', stderr: '' }
       },
     },
-    prompt: {
-      submit: async ({ text }: { text: string }) => {
-        if (over.drop) return { drop: 'busy' }
-        const how = submits.shift() ?? 'take'
-        if (how === 'reject') throw new Error('the host is gone')
-        submitted.push(text)
-        if (how === 'hold') return new Promise<undefined>(resolve => held.push(() => resolve(undefined)))
-        if (how === 'hold-drop') return new Promise<{ drop: string }>(resolve => held.push(() => resolve({ drop: 'interrupted' })))
-        return undefined
-      },
-    },
+    prompt: { submit: async ({ text }: { text: string }) => { submitted.push(text) } },
     session: {
       id: async () => 's-one',
       send: async (args: { to: unknown; text: string }) => {
@@ -85,7 +70,7 @@ function fake(over: { orchestrator?: boolean; drop?: boolean; submits?: Submit[]
       },
     },
   }
-  // The agent's turn ends: the host answers every line it held.
+  // The host answers every send it held.
   const release = () => held.splice(0).forEach(take => take())
   return { dollar, files, submitted, sent, logged, release }
 }
@@ -97,125 +82,49 @@ const report = (fx: ReturnType<typeof fake>, tokens: number, bound?: number) => 
 const BOUND = 50
 const within = (work: Promise<unknown>, ms: number) => Promise.race([work.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), ms))])
 const toOrchestrator = (tokens: number) => ({ to: { sessionId: 's-orch' }, text: gateText(AGENT, tokens, Math.round(tokens / 10000)) })
-const toAgent = (tokens: number) => gateSelfText(tokens, Math.round(tokens / 10000))
 // Every promise the fake's nouns answer is settled by the next macrotask: they run no timer.
 const settled = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-// Whether a report is over once the work it queued has run, rather than waiting on a line the host holds.
-const over = (work: Promise<unknown>) => Promise.race([work.then(() => true), settled().then(() => false)])
-// A measure's report, and the host's answers to what it put, all written.
+// A measure's report, and what it queued, all written.
 const measure = async (fx: ReturnType<typeof fake>, tokens: number) => {
   await report(fx, tokens)
   await settled()
 }
 
-test('the agent is told at its own gate once per crossing, and its orchestrator once', async () => {
+test('an agent crossing its gate is submitted nothing; its orchestrator is sent the figures once per crossing', async () => {
   const fx = fake()
-  await report(fx, 120000)
-  expect(fx.submitted).toEqual([])
-  await report(fx, 210000)
-  await report(fx, 230000)
-  expect(fx.submitted).toEqual([gateSelfText(210000, 21)])
+  await measure(fx, 120000)
+  await measure(fx, 210000)
+  await measure(fx, 230000)
   expect(fx.sent).toEqual([{ to: { sessionId: 's-orch' }, text: `[module] ${AGENT} context 210,000 (21%) — at the gate` }])
-  // Back under the gate (a compaction), then over again: a new crossing, told again.
-  await report(fx, 40000)
-  await report(fx, 205000)
-  expect(fx.submitted.length).toBe(2)
+  // Back under the gate (a compaction), then over again: a new crossing, sent again.
+  await measure(fx, 40000)
+  await measure(fx, 205000)
+  expect(fx.sent).toEqual([toOrchestrator(210000), toOrchestrator(205000)])
+  expect(fx.submitted).toEqual([])
   expect(fx.files.get(GATE)).toBe('reported\n')
 })
 
-test('the agent is told even when no orchestrator is found, and not told again while it is looked for', async () => {
+test('with no orchestrator found nothing is sent, submitted or marked', async () => {
   const fx = fake({ orchestrator: false })
-  await report(fx, 210000)
-  await report(fx, 220000)
-  expect(fx.submitted).toEqual([gateSelfText(210000, 21)])
-  expect(fx.sent).toEqual([])
-  expect(fx.files.get(GATE)).toBe('told\n')
+  await measure(fx, 210000)
+  expect([fx.sent, fx.submitted, fx.files.get(GATE)]).toEqual([[], [], undefined])
 })
 
-test('a line the host drops is tried again at the next measure', async () => {
-  const fx = fake({ drop: true })
-  await report(fx, 210000)
-  expect(fx.files.get(GATE)).toBe('sent\n')
-  expect(fx.logged.some(line => line.includes('dropped'))).toBe(true)
-  expect(fx.sent.length).toBe(1)
-})
-
-test("a crossing mid-turn reaches the orchestrator at the measure that crossed, once, and the agent once, whose line the host holds", async () => {
-  const fx = fake({ submits: ['hold'] })
-  expect(await over(report(fx, 210000))).toBe(true)
-  expect(fx.sent).toEqual([toOrchestrator(210000)])
-  expect(await over(report(fx, 220000))).toBe(true)
-  expect(await over(report(fx, 230000))).toBe(true)
-  expect(fx.sent).toEqual([toOrchestrator(210000)])
-  expect(fx.submitted).toEqual([toAgent(210000)])
-  // The agent's turn ends and the host takes its line: the crossing is reported, and said no more.
-  fx.release()
-  await settled()
-  expect(fx.files.get(GATE)).toBe('reported\n')
-  await measure(fx, 240000)
-  expect(fx.sent).toEqual([toOrchestrator(210000)])
-  expect(fx.submitted).toEqual([toAgent(210000)])
-})
-
-test('two measures at once past the gate send one line to the orchestrator and one to the agent', async () => {
+test('two measures at once past the gate send one line to the orchestrator', async () => {
   const fx = fake()
   await Promise.all([report(fx, 210000), report(fx, 211000)])
   await settled()
   expect(fx.sent).toEqual([toOrchestrator(210000)])
-  expect(fx.submitted).toEqual([toAgent(210000)])
   expect(fx.files.get(GATE)).toBe('reported\n')
 })
 
-test("a line not delivered to the orchestrator is sent at the next measure, and a new crossing is reported again", async () => {
+test("a line not delivered to the orchestrator is sent at the next measure", async () => {
   const fx = fake({ deliver: [false] })
   await measure(fx, 210000)
-  expect(fx.files.get(GATE)).toBe('told\n')
+  expect(fx.files.get(GATE)).toBeUndefined()
   await measure(fx, 220000)
+  await measure(fx, 230000)
   expect(fx.sent).toEqual([toOrchestrator(210000), toOrchestrator(220000)])
-  expect(fx.files.get(GATE)).toBe('reported\n')
-  await measure(fx, 230000)
-  await measure(fx, 40000)
-  await measure(fx, 205000)
-  expect(fx.sent).toEqual([toOrchestrator(210000), toOrchestrator(220000), toOrchestrator(205000)])
-  expect(fx.submitted).toEqual([toAgent(210000), toAgent(205000)])
-})
-
-test("a line not delivered while the host holds the agent's: the agent's, once taken, marks it told alone, and the orchestrator's goes at a later measure", async () => {
-  const fx = fake({ submits: ['hold'], deliver: [false, false] })
-  expect(await over(report(fx, 210000))).toBe(true)
-  fx.release()
-  await settled()
-  expect(fx.files.get(GATE)).toBe('told\n')
-  await measure(fx, 220000)
-  expect(fx.files.get(GATE)).toBe('told\n')
-  await measure(fx, 230000)
-  expect(fx.sent).toEqual([toOrchestrator(210000), toOrchestrator(220000), toOrchestrator(230000)])
-  expect(fx.submitted).toEqual([toAgent(210000)])
-  expect(fx.files.get(GATE)).toBe('reported\n')
-})
-
-test("a fall back under the gate while the host holds the agent's line: taken later, it marks nothing, and the next crossing tells the agent again", async () => {
-  const fx = fake({ submits: ['hold'] })
-  expect(await over(report(fx, 210000))).toBe(true)
-  await measure(fx, 40000)
-  fx.release()
-  await settled()
-  expect(fx.files.get(GATE)).toBe('')
-  await measure(fx, 205000)
-  expect(fx.submitted).toEqual([toAgent(210000), toAgent(205000)])
-  expect(fx.sent).toEqual([toOrchestrator(210000), toOrchestrator(205000)])
-  expect(fx.files.get(GATE)).toBe('reported\n')
-})
-
-test("an agent's line the host refuses leaves the orchestrator's delivered, and is tried again at the next measure", async () => {
-  const fx = fake({ submits: ['reject'] })
-  await measure(fx, 210000)
-  expect(fx.sent).toEqual([toOrchestrator(210000)])
-  expect(fx.files.get(GATE)).toBe('sent\n')
-  expect(fx.logged.some(line => line.includes('gate:') && line.includes('the host is gone'))).toBe(true)
-  await measure(fx, 220000)
-  expect(fx.submitted).toEqual([toAgent(220000)])
-  expect(fx.sent).toEqual([toOrchestrator(210000)])
   expect(fx.files.get(GATE)).toBe('reported\n')
 })
 
@@ -243,9 +152,8 @@ test('a fall under the gate behind a send that never answers still clears the ma
   void report(fx, 210000, BOUND)
   await settled()
   expect(await within(measure(fx, 40000), BOUND * 10)).toBe(true)
-  expect(fx.files.get(GATE)).toBe('')
+  expect(fx.files.get(GATE) ?? '').toBe('')
   await measure(fx, 205000)
-  expect(fx.submitted).toEqual([toAgent(210000), toAgent(205000)])
   expect(fx.sent).toEqual([toOrchestrator(210000), toOrchestrator(205000)])
   expect(fx.files.get(GATE)).toBe('reported\n')
 })
@@ -257,45 +165,8 @@ test('a send delivered past its bound writes nothing: a fall behind it stays cle
   expect(await within(measure(fx, 40000), BOUND * 10)).toBe(true)
   fx.release()
   await settled()
-  expect(fx.files.get(GATE)).toBe('')
+  expect(fx.files.get(GATE) ?? '').toBe('')
   await measure(fx, 205000)
   expect(fx.sent).toEqual([toOrchestrator(210000), toOrchestrator(205000)])
   expect(fx.files.get(GATE)).toBe('reported\n')
-})
-
-test('two lines held across a fall and a new crossing, taken together: the crossing is reported and the agent told no third time', async () => {
-  const fx = fake({ submits: ['hold', 'hold'] })
-  await report(fx, 210000)
-  await measure(fx, 40000)
-  await report(fx, 205000)
-  fx.release()
-  await settled()
-  expect(fx.files.get(GATE)).toBe('reported\n')
-  await measure(fx, 206000)
-  expect(fx.submitted).toEqual([toAgent(210000), toAgent(205000)])
-})
-
-test('a fall under the gate with nothing delivered yet forgets the held line too: the next crossing tells the agent', async () => {
-  const fx = fake({ submits: ['hold'], deliver: [false] })
-  await report(fx, 210000)
-  await measure(fx, 40000)
-  fx.release()
-  await settled()
-  expect(fx.files.get(GATE) ?? '').toBe('')
-  await measure(fx, 205000)
-  expect(fx.submitted).toEqual([toAgent(210000), toAgent(205000)])
-})
-
-test('a held line the host drops after its crossing ended is logged, and marks nothing', async () => {
-  const fx = fake({ submits: ['hold-drop'] })
-  await report(fx, 210000)
-  await measure(fx, 40000)
-  fx.release()
-  await settled()
-  expect(fx.logged.some(line => line.includes(`the host dropped ${AGENT}'s own line: interrupted`))).toBe(true)
-  expect(fx.files.get(GATE)).toBe('')
-})
-
-test('the line tells the agent what to do at its gate', () => {
-  expect(gateSelfText(311645, 31).startsWith('[module] Your context is 311,645 (31%)')).toBe(true)
 })

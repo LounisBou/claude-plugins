@@ -36,7 +36,7 @@ import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, askedShown, drawCards, forYouShown, hideAsked, hideForYou, readWaiting, showAsked, showForYou } from './for-you-pane.ts'
 import { closeMisplaced, isOldSet, keptOld, tabTitle, TAB_ORDER } from './tabs.ts'
 import {
-  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
+  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
   confirmsTakeover,
 } from './relay.ts'
@@ -4606,15 +4606,10 @@ export async function orchestratorOn($: Host<'env' | 'fs' | 'plugin' | 'process'
 
 type GateReading = { context_tokens: number; context_percent: number; context_window: number }
 
-// Each session's gate reports, one at a time, each within its bound: a measure's report and the
-// agent's own line taken later read and write the same mark, and two of them never both find it
-// unsent. A report past its bound gives its place to the next one and writes nothing after it: a
-// line it delivers late is sent again, one line twice rather than a crossing left unsaid.
+// Each session's gate reports, one at a time, each within its bound: two measures never both find
+// the crossing unsent. A report past its bound gives its place to the next one and writes nothing after
+// it: a line it delivers late is sent again, one line twice rather than a crossing left unsaid.
 const gateRuns = new Map<string, Promise<void>>()
-// The agent's own gate line the host holds, by session, with the crossing it was put for: the host
-// takes it at the end of the agent's turn, long past the measure's bound, and no measure puts a
-// second one meanwhile. A fall back under the gate forgets it: taken after that, it marks nothing.
-const gateTelling = new Map<string, symbol>()
 
 const gateMark = async ($: Host<'fs'>, path: string): Promise<string> => String(await $.fs.read(path).catch(() => '')).trim()
 
@@ -4627,53 +4622,28 @@ function gateRun($: Host<'env' | 'plugin' | 'process'>, sessionId: string, name:
 }
 
 // An agent's measure against the gate its session runs under (the gauge's thresholds, read from
-// this session's environment): past it, the agent's own line is put to the host, never awaited, and
-// its orchestrator is sent the figures once, marked `sent` as soon as they are delivered; the
-// agent's line is marked `told` when the host takes it, both done marked `reported`. What was not
-// delivered is tried again at the next measure. Back under it, the mark is cleared for the next
-// crossing. The report is over with what was queued behind it while it ran: the mark of a line
-// the host took meanwhile. The mark, a fixed name of the data root, is put in place by a rename.
-export async function reportGate($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'prompt' | 'session'>, sessionId: string, name: string, tty: string,
+// this session's environment): past it, its orchestrator is sent the figures once, marked `reported`
+// when they are delivered, else sent again at the next measure. The agent itself is submitted nothing:
+// the gate's line stands beside its next prompt (guards.ts). Back under it, the mark is cleared for
+// the next crossing. The mark, a fixed name of the data root, is put in place by a rename.
+export async function reportGate($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, name: string, tty: string,
   reading: GateReading, bound = RELAY_BOUND_MS): Promise<void> {
-  await gateRun($, sessionId, name, bound, signal => gateReport($, sessionId, name, tty, reading, bound, signal))
-  await gateRuns.get(sessionId)
+  await gateRun($, sessionId, name, bound, signal => gateReport($, sessionId, name, tty, reading, signal))
 }
 
-async function gateReport($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'prompt' | 'session'>, sessionId: string, name: string, tty: string,
-  reading: GateReading, bound: number, signal: AbortSignal): Promise<void> {
+async function gateReport($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, name: string, tty: string,
+  reading: GateReading, signal: AbortSignal): Promise<void> {
   const path = `${await storeOf($)}/${gateKey(sessionId)}`
   const past = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, await gateEnv($)).tripped
   const mark = await gateMark($, path)
   if (signal.aborted) return
   if (!past) {
-    gateTelling.delete(sessionId)
     if (mark !== '') await writeAtomic($, path, '')
     return
   }
-  const told = mark === 'told' || mark === 'reported'
-  if (!told && !gateTelling.has(sessionId)) tellGate($, sessionId, name, path, reading, bound)
-  if (mark === 'sent' || mark === 'reported' || !await sendGate($, tty, name, reading) || signal.aborted) return
-  await writeAtomic($, path, `${told ? 'reported' : 'sent'}\n`)
-}
-
-// The agent's own gate line put to the host: once it is taken, its mark written in turn with the
-// reports, while the crossing it was put for holds. A line dropped or refused is one log line, and
-// the next measure puts it again.
-function tellGate($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'prompt'>, sessionId: string, name: string, path: string, reading: GateReading, bound: number): void {
-  const crossing = Symbol(sessionId)
-  gateTelling.set(sessionId, crossing)
-  void (async () => $.prompt.submit({ text: gateSelfText(reading.context_tokens, reading.context_percent) }))()
-    .then(taken => taken && typeof taken === 'object' && 'drop' in taken && taken.drop ? `the host dropped ${name}'s own line: ${String(taken.drop)}` : null,
-      (err: unknown) => `${name}'s own line was refused: ${messageOf(err)}`)
-    .then(failed => gateRun($, sessionId, name, bound, async signal => {
-      const holds = gateTelling.get(sessionId) === crossing
-      if (holds) gateTelling.delete(sessionId)
-      if (failed !== null) return logLine($, 'supervision', `gate: ${failed}`)
-      if (!holds) return
-      const mark = await gateMark($, path)
-      if (!signal.aborted && (mark === '' || mark === 'sent')) await writeAtomic($, path, `${mark === 'sent' ? 'reported' : 'told'}\n`)
-    }))
-    .catch((err: unknown) => logLine($, 'supervision', `gate: ${messageOf(err)}`))
+  // `sent`: the mark of a version that also told the agent.
+  if (mark === 'reported' || mark === 'sent' || !await sendGate($, tty, name, reading) || signal.aborted) return
+  await writeAtomic($, path, 'reported\n')
 }
 
 // The orchestrator's line of an agent's gate crossing; whether it was delivered.
