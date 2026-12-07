@@ -3,7 +3,8 @@
 // orchestrator it audits left open, that whole orchestration at rest with open work, a defect with
 // no agent nor date, a merged fix with no proof in real use, a launched session at rest. Each is
 // said once by its key, then again at each REMIND_MS while it stands, but a merged fix and a rest,
-// said once. Every wake ends with the state of each session of the audited orchestration.
+// said once, and a defect, said again only once it was gone for REMIND_MS and came back. Every wake
+// ends with the state of each session of the audited orchestration.
 import { atWord, isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { instantOf, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
@@ -16,6 +17,7 @@ export const REMIND_MS = 60 * 60_000
 /** A closed row owes its proof this long: older ones are the history, never said. */
 export const PROOF_ROWS_MS = 24 * 60 * 60_000
 const PROOF_KEY = 'proof:'
+const DEFECT_KEY = 'defect:'
 const REST_KEY = 'rest:'
 const QUESTION_WAIT_KEY = 'question-wait:'
 // The keys told for good, never by the hour.
@@ -92,7 +94,7 @@ export function defectFindings(defects: readonly ReadyRow[], seen: Readonly<Reco
   const next: Record<string, number> = {}
   const findings: Finding[] = []
   for (const defect of defects) {
-    const key = `defect:${defect.id}:${defect.keyword}`
+    const key = `${DEFECT_KEY}${defect.id}:${defect.keyword}`
     const first = seen[key] ?? now
     next[key] = first
     if (now - first >= DEFECT_MS) findings.push({ key, text: `defect ${defect.keyword} (row ${defect.id}) with no agent nor date for ${minutes(now - first)}` })
@@ -129,10 +131,13 @@ export function proofFindings(texts: readonly string[], machines: readonly strin
 
 // A finding told stays told for REMIND_MS, a merged fix's and a rest's for good, by its `told` (its
 // key when it has none), whether the reading still shows it or not: a read that missed it once says
-// it again no sooner.
+// it again no sooner. A defect's REMIND_MS runs from the last reading that showed it.
 export function toSay(findings: readonly Finding[], told: Readonly<Record<string, number>>, now: number): { due: Finding[]; told: Record<string, number> } {
-  const kept = Object.fromEntries(Object.entries(told).filter(([key, at]) => ONCE.some(once => key.startsWith(once)) || now - at < REMIND_MS))
   const toldBy = (finding: Finding): string => finding.told ?? finding.key
+  const standing = new Set(findings.map(toldBy).filter(key => key.startsWith(DEFECT_KEY)))
+  const kept = Object.fromEntries(Object.entries(told)
+    .filter(([key, at]) => ONCE.some(once => key.startsWith(once)) || standing.has(key) || now - at < REMIND_MS)
+    .map(([key, at]): [string, number] => [key, standing.has(key) ? now : at]))
   const due = findings.filter(finding => !(toldBy(finding) in kept))
   return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [toldBy(finding), now])) } }
 }
