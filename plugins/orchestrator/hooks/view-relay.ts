@@ -23,8 +23,13 @@
 // terminal hangs up, its client is hung up and so detached. Without a terminal on its input, or without
 // python3, the view runs tmux alone (remote-view.ts).
 //
+// The relay also answers the one question of this Mac's voice relay (voice_view.py): a Space it marks is
+// kept, and « start » answered, only where the pane the view shows has an empty prompt box (the cursor in
+// its first column of text, a rule above and below, nothing typed). Any other pane is given the Space. It
+// says « ready » as it starts, which is what lets that relay mark a Space at all.
+//
 // No backtick and no dollar followed by a brace below: this is a template literal read as raw text.
-export const VIEW_RELAY = String.raw`import os, sys, pty, select, signal, fcntl, termios, tty, time, re, errno
+export const VIEW_RELAY = String.raw`import os, sys, pty, select, signal, fcntl, termios, tty, time, re, errno, subprocess
 
 WINDOW = 4.0
 HOLD = 0.5
@@ -41,7 +46,9 @@ CLASSES = (
     (b'\x1b]10;?', re.compile(rb'\x1b\]10;[^\x07\x1b]*(?:\x07|\x1b\\)')),
     (b'\x1b]11;?', re.compile(rb'\x1b\]11;[^\x07\x1b]*(?:\x07|\x1b\\)')),
 )
-HALF = re.compile(rb'\x1b(?:\[(?:[?>][0-9;]*\$?|2(?:0(?:0)?)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?)')
+HALF = re.compile(rb'\x1b(?:\[(?:[?>][0-9;]*\$?|2(?:0(?:0)?)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?|\](?:7(?:7(?:7(?:1(?:;[a-z]*)?)?)?)?)?)')
+ASK = b'\x1b]7771;space\x07'
+STYLE = re.compile(r'\x1b\[([0-9;:]*)m')
 PASTE = b'\x1b[200~'
 PASTE_END = b'\x1b[201~'
 pasting = False
@@ -72,6 +79,47 @@ def open_query(k):
     return False
 
 
+def typed(row):
+    # The row's text that is not dimmed: a hint is dimmed, what the user typed is not.
+    out, dim, at = [], False, 0
+    for m in STYLE.finditer(row):
+        if not dim:
+            out.append(row[at:m.start()])
+        at = m.end()
+        codes, i = m.group(1).split(';'), 0
+        while i < len(codes):
+            if codes[i] in ('38', '48'):
+                i += 3 if codes[i + 1:i + 2] == ['5'] else 5
+                continue
+            if codes[i] in ('', '0', '22'):
+                dim = False
+            elif codes[i] == '2':
+                dim = True
+            i += 1
+    if not dim:
+        out.append(row[at:])
+    return ''.join(out)
+
+
+def blank_prompt():
+    try:
+        session = argv[argv.index('-t') + 1].split(':')[0] + ':'
+        tmux = [argv[0], '-u', '-L', argv[argv.index('-L') + 1]]
+        read = subprocess.run(tmux + ['display-message', '-p', '-t', session, '#{pane_in_mode} #{cursor_x} #{cursor_y}', ';',
+                                      'capture-pane', '-p', '-e', '-t', session],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=2, check=True).stdout
+        head, *rows = read.decode('utf-8', 'replace').split('\n')
+        mode, x, y = head.split()
+        y = int(y)
+        if mode != '0' or x != '2' or y < 1:
+            return False
+        above, row, below = (STYLE.sub('', line) for line in rows[y - 1:y + 2])
+        return (above.startswith('\u2500') and below.startswith('\u2500') and row.startswith('\u276f\xa0')
+                and not typed(rows[y]).replace('\u276f', '').strip())
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return False
+
+
 def filtered(data):
     global pasting, ptail
     out = bytearray()
@@ -97,6 +145,13 @@ def filtered(data):
             out += PASTE
             i = j + len(PASTE)
             pasting = True
+            continue
+        if data.startswith(ASK, j):
+            if blank_prompt():
+                to_term.extend(b'\x1b]7771;start\x07')
+            else:
+                out += b' '
+            i = j + len(ASK)
             continue
         for k, (_, answer) in enumerate(CLASSES):
             m = answer.match(data, j)
@@ -144,7 +199,7 @@ signal.signal(signal.SIGWINCH, resized)
 signal.signal(signal.SIGHUP, hung_up)
 signal.signal(signal.SIGTERM, hung_up)
 
-to_term = bytearray()
+to_term = bytearray(b'\x1b]7771;ready\x07')
 to_child = bytearray()
 held = b''
 hold_until = 0.0

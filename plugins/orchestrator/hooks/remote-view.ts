@@ -272,9 +272,42 @@ function quoted(word: string): string {
 // long as it ends 255, ssh's own failure; the remote command's own end (a detach, a server that ended or
 // refused the attach) ends the tab. A name comes from a remote row: no control character of it reaches
 // the terminal.
-export function launchScript(dest: string, socket: string, title: string): string {
+export function launchScript(dest: string, socket: string, title: string, voice?: Voice): string {
   const shown = title.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
-  return `#!/bin/sh\nprintf '\\033]0;%s\\007' ${quoted(shown)}\nwhile ${viewArgv(dest, socket).map(quoted).join(' ')}; [ $? -eq 255 ]; do sleep ${VIEW_RECONNECT_SECONDS}; done\n`
+  // The relay is left out where it says this view cannot dictate, or does not start: the view is then the ssh alone.
+  const relay = voice === undefined ? ''
+    : `relay=\n${PYTHON} ${quoted(voice.program)} check ${quoted(voice.config)} 2>/dev/null && relay=${quoted(`${PYTHON} ${voice.program} run ${voice.config}`)}\n`
+  return `#!/bin/sh\nprintf '\\033]0;%s\\007' ${quoted(shown)}\n${relay}while ${voice === undefined ? '' : '$relay '}${viewArgv(dest, socket).map(quoted).join(' ')}; [ $? -eq 255 ]; do sleep ${VIEW_RECONNECT_SECONDS}; done\n`
+}
+
+// Dictation in a view (voice_view.py): this Mac's own relay runs the view's ssh, its program and its
+// configuration written beside the launch files, where a deploy never moves them from under an open view.
+// The file `voice-off` there turns it off. A launch file's path holds no space (PATH_SHAPE), so the
+// relay's words are split as written.
+const PYTHON = '/usr/bin/python3'
+type Voice = { program: string; config: string }
+
+// What a view's relay needs, written, or nothing where this Mac lacks it: its view is then the ssh alone.
+async function voiceFiles($: ViewHost, root: string): Promise<Voice | undefined> {
+  try {
+    const source = await $.fs.read(`${$.plugin.root}/hooks/voice_view.py`).then(String, () => undefined)
+    if (source === undefined) return undefined
+    const found = await $.process.run(['/bin/sh', '-c', 'command -v tmux && command -v claude'], { timeoutMs: PS_TIMEOUT_MS })
+    const [tmux, claude] = String(found.stdout ?? '').trim().split('\n')
+    if (found.exitCode !== 0 || !tmux?.startsWith('/') || !claude?.startsWith('/')) return undefined
+    const voice = { program: `${root}/views/voice_view.py`, config: `${root}/views/voice.json` }
+    if (!PATH_SHAPE.test(voice.program) || !PATH_SHAPE.test(voice.config)) return undefined
+    await $.process.run(['mkdir', '-p', `${root}/views`], { timeoutMs: PS_TIMEOUT_MS })
+    await writeAtomic($, voice.program, source)
+    await writeAtomic($, voice.config, JSON.stringify({
+      version: 1, tmux, claude, dir: `${root}/voice`, off: `${root}/views/voice-off`, socket: 'voice-relay',
+      configDir: (await $.env.get('CLAUDE_CONFIG_DIR')) || null,
+    }) + '\n')
+    return voice
+  } catch (err) {
+    await logLine($, 'views', `no dictation in the views: ${messageOf(err)}`)
+    return undefined
+  }
 }
 
 // The AppleScript that opens the tab, last of the window that holds the most of `homeTtys` (this
@@ -605,9 +638,11 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   }
   // Each try counted before the first wait: whatever runs meanwhile finds its bound set.
   for (const view of plan.check) tried(memory.backoff, viewKey(view), now)
+  // Written before any view's lock is taken: the lock's bound is that of the opening alone.
+  const voice = plan.check.length === 0 ? undefined : await voiceFiles($, root)
   for (const view of plan.check) {
     try {
-      await checkAndOpen($, root, view, memory, shape, tabs)
+      await checkAndOpen($, root, view, memory, shape, tabs, voice)
     } catch (err) {
       await logLine($, 'views', `the view of ${view.socket} on ${view.dest}: ${messageOf(err)}`)
     }
@@ -704,7 +739,7 @@ async function listHomes($: ViewHost, machines: Machines, memory: ViewsMemory, n
 // reach is said, and tried again after its bound. Under the view's lock, so that another session's
 // module opens none at the same time, the process table is read again first: a view another one
 // opened meanwhile is kept, not doubled.
-async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: ViewsMemory, shape: RegExp, tabs: Tabs): Promise<void> {
+async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: ViewsMemory, shape: RegExp, tabs: Tabs, voice: Voice | undefined): Promise<void> {
   const dir = tabs.dir
   const path = `${dir}/${view.machine}-${view.socket}.sh`
   if (!PATH_SHAPE.test(path)) throw new Error(`the launch file's path ${path} cannot be handed to iTerm2`)
@@ -717,14 +752,14 @@ async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: Vie
     if (!ps || ps.exitCode !== 0) throw new Error('the process table could not be read again')
     const table = String(ps.stdout ?? '')
     if (liveViews(table, shape, tabs).some(live => viewKey(live) === viewKey(view))) return
-    await openChecked($, path, view, localHomeTtys(table), memory)
+    await openChecked($, path, view, localHomeTtys(table), memory, voice)
   }, { tries: 0, staleMs: LOCK_STALE_MS }).catch((err: unknown) => {
     if (taken) throw err
   })
   if (!taken) await logLine($, 'views', `the view of ${view.socket} on ${view.dest} is being opened by another session`)
 }
 
-async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: readonly string[], memory: ViewsMemory): Promise<void> {
+async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: readonly string[], memory: ViewsMemory, voice: Voice | undefined): Promise<void> {
   let view = wanted
   const ended = `the home server ${view.socket} of ${view.name} runs no more on ${view.dest}: no view is opened`
   const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
@@ -768,7 +803,7 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
       return
     }
   }
-  await writeAtomic($, path, launchScript(view.dest, view.socket, view.name))
+  await writeAtomic($, path, launchScript(view.dest, view.socket, view.name, voice))
   // ORCHESTRATOR_OSASCRIPT, the launcher's own stand-in (iterm_agent.py OSASCRIPT): a run that must
   // never move the operator's screen names one that opens nothing.
   const osascript = (await $.env.get('ORCHESTRATOR_OSASCRIPT')) || 'osascript'

@@ -112,7 +112,8 @@ keyed on the module installs the new one. An old version's directory is removed 
 
 TypeScript, strict, for every hook, module and tool. Python is kept where an engine already
 lives in it (the github and cloudflare engines, bugs-bot) and for the orchestrator's iTerm2
-adapter, the one API that exists only in Python. Bash is limited to entry points
+adapter, the one API that exists only in Python, and for the relays of a remote view, which need a
+terminal of their own that only Python's standard library gives with no dependency. Bash is limited to entry points
 (`install.sh`, `tests/run-tests.sh`) with no logic of their own. A rule is written in ONE
 language; when another language needs it, it reads it as data, never as a re-implementation
 (decision 0003).
