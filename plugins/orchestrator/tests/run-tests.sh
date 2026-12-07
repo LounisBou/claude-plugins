@@ -10255,7 +10255,8 @@ echo "== iterm-agents: agents as windows of a home session =="
 # REC_KEEP_HOST keeps its host in the table (1 for every window, or one window's tty).
 # While it makes a window, REC_RENAME_ON_NEW ('<window id> <name>') renames another and
 # REC_GONE_ON_NEW (a window id) drops one from the listing, and REC_ADD_ON_NEW (a listing line,
-# its fields separated by \t) adds one.
+# its fields separated by \t) adds one. REC_EXIT_ON_NEW ('<tty> <pid>') ends that process and
+# takes its tty's lines off the process table, and REC_PS_ADD_ON_NEW adds a line to it.
 TR="$WORK/tmuxrec"; mkdir -p "$TR"
 cat > "$TR/tmux" <<'SH'
 #!/bin/bash
@@ -10278,6 +10279,11 @@ case "$1" in
     [ -n "${REC_RENAME_ON_NEW:-}" ] && awk -F'\t' -v OFS='\t' -v w="${REC_RENAME_ON_NEW%% *}" -v n="${REC_RENAME_ON_NEW#* }" '$3 == w { $6 = n } 1' "$d/panes" > "$d/panes.tmp" && mv "$d/panes.tmp" "$d/panes"
     [ -n "${REC_GONE_ON_NEW:-}" ] && awk -F'\t' -v w="$REC_GONE_ON_NEW" '$3 != w' "$d/panes" > "$d/panes.tmp" && mv "$d/panes.tmp" "$d/panes"
     [ -n "${REC_ADD_ON_NEW:-}" ] && printf '%b\n' "$REC_ADD_ON_NEW" >> "$d/panes"
+    if [ -n "${REC_EXIT_ON_NEW:-}" ]; then
+      kill "${REC_EXIT_ON_NEW#* }"
+      grep -v "^${REC_EXIT_ON_NEW%% *} " "$d/ps" > "$d/ps.tmp"; mv "$d/ps.tmp" "$d/ps"
+    fi
+    [ -n "${REC_PS_ADD_ON_NEW:-}" ] && printf '%s\n' "$REC_PS_ADD_ON_NEW" >> "$d/ps"
     [ -n "${REC_NEW_RAW:-}" ] && { printf '%s\n' "$REC_NEW_RAW"; exit 0; }
     printf '$1\t9\t%s\t%s\t%s\t%s\t%s\n' "$win" "$pane" "$tty" "$name" "$name" >> "$d/panes"
     if [ -z "${REC_NO_HOST:-}" ]; then
@@ -10559,6 +10565,40 @@ out=$(REC_GONE_ON_NEW=@1 REC_ADD_ON_NEW='$1\t5\t@7\t%7\t/dev/ttys901\tstranger\t
 rc=$?; err=$(cat "$WORK/rot-err")
 check "a stranger on the old window's tty after the spawn is never closed, and no close of its tty is printed" "1|0|1|0|1|/dev/ttys903" \
   "$([ "$rc" -ne 0 ] && echo 1 || echo 0)|$(calls | grep -cE "\[($KILLS)\]")|$(printf '%s' "$err" | grep -cF "ERROR: rotate: the old session on /dev/ttys901 was not closed: /dev/ttys901 now holds another session (window @7, named 'stranger'), not the window @1 read before the spawn; the replacement runs on /dev/ttys903 and is kept; ")|$(printf '%s' "$err" | grep -c 'close --tty /dev/ttys901')|$(chainf | grep -c '@4')|$out"
+# An old session already closed during the spawn, its window gone and its host proved ended, is the
+# rotation's success: its chain entry alone is dropped. A host that still runs, or another on its
+# tty, is not. The old host is a real process here, read by pid and start time as the launcher does.
+gone_rotate() { # <exit|runs> [removed]: window @1 goes during the spawn, its host ending or not
+  reset_home
+  sleep 300 & OLDHOST=$!
+  sed "s#^/dev/ttys901 #/dev/ttys901 $OLDHOST #" "$TR/ps" > "$TR/ps.tmp"; mv "$TR/ps.tmp" "$TR/ps"
+  # « removed »: the close that took the window dropped its chain entry already.
+  [ "${2:-}" = removed ] && { grep -v ':@1"' "$TSTATE/chains/ttys900.jsonl" > "$TR/chain"; cp "$TR/chain" "$TSTATE/chains/ttys900.jsonl"; }
+  local ends=''; [ "$1" = exit ] && ends="/dev/ttys901 $OLDHOST"
+  out=$(REC_GONE_ON_NEW=@1 REC_EXIT_ON_NEW="$ends" home rotate --old-tty /dev/ttys901 --expect-title "Agent: one" --dir "$WORK" --title "Agent: rotated" --prompt p 2>"$WORK/rot-err")
+  rc=$?; err=$(cat "$WORK/rot-err")
+  kill "$OLDHOST" 2>/dev/null; wait "$OLDHOST" 2>/dev/null
+}
+entries() { chainf | grep -oE ':@[0-9]+' | tr -d ':' | sort | paste -sd, -; }
+ALREADY='/dev/ttys903|the old session on /dev/ttys901 was already closed'
+gone_rotate exit
+check "an old session that ended with its window during the spawn is a success, and its chain entry alone is dropped" "0|$ALREADY|0|0|@2,@4" \
+  "$rc|$(printf '%s\n' "$out" | paste -sd'|' -)|$(printf '%s' "$err" | grep -c '^ERROR:')|$(calls | grep -cE "\[($KILLS)\]")|$(entries)"
+gone_rotate exit removed
+check "an old session closed during the spawn, its chain entry already dropped, is a success and leaves the others" "0|$ALREADY|0|@2,@4" \
+  "$rc|$(printf '%s\n' "$out" | paste -sd'|' -)|$(printf '%s' "$err" | grep -c '^ERROR:')|$(entries)"
+gone_rotate runs
+check "an old window gone while its host still runs is never said already closed, and keeps its entry" "1|0|1|@1,@2,@4" \
+  "$rc|$(printf '%s' "$out" | grep -c 'already closed')|$(printf '%s' "$err" | grep -c '^ERROR: rotate: the old session on /dev/ttys901 was not closed.*still runs')|$(entries)"
+reset_home
+sleep 300 & OLDHOST=$!
+sed "s#^/dev/ttys901 #/dev/ttys901 $OLDHOST #" "$TR/ps" > "$TR/ps.tmp"; mv "$TR/ps.tmp" "$TR/ps"
+# The old host ends and another runs on its tty by the time it is read.
+out=$(REC_GONE_ON_NEW=@1 REC_EXIT_ON_NEW="/dev/ttys901 $OLDHOST" REC_PS_ADD_ON_NEW='/dev/ttys901 claude --name Agent: stranger' home rotate --old-tty /dev/ttys901 --expect-title "Agent: one" --dir "$WORK" --title "Agent: rotated" --prompt p 2>"$WORK/rot-err")
+rc=$?; err=$(cat "$WORK/rot-err")
+wait "$OLDHOST" 2>/dev/null
+check "another host on the old tty is never said already closed, and the entry is kept" "1|0|1|@1,@2,@4" \
+  "$rc|$(printf '%s' "$out" | grep -c 'already closed')|$(printf '%s' "$err" | grep -c '^ERROR: rotate: the old session on /dev/ttys901 was not closed')|$(entries)"
 # The tab that shows the caller's own home server: the replacement would be a window of that
 # server, and the close of the tab ends the server, the replacement and the caller with it.
 # Refused before anything is spawned.
@@ -10647,6 +10687,7 @@ def session_id_on(tty, what):
         return ""
     return "S-OLD"
 ia.session_id_on = session_id_on
+ia.tab_id_on = lambda tty, what: "T-OLD"
 # The old tab: gone by the close in « vanished » and « sent-gone », there otherwise, and in
 # « renamed », where the app gives no id for it, retitled by its host during the spawn.
 def session_title(tty, what):
@@ -10709,6 +10750,8 @@ elif mode == "unidentified-unread":
 else:
     ia.host_cli_on = lambda tty: None if mode == "vanished" else ("4242" if tty == "/dev/ttys901" else "5555")
     ia.others_on = lambda tty, ended: []
+if mode == "vanished":
+    ia.host_clis_on = lambda tty, strict=False: []
 ia.wait_gone = lambda tty, timeout=None: None
 ia.chain_drop_tab = lambda tab_id: calls.append("drop %s" % tab_id)
 # The replacement, or one handed the tty its old session ran on. In « create-sigterm »,
@@ -10967,8 +11010,8 @@ res=$(lprobe refused)
 check "a close refused before it ended anything keeps the replacement, and names the close of the old tab still there" "1|cmd_close|0|1|0" \
   "$(sfield "$res" exit)|$(sfield "$res" calls)|$(untouched "$res")|$(sfield "$res" ERR | grep -cF "rotate: the old session on /dev/ttys901 was not closed: its close refused before it ended anything; $KEPT; $THERE")|$(printf '%s' "$res" | grep -c 'Traceback')"
 res=$(lprobe vanished)
-check "a tab that vanished during the spawn is found gone before any close, and keeps the replacement: nothing left to close" "1||0|1|0" \
-  "$(sfield "$res" exit)|$(sfield "$res" calls)|$(untouched "$res")|$(sfield "$res" ERR | grep -cF "rotate: the old session on /dev/ttys901 was not closed: its window or tab is gone since the spawn; $KEPT; its window or tab and its host are gone: nothing left to close (its chain entry is left)")|$(sfield "$res" ERR | grep -c 'close --tty /dev/ttys901')"
+check "a tab that vanished during the spawn is found gone before any close, and keeps the replacement: nothing left to close" "0|drop T-OLD|1|0" \
+  "$(sfield "$res" exit)|$(sfield "$res" calls)|$(sfield "$res" OUT | grep -cF "the old session on /dev/ttys901 was already closed")|$(sfield "$res" ERR | grep -c 'close --tty /dev/ttys901')"
 # Another session on the old tab's tty after the spawn is not the old one: it is never closed,
 # no close of its tty is printed, and only the old host, by the pid read before the spawn, is named.
 res=$(lprobe stranger)
