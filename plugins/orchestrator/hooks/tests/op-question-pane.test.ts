@@ -44,7 +44,7 @@ function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout
       scroll: async () => undefined,
       resolve: () => ({
         Box: (props: object) => ({ box: props }), Text: (props: object) => ({ text: props }),
-        Button: () => null, Link: () => null,
+        Button: () => null, Link: () => null, Markdown: (props: object) => ({ markdown: props }),
       }),
     },
     fs: {
@@ -134,6 +134,19 @@ test('a cut answer has a button that unfolds it whole, then folds it back; a sho
   expect(buttons.map(one => one.label)).toEqual(['▾ Replier'])
   buttons[0]!.onPress()
   expect(await draw()).not.toContain('the end')
+})
+
+test('a whole answer is drawn as its Markdown, a folded one without its marks, the question and its session in colour', async () => {
+  const answered = (id: string, text: string) => question(id, { status: 'answered', answer: { text, at: '2026-12-03T12:31:00.000Z', from: 'text' } })
+  const { dollar } = world(new Map([[MONTH, lines(answered('oq-m-1', '**yes**, `npm test`'), answered('oq-f-1', `**first**\n\`two\`\nthree **${'x'.repeat(300)}**`))]]))
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const drawn = JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, (async (x: unknown) => x) as Next<Events['ui.render']>))
+  expect(drawn).toContain('{"markdown":{"text":"**yes**, `npm test`"}}')
+  expect(drawn).toContain('{"text":{"children":"first"}}')
+  expect(drawn).toContain('{"text":{"children":"two"}}')
+  expect(drawn).not.toContain('**x')
+  expect(drawn).toContain('{"text":{"bold":true,"color":"autoAccept","children":"❯ words of oq-m-1"}}')
+  expect(drawn).toContain('{"text":{"color":"claude","children":"Orch: billing"}}')
 })
 
 test('the coordinator\'s pull keeps each machine\'s questions, and keeps them with the cause when the machine no longer answers', async () => {

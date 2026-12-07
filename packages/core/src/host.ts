@@ -26,7 +26,7 @@ export type Timer = { cancel(): void }
 // A component of a surface, as `ui.resolve` hands it out: from its props to what the host draws.
 export type UiElement = (props: Readonly<Record<string, unknown>>) => unknown
 // `Select` and `Input` are drawn by a surface that has them (not mobile): a caller tests for them.
-export type UiElements = { Box: UiElement; Text: UiElement; Button: UiElement; Link: UiElement; Select?: UiElement; Input?: UiElement }
+export type UiElements = { Box: UiElement; Text: UiElement; Button: UiElement; Link: UiElement; Markdown?: UiElement; Select?: UiElement; Input?: UiElement }
 
 // A pane as `ui.panes` lists it, and what `ui.open` answers.
 export type UiPane = { id: string; title?: string; isShown?: boolean; isFocused?: boolean; isPlaced?: boolean }

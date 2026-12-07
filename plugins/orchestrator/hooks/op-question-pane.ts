@@ -5,6 +5,7 @@
 // each, and one line for each other machine whose questions are missing or old. This machine's are
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
 // A file that is there and cannot be read has its line too: it is never drawn as an empty one.
+// Each question is a card: when and who, dim, his question in colour, the answer as its Markdown reads, the button in the accent colour.
 // An answer too long for its place is unfolded whole, and folded back, by the button under it.
 // Nothing is answered or written from here. Redrawn when the store moves, as the supervision pane
 // watches its round.
@@ -102,6 +103,9 @@ export function shortAnswer(answer: string): string[] {
   return room < 0 ? [...shown, '…'] : shown
 }
 
+// A folded answer is cut anywhere, a pair of marks included: it is shown without its marks.
+const unmarked = (line: string): string => line.replace(/\*\*|`|^#+ /g, '')
+
 const asker = (entry: OpQuestion): string => `${entry.name ?? `session ${entry.session.slice(0, 8)}`} · ${entry.machine}`
 const asked = (entry: OpQuestion): string => entry.excerpt ?? entry.words
 
@@ -110,24 +114,28 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
   const text = (children: string, style: object = {}) => el.Text({ ...style, children: children === '' ? ' ' : children })
   const block = (entry: OpQuestion) => {
     const open = entry.status === 'open'
-    const head = `${when(entry.at, now)} · ${asker(entry)}${open ? ' · unanswered' : ''}${open && entry.nudged_at !== undefined ? `, nudged ${when(entry.nudged_at, now)}` : ''}`
+    const state = ` · unanswered${entry.nudged_at === undefined ? '' : `, nudged ${when(entry.nudged_at, now)}`}`
     const answer = entry.answer?.text.trim() ?? ''
     const short = shortAnswer(answer)
     const isCut = short.join('\n') !== answer.split('\n').filter(line => line.trim() !== '').join('\n')
     const isUnfolded = isCut && memory.unfolded.has(entry.id)
-    const lines = isUnfolded ? answer.split('\n') : isCut ? short.slice(0, -1) : short
+    const isWhole = isUnfolded || !isCut
+    const lines = isWhole ? answer.split('\n') : short.slice(0, -1).map(unmarked)
+    const said = isWhole && typeof el.Markdown === 'function' ? [el.Markdown({ text: answer })] : lines.map(line => text(line))
     const turn = () => {
       if (!memory.unfolded.delete(entry.id)) memory.unfolded.add(entry.id)
       $.ui.invalidate('ui.render')
     }
     return el.Box({
       flexDirection: 'column',
-      marginBottom: 1,
+      borderStyle: 'round',
+      ...(open ? { borderColor: 'warning' } : { borderDimColor: true }),
+      paddingX: 1,
       children: [
-        text(head, open ? { color: 'warning' } : { dimColor: true }),
-        text(`❯ ${asked(entry)}`, { bold: true }),
-        ...(lines.length === 0 ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: lines.map(line => text(line)) })]),
-        ...(isCut ? [el.Button({ key: `fold-${entry.id}`, label: isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`, onPress: turn })] : []),
+        el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(entry.name ?? `session ${entry.session.slice(0, 8)}`, { color: 'claude' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : [])] }),
+        text(`❯ ${asked(entry)}`, { bold: true, color: 'autoAccept' }),
+        ...(answer === '' ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: said })]),
+        ...(isCut ? [el.Button({ key: `fold-${entry.id}`, label: isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`, variant: 'primary', onPress: turn })] : []),
       ],
     })
   }
