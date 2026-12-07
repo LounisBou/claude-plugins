@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -75,6 +76,33 @@ while True:
         draw(%(screen)r)
     elif b" " in data:
         draw(%(spaced)r)
+'''
+
+
+TRUST = r'''#!%(python)s
+# The CLI's question on a new directory, « No » offered first: Enter there ends the program.
+import os, tty
+tty.setraw(0)
+yes = False
+def draw(screen):
+    os.write(1, ("\x1b[H\x1b[2J" + screen).encode())
+def asked():
+    first, second = ("  ", "❯ ") if yes else ("❯ ", "  ")
+    draw("Quick safety check\r\n " + first + "No, exit\r\n " + second + "Yes, I trust this folder")
+asked()
+while True:
+    data = os.read(0, 1024)
+    if not data or (b"\r" in data and not yes):
+        break
+    if b"\x1b[B" in data:
+        yes = not yes  # a list of two, which wraps
+        asked()
+    elif b"\r" in data:
+        draw(%(box)r)
+        break
+while True:
+    if not os.read(0, 1024):
+        break
 '''
 
 
@@ -351,6 +379,12 @@ class Failures(unittest.TestCase):
 
     def runs(self):
         return self.engine.tmux("has-session", "-t", "engine").returncode == 0
+
+    def test_the_engine_trusts_its_own_directory_where_no_is_offered_first(self):
+        with open(self.home.dir + "/cli", "w", encoding="utf-8") as handle:
+            handle.write(TRUST % {"python": sys.executable, "box": boxed("")})
+        with mock.patch.object(vv, "READY_MAX", 6.0):
+            self.assertTrue(self.engine.ensure(threading.Event()))
 
     def test_a_menu_is_no_prompt(self):
         self.faulty("Choose how to log in\r\n❯ 1. Account with subscription\r\n  2. Console account")

@@ -308,8 +308,12 @@ class Engine:
         end = time.monotonic() + READY_MAX
         while time.monotonic() < end and not stop.is_set():
             screen = self.capture()
-            if "trust this folder" in SGR.sub("", screen).lower():
-                self.tmux("send-keys", "-t", "engine", "Enter")  # the engine's own empty directory
+            shown = SGR.sub("", screen)
+            if "trust this folder" in shown.lower():
+                # The engine's own empty directory. The CLI offers « No, exit » first: Enter only on « Yes ».
+                chosen = [row for row in shown.split("\n") if row.lstrip().startswith("❯")]
+                self.tmux("send-keys", "-t", "engine", "Enter" if chosen and "yes" in chosen[-1].lower() else "Down")
+                time.sleep(0.4)  # read again only once redrawn: a second Down would go back to « No »
             elif input_box(screen):
                 return True
             time.sleep(0.2)
