@@ -313,7 +313,7 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
           if (setup.failLogRead && !p.endsWith('.session')) throw new Error('EIO: the log cannot be read')
           return setup.ciLogs?.[p.slice(S.ci.length + 1)]?.text ?? ''
         }
-        throw new Error(`unread: ${p}`)
+        throw new Error(`ENOENT: unread: ${p}`)
       },
       write: async (p: string, text: string) => {
         if (p === S.heads && setup.hangHeadsWrite) return new Promise(() => undefined)

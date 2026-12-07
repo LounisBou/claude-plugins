@@ -4172,7 +4172,10 @@ export async function readRemoteRows($: Host<'clock' | 'env' | 'fs' | 'plugin' |
   for (const entry of entries.slice(0, REMOTE_READ_CAP)) {
     if (!entry || entry.kind !== 'file' || isTemporary(entry.name) || entry.name.endsWith(STORE_CONTRACT.lock_suffix)) continue
     const path = `${dir}/${entry.name}`
-    const row = live(await io.read(path))
+    const row = live(await io.read(path).catch(async (err: unknown) => {
+      await logLine($, 'supervision', `remote row ${entry.name} not read: ${messageOf(err)}`)
+      return undefined
+    }))
     if (row) { rows.push(row); continue }
     const kept = await withLockOver(io, path, async () => {
       const text = await io.read(path)
