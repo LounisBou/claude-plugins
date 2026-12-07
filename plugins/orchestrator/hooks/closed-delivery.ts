@@ -1,8 +1,9 @@
 // hooks/closed-delivery.ts
 // The sessions closed on their delivery (delivered.ts), one file each in the store, since what such a session was is read
 // from its own files no longer: while it is resumable its pull request, at the head delivered, is not unattended
-// (unattended.ts), and a delivery nobody judged still holds a succession while that head stands open
+// (unattended.ts), and a delivery nobody judged still holds a succession while that head stands open, not Ready
 // (succession-quiet.ts). A session resumed forgets its file.
+import { READY_LABEL } from '../core/pr-ledger.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import type { FsEntry, Host } from './host.ts'
 import { storeIo } from './module-io.ts'
@@ -50,13 +51,14 @@ export async function closedDeliveries($: Host<'env' | 'fs'>, orchestration: str
  * made since, whole, that holds no open pull request at that head (merged, closed, or moved on). A head the file holds
  * is judged by its pull request alone, whatever repository the file reads in part; a head it does not hold may be in a
  * repository it could not read, which holds it. A repository the forge says is gone is not unread: it holds nothing.
+ * Nor does a pull request the gate put Ready at that head: judged, or in the light lane, where no verdict is ever due.
  */
 export async function standsOpen($: Host<'env' | 'fs'>, head: string, since: number): Promise<boolean> {
   const file = await readPrFile($)
   if (file === undefined || file.error !== undefined || !(Date.parse(file.at ?? '') > since)) return true
   const at = file.prs.filter(pr => pr.sha === head)
   if (at.length === 0) return file.unread.length > 0
-  return at.some(pr => pr.state === 'OPEN')
+  return at.some(pr => pr.state === 'OPEN' && !pr.labels.includes(READY_LABEL))
 }
 
 export async function forgetClosed($: Host<'env' | 'fs' | 'process'>, session: string): Promise<void> {

@@ -8,7 +8,7 @@
 // judged too by a review verdict the gate recorded there since (core's pr-record.ts), its row written
 // or not: a row takes only a verdict on a head another session posted one on. So the refusal ends
 // with a verdict, a message or the agent's close; the delivery of a session closed on it ends with a
-// verdict, with its agent's row closed since, or with its head standing open no longer
+// verdict, with its agent's row closed since, or with its head Ready or standing open no longer
 // (closed-delivery.ts). An agent still in the turn that will deliver is not read: only that turn's
 // last text says it delivers, and until then the host's record says `busy`, as for any work. It stops
 // no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
@@ -44,7 +44,7 @@ export function refusalText(live: readonly string[], gone: readonly string[]): s
   const said: string[] = []
   if (live.length > 0) said.push(`no verdict or reply yet on the delivery of ${live.join(', ')}. The succession goes after it: record the verdict (\`review\` with record and row: the worker's row, for a review session the row it reviewed), or answer it with SendMessage on what it delivered, then spawn again. Closing an agent to pass leaves its delivery unjudged to your successor: judge it first.`)
   // A rotation writes nothing the guard reads: what it pushes does.
-  if (gone.length > 0) said.push(`no verdict yet on the delivery of ${gone.join(', ')}, and that worker no longer exists (closed, or dead in a crash): no message reaches it. Take its row over with a rotation (brief.sh rotation): the wait ends once its pull request is at a new head (or merged, or closed), or on a review verdict the review tool records at its head. Then spawn again. A new head is seen once the machine's pull request file is a minute old: if the refusal came right after the push, spawn again a minute later.`)
+  if (gone.length > 0) said.push(`no verdict yet on the delivery of ${gone.join(', ')}, and that worker no longer exists (closed, or dead in a crash): no message reaches it. Take its row over with a rotation (brief.sh rotation): the wait ends once its pull request is Ready, or at a new head (or merged, or closed), or on a review verdict the review tool records at its head. Then spawn again. A new head is seen once the machine's pull request file is a minute old: if the refusal came right after the push, spawn again a minute later.`)
   return REFUSED + said.join(' ')
 }
 
