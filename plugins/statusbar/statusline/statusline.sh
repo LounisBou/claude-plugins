@@ -468,15 +468,22 @@ fast_lane() {
 }
 
 # A session keeps the plugins it loaded: the module records the deploy directory they came from
-# (hooks/loaded.ts), and the sign shows while the `current` link beside it names another commit,
-# until /reload-plugins loads that one.
+# (hooks/loaded.ts). The sign shows while the `current` link beside it names another commit and the
+# orchestrator's automatic reload of what the session runs failed (docs/contracts.md).
 reload_due() {
-  local record loaded='' installed
+  local record loaded='' installed module asked left='' mark=''
   case "$session_id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
   record="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/statusbar/loaded/$session_id"
   [ -f "$record" ] && read -r loaded < "$record"
   [ -n "$loaded" ] && installed=$(readlink "${loaded%/*}/current" 2>/dev/null) || return 1
-  [ "${installed##*/}" != "${loaded##*/}" ]
+  [ "${installed##*/}" != "${loaded##*/}" ] || return 1
+  module=$(jq -r '.measure.module_dir // empty' "$contract" 2>/dev/null)
+  [ -n "$module" ] || return 1
+  asked="$(data_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/$module")/store/reloads/sessions/$session_id"
+  # A session no automatic reload was asked for has no record: no sign.
+  [ -f "$asked" ] || return 1
+  read -r _ _ left mark < "$asked"
+  [ "$mark" = "failed" ] && [ "$left" = "${loaded##*/}" ]
 }
 
 # >= 80% is roughly the auto-compaction threshold: context loss is close.
