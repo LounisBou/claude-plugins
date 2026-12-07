@@ -106,6 +106,27 @@ test('a reused clone pushes to the repository named now', () => {
   })
 })
 
+test('a machine\'s first export brings back no content of another machine\'s transcripts, and leaves its files as they were', () => {
+  scratch((root, remote) => {
+    // A local path ignores a partial clone's filter: the repository is named by URL and honours it, as GitHub does.
+    assert.equal(git(['config', 'uploadpack.allowFilter', 'true'], remote).status, 0)
+    const run = (machine: string) => {
+      const state = join(root, machine)
+      const transcript = join(root, `${machine}.jsonl`)
+      writeFileSync(transcript, `{"type":"user","message":"of ${machine}"}\n`)
+      append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
+      return exportStore({ stateDir: state, secrets: new Map(), repo: `file://${remote}`, machine, git, transcript: () => transcript })
+    }
+    const at = (path: string): string => git(['rev-parse', `main:${path}`], remote).stdout.trim()
+    assert.equal(run('other').code, 0)
+    const theirs = at('machines/other')
+    assert.deepEqual(run('box'), { lines: ['export: 1 day file(s) and 1 transcript(s) of box pushed to the logs repository'], code: 0 })
+    const missing = git(['rev-list', '--objects', '--all', '--missing=print'], join(root, 'box', 'export')).stdout.split('\n')
+    assert.ok(missing.includes(`?${at(`machines/other/transcripts/${S}.jsonl`)}`), 'the other machine\'s transcript was downloaded')
+    assert.equal(at('machines/other'), theirs)
+  })
+})
+
 test('a day file an ignore rule of the clone or the machine matches is pushed all the same', () => {
   scratch((root, remote) => {
     // The repository's own rule: a committed .gitignore ignoring every day file.

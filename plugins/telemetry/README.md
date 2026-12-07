@@ -32,6 +32,8 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   event kind and a manifest per day, pointing at those transcripts, and the same manifest per project at
   `index/projects/<owner-name>/<machine>/<day>.json`), and pushes `main`. A session's project is the
   `owner/name` of its git remote, the same from any worktree (the directory's name when it has none).
+  Its own clone, `<config>/telemetry/export`, is partial: it does not download the other machines'
+  files nor check out this machine's transcripts (git 2.34 or later).
   Unset, it pushes nothing and says so. The export also runs by itself: a session's end starts it,
   detached, at most once a UTC day, one at a time per machine; one failing for over a day is said in
   one line of the log of each session that writes, once a UTC day in each (`telemetry: export failing since <day>, <n> attempts: <reason>`).
