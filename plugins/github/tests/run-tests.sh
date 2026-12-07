@@ -3157,6 +3157,20 @@ console.log((labelMove(gate, missing) ?? "stays") + " " + missing.join("; "))
   check "#907 sequence: Ready goes back to Not Ready on a failed job of a run going" "not-ready CI failed: test" "$(moves8)"
   seq8 new-head "$(job 11 guards 100 completed '"cancelled"'),$(job 22 lint 200 in_progress null)" "$(WF 10 completed '"cancelled"' 100 1),$(WF 20 in_progress null 200 1)"
   check "#907 sequence: Ready goes back to Not Ready on a head no run succeeded at" "not-ready CI still running" "$(moves8)"
+  # torrent-mate#1057 (2026-12-07): GitHub left a job of a finished run in_progress with its conclusion success; read
+  # as running it took Ready off, the label started CI again, and so on. A conclusion says the check run is over.
+  stuck8() { seq8 "stuck-$1" "$PASSED,$(job 31 changes 300 in_progress "\"$1\"" | sed 's/}$/,"completed_at":"2026-12-07T10:41:28Z"}/')" "$PASSEDWF,$(WF 30 completed '"success"' 300 1)"; }
+  stuck8 success
+  check "a job left in_progress with a success is read green" "SUCCESS   3" "$(ci8)"
+  check "a job left in_progress with a success keeps Ready" "stays " "$(moves8)"
+  stuck8 failure
+  check "a job left in_progress with a failure is a failure" "FAILURE changes  3" "$(ci8)"
+  stuck8 cancelled
+  check "a job left in_progress cancelled is a failure" "FAILURE changes  3" "$(ci8)"
+  # A real relaunch has check runs with no conclusion: it still takes Ready off.
+  seq8 relaunch "$PASSED,$(job 31 changes 300 queued null),$(job 32 lint 300 in_progress null)" \
+    "$PASSEDWF,$(WF 30 in_progress null 300 1 | sed 's/"conclusion"/"run_attempt":2,"conclusion"/')"
+  check "a relaunch, its jobs queued and going, takes Ready off" "not-ready CI still running" "$(moves8)"
 fi
 gate8 unknown '{"__status":404,"message":"Not Found"}' '{}' '{}'
 check_status "pr-gate of an unknown pull request exits 4" 4 gh8 pr-gate 12

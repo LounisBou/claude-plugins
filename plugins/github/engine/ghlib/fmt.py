@@ -238,6 +238,9 @@ def gate_ci(statuses, runs, draft, workflows=None, suite_runs=None, required=Non
     counted, its bucket (pass, fail, pending, skipping) and its link: the one reading its callers
     classify (the orchestrator's ci-watch and draft guard)."""
     commit_statuses = (statuses or {}).get("statuses") or []
+    # GitHub may leave a finished job in_progress for good, its conclusion set (torrent-mate#1057): the conclusion
+    # ends it. Read as running, it took Ready off, whose label started CI again, in a loop.
+    runs = [dict(run, status="completed") if run.get("conclusion") else run for run in runs]
     runs, waiting, unreported_runs = _latest_runs(runs, workflows, suite_runs, states)
     passing = ("success",) if draft else ("success", "neutral")
     unproven = ("skipped", "neutral") if draft else ("skipped",)
