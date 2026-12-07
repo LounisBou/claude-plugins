@@ -2557,3 +2557,60 @@ test('right after a predecessor records his hold, it holds its work again; a hol
   }
 })
 
+
+// An orchestrator at rest since `restMs`, its record holding pull request 9 and the `rows` given; the forge no longer lists
+// 9 open (merged), or lists it open (`open`) with nobody on it.
+function restedWorld(restMs: number, rows = '', open = false) {
+  return prWorld(open ? [9] : [], 0, {
+    records: [`${OPEN_PR_LINE('Agent: nine')}${rows}`],
+    sessions: { a1b2c3: JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', repo: 'acme/app', pid: '501', context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() }) },
+    files: { [`${HOME}/.claude/sessions/501.json`]: JSON.stringify({ pid: 501, sessionId: 'a1b2c3', status: 'idle', statusUpdatedAt: Date.now() - restMs }) },
+  })
+}
+const tickOnce = async (handlers: Guards, w: ReturnType<typeof restedWorld>) => {
+  await stop(handlers['classic.Stop'], w.dollar, stopEvent({}))
+  await w.timers.shift()!.fire()
+}
+const MERGED_9 = '[module] acme/app#9 merged.'
+const HOUR = 60 * 60_000
+const nineRow = (state: string) => `${JSON.stringify({ id: 4, state, label: 'L', agent: 'Agent: nine' })}\n`
+
+test('a merge no open row holds is not woken for in a session at rest over an hour: it stands beside the next prompt, once', async () => {
+  const { handlers } = mounted()
+  const w = restedWorld(2 * HOUR, nineRow('closed'))
+  await tickOnce(handlers, w)
+  expect(w.submitted).toEqual([])
+  const next = async () => (await handlers['prompt.submit'](w.dollar, { text: 'go', origin: { kind: 'peer' } } as never, async e => e)) as { context?: readonly string[] }
+  expect((await next()).context).toContain(MERGED_9)
+  expect((await next()).context ?? []).not.toContain(MERGED_9)
+})
+
+test('the same merge wakes at once when an open row holds the pull request by its agent alone, or the session rested under an hour', async () => {
+  for (const [rest, rows] of [[2 * HOUR, nineRow('open')], [10 * 60_000, '']] as const) {
+    const { handlers } = mounted()
+    const w = restedWorld(rest, rows)
+    await tickOnce(handlers, w)
+    expect(w.submitted).toEqual([MERGED_9])
+  }
+})
+
+test('a pull request the session opened itself, no row naming it, wakes it at rest over an hour', async () => {
+  const { handlers } = mounted()
+  const w = prWorld([], 0, {
+    records: [OPEN_PR_LINE('Orch: belt')],
+    sessions: { a1b2c3: JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', repo: 'acme/app', pid: '501', context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() }) },
+    files: { [`${HOME}/.claude/sessions/501.json`]: JSON.stringify({ pid: 501, sessionId: 'a1b2c3', status: 'idle', statusUpdatedAt: Date.now() - 2 * HOUR }) },
+  })
+  await tickOnce(handlers, w)
+  expect(w.submitted).toEqual([MERGED_9])
+})
+
+test('a line that asks for an act wakes a session at rest over an hour, with the lines kept before it', async () => {
+  const { handlers } = mounted()
+  const w = restedWorld(2 * HOUR, '', true)
+  const news = `${STATE}/store/news/sessions/a1b2c3`
+  w.wrote[news] = '[module] acme/lib#2 merged.'
+  await tickOnce(handlers, w)
+  expect(w.submitted).toEqual(['[module] acme/lib#2 merged.\n[module] acme/app#9 en anomalie (sans worker depuis 2026-11-15T07:00Z) — reattach a worker, refresh its wait, or ask'])
+  expect(w.wrote[news]).toBe('')
+})

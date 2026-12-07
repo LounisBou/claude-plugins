@@ -367,7 +367,7 @@ test('a chain whose owner is not live is not counted, however recently it was wr
 // agent's record carrying another.
 // `reportsTo`: the orchestrator the launch recorded. `alive`: the pids the process table lists,
 // none read when absent. `registry`: the host's registry records of other sessions.
-type Over = { kept?: string; repo?: Record<string, string>; elsewhere?: Record<string, string>; checkout?: string; name?: string; role?: string | null; chain?: boolean; send?: 'reject' | 'refuse'; gateTokens?: string; walk?: 'agent' | 'underneath'; reportsTo?: string; alive?: string[]; exiting?: string[]; registry?: { pid: string; sessionId: string; name: string; startedAt: number }[] }
+type Over = { kept?: string; repo?: Record<string, string>; elsewhere?: Record<string, string>; checkout?: string; name?: string; role?: string | null; chain?: boolean; send?: 'reject' | 'refuse'; gateTokens?: string; walk?: 'agent' | 'underneath'; reportsTo?: string; alive?: string[]; exiting?: string[]; registry?: { pid: string; sessionId: string; name: string; startedAt: number }[]; resident?: boolean }
 
 // The tab and the run: the agent's host process (501) on ttys005, launched with its
 // --name; its shell (850) and the run (900) on no tty. The module's shell is a child of
@@ -406,7 +406,7 @@ function fake(over: Over = {}) {
     role: 'orchestrator', name: ORCH, pid: '400', tty: '/dev/ttys001', repo: null,
     context_percent: 5, context_tokens: 50000, window: 1000000, model: 'a-model', busy: false, updated_at: '2026-10-14T09:00:00.000Z',
   }) + '\n')
-  if (over.chain !== false) files.set(`${STATE}/chains/ttys001.jsonl`, JSON.stringify({ tab_id: 'tab-a', tty: '/dev/ttys005', owner: 'own' }) + '\n')
+  if (over.chain !== false) files.set(`${STATE}/chains/ttys001.jsonl`, JSON.stringify({ tab_id: 'tab-a', tty: '/dev/ttys005', owner: 'own', resident: over.resident }) + '\n')
   const dollar = {
     session: {
       id: async () => 's-one',
@@ -532,7 +532,7 @@ test('a delivery quotes the host figure at its turn end, not the row the measure
 
 test('a turn with no status line reports it once and clears the state', async () => {
   const chains = mounted()
-  const fx = fake()
+  const fx = fake({ resident: true })
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Working on the second task.'))
   expect(fx.sent.length).toBe(1)
   await drive(chains, 'turn.complete', fx.dollar, turnEnd(QUESTION))
@@ -855,11 +855,12 @@ test('a gate send that fails is logged and tried again on the next measure', asy
   fx.usage.context.tokens = 400000
   await drive(chains, 'session.measure', fx.dollar, MEASURED)
   expect(fx.logged.some(l => l.includes('gate: not delivered to Orch: belt'))).toBe(true)
-  // The agent itself was told; only its orchestrator's line is owed at the next measure.
-  expect(fx.files.get(GATE)).toBe('told\n')
+  // Nothing is marked: the line is owed at the next measure.
+  expect(fx.files.get(GATE)).toBeUndefined()
 })
 
 // --- a turn that ends without its status line ---------------------------------------------
+// Sent at once for a resident agent, which the rest reading never judges: the tests below run on one.
 
 const NO_STATUS = `[module] ${AGENT} ended a turn without its status line — context 120,000 (12%)`
 
@@ -873,7 +874,7 @@ const silent = (text: string) => `${NO_STATUS}\n${REPLY}\n\n${text}`
 
 test('every turn without a status line is reported with its own text, a status turn between or not', async () => {
   const chains = mounted()
-  const fx = fake()
+  const fx = fake({ resident: true })
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Working on the second task.', 'turn-1'))
   expect(fx.sent).toEqual([{ to: ORCH, text: silent('Working on the second task.') }])
   expect(JSON.parse(fx.files.get(WAIT)!).relayed).toBe(`${NO_STATUS_KEY}:turn-1`)
@@ -889,7 +890,7 @@ test('every turn without a status line is reported with its own text, a status t
 
 test('a turn without a status line that ends on subagents or background work still running wakes no one', async () => {
   const chains = mounted()
-  const fx = fake()
+  const fx = fake({ resident: true })
   const stop = (tasks: unknown[], crons: unknown[] = []) => drive(chains, 'classic.Stop', fx.dollar, { last_assistant_message: 'Lenses running.', background_tasks: tasks, session_crons: crons })
   await stop([{ type: 'local_agent', description: 'lens: tests', status: 'running' }])
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Lenses running.', 'turn-1'))
@@ -963,7 +964,7 @@ test('a turn the host ended on an error, its text only in the transcript, is tol
 
 test('the final report written without a status line still reaches the orchestrator after earlier silent turns', async () => {
   const chains = mounted()
-  const fx = fake()
+  const fx = fake({ resident: true })
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Reading the diff.', 'turn-1'))
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Running the lenses.', 'turn-2'))
   const report = 'Review of the pull request: two findings, none blocking.\n- a.ts:12 stale comment\n- b.ts:40 missing test'
@@ -974,7 +975,7 @@ test('the final report written without a status line still reaches the orchestra
 
 test('the text of a turn without a status line is cut at the verdict limit, its head kept, the cut said', async () => {
   const chains = mounted()
-  const fx = fake()
+  const fx = fake({ resident: true })
   const long = `${'a'.repeat(VERDICT_LIMIT)}${'z'.repeat(50)}`
   await drive(chains, 'turn.complete', fx.dollar, turnEnd(long, 'turn-1'))
   expect(fx.sent).toEqual([{ to: ORCH, text: silent(`${'a'.repeat(VERDICT_LIMIT)} … (cut at ${VERDICT_LIMIT} of ${VERDICT_LIMIT + 50} characters: no report file named)`) }])
@@ -983,7 +984,7 @@ test('the text of a turn without a status line is cut at the verdict limit, its 
 
 test('the same turn handled twice without a status line is sent once', async () => {
   const chains = mounted()
-  const fx = fake()
+  const fx = fake({ resident: true })
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Working.', 'turn-1'))
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Working.', 'turn-1'))
   expect(fx.sent.length).toBe(1)
@@ -993,7 +994,7 @@ test('the same turn handled twice without a status line is sent once', async () 
 
 test('a turn event that carries no turn id is still reported each time, never dropped', async () => {
   const chains = mounted()
-  const fx = fake()
+  const fx = fake({ resident: true })
   const bare = (answer: string) => ({ answer, reason: 'answer', isAborted: false, durationMs: 1 })
   await drive(chains, 'turn.complete', fx.dollar, bare('First.'))
   await drive(chains, 'turn.complete', fx.dollar, bare('Second.'))
@@ -1009,7 +1010,7 @@ test('an orchestrator turn without a machine line sends nothing', async () => {
 
 test('a refused report of a turn without a status line writes no key', async () => {
   const chains = mounted()
-  const fx = fake({ send: 'refuse' })
+  const fx = fake({ send: 'refuse', resident: true })
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Working.'))
   expect(fx.logged.some(l => l.includes('relay: not delivered'))).toBe(true)
   expect(fx.files.has(WAIT) ? JSON.parse(fx.files.get(WAIT)!).relayed ?? null : null).toBeNull()
@@ -1018,7 +1019,7 @@ test('a refused report of a turn without a status line writes no key', async () 
 test('a refused report of a turn without a status line is sent again when the turn is handled again', async () => {
   const chains = mounted()
   let refuse = true
-  const fx = fake()
+  const fx = fake({ resident: true })
   const send = fx.dollar.session.send
   fx.dollar.session.send = async (args: { to: unknown; text: string }) => (refuse ? { isDelivered: false, reason: 'nobody by that name' } : send(args))
   await drive(chains, 'turn.complete', fx.dollar, turnEnd('Working.', 'turn-1'))
@@ -1037,7 +1038,7 @@ test("a run launched from the agent's shell sends no notice in its name, the age
   await drive(chains, 'turn.complete', run.dollar, turnEnd('ok'))
   expect(run.sent).toEqual([])
   expect(run.files.has(WAIT)).toBe(false)
-  const agent = fake({ walk: 'agent' })
+  const agent = fake({ walk: 'agent', resident: true })
   await drive(chains, 'turn.complete', agent.dollar, turnEnd('Working on the second task.'))
   expect(agent.sent).toEqual([{ to: ORCH, text: `${NO_STATUS}\n${REPLY}\n\nWorking on the second task.` }])
 })
@@ -1282,7 +1283,7 @@ test('a run whose walk answers in time on no tty of its own is no agent, and is 
 
 test("a new turn keeps the delivery held for a try again: it is sent at the next try, once, and the new turn's wait is left as it is", async () => {
   const chains = mounted()
-  const fx = retrying()
+  const fx = retrying({ resident: true })
   refusedOnce(fx)
   await drive(chains, 'turn.complete', fx.dollar, turnEnd(DELIVERY))
   expect(fx.later.length).toBe(1)

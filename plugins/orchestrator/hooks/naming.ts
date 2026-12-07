@@ -58,7 +58,9 @@ export const resumeText = (name: string) => `Your name "${name}" is taken. Conti
 // A successor's takeover (`succession.sh takeover`), run by the main thread: a session the
 // launcher opened has no rename, so the end of the turn that took over is the one that moves it
 // into its home session, as the naming turn moves an orchestrator the operator started.
-const TAKEOVER = /\bsuccession\.(?:sh|ts)["']?[ \t]+takeover(?=\s|$)/
+// The script is read where a command is run, never in a text a command carries: a predecessor's spawn of its successor
+// quotes the takeover line in its prompt, and each one was told its own takeover was done (2026-12-07).
+const TAKEOVER = /(?:^|[\n;&|(])[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*(?:(?:bash|sh|exec|timeout[ \t]+\S+|node(?:[ \t]+--?\S+)*)[ \t]+)*(?:"[^"\n]*succession\.(?:sh|ts)"|'[^'\n]*succession\.(?:sh|ts)'|[^\s;&|<>]*succession\.(?:sh|ts))[ \t]+takeover(?=\s|$)/
 export function runsTakeover(command: string): boolean {
   return TAKEOVER.test(command)
 }
@@ -66,8 +68,8 @@ export function runsTakeover(command: string): boolean {
 // The prompt window 0 resumes a successor with once its takeover's turn moved it.
 export const TAKEN_OVER_TEXT = 'Your takeover is done and this session now runs in its home session. Continue where you left off.'
 
-// The prompt that wakes a successor the launcher found already in a home session: its takeover is done
-// there, and its turn ended on the announcement with nothing of its own yet to start the next one.
+// What a successor the launcher found already in a home session reads beside its next prompt: its takeover's own words held
+// it to step 4 in that turn, and the stop gate refuses an end nothing wakes, so it is given no turn of its own.
 export const TAKEN_OVER_HOME_TEXT = 'Your takeover is done and this session already runs in its home session. Go on to step 4 of your takeover, unless your takeover turn already did it: dispatch every open row with no worker that the phase rules allow, or declare the wait naming what you wait on.'
 
 // The prompt that wakes a successor whose move did not happen (the launcher kept it for another reason, or the move failed):
@@ -93,6 +95,8 @@ export function register(on: On<Held>): void {
   let becoming = false
   let ending = false
   let tookOver = false
+  // A line owed to the next prompt, whoever sends it.
+  let owed: string | null = null
   // The move made and not yet over: what a prompt typed now must know of it.
   const hold: HomeHold = { left: null, moving: null, tried: false, exits: 0, stale: 0, retry: null, busy: [] }
   // A session the operator started (the launcher's own are moved by their takeover): under this
@@ -213,13 +217,17 @@ export function register(on: On<Held>): void {
   // now named, so the old host ends at once and no prompt runs in a session about to be left. His
   // words stay in the composer as the host hands them back.
   on('prompt.submit', {}, async ($, e, next) => {
-    if (!typedByOperator(String(e.origin?.kind ?? ''))) return next(e)
-    if (hold.moving !== null) await hold.moving
-    if (hold.left !== null) {
-      await logLine($, 'naming', 'a prompt typed after the move into the home session was refused: it is typed in the new tab')
-      return { drop: movedPromptLine(hold.left.name) }
+    if (typedByOperator(String(e.origin?.kind ?? ''))) {
+      if (hold.moving !== null) await hold.moving
+      if (hold.left !== null) {
+        await logLine($, 'naming', 'a prompt typed after the move into the home session was refused: it is typed in the new tab')
+        return { drop: movedPromptLine(hold.left.name) }
+      }
     }
-    return next(e)
+    if (owed === null) return next(e)
+    const said = owed
+    owed = null
+    return next({ ...e, context: [...(e.context ?? []), said] })
   }).catch(async ($, e, next) => {
     await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
@@ -293,9 +301,9 @@ export function register(on: On<Held>): void {
     }
     // A successor that took over in a plain tab: the same move, under the name the launcher gave
     // it, which the launcher reads on its tty. Its agents in tabs stay there; its spawns from
-    // window 0 are windows. Where the launcher finds it in a home session already, or the move did
-    // not happen, the turn that ended on the announcement is not followed by one of its own making,
-    // so the module starts it, as it does for a session resumed under its name.
+    // window 0 are windows. Where the move did not happen, the turn that ended on the announcement is
+    // not followed by one of its own making, so the module starts it, as it does for a session resumed
+    // under its name. Where the launcher finds it in a home session already, it is given no turn.
     else if (homeAfterTakeover && !ending) {
       // His hold said after the takeover: this successor stands down, and nothing moves or pushes it.
       if (await standingDown($, await $.session.id(), () => ownOrchestrator($))) return next(e)
@@ -304,8 +312,11 @@ export function register(on: On<Held>): void {
         askMoveExit($, hold, 'exit after the move into the home session failed')
         return next(e)
       }
-      $.prompt.submit({ text: done === 'home' ? TAKEN_OVER_HOME_TEXT : TAKEN_OVER_STAYED_TEXT })
-        .catch((err: unknown) => logLine($, 'naming', `the wake of a successor that stays in its tab failed: ${reasonOf(err)}`))
+      if (done === 'home') owed = TAKEN_OVER_HOME_TEXT
+      else {
+        $.prompt.submit({ text: TAKEN_OVER_STAYED_TEXT })
+          .catch((err: unknown) => logLine($, 'naming', `the wake of a successor that stays in its tab failed: ${reasonOf(err)}`))
+      }
     }
     // An orchestrator the operator resumed outside its home session (its name is already Orch: …)
     // calls no rename: the end of its first turn that was not interrupted moves it, whatever the

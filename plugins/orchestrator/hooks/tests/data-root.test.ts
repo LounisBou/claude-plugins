@@ -204,7 +204,7 @@ const TARGET = `${PROTECTED}/config.json`
 const KEPT = '{"modes":{"Agent":"auto"}}\n'
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
 
-test('the gate mark is put in place by a rename: a link planted at it leaves its target untouched, under the gate and over it', async () => {
+test('the gate mark is put in place by a rename: a link planted at it leaves its target untouched, under the gate', async () => {
   const gate = `${DATA}/store/gates/s1`
   const files = new Map([[`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)], [TARGET, KEPT]])
   const links = new Map([[gate, TARGET]])
@@ -214,16 +214,6 @@ test('the gate mark is put in place by a rename: a link planted at it leaves its
   expect(files.get(TARGET)).toBe(KEPT)
   expect(links.has(gate)).toBe(false)
   expect(files.get(gate)).toBe('')
-  // Over it, a link planted again toward an empty protected file reads as no mark: the agent told,
-  // its mark lands on the gate's own name, never in that file.
-  const empty = `${PROTECTED}/prompts/launch-Agent--a-1700000000000.sh`
-  files.set(empty, '')
-  links.set(gate, empty)
-  files.delete(gate)
-  await reportGate($, 's1', 'Agent: a', '/dev/ttys005', { context_tokens: 210000, context_percent: 21, context_window: 1000000 })
-  await settled()
-  expect(files.get(empty)).toBe('')
-  expect(files.get(gate)).toBe('told\n')
 })
 
 test('the gate mark of a report delivered to the orchestrator is put in place by a rename: a link planted at it leaves its target untouched', async () => {

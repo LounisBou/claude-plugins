@@ -812,3 +812,22 @@ test('an idle coordinator, auditor and orchestrator with nothing watched ask the
     expect([name, commands]).toEqual([name, ['reload-plugins']])
   }
 })
+
+// 2026-12-07: none of the 25 wakes read on a turn with no status line led its orchestrator to anything.
+test('a worker whose turn ends with no status line sends nothing then, and is named to its orchestrator once it has rested past the bound; a verdict line is sent at once', async () => {
+  const { dollar, files, prompts } = world()
+  const sent: string[] = []
+  const relaying = dollar as unknown as Parameters<typeof relayTurnEnd>[0]
+  const send = async ({ text }: { text: string }) => { sent.push(text); return { isDelivered: true as const } }
+  Object.assign(relaying.session, { id: async () => 's-mine', send, usage: async () => ({ context: null }), list: async () => [], root: async () => '', cwd: async () => '' })
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'idle', statusUpdatedAt: NOW - IDLE_MS, cwd: '/w/clone' }))
+  await relayTurnEnd(relaying, 'The form is sent, its answer awaited.', 't-quiet')
+  expect(sent).toEqual([])
+  dollar.session.id = async () => 's-me'
+  await restingTick(dollar, NOW)
+  expect(prompts.join('\n')).toContain('Work: mine (/dev/ttys002, session s-mine) has not been working for 20 min (no status line): send it its next step')
+  dollar.session.id = async () => 's-mine'
+  await relayTurnEnd(relaying, 'acme/app#7 abcdef0 — gate green — blocking: none — report: /r.md', 't-verdict')
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('acme/app#7 abcdef0')
+})

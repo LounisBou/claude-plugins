@@ -1469,7 +1469,7 @@ test('a merge whose archive fails is told once, not at every tick; a row of anot
   const first = await prWake(world.dollar, told)
   expect(first.lines).toEqual([
     closedLine('acme/app#17', 'merged'),
-    "[module] acme/app#17 merged; open rows waiting on it: row 9 « P20 web ». Tell each one's worker now.",
+    '[module] acme/app#17 merged; row 9 waited on it, no live worker on it.',
   ])
   await first.settle()
   expect(world.files.get(RECORD)).toContain('"pr":17')
@@ -1660,7 +1660,6 @@ test('a check name is cut to one short line: a name carrying a line break forges
 const prMerge = (extra: object = {}) => ({ tool: 'mcp__github__gh', command: 'pr-merge', repo: 'acme/app', args: { pr: 17, method: 'merge' }, ...extra })
 const MERGED_ANSWER = { result: JSON.stringify({ merged: true, message: 'Pull Request successfully merged', sha: 'a'.repeat(40) }) }
 const BARE_17 = '[module] acme/app#17 merged.'
-const RELAY_17 = '[module] acme/app#17 merged; open rows waiting on it: row 3 « P18 cache » (Agent: p18), row 4 « P19 ui ». Tell each one\'s worker now.'
 // The orchestrator s-orch, pull request 17 merged on the forge, its agent not running.
 const mergedOnForge = (rows: string = `${P17_LINE}\n`, launcher = '') =>
   fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows, ...P17_SESSION }, forge: { 'acme/app': '[]' }, launcher })
@@ -1675,10 +1674,19 @@ test('a pull request this session merged with pr-merge says nothing bare of its 
   expect((await prWake(world.dollar, new Set())).lines).toEqual([])
 })
 
-test('a pull request this session merged still sends the relay line to the open rows waiting on it', async () => {
+// Its stop is refused for no row left ready with nobody on it, so the wake stays; no worker to tell, the labels are not quoted.
+test('a pull request this session merged still wakes it for the rows waiting on it, by their numbers alone when no live worker holds one', async () => {
   const world = mergedOnForge(WAITERS)
   await call(mounted(), world.dollar, prMerge(), MERGED_ANSWER)
-  expect((await prWake(world.dollar, new Set())).lines).toEqual([RELAY_17])
+  expect((await prWake(world.dollar, new Set())).lines).toEqual(['[module] acme/app#17 merged; rows 3, 4 waited on it, no live worker on them.'])
+})
+
+test('a listing read for a closed row alone names the waiting row\'s live worker: it is told', async () => {
+  const rows = `${JSON.stringify({ id: 2, state: 'closed', label: 'done', agent: 'Agent: old' })}\n`
+    + `${JSON.stringify({ id: 3, state: 'open', label: 'P18 cache', blocker: 'PR acme/app#17 merged', agent: 'Agent: p18' })}\n`
+    + `${ledgerLine(17, 'waiting', { on: 'the merge' })}\n`
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: rows }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p18') })
+  expect((await prWake(world.dollar, new Set())).lines).toContain('[module] acme/app#17 merged; open rows waiting on it: row 3 « P18 cache » (Agent: p18). Tell each one\'s worker now.')
 })
 
 test('a pull request this session merged still sends the agent line when its agent runs', async () => {

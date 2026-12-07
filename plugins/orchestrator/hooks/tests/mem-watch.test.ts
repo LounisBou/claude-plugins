@@ -2,7 +2,7 @@
 // The memory watch's reading over a faked $: the machine's figures as each case sets them, the push the host sends or
 // not, the line the session takes now, later or never, and the processes a case lists, with what a signal does to each.
 import { expect, test } from 'claude-code/testing'
-import { MEM_TICK_MS, memTick, NOTHING_TOLD, type Memory } from '../mem-watch-tick.ts'
+import { MEM_TICK_MS, memTick, NOTHING_TOLD, register, type Memory } from '../mem-watch-tick.ts'
 import { lockRun, logLineOf } from './fakes.ts'
 import { hostOf } from '../../core/capture.ts'
 
@@ -85,7 +85,7 @@ function world() {
       },
     },
   })
-  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null, lines: 0 }
+  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null, lines: 0, coordinator: true }
   // `n` readings a minute apart from `from`, each with the figures `at` gives.
   const readings = async (n: number, from: number, at: (i: number) => { level: number; swapGib: number } = () => machine) => {
     for (let i = 0; i < n; i++) {
@@ -324,4 +324,85 @@ test('a push that names three orphans ended holds in 200 characters, the last dr
   expect(pushes.at(-1)!.length).toBeLessThanOrEqual(200)
   expect(pushes.at(-1)).toContain(`. Ended: node 0.7 GiB in …/a-${'checkout'.repeat(3)}, node 0.7 GiB in …/b-${'checkout'.repeat(3)}`)
   expect(pushes.at(-1)).not.toContain('…/c-')
+})
+
+test('the coordinator is told each change of state, never the same state again; the push says it again', async () => {
+  const { pushes, prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  await readings(1, NOW + 31 * 60_000)
+  expect([pushes.length, prompts.length]).toEqual([2, 1])
+  await readings(3, NOW + 32 * 60_000, () => ({ level: 1, swapGib: 0 }))
+  expect(prompts).toHaveLength(2)
+  expect(prompts[1]).toContain('memory calm again')
+})
+
+test('a change the half hour holds back is said once it is over', async () => {
+  const { prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  await readings(1, NOW + MEM_TICK_MS, () => ({ level: 4, swapGib: 9 }))
+  await readings(35, NOW + 2 * MEM_TICK_MS, () => ({ level: 1, swapGib: 9 }))
+  expect(prompts).toHaveLength(3)
+  expect(prompts[2]).toContain('memory alert')
+})
+
+test("an orchestrator's reading submits no line, and its push goes out all the same", async () => {
+  const { pushes, prompts, memory, readings } = world()
+  memory.coordinator = false
+  await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
+  expect([pushes.length, prompts.length]).toEqual([1, 0])
+  expect(pushes[0]).toContain('memory critical')
+})
+
+// The coordinator orders the one session at fault to stop: its line names it, at the alert as at the refusal.
+test("the coordinator's line names the biggest processes and their session, at the alert and at the refusal", async () => {
+  const { prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  await readings(1, NOW + MEM_TICK_MS, () => ({ level: 4, swapGib: 9 }))
+  expect(prompts).toHaveLength(2)
+  for (const line of prompts) expect(line).toContain('80 node 2.0 GiB, session « Orch: Acme »')
+})
+
+// The session's row and its host record, idle since `restMs`.
+const atRest = (files: Map<string, string>, restMs: number) => {
+  files.set('/mod/store/sessions/s-me', JSON.stringify({ role: 'coordinator', name: 'Coord: x', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(), pid: '71' }))
+  files.set('/cfg/sessions/71.json', JSON.stringify({ sessionId: 's-me', status: 'idle', statusUpdatedAt: NOW - restMs }))
+}
+
+// What a module just loaded adds to the session's next prompt.
+const nextPrompt = async (dollar: unknown): Promise<readonly string[]> => {
+  const hooks = new Map<string, (...args: unknown[]) => Promise<{ context?: readonly string[] }>>()
+  register(((name: string, _match: unknown, hook: never) => { hooks.set(name, hook); return { catch: () => undefined } }) as never)
+  return (await hooks.get('prompt.submit')!(dollar, { text: 'go' }, async (e: unknown) => e)).context ?? []
+}
+
+// A coordinator at rest over an hour has lost its cache: the line waits for its next prompt, the push does not. A
+// refusal wakes it all the same: nobody else is told of it.
+test('a coordinator at rest over an hour is submitted a refusal, never an alert, which stands for its next prompt; under an hour it is woken', async () => {
+  for (const [rest, level, swapGib, submitted, head] of [
+    [2 * 3600_000, 4, 0, 1, 'memory critical'], [2 * 3600_000, 1, 9, 0, 'memory alert'], [600_000, 1, 9, 1, 'memory alert'],
+  ] as const) {
+    const { dollar, files, pushes, prompts, readings } = world()
+    atRest(files, rest)
+    await readings(1, NOW, () => ({ level, swapGib }))
+    expect([pushes.length, prompts.length]).toEqual([1, submitted])
+    const said = await nextPrompt(dollar)
+    expect(said).toHaveLength(1 - submitted)
+    expect([...prompts, ...said].join()).toContain(head)
+  }
+})
+
+test('a kept line outlives a reload of the module, said once; a calm reached since the reload takes its place', async () => {
+  const first = world()
+  atRest(first.files, 2 * 3600_000)
+  await first.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  expect((await nextPrompt(first.dollar)).join()).toContain('memory alert')
+  expect(await nextPrompt(first.dollar)).toEqual([])
+  const second = world()
+  atRest(second.files, 2 * 3600_000)
+  await second.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  second.memory.told = NOTHING_TOLD
+  await second.readings(3, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 0 }))
+  const said = await nextPrompt(second.dollar)
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('memory calm again')
 })

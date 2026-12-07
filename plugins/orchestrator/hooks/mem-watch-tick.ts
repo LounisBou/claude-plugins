@@ -1,21 +1,23 @@
 // hooks/mem-watch-tick.ts
 // The memory watch's reading in each orchestrator's and the coordinator's session (mem-watch.ts says what it reads):
-// every minute, one short line in the module's log per machine, and, on the same rule for the session's own line and
-// the operator's push (`decide`), a rise said at its first reading, a fall only once it has held three readings, and
-// a state said again no sooner than 30 minutes. The push goes first, by whichever session of the machine reads first,
-// and is given back when the host did not send it; the line is submitted without waiting on the session to be idle.
+// every minute, one short line in the module's log per machine, and, on one rule for the coordinator's line and the
+// operator's push (`decide`), a rise said at its first reading, a fall only once it has held three readings, and a
+// state said again no sooner than 30 minutes. The push says a state again while it holds, the line only a change. The
+// push goes first, by whichever session of the machine reads first, and is given back when the host did not send it;
+// the line, the coordinator's alone, is submitted without waiting on the session to be idle; but a refusal, it is kept
+// for its next prompt when the session has been at rest past its cache.
 // At each reading over a limit, said or not, the growing orphans of a session's working directory are ended
 // (`endOrphans`): one line in the module's log each, and a clause in the line and the push that reading sends.
 import { roleOf } from '../core/names.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, targetsText, type Probe, type State } from './mem-watch.ts'
-import { configDir, logLine, moduleDir, storeIo } from './module-io.ts'
-import { sessionNameOf } from './supervision.ts'
+import { configDir, logLine, moduleDir, storeIo, writeAtomic } from './module-io.ts'
+import { atRestPastCache, sessionKey, sessionNameOf } from './supervision.ts'
 
 /** About a minute; not 60 s exactly, the period of the module's other timers, which their tests pick by it. */
 export const MEM_TICK_MS = 59_000
-/** A state is said again no sooner than this: each line wakes every orchestrator, and each push rings the phone. */
+/** A state is said again no sooner than this: each line wakes the coordinator, and each push rings the phone. */
 export const MEM_REPEAT_MS = 30 * 60_000
 /** A fall (refusal to alert, anything to calm) is said only once it has held this many readings. */
 export const MEM_HOLD_READINGS = 3
@@ -32,13 +34,14 @@ export const NOTHING_TOLD: Told = { state: 'calm', at: 0, below: 0, pending: nul
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Machine = { push: Told; loggedAt: number; refusedSeen: string }
 /** `lines`: how many lines this session submitted, so a drop answered late knows whether a later line was said. */
-export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null; lines: number }
+export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null; lines: number; coordinator: boolean }
 
 /*
  * What is said of a reading in `seen`: a rise above the state last said at once, a fall once three readings of the
- * lower state held, and a state already said no sooner than 30 minutes after.
+ * lower state held, and a state already said no sooner than 30 minutes after. `repeats`: a state that holds is said again;
+ * without it, only a change the 30 minutes held back, once they are over.
  */
-export function decide(told: Told, seen: State, now: number): { told: Told; say: boolean } {
+export function decide(told: Told, seen: State, now: number, repeats = true): { told: Told; say: boolean } {
   const due = (state: State) => now - (told.said[state] ?? -Infinity) >= MEM_REPEAT_MS
   const to = (say: boolean): { told: Told; say: boolean } => ({
     told: { state: seen, at: now, below: 0, pending: null, last: say ? seen : told.last, said: say ? { ...told.said, [seen]: now } : told.said }, say,
@@ -48,7 +51,7 @@ export function decide(told: Told, seen: State, now: number): { told: Told; say:
     const below = told.pending === seen ? told.below + 1 : 1
     return below < MEM_HOLD_READINGS ? { told: { ...told, below, pending: seen }, say: false } : to(due(seen))
   }
-  const again = seen !== 'calm' && due(seen)
+  const again = due(seen) && (repeats ? seen !== 'calm' : seen !== told.last)
   return { told: again ? { ...told, at: now, below: 0, pending: null, last: seen, said: { ...told.said, [seen]: now } } : { ...told, below: 0, pending: null }, say: again }
 }
 
@@ -72,6 +75,16 @@ async function readMachineFile($: Held, path: string): Promise<Machine> {
   } catch {
     return { push: NOTHING_TOLD, loggedAt: 0, refusedSeen: '' }
   }
+}
+
+// The line kept for the coordinator's next prompt, in a file so a reload of the module does not lose it, with the state
+// it names; empty once said.
+async function keptPath($: Held): Promise<string> {
+  return `${await moduleDir($)}/store/mem-news/${sessionKey(await $.session.id())}`
+}
+
+async function readKept($: Held, path: string) {
+  return fieldsOf(await $.fs.read(path).then(text => JSON.parse(String(text)) as unknown).catch(() => null))
 }
 
 function probeOf($: Held, config: string, machine: string): Probe {
@@ -101,7 +114,7 @@ function submitLine($: Held, memory: Memory, previous: Told, text: string): void
 
 /*
  * One reading of this session's: the minute's log line, the growing orphans of a session's directory ended while not
- * calm, the operator's push when the machine's is due, its own line when due.
+ * calm, the operator's push when the machine's is due, the coordinator's own line when its state changed.
  */
 export async function memTick($: Held, memory: Memory, now: number = Date.now()): Promise<void> {
   const host = await $.process.run(['hostname', '-s'], { timeoutMs: 5_000 }).catch(() => null)
@@ -140,8 +153,10 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
     return { log, push, newRefusal, held, claimed: pushed.told }
   })
   if (machine.log) await logLine($, 'mem-watch', `level ${reading.level} swap ${gib(reading.swapBytes)} ${state}`)
-  const previous = memory.told
-  const own = decide(previous, state, now)
+  const kept = await keptPath($)
+  // A module just loaded has said nothing: it starts from the state of the line still kept, so what changed since is said.
+  const previous = memory.told === NOTHING_TOLD ? toldOf(await readKept($, kept)) : memory.told
+  const own = decide(previous, state, now, false)
   memory.told = own.told
   // Named at every reading over a limit, not only one that is said: what is ended does not wait on a line being due.
   const culprits = state === 'calm' ? null : await culpritsOf(procs, before, probe)
@@ -173,7 +188,15 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
       await logLine($, 'mem-watch', `no push, tried again at the next reading: ${failed}: ${text}`)
     }
   }
-  if (own.say) submitLine($, memory, previous, `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`)
+  if (!own.say || !memory.coordinator) return
+  const line = `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`
+  // A later state replaces the one kept: the state it names no longer holds.
+  // A refusal wakes a coordinator at rest too: no orchestrator is told, and a test a live worker runs is stopped by nobody else.
+  const rested = state !== 'refuse' && await atRestPastCache($, await $.session.id(), now)
+  // One that cannot be kept is submitted.
+  if (rested && await writeAtomic($, kept, JSON.stringify({ state, line })).then(() => true, () => false)) return
+  await writeAtomic($, kept, '').catch(err => logLine($, 'mem-watch', messageOf(err)))
+  submitLine($, memory, previous, line)
 }
 
 function arm($: Held, memory: Memory, sessionId: string): void {
@@ -192,17 +215,29 @@ async function armSupervisor($: Held, memory: Memory): Promise<void> {
     const sessionId = await $.session.id()
     if (memory.armed?.sessionId === sessionId) return
     const role = roleOf(await sessionNameOf($, sessionId))
-    if (role === 'orchestrator' || role === 'coordinator') arm($, memory, sessionId)
+    if (role !== 'orchestrator' && role !== 'coordinator') return
+    memory.coordinator = role === 'coordinator'
+    arm($, memory, sessionId)
   } catch (err) {
     await logLine($, 'mem-watch', `not armed: ${messageOf(err)}`)
   }
 }
 
 export function register(on: On<Held>): void {
-  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null, lines: 0 }
+  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null, lines: 0, coordinator: false }
   on('session.start', {}, async ($, e, next) => {
     await armSupervisor($, memory)
     return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'mem-watch', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+  on('prompt.submit', {}, async ($, e, next) => {
+    const path = await keptPath($)
+    const line = (await readKept($, path))?.['line']
+    if (typeof line !== 'string') return next(e)
+    await writeAtomic($, path, '')
+    return next({ ...e, context: [...(e.context ?? []), line] })
   }).catch(async ($, e, next) => {
     await logLine($, 'mem-watch', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
