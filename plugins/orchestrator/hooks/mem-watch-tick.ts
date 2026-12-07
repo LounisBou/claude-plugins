@@ -4,10 +4,12 @@
 // the operator's push (`decide`), a rise said at its first reading, a fall only once it has held three readings, and
 // a state said again no sooner than 30 minutes. The push goes first, by whichever session of the machine reads first,
 // and is given back when the host did not send it; the line is submitted without waiting on the session to be idle.
+// At each reading over a limit, said or not, the growing orphans of a session's working directory are ended
+// (`endOrphans`): one line in the module's log each, and a clause in the line and the push that reading sends.
 import { roleOf } from '../core/names.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
-import { culpritsOf, culpritsText, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, type Probe, type State } from './mem-watch.ts'
+import { culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, type Probe, type State } from './mem-watch.ts'
 import { configDir, logLine, moduleDir, storeIo } from './module-io.ts'
 import { sessionNameOf } from './supervision.ts'
 
@@ -97,7 +99,10 @@ function submitLine($: Held, memory: Memory, previous: Told, text: string): void
     .catch(() => undefined)
 }
 
-/** One reading of this session's: the minute's log line, the operator's push when the machine's is due, its own line when due. */
+/*
+ * One reading of this session's: the minute's log line, the growing orphans of a session's directory ended while not
+ * calm, the operator's push when the machine's is due, its own line when due.
+ */
 export async function memTick($: Held, memory: Memory, now: number = Date.now()): Promise<void> {
   const host = await $.process.run(['hostname', '-s'], { timeoutMs: 5_000 }).catch(() => null)
   const probe = probeOf($, await configDir($), String(host?.stdout ?? '').trim() || 'this machine')
@@ -138,11 +143,14 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   const previous = memory.told
   const own = decide(previous, state, now)
   memory.told = own.told
+  // Named at every reading over a limit, not only one that is said: what is ended does not wait on a line being due.
+  const culprits = state === 'calm' ? null : await culpritsOf(procs, before, probe)
+  const ended = culprits === null ? [] : await endOrphans(culprits.growing, procs, (await $.env.get('HOME')) ?? '', ms => $.clock.sleep(ms), probe)
+  for (const one of ended) await logLine($, 'mem-watch', `growing orphan of a session directory: ${endedText([one])}`)
   if (!own.say && !machine.push) return
   const head = state === 'calm' ? 'memory calm again' : state === 'alert' ? 'memory alert' : 'memory critical, spawns, resumes and rotations refused'
-  const culprits = state === 'calm' ? null : await culpritsOf(procs, before, probe)
   if (machine.push) {
-    const text = pushText(head, reading, limits, culprits?.biggest ?? [], probe.machine, machine.newRefusal ? 'spawn refused, ' : '')
+    const text = pushText(head, reading, limits, culprits?.biggest ?? [], probe.machine, machine.newRefusal ? 'spawn refused, ' : '', ended)
     let failed: string | null
     try {
       const answer = fieldsOf(await $.tool.call({ tool: 'PushNotification', message: text, status: 'proactive' }))
@@ -163,7 +171,7 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
       await logLine($, 'mem-watch', `no push, tried again at the next reading: ${failed}: ${text}`)
     }
   }
-  if (own.say) submitLine($, memory, previous, `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}`)
+  if (own.say) submitLine($, memory, previous, `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`)
 }
 
 function arm($: Held, memory: Memory, sessionId: string): void {
