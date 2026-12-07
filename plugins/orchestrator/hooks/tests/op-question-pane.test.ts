@@ -111,6 +111,31 @@ test('an answer is shown as its first three lines, 240 characters at most, then 
   expect(shortAnswer('a'.repeat(500))).toEqual(['a'.repeat(240), '…'])
 })
 
+test('a cut answer has a button that unfolds it whole, then folds it back; a short one has none', async () => {
+  const long = 'one\ntwo\nthree\n\nfour\nthe end'
+  const answered = (id: string, text: string) => question(id, { status: 'answered', answer: { text, at: '2026-12-03T12:31:00.000Z', from: 'text' } })
+  const { dollar } = world(new Map([[MONTH, lines(answered('oq-l-1', long), answered('oq-s-1', 'short'))]]))
+  let buttons: { label: string; onPress: () => void }[] = []
+  let redrawn = 0
+  const resolve = dollar.ui.resolve
+  dollar.ui.resolve = (e => ({ ...resolve(e), Button: (props: { label: string; onPress: () => void }) => { buttons.push(props); return null } })) as typeof resolve
+  dollar.ui.invalidate = (() => { redrawn++ }) as typeof dollar.ui.invalidate
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const next = async (x: unknown) => x
+  const draw = async () => {
+    buttons = []
+    return JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, next as Next<Events['ui.render']>))
+  }
+  expect(await draw()).not.toContain('the end')
+  expect(buttons.map(one => one.label)).toEqual(['▸ Déplier … (+2 lignes)'])
+  buttons[0]!.onPress()
+  expect(redrawn).toBe(1)
+  expect(await draw()).toContain('the end')
+  expect(buttons.map(one => one.label)).toEqual(['▾ Replier'])
+  buttons[0]!.onPress()
+  expect(await draw()).not.toContain('the end')
+})
+
 test('the coordinator\'s pull keeps each machine\'s questions, and keeps them with the cause when the machine no longer answers', async () => {
   forgetPulls()
   const files = new Map<string, string>([[`${ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { far: 'far' } })]])
