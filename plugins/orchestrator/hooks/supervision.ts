@@ -3,8 +3,9 @@
 // the name the walk read, the repository of the working directory — written by
 // this file's own session.measure handler and removed by its session.end, one
 // file per key under the module's state root. The supervision pane below reads
-// the same rows, opened on the person's word (/orchestrator-supervision or the supervision
-// tool's `open`) and left as he left it: the role keeps whether its pane is open (paneStatePath),
+// the same rows, opened on the person's word (/supervision or the supervision
+// tool's `open`), the operator's questions in a tab beside it (op-question-pane.ts), and left as he
+// left it: the role keeps whether its pane is open (paneStatePath),
 // so a successor puts it as it was — open stays open, what he closed stays closed — and nothing
 // else opens it, on a start, a turn or a wake. In a coordinator session it shows the first question of its
 // round (round.ts), then lists the orchestrators, auditors and coordinators; in an orchestrator session,
@@ -26,7 +27,7 @@ import {
 } from './session-name.ts'
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { commandsDirOf, isBare, isOwnCopy } from './short-names.ts'
+import { hideQuestions, questionsShown, showQuestions } from './op-question-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -61,7 +62,7 @@ import { DECLARATIONS, type Declarations } from './wait.ts'
 import type { DeclaredWait } from './stop-gate.ts'
 
 // The host's nouns this file calls.
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'ui' | 'tool' | 'prompt'>
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'ui' | 'tool' | 'prompt' | 'command'>
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isText = (value: unknown): value is string => typeof value === 'string'
@@ -227,13 +228,10 @@ export function livePids(result: unknown): Map<string, ProcessState> | null {
 const PANE_ID = 'supervision'
 const PANE_TITLES = { coordinator: 'Sessions', orchestrator: 'Workers' } as const
 
-// The commands that toggle the pane, as the host hands them to command.run (short-names.ts):
-// the 0.80.0 form of the short name, the plugin's `supervision` file, and the bare short name of
-// the installer's user command. One command for both roles, the operator's ruling 229 (« B »):
-// /orchestrator:supervision alone is kept, the coordinator's own name is gone.
-export const SUPERVISION_COMMANDS = [
-  'orchestrator:orchestrator-supervision', 'orchestrator:supervision', 'orchestrator-supervision',
-] as const
+// The one command that opens or closes the panes, registered by the module under its bare name.
+export const SUPERVISION_COMMAND = 'supervision'
+// Whether the host refused the name: a command of that name is then someone else's, run as written.
+let commandRefused = false
 
 // The tool that opens or closes the same pane on the operator's plain words, called by the
 // session's main thread; a subagent is refused it, as it is the rename.
@@ -1511,6 +1509,8 @@ function freshPane(): PaneMemory {
 async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<UiOpenResult | undefined> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
+  // The questions tab first, so that the pane opened after it is the one shown.
+  await showQuestions($, false)
   // With the keys, so the picker answers at once: the host grants them only over an empty
   // prompt, never taking text the operator is typing.
   const placed = await $.ui.open({ id: PANE_ID, title: PANE_TITLES[role], focus: true })
@@ -1525,6 +1525,7 @@ async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
   if (!pane.ticker) startTicker($, pane)
+  await showQuestions($, false)
   $.ui.invalidate('ui.render')
   if (role === 'coordinator' && (await paneRecordState($)) === 'dead') await keepPaneRecord($, pid, tty, 'the pane shown had no live record')
 }
@@ -1574,6 +1575,7 @@ async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
   pane.ticker?.cancel()
   pane.ticker = null
   await keepPaneState($, name, false)
+  await hideQuestions($)
   await $.ui.close({ id: PANE_ID })
   await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
 }
@@ -2361,8 +2363,15 @@ export function registerPaneTool(on: On<Held>): void {
         },
       })
     } catch (err) {
-      // A start never fails on the tool: the commands still open the pane.
+      // A start never fails on the tool: the command still opens the pane.
       await logLine($, 'supervision', `supervision tool not registered: ${messageOf(err)}`)
+    }
+    try {
+      await $.command.register({ name: SUPERVISION_COMMAND, description: 'Open or close the supervision pane and your questions' })
+      commandRefused = false
+    } catch (err) {
+      commandRefused = true
+      await logLine($, 'supervision', `/${SUPERVISION_COMMAND} not registered: ${messageOf(err)}`)
     }
     try {
       if (await paneShown($)) {
@@ -2688,33 +2697,31 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
 
-  // The pane opens on the person's own command alone — the shipped types' «
-  // asked » open, placed at any width — in the two supervising roles: a
-  // coordinator's lists the orchestrators, auditors and coordinators, an orchestrator's its own agents.
-  // Anywhere else the command says so and opens nothing. Every form of the
-  // command answers, the same toggle on the same pane; a bare short name only when its user
-  // command is this plugin's copy, the operator's own command of that name run as he wrote it.
-  for (const command of SUPERVISION_COMMANDS) on('command.run', { command }, async ($, e, next) => {
-    if (isBare(String(e?.command ?? ''))) {
-      const dir = commandsDirOf(await $.env.get('ORCHESTRATOR_COMMANDS_DIR'), await configDir($))
-      if (!isOwnCopy(String(await $.fs.read(`${dir}/${e.command}.md`).catch(() => '')))) return next(e)
-    }
+  // /supervision, a toggle: the pane with the questions tab beside it in a coordinator or an
+  // orchestrator session, the questions tab alone in any other.
+  on('command.run', { command: SUPERVISION_COMMAND }, async ($, e, next) => {
+    if (commandRefused) return next(e)
     const { tty, name, pid } = await walkWithinBound($, await $.session.id())
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
-      return { text: 'The supervision pane opens in a coordinator session (« Coord: … »), listing the orchestrators, auditors and coordinators, or in an orchestrator session (« Orch: … »), listing its workers; /orchestrator:status lists the sessions here.' }
+      if (await questionsShown($)) {
+        await hideQuestions($)
+        return { text: 'Questions pane closed.' }
+      }
+      const placed = await showQuestions($, true)
+      if (placed && placed.isPlaced === false) return { text: `Questions pane opened, not drawn yet: ${placed.reason}.` }
+      return { text: `Questions pane opened; type /${SUPERVISION_COMMAND} again to close it.` }
     }
-    // A toggle: the same command closes the pane it opened (Escape does not —
-    // the pane holds no focus), beside the pane's own ✕.
+    // A toggle: the same command closes what it opened.
     if (await paneShown($)) {
       await closeShown($, pane, name)
       return { text: 'Supervision pane closed.' }
     }
     await openPane($, pane, role, tty, pid, name)
-    return { text: 'Supervision pane opened; type /orchestrator-supervision again, or click its ✕, to close it.' }
-  }).catch(async ($, e, next) => {
+    return { text: `Supervision pane opened; your questions are its other tab; type /${SUPERVISION_COMMAND} again to close both.` }
+  }).catch(async ($, _e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
+    return { text: 'The supervision pane could not be opened or closed: the orchestrator plugin itself failed.' }
   })
 
   // The same pane on the operator's plain words: the model calls the tool with `open` or
@@ -2811,7 +2818,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // The open questions asked with `ask` (question.ts), drawn from their fields.
       let asked: Asked[] = []
       let owners = new Map<string, string>()
-      let none = 'type /orchestrator-supervision to open the pane again'
+      let none = 'type /supervision to open the pane again'
       let ownUnattended: UnattendedPaneLine[] | null = null
       let ownFast = false
       let prose: { head: string; text: string }[] = []

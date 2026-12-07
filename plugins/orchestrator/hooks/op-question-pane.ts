@@ -1,7 +1,7 @@
 // hooks/op-question-pane.ts
-// /questions, the operator's pane on his own questions (op-question-format.ts), in whatever session
-// he types it: typed again, it closes. The thread of both months, oldest first, drawn open at its
-// end so that he scrolls back up; at its foot the ones still unanswered, with the session that owes
+// The operator's pane on his own questions (op-question-format.ts), a tab /supervision opens and
+// closes (supervision.ts): beside the supervision pane, alone in a session that has none. The thread
+// of both months, oldest first, drawn open at its end so that he scrolls back up; at its foot the ones still unanswered, with the session that owes
 // each, and one line for each other machine whose questions are missing or old. This machine's are
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
 // A file that is there and cannot be read has its line too: it is never drawn as an empty one.
@@ -14,11 +14,10 @@ import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { localMinute } from './relay.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
-import { messageOf, type Host, type On, type Timer } from './host.ts'
+import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
 
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'command' | 'ui' | 'clock'>
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock'>
 
-export const QUESTIONS_COMMAND = 'questions'
 export const QUESTIONS_PANE = 'op-questions'
 const POLL_MS = 2000
 const REDRAW_MS = 60 * 1000
@@ -31,8 +30,8 @@ const ANSWER_CHARS = 240
 const FOOT_WORDS = 80
 const SCROLL_AFTER_DRAW_MS = 150
 
-type Memory = { owned: boolean; ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string> }
-const memory: Memory = { owned: false, ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set() }
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string> }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set() }
 
 export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
@@ -188,46 +187,34 @@ function watch($: Held): void {
   })
 }
 
-const shown = async ($: Host<'ui'>): Promise<boolean> => (await $.ui.panes()).some(pane => pane.id === QUESTIONS_PANE)
+export async function questionsShown($: Host<'ui'>): Promise<boolean> {
+  return (await $.ui.panes()).some(pane => pane.id === QUESTIONS_PANE)
+}
 
-async function toggle($: Held): Promise<string> {
-  if (await shown($)) {
-    stop()
-    await $.ui.close({ id: QUESTIONS_PANE })
-    return 'Questions pane closed.'
-  }
+/** The questions tab put there, one already shown left as it is; `focus` asks for the keys. */
+export async function showQuestions($: Held, focus: boolean): Promise<UiOpenResult | undefined> {
+  if (await questionsShown($)) return undefined
   memory.thread = ''
   memory.unfolded.clear()
-  const placed = await $.ui.open({ id: QUESTIONS_PANE, title: 'Questions', focus: true })
-  watch($)
-  $.ui.invalidate('ui.render')
-  if (placed && placed.isPlaced === false) return `Questions pane opened, not drawn yet: ${placed.reason}.`
-  return `Questions pane opened; type /${QUESTIONS_COMMAND} again to close it.`
+  return $.ui.open({ id: QUESTIONS_PANE, title: 'Questions', ...(focus ? { focus } : {}) })
+}
+
+export async function hideQuestions($: Held): Promise<void> {
+  stop()
+  if (await questionsShown($)) await $.ui.close({ id: QUESTIONS_PANE })
 }
 
 export function register(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     stop()
     try {
-      await $.command.register({ name: QUESTIONS_COMMAND, description: 'Open or close the pane of your questions to the sessions and their answers' })
-      memory.owned = true
-    } catch (err) {
-      memory.owned = false
-      await logLine($, 'op-question', `/${QUESTIONS_COMMAND} not registered: ${messageOf(err)}`)
-    }
-    try {
       // A reload's start finds the pane the host still shows.
-      if (await shown($)) watch($)
+      if (await questionsShown($)) watch($)
     } catch (err) {
       await logLine($, 'op-question', `pane: ${messageOf(err)}`)
     }
     return next(e)
   }).catch(async (_$, e, next) => next(e))
-
-  on('command.run', { command: QUESTIONS_COMMAND }, async ($, e, next) => {
-    if (!memory.owned) return next(e)
-    return { text: await toggle($) }
-  }).catch(async () => ({ text: 'The questions pane could not be opened or closed: the orchestrator plugin itself failed.' }))
 
   on('ui.close', { id: QUESTIONS_PANE }, async (_$, e, next) => {
     stop()
@@ -237,6 +224,8 @@ export function register(on: On<Held>): void {
   on('ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }, async ($, e, _next) => {
     const now = Number(await $.clock.now())
     const thread = await readThread($, now)
+    // The clock starts with the first draw: a tab never shown ticks for nothing.
+    if (!memory.ticker) watch($)
     // Brought to its end at the open and when a question or an answer comes, never at a redraw alone.
     const news = thread.entries.map(entry => `${entry.id}:${entry.status}`).join(' ')
     if (news !== memory.thread) {
