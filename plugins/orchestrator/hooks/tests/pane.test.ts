@@ -186,6 +186,7 @@ function fakeDollar(over: {
     },
     session: {
       id: async () => 's-one',
+      root: async () => '/work/belt',
       usage: async () => ({ context: { tokens: 30000, window: 100000, percent: 30 } }),
       model: async () => 'a-model',
     },
