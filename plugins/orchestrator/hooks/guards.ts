@@ -29,8 +29,8 @@ import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
-  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft,
-  type AgentWait, type BusyAgent, type OwnAgent, type DeclaredWait,
+  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft, willWake,
+  type AgentWait, type BusyAgent, type HostStatus, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
@@ -661,7 +661,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         }
       }
       // With no owner, a chain that has entries says nothing of which of them runs.
-      if (resting && (owner !== '' || entries.length === 0) && !agents.some(agent => agent.state === 'busy')) {
+      const waits = resting && agents.some(agent => agent.onCommand) ? await quietly($, () => agentWaits($), until, new Map()) : new Map<string, AgentWait>()
+      if (resting && (owner !== '' || entries.length === 0) && !agents.some(agent => willWake(agent, waits))) {
         // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
         if (await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) declarations.keep()
         // A watched auditor is never refused: the module wakes it (auditor-wake.ts).
@@ -1143,8 +1144,8 @@ const TICK_RETRY_MS = 60_000
 // The host's status of each tty's session: the processes on the tty, each one's host
 // record read under the config dir. A tty no record answers for is left out, and its
 // agent falls back to the listing's glyph — never a stop held on this read.
-async function hostStatuses($: Held, ttys: readonly string[], until: number): Promise<Map<string, 'idle' | 'busy'>> {
-  const statuses = new Map<string, 'idle' | 'busy'>()
+async function hostStatuses($: Held, ttys: readonly string[], until: number): Promise<Map<string, HostStatus>> {
+  const statuses = new Map<string, HostStatus>()
   const config = await configDir($)
   for (const tty of ttys) {
     const ps = await quietly($, () => runUntil($, ['ps', '-t', tty.replace(/^\/dev\//, ''), '-o', 'pid='], until), until, null)

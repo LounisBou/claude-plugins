@@ -595,6 +595,35 @@ test("an orchestrator's turn end is refused once while an idle agent's question 
     new Map([['/dev/ttys003', { waiting: 'question', blocks: 'x', waiting_since: '2026-11-14T09:30:00Z' }]]), [], 'a1b2c3')).toEqual([])
 })
 
+// Seen 2026-12-07: a worker's turn had ended while a command it started still ran (the host's status `shell`); the gate
+// read its title's idle glyph and refused its orchestrator's turn end, although that command would wake the worker.
+async function endOnCommand(restMs: number, waiting?: string, round: Record<string, string> = {}) {
+  const row = JSON.stringify({ role: 'worker', name: 'Agent: idle-p3', tty: '/dev/ttys003', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: false, updated_at: '2026-11-14T09:00:00Z' })
+  const wait = JSON.stringify({ name: 'Agent: idle-p3', pid: null, waiting, blocks: 'oui Films', waiting_since: '2026-11-14T09:30:00Z' })
+  const { dollar } = fakeDollar({
+    launchName: 'Orch: belt', listing: IDLE_ROW, chain: REST_CHAIN, sessions: { 'w-1': row }, round,
+    files: waiting === undefined ? {} : { [`${STATE}/store/waits/w-1`]: wait },
+    hostRecord: JSON.stringify({ pid: 77, sessionId: 'w-1', status: 'shell', statusUpdatedAt: Date.now() - restMs }),
+  })
+  return (await endTurn(mounted().handlers, dollar)).block
+}
+
+test("an own agent resting on a command of its own lets its orchestrator's turn end", async () => {
+  expect(await endOnCommand(NOTICE_TTL_MS - 60_000)).toBeUndefined()
+})
+
+test('a command that has run past the bound wakes nobody: a server never ends', async () => {
+  expect(await endOnCommand(NOTICE_TTL_MS + 60_000)).toBe(NOTHING_WAKES)
+})
+
+test('an agent resting on a command still has its question told, and one blocked is not waited for', async () => {
+  expect(await endOnCommand(60_000, 'question')).toBe(questionsLeft([{ label: 'Agent: idle-p3', blocks: 'oui Films' }]))
+  // Carried, the question holds nothing more: the command wakes the agent.
+  expect(await endOnCommand(60_000, 'question', { 'q-a1b2c3-1.json': ASKED_HERE })).toBeUndefined()
+  // Blocked, it waits on its orchestrator, not on its command.
+  expect(await endOnCommand(60_000, 'blocked')).toBe(NOTHING_WAKES)
+})
+
 // A watched auditor's record, on the tty the session runs on (auditor-watch.ts).
 const watchFile = (record: object) => ({ [`${STATE}/auditors/ttys001.watch.json`]: JSON.stringify({ tty: '/dev/ttys001', ...record }) })
 

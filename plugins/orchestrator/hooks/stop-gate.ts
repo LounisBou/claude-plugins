@@ -233,17 +233,24 @@ export function tabsOf(rows: readonly Row[]): Map<string, { tty: string; idle: b
 
 // The host's status of the session a tty runs, from the host's own per-process record
 // (`<config dir>/sessions/<pid>.json`, the file the peer listing reads): `busy` for the
-// whole of a turn, `idle` between turns. Null when the text is no such record.
-export function hostStatusOf(text: string): 'idle' | 'busy' | null {
+// whole of a turn, `idle` between turns, `shell` between turns while a background command of its
+// own runs, told for NOTICE_TTL_MS alone: past it, that command wakes nobody (a server never
+// ends). Null when the text says none of these.
+export function hostStatusOf(text: string): HostStatus | null {
   try {
-    const status = (JSON.parse(text) as { status?: unknown })?.status
+    const record = JSON.parse(text) as { status?: unknown; statusUpdatedAt?: unknown } | null
+    const status = record?.status
+    if (status === 'shell') return typeof record?.statusUpdatedAt === 'number' && Date.now() - record.statusUpdatedAt < NOTICE_TTL_MS ? status : null
     return status === 'idle' || status === 'busy' ? status : null
   } catch {
     return null
   }
 }
 
-export type OwnAgent = { label: string; state: 'idle' | 'busy'; tty: string }
+export type HostStatus = 'idle' | 'busy' | 'shell'
+
+// `onCommand`: between turns, a background command of its own still running (the host's `shell`).
+export type OwnAgent = { label: string; state: 'idle' | 'busy'; tty: string; onCommand?: true }
 
 // An agent's turn that ended on `status: question` and that nothing has answered since: its wait
 // file still says `question` (any turn of the agent's clears it), read by its tty.
@@ -264,6 +271,11 @@ export function unansweredQuestions(agents: readonly OwnAgent[], waits: Readonly
   })
 }
 
+// Whether an own agent will wake its orchestrator: it is in a turn, or a command of its own wakes it,
+// unless its turn ended blocked, which waits on the orchestrator.
+export const willWake = (agent: OwnAgent, waits: ReadonlyMap<string, AgentWait>): boolean =>
+  agent.state === 'busy' || (agent.onCommand === true && waits.get(agent.tty)?.waiting !== 'blocked')
+
 /** The refusal of a turn end that leaves an agent's question with nobody to carry it. */
 export const questionsLeft = (questions: readonly { label: string; blocks: string }[]): string =>
   `${questions.map(q => `${q.label} asks: ${q.blocks}`).join('\n')}\nNobody carries it: answer it with SendMessage, `
@@ -273,7 +285,7 @@ export const questionsLeft = (questions: readonly { label: string; blocks: strin
 // an idle resident agent left out. With no owner known no entry is counted — a recycled
 // tty's occupant would be (the chain file outlives the session that wrote it).
 export function ownAgents(rows: readonly Row[], entries: readonly ChainEntry[], owner: string,
-  hostStatus: ReadonlyMap<string, 'idle' | 'busy'> = new Map()): OwnAgent[] {
+  hostStatus: ReadonlyMap<string, HostStatus> = new Map()): OwnAgent[] {
   if (!owner) return []
   const byTty = new Map(rows.map(r => [r.tty, r]))
   const agents: OwnAgent[] = []
@@ -283,10 +295,12 @@ export function ownAgents(rows: readonly Row[], entries: readonly ChainEntry[], 
     // The host's own session status first, the title's glyph only without one: the
     // glyph lags the turn — a freshly spawned agent's tab reads ✳, idle, through its
     // first half-minute of work (measured live).
-    const state = row ? (hostStatus.get(entry.tty) ?? activity(row.title)) : null
+    // `shell` says nothing of idle or busy: the glyph does.
+    const host = hostStatus.get(entry.tty)
+    const state = row ? ((host === 'shell' ? null : host) ?? activity(row.title)) : null
     // Spawned with --resident and idle: idle by design, no pull request of its own to show.
     if (state === 'idle' && entry.resident === true) continue
-    if (state) agents.push({ label: labelOf(row!), state, tty: entry.tty })
+    if (state) agents.push({ label: labelOf(row!), state, tty: entry.tty, ...(host === 'shell' ? { onCommand: true as const } : {}) })
   }
   return agents
 }
