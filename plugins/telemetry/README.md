@@ -34,7 +34,9 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   `owner/name` of its git remote, the same from any worktree (the directory's name when it has none).
   Its own clone, `<config>/telemetry/export`, is partial: it does not download the other machines'
   files nor check out this machine's transcripts (git 2.34 or later).
-  Unset, it pushes nothing and says so. The export also runs by itself: a session's end starts it,
+  Unset, it pushes nothing and says so. Git and git-credential-manager are told never to prompt; a
+  credential helper that blocks all the same is cut off with git at the deadline, and leaves
+  `git-remote-https` and the helper running. The export also runs by itself: a session's end starts it,
   detached, at most once a UTC day, one at a time per machine; one failing for over a day is said in
   one line of the log of each session that writes, once a UTC day in each (`telemetry: export failing since <day>, <n> attempts: <reason>`).
   It also archives the files of closed work the orchestrator's module directory holds (`lib/archive.ts`), a day after the row closed,

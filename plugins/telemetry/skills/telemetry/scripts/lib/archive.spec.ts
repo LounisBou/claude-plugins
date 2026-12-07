@@ -232,7 +232,7 @@ test('a record that cannot be read, or is a link, archives no brief, report or r
     symlinkSync(outside, join(dir, 'dispatch-record.jsonl'))
     const plan = planArchive({ moduleDir: module, machine: 'box', now: NOW })
     assert.deepEqual(plan.items.map(item => item.rel).sort(), SENT.filter(rel => !/\/(brief|report|review)\//.test(rel)).sort())
-    assert.deepEqual(plan.notes, ['export: 1 dispatch record(s) cannot be read, no brief, report or review archived'])
+    assert.deepEqual(plan.notes, [`export: 1 dispatch record(s) cannot be read, no brief, report or review archived: ${join(dir, 'dispatch-record.jsonl')} (link)`])
     assert.equal(plan.kept, 13)
     // The same for a record the registry names and that is unreadable.
     rmSync(join(dir, 'dispatch-record.jsonl'))
@@ -244,6 +244,17 @@ test('a record that cannot be read, or is a link, archives no brief, report or r
     const blind = planArchive({ moduleDir: module, machine: 'box', now: NOW })
     chmodSync(registered, 0o600)
     if (process.getuid?.() !== 0) assert.equal(blind.notes.length, 1)
+  })
+})
+
+test('a record path that is a directory holds no row, and keeps no file from the archive', () => {
+  scratch(root => {
+    const { module } = fixture(root)
+    mkdirSync(join(root, 'a-directory'))
+    put(join(module, 'records', 'session'), `${join(root, 'a-directory')}\n`)
+    const plan = planArchive({ moduleDir: module, machine: 'box', now: NOW })
+    assert.deepEqual(plan.items.map(item => item.rel).sort(), [...SENT].sort())
+    assert.deepEqual(plan.notes, [])
   })
 })
 
