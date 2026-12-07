@@ -247,12 +247,11 @@ A stacked PR (`pr-gate`'s `stacked`: its base heads another open PR, unprotected
 review and checks. With light CI, a `tests` pass at its head or green checks stand over a failed run
 (red status then replaced) and a running check; without it (no file, `off`), a running check blocks (`CI still running`), a failed one
 blocks, and no check at all stays ready on review. File `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/light-ci/<owner>-<name>.json`:
-`{"command": [...], "prepare": [...]?, "timeoutSeconds": 600, "decided": {"at", "words"}}`, or `{"off": "<words>", "at"}`.
+`{"command": [...], "prepare": [...]?, "waits"?, "timeoutSeconds": 600, "decided": {"at", "words"}}`, or `{"off": "<words>", "at"}`.
 Unreadable reads as on.
 
 - `mcp__github__light_ci {action: "run", pr, dir?}`: `prepare`, then `command` (no shell; `{base}`: merge base)
-  in a temporary worktree of the head: no local file or submodule. Past 570 s, nothing written.
-- `{action: "status", repo?}`: what the file holds.
+  in a temporary worktree of the head: no local file or submodule. Past 570 s, or at a line starting `waits`, nothing written.
 
 ### What the contract does not stop
 
