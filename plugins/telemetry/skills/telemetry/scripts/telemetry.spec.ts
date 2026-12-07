@@ -368,6 +368,11 @@ test('git and gh cut at their deadline say they timed out, not a mute exit 1', (
   assert.equal(realGh(['--version'], 1).stderr, 'timed out after 0.001 s')
 })
 
+test('git: an output past 1 MiB is read whole, as the listing of a large archive is', () => {
+  const { status, stdout } = realGit(['-c', 'alias.long=!head -c 2000000 /dev/zero', 'long'])
+  assert.deepEqual([status, stdout.length], [0, 2_000_000])
+})
+
 test('a checkout\'s script is run for real with --json: its answer is read whatever its status, a missing script is a failure with no figures', () => {
   harness((_config, deps) => {
     const dir = join(deps.cwd, 'tooling')
