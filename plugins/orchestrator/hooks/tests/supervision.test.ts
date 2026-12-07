@@ -66,6 +66,7 @@ function fakeDollar(over: {
   const dollar = hostOf({
     session: {
       id: async () => 's-one',
+      root: async () => '/work/belt',
       usage: async () => usage,
       model: async () => 'a-model',
       send: async (args: { to: unknown; text: string }) => {
@@ -439,6 +440,21 @@ test('the composed register writes the row the gauge just measured', async () =>
   expect(row.name).toBe('Agent: belt-p3')
   expect(row.repo).toBe('me/belt')
   expect(row.pid).toBe('501')
+})
+
+test('the row\'s repository is read at the project root, not where the session\'s shell moved', async () => {
+  const outsideGit = { exitCode: 128, stdout: '', stderr: 'fatal : ni ceci ni aucun de ses répertoires parents n’est un dépôt git : .git\n' }
+  const anotherRepository = { exitCode: 0, stdout: 'git@github.com:me/other.git\n', stderr: '' }
+  for (const where of [outsideGit, anotherRepository]) {
+    const chains = mounted(register)
+    const fx = fakeDollar({ origin: 'git@github.com:me/belt.git' })
+    const run = fx.dollar.process.run
+    // The host runs a command given no directory where the session's shell stands.
+    fx.dollar.process.run = async (argv: string[], init?: { cwd?: string }) =>
+      argv[0] === 'git' && init?.cwd !== '/work/belt' ? where : run(argv, init)
+    await drive(chains, 'session.measure', fx.dollar, MEASURED)
+    expect((await readSessions(fx.dollar))['sessions/s-one']?.repo).toBe('me/belt')
+  }
 })
 
 test('a measure of an orchestrator whose coordinator runs elsewhere sends it nothing: the row goes at the turn\'s end', async () => {

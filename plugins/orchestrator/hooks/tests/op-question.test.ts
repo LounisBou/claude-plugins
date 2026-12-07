@@ -342,6 +342,22 @@ test('a store that cannot be read is said and logged, never taken for « no ques
   expect(logs.some(line => line.includes('op-question') && line.includes('not read: EACCES'))).toBe(true)
 })
 
+test('open over a month it cannot read writes nothing and says why: its three questions stay', async () => {
+  forgetOpQuestions()
+  const { dollar, files } = world({ name: 'Orch: billing' })
+  const m = mounted()
+  for (const words of ['one', 'two', 'three']) {
+    await m.typed(dollar, words)
+    await m.call(dollar, { action: 'open' })
+  }
+  const blind = { ...dollar, fs: { ...dollar.fs, read: async (p: string) => (p.includes(`/${OPQ_DIR}/`) ? Promise.reject(new Error('EFBIG: file too large')) : dollar.fs.read(p)) } } as World
+  await m.typed(blind, 'four')
+  const out = await m.call(blind, { action: 'open' })
+  expect(out.isError).toBe(true)
+  expect(String(out.result)).toContain('his store was not written (EFBIG')
+  expect(stored(files).map(entry => entry.words)).toEqual(['one', 'two', 'three'])
+})
+
 test('one answer the turn fails to write is logged by its id, and the turn\'s other answers are still written', async () => {
   forgetOpQuestions()
   const { dollar, files, logs, at } = world({ name: 'Orch: billing' })

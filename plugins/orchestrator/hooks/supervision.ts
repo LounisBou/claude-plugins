@@ -4172,7 +4172,10 @@ export async function readRemoteRows($: Host<'clock' | 'env' | 'fs' | 'plugin' |
   for (const entry of entries.slice(0, REMOTE_READ_CAP)) {
     if (!entry || entry.kind !== 'file' || isTemporary(entry.name) || entry.name.endsWith(STORE_CONTRACT.lock_suffix)) continue
     const path = `${dir}/${entry.name}`
-    const row = live(await io.read(path))
+    const row = live(await io.read(path).catch(async (err: unknown) => {
+      await logLine($, 'supervision', `remote row ${entry.name} not read: ${messageOf(err)}`)
+      return undefined
+    }))
     if (row) { rows.push(row); continue }
     const kept = await withLockOver(io, path, async () => {
       const text = await io.read(path)
@@ -4752,17 +4755,18 @@ export async function transcriptPathOf($: Host<'env' | 'fs'>, sessionId: string)
 
 // The session's repository (`owner/name`), this file's own one-line read of
 // the origin remote — the per-file convention again: no other
-// file's reader holding $ can be imported. The read runs in the
-// working directory the host runs the module in, the session's project; null
+// file's reader holding $ can be imported. The read runs in the session's
+// project root, which a shell `cd` does not move (the current directory does); null
 // when there is no origin: a session outside any checkout reports no
 // repository, never a failure. Bounded (REPO_READ_MS): it runs in the pane's
 // render, and a git that hangs held the render for the host's default 30 s.
 // Undefined when git gave no answer — it could not run, or was ended at its bound
 // before it said anything — a value the render does not keep. No origin, or no checkout, is git's
 // own answer: its `error:` or `fatal:` line.
-async function repoRead($: Host<'process'>): Promise<string | null | undefined> {
+async function repoRead($: Host<'process' | 'session'>): Promise<string | null | undefined> {
   try {
-    const remote = await $.process.run(['git', 'remote', 'get-url', 'origin'], { timeoutMs: REPO_READ_MS })
+    const root = await $.session.root().then(root => root || $.session.cwd())
+    const remote = await $.process.run(['git', 'remote', 'get-url', 'origin'], { timeoutMs: REPO_READ_MS, cwd: root })
     if (remote.exitCode !== 0) return /^(?:error|fatal):/m.test(String(remote.stderr ?? '')) ? null : undefined
     return /[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(String(remote.stdout ?? '').trim())?.[1] ?? null
   } catch {

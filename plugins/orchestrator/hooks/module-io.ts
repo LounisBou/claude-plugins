@@ -8,7 +8,7 @@ import { configDirOf, gateThresholds } from '../core/env.ts'
 import { dataRootFileOf, dataRootOf } from '../core/orchestration.ts'
 import { writeAtomicOver, type StoreIo } from '../core/store-io.ts'
 import { logArgv, moduleDirOf, LOG_TIMEOUT_MS } from './module-log.ts'
-import type { Host } from './host.ts'
+import { messageOf, type Host } from './host.ts'
 
 /** The host's configuration directory: CLAUDE_CONFIG_DIR, else `.claude` under HOME. */
 export async function configDir($: Host<'env'>): Promise<string> {
@@ -67,11 +67,17 @@ export async function logLine($: Host<'plugin' | 'env' | 'process'> & Partial<Ho
   } catch { /* the log itself never blocks the handler that failed */ }
 }
 
-/** The store's I/O over this $: core's store-io runs its locks and renames over it. */
+/*
+ * The store's I/O over this $: core's store-io runs its locks and renames over it. A read answers
+ * undefined for an absent file only and throws otherwise: a file taken for absent is written over.
+ */
 export function storeIo($: Host<'fs' | 'process' | 'clock'>): StoreIo {
   return {
     write: (path, text) => $.fs.write(path, text),
-    read: path => $.fs.read(path).then(text => String(text), () => undefined),
+    read: path => $.fs.read(path).then(text => String(text), (err: unknown) => {
+      if (/ENOENT|no such/i.test(messageOf(err))) return undefined
+      throw err
+    }),
     run: argv => $.process.run(argv, { timeoutMs: 5000 }),
     mtimeMs: path => $.fs.stat(path).then(stat => stat.mtimeMs, () => undefined),
     sleep: ms => $.clock.sleep(ms),

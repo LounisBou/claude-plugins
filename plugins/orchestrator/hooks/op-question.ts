@@ -206,14 +206,19 @@ async function open($: Held, e: Record<string, unknown>, sessionId: string, now:
     opened_at: now.toISOString(), status: 'open', answer: null, withdrawn: null,
   }
   let id = entry.id
-  await updateOver(storeIo($), monthFile(await dataDir($), prompt.at), current => {
-    const known = opQuestionsOf(current).find(one => sameQuestion(one, sessionId, prompt.at, entry.words, excerpt))
-    if (known !== undefined) {
-      id = known.id
-      return undefined
-    }
-    return withQuestion(current, entry)
-  })
+  try {
+    await updateOver(storeIo($), monthFile(await dataDir($), prompt.at), current => {
+      const known = opQuestionsOf(current).find(one => sameQuestion(one, sessionId, prompt.at, entry.words, excerpt))
+      if (known !== undefined) {
+        id = known.id
+        return undefined
+      }
+      return withQuestion(current, entry)
+    })
+  } catch (err) {
+    await logLine($, 'op-question', `not opened: ${messageOf(err)}`)
+    return refuse(`Not opened: his store was not written (${messageOf(err)}); the module's log says why.`)
+  }
   const said = id === entry.id ? `Opened ${id}` : `Already open as ${id}`
   return { result: `${said}: his words of ${prompt.at}. Seek the answer, write it in your message, then call ${OPQ_TOOL} answer with id ${id}.` }
 }
