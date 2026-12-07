@@ -792,7 +792,7 @@ export function anomalyLine(u: Unattended): string {
  * then archives the ended lines, but those whose agent's close waits; `watching`, whether a
  * line is still open, a close waits or a reader wants the file: the tick keeps it current while one holds; `moved`, whether the session's row
  * took new pull requests from this reading, which the deck and the remote row are then told (guards.ts); `quiet`, those of
- * the lines that ask nothing of the session: an end with nothing to say of it, on a pull request no open row holds.
+ * the lines that ask nothing of the session: an end with nothing to say of it, on a pull request no open row holds and no orchestrator is on.
  * A reading that failed tells nothing and keeps watching.
  */
 export async function prWake($: Held, told: Set<string>, now: number = Date.now()): Promise<{ lines: string[]; quiet: string[]; ended: number; watching: boolean; moved: boolean; settle: () => Promise<void> }> {
@@ -1023,7 +1023,8 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     const own = mergedHere.delete(mergeKey(session, repo, pr)) && ended.state === 'MERGED'
     const bare = said.length === 0 && first && !own ? `[module] ${pk} ${what}.` : null
     lines.push(...bare === null ? said : [bare])
-    if (bare !== null && !reading.records.some(record => holdsPr(record.text, { repo: repo.toLowerCase(), pr }, everyAgentOf(ended.line)))) quiet.push(bare)
+    // A line an orchestrator is on is a pull request the session opened with no worker: nothing but this line wakes it.
+    if (bare !== null && !everyAgentOf(ended.line).some(isOrchestrator) && !reading.records.some(record => holdsPr(record.text, { repo: repo.toLowerCase(), pr }, everyAgentOf(ended.line)))) quiet.push(bare)
     // The listing's own names (`tabs`): `live` is empty when it was read for something else than a line's agent.
     const relay = first ? mergeRelayLine({ repo, pr }, waitingOn(ended), reading.listed === true ? new Set(reading.tabs.keys()) : undefined) : null
     if (relay !== null) lines.push(relay)

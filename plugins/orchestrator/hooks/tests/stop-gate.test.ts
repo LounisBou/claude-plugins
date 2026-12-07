@@ -2594,6 +2594,17 @@ test('the same merge wakes at once when an open row holds the pull request by it
   }
 })
 
+test('a pull request the session opened itself, no row naming it, wakes it at rest over an hour', async () => {
+  const { handlers } = mounted()
+  const w = prWorld([], 0, {
+    records: [OPEN_PR_LINE('Orch: belt')],
+    sessions: { a1b2c3: JSON.stringify({ role: 'orchestrator', name: 'Orch: belt', repo: 'acme/app', pid: '501', context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date().toISOString() }) },
+    files: { [`${HOME}/.claude/sessions/501.json`]: JSON.stringify({ pid: 501, sessionId: 'a1b2c3', status: 'idle', statusUpdatedAt: Date.now() - 2 * HOUR }) },
+  })
+  await tickOnce(handlers, w)
+  expect(w.submitted).toEqual([MERGED_9])
+})
+
 test('a line that asks for an act wakes a session at rest over an hour, with the lines kept before it', async () => {
   const { handlers } = mounted()
   const w = restedWorld(2 * HOUR, '', true)
