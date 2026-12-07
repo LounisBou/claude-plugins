@@ -35,6 +35,7 @@ import { hideQuestions, questionsShown, showQuestions } from './op-question-pane
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, askedShown, drawCards, forYouShown, hideAsked, hideForYou, readWaiting, showAsked, showForYou } from './for-you-pane.ts'
 import { closeMisplaced, isOldSet, keptOld, tabTitle, TAB_ORDER } from './tabs.ts'
+import { hideRequests, requestsShown, showRequests } from './requests-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -1540,6 +1541,7 @@ async function putTabs($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | '
   await showAsked($, asks)
   await showQuestions($, false)
   await showForYou($, false)
+  await showRequests($)
   return placed
 }
 
@@ -1613,6 +1615,7 @@ async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
   await hideAsked($)
   await hideQuestions($)
   await hideForYou($)
+  await hideRequests($)
   await $.ui.close({ id: PANE_ID })
   await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
 }
@@ -2429,6 +2432,7 @@ export function registerPaneTool(on: On<Held>): void {
         await showAsked($, false)
         if (replies) await showQuestions($, false)
         await showForYou($, false)
+        await showRequests($)
       }
     } catch (err) {
       await logLine($, 'supervision', `pane: ${messageOf(err)}`)
@@ -2760,10 +2764,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const name = walked.name ?? (walked.late ? await recordedName($, sessionId) : null)
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
-      if (await askedShown($) || await questionsShown($) || await forYouShown($)) {
+      if (await askedShown($) || await questionsShown($) || await forYouShown($) || await requestsShown($)) {
         await hideAsked($)
         await hideQuestions($)
         await hideForYou($)
+        await hideRequests($)
         return { text: 'Questions pane closed.' }
       }
       await closeMisplaced($, TAB_ORDER.slice(1))
@@ -2771,6 +2776,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const placed = await showAsked($, true)
       await showQuestions($, false)
       await showForYou($, false)
+      await showRequests($)
       if (placed && placed.isPlaced === false) return { text: `Questions pane opened, not drawn yet: ${placed.reason}.` }
       return { text: `Questions pane opened; type /${SUPERVISION_COMMAND} again to close it.` }
     }
@@ -2780,7 +2786,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       return { text: 'Supervision pane closed.' }
     }
     await openPane($, pane, role, tty, pid, name)
-    return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions; type /${SUPERVISION_COMMAND} again to close them.` }
+    return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions, Demandes; type /${SUPERVISION_COMMAND} again to close them.` }
   }).catch(async ($, _e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return { text: 'The supervision pane could not be opened or closed: the orchestrator plugin itself failed.' }
