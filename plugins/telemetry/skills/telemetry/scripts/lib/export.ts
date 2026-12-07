@@ -61,7 +61,7 @@ export const MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 /**
  * The most one export takes of the transcripts' files, in bytes: the first export meets about 6 GB,
  * and everything it takes goes in one push, held with `git add` and `git commit` to the deadline of
- * a git command (60 s, `GIT_TIMEOUT_MS`). The rest waits for the next export, and the day files never wait.
+ * a git command (300 s, `GIT_TIMEOUT_MS`). The rest waits for the next export, and the day files never wait.
  */
 export const MAX_RUN_BYTES = 256 * 1024 * 1024
 
@@ -80,7 +80,7 @@ export interface ExportResult {
 
 /**
  * A lock not refreshed for this long is a holder that died. A running export refreshes it before each git
- * command (bounded at 60 s, `GIT_TIMEOUT_MS`) and each transcript (bounded by `MAX_TRANSCRIPT_BYTES`: a read
+ * command (bounded at 300 s, `GIT_TIMEOUT_MS`) and each transcript (bounded by `MAX_TRANSCRIPT_BYTES`: a read
  * and a redaction of seconds), so what must stay under it is the slowest of those steps, never the whole export.
  */
 export const EXPORT_LOCK_STALE_MS = 600_000
