@@ -3545,6 +3545,32 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$grandchild" 2>/dev/null || break; sl
 alive=$(kill -0 "$grandchild" 2>/dev/null && echo alive || echo gone)
 kill "$grandchild" 2>/dev/null
 check "light_ci run's timeout ends the command's grandchild too, and records the failure" "gone 1" "$alive $(lcrecord | grep -c '^fail light-ci .* — timed out after 1s')"
+# `waits`: the start of the line the command prints when its place is taken. The command starts a grandchild, prints
+# the line it is given, then sleeps the seconds it is given.
+printf 'import subprocess, sys, time\nopen(sys.argv[1], "w").write(str(subprocess.Popen(["sleep", "30"], stdout=subprocess.DEVNULL).pid))\nprint(sys.argv[2], flush=True)\ntime.sleep(float(sys.argv[3]))\n' > "$LC/waiting.py"
+lcwaiting() { # <waits key or empty> <printed line> <seconds slept>
+  lcproject '{'"$1"'"command": ["python3", "'"$LC"'/waiting.py", "'"$LC"'/waiting.pid", "'"$2"'", "'"$3"'"], "timeoutSeconds": 30}'
+}
+lcreap() { # gone or alive: the grandchild of the last waiting command, ended here when it is still there
+  local pid; pid=$(cat "$LC/waiting.pid")
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || { echo gone; return; }; sleep 0.3; done
+  echo alive; kill "$pid" 2>/dev/null
+}
+n=$(lccount)
+lcwaiting '' 'Waiting for a slot: taken.' 5
+check "light_ci run without waits keeps the budget's answer on a command that prints a waiting line" "1 1 0 $n" \
+  "$(lc run --pr 12 --repo acme/thing --budget 2 >/dev/null 2>"$LC/err"; echo "$? $(grep -c "the tests stopped at the tool's budget of 2s, nothing recorded: a light CI runs within it" "$LC/err") $(grep -c 'place taken' "$LC/err") $(lccount)")"
+lcreap >/dev/null
+lcwaiting '"waits": "Waiting for a slot", ' 'Waiting for a slot: taken.' 30
+started=$SECONDS
+answer=$(lc run --pr 12 --repo acme/thing --budget 20 >/dev/null 2>"$LC/err"; echo "$? $(grep -cE 'place taken, seen at [0-9]{2}:[0-9]{2} [^:]+: « Waiting for a slot: taken\. », nothing recorded: run it again later; output ' "$LC/err") $(lccount)")
+check "light_ci run ends at the waits line, long before the budget, records nothing and leaves no process" "1 1 $n soon gone" \
+  "$answer $([ $((SECONDS - started)) -lt 15 ] && echo soon || echo late) $(lcreap)"
+sleep 1
+lcwaiting '"waits": "Waiting for a slot", ' 'note: Waiting for a slot: taken.' 2
+check "light_ci run does not end on the waits text inside a line, and records the run" "0 pass light-ci" \
+  "$(lcrun >/dev/null 2>&1; echo "$? $(lcrecord | cut -d' ' -f1,2)")"
+lcreap >/dev/null
 n=$(lccount)
 lcproject '{"command": ["python3", "-c", "import time; time.sleep(5)"], "timeoutSeconds": 30}'
 check "light_ci run cut by its budget writes nothing and names no background route" "1 1 0 $n" \

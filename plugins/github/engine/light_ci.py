@@ -9,9 +9,10 @@ that head (record.py, producer light-ci), once its status is on the forge. statu
 the repository has no light CI.
 
 The project file is ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/light-ci/<owner>-<name>.json:
-{"command": [...], "prepare": [...], "timeoutSeconds": 600, "decided": {"at", "words"}},
+{"command": [...], "prepare": [...], "waits": "...", "timeoutSeconds": 600, "decided": {"at", "words"}},
 or {"off": "<the operator's words>", "at": "<when>"}. `{base}` in a word stands for the
-merge base of the pull request's base and its head.
+merge base of the pull request's base and its head. `waits` is the start of the line `command`
+prints when the place it needs is taken: at that line the run is ended and nothing is recorded.
 
 Each answer is one line on stdout. Exit 0: run wrote its record (pass or fail), status
 answered; 1: nothing written, one error: line on stderr; 2: a usage error.
@@ -38,6 +39,8 @@ USAGE_EXIT = 2
 DEFAULT_TIMEOUT = 600
 MAX_TIMEOUT = 3600
 GIT_TIMEOUT = 60
+WATCH_EVERY = 0.5
+GONE_WITHIN = 5
 BASE = "{base}"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
@@ -86,7 +89,7 @@ def _argv(value, key):
 
 
 def read_project(path):
-    """("missing", None), ("off", {words, at}), ("configured", {command, prepare, timeout, decided}), or a
+    """("missing", None), ("off", {words, at}), ("configured", {command, prepare, waits, timeout, decided}), or a
     Failure naming what in the file breaks the format."""
     if not os.path.exists(path):
         return "missing", None
@@ -103,11 +106,14 @@ def read_project(path):
         raise Failure("%s holds neither command nor off" % path)
     command = _argv(data["command"], "command")
     prepare = _argv(data["prepare"], "prepare") if data.get("prepare") is not None else None
+    waits = data.get("waits")
+    if waits is not None and (not isinstance(waits, str) or not waits.strip()):
+        raise Failure("waits is the start of a line the command prints, got: %s" % json.dumps(waits))
     timeout = data.get("timeoutSeconds", DEFAULT_TIMEOUT)
     if not isinstance(timeout, int) or isinstance(timeout, bool) or not 0 < timeout <= MAX_TIMEOUT:
         raise Failure("timeoutSeconds is a whole number of seconds from 1 to %d, got: %s" % (MAX_TIMEOUT, json.dumps(timeout)))
     decided = data.get("decided") if isinstance(data.get("decided"), dict) else {}
-    return "configured", {"command": command, "prepare": prepare, "timeout": timeout, "decided": decided}
+    return "configured", {"command": command, "prepare": prepare, "waits": waits, "timeout": timeout, "decided": decided}
 
 
 # ---- git ----
@@ -171,11 +177,50 @@ def substituted(words, base_sha):
     return [w.replace(BASE, base_sha) if base_sha else w for w in words]
 
 
-def execute(words, timeout, log, cwd):
+def watched(proc, timeout, log_path, offset, waits):
+    """(exit code, None), (None, None) past the timeout, or (None, line) at the first line the running program writes
+    past the offset of the log that starts with `waits`."""
+    deadline = time.monotonic() + timeout
+    rest = b""
+    # A handle of its own: the program writes at the log's offset, which a read through the log's would move.
+    with open(log_path, "rb") as output:
+        output.seek(offset)
+        while True:
+            try:
+                return proc.wait(timeout=max(0, min(WATCH_EVERY, deadline - time.monotonic()))), None
+            except subprocess.TimeoutExpired:
+                pass
+            *lines, rest = (rest + output.read()).split(b"\n")
+            for line in lines:
+                if line.startswith(waits.encode("utf-8")):
+                    return None, line.decode("utf-8", "replace").rstrip()
+            if time.monotonic() >= deadline:
+                return None, None
+
+
+def outlives(group):
+    """Kills what is left of the group: whether a process of it is still there GONE_WITHIN seconds later."""
+    deadline = time.monotonic() + GONE_WITHIN
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass  # macOS answers EPERM while the dead of the group are not reaped yet.
+        time.sleep(0.05)
+    return True
+
+
+def execute(words, timeout, log, cwd, waits=None):
     """(exit code or None on a timeout, seconds): the words run as a program, no shell, its output to the log.
     The program leads a session of its own, so a timeout ends it and every process it started, not the program
-    alone (npm, pest --parallel and docker leave children behind)."""
+    alone (npm, pest --parallel and docker leave children behind). With `waits`, (the log's path, the start of a
+    line), a program that writes that line is ended the same way, and a Failure says its place is taken."""
     started = time.monotonic()
+    taken = None
+    log.flush()
+    offset = os.fstat(log.fileno()).st_size
     try:
         # PWD says the same directory as cwd: a command may read it (`sh -c '... "$PWD"'`).
         proc = subprocess.Popen(words, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
@@ -183,7 +228,11 @@ def execute(words, timeout, log, cwd):
     except OSError as exc:
         raise Failure("cannot run %s: %s" % (words[0], exc))
     try:
-        code = proc.wait(timeout=timeout)
+        if waits is None:
+            code = proc.wait(timeout=timeout)
+        else:
+            log_path, start = waits
+            code, taken = watched(proc, timeout, log_path, offset, start)
     except subprocess.TimeoutExpired:
         code = None
     finally:
@@ -193,6 +242,10 @@ def execute(words, timeout, log, cwd):
             except OSError:
                 proc.kill()
             proc.wait()
+    if taken is not None:
+        seen = time.strftime("%H:%M %Z")
+        left = "; processes of its group %d are still there" % proc.pid if outlives(proc.pid) else ""
+        raise Failure("place taken, seen at %s: « %s », nothing recorded: run it again later; output %s%s" % (seen, taken, log_path, left))
     return code, time.monotonic() - started
 
 
@@ -288,7 +341,7 @@ def run(args):
             limit, budgeted = allowed()
             if limit < 1:
                 raise cut("the run")
-            code, seconds = execute(command, limit, log, tree)
+            code, seconds = execute(command, limit, log, tree, (log_path, project["waits"]) if project["waits"] else None)
             if code is None and budgeted:
                 raise cut("the tests")
             log.flush()

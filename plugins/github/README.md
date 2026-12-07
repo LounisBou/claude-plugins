@@ -289,6 +289,7 @@ Each repository's command lives outside the repository, in
 ```json
 { "command": ["vendor/bin/pest", "--parallel", "--compact"],
   "prepare": ["docker", "compose", "up", "-d", "--wait", "mysql", "redis"],
+  "waits": "Waiting for a slot",
   "timeoutSeconds": 600,
   "decided": { "at": "2026-11-14T18:30:00Z", "words": "<the operator's answer>" } }
 ```
@@ -297,6 +298,10 @@ or, for a repository where the operator refused it, `{ "off": "<his words>", "at
 no file, or that refusal, its stacked pull requests are ready on their review and their forge checks: a check
 still running at their head blocks them (`CI still running`), a failed one blocks them, and no check at all
 leaves them ready on their review. The `Ready` line says so. The gate reads that key alone, never the command.
+
+`waits`, optional, is the start of the line `command` prints when the place it needs is taken, by
+another run for instance. At that line the tool ends the run and its process group, records nothing,
+and answers `place taken, seen at <time>: « <line> », nothing recorded: run it again later`.
 
 ## Guards
 
