@@ -5,6 +5,7 @@
 // each, and one line for each other machine whose questions are missing or old. This machine's are
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
 // A file that is there and cannot be read has its line too: it is never drawn as an empty one.
+// An answer too long for its place is unfolded whole, and folded back, by the button under it.
 // Nothing is answered or written from here. Redrawn when the store moves, as the supervision pane
 // watches its round.
 import { dataDir, logLine, stateDir } from './module-io.ts'
@@ -23,14 +24,14 @@ const REDRAW_MS = 60 * 1000
 // A machine is read every half minute while a coordinator runs here: past this, nobody reads it.
 export const REMOTE_OLD_MS = 3 * 60 * 1000
 const SHOWN = 100
-// His choice of 2026-12-03 (to-do 220): an answer is read whole in the session that wrote it.
+// What a folded answer shows (his choice of 2026-12-03, to-do 220); the button under it shows the rest (2026-12-07, to-do 233).
 const ANSWER_LINES = 3
 const ANSWER_CHARS = 240
 const FOOT_WORDS = 80
 const SCROLL_AFTER_DRAW_MS = 150
 
-type Memory = { owned: boolean; ticker: Timer | null; seen: string; sinceDraw: number; thread: string }
-const memory: Memory = { owned: false, ticker: null, seen: '', sinceDraw: 0, thread: '' }
+type Memory = { owned: boolean; ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string> }
+const memory: Memory = { owned: false, ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set() }
 
 export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
@@ -110,7 +111,15 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
   const block = (entry: OpQuestion) => {
     const open = entry.status === 'open'
     const head = `${when(entry.at, now)} · ${asker(entry)}${open ? ' · unanswered' : ''}${open && entry.nudged_at !== undefined ? `, nudged ${when(entry.nudged_at, now)}` : ''}`
-    const lines = shortAnswer(entry.answer?.text.trim() ?? '')
+    const answer = entry.answer?.text.trim() ?? ''
+    const short = shortAnswer(answer)
+    const isCut = short.join('\n') !== answer.split('\n').filter(line => line.trim() !== '').join('\n')
+    const isUnfolded = isCut && memory.unfolded.has(entry.id)
+    const lines = isUnfolded ? answer.split('\n') : isCut ? short.slice(0, -1) : short
+    const turn = () => {
+      if (!memory.unfolded.delete(entry.id)) memory.unfolded.add(entry.id)
+      $.ui.invalidate('ui.render')
+    }
     return el.Box({
       flexDirection: 'column',
       marginBottom: 1,
@@ -118,6 +127,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
         text(head, open ? { color: 'warning' } : { dimColor: true }),
         text(`❯ ${asked(entry)}`, { bold: true }),
         ...(lines.length === 0 ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: lines.map(line => text(line)) })]),
+        ...(isCut ? [el.Button({ key: `fold-${entry.id}`, label: isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`, onPress: turn })] : []),
       ],
     })
   }
@@ -168,6 +178,7 @@ async function toggle($: Held): Promise<string> {
     return 'Questions pane closed.'
   }
   memory.thread = ''
+  memory.unfolded.clear()
   const placed = await $.ui.open({ id: QUESTIONS_PANE, title: 'Questions', focus: true })
   watch($)
   $.ui.invalidate('ui.render')
