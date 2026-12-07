@@ -58,6 +58,8 @@ export interface TodoWait {
   readonly why: string
   readonly until: string
   readonly deadline: string
+  /** A trial or a gesture asked of the operator, since this instant: the « À vous » tab lists it (for-you-pane.ts). */
+  readonly him?: string
 }
 
 /** The two dates of a wait the module surfaces an item at. */
@@ -147,16 +149,20 @@ export const TODO_OWNER_FIELDS = ['row', 'agent', ...WAIT_FIELDS] as const
 /**
  * What an item waits on, read from a call's flat fields `waits_on`, `why`, `until` and `deadline`, the
  * two dates ISO instants, the deadline not before the end of the wait: none when no field is given.
+ * `him: true` beside them stamps the wait as asked of the operator at `now`.
  */
-export function parseWait(e: Record<string, unknown>): { waits?: TodoWait } | { error: string } {
-  if (WAIT_FIELDS.every(field => e[field] === undefined)) return {}
+export function parseWait(e: Record<string, unknown>, now: Date = new Date()): { waits?: TodoWait } | { error: string } {
+  if (e['him'] !== undefined && typeof e['him'] !== 'boolean') return { error: 'him is true or false.' }
+  if (WAIT_FIELDS.every(field => e[field] === undefined)) {
+    return e['him'] === true ? { error: 'him marks a wait: give waits_on, why, until and deadline with it.' } : {}
+  }
   const missing = WAIT_FIELDS.filter(field => !filled(e[field]))
   if (missing.length > 0) return { error: `a wait names all of waits_on, why, until and deadline: ${missing.join(', ')} missing.` }
   const until = instant(e['until'])
   const deadline = instant(e['deadline'])
   if (!Number.isFinite(until) || !Number.isFinite(deadline)) return { error: 'until and deadline are ISO instants, 2026-11-20T09:00:00Z.' }
   if (deadline < until) return { error: 'the deadline falls before the wait ends: deadline is the later date.' }
-  return { waits: { on: String(e['waits_on']).trim(), why: String(e['why']).trim(), until: stampOf(until), deadline: stampOf(deadline) } }
+  return { waits: { on: String(e['waits_on']).trim(), why: String(e['why']).trim(), until: stampOf(until), deadline: stampOf(deadline), ...(e['him'] === true ? { him: stamp(now) } : {}) } }
 }
 
 /**

@@ -28,6 +28,7 @@ import {
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { hideQuestions, questionsShown, showQuestions } from './op-question-pane.ts'
+import { forYouShown, hideForYou, retitleForYou, showForYou } from './for-you-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -628,6 +629,9 @@ export async function writeWait($: Host<'clock' | 'env' | 'fs' | 'process'>, id:
     seenWaits.set(id, merged)
   })
 }
+
+// How a wait held for a permission dialog starts: what tells it from a declared one.
+export const DIALOG_BLOCKS = 'permission dialog: '
 
 // An orchestrator parked on a permission dialog waits on the operator (permission-wait.ts): its wait
 // says so, read by the pane on this machine and left with its row for a coordinator elsewhere.
@@ -1506,11 +1510,13 @@ function freshPane(): PaneMemory {
 
 // The pane opened, by his word or to put it as its role left it: the role it lists, its title, its
 // clock, the role's state and, for a coordinator's, its record.
-async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<UiOpenResult | undefined> {
+async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<UiOpenResult | undefined> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
-  // The questions tab first, so that the pane opened after it is the one shown.
+  // The other tabs first, so that the pane opened after them is the one shown.
   await showQuestions($, false)
+  await showForYou($, false)
+  void retitleForYou($)
   // With the keys, so the picker answers at once: the host grants them only over an empty
   // prompt, never taking text the operator is typing.
   const placed = await $.ui.open({ id: PANE_ID, title: PANE_TITLES[role], focus: true })
@@ -1521,16 +1527,18 @@ async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
 
 // A pane the host shows already, opened by no call of this one: the module takes it as its own, so
 // that it draws its role's list on its clock, and writes its record when the one there is dead.
-async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<void> {
+async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<void> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
   if (!pane.ticker) startTicker($, pane)
   await showQuestions($, false)
+  await showForYou($, false)
+  void retitleForYou($)
   $.ui.invalidate('ui.render')
   if (role === 'coordinator' && (await paneRecordState($)) === 'dead') await keepPaneRecord($, pid, tty, 'the pane shown had no live record')
 }
 
-function startTicker($: Host<'clock' | 'env' | 'fs' | 'ui'>, pane: PaneMemory): void {
+function startTicker($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory): void {
   // No round read yet: an absent round is no move, and a draw that throws before reading it
   // leaves nothing that moves at every tick.
   pane.roundSeen = null
@@ -1541,9 +1549,11 @@ function startTicker($: Host<'clock' | 'env' | 'fs' | 'ui'>, pane: PaneMemory): 
 // One tick of the pane's clock: a pane never drawn, or drawn PANE_REFRESH_MS ago, is redrawn;
 // a coordinator's is also redrawn when its round's directory moved since the last draw, the move
 // recorded at once, so a draw that fails is retried once per move, never at every tick.
-function paneTick($: Host<'env' | 'fs' | 'ui'>, pane: PaneMemory): void {
+function paneTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory): void {
   if (pane.ticksSinceDraw === undefined || ++pane.ticksSinceDraw * PANE_ROUND_POLL_MS >= PANE_REFRESH_MS) {
     $.ui.invalidate('ui.render')
+    // A tab behind is never drawn: its title follows this clock.
+    void retitleForYou($)
     return
   }
   if (pane.opened?.role !== 'coordinator') return
@@ -1571,11 +1581,12 @@ async function paneShown($: Host<'ui'>): Promise<boolean> {
   return panes.some(open => open.id === PANE_ID)
 }
 
-async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory, name: string): Promise<void> {
+async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, name: string): Promise<void> {
   pane.ticker?.cancel()
   pane.ticker = null
   await keepPaneState($, name, false)
   await hideQuestions($)
+  await hideForYou($)
   await $.ui.close({ id: PANE_ID })
   await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
 }
@@ -1606,7 +1617,7 @@ async function keepPaneState($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
 // the state says open, opened where the host shows no pane, taken as the module's own where it
 // shows one (a module started over). A session that is neither coordinator nor orchestrator, and
 // a role whose pane he closed, are left as they are.
-async function restorePane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory): Promise<void> {
+async function restorePane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory): Promise<void> {
   if (pane.restored) return
   const { tty, name, pid } = await walkWithinBound($, await $.session.id())
   // A walk that did not answer is tried again at the next turn's start.
@@ -2704,11 +2715,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const { tty, name, pid } = await walkWithinBound($, await $.session.id())
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
-      if (await questionsShown($)) {
+      if (await questionsShown($) || await forYouShown($)) {
         await hideQuestions($)
+        await hideForYou($)
         return { text: 'Questions pane closed.' }
       }
-      const placed = await showQuestions($, true)
+      await showQuestions($, false)
+      // Last, with the keys: what waits on him is the tab in front.
+      const placed = await showForYou($, true)
       if (placed && placed.isPlaced === false) return { text: `Questions pane opened, not drawn yet: ${placed.reason}.` }
       return { text: `Questions pane opened; type /${SUPERVISION_COMMAND} again to close it.` }
     }
