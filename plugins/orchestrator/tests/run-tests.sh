@@ -7498,6 +7498,25 @@ hint = Line([('❯', False, False), ('\u00a0', False, False), ('T', False, True)
 typed = Line([('❯', False, False), ('\u00a0', False, False)] + [(c, False, c == 'a') for c in 'je tape'])
 cursor = ia.unfaint(R + '\n❯\u00a0je t\x1b[7ma\x1b[27mpe\n' + R).split('\n')
 print('|'.join([ia.typed_input(ia.unfaint(os.environ['PI']).split('\n')), ia.typed_input(cursor), ia.typed_input([R, ia.plain_cells(hint), R]), ia.typed_input([R, ia.plain_cells(typed), R])]))")"
+# The bytes of a pane of 80 columns whose finished worker no close could end (2026-12-07), the
+# suggestion's words and the link's address replaced: a faint suggestion fills the box to its last
+# column, so the capture resets it only after the line break, which was dropped with it, and the
+# status bar under the box was read as typed.
+check "a faint suggestion filling the box to its last column keeps the rule under it: the status bar is never his text" \
+  "|mon texte|mon texte" \
+  "$(ipy "
+R = '─'
+def read(box):
+    return ia.typed_input(ia.unfaint('\n'.join([
+        '\x1b[38;5;244m' + R * 51 + ' Work: destructive chip gap ' + R,
+        '\x1b[39m❯ ' + box,
+        '\x1b[0m\x1b[38;5;244m' + R * 80,
+        '\x1b[39m  \x1b[34mscratchpad\x1b[38;5;246m │ \x1b[90mPR #1066 ✎\x1b[38;5;246m │ \x1b[35mSonnet 5.5\x1b[38;5;246m │ \x1b[3mWork: destructive chip g…\x1b[0m\x1b[38;5;246m │ IznoServ…\x1b[39m',
+        '  \x1b[38;5;246mctx: 28% · 279k/240k │ 7d: 28% ▓▓▓' + '░' * 7 + ' → 4d │ \x1b[32m+602\x1b[38;5;246m/\x1b[31m-18\x1b[39m',
+        '  \x1b[38;5;220m⏵⏵ auto mode on\x1b[38;5;246m (shift+tab to cycle) · PR\x1b[39m \x1b[4m\x1b[38;5;246m\x1b]8;id=1d20479;https://github.com/o/r/pull/1066\x1b\\\\#1066\x1b[0m\x1b]8;;\x1b\\\\',
+    ])).split('\n'))
+hint = 'From your orchestrator: add the space above that block'.ljust(77, '.') + '…'
+print('|'.join([read('\x1b[2m' + hint), read('mon texte'), read('mon texte\x1b[2m' + hint[9:])]))" | nl_join)"
 # The app answers a cell the host moved the cursor over as NUL, and says which cells are faint.
 check "an iTerm2 line: its NUL cells are spaces, its faint cells left out" "❯ je tape|❯" \
   "$(ipy "
