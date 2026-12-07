@@ -40,8 +40,9 @@ TITLE = re.compile(rb"\x1b\][012];[^\x07\x1b]*(?:\x07|\x1b\\)")
 # The start of one of those two, cut at the end of a read.
 CUT = re.compile(rb"\x1b(?:\](?:(?:7771|[012])(?:;[^\x07\x1b]{0,1024}\x1b?)?|7(?:7(?:7)?)?)?)?\Z")
 CUT_HOLD = 0.05
-# What the terminal says by itself (focus, mouse, answers to queries): no key of the user's.
-REPORT = re.compile(rb"\x1b(?:\[[IO<M?>]|\]|P)")
+# What the terminal says by itself, whole (focus, mouse, answers to queries): no key of the user's.
+REPORT = re.compile(rb"\x1b(?:\[(?:[IO]|<[0-9;]*[Mm]|M[\s\S]{3}|[?>][0-9;:]*\$?[A-Za-z])"
+                    rb"|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\)")
 PASTE_START = b"\x1b[200~"
 PASTE_END = b"\x1b[201~"
 # Esc and Ctrl+C, plain or as the extended keys a home server asks the terminal for.
@@ -128,8 +129,13 @@ class Keys:
         self.queued = []
 
     def feed(self, chunk, now):
-        if REPORT.match(chunk):
-            return [("remote", chunk)]
+        reports = []  # each goes on as it is: what was read with it follows the rules
+        while not self.pasting and (report := REPORT.match(chunk)):
+            reports.append(("remote", report.group()))
+            chunk = chunk[report.end():]
+        return reports + (self.typed(chunk, now) if chunk else [])
+
+    def typed(self, chunk, now):
         if self.pasting or PASTE_START in chunk:
             if not self.pasting:
                 self.paste_dropped = self.state != "idle"
@@ -578,7 +584,7 @@ def run(config, argv):
 
     def apply(actions):
         nonlocal current, number, notice_until, pending
-        for action in actions:
+        for at, action in enumerate(actions):
             if action[0] == "remote":
                 to_child.extend(action[1])
             elif action[0] == "ask":
@@ -594,11 +600,16 @@ def run(config, argv):
             else:
                 if current is not None:
                     current.end(cancel=True)
-                current = pending = None
+                current = None
                 untitle()
-                if actions[1:]:  # the keys set aside, which follow a cancel
-                    keys.queued = [typed for _, typed in actions[1:]]
+                keys.queued = [typed for _, typed in actions[at + 1:]]  # set aside: they follow a cancel
+                if not keys.queued:
+                    pending = None
+                elif pending is None:
                     end("")
+                else:  # the question already out keeps its deadline, only its text is dropped
+                    keys.stop()
+                    pending = ("", pending[1])
                 return
 
     reading = child_open = True

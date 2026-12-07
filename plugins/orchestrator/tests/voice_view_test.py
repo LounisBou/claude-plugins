@@ -121,18 +121,26 @@ def boxed(text, below=""):
     return "─" * 20 + "\r\n❯\xa0" + text + "\r\n" + "─" * 20 + below
 
 
-SILENT = r'''# A remote that takes the question and never says what its prompt holds afterwards.
-import os, sys, tty
+SILENT = r'''# A remote that takes the question and never says what its prompt holds afterwards, or, given a
+# delay, says « empty » that long after the first time it is asked.
+import os, select, sys, time, tty
 tty.setraw(0)
 log = open(sys.argv[1], "ab", buffering=0)
+late, due = float(sys.argv[2]) if len(sys.argv) > 2 else None, None
 os.write(1, b"\x1b]7771;ready\x07 remote")
 while True:
+    if not select.select([0], [], [], None if due is None else max(0.0, due - time.time()))[0]:
+        os.write(1, b"\x1b]7771;empty\x07")
+        late = due = None
+        continue
     data = os.read(0, 4096)
     if not data:
         break
     log.write(data)
     if b"\x1b]7771;space\x07" in data:
         os.write(1, b"\x1b]7771;start\x07")
+    if b"\x1b]7771;check\x07" in data and late is not None and due is None:
+        due = time.time() + late
 '''
 
 PANE = r'''# The remote's program: a prompt box as the CLI draws it, every byte read logged. Ctrl+G opens a
@@ -279,6 +287,16 @@ class Rules(unittest.TestCase):
         keys.feed(b"x", 1.1)
         keys.heard = True  # the engine records
         self.assertEqual(keys.feed(b"\x1b", 2.0), [("cancel",), ("remote", b"x")])
+
+    def test_what_is_read_with_a_terminal_report_follows_the_rules(self):
+        keys = self.keys()
+        keys.feed(b" ", 1.0)
+        keys.start_said(1.0)
+        for report, typed in ((b"\x1b[I", b"\r"), (b"\x1b[<35;10;10M", b"\r"), (b"\x1b[I", b"\x1b[200~xyz\x1b[201~")):
+            self.assertEqual(keys.feed(report + typed, 1.1), [("remote", report)])
+        self.assertEqual(keys.done(1.2), [("remote", b"\r"), ("remote", b"\r")])
+        for report in (b"\x1b[?64;1;2c", b"\x1b[?2026;2$y", b"\x1b]11;rgb:0/0/0\x07", b"\x1bP>|iTerm2\x1b\\", b"\x1b[M !!"):
+            self.assertEqual(keys.feed(report, 2.0), [("remote", report)])
 
     def test_a_paste_during_a_dictation_overtakes_no_key_set_aside(self):
         keys = self.keys()
@@ -625,6 +643,25 @@ class View(Viewed):
         self.assertEqual(self.kept(), SAID)
         self.assertEqual(self.given(), b"", "the question is given no Enter")
 
+    def test_escape_gives_back_the_keys_set_aside_where_the_screen_is_unchanged(self):
+        os.makedirs(self.home.dir + "/voice", exist_ok=True)
+        with open(self.home.dir + "/voice/dictation.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.given()
+            self.type(b" ", 0.8)
+            self.type(b"x", 0.3)
+            self.type(b"\x1b", 1.0)
+            self.assertEqual(self.given(), b"x")
+
+    def test_keys_set_aside_follow_the_text_given(self):
+        self.dictate()
+        self.given()
+        self.type(b" ", 0.25)
+        self.type(b"z")
+        self.until(lambda: SAID.encode() in self.logged())
+        self.pause()
+        self.assertEqual(self.given().replace(b"\x1b[13u", b"\r"), b"\x1b[200~" + SAID.encode() + b"\x1b[201~\rz")
+
     def test_a_view(self):
         for key in (b"a", b"b", b" ", b"c"):
             self.type(key)
@@ -763,15 +800,52 @@ class NotYetWritten(unittest.TestCase):
         self.assertEqual(say(b"\x1b]7771;space\x07"), [])
 
 
-class Unanswered(Viewed):
-    """A remote that says no more once the recording is asked for."""
+class Silent(Viewed):
+    """A view whose remote says no more once the recording is asked for, or says it late."""
+
+    late = ()
 
     def command(self, inner):
         program = os.path.join(self.home.dir, "silent.py")
         with open(program, "w") as handle:
             handle.write(SILENT)
-        return self.relayed(sys.executable, program, self.log)
+        return self.relayed(sys.executable, program, self.log, *self.late)
 
+    def failing(self, held):
+        """A dictation whose engine is another view's, a key set aside."""
+        fcntl.flock(held, fcntl.LOCK_EX)
+        self.type(b" ", 0.8)
+        self.type(b"a")
+
+
+class AnsweredPastTheBound(Silent):
+    late = ("4",)  # later than CHECK_MAX
+
+    def test_escape_gives_a_question_already_out_no_new_deadline(self):
+        os.makedirs(self.home.dir + "/voice", exist_ok=True)
+        with open(self.home.dir + "/voice/dictation.lock", "w") as held:
+            self.failing(held)
+            self.until(lambda: b"\x1b]7771;check\x07" in self.logged())
+            self.given()
+            self.pause(2.0)
+            self.type(b"\x1b", 3.0)
+        self.assertNotIn(b"a", self.given().replace(b"\x1b]7771;check\x07", b""))
+
+
+class AnsweredInTime(Silent):
+    late = ("1.5",)
+
+    def test_a_key_typed_while_the_question_is_out_follows_those_set_aside(self):
+        os.makedirs(self.home.dir + "/voice", exist_ok=True)
+        with open(self.home.dir + "/voice/dictation.lock", "w") as held:
+            self.failing(held)
+            self.given()
+            self.type(b"\x1b[I\x1b", 0.3)  # the Escape read with a focus report
+            self.type(b"b", 2.5)
+        self.assertEqual(self.given(), b"\x1b[I\x1b]7771;check\x07ab")
+
+
+class Unanswered(Silent):
     def test_a_remote_that_does_not_answer_is_given_no_text(self):
         check = b"\x1b]7771;check\x07"
         self.dictate()
