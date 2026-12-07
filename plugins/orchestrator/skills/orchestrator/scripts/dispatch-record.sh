@@ -85,10 +85,10 @@
 # dating `blocker` name what was read for it, `detector: <what was read>`.
 #
 # `review` records the head a review session read, and `fixed` the correction round the
-# orchestrator verified on the artifact (with no review, or a second time, it records what it was
-# given and warns). Whether a pull request is ready at its head is the github ready gate's, never
-# this script's: `ready` checks the surface and the screenshots' audit only, and prints no label
-# command.
+# orchestrator verified on the artifact (with no review, or at another head, it records what it was
+# given and warns; the same head again records nothing). Whether a pull request is ready at its
+# head is the github ready gate's, never this script's: `ready` checks the surface and the
+# screenshots' audit only, and prints no label command.
 #
 # `verdict` keeps level 1 of a review, the only one the orchestrator reads: the verdict, a few
 # words, the rounds the row counted then, and the path of the review session's findings index (level 2, one line per finding, each

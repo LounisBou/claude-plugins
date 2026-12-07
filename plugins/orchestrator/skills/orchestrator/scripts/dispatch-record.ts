@@ -764,8 +764,13 @@ function fixed(ctx: Context, id: string, args: readonly string[]): void {
   const head = last(options(ctx, 'fixed', args, ['--head']), '--head')
   if (head === '') die(ctx, 'fixed: --head is required')
   const row = rowOf(ctx, id)
-  if (text(or(field(row['review'], 'head'), '')) === '') warn(ctx, `fixed: row ${id} has no review recorded: the correction round should answer a review round, recording it anyway`)
   const previous = text(or(field(field(row['review'], 'fixed'), 'head'), ''))
+  // One head's correction round is counted once, whoever writes it first: the review tool or a hand.
+  if (head.length >= 7 && previous.length >= 7 && sameCommit(ctx, previous, head)) {
+    say(ctx, `row ${id}: already fixed at ${previous}, nothing counted`)
+    return
+  }
+  if (text(or(field(row['review'], 'head'), '')) === '') warn(ctx, `fixed: row ${id} has no review recorded: the correction round should answer a review round, recording it anyway`)
   if (previous !== '') warn(ctx, `fixed: row ${id} already has its correction round at ${previous}: recording a second one anyway`)
   const at = stamp(ctx)
   rewrite(ctx, id, r => {

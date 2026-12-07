@@ -416,6 +416,18 @@ test('verdict --reviewed is itself the review at its head: it records the head w
   assert.match(await cli(['verdict', r, '2', '--head', 'abc1234', '--result', 'pass', '--words', 'clean']), /row 2 has no review recorded/)
 })
 
+test('fixed again at the head the row already holds writes and counts nothing, and says so', async () => {
+  await withGoals()
+  const r = rec()
+  await cli(['open', r, '--class', 'c', '--tier', 'deep'])
+  await cli(['review', r, '1', '--head', 'abc1234'])
+  await cli(['fixed', r, '1', '--head', 'def5678'])
+  const held = rows()[0]
+  // The same commit written in full is the same head.
+  assert.equal(await cli(['fixed', r, '1', '--head', `def5678${'0'.repeat(33)}`]), '0|row 1: already fixed at def5678, nothing counted\n|')
+  assert.deepEqual(rows()[0], held)
+})
+
 test('verdict: a pass or a fail is written only once another session posted its review at that head, an acceptance asks it too', async () => {
   await withGoals()
   const r = rec()
