@@ -19,7 +19,7 @@ import { openTodos, todoItems, TODO_CONTRACT } from './todo-format.ts'
 import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { prKey, WAITS_HEAD } from '../core/pr-ledger.ts'
 import { ROUND_DIR } from '../core/orchestration.ts'
-import { tabTitle } from './tabs.ts'
+import { counted, isOldSet, tabTitle } from './tabs.ts'
 import { messageOf, type Host, type On, type UiOpenResult } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'clock' | 'prompt'>
@@ -48,6 +48,9 @@ const TABS = {
 } as const
 type Tab = keyof typeof TABS
 const OWN = Object.keys(TABS) as Tab[]
+// « À vous » of the release before lists his questions too (tabs.ts).
+const OLD_FOR_YOU = { name: 'À vous', lists: () => true, empty: 'Rien n’attend que vous.' }
+const tabIn = (id: Tab, old: boolean) => (old && id === FOR_YOU_PANE ? OLD_FOR_YOU : TABS[id])
 
 export type Waiting = {
   kind: (typeof KINDS)[number]['kind']
@@ -151,8 +154,9 @@ function age(since: string, now: number): string {
   return `${Math.floor(minutes / (24 * 60))} j`
 }
 
-function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], id: Tab, found: ForYou, now: number): unknown {
+function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], id: Tab, old: boolean, found: ForYou, now: number): unknown {
   const el = $.ui.resolve(e)
+  const tab = tabIn(id, old)
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
   const cut = (children: string, style: object = {}) => text(oneLine(children) || ' ', { ...style, wrap: 'truncate-end' })
   const card = (entry: Waiting, color: string) => {
@@ -173,14 +177,14 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], id: Tab, found: 
     })
   }
   const groups = KINDS.flatMap(({ kind, head, color }) => {
-    const own = found.entries.filter(entry => entry.kind === kind && TABS[id].lists(entry))
+    const own = found.entries.filter(entry => entry.kind === kind && tab.lists(entry))
     return own.length === 0 ? [] : [el.Box({ flexDirection: 'column', marginBottom: 1, children: [text(`${head} (${own.length})`, { bold: true, color }), ...own.map(entry => card(entry, color))] })]
   })
   return el.Box({
     flexDirection: 'column',
     children: [
       // With a source not read, an empty list says nothing about what waits.
-      ...(groups.length === 0 && found.unread.length === 0 ? [text(TABS[id].empty)] : groups),
+      ...(groups.length === 0 && found.unread.length === 0 ? [text(tab.empty)] : groups),
       ...found.unread.map(line => text(line, { color: 'error' })),
       ...(found.machines.length === 0 || id === ASKED_PANE ? [] : [text(`Fusions et essais non portés jusqu’ici : ${found.machines.join(', ')}.`, { dimColor: true })]),
     ],
@@ -202,8 +206,10 @@ export async function askedShown($: Host<'ui'>): Promise<boolean> {
 // The count in each tab's title; opening an open id retitles it and moves nothing.
 async function entitle($: Host<'ui'>, entries: readonly Waiting[]): Promise<void> {
   const panes = await $.ui.panes()
+  const old = isOldSet(panes)
   for (const id of OWN) {
-    const title = tabTitle(TABS[id].name, entries.filter(TABS[id].lists).length)
+    const { name, lists } = tabIn(id, old)
+    const title = (old ? counted : tabTitle)(name, entries.filter(lists).length)
     if (panes.some(pane => pane.id === id && pane.title !== title)) await $.ui.open({ id, title })
   }
 }
@@ -290,7 +296,7 @@ export async function drawCards($: Held, e: Parameters<Held['ui']['resolve']>[0]
   const found = await readWaiting($)
   if (!memory.watching) watch($)
   void entitle($, found.entries).catch((err: unknown) => logLine($, 'supervision', `for-you: ${messageOf(err)}`))
-  return draw($, e, id, found, now)
+  return draw($, e, id, isOldSet(await $.ui.panes()), found, now)
 }
 
 export function register(on: On<Held>): void {

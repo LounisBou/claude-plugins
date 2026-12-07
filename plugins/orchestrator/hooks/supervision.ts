@@ -31,7 +31,7 @@ import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver
 import { hideQuestions, questionsShown, showQuestions } from './op-question-pane.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, askedShown, drawCards, forYouShown, hideAsked, hideForYou, readWaiting, showAsked, showForYou } from './for-you-pane.ts'
-import { closeMisplaced, tabTitle, TAB_ORDER } from './tabs.ts'
+import { closeMisplaced, isOldSet, keptOld, tabTitle, TAB_ORDER } from './tabs.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -1515,7 +1515,10 @@ async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
   await keepPaneState($, name, true)
   const placed = await putTabs($, role)
   startTicker($, pane)
-  if (role === 'coordinator') await keepPaneRecord($, pid, tty, 'the pane opened')
+  if (role === 'coordinator') {
+    if (await pickerDrawn($)) await keepPaneRecord($, pid, tty, 'the pane opened')
+    else await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
+  }
   return placed
 }
 
@@ -1525,13 +1528,12 @@ async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
 // an empty prompt, never taking text the operator is typing, and keeps the asking while the other
 // tabs open after it.
 async function putTabs($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, role: 'coordinator' | 'orchestrator'): Promise<UiOpenResult | undefined> {
+  // A set of the release before left whole (tabs.ts): only its « Sessions », closed since, is put back.
+  if (await keptOld($)) return (await paneShown($)) ? undefined : $.ui.open({ id: PANE_ID, title: PANE_TITLES[role], focus: true })
   await closeMisplaced($)
   const there = (await $.ui.panes()).find(open => open.id === PANE_ID)
   const asks = !there && role === 'coordinator' && (await readWaiting($)).entries.some(entry => entry.answerable)
-  // One there with the title an earlier release gave is titled anew, nothing else asked of it.
-  const placed = there && there.title !== PANE_TITLES[role]
-    ? undefined
-    : await $.ui.open({ id: PANE_ID, title: tabTitle(PANE_TITLES[role]), ...(there || asks ? {} : { focus: true as const }) })
+  const placed = there ? undefined : await $.ui.open({ id: PANE_ID, title: tabTitle(PANE_TITLES[role]), ...(asks ? {} : { focus: true as const }) })
   await showAsked($, asks)
   await showQuestions($, false)
   await showForYou($, false)
@@ -1546,7 +1548,9 @@ async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   await putTabs($, role)
   if (!pane.ticker) startTicker($, pane)
   $.ui.invalidate('ui.render')
-  if (role === 'coordinator' && (await paneRecordState($)) === 'dead') await keepPaneRecord($, pid, tty, 'the pane shown had no live record')
+  if (role !== 'coordinator') return
+  if (!(await pickerDrawn($))) await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
+  else if ((await paneRecordState($)) === 'dead') await keepPaneRecord($, pid, tty, 'the pane shown had no live record')
 }
 
 function startTicker($: Host<'clock' | 'env' | 'fs' | 'ui'>, pane: PaneMemory): void {
@@ -1588,6 +1592,15 @@ async function roundMtime($: Host<'env' | 'fs'>): Promise<number | null> {
 async function paneShown($: Host<'ui'>): Promise<boolean> {
   const panes: readonly { id: string }[] = await $.ui.panes()
   return panes.some(open => open.id === PANE_ID)
+}
+
+// The one rule of a coordinator's record: it holds the round's questions back from the tab only while
+// the pane is there and the tab with its picker is drawn — « Questions », or « Sessions » in the set of
+// the release before (tabs.ts).
+async function pickerDrawn($: Host<'ui'>): Promise<boolean> {
+  const panes = await $.ui.panes()
+  const picker = isOldSet(panes) ? PANE_ID : ASKED_PANE
+  return panes.some(open => open.id === PANE_ID) && panes.some(open => open.id === picker && open.isPlaced !== false)
 }
 
 async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, name: string): Promise<void> {
@@ -1744,10 +1757,10 @@ export async function coordinatorRuns($: Host<'env' | 'fs' | 'process'>): Promis
 // successors started together) writes over it and removes it as its own when it ends. Another
 // session's is left while its process runs, or while the listing cannot say.
 //
-// A record that says open while this host shows no such pane is removed: the pane went with no
-// close of the module's (the host's own, a tab or a session gone, a clear that gave the session
-// another id), and a record left behind held every question back from the tab for as long as the
-// host process lived. Only the record this session or this host wrote is judged, another live
+// A record that says open while this host draws no tab with the picker (pickerDrawn) is removed: the
+// pane went with no close of the module's (the host's own, a tab or a session gone, a clear that gave
+// the session another id), and a record left behind held every question back from the tab for as long
+// as the host process lived. Only the record this session or this host wrote is judged, another live
 // coordinator's is its own; a host that cannot say which panes it shows leaves the record, said in
 // the log. Read at each wake, each turn and each start, so that `coordinator.sh round` never reads
 // a pane that is not there.
@@ -1763,7 +1776,7 @@ async function reconcilePaneRecord($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   const drawn = shownPane.opened?.role === 'coordinator' ? shownPane.opened : null
   if (!isRecord(record) && !drawn) return
   try {
-    if (await paneShown($) && await askedShown($)) {
+    if (await pickerDrawn($)) {
       // A pane whose pid was not read at its open was said then: nothing to record it with.
       if (drawn?.pid && (!isRecord(record) || (record['session'] !== await $.session.id() && (await paneRecordState($)) === 'dead'))) {
         await keepPaneRecord($, drawn.pid, drawn.tty, 'the pane shown had no live record')
@@ -2405,6 +2418,14 @@ export function registerPaneTool(on: On<Held>): void {
       if (await paneShown($)) {
         const taken = await withDeadline(restorePane($, shownPane), RELAY_BOUND_MS)
         if (isDegradedPass(taken)) await logLine($, 'supervision', `pane: did not finish within ${RELAY_BOUND_MS} ms`)
+      } else if (!(await keptOld($)) && await forYouShown($) && !(await askedShown($))) {
+        // No supervision pane: old tabs are retitled or left whole (keptOld); « Décisions » lists the
+        // questions no more, so their tab comes with it.
+        const replies = await questionsShown($)
+        await closeMisplaced($, TAB_ORDER.slice(1))
+        await showAsked($, false)
+        if (replies) await showQuestions($, false)
+        await showForYou($, false)
       }
     } catch (err) {
       await logLine($, 'supervision', `pane: ${messageOf(err)}`)
@@ -2756,7 +2777,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       return { text: 'Supervision pane closed.' }
     }
     await openPane($, pane, role, tty, pid, name)
-    return { text: `Supervision pane opened; your questions are its other tab; type /${SUPERVISION_COMMAND} again to close both.` }
+    return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions; type /${SUPERVISION_COMMAND} again to close them.` }
   }).catch(async ($, _e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return { text: 'The supervision pane could not be opened or closed: the orchestrator plugin itself failed.' }
@@ -2831,9 +2852,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // The ring landing on a field: the host moves the window to bring it into view and tells the
   // module nothing of that move, so the pane is drawn again once it has, its key line pinned at
   // the window's new top.
-  on('ui.focus', { component: 'Pane', requestId: ASKED_PANE }, async ($, e, next) => {
+  on('ui.focus', { component: 'Pane', requestId: [PANE_ID, ASKED_PANE] }, async ($, e, next) => {
     const result = await next(e)
     if (isRecord(result) && result['deny']) return result
+    // « Sessions » has a field of its own only in the set of the release before.
+    if (e.requestId === PANE_ID && !isOldSet(await $.ui.panes())) return result
     if (pane.writing !== null && e.element !== answerKey(pane.writing)) {
       pane.writing = null
       $.ui.invalidate('ui.render')
@@ -2876,6 +2899,10 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // Each orchestrator's workers, folded under its block (agents-fold.ts), by the block's key.
       const folds = new Map<string, Fold>()
       const coordinator = pane.opened?.role === 'coordinator'
+      // « Sessions » of the release before keeps his questions, as its title meant then (tabs.ts).
+      const old = !asking && isOldSet(await $.ui.panes())
+      // The tab drawn, which the picker's ring and window moves name.
+      const here = asking ? ASKED_PANE : PANE_ID
       // Only a coordinator's questions are answered from here: elsewhere they are read, as cards.
       if (asking && !coordinator) return drawCards($, e, ASKED_PANE, started) as ReturnType<typeof next>
       if (coordinator) {
@@ -2940,6 +2967,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ownUnattended = own ? unattendedOfRow(own) : null
         ownFast = own?.fast === true
         const agents = isDegradedPass(views) ? [] : views
+        if (old) prose = proseNotices([own, ...agents.map(agent => agent.row)])
         const waited = own && withWait(own, String(await $.fs.read(`${await storeOf($)}/${waitKey(sessionId)}`).catch(() => '')))
         const lines = isDegradedPass(views) ? null : standstillLines(waited, agents)
         if (lines !== null) still.set(sessionId, lines)
@@ -2974,6 +3002,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           flexDirection: 'column',
           children: [
             ...(ownFast ? [el.Text({ color: 'warning', children: WORDS.fast })] : []),
+            ...prose.map(one => proseBox(one, plain)),
             ...[...still.values()].map(lines => stillBox(lines, plain)),
             ...(ownUnattended !== null ? ownUnattended.map(said => unattendedRow(said, 0, (words, style, outer) => el.Text({ ...style, ...outer, children: words }))) : []),
             ...(rows.length === 0
@@ -3083,7 +3112,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const Select = el.Select
       const picker = Select !== undefined
       // The first question asked with `ask` takes the controls: its picker, its choices, its field.
-      const answering: Asked | null = asking ? asked[0] ?? null : null
+      const answering: Asked | null = asking || old ? asked[0] ?? null : null
       const answeringPick = answering === null ? null : (answering.choices.find(c => c.letter === answering.recommended) ?? answering.choices[0])?.letter ?? null
       const focus = answering === null || answeringPick === null ? null : picker ? `choices:${answering.id}` : `choice:${answeringPick}`
       const focusFor = answering?.id ?? null
@@ -3094,7 +3123,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // is not an error.
         focusedFor = focusFor
         try {
-          Promise.resolve($.ui.focus({ requestId: ASKED_PANE, key: focus })).catch(() => undefined)
+          Promise.resolve($.ui.focus({ requestId: here, key: focus })).catch(() => undefined)
         } catch {
           // A host without the call: the autoFocus mark still starts the ring.
         }
@@ -3105,7 +3134,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         try {
           $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
             try {
-              Promise.resolve($.ui.scroll({ to: { key: focus }, in: ASKED_PANE }))
+              Promise.resolve($.ui.scroll({ to: { key: focus }, in: here }))
                 .then(() => $.ui.invalidate('ui.render'))
                 .catch(() => undefined)
             } catch {
@@ -3201,7 +3230,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
                 if (value !== OTHER_VALUE) return pick(value)
                 pane.writing = entry.id
                 $.ui.invalidate('ui.render')
-                return Promise.resolve($.ui.focus({ requestId: ASKED_PANE, key: answerKey(entry.id) })).catch(() => undefined)
+                return Promise.resolve($.ui.focus({ requestId: here, key: answerKey(entry.id) })).catch(() => undefined)
               },
             }),
             rows: 1 + (e.props?.isFocused ? entry.choices.length + 1 : 0),
@@ -3268,9 +3297,10 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const keyLine = answering === null ? null : picker
         ? `${e.props?.isFocused ? '' : 'ctrl+x tab or a click: give the pane the keys · '}arrows: move · Enter: choose · Esc: back to the prompt`
         : 'ctrl+x tab: give the pane the keys · arrows or Tab: move · Enter: choose · a letter: pick it · Esc: back to the prompt'
-      const flow: Drawn[] = asking
-        ? [{ node: el.Box({ flexDirection: 'column', children: section.map(piece => piece.node) }), rows: section.reduce((sum, piece) => sum + piece.rows, 0) }]
-        : [heading, ...listed]
+      const flow: Drawn[] = [
+        ...(asking || old ? [{ node: el.Box({ flexDirection: 'column', children: section.map(piece => piece.node) }), rows: section.reduce((sum, piece) => sum + piece.rows, 0) }] : []),
+        ...(asking ? [] : [heading, ...listed]),
+      ]
       // The body's window and the tree's height: a track on the right edge and the key line
       // pinned to the window's top once the tree is taller, each drawn at the window's own rows
       // (the offset), so both stay in view wherever it is. At the top, not the bottom: the host

@@ -25,6 +25,7 @@ import { register as registerWaitDeadline } from '../wait-deadline.ts'
 import { proseQuestions, register as registerProse } from '../prose.ts'
 import { logLineOf, blockOf, lockRun } from './fakes.ts'
 import { drawScreen, textOf } from './screen.ts'
+import { drawCards } from '../for-you-pane.ts'
 import { GLUED_BLOCKS } from './fixtures.ts'
 
 const HOME = '/tmp/h'
@@ -400,7 +401,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   expect([...fx.tabs]).toEqual([])
 
   const coord = fakeDollar({ launchName: 'Coord: main' })
-  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; your questions are its other tab; type /supervision again to close both.' })
+  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Sessions, Questions, Réponses, Décisions; type /supervision again to close them.' })
   expect(coord.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
   // Typed again, the command closes the pane it opened.
   expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane closed.' })
@@ -408,7 +409,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   expect(coord.opened.length).toBe(1)
 
   const orch = fakeDollar({ launchName: 'Orch: phase-3' })
-  expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; your questions are its other tab; type /supervision again to close both.' })
+  expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Workers, Questions, Réponses, Décisions; type /supervision again to close them.' })
   expect(orch.opened).toEqual([{ id: 'supervision', title: '╭Workers╮', focus: true }])
 })
 
@@ -2373,6 +2374,110 @@ test('a reload\'s start takes a shown pane back, drawn with no turn after it; a 
   await mounted(registerPaneTool).handlers['session.start'](closed.dollar, startEvent, (x: unknown) => x)
   expect(closed.opened).toEqual([])
   expect(closed.timers).toEqual([])
+})
+
+// --- the picker's tab drawn, and the tabs of the release before -----------------------------------
+
+// A host that keeps each tab's title and, once `narrow`, draws none of the tabs opened from then on.
+function titledHost(fx: Fx) {
+  const host = { narrow: false, titles: new Map<string, string>(), undrawn: new Set<string>() }
+  const { open, close } = fx.dollar.ui
+  fx.dollar.ui.open = async pane => {
+    if (host.narrow && !fx.tabs.has(pane.id)) host.undrawn.add(pane.id)
+    if (pane.title !== undefined) host.titles.set(pane.id, pane.title)
+    await open(pane)
+    return host.undrawn.has(pane.id) ? { isPlaced: false, reason: 'unasked below 144 columns' } : { isPlaced: true }
+  }
+  fx.dollar.ui.close = async pane => {
+    host.undrawn.delete(pane.id)
+    host.titles.delete(pane.id)
+    await close(pane)
+  }
+  fx.dollar.ui.panes = async () => [...fx.tabs].map(id => ({ id, title: host.titles.get(id) ?? '', isPlaced: !host.undrawn.has(id) }))
+  return host
+}
+const titlesOf = (fx: Fx, host: ReturnType<typeof titledHost>) => [...fx.tabs].map(id => [id, host.titles.get(id)])
+const passed = (x: unknown) => x
+
+test('a coordinator\'s record holds only while the tab with the picker is drawn: at its open, when taken back and at a turn\'s start', async () => {
+  const { handlers } = mounted(registerSupervision)
+  const fx = coordinatorSession()
+  const host = titledHost(fx)
+  host.narrow = true
+  await handlers['tool.call'](fx.dollar, toolCall('open'))
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+  fx.files.set(PANE_FILE, staleRecord())
+  await handlers['tool.call'](fx.dollar, toolCall('open'))
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+  // The first turn's start takes the pane back; the next only reconciles the record.
+  await handlers['turn.start'](fx.dollar, { turnId: 't' }, passed)
+  fx.files.set(PANE_FILE, staleRecord())
+  await handlers['turn.start'](fx.dollar, { turnId: 't' }, passed)
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+  // Wider, the host draws it: the record is written again.
+  host.undrawn.clear()
+  await handlers['turn.start'](fx.dollar, { turnId: 't' }, passed)
+  expect(recorded(fx)).toEqual(OWN_PANE)
+})
+
+test('a start where no new tab would be drawn leaves the tabs of the release before whole, his question in « Sessions » with its picker and its record held', async () => {
+  const fx = coordinatorSession()
+  fx.files.set(KEPT_OPEN, 'open\n')
+  fx.files.set(PANE_FILE, staleRecord())
+  fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
+  const waiting = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
+  fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(waiting) + '\n')
+  const host = titledHost(fx)
+  const before = [['op-questions', 'Questions'], ['supervision', 'Sessions'], ['for-you', 'À vous (1)']] as const
+  for (const [id, title] of before) await fx.dollar.ui.open({ id, title })
+  host.narrow = true
+  const { handlers } = mounted(registerSupervision)
+  await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, passed)
+  expect(titlesOf(fx, host)).toEqual(before.map(tab => [...tab]))
+  const sessions = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, passed))
+  for (const said of ['Questions for you — 1 pending', `choices:${waiting.id}`, 'Orch: low']) expect(sessions).toContain(said)
+  const cards = JSON.stringify(await drawCards(fx.dollar, { ...renderEvent, requestId: 'for-you' }, 'for-you', Date.now()))
+  expect(cards).toContain('Questions à trancher (1)')
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  // His ✕ on the tab with the picker: no tab is left to answer in.
+  await fx.dollar.ui.close({ id: 'supervision' })
+  await handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, passed)
+  await handlers['turn.start'](fx.dollar, { turnId: 't' }, passed)
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+})
+
+test('a start in a session with no supervision pane gives the old tabs their new titles and brings « Questions » with « Décisions », or leaves them whole where none would be drawn', async () => {
+  mounted(registerSupervision)
+  const start = mounted(registerPaneTool).handlers['session.start']
+  const old = [['op-questions', 'Questions'], ['for-you', 'À vous (1)']]
+  for (const [narrow, before, after] of [
+    [false, old, [['questions', '╭Questions╮'], ['op-questions', '╭Réponses╮'], ['for-you', '╭Décisions╮']]],
+    [false, old.slice(0, 1), [['op-questions', '╭Réponses╮']]],
+    [true, old, old],
+  ] as const) {
+    const fx = fakeDollar({ launchName: 'Audit: belt' })
+    const host = titledHost(fx)
+    for (const [id, title] of before) await fx.dollar.ui.open({ id: id!, title: title! })
+    host.narrow = narrow
+    await start(fx.dollar, startEvent, passed)
+    expect(titlesOf(fx, host)).toEqual(after.map(tab => [...tab]))
+  }
+})
+
+test('his ✕ on « Questions » leaves no tab to answer in: the record goes, and a turn\'s start writes none', async () => {
+  const hooks = capture(registerSupervision)
+  const turn = callOf(hooks.find(hook => hook.event === 'turn.start')!)
+  const fx = coordinatorSession()
+  const tool = hooks.find(hook => hook.event === 'tool.call' && fieldsOf(hook.matcher)?.['tool'] === `mcp__orchestrator__${SUPERVISION_TOOL}`)!
+  await callOf(tool)(fx.dollar, toolCall('open'))
+  await turn(fx.dollar, { turnId: 't' }, passed)
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  await fx.dollar.ui.close({ id: 'questions' })
+  const closed = hooks.find(hook => hook.event === 'ui.close' && fieldsOf(hook.matcher)?.['id'] === 'questions')!
+  await callOf(closed)(fx.dollar, { id: 'questions', origin: { kind: 'person' } }, passed)
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+  await turn(fx.dollar, { turnId: 't' }, passed)
+  expect(fx.files.has(PANE_FILE)).toBe(false)
 })
 
 // A `--resume` with no prompt takes no turn: the pane its role left open is put back at the start.
