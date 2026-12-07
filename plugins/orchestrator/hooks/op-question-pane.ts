@@ -143,7 +143,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
       ...(open ? { borderColor: 'warning' } : { borderDimColor: true }),
       paddingX: 1,
       children: [
-        el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(entry.name ?? `session ${entry.session.slice(0, 8)}`, { color: 'claude' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : [])] }),
+        el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(entry.name ?? `session ${entry.session.slice(0, 8)}`, { color: 'suggestion' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : [])] }),
         text(`❯ ${asked(entry)}`, { bold: true, color: 'autoAccept' }),
         ...(answer === '' ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: said })]),
         ...(isCut ? [el.Button({ key: `fold-${entry.id}`, label: isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`, variant: 'primary', onPress: turn })] : []),

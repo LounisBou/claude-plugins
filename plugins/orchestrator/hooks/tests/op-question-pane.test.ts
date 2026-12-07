@@ -152,7 +152,7 @@ test('a whole answer is drawn as its Markdown, a folded one without its marks, t
   expect(drawn).toContain('{"text":{"children":"two"}}')
   expect(drawn).not.toContain('**x')
   expect(drawn).toContain('{"text":{"bold":true,"color":"autoAccept","children":"❯ words of oq-m-1"}}')
-  expect(drawn).toContain('{"text":{"color":"claude","children":"Orch: billing"}}')
+  expect(drawn).toContain('{"text":{"color":"suggestion","children":"Orch: billing"}}')
 })
 
 test('the coordinator\'s pull keeps each machine\'s questions, and keeps them with the cause when the machine no longer answers', async () => {
