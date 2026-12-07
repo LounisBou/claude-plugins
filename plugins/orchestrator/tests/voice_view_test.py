@@ -346,6 +346,14 @@ class Rules(unittest.TestCase):
             got = [action for i, read in enumerate(reads) for action in keys.feed(read, 2.05 + 0.05 * i)]
             self.assertEqual(got, [("remote", read) for read in reads])
 
+    def test_a_report_s_end_read_with_a_key_after_the_escape_goes_without_the_key(self):
+        for end in (b"[<35;10;10M", b"[<0;10;10m", b"[>0;95;0c", b"[?64;1;2c", b"[?2026;2$y",
+                    b"]10;rgb:ff/ff/ff\x07", b"]11;rgb:00/00/00\x1b\\"):
+            for typed in (b"\r", b"a", b"[OK]"):
+                keys = self.dictating()
+                keys.feed(b"\x1b", 2.0)
+                self.assertEqual(keys.feed(end + typed, 2.01), [("remote", typed)], (end, typed))
+
     def test_a_paste_during_a_dictation_overtakes_no_key_set_aside(self):
         keys = self.keys()
         keys.feed(b" ", 1.0)

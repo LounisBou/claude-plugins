@@ -46,6 +46,8 @@ REPORT = re.compile(rb"\x1b(?:\[(?:[IO]|<[0-9;]*[Mm]|M[\s\S]{3}|[?>][0-9;:]*\$?[
 # The start of one, cut at the end of a read, from its ESC on. Its rest comes at once.
 PARTIAL = re.compile(rb"\x1b(?:\[(?:<[0-9;]*|M[\s\S]{0,2}|[?>][0-9;:]*\$?)?|\][^\x07\x1b]*\x1b?|P[^\x1b]*\x1b?)?\Z")
 REPORT_REST = 0.1
+# The ends, their ESC apart, that nobody types: mouse, device and mode answers, colours.
+UNTYPED = re.compile(rb"\[(?:<[0-9;]+[Mm]|[?>][0-9][0-9;:]*(?:c|\$y))|\]1[01];[^\x07\x1b]*(?:\x07|\x1b\\)")
 PASTE_START = b"\x1b[200~"
 PASTE_END = b"\x1b[201~"
 # Esc and Ctrl+C, plain or as the extended keys a home server asks the terminal for.
@@ -159,8 +161,9 @@ class Keys:
             return chunk
         seen = start + chunk
         report = REPORT.match(seen)
-        if taken:  # after the Escape key only a report's end goes, whole in this read: typing wins
-            return seen[report.end():] if report and seen[report.end():][:1] in (b"", b"\x1b") else chunk
+        if taken:  # after the Escape key typing wins: an end that could be typed goes only when alone
+            alone = report and seen[report.end():][:1] in (b"", b"\x1b")
+            return seen[report.end():] if alone or UNTYPED.match(chunk) else chunk
         if report:
             return seen[report.end():]
         if PARTIAL.fullmatch(seen):
