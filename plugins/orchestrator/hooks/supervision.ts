@@ -28,6 +28,7 @@ import {
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { hideQuestions, questionsShown, showQuestions } from './op-question-pane.ts'
+import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -871,7 +872,7 @@ export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>,
 // The reading's age, the pane row's last element: how long ago the row's own
 // measure stamped it. A stamp that parses to nothing names no age; a live
 // session idle for hours reads in hours, the largest bucket.
-function ageLabel(updated_at: string, now: number): string | null {
+export function ageLabel(updated_at: string, now: number): string | null {
   const at = Date.parse(updated_at)
   if (!Number.isFinite(at)) return null
   const minutes = Math.floor((now - at) / 60000)
@@ -1101,13 +1102,13 @@ const ACCOUNTS: Readonly<Record<string, string>> = { plan1: 'plan 1', plan2: 'pl
 // The agents are those alive at this drawing, each session once, over the process table this drawing read; none is
 // no count. A value the facts do not carry is null (no pid, no environment, no tty, a listing that failed, an agent
 // list not read within the bound): drawn as nothing and logged, never as « ? ».
-async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: SessionRow, home: string, table: ProcessTable | null | undefined, seen: Set<string>): Promise<Fleet & { views?: readonly AgentView[] }> {
+async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: SessionRow, home: string, table: ProcessTable | null | undefined, seen: Set<string>): Promise<Fleet & { views?: readonly FoldAgent[] }> {
   if (row.machine) return gapsLogged($, row, { account: row.account ?? null, agents: row.agents ?? null }, seen)
   const config = row.config || await envConfigOf($, row, home)
   const account = config ? ACCOUNTS[planOfConfig(config, home)] ?? null : null
   const tty = row.tty || (row.pid && table ? table.get(String(row.pid))?.tty ?? null : null)
   let agents: number | null = null
-  let views: readonly AgentView[] | undefined
+  let views: readonly FoldAgent[] | undefined
   if (config && tty && table && (row.chain_owner || (await chainOwnersOf($, tty)).size <= 1)) {
     const listed = await withDeadline(chainAgents($, tty, row.chain_owner ?? null, { config, pidsOn: pidsListed(table) }), await sideReadBoundMs($))
     if (!isDegradedPass(listed)) {
@@ -2828,6 +2829,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       let prose: { head: string; text: string }[] = []
       // What each orchestration where nobody works waits on, by its orchestrator's block key.
       const still = new Map<string, string[]>()
+      // Each orchestrator's workers, folded under its block (agents-fold.ts), by the block's key.
+      const folds = new Map<string, Fold>()
       const coordinator = pane.opened?.role === 'coordinator'
       if (coordinator) {
         const store = await readStore($)
@@ -2848,6 +2851,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           // A remote row's sender read its agents: the wait it carries is the one of an orchestration that stands still.
           const lines = row.role !== 'orchestrator' ? null : read.views ? standstillLines(row, read.views) : row.machine ? standstillLines(row, crews.get(key) ?? []) : null
           if (lines !== null) still.set(key, lines)
+          const fold = row.role !== 'orchestrator' ? null : await foldOf($, key, row.name, read.views, row.machine ? remote.find(one => remoteKey(one.name) === key) : undefined, await sideReadBoundMs($))
+          if (fold !== null) folds.set(key, fold)
           return [key, fleetText(read)] as const
         })))
         // Every session's, the workers' among them.
@@ -2993,6 +2998,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const textWidth = width - 2 - WAIT_LABEL_COLUMN
         const unattendedWidth = width - 2 - UNATTENDED_LABEL_COLUMN
         const waits = still.get(row.key)
+        const fold = folds.get(row.key)
+        const workers = fold ? foldDrawn(el, row.key, fold, () => $.ui.invalidate('ui.render')) : null
         return {
           node: el.Box({
             flexDirection: 'column',
@@ -3003,9 +3010,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
               ...(row.blocked !== null ? [labelled(WORDS.blocks, rich(row.blocked))] : []),
               ...(waits ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: [stillBox(waits, rich)] })] : []),
               ...(row.unattended !== null ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: row.unattended.map(said => unattendedRow(said, 2, rich)) })] : []),
+              ...(workers ? [workers.node] : []),
             ],
           }),
           rows: (i > 0 ? 1 : 0)
+            + (width > 0 ? workers?.rows ?? 0 : 0)
             + rowsOf(`● ${row.name} · ${head}${row.fill === '' ? '' : ` · ${row.fill}`}${row.age !== null ? ` · ${row.age}` : ''}`, width)
             + (row.status !== null ? rowsOf(row.status, textWidth) : 0)
             + (row.blocked !== null ? rowsOf(takesRows(row.blocked), textWidth) : 0)
@@ -3232,7 +3241,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // keeps the held picker in view by bringing it to the window's bottom edge, where a pinned
       // line would cover it. While the « Other answer » field is drawn the track alone is left
       // out: its right margin would take columns the field counts as its own (see ANSWER_ROWS).
-      const drawnKey = JSON.stringify([answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], prose, [...still], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
+      const drawnKey = JSON.stringify([answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], prose, [...still], [...folds], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
       pane.drawn = drawnKey
       const measured = pane.measure && pane.measure.drawn === drawnKey ? pane.measure.contentRows : null
       const pinnedRows = keyLine !== null && width > 0 ? wrapWords(keyLine, width) : []
