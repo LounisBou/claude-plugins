@@ -385,6 +385,8 @@ export const realGit = (args: readonly string[], cwd?: string, timeoutMs = GIT_T
     cwd,
     encoding: 'utf8',
     timeout: timeoutMs,
+    // The listing of a large archive passes the 1 MiB Node reads by default.
+    maxBuffer: Infinity,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   })
   return outcome(result, timeoutMs)
