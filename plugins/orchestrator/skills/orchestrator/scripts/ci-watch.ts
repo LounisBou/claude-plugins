@@ -3,7 +3,7 @@
 // launcher every caller runs.
 //
 // No temporary file: what a failed `gh` said is read from its stderr in memory.
-import { closeSync, mkdirSync, rmSync } from 'node:fs'
+import { closeSync, mkdirSync, rmSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setting, type Env } from '../../../core/paths.ts'
@@ -158,6 +158,9 @@ export function parseView(out: string): PullRequest {
 export function logPath(options: Options, base: boolean): string {
   return ciWatchLogPath(options.stateDir, options.repo, options.pr, base)
 }
+
+/** The least seconds between two reads of a run's state: its end is seen up to that late. */
+const RUN_POLL = 60
 
 /** The exit code `gh pr checks` gives while a check is pending (its help: "Checks pending"). */
 const PENDING_EXIT = 8
@@ -324,6 +327,30 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
     }
   }
 
+  /*
+   * A run waited for by its state alone, one REST call a read, not `gh run watch`: that asks for the
+   * run, its jobs and each running job's annotations every interval. Resolves to the read that found
+   * the run completed, its conclusion as stdout and one line of the log, or to the read that failed.
+   */
+  const runEnd = async (id: string): Promise<Ran> => {
+    for (;;) {
+      const ran = await deps.run(['gh', 'api', `repos/${resolved}/actions/runs/${id}`, '--jq', '.status + " " + (.conclusion // "")'], { stderr: 'pipe' })
+      const [status, conclusion] = split(chomp(ran.stdout))
+      if (ran.status !== 0 || status === '') return { ...ran, status: ran.status || 1 }
+      if (status === 'completed') {
+        try {
+          const fd = openLog(log, true)
+          writeSync(fd, `run ${id} ${conclusion}\n`)
+          closeSync(fd)
+        } catch {
+          // As the watch's own log: a write that fails stops no watch.
+        }
+        return { ...ran, stdout: conclusion }
+      }
+      await deps.sleep(Math.max(RUN_POLL, Number(interval)))
+    }
+  }
+
   const followed = (name: string): boolean => options.workflows.length === 0 || options.workflows.includes(name)
 
   // The pull request is no longer open: closed without merge ends here; merged is followed onto
@@ -373,10 +400,10 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
         let at = sha
         for (;;) {
           seen.add(id)
-          const ran = await gh(['run', 'watch', id, '--exit-status', '--interval', interval], { log: { path: log, append: true } })
-          const code = ran.status ?? 1
-          if (code === 0) break
-          if (chomp((await gh(['run', 'view', id, '--json', 'conclusion', '--jq', '.conclusion'])).stdout) === 'cancelled') {
+          const ran = await runEnd(id)
+          if (ran.status !== 0) throw fail('gh api', ran)
+          if (ran.stdout === 'success') break
+          if (ran.stdout === 'cancelled') {
             const newest = await gh(['run', 'list', '--branch', branch, '--workflow', workflow, '--event', 'push', '--limit', '1', '--json', 'databaseId,headSha', '--jq', '.[] | "\\(.databaseId) \\(.headSha)"'], { stderr: 'pipe' })
             if (newest.status !== 0) throw fail('gh run list', newest)
             const [next, nextSha] = split(chomp(newest.stdout))
@@ -390,7 +417,7 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
           }
           const jobs = joinNames((await gh(['run', 'view', id, '--json', 'jobs', '--jq',
             '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name'])).stdout)
-          if (jobs === '') throw unread(who, `gh run watch ${id} exited ${code} with no failing job named (log: ${log})`)
+          if (jobs === '') throw unread(who, `run ${id} ended ${ran.stdout} with no failing job named (log: ${log})`)
           return new Said(`base-red ${who} ${at} ${id} ${jobs}`, 6)
         }
       }
@@ -491,7 +518,8 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
         if (seen.has(id)) continue
         seen.add(id)
         fresh = true
-        await gh(['run', 'watch', id, '--interval', interval], { log: { path: log, append: true } })
+        // A read that failed is not said here: the run stays listed, and is polled within the bound.
+        await runEnd(id)
       }
       if (fresh) {
         // The run watches may have lasted long: a head moved or a pull request closed meanwhile
