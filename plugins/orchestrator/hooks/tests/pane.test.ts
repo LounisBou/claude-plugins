@@ -412,6 +412,15 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   expect(orch.opened).toEqual([{ id: 'supervision', title: 'Workers', focus: true }])
 })
 
+test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens both', async () => {
+  const { handlers } = mounted(registerSupervision)
+  const fx = fakeDollar({ hangWalk: true })
+  fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
+  fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-one', name: 'Coord: main' }))
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  expect([...fx.tabs]).toEqual(['op-questions', 'supervision'])
+})
+
 // --- the tool on the operator's plain words ---------------------------------------------------
 
 const toolCall = (action: string, over: object = {}) => ({ tool: `mcp__orchestrator__${SUPERVISION_TOOL}`, action, ...over })

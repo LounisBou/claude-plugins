@@ -2712,7 +2712,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // orchestrator session, the questions tab alone in any other.
   on('command.run', { command: SUPERVISION_COMMAND }, async ($, e, next) => {
     if (commandRefused) return next(e)
-    const { tty, name, pid } = await walkWithinBound($, await $.session.id())
+    const sessionId = await $.session.id()
+    const walked = await walkWithinBound($, sessionId)
+    const { tty, pid } = walked
+    // A walk too late on a loaded machine names nothing: the host's record does, or a coordinator would be taken for neither.
+    const name = walked.name ?? (walked.late ? await recordedName($, sessionId) : null)
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
       if (await questionsShown($) || await forYouShown($)) {
