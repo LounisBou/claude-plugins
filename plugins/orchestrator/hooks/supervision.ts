@@ -21,6 +21,9 @@
 // cross as a plain import (currentReading, no $ argument) and the name runs
 // over the walk's pure core with readers built here.
 import { currentReading } from './gauge.ts'
+import { readingOfAgent } from './review-close.ts'
+import { parseChain } from '../core/chain-entries.ts'
+import { verdictOf } from '../core/verdict.ts'
 import { tripGate } from './gauge-core.ts'
 import {
   roleOf, walkName, hostBasenames, hostRecordOf, blockArgv, bytesOfBase64,
@@ -3434,9 +3437,9 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
 // of its machine (leaveProposal), with the row; an agent's status line to its orchestrator, found in the launcher's chains or
 // else in the orchestrator its launch recorded (orchestratorOn), never in the turn's text; any
 // other role, nothing.
-// No line: a wait the session carried is cleared; an orchestrator sends nothing, an agent's
-// orchestrator is sent one report for each such turn, with the turn's last text cut at the cap, unless
-// that very turn was already (key `no-status:<turn id>`). A line: written to the
+// No line: a wait the session carried is cleared; nobody is sent anything: an agent that stays at rest is told to its
+// orchestrator past the bound (resting.ts). Where that cannot serve (sendsSilence), its orchestrator is sent one report
+// for the turn, with its last text cut at the cap, unless that very turn was already (key `no-status:<turn id>`). A line: written to the
 // session's wait file, then reported unless this very one was already — the fingerprint
 // is kept only once the entry is in place or the send is delivered. Nobody to send to: nothing
 // is sent. A write that fails or a send refused is one log line; the turn's end is never held
@@ -3510,6 +3513,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   }
   if (orchestrating && wait?.kind === 'operator') return null
   if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
+  if (!wait && !await sendsSilence($, name, tty, whole)) return nothing('no status line: told once it has rested past its bound')
   const key = wait ? fingerprint(wait) : noStatusKey(turnId, answer)
   let coordinator: Awaited<ReturnType<typeof coordinatorAddress>> = null
   if (role === 'worker' && movedOn(held) && relayMemory.sent.has(key)) return nothing('this state was relayed already')
@@ -3578,6 +3582,22 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   }
   if (sent?.isDelivered) return null
   return `not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'} (${name}'s turn end)`
+}
+
+/*
+ * Whether an agent's turn with no status line is sent at once all the same: its words carry a delivery's verdict line;
+ * resting.ts never judges a resident agent; delivered.ts closes a review session only once a turn after its verdict is sent.
+ */
+async function sendsSilence($: Host<'env' | 'fs' | 'plugin' | 'process'>, name: string, tty: string | null, words: string): Promise<boolean> {
+  if (verdictOf(words) !== null) return true
+  const read = async (path: string) => String(await $.fs.read(path).catch(() => ''))
+  const filesOf = async (dir: string) => (await $.fs.list(dir).catch(() => [])).map(entry => entry.name)
+  const chains = `${await dataDir($)}/chains`
+  for (const file of await filesOf(chains)) {
+    if (file.endsWith('.jsonl') && parseChain(await read(`${chains}/${file}`)).some(one => one.resident && one.tty === tty)) return true
+  }
+  const prompts = `${await stateDir($)}/prompts`
+  return await readingOfAgent(name.replace(REFERENCED, '').trim(), prompts, await filesOf(prompts), read) !== null
 }
 
 // The bytes of the transcript's end read for a stop the host wrote: its last lines, never the whole file.
