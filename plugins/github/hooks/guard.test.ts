@@ -1775,6 +1775,27 @@ test('an E2E "ran" is observed on a line that keeps the command\'s exit code: `t
   expect(seen.journal.filter((id) => id === 'github.record.e2e-stated')).toEqual([])
 })
 
+test('an E2E "ran" is observed on a line `set -o pipefail && <cmd> 2>&1 | tail`, as with `;`; a compound or masked line stays refused', async ($, on) => {
+  const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+  const seen = await world($, on, { git: { ...CLEAN, ...moved } })
+  const cmd = 'sh scripts/heavy.sh --class rule destructive-chip-gap webui/harness/run.sh --rules action_panel_keeps_its_gap.py install_steps_numbers_inside.py panel.py sign_in_kinds.py install.py settings.py'
+  await $.tool.call({ tool: 'Bash', command: 'set -o pipefail && ' + cmd + ' 2>&1 | tail -4' })
+  const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: cmd })
+  expect(out.deny).toBeUndefined()
+  expect(recordRun(seen)![9]).toBe('pass')
+  for (const [line, ran] of [
+    ['cd /work && git status --short | head -3; npm run a', 'npm run a'],
+    ['git status --short | wc -l && git rev-parse --short HEAD && npm run b', 'npm run b'],
+    ['cd /work; git commit -qam x && git push 2>&1 | tail -2; git status -sb | head -3; npm run c', 'npm run c'],
+    ['set -o pipefail & npm run d 2>&1 | tail -4', 'npm run d'],
+    ['set -o pipefail && npm run e || true 2>&1 | tail -4', 'npm run e'],
+  ] as const) {
+    await $.tool.call({ tool: 'Bash', command: line })
+    const refused = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran })
+    expect(refused.deny).toContain('this session ran no `' + ran + '`')
+  }
+})
+
 // `cd <dir> && set -o pipefail; <cmd> | tail` is `(cd <dir> && set -o pipefail); <cmd> | tail`: a cd that fails leaves
 // pipefail off, and the line's exit code is the tail's.
 test('an E2E "ran" of `cd <dir> && set -o pipefail; <cmd> 2>&1 | tail` is never observed as <cmd>', async ($, on) => {

@@ -2979,8 +2979,8 @@ const observedRuns: Array<{ line: string; cwd: string; ok: boolean; ended: boole
 // A command line that starts in another directory: `cd <absolute path> && …`. The `;` form is not read: when its `cd`
 // fails, the command runs in the old directory and its exit code still reads as a pass.
 const CD_FIRST = /^\s*cd\s+(\/[^\s;&|]+)\s*&&\s*/
-// `set -o pipefail; <cmd> 2>&1 | tail -[n ]<N>`: pipefail keeps <cmd>'s exit code as the line's, so the line observes <cmd>.
-const PIPEFAIL_TAIL = /^set\s+-o\s+pipefail\s*;\s*(\S.*?)\s+2>&1\s*\|\s*tail\s+-(?:n\s*)?\d+\s*$/s
+// `set -o pipefail; <cmd> 2>&1 | tail -[n ]<N>`, `&&` read as `;`: <cmd>'s exit code is the line's, so it observes <cmd>.
+const PIPEFAIL_TAIL = /^set\s+-o\s+pipefail\s*(?:;|&&)\s*(\S.*?)\s+2>&1\s*\|\s*tail\s+-(?:n\s*)?\d+\s*$/s
 // `N>&M`, as a word: its `&` copies a descriptor, and chains nothing.
 const FD_COPY = /(?<!\S)\d+>&\d+(?![^\s;|&])/g
 const commandOf = (line: string): string => PIPEFAIL_TAIL.exec(line.trim())?.[1] ?? line

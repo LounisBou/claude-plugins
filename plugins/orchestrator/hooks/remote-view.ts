@@ -328,10 +328,17 @@ export function openScript(path: string, homeTtys: readonly string[]): string {
   ].join('\n')
 }
 
-export const PS_ARGV = ['ps', '-axww', '-o', 'pid=,tty=,command='] as const
+export const PS_ARGV = ['ps', '-axww', '-o', 'pid=,tty=,ppid=,command='] as const
 
-// A process table line: its pid, its terminal, its command.
-const PS_LINE = /^\s*(\d+)\s+(\S+)\s+(.*)$/
+// A process table line: its pid, its terminal, its parent where the table gives it, its command.
+const PS_LINE = /^\s*(\d+)\s+(\S+)\s+(?:(\d+)\s+)?(.*)$/
+
+// Whether the table shows `pid` under `ancestor`, a few processes down at most.
+function descends(pid: string, ancestor: string, parents: ReadonlyMap<string, string>): boolean {
+  let at = parents.get(pid)
+  for (let up = 0; at !== undefined && up < 4; up++, at = parents.get(at)) if (at === ancestor) return true
+  return false
+}
 
 // The terminals of this Mac's home tabs: each tmux client of a home server's home session
 // (iterm_agent.py attach_program) that has one.
@@ -339,7 +346,7 @@ export function localHomeTtys(stdout: string): string[] {
   const ttys: string[] = []
   for (const line of stdout.split('\n')) {
     const m = PS_LINE.exec(line)
-    const client = /^(?:\S*\/)?tmux (?:-u )?-L (\S+) attach -t (\S+)\s*$/.exec(m?.[3] ?? '')
+    const client = /^(?:\S*\/)?tmux (?:-u )?-L (\S+) attach -t (\S+)\s*$/.exec(m?.[4] ?? '')
     if (m && /^ttys\d+$/.test(m[2]!) && client && client[2] === VIEW_SESSION && HOME_SHAPE.test(client[1]!)) ttys.push(`/dev/${m[2]!}`)
   }
   return ttys
@@ -366,31 +373,34 @@ function launched(command: string, socketShape: RegExp, tabs: Tabs): { dest: str
 
 // The views the process table shows: each ssh whose command is a view's, its pid, destination and
 // socket, and each tab's shell on a terminal, which keeps its view live between two connections. Any
-// other process, another ssh among them, is none. A view opened with the session alone as its target,
+// other process, another ssh among them, is none. A tab's ssh is on the tab's terminal, or runs under the
+// tab's shell on a terminal of its own, behind a process between them. A view opened with the session alone as its target,
 // as before VIEW_TARGET, is one still: not seen, it would be opened a second time.
 export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE, tabs?: Tabs): LiveView[] {
   const head = `${SSH} -t ${SSH_OPTIONS.join(' ')} `
   const views: LiveView[] = []
   const ttys = new Map<LiveView, string>()
+  const parents = new Map<string, string>()
   // One shell per terminal and view, the oldest: a child it has just forked shows its command too.
   const shells = new Map<string, { pid: string; tty: string; dest: string; socket: string }>()
   for (const line of stdout.split('\n')) {
     const m = PS_LINE.exec(line)
     if (!m) continue
-    const shell = tabs && /^ttys\d+$/.test(m[2]!) ? launched(m[3]!.trimEnd(), socketShape, tabs) : undefined
+    if (m[3] !== undefined) parents.set(m[1]!, m[3])
+    const shell = tabs && /^ttys\d+$/.test(m[2]!) ? launched(m[4]!.trimEnd(), socketShape, tabs) : undefined
     if (shell) {
       const tab = `${m[2]!}|${viewKey(shell)}`
       if (!(Number(shells.get(tab)?.pid) < Number(m[1]))) shells.set(tab, { pid: m[1]!, tty: m[2]!, ...shell })
     }
-    if (!m[3]!.startsWith(head)) continue
-    const rest = /^(\S+) zsh -lc "(?:command -v python3 .*; exec )?tmux -L (\S+) attach -t (\S+)"\s*$/.exec(m[3]!.slice(head.length))
+    if (!m[4]!.startsWith(head)) continue
+    const rest = /^(\S+) zsh -lc "(?:command -v python3 .*; exec )?tmux -L (\S+) attach -t (\S+)"\s*$/.exec(m[4]!.slice(head.length))
     if (!rest || (rest[3] !== VIEW_TARGET && rest[3] !== VIEW_SESSION) || !DEST_SHAPE.test(rest[1]!) || !socketShape.test(rest[2]!)) continue
     const view = { pid: m[1]!, dest: rest[1]!, socket: rest[2]! }
     views.push(view)
     ttys.set(view, m[2]!)
   }
   for (const { pid, tty, dest, socket } of shells.values()) {
-    const held = views.find(view => ttys.get(view) === tty && viewKey(view) === viewKey({ dest, socket }))
+    const held = views.find(view => viewKey(view) === viewKey({ dest, socket }) && (ttys.get(view) === tty || descends(view.pid, pid, parents)))
     if (held) Object.assign(held, { pid, ssh: held.pid })
     else views.push({ pid, dest, socket })
   }
