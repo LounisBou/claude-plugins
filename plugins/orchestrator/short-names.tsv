@@ -5,4 +5,3 @@ orchestrator-audit-stop	audit-stop
 orchestrator-install	install
 orchestrator-sleeping	sleeping
 orchestrator-uninstall	uninstall
-orchestrator-supervision	supervision
