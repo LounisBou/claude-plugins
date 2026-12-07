@@ -36,7 +36,7 @@ const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfol
 export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
 // The day is said only for another day than today, in the machine's local time.
-function when(iso: string, now: number): string {
+export function when(iso: string, now: number): string {
   const [at, today] = [new Date(iso), new Date(now)]
   const day = at.toDateString() === today.toDateString() ? '' : `${String(at.getDate()).padStart(2, '0')}/${String(at.getMonth() + 1).padStart(2, '0')} `
   return `${day}${localMinute(iso)}`

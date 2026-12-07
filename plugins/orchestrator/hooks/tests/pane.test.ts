@@ -382,7 +382,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   expect(matchers['command.run']).toEqual({ command: 'supervision' })
   expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: 'supervision' })
   const run = supervisionRun
-  for (const [launchName, tabs] of [['Coord: main', ['op-questions', 'supervision']], ['Orch: phase-3', ['op-questions', 'supervision']], ['Agent: belt-p3', ['op-questions']], ['Audit: belt', ['op-questions']], [null, ['op-questions']]] as const) {
+  for (const [launchName, tabs] of [['Coord: main', ['op-questions', 'for-you', 'supervision']], ['Orch: phase-3', ['op-questions', 'for-you', 'supervision']], ['Agent: belt-p3', ['op-questions', 'for-you']], ['Audit: belt', ['op-questions', 'for-you']], [null, ['op-questions', 'for-you']]] as const) {
     const fx = fakeDollar({ launchName })
     await handlers['command.run'](fx.dollar, run)
     expect([...fx.tabs]).toEqual([...tabs])
@@ -392,10 +392,10 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   // The tool brings both, and a reload puts back the questions tab beside a pane the host still shows.
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })
   await handlers['tool.call'](fx.dollar, toolCall('open'))
-  expect([...fx.tabs]).toEqual(['op-questions', 'supervision'])
+  expect([...fx.tabs]).toEqual(['op-questions', 'for-you', 'supervision'])
   await fx.dollar.ui.close({ id: 'op-questions' })
   await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
-  expect([...fx.tabs]).toEqual(['supervision', 'op-questions'])
+  expect([...fx.tabs]).toEqual(['for-you', 'supervision', 'op-questions'])
   await handlers['tool.call'](fx.dollar, toolCall('close'))
   expect([...fx.tabs]).toEqual([])
 
@@ -418,7 +418,7 @@ test('/supervision in a session whose name walk is too late takes the host recor
   fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
   fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-one', name: 'Coord: main' }))
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual(['op-questions', 'supervision'])
+  expect([...fx.tabs]).toEqual(['op-questions', 'for-you', 'supervision'])
 })
 
 // --- the tool on the operator's plain words ---------------------------------------------------
@@ -1616,10 +1616,14 @@ test('the first draw of a question requests the focus on its picker and brings i
   expect(fx.scrolled).toEqual([])
   for (const timer of fx.later) timer.fn()
   expect(fx.scrolled).toEqual([{ to: { key: `choices:${asked.id}` }, in: 'supervision' }])
+  // The « À vous » tab's shot, fired above with the others, has armed its next one.
+  await new Promise(done => setTimeout(done, 0))
+  const armed = fx.later.length
   await render()
+  expect(fx.later.length).toBe(armed)
   for (const timer of fx.later) timer.fn()
   expect(fx.focused.length).toBe(1)
-  expect(fx.later.length).toBe(1)
+  expect(fx.later.filter(t => t.ms === 150).length).toBe(1)
   // For a pane that does not hold the keys yet, the ring starts on the same picker.
   expect(picker(tree).props.autoFocus).toBe(true)
 })
