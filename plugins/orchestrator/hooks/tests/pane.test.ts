@@ -1616,10 +1616,14 @@ test('the first draw of a question requests the focus on its picker and brings i
   expect(fx.scrolled).toEqual([])
   for (const timer of fx.later) timer.fn()
   expect(fx.scrolled).toEqual([{ to: { key: `choices:${asked.id}` }, in: 'supervision' }])
+  // The « À vous » tab's shot, fired above with the others, has armed its next one.
+  await new Promise(done => setTimeout(done, 0))
+  const armed = fx.later.length
   await render()
+  expect(fx.later.length).toBe(armed)
   for (const timer of fx.later) timer.fn()
   expect(fx.focused.length).toBe(1)
-  expect(fx.later.length).toBe(1)
+  expect(fx.later.filter(t => t.ms === 150).length).toBe(1)
   // For a pane that does not hold the keys yet, the ring starts on the same picker.
   expect(picker(tree).props.autoFocus).toBe(true)
 })

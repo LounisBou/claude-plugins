@@ -28,7 +28,7 @@ import {
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { hideQuestions, questionsShown, showQuestions } from './op-question-pane.ts'
-import { forYouShown, hideForYou, retitleForYou, showForYou } from './for-you-pane.ts'
+import { forYouShown, hideForYou, showForYou } from './for-you-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -1516,7 +1516,6 @@ async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
   // The other tabs first, so that the pane opened after them is the one shown.
   await showQuestions($, false)
   await showForYou($, false)
-  void retitleForYou($)
   // With the keys, so the picker answers at once: the host grants them only over an empty
   // prompt, never taking text the operator is typing.
   const placed = await $.ui.open({ id: PANE_ID, title: PANE_TITLES[role], focus: true })
@@ -1533,12 +1532,11 @@ async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   if (!pane.ticker) startTicker($, pane)
   await showQuestions($, false)
   await showForYou($, false)
-  void retitleForYou($)
   $.ui.invalidate('ui.render')
   if (role === 'coordinator' && (await paneRecordState($)) === 'dead') await keepPaneRecord($, pid, tty, 'the pane shown had no live record')
 }
 
-function startTicker($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory): void {
+function startTicker($: Host<'clock' | 'env' | 'fs' | 'ui'>, pane: PaneMemory): void {
   // No round read yet: an absent round is no move, and a draw that throws before reading it
   // leaves nothing that moves at every tick.
   pane.roundSeen = null
@@ -1549,11 +1547,9 @@ function startTicker($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'se
 // One tick of the pane's clock: a pane never drawn, or drawn PANE_REFRESH_MS ago, is redrawn;
 // a coordinator's is also redrawn when its round's directory moved since the last draw, the move
 // recorded at once, so a draw that fails is retried once per move, never at every tick.
-function paneTick($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory): void {
+function paneTick($: Host<'env' | 'fs' | 'ui'>, pane: PaneMemory): void {
   if (pane.ticksSinceDraw === undefined || ++pane.ticksSinceDraw * PANE_ROUND_POLL_MS >= PANE_REFRESH_MS) {
     $.ui.invalidate('ui.render')
-    // A tab behind is never drawn: its title follows this clock.
-    void retitleForYou($)
     return
   }
   if (pane.opened?.role !== 'coordinator') return
@@ -2027,10 +2023,34 @@ async function clockNow($: Host<'clock'>): Promise<number> {
 async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, entries: readonly RoundEntry[], rows: Record<string, SessionRow>, alive: StoreRead['alive'], asked: ReadonlySet<string> = new Set()): Promise<Set<string>> {
   // Open, or answered while its asker was away and the send by name refused: both wait for the session of that name.
   const wanted = entries.filter(entry => (entry.status === 'open' || (entry.status === 'answered' && entry.session === '' && entry.delivery?.state === 'failed')) && entry.movedFrom && !entry.origin && !(entry.session !== '' && sessionKey(entry.session) in rows))
-  const hosted = new Set<string>()
-  if (wanted.length === 0) return hosted
+  if (wanted.length === 0) return new Set()
   // A question asked with `ask` moved by name alone takes the session of the record that hosts it.
   const named = new Map<string, string>()
+  const { hosted, sessionOf, pausedAt, listed } = await hostsOf($, wanted, alive, asked)
+  for (const entry of wanted) {
+    const session = sessionOf.get(entry.id)
+    if (entry.session === '' && hosted.has(entry.id) && session !== undefined) named.set(entry.id, session)
+  }
+  try {
+    await nameMovedAsked($, named)
+    await deliverHeldAnswers($, named)
+  } catch (err) {
+    await logLine($, 'supervision', `round: ${messageOf(err)}`)
+  }
+  if (listed !== null) {
+    // Left open meanwhile: a session asked to pause, until the coordinator records it sleeping
+    // (PAUSE_HOLD_MS) and for as long as that record lists it, or one of its auditors, by name.
+    const sleeping = await sleepingNames($)
+    const waiting = (entry: RoundEntry) => sleeping.has(withoutReference(entry.from)) || Date.now() - (pausedAt.get(entry.movedFrom ?? '') ?? -Infinity) < PAUSE_HOLD_MS
+    await closeUnhosted($, wanted.filter(entry => entry.status === 'open' && entry.session === '' && !hosted.has(entry.id) && !waiting(entry)), asked)
+  }
+  return hosted
+}
+
+// The reading half of hostedSuccessors, which writes nothing: which of `wanted`, entries moved to a successor, a record the
+// host runs takes (`hosted`), the session that record names for each of `asked`, and the pauses and records read.
+export async function hostsOf($: Host<'env' | 'fs' | 'process'>, wanted: readonly RoundEntry[], alive: StoreRead['alive'], asked: ReadonlySet<string>): Promise<{ hosted: Set<string>; sessionOf: Map<string, string>; pausedAt: Map<string, number>; listed: readonly unknown[] | null }> {
+  const hosted = new Set<string>()
   const sessionOf = new Map<string, string>()
   // A paused session wakes as the session it was (the host resumes its id): its own record takes
   // what it held, which a successor's never does.
@@ -2062,24 +2082,7 @@ async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
     : argv === null ? new Map<string, ProcessState>()
     : livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null))
   for (const [pid, ids] of pids) if (table === null || runsLive(table, pid)) for (const id of ids) hosted.add(id)
-  for (const entry of wanted) {
-    const session = sessionOf.get(entry.id)
-    if (entry.session === '' && hosted.has(entry.id) && session !== undefined) named.set(entry.id, session)
-  }
-  try {
-    await nameMovedAsked($, named)
-    await deliverHeldAnswers($, named)
-  } catch (err) {
-    await logLine($, 'supervision', `round: ${messageOf(err)}`)
-  }
-  if (listed !== null) {
-    // Left open meanwhile: a session asked to pause, until the coordinator records it sleeping
-    // (PAUSE_HOLD_MS) and for as long as that record lists it, or one of its auditors, by name.
-    const sleeping = await sleepingNames($)
-    const waiting = (entry: RoundEntry) => sleeping.has(withoutReference(entry.from)) || Date.now() - (pausedAt.get(entry.movedFrom ?? '') ?? -Infinity) < PAUSE_HOLD_MS
-    await closeUnhosted($, wanted.filter(entry => entry.status === 'open' && entry.session === '' && !hosted.has(entry.id) && !waiting(entry)), asked)
-  }
-  return hosted
+  return { hosted, sessionOf, pausedAt, listed }
 }
 
 function parseJson(text: string): unknown {

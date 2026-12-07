@@ -5,8 +5,8 @@
 // his merge), the round's questions asked with `ask`, and the to-dos whose wait is marked `him`.
 // The merges and to-dos of other machines do not travel here: a line names those machines. Nothing is
 // answered or written from here.
-import { DIALOG_BLOCKS, readRemoteRows, readSessions, sessionKey, storeOf } from './supervision.ts'
-import { askedGroups, readAsked } from './question.ts'
+import { DIALOG_BLOCKS, hostsOf, readRemoteRows, readSessions, sessionKey, storeOf } from './supervision.ts'
+import { askedAsEntry, askedGroups, readAsked } from './question.ts'
 import { waitingOnMerge } from './unattended.ts'
 import { namesPr } from './wait.ts'
 import { when } from './op-question-pane.ts'
@@ -17,7 +17,7 @@ import { openTodos, todoItems, TODO_CONTRACT } from './todo-format.ts'
 import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { prKey, WAITS_HEAD } from '../core/pr-ledger.ts'
 import { ROUND_DIR } from '../core/orchestration.ts'
-import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
+import { messageOf, type Host, type On, type UiOpenResult } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'clock' | 'prompt'>
 
@@ -46,8 +46,9 @@ export type Waiting = {
 }
 export type ForYou = { entries: readonly Waiting[]; machines: readonly string[]; unread: readonly string[] }
 
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; retitling: boolean }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, retitling: false }
+// `generation` ends the clock of before: a shot still pending runs nothing.
+type Memory = { watching: boolean; generation: number; seen: string; sinceDraw: number }
+const memory: Memory = { watching: false, generation: 0, seen: '', sinceDraw: 0 }
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
@@ -87,10 +88,14 @@ export async function readWaiting($: Held): Promise<ForYou> {
       }
     }
     entries.push(...merges.values())
-    // The coordinator's pane's rule, read only: one moved to a successor is kept until a coordinator closes it.
-    const there = (await readAsked($)).filter(asked => asked.origin !== undefined
+    // The coordinator's pane's rule, read only: its asker has a row, or, moved to a successor, a record the host runs.
+    const open = (await readAsked($)).filter(asked => asked.status === 'open')
+    const moved = open.filter(asked => asked.origin === undefined && asked.movedFrom !== undefined && !(sessionKey(asked.sender.session) in local))
+    const ids = new Set(moved.map(asked => asked.id))
+    const hosted = moved.length === 0 ? new Set<string>() : (await hostsOf($, moved.map(askedAsEntry), undefined, ids)).hosted
+    const there = open.filter(asked => asked.origin !== undefined
       ? rows[remoteKey(asked.sender.name)]?.machine === asked.origin.machine
-      : sessionKey(asked.sender.session) in local || asked.movedFrom !== undefined)
+      : sessionKey(asked.sender.session) in local || hosted.has(asked.id))
     for (const asked of askedGroups(there).flat()) {
       entries.push({ kind: 'question', what: asked.subject, blocks: asked.blocks, since: asked.at, tab: asked.sender.name, machine: asked.origin?.machine ?? null })
     }
@@ -176,21 +181,8 @@ async function entitle($: Host<'ui'>, count: number): Promise<void> {
   if (shown && shown.title !== title) await $.ui.open({ id: FOR_YOU_PANE, title })
 }
 
-/** The title brought up to date without a draw: a tab behind another is never drawn. */
-export async function retitleForYou($: Held): Promise<void> {
-  if (memory.retitling) return
-  memory.retitling = true
-  try {
-    if (await forYouShown($)) await entitle($, (await readWaiting($)).entries.length)
-  } catch (err) {
-    await logLine($, 'supervision', `for-you: ${messageOf(err)}`)
-  } finally {
-    memory.retitling = false
-  }
-}
-
 // What moves when a question, a to-do, a session's wait or another machine's row is written.
-async function moved($: Host<'env' | 'fs'>): Promise<string> {
+async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
   const [data, store] = [await dataDir($), await storeOf($)]
   const dirs = [`${data}/${ROUND_DIR}`, `${data}/${TODO_CONTRACT.dir}`, `${store}/waits`, `${store}/remote-rows`]
   const stamps = await Promise.all(dirs.map(path => $.fs.stat(path).then(at => String(at.mtimeMs), () => '')))
@@ -198,26 +190,48 @@ async function moved($: Host<'env' | 'fs'>): Promise<string> {
 }
 
 function stop(): void {
-  memory.ticker?.cancel()
-  memory.ticker = null
+  memory.generation += 1
+  memory.watching = false
 }
 
+// One tick: once the store moved, or REDRAW_MS passed, the tab is drawn again and its title brought up
+// to date, since a tab behind another is never drawn.
+async function tick($: Held): Promise<void> {
+  const stamp = await storeMoved($)
+  if (stamp === memory.seen && ++memory.sinceDraw * POLL_MS < REDRAW_MS) return
+  memory.seen = stamp
+  memory.sinceDraw = 0
+  $.ui.invalidate('ui.render')
+  if (await forYouShown($)) await entitle($, (await readWaiting($)).entries.length)
+}
+
+// The tab's own clock, in every session while it is there: one shot, armed again once its tick ended,
+// so a slow reading is never run twice at once.
 function watch($: Held): void {
   stop()
-  memory.ticker = $.clock.every(POLL_MS, () => {
-    void moved($).then(stamp => {
-      if (stamp === memory.seen && ++memory.sinceDraw * POLL_MS < REDRAW_MS) return
-      memory.seen = stamp
-      memory.sinceDraw = 0
-      $.ui.invalidate('ui.render')
-    }).catch((err: unknown) => logLine($, 'supervision', `for-you: ${messageOf(err)}`))
-  })
+  memory.watching = true
+  memory.seen = ''
+  const armed = memory.generation
+  const arm = (): void => {
+    $.clock.after(POLL_MS, () => {
+      if (armed !== memory.generation) return
+      void tick($).catch((err: unknown) => logLine($, 'supervision', `for-you: ${messageOf(err)}`)).then(() => {
+        if (armed === memory.generation) arm()
+      })
+    })
+  }
+  arm()
 }
 
 /** The tab put there, one already shown left as it is; `focus` asks for the keys. */
 export async function showForYou($: Held, focus: boolean): Promise<UiOpenResult | undefined> {
-  if (await forYouShown($)) return undefined
-  return $.ui.open({ id: FOR_YOU_PANE, title: TITLE, ...(focus ? { focus } : {}) })
+  if (await forYouShown($)) {
+    if (!memory.watching) watch($)
+    return undefined
+  }
+  const placed = await $.ui.open({ id: FOR_YOU_PANE, title: TITLE, ...(focus ? { focus } : {}) })
+  watch($)
+  return placed
 }
 
 export async function hideForYou($: Held): Promise<void> {
@@ -245,8 +259,7 @@ export function register(on: On<Held>): void {
   on('ui.render', { component: 'Pane', requestId: FOR_YOU_PANE }, async ($, e, _next) => {
     const now = Number(await $.clock.now())
     const found = await readWaiting($)
-    // The clock starts with the first draw: a tab never shown ticks for nothing.
-    if (!memory.ticker) watch($)
+    if (!memory.watching) watch($)
     void entitle($, found.entries.length).catch((err: unknown) => logLine($, 'supervision', `for-you: ${messageOf(err)}`))
     return draw($, e, found, now)
   }).catch(async ($, e, next) => {

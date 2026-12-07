@@ -285,7 +285,9 @@ export function waitTodo(text: string, id: number, waits: TodoWait, fast = false
   return change(text, id, item => {
     if (item.state === 'closed') return { error: `to-do ${id} is already closed` }
     const { surfaced: _surfaced, ...rest } = item
-    return { ...rest, waits, ...(fast ? { fast: true as const } : {}) }
+    // Marked again, a trial keeps the instant it was first asked of him.
+    const since = item.waits?.him
+    return { ...rest, waits: waits.him && since ? { ...waits, him: since } : waits, ...(fast ? { fast: true as const } : {}) }
   })
 }
 
