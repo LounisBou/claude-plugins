@@ -506,6 +506,35 @@ test('a review session whose own verdict is recorded is closed once a turn after
   expect(JSON.parse(files.get(MARK)!).head).toBe(HEAD)
 })
 
+// Review: 1048 r1 and Review: geo-git-flow#98, 2026-12-04: each delivered findings, no fail was recorded at the head it
+// delivered, and it stayed open until its orchestrator closed it by hand or recorded at a later head. Its brief now has it
+// record its fail before its report: one turn, the record then the delivery, and no word nor record of its orchestrator.
+test('a review session that recorded its own fail before its delivery is closed with no word of its orchestrator, one that recorded none is kept open', async () => {
+  const { dollar, files, closed, logs } = world()
+  chainOf(files, 'ttys002', 'ttys006')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
+  const OTHER = 'c'.repeat(40)
+  // Each ended its only turn on done, its delivery sent at 10:59:30; s-done delivered another head, where nothing is recorded.
+  for (const [session, launch, pid, head] of [['s-mine', 'Work--mine', '502', HEAD], ['s-done', 'Work--done', '506', OTHER]] as const) {
+    deliveredBy(files, session, { delivered_head: head, relayed: 'delivery', relayed_at: '2026-12-02T10:59:30.000Z', unanswered: '2026-12-02T10:59:30.000Z' })
+    files.set(`${DATA}/prompts/launch-${launch}-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+    const row = `${DATA}/store/sessions/${session}`
+    files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, repo: 'Acme/App' }))
+    files.set(`${SESSIONS}/${pid}.json`, JSON.stringify({ sessionId: session, status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone', startedAt: NOW - 600_000 }))
+  }
+  const records = `${HOME}/.claude/pr-records`
+  files.set(`${records}/acme/app/${HEAD}/review.20261202T105900Z.orchestrator.json`,
+    JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '2 important', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
+  // The records' directories, which this world's listing leaves out.
+  const list = dollar.fs.list
+  const dir = (name: string) => [{ name, kind: 'dir' as const, size: 0, isLink: false, mtimeMs: NOW }]
+  dollar.fs.list = async (path: string) => (path === records ? dir('acme') : path === `${records}/acme/app` ? dir(HEAD) : list(path))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(JSON.parse(files.get(MARK)!)).toMatchObject({ session: 's-mine', head: HEAD, unanswered: '2026-12-02T10:59:30.000Z' })
+  expect(logs.find(line => line.includes('Work: done kept open: '))?.split(' kept open: ')[1]).toBe(`no review recorded at ${OTHER} since it started, one recorded there closes it`)
+})
+
 test('a worker, a held successor or a predecessor whose successor confirmed tells and closes nothing', async () => {
   const stands: Record<string, (w: ReturnType<typeof world>) => void> = {
     worker: ({ dollar }) => { dollar.session.id = async () => 's-mine' },

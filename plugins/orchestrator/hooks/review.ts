@@ -50,9 +50,10 @@ export function isReviewSessionName(name: string | null): boolean {
 }
 
 // Whether a session that is no orchestrator records this verdict: a review session, a pass or a fail at
-// the head with no row. Inside an orchestration the verdict is the orchestrator's, and its review session
-// records one only on its word: on a head the orchestrator pushed itself (a fix it wrote, its principle 1),
-// the forge refuses the orchestrator's own verdict, and the fast lane stopped there (seen 2026-12-01).
+// the head with no row. Inside an orchestration the verdict is the orchestrator's: its review session records
+// a fail itself before its report (its brief), a pass only on its word: on a head the orchestrator pushed itself
+// (a fix it wrote, its principle 1), the forge refuses the orchestrator's own verdict, and the fast lane stopped
+// there (seen 2026-12-01).
 async function mayReview($: Held, input: Record<string, unknown>, target: RowTarget | string | null, session: string): Promise<boolean> {
   if (input['plan'] !== undefined || target !== null || text(input['verdict']) === ACCEPTANCE.result) return false
   return isReviewSessionName(await sessionNameOf($, session))
