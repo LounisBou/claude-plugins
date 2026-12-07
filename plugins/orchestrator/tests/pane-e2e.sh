@@ -159,7 +159,7 @@ ROWS="$SANDBOX/module/store/sessions"
 COMMANDS="$SANDBOX/work/.claude/commands"
 
 # A fresh host on a fresh fixture: orchestrator rows kept alive by a process of the script's,
-# a round, and the pane opened by the coordinator's short name. The `questions` round holds two
+# a round, and the pane opened by its command. The `questions` round holds two
 # questions (the first with a long choice and a recommendation, the second with none); the
 # `report` round holds a question with choices, a labelled one without, and a report that asks
 # nothing, its sender's row waiting on the operator; the `aged` round holds the `questions`
@@ -173,7 +173,7 @@ start() {
   rm -rf "$SANDBOX/module" "$SANDBOX/state" "$SANDBOX/work"
   mkdir -p "$ROWS" "$SANDBOX/state/round" "$SANDBOX/work"
   # The short names, written by the installer's own writer as the work directory's project
-  # commands, never in the host's user commands: `/orchestrator-supervision` below is the copy.
+  # commands, never in the host's user commands.
   ORCHESTRATOR_COMMANDS_DIR="$COMMANDS" bash "$ROOT/short-commands.sh" install >/dev/null \
     || { echo "refused: the short names could not be written to $COMMANDS" >&2; exit 1; }
   # A section's own project commands, written before the host starts: it reads them only then.
@@ -217,7 +217,7 @@ start() {
   subscription_or_exit "$(screen)"
   # A section whose coordinator opens no pane in its tab (START_PANE=none): one after a takeover.
   [ "${START_PANE:-}" = none ] && return 0
-  tm send-keys -t "$SESSION" '/orchestrator-supervision'
+  tm send-keys -t "$SESSION" '/supervision'
   sleep 1
   tm send-keys -t "$SESSION" Enter
   wait_for "$drawn" 15
@@ -283,7 +283,7 @@ column_of() {
 }
 pane() {
   tm capture-pane -e -p -t "$SESSION" | sed -E 's/\x1b\[[0-9;]*7m/>>/g; s/\x1b\[[0-9;]*m//g; s/\x1b\]8;[^[:cntrl:]]*\x1b\\//g' \
-    | column_of | sed '/^[[:space:]]*$/d'
+    | column_of | sed '/✕$/d; /^[[:space:]]*$/d'
 }
 wait_for() {
   local i
@@ -351,8 +351,7 @@ wait_woken() {
 host_cpu() { ps -o time= -p "$(tm display-message -p -t "$SESSION" '#{pane_pid}')" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }'; }
 
 # The short names as the installer writes them, here as project commands: the typeahead draws
-# one name per row and one row per description, and the copy of `/orchestrator-supervision`, the
-# one command of both roles (the operator's ruling 229, « B »), toggles the pane. The host also
+# one name per row and one row per description. The host also
 # reads the operator's real ~/.claude/commands (HOME is kept
 # for its login), so the rows of the operator's own copies may be drawn too: the checks count
 # a wrapped description only on the rows of the sandbox's names, and need two rows at least,
@@ -651,12 +650,11 @@ echo "  idle cost: the host used $(( (cpu_after - cpu_before) * 10 )) ms of proc
 record "35 seconds with the pane open"
 check "pane open: two questions two hours old wake the coordinator for neither" "|0" "$(woken)|$(screen | grep -c 'now due in this tab')"
 press Escape
-tm send-keys -t "$SESSION" '/orchestrator-supervision'
+tm send-keys -t "$SESSION" '/supervision'
 sleep 1
 tm send-keys -t "$SESSION" Enter
 sleep 2
-# One command for both roles, the operator's ruling 229 (« B »): the name that opened the pane closes it.
-check "typed again, the short name closes the pane it opened, and its record goes with it" "0|0" "$(screen | grep -c 'Questions for you')|$([ -f "$SANDBOX/state/pane.json" ] && echo 1 || echo 0)"
+check "typed again, the command closes the pane it opened, and its record goes with it" "0|0" "$(screen | grep -c 'Questions for you')|$([ -f "$SANDBOX/state/pane.json" ] && echo 1 || echo 0)"
 wait_for 'now due in this tab' 40
 wait_woken 10
 record "the pane closed"
@@ -664,12 +662,12 @@ check "pane closed: the coordinator is woken at once for every open question" "1
 press Escape
 asked s-alpha-q4 alpha "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "the tag" "The release is merged." "Tag the release while the pane is closed?" '["tag it", "wait"]' "" "" "the tag"
 sleep 1
-tm send-keys -t "$SESSION" '/orchestrator:supervision'
+tm send-keys -t "$SESSION" '/supervision'
 sleep 1
 tm send-keys -t "$SESSION" Enter
 wait_for 'Questions for you' 15
 record "the pane open again"
-check "reopened by the file's own prefixed name, the pane draws every pending question, those presented in the tab included" "1|1|open,open" "$(pane | grep -c '^Questions for you — 3 pending')|$(flat | grep -c 'Merge the release branch now?')|$(statuses)"
+check "reopened by the command, the pane draws every pending question, those presented in the tab included" "1|1|open,open" "$(pane | grep -c '^Questions for you — 3 pending')|$(flat | grep -c 'Merge the release branch now?')|$(statuses)"
 
 # The operator's report of 2026-11-21: a coordinator that took over, its predecessor's pane gone
 # with its tab and none opened in its own, one question open, was not woken for twenty minutes.
@@ -691,14 +689,14 @@ press Escape
 
 echo "== the short names as project commands (160x50)"
 start 50
-check "the copy the writer marked opened the pane, its marker read" "1|1" "$(pane | grep -c '^Questions for you')|$(grep -cx 'installed-by: claude-orchestrator' "$COMMANDS/orchestrator-supervision.md")"
+check "the command opened the pane, its questions tab beside it, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE 'Questions +Sessions')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
 press Escape
-tm send-keys -t "$SESSION" '/orchestrator-supervision'
+tm send-keys -t "$SESSION" '/supervision'
 sleep 1
 tm send-keys -t "$SESSION" Enter
 sleep 2
 record "the pane toggled closed"
-check "typed again, the project command closes the pane" "0|1" "$(screen | grep -c 'Questions for you')|$(screen | grep -c 'Supervision pane closed.')"
+check "typed again, the command closes the pane" "0|1" "$(screen | grep -c 'Questions for you')|$(screen | grep -c 'Supervision pane closed.')"
 check "after /orc, one name per row and one row per description" "rows|0|0" "$(typeahead '/orc')"
 check "after /coordinator, one name per row and one row per description" "rows|0|0" "$(typeahead '/coordinator')"
 
