@@ -2973,8 +2973,10 @@ const observedRuns: Array<{ line: string; cwd: string; ok: boolean; ended: boole
 // A command line that starts in another directory: `cd <absolute path> && …`. The `;` form is not read: when its `cd`
 // fails, the command runs in the old directory and its exit code still reads as a pass.
 const CD_FIRST = /^\s*cd\s+(\/[^\s;&|]+)\s*&&\s*/
-// `set -o pipefail; <cmd> 2>&1 | tail -n <N>`: pipefail keeps <cmd>'s exit code as the line's, so the line observes <cmd>.
-const PIPEFAIL_TAIL = /^set\s+-o\s+pipefail\s*;\s*(\S.*?)\s+2>&1\s*\|\s*tail\s+-n\s*\d+\s*$/s
+// `set -o pipefail; <cmd> 2>&1 | tail -[n ]<N>`: pipefail keeps <cmd>'s exit code as the line's, so the line observes <cmd>.
+const PIPEFAIL_TAIL = /^set\s+-o\s+pipefail\s*;\s*(\S.*?)\s+2>&1\s*\|\s*tail\s+-(?:n\s*)?\d+\s*$/s
+// `N>&M`, as a word: its `&` copies a descriptor, and chains nothing.
+const FD_COPY = /(?<!\S)\d+>&\d+(?![^\s;|&])/g
 const commandOf = (line: string): string => PIPEFAIL_TAIL.exec(line.trim())?.[1] ?? line
 
 // A Bash call, kept with the directory it ran in, whether it ran to its end, succeeded, and when it started. A line
@@ -2989,7 +2991,7 @@ async function noteRun($: Mod, line: string, started: number, result: unknown, e
     // pipefail off and the command in the wrong directory, and the exit code is the tail's.
     const command = cd ? line.slice(cd[0].length) : commandOf(line)
     // A backslash, or a quote left unbalanced once its pairs are removed, may hide a separator from this reading: not alone.
-    const bare = command.replace(/'[^']*'|"[^"]*"/g, '')
+    const bare = command.replace(/'[^']*'|"[^"]*"/g, '').replace(FD_COPY, '')
     // Only a plain command word first, after any leading `NAME=value`: `!`, `coproc`, `time`, `exec` and the like change
     // what the exit code is. An assignment alone, with no command after it, leaves no word: not alone.
     const trimmed = command.trim()
