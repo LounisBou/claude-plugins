@@ -176,20 +176,37 @@ function namesMerged(ref: string, merged: { repo: string | null; pr: number }): 
   return where.includes('/') ? where === merged.repo : where === merged.repo.split('/')[1]
 }
 
-// The open rows of a record's text that wait on the merged pull request: their blocker or their
-// note names it, each with the agent its `agent` field names. A row the operator deferred has no agent to tell.
-export function waitingRows(text: string, merged: { repo: string | null; pr: number }): { id: number; label: string; agent: string | null }[] {
-  const found: { id: number; label: string; agent: string | null }[] = []
-  for (const line of text.split('\n')) {
+// The open dispatch rows of a record's text, those the operator deferred left out.
+function openRows(text: string): Record<string, unknown>[] {
+  return text.split('\n').flatMap(line => {
     let row: unknown
     try {
       row = JSON.parse(line)
     } catch {
-      continue
+      return []
     }
-    if (typeof row !== 'object' || row === null || isLedgerMarked(row)) continue
-    const { id, label, state, blocker, note, deferred, agent: held } = row as Record<string, unknown>
-    if (typeof id !== 'number' || state !== 'open' || (typeof deferred === 'string' && deferred.trim() !== '')) continue
+    if (typeof row !== 'object' || row === null || isLedgerMarked(row)) return []
+    const { id, state, deferred } = row as Record<string, unknown>
+    return typeof id !== 'number' || state !== 'open' || (typeof deferred === 'string' && deferred.trim() !== '') ? [] : [row as Record<string, unknown>]
+  })
+}
+
+// Whether an open row of a record's text holds the pull request: its blocker, note, `prs` or `surface` names it, or its
+// agent is one of `agents`, those that worked its line (a row's `prs` is written only once it is read).
+export function holdsPr(text: string, merged: { repo: string | null; pr: number }, agents: readonly string[]): boolean {
+  return openRows(text).some(({ blocker, note, prs, surface, agent }) => {
+    const named = [blocker, note, (surface as { pr?: unknown } | undefined)?.pr, ...(Array.isArray(prs) ? prs.map(one => (one as { pr?: unknown } | null)?.pr) : [])]
+    return prRefsOf(named.filter((part): part is string => typeof part === 'string').join(' ')).some(ref => namesMerged(ref, merged))
+      || (typeof agent === 'string' && agents.includes(agent.replace(REFERENCED, '').trim()))
+  })
+}
+
+// The open rows of a record's text that wait on the merged pull request: their blocker or their
+// note names it, each with the agent its `agent` field names. A row the operator deferred has no agent to tell.
+export function waitingRows(text: string, merged: { repo: string | null; pr: number }): { id: number; label: string; agent: string | null }[] {
+  const found: { id: number; label: string; agent: string | null }[] = []
+  for (const row of openRows(text)) {
+    const { id, label, blocker, note, agent: held } = row as Record<string, unknown> & { id: number }
     const said = [blocker, note].filter((part): part is string => typeof part === 'string').join(' ')
     if (!prRefsOf(said).some(ref => namesMerged(ref, merged))) continue
     const agent = typeof held === 'string' && held.trim() !== '' ? held.trim() : null
@@ -774,16 +791,18 @@ export function anomalyLine(u: Unattended): string {
  * once the wake is delivered, reads the facts again and closes those agents (one left open is told at the next tick),
  * then archives the ended lines, but those whose agent's close waits; `watching`, whether a
  * line is still open, a close waits or a reader wants the file: the tick keeps it current while one holds; `moved`, whether the session's row
- * took new pull requests from this reading, which the deck and the remote row are then told (guards.ts).
+ * took new pull requests from this reading, which the deck and the remote row are then told (guards.ts); `quiet`, those of
+ * the lines that ask nothing of the session: an end with nothing to say of it, on a pull request no open row holds.
  * A reading that failed tells nothing and keeps watching.
  */
-export async function prWake($: Held, told: Set<string>, now: number = Date.now()): Promise<{ lines: string[]; ended: number; watching: boolean; moved: boolean; settle: () => Promise<void> }> {
+export async function prWake($: Held, told: Set<string>, now: number = Date.now()): Promise<{ lines: string[]; quiet: string[]; ended: number; watching: boolean; moved: boolean; settle: () => Promise<void> }> {
   const reading = await boundedReading($, await $.session.id(), now)
-  if (reading === null) return { lines: [], ended: 0, watching: true, moved: false, settle: async () => undefined }
+  if (reading === null) return { lines: [], quiet: [], ended: 0, watching: true, moved: false, settle: async () => undefined }
   const records = await realRecords($, reading.records)
   // The row's pull requests follow the forge between turn ends: a session waiting on the operator's merge takes no turn.
   const moved = await republish($, await $.session.id(), reading).catch(async err => { await logLine($, 'ledger', `row not republished: ${messageOf(err)}`); return false })
   const lines: string[] = []
+  const quiet: string[] = []
   // A close that failed after the wake that said it: told now.
   for (const key of [...told].filter(key => key.startsWith('owed '))) {
     told.delete(key)
@@ -1002,7 +1021,9 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     }
     // The bare line tells a session nothing of a merge it made itself through pr-merge: left out, the agent and relay lines stay.
     const own = mergedHere.delete(mergeKey(session, repo, pr)) && ended.state === 'MERGED'
-    lines.push(...said.length === 0 && first && !own ? [`[module] ${pk} ${what}.`] : said)
+    const bare = said.length === 0 && first && !own ? `[module] ${pk} ${what}.` : null
+    lines.push(...bare === null ? said : [bare])
+    if (bare !== null && !reading.records.some(record => holdsPr(record.text, { repo: repo.toLowerCase(), pr }, everyAgentOf(ended.line)))) quiet.push(bare)
     const relay = first ? mergeRelayLine({ repo, pr }, waitingOn(ended), reading.listed === true ? reading.live : undefined) : null
     if (relay !== null) lines.push(relay)
   }
@@ -1156,5 +1177,5 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       }
     }
   }
-  return { lines, ended: reading.ended.length, watching: reading.kept.length > 0 || reading.wanted || waiting.size > 0 || closes.size > 0 || backstop || hasOwed(session), moved, settle }
+  return { lines, quiet, ended: reading.ended.length, watching: reading.kept.length > 0 || reading.wanted || waiting.size > 0 || closes.size > 0 || backstop || hasOwed(session), moved, settle }
 }

@@ -352,3 +352,16 @@ test("the coordinator's line names the biggest processes and their session, at t
   expect(prompts).toHaveLength(2)
   for (const line of prompts) expect(line).toContain('80 node 2.0 GiB, session « Orch: Acme »')
 })
+
+// A coordinator at rest over an hour has lost its cache: the line waits for its next prompt, the push does not.
+test('a coordinator at rest over an hour is submitted nothing: the last state stands for its next prompt; under an hour it is woken', async () => {
+  for (const [rest, submitted] of [[2 * 3600_000, 0], [600_000, 1]] as const) {
+    const { files, pushes, prompts, memory, readings } = world()
+    files.set('/mod/store/sessions/s-me', JSON.stringify({ role: 'coordinator', name: 'Coord: x', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(), pid: '71' }))
+    files.set('/cfg/sessions/71.json', JSON.stringify({ sessionId: 's-me', status: 'idle', statusUpdatedAt: NOW - rest }))
+    await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
+    expect([pushes.length, prompts.length]).toEqual([1, submitted])
+    if (submitted === 0) expect(memory.held).toContain('memory critical')
+    else expect(memory.held).toBeNull()
+  }
+})

@@ -3431,6 +3431,17 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
     : { row, name: row?.name ?? null, pid: row?.pid ?? null, tty: row?.tty ?? null, late: walked.late }
 }
 
+// A session at rest this long has lost its prompt cache, and a turn rewrites it whole: a line that asks nothing of it
+// waits for its next prompt. Read in its own host record: not in a turn, its status unchanged since.
+export const COLD_MS = 60 * 60_000
+
+export async function atRestPastCache($: Host<'env' | 'fs'>, sessionId: string, now: number): Promise<boolean> {
+  const read = async (path: string) => String(await $.fs.read(path).catch(() => ''))
+  const pid = parseSessionRow(await read(`${await storeOf($)}/${sessionKey(sessionId)}`))?.pid
+  const record = pid ? hostRecordOf(await read(`${await configDir($)}/sessions/${pid}.json`)) : null
+  return record?.since !== undefined && record.status !== 'busy' && now - record.since > COLD_MS
+}
+
 // A turn's end, read and reported. The role comes from the session's row (the measure's
 // walk named it), else from a walk of its own. An orchestrator's closing proposal goes to the
 // coordinator: an entry of its round when it runs on this machine, else a file left for the pull

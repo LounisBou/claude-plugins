@@ -4,7 +4,8 @@
 // operator's push (`decide`), a rise said at its first reading, a fall only once it has held three readings, and a
 // state said again no sooner than 30 minutes. The push says a state again while it holds, the line only a change. The
 // push goes first, by whichever session of the machine reads first, and is given back when the host did not send it;
-// the line, the coordinator's alone, is submitted without waiting on the session to be idle.
+// the line, the coordinator's alone, is submitted without waiting on the session to be idle, and kept for its next
+// prompt when it has been at rest past its cache.
 // At each reading over a limit, said or not, the growing orphans of a session's working directory are ended
 // (`endOrphans`): one line in the module's log each, and a clause in the line and the push that reading sends.
 import { roleOf } from '../core/names.ts'
@@ -12,7 +13,7 @@ import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, targetsText, type Probe, type State } from './mem-watch.ts'
 import { configDir, logLine, moduleDir, storeIo } from './module-io.ts'
-import { sessionNameOf } from './supervision.ts'
+import { atRestPastCache, sessionNameOf } from './supervision.ts'
 
 /** About a minute; not 60 s exactly, the period of the module's other timers, which their tests pick by it. */
 export const MEM_TICK_MS = 59_000
@@ -33,7 +34,7 @@ export const NOTHING_TOLD: Told = { state: 'calm', at: 0, below: 0, pending: nul
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Machine = { push: Told; loggedAt: number; refusedSeen: string }
 /** `lines`: how many lines this session submitted, so a drop answered late knows whether a later line was said. */
-export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null; lines: number; coordinator: boolean }
+export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null; lines: number; coordinator: boolean; held?: string | null }
 
 /*
  * What is said of a reading in `seen`: a rise above the state last said at once, a fall once three readings of the
@@ -174,7 +175,12 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
       await logLine($, 'mem-watch', `no push, tried again at the next reading: ${failed}: ${text}`)
     }
   }
-  if (own.say && memory.coordinator) submitLine($, memory, previous, `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`)
+  if (!own.say || !memory.coordinator) return
+  const line = `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`
+  // A later state replaces the one kept: the state it names no longer holds.
+  const rested = await atRestPastCache($, await $.session.id(), now)
+  memory.held = rested ? line : null
+  if (!rested) submitLine($, memory, previous, line)
 }
 
 function arm($: Held, memory: Memory, sessionId: string): void {
@@ -206,6 +212,15 @@ export function register(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     await armSupervisor($, memory)
     return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'mem-watch', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+  on('prompt.submit', {}, async (_$, e, next) => {
+    const held = memory.held
+    if (!held) return next(e)
+    memory.held = null
+    return next({ ...e, context: [...(e.context ?? []), held] })
   }).catch(async ($, e, next) => {
     await logLine($, 'mem-watch', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)

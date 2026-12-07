@@ -35,7 +35,7 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -111,6 +111,11 @@ export function versionAnnouncement(newer: Pick<Newer, 'own' | 'installed'>): st
 // Where the directory of the module's copy a session runs is kept, written at its start, a reload's too.
 async function copyPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
   return `${await moduleDir($)}/store/copies/${sessionKey(sessionId)}`
+}
+
+// The tick's lines kept for a session's next prompt (atRestPastCache).
+async function newsPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
+  return `${await moduleDir($)}/store/news/${sessionKey(sessionId)}`
 }
 
 /** Where a session's last asked reload is kept (gauge-core.ts, `parseReload`): the status line reads it too. */
@@ -358,6 +363,12 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
     const answer = () => next(blocks.length === 0 ? e : { ...e, context: blocks.reduce<readonly string[]>(joinContext, e.context ?? []) })
     try {
       const sessionId = await $.session.id()
+      const kept = await newsPath($, sessionId)
+      const news = String(await $.fs.read(kept).catch(() => '')).trim()
+      if (news !== '') {
+        blocks.push(news)
+        await writeAtomic($, kept, '')
+      }
       if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null, past: false }
       if (tick.memo.transcript === null) {
         // A miss is looked up again: a young session's transcript appears with
@@ -919,7 +930,9 @@ function armTick($: Ticking, memory: TickMemory, delay: number): void {
  * One tick: the busy agents' host records read when their bound is due, a line each for those past a
  * bound not told yet; the pull requests read in the machine's file while watched, a line each for one
  * merged, closed or entering the anomaly. The lines go as one wake, then the ended pull requests'
- * lines are archived and the timer armed again at the next bound or interval. A session in a turn of
+ * lines are archived and the timer armed again at the next bound or interval. Lines that all ask
+ * nothing (prWake's `quiet`) are not woken for in a session at rest past its cache: kept for its next
+ * prompt, or for the next wake. A session in a turn of
  * its own is read again a minute later, its wake kept for the turn's end; a wake the host drops or
  * refuses is told nothing: what it told is restored and tried again a minute later.
  */
@@ -951,10 +964,12 @@ async function moduleTick($: Ticking, memory: TickMemory, timer: unknown): Promi
       memory.busyAt = busy.next
     }
     let settle = async (): Promise<void> => undefined
+    let quiet: readonly string[] = []
     if (memory.watch) {
       await recallTold($, memory, was.anomalies)
       const prs = await prWake($, memory.anomalies, now)
       lines.push(...prs.lines)
+      quiet = prs.quiet
       memory.watch = prs.watching
       settle = prs.settle
       // The row took new pull requests while no turn ended: the deck and the remote coordinator's row say them now.
@@ -962,8 +977,15 @@ async function moduleTick($: Ticking, memory: TickMemory, timer: unknown): Promi
       await logLine($, 'guards', `module tick: ${prs.ended} ended, ${prs.lines.length} lines, watching ${prs.watching}`)
     } else await logLine($, 'guards', 'module tick: pull requests not watched')
     if (lines.length > 0) {
-      const taken: unknown = await $.prompt.submit({ text: lines.join('\n') })
-      if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
+      const kept = await newsPath($, session)
+      const held = String(await $.fs.read(kept).catch(() => '')).split('\n').filter(line => line !== '')
+      const said = [...held, ...lines].join('\n')
+      if (lines.every(line => quiet.includes(line)) && await atRestPastCache($, session, now)) await writeAtomic($, kept, said)
+      else {
+        const taken: unknown = await $.prompt.submit({ text: said })
+        if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
+        if (held.length > 0) await writeAtomic($, kept, '')
+      }
     }
     await settle()
     await keepTold($, memory)
