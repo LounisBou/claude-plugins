@@ -595,6 +595,19 @@ test('a view whose link is lost keeps its tab, which connects again: its waiting
   expect(kills(fx.runs)).toEqual([['kill', '-TERM', '700', '701']])
 })
 
+// A relay between a tab's shell and its ssh runs the ssh on a terminal of its own.
+test("a view whose ssh runs on another terminal is its tab's by descent: one view, nothing closed", async () => {
+  const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
+  const fx = fake({ live: [
+    `600 ttys050 1 /bin/sh ${path}`,
+    `601 ttys050 600 /usr/bin/python3 ${STATE}/views/relay.py ${viewArgv('izno', SOCKET).join(' ')}`,
+    `602 ttys099 601 ${viewArgv('izno', SOCKET).join(' ')}`,
+  ] })
+  await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
+  expect([checks(fx.runs), opens(fx.runs), kills(fx.runs)]).toEqual([[], [], []])
+  expect(fx.runs.find(argv => argv[0] === 'ps')).toContain('pid=,tty=,ppid=,command=')
+})
+
 test('a machine out of reach opens nothing, and is tried again after its bound', async () => {
   const fx = fake({ unreachable: new Set(['izno']) })
   const memory: ViewsMemory = newViewsMemory()
@@ -724,11 +737,11 @@ test('the view opens as a tab of the window holding the local home tabs, the sho
   expect(script).not.toContain('create window')
 })
 
-// A view and a home tab are read by the column before the command: ps is asked for the terminal.
-test('both readings of the process table ask ps for each process\'s pid, terminal and command', async () => {
+// A view and a home tab are read by the columns before the command: ps is asked for the terminal and the parent.
+test('both readings of the process table ask ps for each process\'s pid, terminal, parent and command', async () => {
   const fx = fake()
   await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
-  const read = ['ps', '-axww', '-o', 'pid=,tty=,command=']
+  const read = ['ps', '-axww', '-o', 'pid=,tty=,ppid=,command=']
   expect(fx.runs.filter(argv => argv[0] === 'ps')).toEqual([read, read])
 })
 
