@@ -4,8 +4,8 @@
 // operator's push (`decide`), a rise said at its first reading, a fall only once it has held three readings, and a
 // state said again no sooner than 30 minutes. The push says a state again while it holds, the line only a change. The
 // push goes first, by whichever session of the machine reads first, and is given back when the host did not send it;
-// the line, the coordinator's alone, is submitted without waiting on the session to be idle, and kept for its next
-// prompt when it has been at rest past its cache.
+// the line, the coordinator's alone, is submitted without waiting on the session to be idle; but a refusal, it is kept
+// for its next prompt when the session has been at rest past its cache.
 // At each reading over a limit, said or not, the growing orphans of a session's working directory are ended
 // (`endOrphans`): one line in the module's log each, and a clause in the line and the push that reading sends.
 import { roleOf } from '../core/names.ts'
@@ -191,7 +191,8 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   if (!own.say || !memory.coordinator) return
   const line = `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`
   // A later state replaces the one kept: the state it names no longer holds.
-  const rested = await atRestPastCache($, await $.session.id(), now)
+  // A refusal wakes a coordinator at rest too: no orchestrator is told, and a test a live worker runs is stopped by nobody else.
+  const rested = state !== 'refuse' && await atRestPastCache($, await $.session.id(), now)
   // One that cannot be kept is submitted.
   if (rested && await writeAtomic($, kept, JSON.stringify({ state, line })).then(() => true, () => false)) return
   await writeAtomic($, kept, '').catch(err => logLine($, 'mem-watch', messageOf(err)))

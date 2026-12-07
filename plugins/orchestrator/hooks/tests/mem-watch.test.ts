@@ -375,16 +375,19 @@ const nextPrompt = async (dollar: unknown): Promise<readonly string[]> => {
   return (await hooks.get('prompt.submit')!(dollar, { text: 'go' }, async (e: unknown) => e)).context ?? []
 }
 
-// A coordinator at rest over an hour has lost its cache: the line waits for its next prompt, the push does not.
-test('a coordinator at rest over an hour is submitted nothing: the last state stands for its next prompt; under an hour it is woken', async () => {
-  for (const [rest, submitted] of [[2 * 3600_000, 0], [600_000, 1]] as const) {
+// A coordinator at rest over an hour has lost its cache: the line waits for its next prompt, the push does not. A
+// refusal wakes it all the same: nobody else is told of it.
+test('a coordinator at rest over an hour is submitted a refusal, never an alert, which stands for its next prompt; under an hour it is woken', async () => {
+  for (const [rest, level, swapGib, submitted, head] of [
+    [2 * 3600_000, 4, 0, 1, 'memory critical'], [2 * 3600_000, 1, 9, 0, 'memory alert'], [600_000, 1, 9, 1, 'memory alert'],
+  ] as const) {
     const { dollar, files, pushes, prompts, readings } = world()
     atRest(files, rest)
-    await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
+    await readings(1, NOW, () => ({ level, swapGib }))
     expect([pushes.length, prompts.length]).toEqual([1, submitted])
     const said = await nextPrompt(dollar)
     expect(said).toHaveLength(1 - submitted)
-    if (submitted === 0) expect(said[0]).toContain('memory critical')
+    expect([...prompts, ...said].join()).toContain(head)
   }
 })
 
