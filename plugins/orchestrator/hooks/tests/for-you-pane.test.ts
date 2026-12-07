@@ -124,7 +124,7 @@ test('the tab lists the dialogs, the questions, the merges and the trials that w
     'Questions à trancher (3)', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject',
     'Fusions à valider (2)', 'api#7 · Ready', '50 min', 'api#11 · his look at the migration', 'bloque : the release, on api#11',
     'Essais demandés (1)', 'try the export', 'bloque : why try the export', '(2 j)', 'onglet Audit: billing',
-    'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'box-2 : non portés jusqu',
+    'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'non portés jusqu’ici : box-2',
   ]) expect(screen).toContain(said)
   for (const unsaid of ['api#8', 'api#9', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen).not.toContain(unsaid)
 

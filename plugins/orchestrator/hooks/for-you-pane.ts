@@ -165,7 +165,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: ForYou, n
       // With a source not read, an empty list says nothing about what waits.
       ...(groups.length === 0 && found.unread.length === 0 ? [text('Rien n’attend que vous.')] : groups),
       ...found.unread.map(line => text(line, { color: 'error' })),
-      ...(found.machines.length === 0 ? [] : [text(`Fusions et essais de ${found.machines.join(', ')} : non portés jusqu’ici.`, { dimColor: true })]),
+      ...(found.machines.length === 0 ? [] : [text(`Fusions et essais non portés jusqu’ici : ${found.machines.join(', ')}.`, { dimColor: true })]),
     ],
   })
 }
