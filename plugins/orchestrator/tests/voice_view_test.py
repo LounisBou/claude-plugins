@@ -338,6 +338,14 @@ class Rules(unittest.TestCase):
         keys.feed(b"A", 1.1)
         self.assertEqual(keys.done(1.2), [("remote", b"\x1b[A")])
 
+    def test_typing_after_the_escape_that_cancels_is_never_swallowed(self):
+        # Key by key, then in one read: each could begin as a report does.
+        for reads in ([bytes([c]) for c in b"Please"], [b"[", b"x", b"]"], [b"]", b"a"], [b"[OK]"]):
+            keys = self.dictating()
+            keys.feed(b"\x1b", 2.0)
+            got = [action for i, read in enumerate(reads) for action in keys.feed(read, 2.05 + 0.05 * i)]
+            self.assertEqual(got, [("remote", read) for read in reads])
+
     def test_a_paste_during_a_dictation_overtakes_no_key_set_aside(self):
         keys = self.keys()
         keys.feed(b" ", 1.0)

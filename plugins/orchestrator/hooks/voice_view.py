@@ -159,12 +159,14 @@ class Keys:
             return chunk
         seen = start + chunk
         report = REPORT.match(seen)
+        if taken:  # after the Escape key only a report's end goes, whole in this read: typing wins
+            return seen[report.end():] if report and seen[report.end():][:1] in (b"", b"\x1b") else chunk
         if report:
             return seen[report.end():]
         if PARTIAL.fullmatch(seen):
-            self.cut = (seen, taken, now + REPORT_REST)
+            self.cut = (seen, False, now + REPORT_REST)
             return b""
-        return chunk if taken else seen  # no report after all: its start was a key's
+        return seen  # no report after all: its start was a key's
 
     def typed(self, chunk, now):
         if self.pasting or PASTE_START in chunk:
