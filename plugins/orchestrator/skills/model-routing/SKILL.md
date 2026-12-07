@@ -123,7 +123,7 @@ dispatch-record.sh cost <record> <id> --session <session id>         # by hand, 
 dispatch-record.sh summary <record>
 ```
 
-`review` records the head it read, and `--norms` only when a norms check ran (`tool`) or the project ships none (`none`). `fixed` records the correction round (rounds: `review-thresholds.md`, « Thresholds a verdict never crosses ») at the head its reader verified; with no review on the row, or a second time, it replaces the recorded correction and warns. `ready` is the pre-check of what the github ready gate does not read, the surface and the screenshots' audit, never the ready. The launcher's `close` and `rotate` write each worker's measured cost on its brief's row; a model with no price marks the row `cost_incomplete`.
+`review` records the head it read, and `--norms` only when a norms check ran (`tool`) or the project ships none (`none`). `fixed` records the correction round (rounds: `review-thresholds.md`, « Thresholds a verdict never crosses ») at the head its reader verified; with no review on the row, or at another head, it replaces the recorded correction and warns. `ready` is the pre-check of what the github ready gate does not read, the surface and the screenshots' audit, never the ready. The launcher's `close` and `rotate` write each worker's measured cost on its brief's row; a model with no price marks the row `cost_incomplete`.
 
 The summary groups rows by class and pair, with `cost_avg=<usd>` over the closed rows whose cost is complete, and prints `frozen=<class>` and `promote=<class> <pair>` for the explorations above.
 

@@ -147,10 +147,10 @@ function recordHead(gate: string): string | null {
   return /^\/.*\/([0-9a-f]{40})\/[^/]+\.json$/.exec(gate.split('\n')[0] ?? '')?.[1] ?? null
 }
 
-// Level 1 written into the row, at the head the gate's record was just written at: a checkout removed
-// since (a closed review session's) loses no row. A record line that names no head leaves the checkout's.
-// The record script's line, or why not.
-async function writeRow($: Held, input: Record<string, unknown>, target: RowTarget, call: Record<string, unknown>, gate: string): Promise<{ line: string; ok: boolean }> {
+// Level 1 written into the row, or `fixed` at a correction head, which no review round read, at the head the
+// gate's record was just written at: a checkout removed since (a closed review session's) loses no row. A record
+// line that names no head leaves the checkout's. The record script's line, or why not.
+async function writeRow($: Held, input: Record<string, unknown>, target: RowTarget, call: Record<string, unknown>, gate: string, sub: 'verdict' | 'fixed'): Promise<{ line: string; ok: boolean }> {
   let sha = recordHead(gate) ?? ''
   if (sha === '') {
     const dir = text(input['dir'])
@@ -169,14 +169,18 @@ async function writeRow($: Held, input: Record<string, unknown>, target: RowTarg
   const env: Record<string, string> = { CLAUDE_CODE_SESSION_ID: await $.session.id() }
   for (const [key, value] of Object.entries(read)) if (value !== undefined) env[key] = value
   const argv = [
-    'bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'verdict', target.record, String(target.row),
-    '--head', sha, '--result', text(input['verdict']), '--words', wordsOf(input), ...(target.findings ? ['--findings', target.findings] : []),
-    // This verdict is the review of that head: the row needs no `review` first.
-    '--reviewed',
+    'bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, sub, target.record, String(target.row), '--head', sha,
+    ...(sub === 'fixed' ? [] : [
+      '--result', text(input['verdict']), '--words', wordsOf(input), ...(target.findings ? ['--findings', target.findings] : []),
+      // This verdict is the review of that head: the row needs no `review` first.
+      '--reviewed',
+    ]),
   ]
   const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS })
   // A warning of a write that succeeded (a row no review touched) rides the line.
-  const said = [run.stdout.trim(), run.stderr.trim()].filter(Boolean).join('\n')
+  // `fixed` writes without a word: its row line is made here, in the form rowWords reads.
+  const out = run.stdout.trim() || (sub === 'fixed' && run.exitCode === 0 ? `row ${target.row}: fixed — ${sha.slice(0, 7)}` : '')
+  const said = [out, run.stderr.trim()].filter(Boolean).join('\n')
   if (run.exitCode !== 0) return { line: said || `dispatch-record.sh exited ${run.exitCode}`, ok: false }
   await writeFacts($, input, target, call, sha, env).catch((err: unknown) => logLine($, 'review', `yield data of row ${target.row} not written: ${messageOf(err)}`))
   return { line: said, ok: true }
@@ -329,23 +333,23 @@ export function withIndexIds(findings: readonly Decided[], index: string | null)
   })
 }
 
-// Why an orchestrator's verdict is refused before anything is written, or null: no review session read what it would
+// Why an orchestrator's verdict is refused before anything is written: no review session read what it would
 // judge. Another session's pass or fail for the pull request at the checkout's head admits it, as does its fail at an
-// ancestor (a correction head, which no review session reads). A checkout that does not read is github's to refuse.
-async function unreviewed($: Held, call: Record<string, unknown>): Promise<string | null> {
+// ancestor (`correction`: a correction head, which no review session reads). A checkout that does not read is github's to refuse.
+async function unreviewed($: Held, call: Record<string, unknown>): Promise<{ refusal?: string; correction?: boolean }> {
   const dir = text(call['dir'])
   const run = await $.process.run(['git', 'rev-list', `--max-count=${ANCESTORS}`, 'HEAD'], { ...(dir ? { cwd: dir } : {}), timeoutMs: ROW_RUN_MS }).catch(() => null)
   const [head = '', ...earlier] = run?.exitCode === 0 ? run.stdout.split('\n').filter(Boolean) : []
-  if (head === '') return null
+  if (head === '') return {}
   const repo = text(call['repo']) || await repositoryOf($, '', dir || await $.session.cwd())
-  if (repo === null) return null
+  if (repo === null) return {}
   const me = await $.session.id()
   const records = `${await prRecordsRoot($, await configDir($))}/${repo.toLowerCase()}`
   const posted = async (sha: string, results: readonly string[]): Promise<boolean> =>
     (await reviewsIn($, `${records}/${sha}`)).some(r => r.pr === call['pr'] && r.session !== me && results.includes(r.result))
-  if (await posted(head, ['pass', 'fail'])) return null
-  for (const sha of earlier) if (await posted(sha, ['fail'])) return null
-  return `No review session has posted a verdict at ${head.slice(0, 7)} of ${repo}#${String(call['pr'])}, nor a fail at an earlier head of it: nothing written, no round counted. In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.`
+  if (await posted(head, ['pass', 'fail'])) return {}
+  for (const sha of earlier) if (await posted(sha, ['fail'])) return { correction: true }
+  return { refusal: `No review session has posted a verdict at ${head.slice(0, 7)} of ${repo}#${String(call['pr'])}, nor a fail at an earlier head of it: nothing written, no round counted. In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.` }
 }
 
 // The record tool's answer as the tool's own: its text, an error when it refused or failed.
@@ -452,10 +456,8 @@ export function register(on: On<Held>): void {
       if (repo === null) return { result: `the repository of ${call['dir']} is not known (no origin): give repo`, isError: true }
       call['repo'] = repo
     }
-    if (orchestrator && 'result' in call) {
-      const refusal = await unreviewed($, call)
-      if (refusal !== null) return { result: refusal, isError: true }
-    }
+    const { refusal, correction = false } = orchestrator && 'result' in call ? await unreviewed($, call) : {}
+    if (refusal !== undefined) return { result: refusal, isError: true }
     const written = answerOf(await $.tool.call(call))
     if (written.isError !== true && 'plan' in call) {
       await notePlan($, call, text(e['cwd']) || undefined).catch((err: unknown) => logLine($, 'review', `plan of ${String(call['pr'])} not noted: ${messageOf(err)}`))
@@ -470,17 +472,24 @@ export function register(on: On<Held>): void {
       .split(`orchestrator, ${sent}`).join(`orchestrator, ${ECHOED_DETAIL}`) } : written
     // A review session's verdict counts no round: no dispatch record is its own.
     if (!orchestrator) return { result: answerLines(answer.result, '', null) }
-    const counted = await countRound($, { pr: Number(call['pr']), repo: text(call['repo']), ...(typeof call['dir'] === 'string' ? { dir: call['dir'] } : {}), ...(typeof e['cwd'] === 'string' ? { cwd: e['cwd'] } : {}), ...(target === null ? {} : { at: { record: target.record, row: target.row } }) })
+    // A correction head is no review round: its row takes `fixed`, which counts it, so nothing is counted here.
+    const counted = correction ? '' : await countRound($, { pr: Number(call['pr']), repo: text(call['repo']), ...(typeof call['dir'] === 'string' ? { dir: call['dir'] } : {}), ...(typeof e['cwd'] === 'string' ? { cwd: e['cwd'] } : {}), ...(target === null ? {} : { at: { record: target.record, row: target.row } }) })
     // The round's review session is closed by the module once its turn ends (review-close.ts): the line says it, last.
     const closing = await closeLine($, e, call, counted, target)
     const said = (answer: string): { result: string } => ({ result: closing === null ? answer : `${answer}\n${closing}` })
-    if (target === null) return said(answerLines(answer.result, counted, null))
+    const alone = (line: string) => said(`${answerLines(answer.result, counted, null)}\n${line}`)
+    // A fail there leaves the correction unverified: the gate's record holds it closed, the row takes nothing.
+    if (correction && call['result'] === 'fail') {
+      return alone(`${target === null ? 'no' : `row ${target.row} left as it is, no`} round counted: correct, then call this tool again at the new head.`)
+    }
+    if (target === null) return correction ? alone('no round counted: dispatch-record.sh fixed on the row counts it.') : said(answerLines(answer.result, counted, null))
+    const sub = correction ? 'fixed' : 'verdict'
     // Level 1 after the count, so its rounds include this one. The gate's record is written: a row that
     // fails is a warning on a success, never an error, so the audit trail keeps the verdict
     // (audit-events.ts answerText) and nobody writes the record twice.
-    const row = await writeRow($, e, target, call, written.result).catch((err: unknown) => ({ line: messageOf(err), ok: false }))
+    const row = await writeRow($, e, target, call, written.result, sub).catch((err: unknown) => ({ line: messageOf(err), ok: false }))
     if (row.ok) return said(answerLines(answer.result, counted, row.line))
-    return said(`${answerLines(answer.result, counted, null)}\nWARNING: the gate's record is written, the row is not: write it with dispatch-record.sh verdict, never this tool again: ${row.line}`)
+    return said(`${answerLines(answer.result, counted, null)}\nWARNING: the gate's record is written, the row is not: write it with dispatch-record.sh ${sub}, never this tool again: ${row.line}`)
   }).catch(async ($, e, next) => {
     await logLine($, 'review', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return { result: 'the review verdict could not be recorded; the log says why', isError: true }

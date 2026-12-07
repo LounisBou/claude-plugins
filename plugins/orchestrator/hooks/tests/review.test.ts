@@ -607,6 +607,44 @@ test('a warning of a row written comes back with its line', async () => {
     .toEqual({ result: `${WRITTEN} · row 4: fail\n${ROUNDS}\nWARNING: verdict: row 4 has no review recorded: recording the verdict anyway` })
 })
 
+// A correction head: the review session's fail stands at an ancestor, so the record script refuses a verdict at this head.
+function correctionFake(fixed = { exitCode: 0, stdout: '', stderr: '' }) {
+  const fx = rowFake({ exitCode: 1, stdout: '', stderr: 'ERROR: verdict: no review session has posted a pass or a fail at this head\n' }, posted(EARLIER, 'fail'))
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
+    const done = await run(argv, init)
+    if (argv[1] === 'rev-list') return { exitCode: 0, stdout: `${HEAD}\n${EARLIER}\n`, stderr: '' }
+    return argv[2] === 'fixed' ? fixed : done
+  }
+  return fx
+}
+const recordRuns = (fx: ReturnType<typeof rowFake>): string[] => fx.runs.flatMap((r) => (String(r.argv[1]).endsWith('/dispatch-record.sh') ? [String(r.argv[2])] : []))
+
+test('at a correction head, the row takes `fixed`, which counts the round: no verdict is run, the tool counts none', async () => {
+  const fx = correctionFake()
+  const out = await handler()(fx.dollar, { ...PASSED, record: '/b/record.jsonl', row: 4 })
+  expect(out).toEqual({ result: `${WRITTEN} · row 4: fixed` })
+  expect(recordRuns(fx)).toEqual(['fixed', 'facts'])
+  expect(fx.runs.find((r) => r.argv[2] === 'fixed')!.argv.slice(3)).toEqual(['/b/record.jsonl', '4', '--head', HEAD])
+  // What `fixed` says of a head it already holds comes back; one it refuses is a warning that names `fixed`.
+  const again = correctionFake({ exitCode: 0, stdout: 'row 4: already fixed at 0123456, nothing counted\n', stderr: '' })
+  expect(await handler()(again.dollar, { ...PASSED, record: '/b/record.jsonl', row: 4 })).toEqual({ result: `${WRITTEN}\nrow 4: already fixed at 0123456, nothing counted` })
+  const refused = correctionFake({ exitCode: 1, stdout: '', stderr: 'ERROR: fixed: no row with id 4\n' })
+  expect(await handler()(refused.dollar, { ...PASSED, record: '/b/record.jsonl', row: 4 }))
+    .toEqual({ result: `${WRITTEN}\nWARNING: the gate's record is written, the row is not: write it with dispatch-record.sh fixed, never this tool again: ERROR: fixed: no row with id 4` })
+})
+
+test('at a correction head, a fail writes the gate\'s record alone, and without a row the answer says `fixed` counts the round', async () => {
+  const failed = correctionFake()
+  expect(await handler()(failed.dollar, { ...FAILED, record: '/b/record.jsonl', row: 4 }))
+    .toEqual({ result: `${WRITTEN}\nrow 4 left as it is, no round counted: correct, then call this tool again at the new head.` })
+  expect(failed.calls.map((c) => c['result'])).toEqual(['fail'])
+  expect(recordRuns(failed)).toEqual([])
+  const bare = correctionFake()
+  expect(await handler()(bare.dollar, PASSED)).toEqual({ result: `${WRITTEN}\nno round counted: dispatch-record.sh fixed on the row counts it.` })
+  expect(recordRuns(bare)).toEqual([])
+})
+
 // An index with two important findings and one minor, as the review session writes it.
 const INDEX = '1. [important] a.ts:3 — a guard reads no file — 1.md\n2. [minor] b.ts:9 — naming — 2.md\n3. [important] c.ts:1 — no test falls — 3.md\n'
 
