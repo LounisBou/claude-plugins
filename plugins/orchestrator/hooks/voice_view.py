@@ -9,8 +9,9 @@ answers « start »; this Mac then records with a hidden CLI of the host of its 
 started at the first dictation, ended with the last relayed view) until the next Space. The second asks,
 with the text in hand, whether the same pane still shows an empty prompt: on « empty » the text is
 pasted into the view; on « busy », or no answer, it is copied to this Mac's clipboard instead and the
-title says so. The remote receives text, never audio, and a « start » that no typed Space asked for is
-ignored. With no remote relay, or with the `off` file there, every byte passes.
+title says so. Keys set aside during a dictation go to the view only on that « empty », else they are
+dropped; a paste begun during one is dropped. The remote receives text, never audio, and a « start » that
+no typed Space asked for is ignored. With no remote relay, or with the `off` file there, every byte passes.
 
 <config> is JSON: version 1, tmux, cli (the host's), dir (this relay's own), off, socket (the engine's tmux
 server), configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null) and, if not pbcopy, copy.
@@ -122,6 +123,7 @@ class Keys:
         self.stop_at = None
         self.pasting = False
         self.paste_tail = b""
+        self.paste_dropped = False  # begun during a dictation: it would overtake the keys set aside
         self.heard = False  # whether the engine was seen recording
         self.queued = []
 
@@ -129,13 +131,15 @@ class Keys:
         if REPORT.match(chunk):
             return [("remote", chunk)]
         if self.pasting or PASTE_START in chunk:
+            if not self.pasting:
+                self.paste_dropped = self.state != "idle"
             seen = self.paste_tail + chunk  # the end marker may be cut between two reads
             self.pasting = seen.rfind(PASTE_END) <= seen.rfind(PASTE_START)
             self.paste_tail = seen[1 - len(PASTE_END):] if self.pasting else b""
             self.last_key = now
-            return [("remote", chunk)]
+            return [] if self.paste_dropped else [("remote", chunk)]
         if self.state != "idle" and chunk in CANCEL:
-            kept = [] if self.heard else self.queued  # typed with nothing recording: still given
+            kept = self.queued
             self.state, self.stop_at, self.queued = "idle", None, []
             return [("cancel",)] + [("remote", typed) for typed in kept]
         if self.state == "transcribing":
@@ -177,7 +181,7 @@ class Keys:
         """The dictation is over: what was typed meanwhile, as typed."""
         self.state, self.stop_at, queued, self.queued = "idle", None, self.queued, []
         self.last_key = now
-        return [action for chunk in queued for action in self.feed(chunk, now)]
+        return [("remote", chunk) for chunk in queued]
 
 
 class Output:
@@ -546,17 +550,31 @@ def run(config, argv):
             return "not sent, and not kept: %s" % err.strerror
         return "not sent, kept in " + path
 
+    def end(text):
+        """Nothing of a dictation, its text or a key set aside, goes to the view before the remote's word."""
+        nonlocal pending
+        if not text and not keys.queued:
+            keys.done(time.monotonic())
+            return
+        keys.stop()  # keys go on being set aside until the answer
+        pending = (text, time.monotonic() + CHECK_MAX)
+        to_child.extend(CHECK)
+
     def give(empty):
-        """The text into the view where its prompt is still the empty one it started on, else kept."""
+        """Into the view where its prompt is still the empty one it started on. Else the text is kept on
+        this Mac and the keys set aside are dropped."""
         nonlocal pending
         text, pending = pending[0], None
-        untitle()
+        if text:
+            untitle()
+            if empty:
+                enter = b"\r" if submits(text, settings["mode"], settings["auto"]) else b""
+                to_child.extend(PASTE_START + text.encode() + PASTE_END + enter)
+            else:
+                notice(keep(text), KEPT_NOTICE)
+        kept = keys.done(time.monotonic())
         if empty:
-            enter = b"\r" if submits(text, settings["mode"], settings["auto"]) else b""
-            to_child.extend(PASTE_START + text.encode() + PASTE_END + enter)
-        else:
-            notice(keep(text), KEPT_NOTICE)
-        apply(keys.done(time.monotonic()))
+            apply(kept)
 
     def apply(actions):
         nonlocal current, number, notice_until, pending
@@ -578,6 +596,10 @@ def run(config, argv):
                     current.end(cancel=True)
                 current = pending = None
                 untitle()
+                if actions[1:]:  # the keys set aside, which follow a cancel
+                    keys.queued = [typed for _, typed in actions[1:]]
+                    end("")
+                return
 
     reading = child_open = True
     try:
@@ -638,8 +660,8 @@ def run(config, argv):
                         if keys.state == "recording":
                             apply(keys.stop())
                     elif kind == "result" and value:
-                        current, pending = None, (value, now + CHECK_MAX)
-                        to_child.extend(CHECK)
+                        current = None
+                        end(value)
                     else:
                         current = None
                         untitle()
@@ -647,7 +669,7 @@ def run(config, argv):
                             notice(value)
                         elif value is not None:
                             notice("nothing heard")
-                        apply(keys.done(now))
+                        end("")
             apply(keys.tick(now))
             if pending is not None and now >= pending[1]:
                 give(False)
@@ -674,7 +696,7 @@ def run(config, argv):
         if current is not None:
             current.end(cancel=True)
             current.thread.join(2)
-        if pending is not None:
+        if pending is not None and pending[0]:
             keep(pending[0])
         try:
             termios.tcsetattr(0, termios.TCSADRAIN, saved)

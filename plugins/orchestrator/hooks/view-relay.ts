@@ -26,10 +26,10 @@
 // The relay also answers the two questions of this Mac's voice relay (voice_view.py). A Space it marks is
 // kept, and « start » answered, only where the pane the view shows has an empty prompt box (the cursor in
 // its first column of text, a rule above and below, nothing typed). Any other pane is given the Space.
-// Before the dictated text, « empty » is answered only where that same pane still has an empty prompt box,
-// else « busy ». Neither reads a prompt while keys read before the question are still on their way to
-// tmux: the Space is given, the text refused. It says « ready » as it starts, which is what lets that
-// relay mark a Space at all.
+// Before the dictated text or the keys set aside, « empty » is answered only where that same pane still has
+// an empty prompt box, else « busy ». Neither question reads a prompt while keys read before it are still
+// on their way to tmux: the Space is given, the second answer is « busy ». It says « ready » as it starts,
+// which is what lets that relay mark a Space at all.
 //
 // No backtick and no dollar followed by a brace below: this is a template literal read as raw text.
 export const VIEW_RELAY = String.raw`import os, sys, pty, select, signal, fcntl, termios, tty, time, re, errno, subprocess

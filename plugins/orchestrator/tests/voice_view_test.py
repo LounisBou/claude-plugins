@@ -261,6 +261,25 @@ class Rules(unittest.TestCase):
         keys.feed(b"x", 10.1)
         self.assertEqual(keys.feed(b"\x1b", 10.2), [("cancel",), ("remote", b"x")], "given up on before it records")
 
+    def test_a_cancel_after_the_recording_began_gives_back_the_keys_typed_before_it(self):
+        keys = self.keys()
+        keys.feed(b" ", 1.0)
+        keys.start_said(1.0)
+        keys.feed(b"x", 1.1)
+        keys.heard = True  # the engine records
+        self.assertEqual(keys.feed(b"\x1b", 2.0), [("cancel",), ("remote", b"x")])
+
+    def test_a_paste_during_a_dictation_overtakes_no_key_set_aside(self):
+        keys = self.keys()
+        keys.feed(b" ", 1.0)
+        keys.start_said(1.0)
+        keys.feed(b"f", 1.1)
+        self.assertEqual(keys.feed(b"\x1b[200~x", 1.2), [])
+        self.assertEqual(keys.done(1.3), [("remote", b"f")])
+        self.assertEqual(keys.feed(b"y\r\x1b[201~", 1.4), [], "its end, read after the dictation, is dropped with it")
+        paste = b"\x1b[200~z\x1b[201~"
+        self.assertEqual(keys.feed(paste, 1.5), [("remote", paste)])
+
     def test_a_dictation_that_ends_as_it_is_tapped_leaves_no_stop_behind(self):
         keys = self.keys()
         keys.feed(b" ", 1.0)
@@ -551,6 +570,49 @@ class View(Viewed):
                 self.type(key)
             self.pause(3.0)
         self.assertEqual(self.given().replace(b"\x1b[13u", b"\r"), b"ls -a\r")
+
+    def test_keys_set_aside_never_reach_a_prompt_that_changed(self):
+        os.makedirs(self.home.dir + "/voice", exist_ok=True)
+        other = os.path.join(self.home.dir, "other.log")
+        open(other, "wb").close()
+
+        def question():
+            self.home.tmux(self.remote, "send-keys", "-t", "home:", "C-g")
+
+        def window():
+            self.home.tmux(self.remote, "new-window", "-t", "home:", "%s %s %s" % (sys.executable, self.pane, other))
+
+        def back():
+            self.home.tmux(self.remote, "kill-window", "-t", "home:")
+
+        # The engine is another view's: the dictation fails, or is cancelled, with a key set aside.
+        for change, undo, cancel in ((question, question, False), (question, question, True), (window, back, False)):
+            with open(self.home.dir + "/voice/dictation.lock", "w") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                self.type(b" ", 0.8)
+                self.type(b"\r")
+                change()
+                self.pause(0.5)
+                self.given()
+                if cancel:
+                    self.type(b"\x1b")
+                self.pause(3.0)
+            self.assertEqual(self.given(), b"", (change.__name__, cancel))
+            undo()
+            self.pause(1.0)
+            self.given()
+        with open(other, "rb") as handle:
+            self.assertEqual(handle.read(), b"")
+
+        # A dictation that succeeds, its Enter typed while it is transcribed.
+        self.dictate()
+        question()
+        self.pause()
+        self.given()
+        self.type(b" ", 0.25)
+        self.type(b"\r")
+        self.assertEqual(self.kept(), SAID)
+        self.assertEqual(self.given(), b"", "the question is given no Enter")
 
     def test_a_view(self):
         for key in (b"a", b"b", b" ", b"c"):
