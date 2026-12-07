@@ -5,12 +5,12 @@
 
 Every byte passes both ways, with one exchange: a Space typed after a pause is sent to the view's
 remote relay (view-relay.ts) as a question. Where the remote prompt is empty it keeps the Space and
-answers « start »; this Mac then records with a hidden Claude Code CLI of its own (one for every view,
+answers « start »; this Mac then records with a hidden CLI of the host of its own (one for every view,
 started at the first dictation, ended with the last relayed view) until the next Space, and pastes the
 text into the view. The remote receives text, never audio, and a « start » that no typed Space asked
 for is ignored. With no remote relay, or with the `off` file there, every byte passes.
 
-<config> is JSON: version 1, tmux, claude, dir (this relay's own), off, socket (the engine's tmux
+<config> is JSON: version 1, tmux, cli (the host's), dir (this relay's own), off, socket (the engine's tmux
 server) and configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null).
 """
 import errno
@@ -53,6 +53,12 @@ READY_MAX = 40.0
 NOTICE = 3.0
 LEVELS = "▁▂▃▄▅▆▇█"
 SGR = re.compile(r"\x1b\[([0-9;:]*)m|\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
+# What a session this relay was started from would hand its engine.
+OF_A_SESSION = ("TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_PID",
+                "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+                "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+                "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_NOTES_DIR",
+                "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_KIND")
 
 
 # -------------------------------------------------------------------- configuration
@@ -62,7 +68,7 @@ def load_config(path):
         raw = json.load(handle)
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise ValueError("not a version 1 configuration")
-    for key in ("tmux", "claude", "dir", "off", "socket"):
+    for key in ("tmux", "cli", "dir", "off", "socket"):
         if not isinstance(raw.get(key), str) or not raw[key]:
             raise ValueError("no " + key)
     return raw
@@ -70,7 +76,7 @@ def load_config(path):
 
 def voice_settings(config):
     """The operator's own: whether voice is on, its mode, autoSubmit, and the language."""
-    root = config.get("configDir") or os.path.expanduser("~/.claude")
+    root = config.get("configDir") or os.path.join(os.path.expanduser("~"), '.claude')
     try:
         with open(os.path.join(root, "settings.json"), encoding="utf-8") as handle:
             held = json.load(handle)
@@ -86,7 +92,7 @@ def voice_settings(config):
 
 
 def usable(config):
-    tools = all(os.access(config[key], os.X_OK) for key in ("tmux", "claude"))
+    tools = all(os.access(config[key], os.X_OK) for key in ("tmux", "cli"))
     return tools and voice_settings(config)["enabled"] and not os.path.exists(config["off"])
 
 
@@ -239,8 +245,8 @@ class Engine:
     def __init__(self, config):
         self.config = config
         self.home = os.path.join(config["dir"], "engine")
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("CLAUDE", "SSH_")) and k not in ("TMUX", "TMUX_PANE")}
+        env = {k: v for k, v in os.environ.items() if k not in OF_A_SESSION and not k.startswith("SSH_")}
+        env.pop("CLAUDE_CONFIG_DIR", None)
         if config.get("configDir"):
             env["CLAUDE_CONFIG_DIR"] = config["configDir"]
         env["TERM"] = "xterm-256color"
@@ -260,7 +266,7 @@ class Engine:
         language = voice_settings(self.config)["language"]
         if language:
             settings["language"] = language
-        return [self.config["claude"], "--safe-mode", "--strict-mcp-config",
+        return [self.config["cli"], "--safe-mode", "--strict-mcp-config",
                 "--settings", json.dumps(settings)]
 
     def ensure(self, stop):

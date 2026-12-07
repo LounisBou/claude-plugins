@@ -236,7 +236,7 @@ tests/conversation-tail-probe.py     the fixture transcripts of the conversation
 tests/restart-probe.py               the machine stood in for by the cases of `restart`
 tests/order-probe.py                 the app stood in for by the cases of the tabs' order
 tests/view-relay-probe.py            the terminal stood in for by the cases of a view's relay: answers on time, late, twice, keys, a paste
-tests/voice_view_test.py             that relay's rules and one view from end to end, with stand-ins: no microphone, no claude
+tests/voice_view_test.py             that relay's rules and one view from end to end, with stand-ins: no microphone, no host CLI
 tests/e2e-data-root.sh              the two roots end to end under scratch directories: dispatch, brief, dry-run spawn, launch script, round entry and log, with files planted in the data root
 tests/e2e-host.sh                    the live host the pane's test starts
 tests/deck-e2e.ts                    the deck built once from this machine's real state, read-only

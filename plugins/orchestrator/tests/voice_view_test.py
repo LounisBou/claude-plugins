@@ -2,7 +2,7 @@
 """This Mac's voice relay (hooks/voice_view.py) and the question it asks the view's remote relay
 (hooks/view-relay.ts): its rules alone, then a whole view with no ssh, a tmux server of its own for
 the remote, a stand-in pane that draws a prompt box, and a stand-in for the engine that records
-nothing. No microphone and no claude.
+nothing. No microphone and no host CLI.
 
 usage: voice_view_test.py <plugin root>
 """
@@ -180,7 +180,7 @@ class Home:
         self.off = os.path.join(self.dir, "voice-off")
         with open(os.path.join(self.dir, "settings.json"), "w") as handle:
             json.dump({"voice": {"enabled": voice, "mode": "tap"}, "language": "french"}, handle)
-        engine = os.path.join(self.dir, "claude")
+        engine = os.path.join(self.dir, "cli")
         with open(engine, "w", encoding="utf-8") as handle:
             handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": SAID})
         os.chmod(engine, 0o755)
@@ -188,7 +188,7 @@ class Home:
         self.socket = "vvengine-%d" % os.getpid()
         self.config = os.path.join(self.dir, "voice.json")
         with open(self.config, "w") as handle:
-            json.dump({"version": 1, "tmux": shutil.which("tmux"), "claude": engine, "dir": self.dir + "/voice",
+            json.dump({"version": 1, "tmux": shutil.which("tmux"), "cli": engine, "dir": self.dir + "/voice",
                        "off": self.off, "socket": self.socket, "configDir": self.dir}, handle)
         self.env = dict(os.environ, TERM="xterm-256color", TMUX_TMPDIR=self.dir)
         for name in ("TMUX", "TMUX_PANE"):
@@ -247,7 +247,7 @@ class Failures(unittest.TestCase):
         return events.get_nowait()
 
     def test_an_engine_with_no_prompt_is_said_and_one_busy_in_another_view_is_left(self):
-        with open(self.home.dir + "/claude", "w") as handle:
+        with open(self.home.dir + "/cli", "w") as handle:
             handle.write("#!/bin/sh\nexec sleep 30\n")
         self.assertEqual(self.said(1.0), ("failed", 1, "the engine showed no prompt"))
         with open(self.home.dir + "/voice/dictation.lock", "w") as held:

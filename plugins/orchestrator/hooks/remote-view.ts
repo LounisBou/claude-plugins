@@ -292,15 +292,16 @@ async function voiceFiles($: ViewHost, root: string): Promise<Voice | undefined>
   try {
     const source = await $.fs.read(`${$.plugin.root}/hooks/voice_view.py`).then(String, () => undefined)
     if (source === undefined) return undefined
-    const found = await $.process.run(['/bin/sh', '-c', 'command -v tmux && command -v claude'], { timeoutMs: PS_TIMEOUT_MS })
-    const [tmux, claude] = String(found.stdout ?? '').trim().split('\n')
-    if (found.exitCode !== 0 || !tmux?.startsWith('/') || !claude?.startsWith('/')) return undefined
+    const host = (await $.env.get('ORCHESTRATOR_HOST_CLI')) || 'claude' // ORCHESTRATOR_HOST_CLI's default
+    const found = await $.process.run(['/bin/sh', '-c', 'command -v tmux && command -v "$1"', 'sh', host], { timeoutMs: PS_TIMEOUT_MS })
+    const [tmux, cli] = String(found.stdout ?? '').trim().split('\n')
+    if (found.exitCode !== 0 || !tmux?.startsWith('/') || !cli?.startsWith('/')) return undefined
     const voice = { program: `${root}/views/voice_view.py`, config: `${root}/views/voice.json` }
     if (!PATH_SHAPE.test(voice.program) || !PATH_SHAPE.test(voice.config)) return undefined
     await $.process.run(['mkdir', '-p', `${root}/views`], { timeoutMs: PS_TIMEOUT_MS })
     await writeAtomic($, voice.program, source)
     await writeAtomic($, voice.config, JSON.stringify({
-      version: 1, tmux, claude, dir: `${root}/voice`, off: `${root}/views/voice-off`, socket: 'voice-relay',
+      version: 1, tmux, cli, dir: `${root}/voice`, off: `${root}/views/voice-off`, socket: 'voice-relay',
       configDir: (await $.env.get('CLAUDE_CONFIG_DIR')) || null,
     }) + '\n')
     return voice

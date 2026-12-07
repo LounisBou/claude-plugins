@@ -59,7 +59,7 @@ type World = {
   versions?: Record<string, string>
   // What the attach tried with no tab answers for a socket, in tmux's words: it ends 1.
   refuses?: Record<string, string>
-  // What this Mac answers when asked where its tmux and claude are.
+  // What this Mac answers when asked where its tmux and its host's CLI are.
   tools?: string
 }
 
@@ -611,10 +611,11 @@ test("a view whose ssh runs on another terminal is its tab's by descent: one vie
   expect(fx.runs.find(argv => argv[0] === 'ps')).toContain('pid=,tty=,ppid=,command=')
 })
 
-test("a view is opened behind this Mac's voice relay where it has the relay's program, tmux and claude, else alone", async () => {
+test("a view is opened behind this Mac's voice relay where it has the relay's program, tmux and the host's CLI, else alone", async () => {
   const program = '/plugins/orch-root/hooks/voice_view.py'
   const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
-  const fx = fake({ tools: '/opt/bin/tmux\n/opt/bin/claude\n' }, machines(), { CLAUDE_CONFIG_DIR: `${HOME}/.claude` }, new Map([[program, '# relay']]))
+  const env = { CLAUDE_CONFIG_DIR: `${HOME}/.claude` }
+  const fx = fake({ tools: '/opt/bin/tmux\n/opt/bin/hostcli\n' }, machines(), env, new Map([[program, '# relay']]))
   await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
   const relay = `/usr/bin/python3 ${STATE}/views/voice_view.py`
   expect(fx.files.get(path)!.split('\n').slice(2, 5)).toEqual([
@@ -624,7 +625,7 @@ test("a view is opened behind this Mac's voice relay where it has the relay's pr
   ])
   expect(fx.files.get(`${STATE}/views/voice_view.py`)).toBe('# relay')
   expect(JSON.parse(fx.files.get(`${STATE}/views/voice.json`)!)).toEqual({
-    version: 1, tmux: '/opt/bin/tmux', claude: '/opt/bin/claude', dir: `${STATE}/voice`, off: `${STATE}/views/voice-off`, socket: 'voice-relay', configDir: `${HOME}/.claude`,
+    version: 1, tmux: '/opt/bin/tmux', cli: '/opt/bin/hostcli', dir: `${STATE}/voice`, off: `${STATE}/views/voice-off`, socket: 'voice-relay', configDir: env.CLAUDE_CONFIG_DIR,
   })
   const lacking = fake({ tools: '/opt/bin/tmux\n' }, machines(), {}, new Map([[program, '# relay']]))
   await syncViews(lacking.dollar, [row()], newViewsMemory(), { now: NOW })
