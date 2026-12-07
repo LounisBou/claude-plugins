@@ -5,7 +5,7 @@
 // written goes through all the same.
 import { configDirOf } from '../core/env.ts'
 import { reasonOf, type Host } from '../core/host.ts'
-import { appendEventOver, randomPart, type JournalIo } from '../core/journal.ts'
+import { appendEventOver, journalIoOf, randomPart } from '../core/journal.ts'
 import { journalDir, subjectOf, type Known, type LearningEvent } from '../core/learning.ts'
 
 export const PLUGIN = 'norms'
@@ -38,20 +38,6 @@ export function resetSubject(): void {
 // The time as the contract writes it: to the second, in UTC.
 const stampOf = (date: Date): string => date.toISOString().replace(/\.[0-9]{3}Z$/, 'Z')
 
-// The journal's I/O over the host's nouns: files through `$.fs`, the rename and the removal through `$.process`.
-function ioOf($: JournalHost): JournalIo {
-  return {
-    write: (path, text) => $.fs.write(path, text).then(() => undefined),
-    read: (path) => $.fs.read(path).then((text) => String(text), () => undefined),
-    run: (argv) => $.process.run(argv, { timeoutMs: 5000 }),
-    mtimeMs: (path) => $.fs.stat(path).then((stat) => stat.mtimeMs, () => undefined),
-    sleep: (ms) => $.clock.sleep(ms),
-    now: Date.now,
-    tag: () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    list: (dir) => $.fs.list(dir).then((entries) => entries.map((entry) => String(entry.name)), () => []),
-  }
-}
-
 /**
  * Writes the events `build` makes of what the module knows now: `known()` answers, for each event,
  * its time, a random part of its own, the subject noted and the session. An event the contract
@@ -69,7 +55,7 @@ export async function journal($: JournalHost, build: (known: () => Known) => Rea
       if (event === undefined) continue
       const prune = !pruned
       pruned = true
-      await appendEventOver(ioOf($), dir, event, at, prune)
+      await appendEventOver(journalIoOf($), dir, event, at, prune)
     }
     const refused = built.filter((event) => event === undefined).length
     if (refused > 0) throw new Error(`${refused} event(s) break the journal's contract`)

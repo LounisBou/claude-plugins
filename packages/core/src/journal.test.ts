@@ -186,4 +186,28 @@ describe("the journal's I/O over a hooks module's host", () => {
     assert.notEqual(io.tag(), io.tag())
     assert.equal(typeof io.now(), 'number')
   })
+
+  it('writes over no fold it cannot read, and drops no event it could not count', async () => {
+    const dir = join(scratch(), 'journal')
+    mkdirSync(dir, { recursive: true })
+    const fold = join(dir, JOURNAL_FOLD_FILE)
+    writeFileSync(fold, foldedText([{ signature: 'earlier', week: '2026-08-03', count: 7 }]))
+    const old = eventAt(aged(100))
+    writeFileSync(join(dir, journalFileOf(old.id)), JSON.stringify(old))
+    const real = realIo()
+    const io = journalIoOf({
+      fs: {
+        write: real.write,
+        read: async path => { if (path === fold) throw new Error(`EACCES: ${path}`); return readFileSync(path, 'utf8') },
+        list: async path => readdirSync(path).map(name => ({ name, kind: 'file' as const, size: 1, isLink: false })),
+        exists: async path => existsSync(path),
+        stat: async () => ({ kind: 'file' as const, size: 1, mtimeMs: 0 }),
+      },
+      process: { run: async argv => ({ stdout: '', stderr: '', ...(await real.run(argv)) }) },
+      clock: { sleep: async () => undefined, after: () => undefined, now: async () => 0, every: () => ({ cancel: () => undefined }) },
+    })
+    await assert.rejects(appendEventOver(io, dir, eventAt(NOW), NOW, true), /EACCES/)
+    assert.equal(parseFold(readFileSync(fold, 'utf8'))?.counts[0]?.count, 7)
+    assert.ok(readdirSync(dir).includes(journalFileOf(old.id)))
+  })
 })
