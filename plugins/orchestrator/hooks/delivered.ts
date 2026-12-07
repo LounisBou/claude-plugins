@@ -73,7 +73,7 @@ async function reviewRead($: Held, agent: string): Promise<Reading | null> {
 }
 
 // The review records of one head's directory; one that does not read is left out.
-async function reviewsIn($: Held, dir: string): Promise<PrRecord[]> {
+export async function reviewsIn($: Host<'fs'>, dir: string): Promise<PrRecord[]> {
   const found: PrRecord[] = []
   for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
     if (!entry.name.startsWith('review.')) continue

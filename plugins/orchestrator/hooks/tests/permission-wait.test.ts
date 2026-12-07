@@ -356,6 +356,27 @@ test("an orchestrator's dialog pushes the operator's phone and holds its row wai
   expect(called.length).toBe(2)
 })
 
+test("an auditor's or a coordinator's dialog holds its row waiting on him, with no push and no line", async () => {
+  for (const [name, role] of [['Audit: belt', 'auditor'], ['Coord: ops', 'coordinator']] as const) {
+    const d = disk(new Map([[`${STATE}/store/sessions/s-one`, JSON.stringify({ role, name, pid: '501', tty: '/dev/ttys005', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: true, updated_at: new Date().toISOString() })]]))
+    const called: unknown[] = []
+    const f = fake({ name, role })
+    f.parts = {
+      ...f.parts,
+      session: { id: async () => 's-one', send: async () => { called.push('send'); return { isDelivered: true } } },
+      fs: { ...d.fs, list: async () => [] },
+      process: { run: async (argv: readonly string[]) => (logLineOf(argv) !== null ? { exitCode: 0, stdout: '', stderr: '' } : lockRun(argv, d.files) ?? d.process.run(argv)) },
+      clock: { ...f.parts.clock, ...d.clock },
+      tool: { call: async (input: unknown) => { called.push(input); return {} } },
+    }
+    await mounted().request(f, REQUEST)
+    await later(50, null)
+    expect(JSON.parse(d.files.get(`${STATE}/store/waits/s-one`) ?? 'null')).toMatchObject({ waiting: 'operator', blocks: `permission dialog: Write ${FILE}` })
+    expect(called).toEqual([])
+    expect(f.timers).toEqual([])
+  }
+})
+
 test("a worker's dialog pushes the operator's phone too, as it appears", async () => {
   const called: unknown[] = []
   const f = fake()

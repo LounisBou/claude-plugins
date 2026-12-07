@@ -573,6 +573,33 @@ test('no two reloads within two hours, read by the module that follows; a reload
   expect(files.get(record)).toMatch(/ failed\n$/)
 })
 
+// The host lets the timers of a replaced copy of the module run until its hooks in flight settle: a subagent at work.
+test('a copy replaced by a reload decides none: no failure marked, nothing asked', async () => {
+  const record = `${HOME}/.claude/claude-orchestrator/store/reloads/sessions/s-gate`
+  const files = new Map<string, string>()
+  const { dollar, commands } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt' })
+  const { fs, process } = dollar
+  Object.assign(dollar, {
+    fs: { ...fs, read: async (p: string) => files.get(p) ?? fs.read(p), write: async (p: string, text: string) => { files.set(p, text) } },
+    process: { run: async (argv: readonly string[]) => {
+      if (argv[0] === 'mv') files.set(String(argv.at(-1)), files.get(String(argv.at(-2)))!)
+      return process.run(argv)
+    } },
+  })
+  const hooks = mounted()
+  const start = (root: string) => hooksOn(hooks, 'session.start').at(-1)!.handler({ ...dollar, plugin: { root } }, { cwd: '/' }, async (x: unknown) => x)
+  await start(DEPLOYED)
+  await beatReload(dollar as Parameters<typeof beatReload>[0])
+  expect(commands).toHaveLength(1)
+  await start(`/cfg/deploys/lounisbou/${INSTALLED}/plugins/orchestrator`)
+  await beatReload(dollar as Parameters<typeof beatReload>[0])
+  expect(files.get(record)).not.toMatch(/failed/)
+  // Nor two hours on.
+  files.set(record, files.get(record)!.replace(/ \S+/, ` ${new Date(Date.now() - 2 * 3_600_000).toISOString()}`))
+  await beatReload(dollar as Parameters<typeof beatReload>[0])
+  expect(commands).toHaveLength(1)
+})
+
 test('a session running the installed commit, an agent, and a session with no readable state file are told nothing', async () => {
   const quiet: Setup[] = [
     { root: DEPLOYED, installed: installedState(RUNNING), launchName: 'Orch: belt', measure: LIVED },
