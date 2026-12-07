@@ -418,7 +418,7 @@ test('/supervision in a session whose name walk is too late takes the host recor
   fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
   fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-one', name: 'Coord: main' }))
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual(['op-questions', 'supervision'])
+  expect([...fx.tabs]).toEqual(['op-questions', 'for-you', 'supervision'])
 })
 
 // --- the tool on the operator's plain words ---------------------------------------------------
