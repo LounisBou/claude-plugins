@@ -9,7 +9,7 @@
 import { roleOf } from '../core/names.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
-import { culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, type Probe, type State } from './mem-watch.ts'
+import { culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, targetsText, type Probe, type State } from './mem-watch.ts'
 import { configDir, logLine, moduleDir, storeIo } from './module-io.ts'
 import { sessionNameOf } from './supervision.ts'
 
@@ -145,8 +145,10 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   memory.told = own.told
   // Named at every reading over a limit, not only one that is said: what is ended does not wait on a line being due.
   const culprits = state === 'calm' ? null : await culpritsOf(procs, before, probe)
-  const ended = culprits === null ? [] : await endOrphans(culprits.growing, procs, (await $.env.get('HOME')) ?? '', ms => $.clock.sleep(ms), probe)
+  const { ended, unsent } = culprits === null ? { ended: [], unsent: [] } : await endOrphans(culprits.growing, procs, (await $.env.get('HOME')) ?? '', ms => $.clock.sleep(ms), probe)
   for (const one of ended) await logLine($, 'mem-watch', `growing orphan of a session directory: ${endedText([one])}`)
+  // In the log only: nothing was ended, so the line and the push say nothing of them.
+  if (unsent.length > 0) await logLine($, 'mem-watch', `growing orphan of a session directory, not signalled: the module's own process could not be read: ${targetsText(unsent)}`)
   if (!own.say && !machine.push) return
   const head = state === 'calm' ? 'memory calm again' : state === 'alert' ? 'memory alert' : 'memory critical, spawns, resumes and rotations refused'
   if (machine.push) {

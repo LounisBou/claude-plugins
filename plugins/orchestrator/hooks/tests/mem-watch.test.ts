@@ -303,10 +303,18 @@ test('the module\'s own process and its ancestors are never signalled, and nothi
   first.files.delete('/cfg/sessions/70.json')
   await first.grown(mib => [{ pid: 60, ppid: 1, mib, cwd: '/home/dev/app' }, { pid: 70, ppid: 60, mib: 200 }])
   expect(first.table.signals).toEqual([])
+  expect(first.logs.some(line => line.includes(ENDED))).toBe(false)
+  // Its own process unread: no signal, and the log alone names what the rule designated, at a reading that is said.
   const second = world()
   second.table.self = ''
-  await second.grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/home/dev/app' }])
+  await second.grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/home/dev/app/packages/web' }, { pid: 91, ppid: 1, mib: mib + 1, cwd: '/home/dev/app' }], 700, { level: 4, swapGib: 9 })
   expect(second.table.signals).toEqual([])
+  expect(second.logs.filter(line => line.includes(ENDED)).map(line => line.split(' | ').pop())).toEqual([
+    `${ENDED}, not signalled: the module's own process could not be read: 90 node 0.7 GiB (+0.4 GiB in a minute), in /home/dev/app/packages/web, below the session directory /home/dev/app; 91 node 0.7 GiB (+0.4 GiB in a minute), in /home/dev/app`,
+  ])
+  expect(second.pushes.at(-1)).not.toContain('Ended')
+  expect(second.pushes.at(-1)).toContain('Biggest: /home/dev/app 0.7 GiB')
+  expect(second.prompts.at(-1)).not.toContain('Growing orphans')
 })
 
 test('a push that names three orphans ended holds in 200 characters, the last dropped whole when it does not fit', async () => {

@@ -29,8 +29,10 @@ export type Proc = { pid: number; ppid: number; kb: number; exe: string }
  * `orphan`: its parent is 1 and no session's record, named or not, is on it.
  */
 export type Culprit = { pid: number; exe: string; kb: number; grew: number; session: string | null; dir: string | null; orphan: boolean }
-/** An orphan the watch signalled: the session directory it ran in or below, and the signal that ended it, null when it outlived both. */
-export type Ended = { one: Culprit; under: string; by: 'TERM' | 'KILL' | null }
+/** A growing orphan the rule designates, and the session directory it runs in or below. */
+export type Target = { one: Culprit; under: string }
+/** An orphan the watch signalled: the signal that ended it, null when it outlived both. */
+export type Ended = Target & { by: 'TERM' | 'KILL' | null }
 /** What a reading needs of its process: a command's status and output, a file's text or null, and the machine's name. */
 export type Probe = {
   run: (argv: [string, ...string[]]) => Promise<{ code: number | null; stdout: string }>; read: (path: string) => Promise<string | null>; config: string; machine: string
@@ -158,18 +160,19 @@ const KILL_WAIT_MS = 1_000
  * Ends the orphans among `growing` that run in a session's working directory or below one: TERM, then KILL for one
  * that still lives `TERM_WAIT_MS` later. Never a process with a session's record on it or above it (`orphan`), one
  * whose directory was not read, nor this module's own process or an ancestor of it; none at all when its own process
- * cannot be read. One that TERM does not reach is already gone, ended by another session's watch: it is left unsaid.
+ * cannot be read, each designated one then given back in `unsent`, for the log to say the watch ended nothing. One
+ * that TERM does not reach is already gone, ended by another session's watch: it is left unsaid.
  */
-export async function endOrphans(growing: readonly Culprit[], procs: readonly Proc[], home: string, wait: (ms: number) => Promise<void>, probe: Probe): Promise<Ended[]> {
-  const targets: { one: Culprit; under: string }[] = []
+export async function endOrphans(growing: readonly Culprit[], procs: readonly Proc[], home: string, wait: (ms: number) => Promise<void>, probe: Probe): Promise<{ ended: Ended[]; unsent: Target[] }> {
+  const targets: Target[] = []
   for (const one of growing) {
     const under = one.orphan && one.pid > 1 && one.dir !== null ? await sessionDirOf(one.dir, home, probe) : null
     if (under !== null) targets.push({ one, under })
   }
-  if (targets.length === 0) return []
+  if (targets.length === 0) return { ended: [], unsent: [] }
   const byPid = new Map(procs.map(proc => [proc.pid, proc]))
   const self = Number((await probe.run(['sh', '-c', 'echo $PPID']).catch(() => null))?.stdout.trim() || NaN)
-  if (!Number.isInteger(self)) return []
+  if (!Number.isInteger(self)) return { ended: [], unsent: targets }
   const own = new Set([self])
   for (let at = byPid.get(self), hops = 0; at !== undefined && hops < 40; at = byPid.get(at.ppid), hops++) own.add(at.pid)
   const sent = (signal: string, pid: number): Promise<boolean> => probe.run(['kill', `-${signal}`, String(pid)]).then(done => done.code === 0, () => false)
@@ -181,13 +184,18 @@ export async function endOrphans(growing: readonly Culprit[], procs: readonly Pr
     await wait(KILL_WAIT_MS)
     return { ...target, by: await sent('0', pid) ? null : 'KILL' }
   }))
-  return ended.filter(one => one !== null)
+  return { ended: ended.filter(one => one !== null), unsent: [] }
 }
 
-/** The orphans signalled, in the module's log and a session's line: pid, executable, size, growth, directory and outcome, no argument. */
+/** The orphans designated, in the module's log: pid, executable, size, growth and directory, no argument. */
+export function targetsText(targets: readonly Target[]): string {
+  return targets.map(({ one, under }) => `${one.pid} ${one.exe} ${gib(one.kb * 1024)} (+${gib(one.grew * 1024)} in a minute), in ${one.dir}`
+    + `${under === one.dir ? '' : `, below the session directory ${under}`}`).join('; ')
+}
+
+/** The orphans signalled, in the module's log and a session's line: what `targetsText` says of each, and its outcome. */
 export function endedText(ended: readonly Ended[]): string {
-  return ended.map(({ one, under, by }) => `${one.pid} ${one.exe} ${gib(one.kb * 1024)} (+${gib(one.grew * 1024)} in a minute), in ${one.dir}`
-    + `${under === one.dir ? '' : `, below the session directory ${under}`}, ${by === null ? 'survived TERM and KILL' : `ended by ${by}`}`).join('; ')
+  return ended.map(one => `${targetsText([one])}, ${one.by === null ? 'survived TERM and KILL' : `ended by ${one.by}`}`).join('; ')
 }
 
 const ownerText = (one: Culprit): string => (one.session !== null ? `session « ${one.session} »` : `no session, in ${one.dir ?? 'an unread directory'}`)
