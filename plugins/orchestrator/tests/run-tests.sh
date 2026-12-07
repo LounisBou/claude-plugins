@@ -7498,6 +7498,25 @@ hint = Line([('❯', False, False), ('\u00a0', False, False), ('T', False, True)
 typed = Line([('❯', False, False), ('\u00a0', False, False)] + [(c, False, c == 'a') for c in 'je tape'])
 cursor = ia.unfaint(R + '\n❯\u00a0je t\x1b[7ma\x1b[27mpe\n' + R).split('\n')
 print('|'.join([ia.typed_input(ia.unfaint(os.environ['PI']).split('\n')), ia.typed_input(cursor), ia.typed_input([R, ia.plain_cells(hint), R]), ia.typed_input([R, ia.plain_cells(typed), R])]))")"
+# The bytes of a pane of 80 columns whose finished worker no close could end (2026-12-07), the
+# suggestion's words and the link's address replaced: a faint suggestion fills the box to its last
+# column, so the capture resets it only after the line break, which was dropped with it, and the
+# status bar under the box was read as typed.
+check "a faint suggestion filling the box to its last column keeps the rule under it: the status bar is never his text" \
+  "|mon texte|mon texte" \
+  "$(ipy "
+R = '─'
+def read(box):
+    return ia.typed_input(ia.unfaint('\n'.join([
+        '\x1b[38;5;244m' + R * 51 + ' Work: destructive chip gap ' + R,
+        '\x1b[39m❯ ' + box,
+        '\x1b[0m\x1b[38;5;244m' + R * 80,
+        '\x1b[39m  \x1b[34mscratchpad\x1b[38;5;246m │ \x1b[90mPR #1066 ✎\x1b[38;5;246m │ \x1b[35mSonnet 5.5\x1b[38;5;246m │ \x1b[3mWork: destructive chip g…\x1b[0m\x1b[38;5;246m │ IznoServ…\x1b[39m',
+        '  \x1b[38;5;246mctx: 28% · 279k/240k │ 7d: 28% ▓▓▓' + '░' * 7 + ' → 4d │ \x1b[32m+602\x1b[38;5;246m/\x1b[31m-18\x1b[39m',
+        '  \x1b[38;5;220m⏵⏵ auto mode on\x1b[38;5;246m (shift+tab to cycle) · PR\x1b[39m \x1b[4m\x1b[38;5;246m\x1b]8;id=1d20479;https://github.com/o/r/pull/1066\x1b\\\\#1066\x1b[0m\x1b]8;;\x1b\\\\',
+    ])).split('\n'))
+hint = 'From your orchestrator: add the space above that block'.ljust(77, '.') + '…'
+print('|'.join([read('\x1b[2m' + hint), read('mon texte'), read('mon texte\x1b[2m' + hint[9:])]))" | nl_join)"
 # The app answers a cell the host moved the cursor over as NUL, and says which cells are faint.
 check "an iTerm2 line: its NUL cells are spaces, its faint cells left out" "❯ je tape|❯" \
   "$(ipy "
@@ -11896,10 +11915,25 @@ if command -v tmux >/dev/null 2>&1; then
   check "a click on a gap between two tabs moves nothing, one on the tab beside it selects it" "7|7|8" "$w1|$w2|$w3"
   tabsrv set -gw window-status-separator "$tabsep"
 
+  # The bar takes one wheel step each quarter of a second: two notches are sent further apart.
   tabselect 7 '^<.*Tab-07.*>$'
-  tabmouse 64 0; w1=$(tabwait 6); tabmouse 65 79; w2=$(tabwait 7)
-  tabmouse 65 0; w3=$(tabwait 8); tabmouse 64 79; w4=$(tabwait 7)
+  tabmouse 64 0; w1=$(tabwait 6); sleep 0.4; tabmouse 65 79; w2=$(tabwait 7); sleep 0.4
+  tabmouse 65 0; w3=$(tabwait 8); sleep 0.4; tabmouse 64 79; w4=$(tabwait 7)
   check "the wheel over either marker moves one tab, up to the left and down to the right" "6|7|8|7" "$w1|$w2|$w3|$w4"
+
+  # A trackpad swipe arrives as a burst of reports, sideways as the buttons 66 and 67, up and down
+  # as the wheel. <button>: twenty of them in one write on a tab block, and the tab then selected.
+  tabswipe() {
+    local r='' i=0
+    while [ $i -lt 20 ]; do r="$r$(printf '\033[<%s;41;12M' "$1")"; i=$((i+1)); done
+    sleep 0.4; tabterm send-keys -t term -l "$r"; sleep 0.4; tabcur
+  }
+  tabselect 7 '^<.*Tab-07.*>$'
+  w1=$(tabswipe 67); w2=$(tabswipe 66); w3=$(tabswipe 65); w4=$(tabswipe 64)
+  tabselect 14 '^<.*Tab-14'; w5=$(tabswipe 67)
+  tabselect 0 'Tab-00.*>$'; w6=$(tabswipe 66)
+  check "a swipe on the bar, sideways or up and down, moves one tab, and none past the first or the last" \
+    "8|7|8|7|14|0" "$w1|$w2|$w3|$w4|$w5|$w6"
 
   # A pane in copy mode with vi keys reads that table first: a catch-all there takes every mouse
   # key the table does not name, which tmux would otherwise look up in the root table.
@@ -12448,8 +12482,9 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
   greport 65 3 24
   gdown=$(gwait two gwindow)
-  gsrv select-window -t home:one; gwait one gwindow >/dev/null
-  greport 64 3 24
+  # The wheel stops at the first window: for the way back, `two` is put before the window in a view.
+  gsrv swap-window -d -s home:one -t home:two; gsrv select-window -t home:one; gwait one gwindow >/dev/null
+  gapart; greport 64 3 24
   check "the wheel on the tab bar moves to the next and the previous window from a view" "two|two" "$gdown|$(gwait two gwindow)"
   gstart "$HOMECONF" "$GPLAIN"
   gsrv set-buffer 'middle pasted'

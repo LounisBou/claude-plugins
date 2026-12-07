@@ -7944,8 +7944,8 @@ def placeholder_cursor(cells):
     out = []
     for i, (text, faint, inverse) in enumerate(cells):
         if faint:
-            if i in kept:
-                out.append(text)
+            # A line's break stays: a capture resets faint only on the line after.
+            out.append(text if i in kept else "\n" * text.count("\n"))
             continue
         if inverse and text and not text.endswith("\n"):
             after = next((cell for cell in cells[i + 1:] if cell[0]), None)
