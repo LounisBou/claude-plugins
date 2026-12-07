@@ -360,3 +360,57 @@ test('a file read before whose next write fails after the call keeps its pull re
   await refreshPrFile(dollar, NOW + PR_FILE_INTERVAL_MS + 1000)
   expect(calls.length).toBe(2)
 })
+
+// An open request of the operator whose row, added to the app record, names `prs`.
+function asks(files: Map<string, string>, ...prs: string[]): void {
+  files.set(`${STATE}/todo/Orch: app.jsonl`, `${JSON.stringify({ v: 1, id: 1, opened: '2026-11-01T00:00:00Z', label: 'a request', state: 'open', verdict: '', words: 'a request', said_at: '2026-11-01T00:00:00Z', from: 'Orch: app', rows: [2] })}\n`)
+  files.set(`${RECORD}.owner`, 'Orch: app\n')
+  files.set(RECORD, `${files.get(RECORD) ?? ''}${JSON.stringify({ id: 2, state: 'open', label: 'asked', opened: '2026-11-01T00:00:00Z', prs: prs.map(pr => ({ pr })) })}\n`)
+}
+// The numbers the last query asked, in order.
+const asked = (calls: string[][]): number[] => [...(calls.at(-1)?.at(-1) ?? '').matchAll(/\bn(\d+):pullRequest/g)].map(found => Number(found[1])).sort((a, b) => a - b)
+const held = (file: PrFile | undefined, repo: string) => file?.prs.filter(p => p.repo === repo).map(p => [p.pr, p.state])
+
+test('a pull request merged long ago that an open request names stays in the file and is not read again', async () => {
+  const { dollar, files, calls, file } = world()
+  asks(files, 'acme/old#20', 'acme/app#21')
+  const ended = new Date(NOW - ENDED_KEPT_MS - 3 * 24 * 60 * 60 * 1000).toISOString()
+  const merged = (repo: string, pr: number) => ({ repo, pr, state: 'MERGED', draft: false, head: 'h', sha: 's', author: 'me', createdAt: ended, labels: [], mergeable: null, fork: null, ended })
+  files.set(prFilePath(STATE), JSON.stringify({ v: 1, at: null, tried: ended, viewer: 'me', repos: ['acme/app', 'acme/old'], unread: [], prs: [merged('acme/old', 20), merged('acme/app', 21)] }))
+  await refreshPrFile(dollar, NOW)
+  expect(asked(calls)).toEqual([3, 7, 8])
+  expect(calls.at(-1)?.at(-1)).not.toContain('name:"old"')
+  expect(held(file(), 'acme/old')).toEqual([[20, 'MERGED']])
+  expect(file()?.prs.find(p => p.repo === 'acme/app' && p.pr === 21)?.ended).toBe(ended)
+})
+
+test('one absent from the file is read once, then no more', async () => {
+  const { dollar, files, calls, file } = world()
+  // No ledger line and no wanted list: the open request alone names a pull request.
+  files.set(RECORD, '')
+  files.set(LIB_RECORD, '')
+  asks(files, 'acme/app#20')
+  await refreshPrFile(dollar, NOW)
+  expect(asked(calls)).toEqual([20])
+  for (const later of [PR_FILE_INTERVAL_MS, ENDED_KEPT_MS * 2]) await refreshPrFile(dollar, NOW + later)
+  expect(calls.length).toBe(1)
+  expect(held(file(), 'acme/app')).toContainEqual([20, 'MERGED'])
+})
+
+test('a number or a repository the forge says does not exist is asked once', async () => {
+  const { dollar, files, calls, file } = world()
+  asks(files, 'acme/app#99', 'acme/gone#1')
+  const run = dollar.process.run
+  dollar.process.run = async (argv, init) => {
+    const answer = prQueryRun(argv, repo => (repo === 'acme/gone' ? undefined : '[]'), { 'acme/app': { 99: 'MISSING' } }, ['acme/gone'])
+    if (answer !== null) calls.push([...argv])
+    return answer ?? run(argv, init)
+  }
+  await refreshPrFile(dollar, NOW)
+  expect(asked(calls)).toEqual([1, 3, 7, 8, 99])
+  await refreshPrFile(dollar, NOW + PR_FILE_INTERVAL_MS)
+  expect(asked(calls)).toEqual([3, 7, 8])
+  expect(calls.at(-1)?.at(-1)).not.toContain('name:"gone"')
+  expect(file()?.prs.find(p => p.repo === 'acme/app' && p.pr === 99)?.state).toBe('CLOSED')
+  expect(held(file(), 'acme/gone')).toEqual([[1, 'CLOSED']])
+})

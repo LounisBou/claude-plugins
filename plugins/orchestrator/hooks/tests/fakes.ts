@@ -106,23 +106,23 @@ export function journalled<D extends Journalled>(dollar: D): { dollar: D; journa
 // be read, the call exits 1 with no data; undefined: a repository it cannot resolve, its alias null
 // and the call exiting 1 with the rest of its data, as `gh api graphql` does). The open ones are the
 // viewer's; a pull request asked by its number and not listed open reads `closed[n]` of the
-// repository, merged when none is given. Null for a run that is no such query.
+// repository, merged when none is given, `MISSING` a number the forge answers NOT_FOUND on its own path. Null for a run that is no such query.
 export function prQueryRun(
-  argv: readonly string[], open: (repo: string) => string | null | undefined, closed: Record<string, Record<number, 'MERGED' | 'CLOSED'>> = {},
+  argv: readonly string[], open: (repo: string) => string | null | undefined, closed: Record<string, Record<number, 'MERGED' | 'CLOSED' | 'MISSING'>> = {},
   gone: readonly string[] = [],
 ): { exitCode: number; stdout: string; stderr: string } | null {
   if (argv[0] !== 'gh' || argv[1] !== 'api' || argv[2] !== 'graphql') return null
   const query = String(argv[4] ?? '').replace(/^query=/, '')
   const data: Record<string, unknown> = { viewer: { login: 'me' }, rateLimit: { cost: 1, remaining: 4999 } }
   const errors: string[] = []
-  const paths = new Map<number, string>()
+  const paths = new Map<number, string[]>()
   for (const part of query.split(/(?=\br\d+:repository\()/).slice(1)) {
     const [, alias = '', owner = '', name = ''] = /^(r\d+):repository\(owner:"([^"]*)",name:"([^"]*)"\)/.exec(part) ?? []
     const repo = `${owner}/${name}`
     const listed = open(repo)
     if (listed === null) return { exitCode: 1, stdout: '', stderr: 'HTTP 502' }
     // A repository in `gone` is answered as the forge answers a deleted one: an error typed NOT_FOUND, whose path is its alias.
-    if (listed === undefined) { data[alias] = null; errors.push(`Could not resolve to a Repository with the name '${repo}'.`); if (gone.includes(repo)) paths.set(errors.length - 1, alias); continue }
+    if (listed === undefined) { data[alias] = null; errors.push(`Could not resolve to a Repository with the name '${repo}'.`); if (gone.includes(repo)) paths.set(errors.length - 1, [alias]); continue }
     const items = JSON.parse(listed) as { number: number; createdAt?: string; labels?: { name: string }[]; mergeable?: string; sha?: string; base?: string; baseSha?: string; draft?: boolean }[]
     const node = (item: { number: number; createdAt?: string; labels?: { name: string }[]; mergeable?: string; sha?: string; base?: string; baseSha?: string; draft?: boolean }, state = 'OPEN') => ({
       number: item.number, state, isDraft: item.draft === true, createdAt: item.createdAt ?? null, headRefName: `b${item.number}`, headRefOid: item.sha ?? 'a'.repeat(40),
@@ -132,10 +132,12 @@ export function prQueryRun(
     const answer: Record<string, unknown> = { open: { pageInfo: { hasNextPage: false }, nodes: items.map(item => node(item)) } }
     for (const [, n = ''] of part.matchAll(/\bn(\d+):pullRequest/g)) {
       const item = items.find(i => i.number === Number(n))
-      answer[`n${n}`] = item === undefined ? node({ number: Number(n) }, closed[repo]?.[Number(n)] ?? 'MERGED') : node(item)
+      const state = closed[repo]?.[Number(n)] ?? 'MERGED'
+      if (item === undefined && state === 'MISSING') { answer[`n${n}`] = null; errors.push(`Could not resolve to a PullRequest with the number of ${n}.`); paths.set(errors.length - 1, [alias, `n${n}`]); continue }
+      answer[`n${n}`] = item === undefined ? node({ number: Number(n) }, state) : node(item)
     }
     data[alias] = answer
   }
   return errors.length === 0 ? { exitCode: 0, stdout: JSON.stringify({ data }), stderr: '' }
-    : { exitCode: 1, stdout: JSON.stringify({ data, errors: errors.map((message, i) => ({ type: 'NOT_FOUND', ...(paths.has(i) ? { path: [paths.get(i)] } : {}), message })) }), stderr: `gh: ${errors.join('\n')}` }
+    : { exitCode: 1, stdout: JSON.stringify({ data, errors: errors.map((message, i) => ({ type: 'NOT_FOUND', ...(paths.has(i) ? { path: paths.get(i) } : {}), message })) }), stderr: `gh: ${errors.join('\n')}` }
 }
