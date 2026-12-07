@@ -1024,7 +1024,8 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     const bare = said.length === 0 && first && !own ? `[module] ${pk} ${what}.` : null
     lines.push(...bare === null ? said : [bare])
     if (bare !== null && !reading.records.some(record => holdsPr(record.text, { repo: repo.toLowerCase(), pr }, everyAgentOf(ended.line)))) quiet.push(bare)
-    const relay = first ? mergeRelayLine({ repo, pr }, waitingOn(ended), reading.listed === true ? reading.live : undefined) : null
+    // The listing's own names (`tabs`): `live` is empty when it was read for something else than a line's agent.
+    const relay = first ? mergeRelayLine({ repo, pr }, waitingOn(ended), reading.listed === true ? new Set(reading.tabs.keys()) : undefined) : null
     if (relay !== null) lines.push(relay)
   }
   // A Ready pull request's agents are done with it: each acted on once per Ready head, so an agent resumed for a fix is closed again only
