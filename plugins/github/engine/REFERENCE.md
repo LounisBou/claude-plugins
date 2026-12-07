@@ -222,7 +222,7 @@ Core's `pr-record.ts` declares each kind's producer, the only plugin github writ
 A review record is refused from a session that pushed the head it reviews
 (`${CLAUDE_CONFIG_DIR:-~/.claude}/pushed-heads/<sha>`, read machine-wide, pruned with the records).
 
-**E2E computed from its run.** `ran` names a command run to its end as a foreground Bash line in that checkout (its dir, or a leading `cd <absolute path> &&`) since its `HEAD` last moved; a pipe, `;`, `&` (not `N>&M`), a newline (but a whole line `set -o pipefail; <cmd> 2>&1 | tail -<N>`, no leading `cd`, observes `<cmd>`), an unclosed quote, a `\`, a non-plain first word: kept, quoted, never matched (the exit code is its line's). Exit 0 is `pass`, else `fail`. A
+**E2E computed from its run.** `ran` names a command run to its end as a foreground Bash line in that checkout (its dir, or a leading `cd <absolute path> &&`) since `HEAD` last moved; a pipe, `;`, `&` (not `N>&M`), a newline (but a whole line `set -o pipefail;|&& <cmd> 2>&1 | tail -<N>`, no leading `cd`, observes `<cmd>`), an unclosed quote, a `\`, a non-plain first word: kept, quoted, never matched (the exit code is its line's). Exit 0 is `pass`, else `fail`. A
 `result: pass|fail` with neither, or with a `ran` not seen, is written, its detail opening `stated, not
 computed: `, and observed. `waived` and `not-applicable` take no run.
 
