@@ -7683,6 +7683,17 @@ if os.environ.get('GATE_SIM'):
         if len(polls) > 2000:
             raise RuntimeError('still waiting after %d polls' % len(polls))
         now[0] += s
+    # GATE_OWN_SAY: his inputs in this session's own tab, its transcript written as the clock moves.
+    if os.environ.get('GATE_OWN_SAY'):
+        own_say = said(os.environ['GATE_OWN_SAY'])
+        own_path = os.path.join(os.environ['ORCHESTRATOR_STATE_DIR'], 'own.jsonl')
+        os.environ['CLAUDE_CODE_SESSION_ID'] = 's-own'
+        ia.transcript_of_session = lambda sid, any_plan=False: own_path
+        write_transcript(own_path, own_say, t0, t0)
+        still_sleep = fake_sleep
+        def fake_sleep(s):
+            still_sleep(s)
+            write_transcript(own_path, own_say, now[0], t0)
     fake.time, fake.sleep = (lambda: now[0]), fake_sleep
     ia.time, ia.LAUNCHED, ia.INPUT_POLL = fake, t0, 2
     ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE = 180, 60
@@ -8328,6 +8339,27 @@ res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='63@70@PTYPED' PT
 check "text he types once the schedule let it go sends it back to his schedule: three minutes, a second notice, then the kill" \
   "2|1|2|1|killed=@1" \
   "$(printf '%s\n' "$res" | grep -cxF "$SHOWN")|$(hold_lines "$res" 250 262 "$HOLD_SET")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+# His successions of 2026-12-07, refused on his own « vas-y ». GATE_OWN_SAY: the successor's tab.
+SAIDGO='takeover: he said « vas-y » to « succession engagée »'
+went_took() { printf '%s|%s|%s' "$(printf '%s\n' "$1" | grep -cxF "$SAIDGO")" "$(printf '%s\n' "$1" | grep -c '^took window 0')" "$(printf '%s\n' "$1" | tail -1)"; }
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='35@queued@vas-y' unsent_takeover "$PEMPTY")
+res2=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='13@enqueue@vas-y' unsent_takeover "$PEMPTY")
+check "his « vas-y » to the notice typed in the successor's tab closes the predecessor at once" \
+  "1|1|killed=@1 1|1|killed=@1" "$(went_took "$res") $(went_took "$res2")"
+check "and in the predecessor's tab, after other words of his since the notice: his box busy past its minute, two messages, then « vas-y »" \
+  "None/$SAIDGO|notices=[2]|busy=50" \
+  "$(CALLS=2 sched_sim '-500@human@x,64@human@les successions bloquent,72@queued@Impossible,74@queued@vas-y' '50@64@les successions')"
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='35@queued@ferme ton prédécesseur dès que possible' unsent_takeover "$PEMPTY")
+check "any other words in the successor's tab still return the command, which says where « vas-y » and « patiente » are read" \
+  "1|killed=" "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: he typed in this tab .*«ferme ton prédécesseur dès que possible».*« vas-y » alone, typed in either tab, closes at once and « patiente » alone holds$')|$(printf '%s\n' "$res" | grep '^killed=')"
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='20@queued@patiente' unsent_takeover "$PEMPTY")
+res2=$(GATE_SIM=1 GATE_OWN_WAIT=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='10@queued@vas-y,50@queued@patiente' unsent_takeover "$PEMPTY")
+check "his « patiente » in the successor's tab holds: three minutes again, and after a « vas-y » the predecessor is kept" \
+  "1|2|killed=@1 1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c 'with « patiente »')|$(printf '%s\n' "$res" | grep -cxF "$SHOWN")|$(printf '%s\n' "$res" | tail -1) $(printf '%s\n' "$res2" | grep -c '^ERROR: takeover: refused: he typed in this tab .*«patiente»')|$(printf '%s\n' "$res2" | grep '^killed=')"
+res=$(GATE_SIM=1 GATE_OWN_WAIT=1 GATE_SAY='-500@human@x,100@human@vas-y' unsent_takeover "$PEMPTY")
+check "a « vas-y » too late for the notice, once his silence let it go, refuses nothing" "1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 
 # « succession retenue » in his tab while the takeover waits on text in his box (his answer of
 # 2026-11-30): on the notice's second status line.

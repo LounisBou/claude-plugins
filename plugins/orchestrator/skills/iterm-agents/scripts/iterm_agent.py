@@ -5481,7 +5481,8 @@ def watch_own_tab(what):
 
 def check_own_tab():
     """Refuses, nothing closed, once his input in this session's own tab waits unread: the command
-    returns, so the session reads it, a stop included."""
+    returns, so the session reads it, a stop included. « vas-y » and « patiente » alone are left to
+    his schedule (own_words), but a « patiente » typed once it let the predecessor go."""
     watch = OWN_WATCH
     if watch is None:
         return
@@ -5493,14 +5494,26 @@ def check_own_tab():
     if inputs is None:
         refuse_watched(what, "this session's transcript cannot be read, so whether he typed in this "
                        "tab is not known: nothing was closed")
-    unread = [text for at, text in inputs if at > watch["since"]]
+    unread = [text for at, text in inputs if at > watch["since"] and not (
+        GO_WORD.match(text) or HOLD_WORD.match(text) and at <= watch.get("let_go", float("inf")))]
     if unread:
         refuse_watched(what, "he typed in this tab and this session has not read it: «%s». Nothing "
                        "was closed. Read it: if it stops, holds or cancels the succession, run `bash "
-                       "%s hold \"<those words>\"` and do what it prints; else run this command again"
+                       "%s hold \"<those words>\"` and do what it prints; else run this command again: "
+                       "at « succession engagée », « vas-y » alone, typed in either tab, closes at "
+                       "once and « patiente » alone holds"
                        % (" ⏎ ".join(UNPRINTABLE.sub("?", part)
                                      for part in "\n".join(unread).split("\n")), SUCCESSION_SCRIPT))
     watch["seen"] = stamp
+
+
+def own_words():
+    """His « vas-y » and « patiente » in this session's own tab, unread by it, as operator_inputs."""
+    watch = OWN_WATCH
+    if watch is None:
+        return []
+    return [(at, text) for at, text in operator_inputs(watch["path"]) or []
+            if at > watch["since"] and (GO_WORD.match(text) or HOLD_WORD.match(text))]
 
 
 def watched(lines_of):
@@ -8097,6 +8110,7 @@ def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time,
 # with no input of his sent to it and its box empty, then « succession engagée » shown in its tab,
 # then a minute in which a prompt of « patiente » alone holds it and « vas-y » alone, or silence, lets
 # it go. Any other prompt of his, or his box busy past the minute, starts the three minutes again.
+# Both words are read in either tab of the succession, and « vas-y » after other words of his too.
 # Both 0: no schedule, only what he typed and has not sent is waited for (the suite's default).
 SUCCESSION_QUIET = int(os.environ.get("ORCHESTRATOR_SUCCESSION_QUIET", "180"))
 SUCCESSION_NOTICE = int(os.environ.get("ORCHESTRATOR_SUCCESSION_NOTICE", "60"))
@@ -8298,12 +8312,13 @@ def taken_up(at, text):
                for moment, who, said in found)
 
 
-def refuse_unanswered(what, tty, ordered=None, scheduled=False):
+def refuse_unanswered(what, tty, ordered=None, scheduled=False, noticed=None):
     """Refuses, nothing closed (UNSENT_EXIT), while his last message in the session on `tty` has
     no answer and this session did not take it up, or while that cannot be read of a host that
     runs there. `ordered` is when he said « vas-y » to the notice: his order to close, over that
-    message and what came before. With his schedule off (`scheduled` False: a test's setting), a
-    session with no transcript holds none."""
+    message and what came before. A « vas-y » after the notice shown at `noticed` holds nothing.
+    With his schedule off (`scheduled` False: a test's setting), a session with no transcript
+    holds none."""
     pending, why = None, ""
     try:
         path = transcript_on(tty)
@@ -8327,6 +8342,8 @@ def refuse_unanswered(what, tty, ordered=None, scheduled=False):
     if pending is None or taken_up(*pending):
         return
     if ordered is not None and (pending[0] <= ordered or GO_WORD.match(pending[1])):
+        return
+    if noticed is not None and pending[0] > noticed and GO_WORD.match(pending[1]):
         return
     print("ERROR: %s: refused: his last message in the session on %s has no answer: %s. Run this "
           "%s again once that session has answered it, or take it up: quote it between « » in a "
@@ -8647,7 +8664,9 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
     notice is shown that its minute would pass. `notify()` None, no client attached: gone with no
     notice's minute, the box and the transcript checks being the guard. `refresh(left)` shows the
     notice again on each poll of its minute, with the seconds left of it: a key of his, or another
-    message, clears it. `clear()` takes it down once his input answers it."""
+    message, clears it. `clear()` takes it down once his input answers it. His « vas-y » and
+    « patiente » in this session's own tab (own_words) count as in the predecessor's, its « vas-y »
+    only once a notice was shown."""
     end = LAUNCHED + TAKEOVER_DEADLINE - INPUT_WAIT if end is None else end
     said = set()
     while True:
@@ -8659,12 +8678,20 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                                    "not known")
         inputs = operator_inputs(path)
         unread = inputs is None
+        own = own_words()
+        heard = sorted((inputs or []) + own)
         notice = state.get("notice")
-        at, answer = next(((at, text) for at, text in inputs or [] if notice is not None and at > notice),
-                          (None, None))
-        if answer is not None and GO_WORD.match(answer) and at - notice <= SUCCESSION_NOTICE:
-            state["go"], state["ordered"] = True, at
+        # His « vas-y » to a notice: his last word since the first one shown, in the latest one's
+        # minute or after other words of his.
+        shown = state.get("shown") or notice
+        since = [(at, text) for at, text in heard
+                 if shown is not None and at > (state.get("first") or shown)]
+        if since and GO_WORD.match(since[-1][1]) and (
+                0 < since[-1][0] - shown <= SUCCESSION_NOTICE
+                or not all(GO_WORD.match(text) for _, text in since)):
+            state["go"], state["ordered"] = True, since[-1][0]
             return "%s: he said « vas-y » to « succession engagée »" % SUCCESSION_VERB
+        answer = next((text for at, text in heard if notice is not None and at > notice), None)
         try:
             box = read()
         except Exception:
@@ -8672,7 +8699,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
         if box != "":
             state["busy"] = now
             return None
-        last = now if unread else max([at for at, _ in inputs] + [state.get("busy", 0)])
+        last = now if unread else max([at for at, _ in inputs] + [state.get("busy", 0)]
+                                      + [at for at, text in own if HOLD_WORD.match(text)])
         if notice is not None:
             if answer is not None or unread or (now - notice >= SUCCESSION_NOTICE
                                                 and state.get("busy", 0) > notice):
@@ -8701,7 +8729,8 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                 print("%s: « succession engagée » shown on %d client(s)%s: a minute for his "
                       "answer" % (SUCCESSION_VERB, shown, " of window 0"
                                   if SUCCESSION_VERB == "takeover" else ""), file=sys.stderr)
-                state["notice"] = now
+                state["notice"] = state["shown"] = now
+                state["first"] = state.get("first") or now
                 continue
             why = ("its transcript cannot be read, so his last input there is not known" if unread
                    else "his last input is %ds old, under %ds" % (quiet, SUCCESSION_QUIET))
@@ -8774,7 +8803,9 @@ def await_leave(what, tty, read, name, banner):
         if seen:
             schedule["busy"] = time.time()
             if schedule.get("went"):
-                schedule.update(went=False, go=False, notice=None)
+                schedule.update(went=False, go=False, notice=None, shown=None, first=None)
+                if OWN_WATCH is not None:
+                    OWN_WATCH.pop("let_go", None)
                 clear_notice()
         went = await_succession(tty, lambda: transcript_on(tty), read, notify, schedule,
                                 refresh=refresh, clear=clear_notice)
@@ -8782,12 +8813,15 @@ def await_leave(what, tty, read, name, banner):
             print(went)
             sys.stdout.flush()
             schedule["went"] = True
+            if OWN_WATCH is not None:
+                OWN_WATCH["let_go"] = schedule["ordered"] if schedule.get("go") else time.time()
     # A notice comes down before the kill (a refusal, at its exit).
     clear_notice()
     ordered = (schedule or {}).get("ordered")
     # His last message has its answer, or its tab is kept.
     scheduled = schedule is not None
-    refuse_unanswered(what, tty, ordered, scheduled)
+    noticed = (schedule or {}).get("shown")
+    refuse_unanswered(what, tty, ordered, scheduled, noticed)
 
     def last_look():
         try:
@@ -8799,7 +8833,7 @@ def await_leave(what, tty, read, name, banner):
             refuse_unsent("%s: refused: just before the kill, the prompt on %s %s: %s" % (
                 what, tty, "holds text the operator typed and has not sent" if left else
                 "cannot be read", UNSENT_KEPT), left)
-        refuse_unanswered(what, tty, ordered, scheduled)
+        refuse_unanswered(what, tty, ordered, scheduled, noticed)
     return typed, last_look
 
 
