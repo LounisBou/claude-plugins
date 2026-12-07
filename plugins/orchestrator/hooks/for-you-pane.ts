@@ -37,15 +37,14 @@ const KINDS = [
   { kind: 'trial', head: 'Essais demandés', color: 'autoAccept' },
 ] as const
 
-// Whether his questions are cards of « Décisions » too: his to say, the one condition of it.
-const QUESTIONS_AMONG_DECISIONS = false
-const isDecision = (entry: Waiting): boolean => QUESTIONS_AMONG_DECISIONS || entry.kind !== 'question'
+// His questions are in « Questions » alone, nothing counted twice (his answer of 2026-12-07T19:36Z).
 const isAsked = (entry: Waiting): boolean => entry.kind === 'question'
+const isDecision = (entry: Waiting): boolean => !isAsked(entry)
 
 // Each tab's title and the entries it lists and counts.
 const TABS = {
   [ASKED_PANE]: { name: 'Questions', lists: isAsked, empty: 'Aucune question pour vous.' },
-  [FOR_YOU_PANE]: { name: 'Décisions', lists: isDecision, empty: QUESTIONS_AMONG_DECISIONS ? 'Rien n’attend que vous.' : 'Aucune décision à prendre.' },
+  [FOR_YOU_PANE]: { name: 'Décisions', lists: isDecision, empty: 'Aucune décision à prendre.' },
 } as const
 type Tab = keyof typeof TABS
 const OWN = Object.keys(TABS) as Tab[]
