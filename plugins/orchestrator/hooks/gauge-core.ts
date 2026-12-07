@@ -34,38 +34,30 @@ export interface Newer {
 }
 
 /*
- * A newer install is acted on only once no other has followed it for this long: while main keeps merging,
- * the deploy installs a commit every few minutes, and a coordinator's notice on each would make it
- * spend its time handing over.
+ * No two automatic reloads of a session are asked within this: while main keeps merging, the deploy
+ * installs a commit every few minutes.
  */
-export const NOTICE_SETTLE_MS = 30 * 60_000
-/*
- * Or, once, when the session's own install is this much older than the installed one: a main that
- * never stops merging would otherwise keep the settle from ever passing.
- */
-export const NOTICE_CAP_MS = 20 * 60_000
+export const RELOAD_SPACING_MS = 2 * 3_600_000
+
+// The session's last asked reload, as its record's line says it: `<commit asked> <time> <commit left>`,
+// then `failed` once found not loaded. A line with the commit alone has no time, and holds nothing back.
+export function parseReload(text: string): { asked: string; at: number; left: string } | null {
+  const [asked, at, left] = text.trim().split(/\s+/)
+  return asked ? { asked, at: Date.parse(at ?? ''), left: left ?? '' } : null
+}
 
 // The commit the continuous deploy installed since this session loaded its plugin, once per
-// commit: `told` is the last one decided. `announced` says whether a newer commit was already acted on:
-// the cap holds once. Null when the plugin does not run from a deploy directory, when the
-// installed commit is the session's own or was already decided, when neither the settle nor the
-// cap has passed, and when the state file cannot be read or is not valid — an install that cannot be
-// decided is not acted on.
+// commit: `told` is the last one decided. Null when the plugin does not run from a deploy directory,
+// when the installed commit is the session's own or was already decided, and when the state file
+// cannot be read or is not valid — an install that cannot be decided is not acted on.
 export async function newerInstalled(
-  root: string, read: (path: string) => Promise<string>, told: string | null, now: number = Date.now(), announced = false,
+  root: string, read: (path: string) => Promise<string>, told: string | null,
 ): Promise<Newer | null> {
   try {
     const deployed = deployedAt(root)
     if (deployed === null) return null
-    const state = parseDeployState(await read(deployed.state))
-    const installed = installedOver(deployed.commit, state)
+    const installed = installedOver(deployed.commit, parseDeployState(await read(deployed.state)))
     if (installed === null || installed === told) return null
-    const at = Date.parse(state.history[0]!.at)
-    if (!Number.isFinite(at)) return null
-    const settled = now - at >= NOTICE_SETTLE_MS
-    const ownAt = Date.parse(state.history.find(entry => entry.commit === deployed.commit)?.at ?? '')
-    const capped = !announced && Number.isFinite(ownAt) && at - ownAt > NOTICE_CAP_MS
-    if (!settled && !capped) return null
     const base = deployed.state.slice(0, deployed.state.lastIndexOf('/'))
     return { own: deployed.commit, installed, ownDir: `${base}/${deployed.commit}`, installedDir: `${base}/${installed}` }
   } catch {

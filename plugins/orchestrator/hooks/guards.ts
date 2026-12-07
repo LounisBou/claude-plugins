@@ -21,7 +21,7 @@ import {
   roleOf, walkName, hostOn, scanTail, hostBasenames, blockArgv, bytesOfBase64, hostRecordOf,
   type ReadRecord, type HostNames,
 } from './session-name.ts'
-import { tripGate, parseMeasure, measureFilePath, newerInstalled, generationLived, runtimeChanges, runtimeDiffArgv, homeReloadArgv, type Newer } from './gauge-core.ts'
+import { tripGate, parseMeasure, measureFilePath, newerInstalled, generationLived, runtimeChanges, runtimeDiffArgv, homeReloadArgv, parseReload, RELOAD_SPACING_MS, type Newer } from './gauge-core.ts'
 import { takeDrift } from './gauge.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import { readAsked } from './question.ts'
@@ -108,7 +108,7 @@ export function versionAnnouncement(newer: Pick<Newer, 'own' | 'installed'>): st
   return `NEWER VERSION: commit ${newer.installed.slice(0, 7)} of the plugins is installed and this session still runs ${newer.own.slice(0, 7)}: the reload asked at the last turn's end did not load it. Tell the operator in one line that \`/reload-plugins\` typed in this tab loads it.`
 }
 
-/** Where the commit a session's module last asked a reload for is kept: a reload that changes nothing is asked once. */
+/** Where a session's last asked reload is kept (gauge-core.ts, `parseReload`): the status line reads it too. */
 export async function reloadAskedPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
   return `${await moduleDir($)}/store/reloads/${sessionKey(sessionId)}`
 }
@@ -320,8 +320,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   // place and the version decided are the session's own, keyed by its id: after a
   // /clear the id changes and no session.start fires, so a memo held across it
   // would name the old session's transcript. `toldCommit` is the newer commit last
-  // decided (told, or found to change nothing the session runs), `announced` whether
-  // a newer commit was already acted on.
+  // decided (told, or found to change nothing the session runs), `failed` the asked commit
+  // this module found not loaded, and told.
   // `reload` is the newer commit this turn's end asks the host to load, `asked` the one it asked for:
   // a module still there at the next prompt was not replaced.
   // The launcher's mark, read once and kept: a re-entered call, or one past its
@@ -352,7 +352,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
     const answer = () => next(blocks.length === 0 ? e : { ...e, context: blocks.reduce<readonly string[]>(joinContext, e.context ?? []) })
     try {
       const sessionId = await $.session.id()
-      if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null, past: false }
+      if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null, past: false }
       if (tick.memo.transcript === null) {
         // A miss is looked up again: a young session's transcript appears with
         // its first turn, and a memo of the miss would pin it forever.
@@ -373,24 +373,29 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // The reload asked at the last turn's end left this very module in place: it loaded nothing.
       if (tick.memo.asked) {
         blocks.push(versionAnnouncement(tick.memo.asked))
+        tick.memo.failed = tick.memo.asked.installed
+        await markReloadFailed($, sessionId)
         tick.memo.asked = null
       }
       // A newer installed commit that changes a file the session runs is loaded at this turn's end,
-      // once per commit, and has the home servers read its conf; an orchestrator only once its
-      // generation has lived. A commit a reload was already asked for, by a module since replaced,
-      // is told instead: asked again, it would be asked at every turn. A worker ends at its merge
-      // and keeps its version, unless it was spawned resident: it ends at none.
+      // once per commit and no sooner than RELOAD_SPACING_MS after the last, and has the home servers
+      // read its conf; an orchestrator only once its generation has lived. A reload that did not load,
+      // asked by a module since replaced, is told. A worker ends at its merge and keeps its version,
+      // unless it was spawned resident: it ends at none.
       if (role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(reading, Date.now()))
         || (role === 'worker' && await isResident($, tty))) {
-        const newer = await newerInstalled($.plugin.root, (path: string) => $.fs.read(path), tick.memo.toldCommit, Date.now(), tick.memo.announced)
-        if (newer && await changesRuntime($, newer)) {
-          tick.memo.announced = true
-          const asked = String(await $.fs.read(await reloadAskedPath($, sessionId)).catch(() => '')).trim()
-          if (asked === newer.installed) blocks.push(versionAnnouncement(newer))
-          else tick.memo.reload = newer
-          if (role !== 'auditor') await reloadHomes($, newer)
+        const newer = await newerInstalled($.plugin.root, (path: string) => $.fs.read(path), tick.memo.toldCommit)
+        if (newer) {
+          const { ask, decided, failed } = await weighReload($, tick.memo, newer)
+          if (failed) blocks.push(versionAnnouncement(failed))
+          if (decided) {
+            if (await changesRuntime($, newer)) {
+              if (ask) tick.memo.reload = newer
+              if (role !== 'auditor') await reloadHomes($, newer)
+            }
+            tick.memo.toldCommit = newer.installed
+          }
         }
-        if (newer) tick.memo.toldCommit = newer.installed
       }
       // Unmeasured, or handed over to a successor already spawned: no gate to tell.
       if (!reading || (role === 'orchestrator' && declarations.handedOver(sessionId))) return answer()
@@ -854,9 +859,9 @@ async function inTime<T>($: Held, work: () => Promise<T>, until: number): Promis
   }
 }
 
-// What the module keeps of the session's reload decisions: its transcript's place, the commit last decided, whether
-// a newer one was acted on, the one a turn's end asks the host to load and the one it asked for.
-type ReloadMemo = { sessionId: string; transcript: string | null; toldCommit: string | null; announced: boolean; reload: Newer | null; asked: Newer | null; past: boolean }
+// What the module keeps of the session's reload decisions: its transcript's place, the commit last decided, the asked
+// one found not loaded, the one a turn's end asks the host to load and the one it asked for.
+type ReloadMemo = { sessionId: string; transcript: string | null; toldCommit: string | null; failed: string | null; reload: Newer | null; asked: Newer | null; past: boolean }
 
 /*
  * The module's tick and its memory: one timer, armed by a stop while an agent is busy or a pull
@@ -970,12 +975,42 @@ async function idleReload($: Ticking, tick: TickMemory): Promise<void> {
   }
 }
 
+/*
+ * What a newer install calls for, the session's last asked reload read. A commit is asked once, and no two reloads within
+ * RELOAD_SPACING_MS: a commit that waits is left undecided, for a later turn or beat. A module still on the commit that
+ * reload left, or short of the one it asked for, finds it failed: marked for the status line, and told once.
+ */
+async function weighReload($: Held, memo: ReloadMemo, newer: Newer): Promise<{ ask: boolean; decided: boolean; failed: Newer | null }> {
+  const last = parseReload(String(await $.fs.read(await reloadAskedPath($, memo.sessionId)).catch(() => '')))
+  if (last === null) return { ask: true, decided: true, failed: null }
+  const asked = last.asked === newer.installed
+  const ask = !asked && !(Date.now() - last.at < RELOAD_SPACING_MS)
+  let failed: Newer | null = null
+  if (!ask && (asked || last.left === newer.own) && memo.failed !== last.asked) {
+    memo.failed = last.asked
+    failed = { ...newer, installed: last.asked }
+    await markReloadFailed($, memo.sessionId)
+  }
+  return { ask, decided: ask || asked, failed }
+}
+
+// The last asked reload marked as not loaded; a mark that cannot be written is logged, and nothing else waits on it.
+async function markReloadFailed($: Held, sessionId: string): Promise<void> {
+  try {
+    const path = await reloadAskedPath($, sessionId)
+    const line = String(await $.fs.read(path).catch(() => '')).trim()
+    if (line && !line.endsWith(' failed')) await writeAtomic($, path, `${line} failed\n`)
+  } catch (err) {
+    await logLine($, 'guards', `failed reload not marked: ${messageOf(err)}`)
+  }
+}
+
 // The reload of a newer install, decided by the module's tick or a beat of a session that takes no turn after the install:
-// the prompt's own decision, on the same memory, and the same reload asked, once per commit. The conditions are the
-// prompt's: the role, the generation's life (or the coordinator's and the auditor's), the settle or the cap.
+// the prompt's own decision, on the same memory and record. The conditions are the prompt's: the role, the generation's
+// life (or the coordinator's and the auditor's), the spacing.
 async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
   const sessionId = await $.session.id()
-  if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, announced: false, reload: null, asked: null, past: false }
+  if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null, past: false }
   const memo = tick.memo
   if (memo.transcript === null) {
     const found = await transcriptPathOf($, sessionId)
@@ -986,21 +1021,21 @@ async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
   if (!role) return
   // A session in a turn of its own is left to it: the turn's end or a later beat decides.
   if (pid && hostRecordOf(String(await $.fs.read(`${await configDir($)}/sessions/${pid}.json`).catch(() => '')))?.status === 'busy') return
+  // A module still there a beat after it asked was not replaced.
+  if (memo.asked) await markReloadFailed($, sessionId)
   let raw: string | null = null
   try { raw = await $.fs.read(measureFilePath(await configDir($), sessionId, await moduleDir($))) } catch { /* no file yet: unmeasured */ }
   if (!(role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(parseMeasure(String(raw ?? '')), Date.now())))) return
-  const newer = await newerInstalled($.plugin.root, (path: string) => $.fs.read(path), memo.toldCommit, Date.now(), memo.announced)
+  const newer = await newerInstalled($.plugin.root, (path: string) => $.fs.read(path), memo.toldCommit)
   if (!newer) return
+  const { ask, decided, failed } = await weighReload($, memo, newer)
+  // A failure found here is told at the next prompt.
+  if (failed) memo.asked = failed
+  if (!decided) return
   memo.toldCommit = newer.installed
   if (!(await changesRuntime($, newer))) return
-  memo.announced = true
-  const asked = String(await $.fs.read(await reloadAskedPath($, sessionId)).catch(() => '')).trim()
   if (role !== 'auditor') await reloadHomes($, newer)
-  // A commit a module already asked for is told at the next prompt, as the prompt's own decision tells it.
-  if (asked === newer.installed) {
-    memo.asked = newer
-    return
-  }
+  if (!ask) return
   await askReload($, sessionId, newer)
   memo.asked = newer
 }
@@ -1008,9 +1043,12 @@ async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
 // The host is asked to load a newer installed commit: the commit is written first, so a reload that cannot be
 // remembered is not asked. Asked where a turn ends, or by the tick or a beat of a session that takes no turn after the install.
 async function askReload($: Ticking, sessionId: string, newer: Newer): Promise<void> {
-  await writeAtomic($, await reloadAskedPath($, sessionId), `${newer.installed}\n`)
+  await writeAtomic($, await reloadAskedPath($, sessionId), `${newer.installed} ${new Date().toISOString()} ${newer.own}\n`)
   $.command.run({ command: 'reload-plugins' })
-    .catch((err: unknown) => logLine($, 'guards', `reload of the plugins failed: ${messageOf(err)}`))
+    .catch(async (err: unknown) => {
+      await markReloadFailed($, sessionId)
+      await logLine($, 'guards', `reload of the plugins failed: ${messageOf(err)}`)
+    })
   await logLine($, 'guards', `reload asked: commit ${newer.installed.slice(0, 7)} of the plugins is installed and this session runs ${newer.own.slice(0, 7)}`)
 }
 
