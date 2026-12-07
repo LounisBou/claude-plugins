@@ -5619,8 +5619,8 @@ echo "== ci-watch =="
 # `watch-code` (what the watch exits with, its output a marker that must never reach stdout).
 # A merged pull request is followed onto its base branch: `merge` (`<sha> <base>`), `runs`
 # (one answer per run list: `<id>:<workflow>` pairs joined by `;`, or `-` for none),
-# `run-codes` (`<id> <code> [<conclusion>]` lines, what each run watch exits with, 0 by default,
-# and the run's conclusion, read from the code when not given) and `jobs` (`<name>:<conclusion>`
+# `run-codes` (`<id> <code> [<conclusion>]` lines, each run found completed by the read of its
+# state, its conclusion read from the code, 0 by default, when not given) and `jobs` (`<name>:<conclusion>`
 # lines). `gh run view` answers with the run as JSON and runs the script's own --jq filter on it.
 # `newest` answers the read of a workflow's newest push run on the branch, one `<id> <sha>` line
 # per call, the last one repeated. `buckets` (`<name>:<bucket>` lines, one `build:pass` by
@@ -5667,9 +5667,6 @@ case "\$1 \$2" in
       *) r=\$(nth "$CW/runs" runs-n) || { echo "gh: HTTP 502" >&2; exit 1; }
          [ "\$r" = - ] || printf '%s\n' "\$r" | tr ';' '\n' | tr ':' '\t' ;;
     esac ;;
-  "run watch") echo "RUN-WATCH-MARKER"
-               c=\$(awk -v id="\$3" '\$1 == id { print \$2 }' "$CW/run-codes" 2>/dev/null)
-               exit "\${c:-0}" ;;
   "run view") # the run as JSON, the caller's own --jq run on it
               rc=\$(awk -v id="\$3" '\$1 == id { print \$2 }' "$CW/run-codes" 2>/dev/null)
               c=\$(awk -v id="\$3" '\$1 == id { print \$3 }' "$CW/run-codes" 2>/dev/null)
@@ -5694,7 +5691,15 @@ case "\$1 \$2" in
          esac ;;
     esac ;;
   "repo view") echo "acme/thing" ;;
-  "api "*) f="$DGA/\$(printf '%s' "\$2" | tr '/?=@' '____')"; [ -f "\$f" ] && cat "\$f" || { echo "gh: HTTP 404" >&2; exit 1; } ;;
+  "api "*)
+    case "\$*" in
+      *".status + "*) # the watch's read of a run's state; the guard reads the same path whole
+         rc=\$(awk -v id="\${2##*/}" '\$1 == id { print \$2 }' "$CW/run-codes" 2>/dev/null)
+         c=\$(awk -v id="\${2##*/}" '\$1 == id { print \$3 }' "$CW/run-codes" 2>/dev/null)
+         [ -n "\$c" ] || { [ "\${rc:-0}" = 0 ] && c=success || c=failure; }
+         echo "completed \$c" ;;
+      *) f="$DGA/\$(printf '%s' "\$2" | tr '/?=@' '____')"; [ -f "\$f" ] && cat "\$f" || { echo "gh: HTTP 404" >&2; exit 1; } ;;
+    esac ;;
   *) exit 1 ;;
 esac
 EOF
@@ -5800,10 +5805,10 @@ check "a gate read that fails is unread, exit 5" "ci-watch: unread acme/thing#7 
 check "a run of the head unfinished while the gate awaits it, then a failure the gate reads: red, exit 1" "ci-watch: red acme/thing#7 $HA e2e|1" \
   "$(CW_GATE="PENDING:1\nPENDING:1\nFAILURE:0" CW_HEAD_RUNS="201:completed;202:in_progress\n201:completed;202:completed" cw "OPEN $HA" "2" 0 "e2e" 7 --interval 1)"
 check "the unfinished run is watched, then the checks polled once more" "1|0|2" \
-  "$(grep -c '^run watch 202' "$CW/gh-calls")|$(grep -c '^run watch 201' "$CW/gh-calls")|$(grep -c -e 'name,bucket' "$CW/gh-calls")"
+  "$(grep -c '^api repos/acme/thing/actions/runs/202 ' "$CW/gh-calls")|$(grep -c '^api repos/acme/thing/actions/runs/201 ' "$CW/gh-calls")|$(grep -c -e 'name,bucket' "$CW/gh-calls")"
 check "the head's runs are read at the head" "2" "$(grep -c "^run list --commit $HA --json databaseId,status" "$CW/gh-calls")"
 check "every run of the head completed and every check passed: green, no extra poll, no run watched" "ci-watch: green acme/thing#7 $HA $CWGATE|0|1|0" \
-  "$(CW_HEAD_RUNS="201:completed;202:completed" cw "OPEN $HA" "2" 0 "" 7 --interval 1)|$(grep -c -e 'name,bucket' "$CW/gh-calls")|$(grep -c '^run watch' "$CW/gh-calls")"
+  "$(CW_HEAD_RUNS="201:completed;202:completed" cw "OPEN $HA" "2" 0 "" 7 --interval 1)|$(grep -c -e 'name,bucket' "$CW/gh-calls")|$(grep -c '^api repos/' "$CW/gh-calls")"
 check "a run of the head unfinished at a passing poll that ends green: green, exit 0" "ci-watch: green acme/thing#7 $HA $CWGATE|0|2" \
   "$(CW_HEAD_RUNS="201:queued\n201:completed" cw "OPEN $HA" "2" 0 "" 7 --interval 1)|$(grep -c -e 'name,bucket' "$CW/gh-calls")"
 check "the head moves while its runs are waited for: exit 3" "ci-watch: moved acme/thing#7 $HA $HB|3" \
@@ -5817,10 +5822,10 @@ check "unread: the head's runs cannot be read, exit 5" "ci-watch: unread acme/th
 check "a run of the head still unfinished past the bound is no green: unread, exit 5" "5" \
   "$(CW_WAIT=1 CW_HEAD_RUNS="201:in_progress" cw "OPEN $HA" "2" 0 "" 7 --interval 1 | sed 's/.*|//')"
 check "the repository is passed on to every gh call of the run wait" "0" \
-  "$(CW_HEAD_RUNS="201:in_progress\n201:completed" cw "OPEN $HA" "2" 0 "" 7 --repo o/r --interval 1 >/dev/null; grep -vc -e '-R o/r' "$CW/gh-calls")"
+  "$(CW_HEAD_RUNS="201:in_progress\n201:completed" cw "OPEN $HA" "2" 0 "" 7 --repo o/r --interval 1 >/dev/null; grep -vc -e '-R o/r' -e '^api repos/o/r/' "$CW/gh-calls")"
 check "the head's run watch never reaches stdout, it lands in the pull request's log" "0|1" \
-  "$(CW_HEAD_RUNS="201:in_progress\n201:completed" cw "OPEN $HA" "2" 0 "" 7 --interval 1 | grep -c RUN-WATCH-MARKER)|$(grep -c RUN-WATCH-MARKER "$CWS/ci-watch/here-pr7.log")"
-# The base branch's checks below count the logs holding a run watch's output: start them clean.
+  "$(CW_HEAD_RUNS="201:in_progress\n201:completed" cw "OPEN $HA" "2" 0 "" 7 --interval 1 | grep -c '^run 201 ')|$(grep -c '^run 201 success$' "$CWS/ci-watch/here-pr7.log")"
+# The base branch's checks below count the logs holding a run's end: start them clean.
 rm -rf "$CWS/ci-watch"
 # The verdict is the gate's alone: gh pr checks counts the checks registered and waits, nothing more.
 check "gh pr checks is read to count the checks and to poll them, nothing else: green, 1 poll" "ci-watch: green acme/thing#7 $HA $CWGATE|0|0" \
@@ -5844,9 +5849,9 @@ check "merged then green on the base branch: exit 0" "ci-watch: base-green acme/
   "$(CW_MERGE="$HM main" CW_RUNS="101:CI" cw "OPEN $HA\nMERGED $HA" "2" 0 "" 7 --interval 1)"
 # Two lists: the one that finds the run, and the one after its watch that finds nothing new.
 check "the push runs are read on the base branch at the merge commit" "2|2|1" \
-  "$(grep -c '^run list' "$CW/gh-calls")|$(grep -c "^run list --branch main --commit $HM --event push" "$CW/gh-calls")|$(grep -c '^run watch 101 --exit-status' "$CW/gh-calls")"
+  "$(grep -c '^run list' "$CW/gh-calls")|$(grep -c "^run list --branch main --commit $HM --event push" "$CW/gh-calls")|$(grep -c '^api repos/acme/thing/actions/runs/101 ' "$CW/gh-calls")"
 check "the run watch's output never reaches stdout, it lands in a log file" "1|0" \
-  "$(grep -rl RUN-WATCH-MARKER "$CWS" 2>/dev/null | wc -l | tr -d ' ')|$(CW_MERGE="$HM main" CW_RUNS="101:CI" cw "MERGED $HA" "2" 0 "" 7 --interval 1 | grep -c RUN-WATCH-MARKER)"
+  "$(grep -rl '^run 101 success$' "$CWS" 2>/dev/null | wc -l | tr -d ' ')|$(CW_MERGE="$HM main" CW_RUNS="101:CI" cw "MERGED $HA" "2" 0 "" 7 --interval 1 | grep -c '^run 101 ')"
 check "already merged at the first read: the base branch is followed, the checks never watched" "ci-watch: base-green acme/thing#7 $HM|0|0" \
   "$(CW_MERGE="$HM main" CW_RUNS="101:CI" cw "MERGED $HA" "2" 0 "" 7 --interval 1)|$(grep -c -e '--watch' "$CW/gh-calls")"
 check "merged then red: the run and its failing jobs on the line, exit 6" "ci-watch: base-red acme/thing#7 $HM 101 test, lint|6" \
@@ -5869,7 +5874,7 @@ HO=eeee5555ffff6666aaaa1111bbbb2222cccc3333
 check "a cancelled base run is not a red: the newer run is followed, green with its own sha" "ci-watch: base-green acme/thing#7 $HN|0" \
   "$(CW_MERGE="$HM main" CW_RUNS="101:CI" CW_RUN_CODES="101 1 cancelled" CW_NEWEST="103 $HN" cw "MERGED $HA" "2" 0 "" 7 --interval 1)"
 check "the newer run is read for the same workflow on the base branch, and watched" "1|1" \
-  "$(grep -c '^run list --branch main --workflow CI --event push' "$CW/gh-calls")|$(grep -c '^run watch 103 --exit-status' "$CW/gh-calls")"
+  "$(grep -c '^run list --branch main --workflow CI --event push' "$CW/gh-calls")|$(grep -c '^api repos/acme/thing/actions/runs/103 ' "$CW/gh-calls")"
 check "the newer run red: its run, its sha and its failing jobs on the line" "ci-watch: base-red acme/thing#7 $HN 103 test|6" \
   "$(CW_MERGE="$HM main" CW_RUNS="101:CI" CW_RUN_CODES="101 1 cancelled\n103 1" CW_JOBS="build:success\ntest:failure" CW_NEWEST="103 $HN" cw "MERGED $HA" "2" 0 "" 7 --interval 1)"
 check "a newer run cancelled in turn is followed on to the next" "ci-watch: base-green acme/thing#7 $HO|0" \
@@ -5879,10 +5884,10 @@ check "a cancelled run with no newer one is reported red, its cancelled jobs nam
 check "a run red at the merge commit keeps its sha when another run was replaced" "ci-watch: base-red acme/thing#7 $HM 102 test|6" \
   "$(CW_MERGE="$HM main" CW_RUNS="101:CI;102:Slow" CW_RUN_CODES="101 1 cancelled\n102 1" CW_JOBS="test:failure" CW_NEWEST="103 $HN" cw "MERGED $HA" "2" 0 "" 7 --interval 1)"
 check "the repository is passed on to every gh call that follows a cancelled run" "0" \
-  "$(CW_MERGE="$HM main" CW_RUNS="101:CI" CW_RUN_CODES="101 1 cancelled" CW_NEWEST="103 $HN" cw "MERGED $HA" "2" 0 "" 7 --repo o/r --interval 1 >/dev/null; grep -vc -e '-R o/r' "$CW/gh-calls")"
+  "$(CW_MERGE="$HM main" CW_RUNS="101:CI" CW_RUN_CODES="101 1 cancelled" CW_NEWEST="103 $HN" cw "MERGED $HA" "2" 0 "" 7 --repo o/r --interval 1 >/dev/null; grep -vc -e '-R o/r' -e '^api repos/o/r/' "$CW/gh-calls")"
 check "a named workflow filters out another" "ci-watch: base-green acme/thing#7 $HM|0" \
   "$(CW_MERGE="$HM main" CW_RUNS="101:CI;102:Slow" CW_RUN_CODES="102 1" CW_JOBS="unit:success\ne2e:failure" cw "MERGED $HA" "2" 0 "" 7 --base-workflow CI --interval 1)"
-check "and the other run is never watched" "0" "$(grep -c '^run watch 102' "$CW/gh-calls")"
+check "and the other run is never watched" "0" "$(grep -c '^api repos/acme/thing/actions/runs/102 ' "$CW/gh-calls")"
 check "the workflows can be named in the environment, comma-separated" "ci-watch: base-green acme/thing#7 $HM|0" \
   "$(CW_BASE_WORKFLOWS="Lint,CI" CW_MERGE="$HM main" CW_RUNS="101:CI;102:Slow" CW_RUN_CODES="102 1" CW_JOBS="unit:success\ne2e:failure" cw "MERGED $HA" "2" 0 "" 7 --interval 1)"
 check "a workflow name can be repeated on the command line" "ci-watch: base-red acme/thing#7 $HM 102 e2e|6" \
@@ -5930,7 +5935,7 @@ check "a cancelled run the gate leaves out is no red: green, exit 0" "ci-watch: 
 check "the repository is passed on to every gh call" "0" \
   "$(cw "OPEN $HA" "2" 0 "" 7 --repo o/r --interval 1 >/dev/null; grep -vc -e '-R o/r' "$CW/gh-calls")"
 check "the repository is passed on to every gh call of the base branch's follow" "0" \
-  "$(CW_MERGE="$HM main" CW_RUNS="101:CI" cw "MERGED $HA" "2" 0 "" 7 --repo o/r --interval 1 >/dev/null; grep -vc -e '-R o/r' "$CW/gh-calls")"
+  "$(CW_MERGE="$HM main" CW_RUNS="101:CI" cw "MERGED $HA" "2" 0 "" 7 --repo o/r --interval 1 >/dev/null; grep -vc -e '-R o/r' -e '^api repos/o/r/' "$CW/gh-calls")"
 check "the checks are polled, not watched: one poll on green, the interval is the spec's" "1|0" \
   "$(cw "OPEN $HA" "2" 0 "" 7 --interval 3 >/dev/null; echo "$(grep -c -e 'name,bucket' "$CW/gh-calls")|$(grep -c -e '--watch' "$CW/gh-calls")")"
 check "the default interval is 30 s, the spec's: the poll reads the checks, no watch runs" "1|0" \

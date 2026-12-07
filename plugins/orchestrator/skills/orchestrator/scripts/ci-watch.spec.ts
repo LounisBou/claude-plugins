@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { countBucket, firstLine, gateCall, joinNames, listed, logPath, main, parseArgs, parseGate, parseTarget, parseView, registeredCount, Said, USAGE, watch, type Deps, type Options } from './ci-watch.ts'
-import type { Ran, RunOptions } from './lib/process.ts'
+import type { Ran } from './lib/process.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
 import { recordsRegistryPath } from '../../../core/orchestration.ts'
 import { ledgerLineOf, withLine } from '../../../core/pr-ledger.ts'
@@ -29,6 +29,8 @@ interface Script {
   runs?: string[]
   runCodes?: Record<string, number>
   conclusions?: Record<string, string>
+  /** What each state read of a run finds it, its last repeated (default `completed`). */
+  states?: Record<string, string[]>
   jobs?: string
   newest?: string[]
   guard?: string
@@ -78,11 +80,10 @@ function gateCi(script: Script, answer: string | undefined): object {
 const ok = (stdout = ''): Ran => ({ status: 0, stdout, stderr: '' })
 const failed = (stderr: string): Ran => ({ status: 1, stdout: '', stderr })
 
-function fake(script: Script): Deps & { readonly calls: string[]; readonly gates: string[]; readonly out: string[]; readonly logs: Map<string, RunOptions['log']> } {
+function fake(script: Script): Deps & { readonly calls: string[]; readonly gates: string[]; readonly out: string[] } {
   const calls: string[] = []
   const gates: string[] = []
   const out: string[] = []
-  const logs = new Map<string, RunOptions['log']>()
   const counters = new Map<string, number>()
   const nth = (key: string, list: readonly string[] | undefined): string | undefined => {
     if (list === undefined || list.length === 0) return undefined
@@ -92,7 +93,7 @@ function fake(script: Script): Deps & { readonly calls: string[]; readonly gates
   }
   let clock = 0
   return {
-    calls, gates, out, logs,
+    calls, gates, out,
     io: { out: text => out.push(text), err: () => {} },
     now: () => clock,
     sleep: async seconds => { clock += seconds * 1000 },
@@ -105,10 +106,9 @@ function fake(script: Script): Deps & { readonly calls: string[]; readonly gates
       if (answer === 'bad') return ok('not json\n')
       return ok(JSON.stringify({ repo, pr: Number(pr), head: script.gateHead ?? HA, ci: gateCi(script, answer) }))
     },
-    run: async (argv, options = {}) => {
+    run: async argv => {
       const line = argv.join(' ')
       calls.push(line)
-      if (options.log !== undefined) logs.set(line, options.log)
       if (argv[0] === 'node') {
         if (script.guardFails !== undefined) return failed(script.guardFails)
         return ok(argv.includes('--dependents') ? script.dependents ?? '' : script.guard ?? '')
@@ -152,12 +152,13 @@ function fake(script: Script): Deps & { readonly calls: string[]; readonly gates
         if (runs === undefined) return failed('gh: HTTP 502\n')
         return ok(runs === '-' ? '' : runs.split(';').map(r => `${r.replace(':', '\t')}\n`).join(''))
       }
-      const id = argv[3] ?? ''
-      if (verb === 'run watch') return { status: script.runCodes?.[id] ?? 0, stdout: '', stderr: '' }
-      if (verb === 'run view') {
-        if (line.includes('--json conclusion')) return ok(`${script.conclusions?.[id] ?? ((script.runCodes?.[id] ?? 0) === 0 ? 'success' : 'failure')}\n`)
-        return ok(script.jobs ?? '')
+      if (argv[1] === 'api') {
+        const run = argv[2]?.split('/').at(-1) ?? ''
+        const status = nth(`state-${run}`, script.states?.[run]) ?? 'completed'
+        const conclusion = status !== 'completed' ? '' : script.conclusions?.[run] ?? ((script.runCodes?.[run] ?? 0) === 0 ? 'success' : 'failure')
+        return ok(`${status} ${conclusion}\n`)
       }
+      if (verb === 'run view') return ok(script.jobs ?? '')
       return failed('unknown\n')
     },
   }
@@ -404,7 +405,7 @@ test('the watch\'s log lands under the data root the protected root places', asy
 test('the repository is passed to every gh call', async () => {
   const deps = fake({ view: [`OPEN ${HA}`], reg: ['2'], buckets: 'build:pass', headRuns: ['201:in_progress', '201:completed'] })
   await watch(options(['7', '--repo', 'o/r', '--interval', '1']), deps)
-  assert.deepEqual(deps.calls.filter(call => !call.includes(' -R o/r')), [])
+  assert.deepEqual(deps.calls.filter(call => !call.includes(' -R o/r') && !call.startsWith('gh api repos/o/r/')), [])
   assert.ok(deps.calls.includes('gh run list -R o/r --commit ' + HA + ' --json databaseId,status --jq .[] | select(.status != "completed") | .databaseId'))
 })
 
@@ -482,7 +483,7 @@ test('moved and closed, at each read', async () => {
 test('the head\'s unfinished runs are watched, then the checks again', async () => {
   const deps = fake({ view: [`OPEN ${HA}`], reg: ['2'], failing: 'e2e', gate: ['PENDING:1', 'PENDING:1', 'FAILURE:0'], headRuns: ['201:completed;202:in_progress', '-'] })
   assert.equal((await watch(options(), deps)).line, `red acme/thing#7 ${HA} e2e`)
-  assert.equal(deps.calls.filter(call => call.startsWith('gh run watch 202')).length, 1)
+  assert.equal(deps.calls.filter(call => call.startsWith('gh api repos/acme/thing/actions/runs/202 ')).length, 1)
   assert.equal(deps.calls.filter(call => call.includes('name,bucket')).length, 2)
   assert.equal(await said({ view: [`OPEN ${HA}`, `OPEN ${HA}`, `OPEN ${HB}`], reg: ['2'], headRuns: ['201:in_progress', '-'] }), `moved acme/thing#7 ${HA} ${HB}|3`)
   assert.equal(await said({ view: [`OPEN ${HA}`], reg: ['2'], headRuns: ['201:in_progress'] }), 'unread acme/thing#7 workflow runs of the head still unfinished: 201|5')
@@ -507,7 +508,7 @@ test('a head with a third-party check alone is no green: it waits for the reposi
   // The run registers late: it is watched to its end, the checks read again, and only then is it green.
   const late = fake({ ...alone, headRuns: ['-', '-', '201:in_progress', '201:completed'], gate: ['PENDING:1', 'PENDING:1', 'SUCCESS:0'], buckets: 'scanner:pass\nci:pass' })
   assert.equal((await watch(options(), late)).line, `green acme/thing#7 ${HA} ${GATE}`)
-  assert.equal(late.calls.filter(call => call.startsWith('gh run watch 201')).length, 1)
+  assert.equal(late.calls.filter(call => call.startsWith('gh api repos/acme/thing/actions/runs/201 ')).length, 1)
   assert.equal(late.calls.filter(call => call.includes('name,bucket')).length, 2)
   // The gate is read on the repository the watch names.
   const named = fake({ view: [`OPEN ${HA}`], reg: ['2'], buckets: 'build:pass' })
@@ -588,17 +589,24 @@ test('merged: the base branch\'s push runs are followed', async () => {
   const merged = { view: [`MERGED ${HA}`], merge: `${HM} main` }
   const deps = fake({ ...merged, runs: ['101:CI'] })
   assert.equal((await watch(options(), deps)).line, `base-green acme/thing#7 ${HM}`)
-  assert.deepEqual(deps.logs.get('gh run watch 101 --exit-status --interval 1'), { path: join(state, 'ci-watch', 'here-pr7-base.log'), append: true })
-  assert.equal(readFileSync(join(state, 'ci-watch', 'here-pr7-base.log'), 'utf8'), '')
+  assert.equal(readFileSync(join(state, 'ci-watch', 'here-pr7-base.log'), 'utf8'), 'run 101 success\n')
   assert.equal(await said({ ...merged, runs: ['101:CI'], runCodes: { 101: 1 }, jobs: 'test\nlint\n' }), `base-red acme/thing#7 ${HM} 101 test, lint|6`)
   assert.equal(await said({ ...merged, runs: ['-'] }), `base-no-run acme/thing#7 ${HM} filtered=0|7`)
   assert.equal(await said({ ...merged, runs: ['101:CI;102:Slow'] }, ['7', '--base-workflow', 'Ci']), `base-no-run acme/thing#7 ${HM} filtered=2|7`)
   assert.equal(await said({ ...merged, runs: ['-', '101:CI'] }), `base-green acme/thing#7 ${HM}|0`)
   assert.equal(await said({ ...merged, runs: ['101:CI;102:Slow'], runCodes: { 102: 1 }, jobs: 'e2e\n' }, ['7', '--base-workflow', 'CI']), `base-green acme/thing#7 ${HM}|0`)
-  assert.equal(await said({ ...merged, runs: ['101:CI'], runCodes: { 101: 1 } }), `unread acme/thing#7 gh run watch 101 exited 1 with no failing job named (log: ${join(state, 'ci-watch', 'here-pr7-base.log')})|5`)
+  assert.equal(await said({ ...merged, runs: ['101:CI'], runCodes: { 101: 1 } }), `unread acme/thing#7 run 101 ended failure with no failing job named (log: ${join(state, 'ci-watch', 'here-pr7-base.log')})|5`)
   assert.equal(await said({ view: [`MERGED ${HA}`] }), 'unread acme/thing#7 gh pr view failed: gh: HTTP 404|5')
   assert.equal(await said({ view: [`MERGED ${HA}`], merge: ` main` }), 'unread acme/thing#7 gh pr view failed: no merge commit or base branch read|5')
   assert.equal(await said({ ...merged }), 'unread acme/thing#7 gh run list failed: gh: HTTP 502|5')
+})
+
+test('a run is waited for by its state alone, one read a minute to its end, its jobs read once when it failed', async () => {
+  const deps = fake({ view: [`MERGED ${HA}`], merge: `${HM} main`, runs: ['101:CI'], states: { 101: ['in_progress', 'in_progress', 'completed'] }, runCodes: { 101: 1 }, jobs: 'test\n' })
+  const sleeps: number[] = []
+  assert.equal((await watch(options(), { ...deps, sleep: async seconds => { sleeps.push(seconds) } })).line, `base-red acme/thing#7 ${HM} 101 test`)
+  const asked = (start: string): number => deps.calls.filter(call => call.startsWith(start)).length
+  assert.deepEqual([asked('gh run watch'), asked('gh api repos/acme/thing/actions/runs/101 '), asked('gh run view'), sleeps], [0, 3, 1, [60, 60]])
 })
 
 test('merged during the watch with no push run on the base branch ends the watch, exit 0', async () => {

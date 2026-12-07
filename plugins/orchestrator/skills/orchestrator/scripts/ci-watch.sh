@@ -17,14 +17,14 @@
 # push is seen before its checks, and « no checks reported » right then is not a red); runs
 # the checks read each interval (`gh pr checks --json name,bucket,completedAt`) until a real check fails
 # (not on a draft) or none is pending without a completion date, the `readiness/*` statuses left out,
-# its run watches in a log file under the state directory, never on stdout,
+# its log file under the state directory, never on stdout,
 # the arming session's id beside it (`<log>.session`); reads the pull request once more when the watch returns. Then the github plugin's `pr-gate` decides (its engine,
 # found where the host installed the plugin, or at the checkout the override names): it is the one
 # reading of CI, and the watch counts nothing of its own. Each answer read is kept whole, the last
 # one replacing the one before, in `<state>/ci-gate/<owner_name>-pr<n>.json`: the hooks module's
 # facts line of a delivery reads CI there and runs no gate itself. Its `ci.result` FAILURE is a `red` naming
 # its `ci.failed`. While no failure is read, every workflow run of the head is read, each unfinished
-# one watched to its end (`gh run watch`), the checks watched again, and the gate read again; once
+# one watched to its end, the checks watched again, and the gate read again; once
 # none is unfinished, the watch goes on while the gate's result is PENDING with a check running (a
 # required check not yet reported counts as running), or with checks the base requires unread
 # (`ci.unverified`), or speaks of another head. The bound, CI_WATCH_REGISTER_WAIT, restarts at each
@@ -47,8 +47,11 @@
 # A pull request found merged, at either read, is followed onto its base branch: a flaky test
 # green on the merge ref can still turn the base branch red, and nobody else watches that run.
 # It reads the merge commit and the base branch, waits, bounded, for the push runs on that
-# branch at that commit, and watches each to its end (`gh run watch --exit-status`, its output
-# in a log file too), re-listing once they end so a run registered late is watched as well.
+# branch at that commit, and watches each to its end, re-listing once they end so a run registered
+# late is watched as well. A run is watched, on the head as on the base branch, by its state alone
+# (`gh api repos/<repo>/actions/runs/<id>`, one REST call every 60 s, or every `--interval` when
+# longer), so its end is seen up to that late; the log holds one line per run ended,
+# `run <id> <conclusion>`, and its jobs are read once, when it failed.
 # A run cancelled there is no red: the branch's concurrency cancels it for a newer push, so the
 # newest push run of the same workflow on that branch is followed instead, and its outcome is
 # reported with its own sha. A cancelled run with no newer one is a red.
