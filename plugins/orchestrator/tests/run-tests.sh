@@ -11899,10 +11899,26 @@ if command -v tmux >/dev/null 2>&1; then
   tabterm set -g status off
   tabdrawn 'Tab-00' >/dev/null
 
-  tabselect 7 '^<.*Tab-07.*>$'
+  tabselect 7 '^ *<.*Tab-07.*>$'
   tabclick 0; tableft=$(tabwait 6)
   sleep 0.7; tabclick 79; tabright=$(tabwait 7)
   check "a click on the < marker selects the tab before, one on the > marker the tab after" "6|7" "$tableft|$tabright"
+  # tmux 3.8 draws each marker five columns wide: its inner end moves as its outer one does, and the
+  # column beside it is the tab cut there, which it selects. An older one keeps its one-column marks.
+  if [ "$(tabsrv show -gv @tabs_mark)" = 5 ]; then
+    tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 4; w1=$(tabwait 6); tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 75; w2=$(tabwait 8); tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 5; sleep 0.5; w3=$(tabcur); tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 74; sleep 0.5; w4=$(tabcur)
+    check "a click on a marker's fifth column moves one tab, on the column beside it selects the tab there" "6|8|3|11" "$w1|$w2|$w3|$w4"
+  else
+    skip_case "a click on a marker's fifth column moves one tab, on the column beside it selects the tab there" "$(tmux -V) keeps its one-column marks"
+  fi
+  tabselect 7 '^ *<.*Tab-07.*>$'; tabfmt=$(tabsrv show -gv 'status-format[0]')
+  tabsrv source-file "$ROOT/skills/iterm-agents/tmux/home.conf"; tabsrv source-file "$ROOT/skills/iterm-agents/tmux/home.conf"
+  check "the conf read twice more gives the same bar, one marker at each end" "1|1" \
+    "$([ "$(tabsrv show -gv 'status-format[0]')" = "$tabfmt" ] && echo 1)|$(tabbar | grep -c '^ *<[^<>]*>$')"
 
   # From the first tab, the > marker is clicked while it is drawn, then back with the < one: each
   # name the bar showed on the way is kept.
@@ -11919,12 +11935,12 @@ if command -v tmux >/dev/null 2>&1; then
   check "by the > marker every tab is shown, up to the last one, where the marker goes" "15|1|0" \
     "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c 'Tab-14 *$')|$(printf '%s' "$tabend" | grep -c '>$')"
   : > "$WORK/tabs-seen.txt"
-  tabselect 14 '^<.*Tab-14'
-  tabwalk 0 '^<' -1; tabend=$(tabbar)
+  tabselect 14 '^ *<.*Tab-14'
+  tabwalk 0 '^ *<' -1; tabend=$(tabbar)
   check "and back by the < marker, down to the first one" "15|1" \
     "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c '^ Tab-00')"
 
-  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
   tabclick 0; tabclick 0; tabclick 0
   check "three quick clicks on a marker move three tabs" "4" "$(tabwait 4)"
 
@@ -11935,7 +11951,7 @@ if command -v tmux >/dev/null 2>&1; then
   tabgap() { tabbar | awk -v name="$1" '{ print index($0, name) - 3 }'; }  # the column left of that tab's block
   tabsep=$(tabsrv show -gwv window-status-separator)
   tabsrv set -gw window-status-separator '  '
-  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
   gapleft=$(tabgap Tab-07); gapright=$(tabgap Tab-08)
   tabclick "$gapleft"; sleep 0.5; w1=$(tabcur); sleep 0.2
   tabclick "$gapright"; sleep 0.5; w2=$(tabcur); sleep 0.2
@@ -11944,7 +11960,7 @@ if command -v tmux >/dev/null 2>&1; then
   tabsrv set -gw window-status-separator "$tabsep"
 
   # The bar takes one wheel step each quarter of a second: two notches are sent further apart.
-  tabselect 7 '^<.*Tab-07.*>$'
+  tabselect 7 '^ *<.*Tab-07.*>$'
   tabmouse 64 0; w1=$(tabwait 6); sleep 0.4; tabmouse 65 79; w2=$(tabwait 7); sleep 0.4
   tabmouse 65 0; w3=$(tabwait 8); sleep 0.4; tabmouse 64 79; w4=$(tabwait 7)
   check "the wheel over either marker moves one tab, up to the left and down to the right" "6|7|8|7" "$w1|$w2|$w3|$w4"
@@ -11956,9 +11972,9 @@ if command -v tmux >/dev/null 2>&1; then
     while [ $i -lt 20 ]; do r="$r$(printf '\033[<%s;41;12M' "$1")"; i=$((i+1)); done
     sleep 0.4; tabterm send-keys -t term -l "$r"; sleep 0.4; tabcur
   }
-  tabselect 7 '^<.*Tab-07.*>$'
+  tabselect 7 '^ *<.*Tab-07.*>$'
   w1=$(tabswipe 67); w2=$(tabswipe 66); w3=$(tabswipe 65); w4=$(tabswipe 64)
-  tabselect 14 '^<.*Tab-14'; w5=$(tabswipe 67)
+  tabselect 14 '^ *<.*Tab-14'; w5=$(tabswipe 67)
   tabselect 0 'Tab-00.*>$'; w6=$(tabswipe 66)
   check "a swipe on the bar, sideways or up and down, moves one tab, and none past the first or the last" \
     "8|7|8|7|14|0" "$w1|$w2|$w3|$w4|$w5|$w6"
@@ -11967,7 +11983,7 @@ if command -v tmux >/dev/null 2>&1; then
   # key the table does not name, which tmux would otherwise look up in the root table.
   tabsrv bind -T copy-mode-vi Any display-message -d 1 taken
   tabsrv set -w -t home:7 mode-keys vi
-  tabinview() { tabselect 7 '^<.*Tab-07.*>$'; tabsrv copy-mode -t home:7; sleep 0.7; }
+  tabinview() { tabselect 7 '^ *<.*Tab-07.*>$'; tabsrv copy-mode -t home:7; sleep 0.7; }
   tabinview; tabclick 0; w1=$(tabwait 6)
   tabinview; tabmouse 65 79; w2=$(tabwait 8)
   check "from a copy mode whose table takes every other key, a click and the wheel down still move" "6|8" "$w1|$w2"
