@@ -1,6 +1,7 @@
 // The automatic export, started from a session's end: due once a day, retried after a failure
-// no sooner than an hour, never two at once, said once when the repository is unset, and the work
-// handed to a detached process so the session's end is not held.
+// no sooner than an hour, never two at once, said once when the repository is unset, said once a
+// day when it has failed for over a day, and the work handed to a detached process so the session's
+// end is not held.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -8,7 +9,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { withLock } from '../../../../core/store.ts'
-import { exportDue, isDue, readAuto, RETRY_MS, runAuto, type AutoOptions } from './auto.ts'
+import { exportDue, failingNotice, isDue, NOTICE_AFTER_MS, readAuto, RETRY_MS, runAuto, type AutoOptions } from './auto.ts'
 import type { Git } from './export.ts'
 import { append, eventsDir } from './store.ts'
 
@@ -114,15 +115,51 @@ test('a failed export is retried no sooner than the retry delay, and never marks
   })
 })
 
-test('a secret in the store refuses the automatic export too, names the finding and pushes nothing', () => {
+test('a stored line the scan flags does not refuse the automatic export: its log counts the lines redacted again', () => {
   rig(r => {
     appendFileSync(join(eventsDir(r.state), '2026-11-13.jsonl'), `${event('2026-11-13T10:00:01Z', { note: SECRET })}\n`)
     const result = runAuto(r.options())
-    assert.equal(result.code, 1)
-    assert.deepEqual(result.lines, ['export refused: 1 secret(s) found in the store, nothing pushed', '  2026-11-13.jsonl:2: anthropic-key'])
-    assert.equal(mainExists(r.remote), false)
-    assert.equal(readAuto(r.state).exported_day, null)
-    assert.ok(!readFileSync(join(r.state, 'export.log'), 'utf8').includes(SECRET))
+    assert.deepEqual(result, { lines: ['export: 1 day file(s) of box pushed to the logs repository', 'export: 1 stored line(s) redacted again in the exported copy, 0 left out of it'], code: 0 })
+    assert.equal(readAuto(r.state).exported_day, '2026-11-14')
+    assert.equal(readFileSync(join(r.state, 'export.log'), 'utf8'), `${result.lines.join('\n')}\n`)
+    assert.equal(git(['grep', '-F', '-c', '-e', SECRET, 'main'], r.remote).status, 1)
+  })
+})
+
+test('an export failing for over a day is said in one line, once a UTC day in each session, not before, and not after a success', () => {
+  rig(r => {
+    const DAY = 86_400_000
+    writeFileSync(join(r.remote, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const OTHER = '70ed5626-9879-4041-892a-5db0ff0bad69'
+    assert.equal(failingNotice(r.state, NOON, S), undefined)
+    assert.equal(runAuto(r.options()).code, 1)
+    assert.equal(runAuto(r.options({ now: () => NOON + RETRY_MS })).code, 1)
+    const failing = readAuto(r.state).failing
+    assert.deepEqual([failing?.since, failing?.attempts], [NOON, 2])
+    assert.match(failing?.reason ?? '', /^export failed at push \(git exit \d+\): /)
+    assert.ok((failing?.reason ?? '').length <= 120)
+    // Not within the first day of failures.
+    assert.equal(failingNotice(r.state, NOON + NOTICE_AFTER_MS, S), undefined)
+    const line = /^telemetry: export failing since 2026-11-14, 2 attempts: export failed at push \(git exit \d+\): /
+    assert.match(failingNotice(r.state, NOON + DAY + 1, S) ?? '', line)
+    // Once a UTC day in each session: the same one is not told twice, another one that day is told too.
+    assert.equal(failingNotice(r.state, NOON + DAY + 2, S), undefined)
+    assert.match(failingNotice(r.state, NOON + DAY + 3, OTHER) ?? '', line)
+    assert.equal(failingNotice(r.state, NOON + DAY + 4, OTHER), undefined)
+    assert.deepEqual(readAuto(r.state).failing?.told, { day: '2026-11-15', sessions: [S, OTHER] })
+    // Again the next day, that day's attempt counted, and the list of the day before gone.
+    assert.equal(runAuto(r.options({ now: () => NOON + 2 * DAY })).code, 1)
+    assert.match(failingNotice(r.state, NOON + 2 * DAY, S) ?? '', /^telemetry: export failing since 2026-11-14, 3 attempts: /)
+    assert.equal(failingNotice(r.state, NOON + 2 * DAY + 1, S), undefined)
+    assert.deepEqual(readAuto(r.state).failing?.told, { day: '2026-11-16', sessions: [S] })
+    // A run that never finished is a failed attempt, said as one.
+    assert.throws(() => runAuto(r.options({ now: () => NOON + 3 * DAY, git: () => { throw new Error('killed') } })), /killed/)
+    assert.equal(failingNotice(r.state, NOON + 3 * DAY, S), 'telemetry: export failing since 2026-11-14, 4 attempts: the run did not finish')
+    // An export that finishes ends it, for every session.
+    writeFileSync(join(r.remote, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    assert.equal(runAuto(r.options({ now: () => NOON + 4 * DAY })).code, 0)
+    assert.equal(readAuto(r.state).failing, undefined)
+    for (const session of [S, OTHER]) assert.equal(failingNotice(r.state, NOON + 5 * DAY, session), undefined)
   })
 })
 

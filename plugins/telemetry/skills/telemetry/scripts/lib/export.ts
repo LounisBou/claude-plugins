@@ -1,15 +1,15 @@
 // The export: the day files, and the transcripts of the sessions they name, committed to a local
-// clone of the logs repository and pushed, after the scan of every day file finds no secret and
-// every transcript is passed through the redaction. The repository is named only by the environment; its
+// clone of the logs repository and pushed, each day file and every transcript passed through the
+// redaction first. The repository is named only by the environment; its
 // address never reaches an output, git's own messages included.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { readText, update, withLock, writeAtomic } from '../../../../core/store.ts'
 import { lockOf } from '../../../../core/store-io.ts'
 import { EVENT_SCHEMA, type KindSpec } from '../../../../hooks/schema.ts'
 import type { ArchiveItem, ArchiveSource } from './archive.ts'
 import { buildManifest } from './manifest.ts'
-import { check, dayFiles, eventsDir } from './store.ts'
+import { dayFiles, eventsDir, parseEvent } from './store.ts'
 import { redactText, redactValue, type EnvSecrets } from './redact.ts'
 import { INDEX_DIR, PROJECTS_DIR, schemaFiles, type IndexFile } from './schema-docs.ts'
 
@@ -153,13 +153,46 @@ export function redactTranscript(text: string, secrets: EnvSecrets): string {
   }).join('')
 }
 
+/** The passes of the redaction a stored line is given before it is left out of the exported copy. */
+export const REMASK_PASSES = 4
+
+/** A stored line as it is exported: redacted again until a pass changes nothing; undefined when it is no event or never settles. */
+function remaskLine(line: string, secrets: EnvSecrets): string | undefined {
+  const event = parseEvent(line)
+  if (typeof event === 'string') return undefined
+  let value: unknown = event
+  for (let pass = 0; pass <= REMASK_PASSES; pass++) {
+    const next = redactValue(value, secrets)
+    if (next.hits.length === 0) return pass === 0 ? line : JSON.stringify(value)
+    value = next.value
+  }
+  return undefined
+}
+
+/**
+ * A day file's text as it is exported: a line today's redaction would still change (one written
+ * under older patterns) is redacted again, and one that cannot be is left out, so no stored line
+ * holds the export back or leaves as it is. The store's file is not rewritten.
+ */
+export function remask(text: string, secrets: EnvSecrets): { text: string; remasked: number; left: number } {
+  let remasked = 0
+  let left = 0
+  const kept = text.split('\n').flatMap(line => {
+    const out = line === '' ? line : remaskLine(line, secrets)
+    if (out === undefined) left++
+    else if (out !== line) remasked++
+    return out === undefined ? [] : [out]
+  })
+  return { text: remasked + left === 0 ? text : kept.join('\n'), remasked, left }
+}
+
 /**
  * The index of the repository: the schema pages, the manifest of each day file of the store, and the
  * sessions those name. A manifest points at a session's transcript when `has` says the repository holds it.
  */
-function indexFiles(options: ExportOptions, events: string, days: readonly string[], has: (session: string) => boolean): { files: IndexFile[]; sessions: Set<string> } {
+function indexFiles(options: ExportOptions, text: (day: string) => string, days: readonly string[], has: (session: string) => boolean): { files: IndexFile[]; sessions: Set<string> } {
   const sessions = new Set<string>()
-  const projects = projectsOfSessions(days.map(name => readFileSync(join(events, name), 'utf8')))
+  const projects = projectsOfSessions(days.map(text))
   const files = [
     ...schemaFiles(options.kinds ?? EVENT_SCHEMA),
     ...days.map((name): IndexFile => {
@@ -167,7 +200,7 @@ function indexFiles(options: ExportOptions, events: string, days: readonly strin
       const manifest = buildManifest({
         day,
         machine: options.machine,
-        text: readFileSync(join(events, name), 'utf8'),
+        text: text(name),
         transcript: session => {
           sessions.add(session)
           return has(session) ? transcriptPath(options.machine, session) : undefined
@@ -175,7 +208,7 @@ function indexFiles(options: ExportOptions, events: string, days: readonly strin
       })
       return { path: `${INDEX_DIR}/${options.machine}/${day}.json`, text: `${JSON.stringify(manifest, null, 2)}\n` }
     }),
-    ...days.flatMap(name => projectViews(options, name.slice(0, 10), readFileSync(join(events, name), 'utf8'), projects, has)),
+    ...days.flatMap(name => projectViews(options, name.slice(0, 10), text(name), projects, has)),
   ]
   return { files, sessions }
 }
@@ -277,6 +310,14 @@ function readStamps(stateDir: string): Map<string, Stamp> {
 
 const writeStamps = (stateDir: string, stamps: ReadonlyMap<string, Stamp>): void => writeAtomic(join(stateDir, STAMPS_FILE), `${JSON.stringify(Object.fromEntries(stamps))}\n`)
 
+/** The file of the telemetry directory that lists the sessions whose transcript stays on this machine. */
+export const EXCLUDED_FILE = 'transcripts-excluded'
+
+/** The session ids, or their prefixes of 8 characters and more, that file lists: one a line, `#` opening a comment; none when it is absent. */
+function excludedSessions(stateDir: string): string[] {
+  return (readText(join(stateDir, EXCLUDED_FILE)) ?? '').split('\n').map(line => line.replace(/#.*$/, '').trim()).filter(entry => entry.length >= 8)
+}
+
 interface Copied {
   /** The sessions whose transcript is in the repository after this export. */
   readonly exported: ReadonlySet<string>
@@ -291,7 +332,8 @@ interface Copied {
 }
 
 /**
- * Copies the redacted transcript of each session whose file is here into the clone. A transcript that
+ * Copies the redacted transcript of each session whose file is here into the clone. A session listed
+ * in `EXCLUDED_FILE` is left out and counted. A transcript that
  * cannot be read or redacted, or is over the size cap, is skipped and named; one beyond the run's bound
  * waits for the next export; one the repository holds and whose file has not changed since is left as
  * it is. None holds the day files back. Answers what was copied, or the line of a failure of the clone itself.
@@ -308,12 +350,18 @@ function copyTranscripts(options: ExportOptions, clone: string, sessions: Readon
   let waiting = 0
   let waitingBytes = 0
   let old = 0
+  let excluded = 0
+  const listed = excludedSessions(options.stateDir)
   const oldest = (options.now ?? Date.now)() - MAX_TRANSCRIPT_AGE_DAYS * 86_400_000
   for (const session of [...sessions].sort()) {
     options.heartbeat?.()
     const source = options.transcript?.(session)
     if (source === undefined) continue
     offered.add(session)
+    if (listed.some(entry => session.startsWith(entry))) {
+      excluded++
+      continue
+    }
     const skip = (reason: string): void => void notes.push(`export: transcript ${session} skipped (${reason})`)
     let stamp: Stamp
     try {
@@ -374,6 +422,7 @@ function copyTranscripts(options: ExportOptions, clone: string, sessions: Readon
     stamps.set(session, stamp)
     written++
   }
+  if (excluded > 0) notes.push(`export: ${excluded} transcript(s) listed in ${EXCLUDED_FILE} left on this machine`)
   if (old > 0) notes.push(`export: ${old} transcript(s) last written over ${MAX_TRANSCRIPT_AGE_DAYS} days ago left out`)
   if (waiting > 0) notes.push(`export: ${waiting} transcript(s) left for the next export (${waitingBytes} bytes; a run takes up to ${bound})`)
   return { exported, offered, written, stamps, notes }
@@ -549,19 +598,25 @@ export function exportStore(options: ExportOptions): ExportResult {
   }
   const events = eventsDir(stateDir)
   if (repo === undefined) return { lines: [`export: ${REPO_VARIABLE} is not set; the events stay local in ${events}, nothing pushed`], code: 0 }
-  const findings = check(events, secrets)
-  if (findings.length > 0) {
-    return {
-      lines: [`export refused: ${findings.length} secret(s) found in the store, nothing pushed`, ...findings.map(f => `  ${f.file}:${f.line}: ${f.pattern}`)],
-      code: 1,
-    }
-  }
   const days = dayFiles(events)
+  // What leaves is each day file through today's redaction: the index is made from it, and it is what is copied.
+  const texts = new Map<string, string>()
+  let remasked = 0
+  let left = 0
+  for (const day of days) {
+    options.heartbeat?.()
+    const out = remask(readFileSync(join(events, day), 'utf8'), secrets)
+    texts.set(day, out.text)
+    remasked += out.remasked
+    left += out.left
+  }
+  const text = (day: string): string => texts.get(day) ?? ''
+  const masked = remasked + left > 0 ? [`export: ${remasked} stored line(s) redacted again in the exported copy, ${left} left out of it`] : []
   let scanned = scanArchive(planOf(options, machine), secrets)
   if (days.length === 0 && scanned.items.length === 0) return { lines: ['export: no event recorded yet, nothing pushed', ...archiveLines(scanned, { removed: 0, copied: 0, stays: [] })], code: 0 }
   // The index is generated from the same events, and held to the same scan before anything is cloned:
   // as planned, every transcript here in the repository; it is made again once the copy says which are.
-  const planned = indexFiles(options, events, days, session => options.transcript?.(session) !== undefined)
+  const planned = indexFiles(options, text, days, session => options.transcript?.(session) !== undefined)
   const leaks = leaksOf(planned.files, secrets)
   if (leaks.length > 0) return refusal(leaks)
   const clone = join(stateDir, 'export')
@@ -587,7 +642,7 @@ export function exportStore(options: ExportOptions): ExportResult {
   }
   const target = join(clone, MACHINES_DIR, machine)
   mkdirSync(target, { recursive: true })
-  for (const day of days) copyFileSync(join(events, day), join(target, day))
+  for (const day of days) writeFileSync(join(target, day), text(day))
   // The copies the repository holds now: a transcript is left alone only when its copy is there and its file is as pushed.
   const listed = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', `${MACHINES_DIR}/${machine}/transcripts`], clone)
   const held = new Set(listed.status === 0 ? listed.stdout.split('\n') : [])
@@ -598,7 +653,7 @@ export function exportStore(options: ExportOptions): ExportResult {
   let index = planned.files
   if (copied.exported.size < copied.offered.size) {
     // A manifest points at the transcript the repository holds, never at one that was skipped.
-    index = indexFiles(options, events, days, session => copied.exported.has(session)).files
+    index = indexFiles(options, text, days, session => copied.exported.has(session)).files
     const again = leaksOf(index, secrets)
     if (again.length > 0) return refusal(again)
   }
@@ -615,14 +670,14 @@ export function exportStore(options: ExportOptions): ExportResult {
   } else if (!unpushed(git, clone)) {
     writeStamps(stateDir, new Map([...stamped, ...copied.stamps]))
     const gone = removeArchived(options, git, clone, scanned.items, machine)
-    return { lines: ['export: the logs repository already holds every event, nothing pushed', ...copied.notes, ...archiveLines(scanned, gone)], code: 0 }
+    return { lines: ['export: the logs repository already holds every event, nothing pushed', ...masked, ...copied.notes, ...archiveLines(scanned, gone)], code: 0 }
   }
   // HEAD now holds a commit main lacks: the new files, or a former export's commit whose push was refused.
   const sent = git(['push', '--quiet', 'origin', 'HEAD:refs/heads/main'], clone)
   if (sent.status !== 0) return fail('push', sent)
   writeStamps(stateDir, new Map([...stamped, ...copied.stamps]))
   const gone = removeArchived(options, git, clone, scanned.items, machine)
-  return { lines: [`export: ${counted} of ${machine} pushed to the logs repository`, ...copied.notes, ...archiveLines(scanned, gone)], code: 0 }
+  return { lines: [`export: ${counted} of ${machine} pushed to the logs repository`, ...masked, ...copied.notes, ...archiveLines(scanned, gone)], code: 0 }
 }
 
 /** Marks `lock` as held a moment longer: its age is what tells a holder that died from one that works. */

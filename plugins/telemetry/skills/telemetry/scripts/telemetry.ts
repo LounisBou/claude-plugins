@@ -32,7 +32,7 @@ import { moduleDirUnder } from '../../../core/roots.ts'
 import { firstRepository, makeEvent, remoteUrlsArgv, type Event } from '../../../hooks/collect.ts'
 import { planArchive } from './lib/archive.ts'
 import { apiCalls, callFields, callTotals, END_SLACK_AFTER_MS, lastTurn } from './lib/cache.ts'
-import { runAuto } from './lib/auto.ts'
+import { failingNotice, runAuto } from './lib/auto.ts'
 import { baseName, errors } from './lib/errors.ts'
 import { exportExclusive, logsRepo, machineName, type Git } from './lib/export.ts'
 import { parseOptions, report, type Check, type Gh } from './lib/report.ts'
@@ -297,6 +297,14 @@ export function run(args: readonly string[], deps: Deps): number {
       const lines = raw.map(line => enrich(line, config)).join('\n')
       const { refused } = append(eventsDir(stateDir), lines, secrets)
       for (const reason of refused) deps.err(`telemetry: a line was refused (${reason})`)
+      try {
+        // The writer's output is what the hooks module shows in the session that writes, the one its first event names: each is told once a day.
+        const first = raw.map(line => parseEvent(line)).find(event => typeof event !== 'string')
+        const notice = first === undefined || typeof first === 'string' ? undefined : failingNotice(stateDir, deps.now(), first.session)
+        if (notice !== undefined) deps.out(notice)
+      } catch (error) {
+        deps.err(`telemetry: the failing export's notice was skipped: ${error instanceof Error ? error.message : String(error)}`)
+      }
       if (raw.some(line => endsSession(line))) {
         // A session's end is the trigger of the day's sweep and of the export; neither ever fails the write.
         try {

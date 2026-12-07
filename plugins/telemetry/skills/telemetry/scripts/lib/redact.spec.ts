@@ -130,6 +130,26 @@ test('redaction is idempotent: a redacted text scans clean', () => {
   }
 })
 
+test('url-credentials: the userinfo is taken to the last @ of the authority, so one pass leaves nothing a second would change', () => {
+  const PASS = join('pa', 'ss', 'W0rd')
+  const cases: readonly (readonly [text: string, expected: string])[] = [
+    // A sed expression that masks a URL: three `@` in one authority, which took three passes.
+    [`sed -E 's|mysql://[^:]+:[^@]+@|mysql://***:\\1***@|' conf`, `sed -E 's|mysql://[REDACTED:url-credentials]|mysql://[REDACTED:url-credentials]|' conf`],
+    [`mysql://app:${PASS}@x@y@db.example.com/shop`, 'mysql://[REDACTED:url-credentials]db.example.com/shop'],
+    [`postgres://app:p@${PASS}@db.example.com:5432/shop`, 'postgres://[REDACTED:url-credentials]db.example.com:5432/shop'],
+    [`git clone https://someone:${PASS}@git.example.com/a.git`, 'git clone https://[REDACTED:url-credentials]git.example.com/a.git'],
+  ]
+  for (const [text, expected] of cases) {
+    const once = redactText(text)
+    assert.equal(once.text, expected)
+    assert.deepEqual(redactText(once.text), { text: once.text, hits: [] }, once.text)
+    assert.ok(!once.text.includes(PASS), once.text)
+  }
+  for (const kept of ['fetch https://git.example.com/a.git as someone@example.com', 'mail someone@example.com about ssh me@host', 'see https://example.com/a/b@2x.png']) {
+    assert.deepEqual(redactText(kept), { text: kept, hits: [] })
+  }
+})
+
 test('password-flag: a second pass changes nothing, so the export is never blocked by it', () => {
   for (const [pattern, text] of SAMPLES.filter(([name]) => name === 'password-flag')) {
     const once = redactText(text).text
