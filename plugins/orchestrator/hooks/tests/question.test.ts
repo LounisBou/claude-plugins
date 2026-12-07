@@ -235,7 +235,7 @@ for (const [role, name] of [['orchestrator', 'Orch: belt [a1b2c3]'], ['coordinat
     const id = stored(files)[0]!.id
     const waited = await declareWait(dollar)
     expect(waited).toContain(`Wait declared: waiting: operator`)
-    expect(waited).toContain(`End the turn with the block of ${id} as its last text, even if already written above`)
+    expect(waited).toContain(`End the turn with the block of ${id} as its last text.`)
   })
 }
 
@@ -266,7 +266,7 @@ test('an open question asked again in a later turn can be shown again, in the la
   const again = await ask(dollar, FULL, new Date(NOW.getTime() + 60_000))
   expect(again.result).not.toContain('the operator has it')
   expect(again.result).toContain('unless he never got its block in a turn\'s last text or you present it to him again: then write it in this turn\'s last text, after every tool call (declare_wait included)')
-  expect(await declareWait(dollar)).toContain(`End the turn with the block of ${id} as its last text if you show it again, even if already written above.`)
+  expect(await declareWait(dollar)).toContain(`End the turn with the block of ${id} as its last text if you show it again.`)
   // The next turn asked nothing: the re-show is over.
   askTurnStarted()
   expect(await declareWait(dollar)).toContain('End the turn now.')
@@ -280,7 +280,7 @@ test('asking an open question again does not use up the turn\'s question, and th
   await ask(dollar, FULL, new Date(NOW.getTime() + 1))
   expect((await ask(dollar, { ...FULL, subject: 'a second matter' }, new Date(NOW.getTime() + 2))).isError).toBeUndefined()
   const newer = stored(files).find(entry => entry.id !== older)!.id
-  expect(await declareWait(dollar)).toContain(`End the turn with the block of ${newer} as its last text, even if already written above.`)
+  expect(await declareWait(dollar)).toContain(`End the turn with the block of ${newer} as its last text.`)
 })
 
 test('the same question asked again in the turn is answered by its open twin, not refused', async () => {
