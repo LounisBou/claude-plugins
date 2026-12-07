@@ -127,6 +127,21 @@ test('a machine\'s first export brings back no content of another machine\'s tra
   })
 })
 
+test('more files than one command line holds are checked against the index in batches; git failing to check says why', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
+    // 700 archived files, about 120,000 characters of paths, against a command line held to 100,000.
+    const items = Array.from({ length: 700 }, (_, i) => ({ rel: `demo/2026-10/box/round/${'q'.repeat(140)}-${i}.json`, source: join(root, 'absent'), body: Buffer.from(`{"i":${i}}\n`), stays: true as const }))
+    const bounded: Git = (args, cwd) => (args.join(' ').length > 100_000 ? { status: 1, stdout: '', stderr: 'spawnSync git E2BIG' } : git(args, cwd))
+    const run = (through: Git) => exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git: through, archive: () => ({ items, kept: 0, notes: [] }) })
+    const broken: Git = (args, cwd) => (args[0] === 'hash-object' ? { status: 128, stdout: '', stderr: 'fatal: unable to read' } : bounded(args, cwd))
+    assert.deepEqual(run(broken), { lines: ['export failed at index check (git exit 128): fatal: unable to read'], code: 1 })
+    assert.equal(run(bounded).lines[0], 'export: 1 day file(s), 700 archived file(s) of box pushed to the logs repository')
+    assert.equal(git(['ls-tree', '-r', '--name-only', 'main', '--', 'demo'], remote).stdout.trim().split('\n').length, 700)
+  })
+})
+
 test('a day file an ignore rule of the clone or the machine matches is pushed all the same', () => {
   scratch((root, remote) => {
     // The repository's own rule: a committed .gitignore ignoring every day file.

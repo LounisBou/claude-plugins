@@ -604,15 +604,30 @@ function limitCheckout(git: Git, clone: string, machine: string): GitResult {
   return sparse.status !== 0 ? sparse : git(['config', 'core.sparseCheckoutCone', 'false'], clone)
 }
 
-/** The files of `written` the clone's index does not hold as they are on disk; every one when git cannot say. */
-function notStaged(git: Git, clone: string, written: readonly string[]): readonly string[] {
-  if (written.length === 0) return []
-  const hashed = git(['hash-object', '--', ...written], clone)
+/** The most paths one git command is given: a command line has a bounded length (1 MB on macOS). */
+const PATHS_PER_COMMAND = 300
+
+/** Runs git with `args` over `paths`, a batch at a time: every output joined, or the first command that failed. */
+function inBatches(git: Git, clone: string, args: readonly string[], paths: readonly string[]): GitResult {
+  let stdout = ''
+  for (let at = 0; at < paths.length; at += PATHS_PER_COMMAND) {
+    const result = git([...args, '--', ...paths.slice(at, at + PATHS_PER_COMMAND)], clone)
+    if (result.status !== 0) return result
+    stdout += result.stdout
+  }
+  return { status: 0, stdout, stderr: '' }
+}
+
+/** The files of `written` the clone's index does not hold as they are on disk, or the git command that could not say. */
+function notStaged(git: Git, clone: string, written: readonly string[]): readonly string[] | GitResult {
+  const hashed = inBatches(git, clone, ['hash-object'], written)
+  if (hashed.status !== 0) return hashed
   // NUL-separated: git quotes a name with a non-ASCII character otherwise.
-  const listed = git(['ls-files', '--stage', '-z', '--', ...written], clone)
-  if (hashed.status !== 0 || listed.status !== 0) return written
+  const listed = inBatches(git, clone, ['ls-files', '--stage', '-z'], written)
+  if (listed.status !== 0) return listed
   const staged = new Map(listed.stdout.split('\0').map(entry => [entry.slice(entry.indexOf('\t') + 1), entry.split(' ')[1]]))
   const ids = hashed.stdout.split('\n')
+  // macOS: git records a decomposed file name composed.
   return written.filter((path, i) => (staged.get(path) ?? staged.get(path.normalize())) !== ids[i])
 }
 
@@ -692,17 +707,15 @@ export function exportStore(options: ExportOptions): ExportResult {
   scanned = writeArchive(clone, scanned)
   const projects = [...new Set(scanned.items.map(item => item.rel.split('/')[0] ?? ''))]
   // A transcript the repository holds is marked checked out: git 2.34 leaves its rewrite out unsaid otherwise.
-  const rewritten = copied.written.filter(path => held.has(path))
-  if (rewritten.length > 0) {
-    const marked = git(['update-index', '--no-skip-worktree', '--', ...rewritten], clone)
-    if (marked.status !== 0) return fail('update-index', marked)
-  }
+  const marked = inBatches(git, clone, ['update-index', '--no-skip-worktree'], copied.written.filter(path => held.has(path)))
+  if (marked.status !== 0) return fail('update-index', marked)
   // Forced: an ignore rule of the clone or the machine matching a day file would leave it out unsaid.
   // Sparse: the transcripts are outside the checkout.
   const added = git(['add', '--sparse', '--force', '--', ...[join(MACHINES_DIR, machine), INDEX_DIR, ...projects].filter(path => existsSync(join(clone, path)))], clone)
   if (added.status !== 0) return fail('add', added)
   // What is counted as pushed, and what leaves this machine, is what the commit holds.
   const missed = notStaged(git, clone, [...copied.written, ...scanned.items.map(item => item.rel)])
+  if ('status' in missed) return fail('index check', missed)
   if (missed.length > 0) return { lines: [`export failed at add: ${missed.length} file(s) written to the clone are not in its index, nothing pushed`], code: 1 }
   if (git(['diff', '--cached', '--quiet'], clone).status !== 0) {
     const committed = git(['commit', '--quiet', '-m', `chore(telemetry): ${machine}, ${counted} up to ${days[days.length - 1]?.slice(0, 10) ?? ''}`], clone)
