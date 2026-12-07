@@ -103,6 +103,16 @@ export function shortAnswer(answer: string): string[] {
   return room < 0 ? [...shown, '…'] : shown
 }
 
+const cellsOf = (row: string): string[] => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim())
+/** The answer with each Markdown table as a list, a row an item naming its columns: the host draws a table at a width of its own, broken in a card. Code blocks are left as they are. */
+export function listedTables(answer: string): string {
+  return answer.split(/(^```[\s\S]*?^```)/m).map((part, i) => (i % 2 === 1 ? part : part.replace(/^ *\|.*\| *\n *\|[-:| ]+\| *(?:\n *\|.*\| *)*/gm, table => {
+    const [head = '', , ...rows] = table.split('\n')
+    const names = cellsOf(head)
+    return rows.map(row => `- ${cellsOf(row).map((cell, at) => (names[at] ? `**${names[at]}** : ${cell}` : cell)).join(' · ')}`).join('\n')
+  }))).join('')
+}
+
 // A folded answer is cut anywhere, a pair of marks included: it is shown without its marks.
 const unmarked = (line: string): string => line.replace(/\*\*|`|^#+ /g, '')
 
@@ -115,9 +125,10 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
   const block = (entry: OpQuestion) => {
     const open = entry.status === 'open'
     const state = ` · unanswered${entry.nudged_at === undefined ? '' : `, nudged ${when(entry.nudged_at, now)}`}`
-    const answer = entry.answer?.text.trim() ?? ''
-    const short = shortAnswer(answer)
-    const isCut = short.join('\n') !== answer.split('\n').filter(line => line.trim() !== '').join('\n')
+    const answer = listedTables(entry.answer?.text.trim() ?? '')
+    const unfenced = answer.replace(/^```.*$/gm, '')
+    const short = shortAnswer(unfenced)
+    const isCut = short.join('\n') !== unfenced.split('\n').filter(line => line.trim() !== '').join('\n')
     const isUnfolded = isCut && memory.unfolded.has(entry.id)
     const isWhole = isUnfolded || !isCut
     const lines = isWhole ? answer.split('\n') : short.slice(0, -1).map(unmarked)

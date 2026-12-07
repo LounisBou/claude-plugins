@@ -4,7 +4,7 @@
 // pull keeps those copies; a question left open past the delay is submitted back once to the
 // session that owes it.
 import { expect, test } from 'claude-code/testing'
-import { QUESTIONS_COMMAND, QUESTIONS_PANE, register as registerPane, shortAnswer } from '../op-question-pane.ts'
+import { QUESTIONS_COMMAND, QUESTIONS_PANE, listedTables, register as registerPane, shortAnswer } from '../op-question-pane.ts'
 import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, register as registerOpQuestion, turnEnded, turnStarted } from '../op-question.ts'
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
@@ -134,6 +134,12 @@ test('a cut answer has a button that unfolds it whole, then folds it back; a sho
   expect(buttons.map(one => one.label)).toEqual(['▾ Replier'])
   buttons[0]!.onPress()
   expect(await draw()).not.toContain('the end')
+})
+
+test('a table is a list naming its columns, at any width; a code block and a lone bar are left as they are', () => {
+  expect(listedTables('before\n\n| PR | State |\n|---|:--|\n| a#1 | x \\| y |\n| a#2 | |\n\nafter')).toBe('before\n\n- **PR** : a#1 · **State** : x \\| y\n- **PR** : a#2 · **State** : \n\nafter')
+  const code = '```\n| a | b |\n|---|---|\n| 1 | 2 |\n```\na | b'
+  expect(listedTables(code)).toBe(code)
 })
 
 test('a whole answer is drawn as its Markdown, a folded one without its marks, the question and its session in colour', async () => {
