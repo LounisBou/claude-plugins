@@ -108,6 +108,11 @@ export function versionAnnouncement(newer: Pick<Newer, 'own' | 'installed'>): st
   return `NEWER VERSION: commit ${newer.installed.slice(0, 7)} of the plugins is installed and this session still runs ${newer.own.slice(0, 7)}: the reload asked at the last turn's end did not load it. Tell the operator in one line that \`/reload-plugins\` typed in this tab loads it.`
 }
 
+// Where the directory of the module's copy a session runs is kept, written at its start, a reload's too.
+async function copyPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
+  return `${await moduleDir($)}/store/copies/${sessionKey(sessionId)}`
+}
+
 /** Where a session's last asked reload is kept (gauge-core.ts, `parseReload`): the status line reads it too. */
 export async function reloadAskedPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
   return `${await moduleDir($)}/store/reloads/${sessionKey(sessionId)}`
@@ -429,10 +434,11 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
 
   // The reload of a newer installed commit, asked where the turn ends: the host runs it once the
   // session is idle, which this very completion still holds, so it is not awaited. Tried 2026-12-01:
-  // the host then loads the changed module in the former one's place, fires its session start and
-  // ends the former one's timers. The commit is written first: a reload that cannot be remembered is
-  // not asked. A turn dead on an API error asks none: the reload would end the pending relaunch's timer
-  // (resume.ts); the next turn that ends otherwise asks it.
+  // the host then loads the changed module in the former one's place and fires its session start; the
+  // former one's `after` timers run on until its hooks in flight settle (idleReload). The commit is
+  // written first: a reload that cannot be remembered is not asked. A turn dead on an API error asks
+  // none: the reload would end the pending relaunch's timer (resume.ts); the next turn that ends
+  // otherwise asks it.
   on('turn.complete', {}, async ($, e, next) => {
     const newer = e.agentId === undefined && e.reason !== 'error' ? tick.memo?.reload ?? null : null
     if (tick.memo && newer) {
@@ -475,6 +481,11 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   // A reload empties the module's memory, the tick's with it, and the host's session start fires at one too:
   // an orchestrator at rest has its tick armed again, with no stop to wait for.
   on('session.start', {}, async ($, e, next) => {
+    try {
+      await writeAtomic($, await copyPath($, await $.session.id()), `${$.plugin.root}\n`)
+    } catch (err) {
+      await logLine($, 'guards', `session start: the module's copy not noted: ${messageOf(err)}`)
+    }
     try {
       await armTickAtStart($, tick)
     } catch (err) {
@@ -964,11 +975,14 @@ async function moduleTick($: Ticking, memory: TickMemory, timer: unknown): Promi
   }
 }
 
-// One decision at a time: the module's tick and a beat of the same session may fall together.
+// One decision at a time: the module's tick and a beat of the same session may fall together. A copy a reload replaced,
+// which another's start says, decides none: its beats may outlive the reload.
 async function idleReload($: Ticking, tick: TickMemory): Promise<void> {
   if (tick.deciding) return
   tick.deciding = true
   try {
+    const running = String(await $.fs.read(await copyPath($, await $.session.id())).catch(() => '')).trim()
+    if (running !== '' && running !== $.plugin.root) return
     await decideReload($, tick)
   } finally {
     tick.deciding = false
@@ -1021,7 +1035,7 @@ async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
   if (!role) return
   // A session in a turn of its own is left to it: the turn's end or a later beat decides.
   if (pid && hostRecordOf(String(await $.fs.read(`${await configDir($)}/sessions/${pid}.json`).catch(() => '')))?.status === 'busy') return
-  // A module still there a beat after it asked was not replaced.
+  // This copy was not replaced (idleReload) and asked a beat ago: the reload loaded nothing.
   if (memo.asked) await markReloadFailed($, sessionId)
   let raw: string | null = null
   try { raw = await $.fs.read(measureFilePath(await configDir($), sessionId, await moduleDir($))) } catch { /* no file yet: unmeasured */ }
