@@ -380,7 +380,7 @@ test('no start opens the pane, whatever the role', async () => {
 test('/supervision opens the pane and the questions tab and closes both, the questions tab alone in any other session', async () => {
   const { handlers, matchers } = mounted(registerSupervision)
   expect(matchers['command.run']).toEqual({ command: 'supervision' })
-  expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: 'supervision' })
+  expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: ['supervision', 'questions'] })
   const run = supervisionRun
   for (const [launchName, tabs] of [['Coord: main', ['supervision', 'questions', 'op-questions', 'for-you']], ['Orch: phase-3', ['supervision', 'questions', 'op-questions', 'for-you']], ['Agent: belt-p3', ['questions', 'op-questions', 'for-you']], ['Audit: belt', ['questions', 'op-questions', 'for-you']], [null, ['questions', 'op-questions', 'for-you']]] as const) {
     const fx = fakeDollar({ launchName })
