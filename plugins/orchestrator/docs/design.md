@@ -610,7 +610,7 @@ Why the successor reads little: measured on transcripts, a successor confirmed i
 
 ### 9.4 The audit
 
-An auditor weighs the method's cost against its yield and proposes to the operator, who launched it; it writes one report, then watches its orchestrator until his stop: section 52. At its gate it tells him and goes on, and succeeds only on his word.
+An auditor weighs the method's cost against its yield and proposes to the operator, who launched it; it writes one report, then watches its orchestrator until his stop: section 52. At its gate it succeeds by itself.
 
 ### 9.5 The coordinator
 
@@ -858,7 +858,7 @@ An orchestrator's deliveries are read by its reviews; its METHOD was read by nob
 
 **What it does beside the report.** It writes no other file and merges nothing. It watches the orchestrator it audits and sets it right, by message, in the turn it sees a drift from the operator's words, work left stopped or a defect with no one on it, and tells him what the orchestrator leaves (his word of 2026-12-01: an auditor that sees and says nothing is the defect).
 
-**It stays on until the operator's stop** (his ruling, 2026-12-01, replacing « the report, then stop » and « messages no session »): auditors that saw problems went idle after their report and sent none of them on; one let 7 h 27 pass on an open question of its orchestrator that he had delegated to it. The launcher records whom it audits at each auditor spawn, in `auditors/<tty>.watch.json`, keyed by the tty its host runs on and copied to a successor; the title never says it, since it names the audit's subject. His `/orchestrator:audit-stop`, typed in the auditor's tab and answered by the module (`hooks/auditor-watch.ts`), is the only end of the watch short of the session's: the model has no way to give it, and until it the turn end never refuses the auditor, since the module wakes it. At its gate it succeeds on his word (`templates/auditor-succession-brief.md`).
+**It stays on until the operator's stop** (his ruling, 2026-12-01, replacing « the report, then stop » and « messages no session »): auditors that saw problems went idle after their report and sent none of them on; one let 7 h 27 pass on an open question of its orchestrator that he had delegated to it. The launcher records whom it audits at each auditor spawn, in `auditors/<tty>.watch.json`, keyed by the tty its host runs on and copied to a successor; the title never says it, since it names the audit's subject. His `/orchestrator:audit-stop`, typed in the auditor's tab and answered by the module (`hooks/auditor-watch.ts`), is the only end of the watch short of the session's: the model has no way to give it, and until it the turn end never refuses the auditor, since the module wakes it. At its gate it succeeds by itself, as the other roles (his ruling, 2026-12-07, replacing « on his word »: auditors went on to 400,000 and 500,000 tokens), never while his prompt holds unsent text (`templates/auditor-succession-brief.md`).
 
 **The module wakes it** (`hooks/auditor-causes.ts`, `hooks/auditor-wake.ts`; his ruling, 2026-12-01): a watch left to each auditor was rewritten at each one, and the one of that night read permission dialogs alone, so nothing woke it on the open question. A cause that cannot be read is not said as met: no rest is judged when one read fails, since the session left out could be the one at work. No check at the turn's end verifies that a finding was sent (his ruling); the prompts and the wake's own line ask it.
 

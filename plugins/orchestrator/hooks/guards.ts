@@ -69,7 +69,7 @@ export function roleLine(role: string, root = ''): string {
   switch (role) {
     case 'orchestrator': return 'Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.'
     case 'worker': return 'Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.'
-    case 'auditor': return `Report not written, or nothing the operator gave you after it: write the one report with what you have read, then go on watching. Work he gave you after the report still in hand: tell him this height and go on; hand over only on his word — ${auditorBrief(root)}.`
+    case 'auditor': return `Succeed at the next quiet boundary, without asking: write the one report first if it is not written, then follow « Standing context » of ${auditorBrief(root)}.`
     case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
     default: return ''
   }
