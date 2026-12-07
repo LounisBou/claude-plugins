@@ -547,7 +547,19 @@ test('add keeps the row or the agent that takes it, or the wait, its dates as UT
     [undefined, undefined, { on: WAIT.waits_on, why: WAIT.why, until: '2026-11-15T09:00:00Z', deadline: WAIT.deadline }],
   ])
   const listed = String((await bare(dollar, { action: 'list' })).result)
-  for (const part of ['rows 339', 'taken by Agent: belt-p3 [2]', `waits on ${WAIT.waits_on} (${WAIT.why}) until 2026-11-15T09:00:00Z, deadline ${WAIT.deadline}`]) expect(listed).toContain(part)
+  for (const part of ['rows 339', 'taken by Agent: belt-p3 [2]', `waits until 2026-11-15T09:00:00Z, deadline ${WAIT.deadline}`]) expect(listed).toContain(part)
+})
+
+test('list gives one line an item, and with its id the item whole: his words, when he said them, what it waits on and why', async () => {
+  const { dollar } = surfacing()
+  const words = `port the fix\nto the other branch too, ${'and say how it went '.repeat(8)}`
+  await bare(dollar, { action: 'add', words, ...WAIT })
+  const listed = String((await bare(dollar, { action: 'list' })).result)
+  expect(listed.split('\n')).toHaveLength(2)
+  expect(listed).not.toContain(WAIT.why)
+  const whole = String((await bare(dollar, { action: 'list', id: 1 })).result)
+  for (const part of [words.trim(), 'said ', `waits on ${WAIT.waits_on} (${WAIT.why})`]) expect(whole).toContain(part)
+  expect((await bare(dollar, { action: 'list', id: 9 })).isError).toBe(true)
 })
 
 test('add to another session records the owner in its list', async () => {

@@ -3731,6 +3731,15 @@ check "pr-list --format raw answers the full list too" "7" \
   "$(gh9 pr-list --format raw | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["number"])')"
 check "pr-get still answers its number under a format" "7" "$(gh9 pr-get --branch feat --format pr-number)"
 
+ASKED9="${PULL9%\}},\"requested_reviewers\":[{\"login\":\"ana\"}],\"requested_teams\":[{\"slug\":\"core\"}]}"
+fix9 POST_repos_acme_thing_pulls_7_requested_reviewers "$ASKED9"
+fix9 DELETE_repos_acme_thing_pulls_7_requested_reviewers "$PULL9"
+check "reviewer-add answers one line: who is requested now" \
+  "acme/thing#7: reviewers requested: ana, team/core" "$(gh9 reviewer-add 7 ana)"
+check "reviewer-remove answers one line too" "acme/thing#7: reviewers requested: none" "$(gh9 reviewer-remove 7 ana)"
+check "reviewer-add --json answers the full pull request" "7 main ana" \
+  "$(gh9 reviewer-add 7 ana --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["number"], d["base"]["ref"], d["requested_reviewers"][0]["login"])')"
+
 fix9 "GET_repos_acme_thing_commits_${H9}_status" '{"statuses":[{"context":"ci/legacy","state":"failure"}]}'
 fix9 "GET_repos_acme_thing_commits_${H9}_check-runs__per_page=100" '{"check_runs":[{"name":"lint","status":"completed","conclusion":"failure","app":{"id":1,"name":"a","owner":{"login":"o"}}},{"name":"test","status":"completed","conclusion":"success","app":{"id":1,"name":"a","owner":{"login":"o"}}},{"name":"build","status":"in_progress","conclusion":null}]}'
 check "pr-checks answers the verdict, the counts and the failed names" \

@@ -509,6 +509,13 @@ def _pr_lines(obj):
     return "\n".join(["%d pull request%s" % (len(pulls), "" if len(pulls) == 1 else "s")] + [_pr_line(p) for p in pulls])
 
 
+def _pr_reviewers(obj):
+    nwo = ((obj.get("base") or {}).get("repo") or {}).get("full_name") or _nwo_of(obj.get("html_url"))
+    names = [user.get("login", "?") for user in obj.get("requested_reviewers") or []]
+    names += ["team/%s" % team.get("slug", "?") for team in obj.get("requested_teams") or []]
+    return "%s#%s: reviewers requested: %s" % (nwo, obj.get("number"), ", ".join(names) or "none")
+
+
 def _checks_summary(obj):
     ci = gate_ci(
         obj.get("statuses"),
@@ -633,6 +640,7 @@ _FORMATTERS = {
     "pending-review-summary": _pending_review_summary,
     "comment-bodies": _comment_bodies,
     "pr-lines": _pr_lines,
+    "pr-reviewers": _pr_reviewers,
     "checks-summary": _checks_summary,
     "review-comments": _review_comments,
     "reviews-summary": _reviews_summary,
@@ -642,12 +650,14 @@ _FORMATTERS = {
     "issue-detail": _issue_detail,
 }
 
-# What a read answers when no --format and no --json is given: the few lines its caller reads. A
+# What a command answers when no --format and no --json is given: the few lines its caller reads. A
 # command not listed answers its object. `--json` (or `--format raw`) gives the full object.
 DEFAULT_FORMATS = {
     "pr-get": "pr-lines",
     "pr-list": "pr-lines",
     "pr-update": "pr-lines",
+    "reviewer-add": "pr-reviewers",
+    "reviewer-remove": "pr-reviewers",
     "pr-checks": "checks-summary",
     "pr-threads": "thread-summary",
     "pr-comments": "review-comments",

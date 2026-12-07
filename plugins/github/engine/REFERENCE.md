@@ -106,15 +106,15 @@ head; the request carries no `event`, which keeps the review pending.
 | `labels-ensure` | | Create `Ready` and `Not Ready` when missing, any case. One line per label: `created <name>` or `present <name>`, ` #<colour>` when not the house colour |
 | `label-add` | `<pr> <label>...` | Add labels |
 | `label-remove` | `<pr> <label>` | Remove one label — GitHub deletes one per call |
-| `reviewer-add` / `reviewer-remove` | `<pr> <user>...` | Request or drop reviewers |
+| `reviewer-add` / `reviewer-remove` | `<pr> <user>...` | Request or drop reviewers; a line (`pr-reviewers`) |
 | `assignee-add` / `assignee-remove` | `<pr> <user>...` | Assign or unassign |
 
 ### Issues and search
 
 | Subcommand | Arguments | Description |
 |---|---|---|
-| `issue-view` | `<number>` | One issue: header, body, link (`issue-detail`); `--json`: the issue |
-| `issue-list` | `[--state open\|closed\|all]` | Issues in the repository, a line each (`issue-lines`); `--json`: the issues |
+| `issue-view` | `<number>` | One issue: header, body, link (`issue-detail`) |
+| `issue-list` | `[--state open\|closed\|all]` | Issues in the repository, a line each (`issue-lines`) |
 | `issue-search` | `<term>...` | Search within this repository, a line each (`issue-lines`); `--json`: the search object |
 | `pr-linked-issues` | `<pr>` | Issues the PR closes |
 

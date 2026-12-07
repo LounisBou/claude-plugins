@@ -120,11 +120,16 @@ async function writeTodos($: Listing, name: string, change: (text: string) => { 
 const waitLine = (item: TodoItem): string => item.waits === undefined ? ''
   : `, waits on ${item.waits.on} (${item.waits.why}) until ${item.waits.until}, deadline ${item.waits.deadline}`
 
-const shown = (item: TodoItem): string => {
+// Who takes an item, what holds it (`wait`) and what he gave with it.
+const state = (item: TodoItem, wait: string): string => {
   const images = todoImagesLine(item)
-  return `${todoName(item)}: « ${item.words} » (said ${item.said_at}, by ${item.from})${item.rows ? `, rows ${item.rows.join(', ')}` : ''}${item.agent ? `, taken by ${item.agent}` : ''}`
-    + `${waitLine(item)}${item.deferred ? `, put off: ${item.deferred}` : ''}${images ? `, ${images}` : ''}`
+  return `${item.rows ? `, rows ${item.rows.join(', ')}` : ''}${item.agent ? `, taken by ${item.agent}` : ''}`
+    + `${wait}${item.deferred ? `, put off: ${item.deferred}` : ''}${images ? `, ${images}` : ''}`
 }
+
+// An item whole, and its one line in the list: its label and dates, not his words nor what it waits on.
+const shown = (item: TodoItem): string => `${todoName(item)}: « ${item.words} » (said ${item.said_at}, by ${item.from})${state(item, waitLine(item))}`
+const briefly = (item: TodoItem): string => `${todoName(item)}${state(item, item.waits === undefined ? '' : `, waits until ${item.waits.until}, deadline ${item.waits.deadline}`)}`
 
 // How a session is known to run on another machine: its row read here (`row`, the earlier releases'
 // directory included), or its name once read there by the pull, its row gone since (`seen`). Null for
@@ -512,8 +517,13 @@ export async function callTodo($: Held, e: Record<string, unknown>, now: Date = 
   const me = await whoAmI($)
   if (me === null) return refuse("Only an orchestrator, a coordinator or an auditor keeps a to-do list, once the host names it.")
   if (action === 'list') {
-    const open = openTodos(await readTodos($, me.name))
-    return { result: open.length === 0 ? 'no open to-do.' : [`${open.length} open to-do:`, ...open.map(shown)].join('\n') }
+    const items = await readTodos($, me.name)
+    if (e['id'] !== undefined) {
+      const item = items.find(one => one.id === e['id'])
+      return item === undefined ? refuse(`no to-do ${String(e['id'])} in this list`) : { result: shown(item) }
+    }
+    const open = openTodos(items)
+    return { result: open.length === 0 ? 'no open to-do.' : [`${open.length} open to-do (one whole: list with its id):`, ...open.map(briefly)].join('\n') }
   }
   const answer = action === 'add' ? await add($, me, e, now) : await closing($, me, action, e, now)
   await showFast($, me)
@@ -733,7 +743,7 @@ export function register(on: On<Held>): void {
         description: "Records, as the operator said it, a request of his that will not be done within this turn or that is for another session, and closes it later. "
           + 'action: `add` (words: as given; said_at: when; to: another session, whose list is written first and which is sent the message; label: a short name; images: absolute paths of the images he gave; '
           + 'and, unless to names another session, which then takes it, who takes it, row: a dispatch row or agent: an agent\'s session name, or what it waits on, waits_on, why, until and deadline: ISO instants), '
-          + '`row` (id, row: a dispatch row it turned into), `wait` (id, waits_on, why, until, deadline: a new wait; waits_on and why left out are kept), `done` (id, outcome: the proof, a pull request, a file or a row), `drop` (id, words: his words that drop it), `defer` (id, words: his ruling that puts it off), `list`. '
+          + '`row` (id, row: a dispatch row it turned into), `wait` (id, waits_on, why, until, deadline: a new wait; waits_on and why left out are kept), `done` (id, outcome: the proof, a pull request, a file or a row), `drop` (id, words: his words that drop it), `defer` (id, words: his ruling that puts it off), `list` (a line an item; with id, that one whole, his words and its wait). '
           + '`fast: true` (add, wait): his « voie rapide » state, no taker nor wait, closed on his ending words. `him: true`: the wait is a trial or gesture of his.',
         inputSchema: {
           type: 'object',
