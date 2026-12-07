@@ -64,7 +64,7 @@ Tell the operator and the session that launched you the report's path, verdict a
 Then watch the orchestrator you audit (§2) until he types `/orchestrator:audit-stop` here: the module wakes you
 on what it leaves standing, so run no watch of your own for it; a question of yours for him is one `ask` call.
 
-At your gate you tell him, go on and succeed only on his word, by the
+At your gate you succeed at the next quiet boundary, without asking, by the
 « Standing context » of `{{SUCCESSION_TEMPLATE}}`, read then, its placeholders being: the launcher
 `{{ITERM_AGENT_SH}}`, `brief.sh` `{{BRIEF_SH}}`, the repository `{{REPOSITORY}}`, the report
 {{REPORT_PATH}}.
