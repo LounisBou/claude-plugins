@@ -3323,6 +3323,48 @@ test('an orchestrator that spawned no agent draws no count', async () => {
   expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
 })
 
+test('an orchestrator\'s workers unfold under it, folded at first: each one\'s state, for how long, and what it does', async () => {
+  const state = `${HOME}/.claude/claude-orchestrator`
+  const ago = (minutes: number) => Date.now() - minutes * 60000
+  const pane = fleet({ a: fleetRow('Orch: a') }, { '901': 's-1', '902': 's-2' })
+  pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }, { tty: 'ttys004' }))
+  pane.fx.files.set(`${PLAN2}/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'busy', statusUpdatedAt: ago(12) }))
+  pane.fx.files.set(`${SESSIONS}/s-2`, JSON.stringify(row({ name: 'Agent: s-2' })) + '\n')
+  pane.fx.files.set(`${state}/store/waits/s-2`, JSON.stringify({ waiting: 'operator', blocks: 'permission dialog: git push', waiting_since: new Date(ago(8)).toISOString(), name: 'Agent: s-2', pid: '902' }) + '\n')
+  pane.fx.files.set(`${state}/records/a`, '/work/d.jsonl\n')
+  pane.fx.files.set('/work/d.jsonl', JSON.stringify({ id: 7, state: 'open', label: 'ROWSEVEN: unfold them', agent: 'Agent: s-1' }) + '\n')
+  await pane.open()
+  const lines = async () => shown(await pane.draw()).map(line => line.replace(/\s+/g, ' '))
+  const under = (all: string[]) => all.slice(all.findIndex(line => line.startsWith('● Orch: a')) + 1)
+  expect(under(await lines())[0]).toBe('▸ workers · 1 waiting for you')
+  expect((await lines()).join('\n')).not.toContain('ROWSEVEN')
+  await button(await pane.draw(), 'workers:sessions/a').props.onPress!()
+  // The one waiting for the operator first, then the one at work.
+  expect(under(await lines()).slice(0, 5)).toEqual([
+    '▾ workers · 1 waiting for you',
+    '● Agent: s-2 · waiting for you 8m',
+    'permission dialog: git push',
+    '● Agent: s-1 · busy 12m',
+    '7 ROWSEVEN: unfold them',
+  ])
+  await button(await pane.draw(), 'workers:sessions/a').props.onPress!()
+  expect(under(await lines())[0]).toBe('▸ workers · 1 waiting for you')
+  expect((await lines()).join('\n')).not.toContain('ROWSEVEN')
+  // Another machine's orchestrator: the workers it sends, the others counted.
+  pane.fx.files.set(`${state}/store/remote-rows/Orch__r`, JSON.stringify({
+    name: 'Orch: r', role: 'orchestrator', context_tokens: 47000, context_percent: 20, window: 1000000,
+    waiting: null, blocks: null, waiting_since: null, updated_at: AGO(), machine: 'mini',
+    repo: null, prs: [], held: null, account: 'plan 2', agents: 3,
+  }))
+  pane.fx.files.set(`${state}/store/remote-workers/Orch__r`, JSON.stringify({ workers: [
+    { name: 'Impl: asks', prose: [{ at: new Date(ago(5)).toISOString(), text: 'Which branch ?' }] },
+  ] }) + '\n')
+  const remote = async () => { const all = await lines(); return all.slice(all.findIndex(line => line.startsWith('● Orch: r')) + 1) }
+  await button(await pane.draw(), 'workers:remote-rows/Orch__r').props.onPress!()
+  expect((await remote()).slice(0, 4)).toEqual(['▾ workers', '● Impl: asks · asked in prose 5m', 'Which branch ?', '2 more on mini, not detailed'])
+  await button(await pane.draw(), 'workers:remote-rows/Orch__r').props.onPress!()
+})
+
 test('an account the facts do not carry draws nothing, and the log names the session and the field', async () => {
   const pane = fleet({ a: fleetRow('Orch: a', { config: '/opt/other', chain_owner: null }) }, { '901': 's-1' })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))

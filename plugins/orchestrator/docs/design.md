@@ -157,6 +157,7 @@ hooks/gauge.ts                       measures the context into one file per sess
 hooks/session-name.ts                the session's naming, pure: role prefixes, title normalization, the name walk
 hooks/guards.ts                      the guards (context gate, kill guard, turn end) and the module's one tick
 hooks/supervision.ts                 the shared store (one row per live session) and the supervision pane, opened on the operator's words and by nothing else
+hooks/agents-fold.ts                 an orchestrator's workers, unfolded under its block in the coordinator's pane
 hooks/relay.ts                       an orchestrator's turn end, pure: its declared wait read into the row and reported to a coordinator
 hooks/permission-wait.ts             an agent's permission dialog, told to its orchestrator as it appears, and reminded once past the busy bound; an orchestrator's, pushed to the operator's phone and shown on its row
 hooks/removal-refusal.ts             an agent's call the host would ask for as a dangerous removal, refused before any dialog

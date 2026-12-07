@@ -562,7 +562,7 @@ wheel down 30
 check "and back down" "0" "$(pane | grep -c '^Questions for you')"
 check "the thumb moved down with the window, the key line still in view" "1|1" "$([ "${top%%,*}" -lt "$(thumb | cut -d, -f1)" ] && echo 1)|$(pane | head -2 | grep -c 'Enter: choose')"
 wheel down 4
-check "the window's end shows the last row, the thumb at the track's end: the content did not grow" "1|1" "$(pane | tail -1 | grep -c 'Orch: beta')|$([ "$(thumb | tr ',' '\n' | tail -1)" = "$(screen | grep -n '│$\|█$' | cut -d: -f1 | tail -1)" ] && echo 1)"
+check "the window's end shows the last row, the thumb at the track's end: the content did not grow" "1|1" "$(pane | tail -1 | grep -c 'Coord: e2e')|$([ "$(thumb | tr ',' '\n' | tail -1)" = "$(screen | grep -n '│$\|█$' | cut -d: -f1 | tail -1)" ] && echo 1)"
 check "nothing was answered by the walk" "open,open" "$(statuses)"
 press Enter
 check "Enter answers the highlighted choice in the short pane" "A : $LONG" "$(jq -r .answer.text "$SANDBOX/state/round/s-alpha-q1.json")"
@@ -689,7 +689,7 @@ press Escape
 
 echo "== the short names as project commands (160x50)"
 start 50
-check "the command opened the pane, its questions tab beside it, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE 'Questions +Sessions')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
+check "the command opened the pane, its questions tab beside it, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE 'Questions +À vous( \([0-9]+\))? +Sessions')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
 press Escape
 tm send-keys -t "$SESSION" '/supervision'
 sleep 1
