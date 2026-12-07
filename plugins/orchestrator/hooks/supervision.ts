@@ -3,8 +3,9 @@
 // the name the walk read, the repository of the working directory — written by
 // this file's own session.measure handler and removed by its session.end, one
 // file per key under the module's state root. The supervision pane below reads
-// the same rows, opened on the person's word (/orchestrator-supervision or the supervision
-// tool's `open`) and left as he left it: the role keeps whether its pane is open (paneStatePath),
+// the same rows, opened on the person's word (/supervision or the supervision
+// tool's `open`), the operator's questions in a tab beside it (op-question-pane.ts), and left as he
+// left it: the role keeps whether its pane is open (paneStatePath),
 // so a successor puts it as it was — open stays open, what he closed stays closed — and nothing
 // else opens it, on a start, a turn or a wake. In a coordinator session it shows the first question of its
 // round (round.ts), then lists the orchestrators, auditors and coordinators; in an orchestrator session,
@@ -26,7 +27,9 @@ import {
 } from './session-name.ts'
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { commandsDirOf, isBare, isOwnCopy } from './short-names.ts'
+import { hideQuestions, questionsShown, showQuestions } from './op-question-pane.ts'
+import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
+import { forYouShown, hideForYou, showForYou } from './for-you-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, gateSelfText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -61,7 +64,7 @@ import { DECLARATIONS, type Declarations } from './wait.ts'
 import type { DeclaredWait } from './stop-gate.ts'
 
 // The host's nouns this file calls.
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'ui' | 'tool' | 'prompt'>
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'ui' | 'tool' | 'prompt' | 'command'>
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isText = (value: unknown): value is string => typeof value === 'string'
@@ -227,13 +230,10 @@ export function livePids(result: unknown): Map<string, ProcessState> | null {
 const PANE_ID = 'supervision'
 const PANE_TITLES = { coordinator: 'Sessions', orchestrator: 'Workers' } as const
 
-// The commands that toggle the pane, as the host hands them to command.run (short-names.ts):
-// the 0.80.0 form of the short name, the plugin's `supervision` file, and the bare short name of
-// the installer's user command. One command for both roles, the operator's ruling 229 (« B »):
-// /orchestrator:supervision alone is kept, the coordinator's own name is gone.
-export const SUPERVISION_COMMANDS = [
-  'orchestrator:orchestrator-supervision', 'orchestrator:supervision', 'orchestrator-supervision',
-] as const
+// The one command that opens or closes the panes, registered by the module under its bare name.
+export const SUPERVISION_COMMAND = 'supervision'
+// Whether the host refused the name: a command of that name is then someone else's, run as written.
+let commandRefused = false
 
 // The tool that opens or closes the same pane on the operator's plain words, called by the
 // session's main thread; a subagent is refused it, as it is the rename.
@@ -631,6 +631,9 @@ export async function writeWait($: Host<'clock' | 'env' | 'fs' | 'process'>, id:
   })
 }
 
+// How a wait held for a permission dialog starts: what tells it from a declared one.
+export const DIALOG_BLOCKS = 'permission dialog: '
+
 // An orchestrator parked on a permission dialog waits on the operator (permission-wait.ts): its wait
 // says so, read by the pane on this machine and left with its row for a coordinator elsewhere.
 export async function holdDialogWait($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, name: string, pid: string | null, blocks: string): Promise<void> {
@@ -873,7 +876,7 @@ export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>,
 // The reading's age, the pane row's last element: how long ago the row's own
 // measure stamped it. A stamp that parses to nothing names no age; a live
 // session idle for hours reads in hours, the largest bucket.
-function ageLabel(updated_at: string, now: number): string | null {
+export function ageLabel(updated_at: string, now: number): string | null {
   const at = Date.parse(updated_at)
   if (!Number.isFinite(at)) return null
   const minutes = Math.floor((now - at) / 60000)
@@ -1103,13 +1106,13 @@ const ACCOUNTS: Readonly<Record<string, string>> = { plan1: 'plan 1', plan2: 'pl
 // The agents are those alive at this drawing, each session once, over the process table this drawing read; none is
 // no count. A value the facts do not carry is null (no pid, no environment, no tty, a listing that failed, an agent
 // list not read within the bound): drawn as nothing and logged, never as « ? ».
-async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: SessionRow, home: string, table: ProcessTable | null | undefined, seen: Set<string>): Promise<Fleet & { views?: readonly AgentView[] }> {
+async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: SessionRow, home: string, table: ProcessTable | null | undefined, seen: Set<string>): Promise<Fleet & { views?: readonly FoldAgent[] }> {
   if (row.machine) return gapsLogged($, row, { account: row.account ?? null, agents: row.agents ?? null }, seen)
   const config = row.config || await envConfigOf($, row, home)
   const account = config ? ACCOUNTS[planOfConfig(config, home)] ?? null : null
   const tty = row.tty || (row.pid && table ? table.get(String(row.pid))?.tty ?? null : null)
   let agents: number | null = null
-  let views: readonly AgentView[] | undefined
+  let views: readonly FoldAgent[] | undefined
   if (config && tty && table && (row.chain_owner || (await chainOwnersOf($, tty)).size <= 1)) {
     const listed = await withDeadline(chainAgents($, tty, row.chain_owner ?? null, { config, pidsOn: pidsListed(table) }), await sideReadBoundMs($))
     if (!isDegradedPass(listed)) {
@@ -1508,9 +1511,12 @@ function freshPane(): PaneMemory {
 
 // The pane opened, by his word or to put it as its role left it: the role it lists, its title, its
 // clock, the role's state and, for a coordinator's, its record.
-async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<UiOpenResult | undefined> {
+async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<UiOpenResult | undefined> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
+  // The other tabs first, so that the pane opened after them is the one shown.
+  await showQuestions($, false)
+  await showForYou($, false)
   // With the keys, so the picker answers at once: the host grants them only over an empty
   // prompt, never taking text the operator is typing.
   const placed = await $.ui.open({ id: PANE_ID, title: PANE_TITLES[role], focus: true })
@@ -1521,10 +1527,12 @@ async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
 
 // A pane the host shows already, opened by no call of this one: the module takes it as its own, so
 // that it draws its role's list on its clock, and writes its record when the one there is dead.
-async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<void> {
+async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<void> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
   if (!pane.ticker) startTicker($, pane)
+  await showQuestions($, false)
+  await showForYou($, false)
   $.ui.invalidate('ui.render')
   if (role === 'coordinator' && (await paneRecordState($)) === 'dead') await keepPaneRecord($, pid, tty, 'the pane shown had no live record')
 }
@@ -1570,10 +1578,12 @@ async function paneShown($: Host<'ui'>): Promise<boolean> {
   return panes.some(open => open.id === PANE_ID)
 }
 
-async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory, name: string): Promise<void> {
+async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, name: string): Promise<void> {
   pane.ticker?.cancel()
   pane.ticker = null
   await keepPaneState($, name, false)
+  await hideQuestions($)
+  await hideForYou($)
   await $.ui.close({ id: PANE_ID })
   await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
 }
@@ -1604,7 +1614,7 @@ async function keepPaneState($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
 // the state says open, opened where the host shows no pane, taken as the module's own where it
 // shows one (a module started over). A session that is neither coordinator nor orchestrator, and
 // a role whose pane he closed, are left as they are.
-async function restorePane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>, pane: PaneMemory): Promise<void> {
+async function restorePane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory): Promise<void> {
   if (pane.restored) return
   const { tty, name, pid } = await walkWithinBound($, await $.session.id())
   // A walk that did not answer is tried again at the next turn's start.
@@ -2014,10 +2024,34 @@ async function clockNow($: Host<'clock'>): Promise<number> {
 async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, entries: readonly RoundEntry[], rows: Record<string, SessionRow>, alive: StoreRead['alive'], asked: ReadonlySet<string> = new Set()): Promise<Set<string>> {
   // Open, or answered while its asker was away and the send by name refused: both wait for the session of that name.
   const wanted = entries.filter(entry => (entry.status === 'open' || (entry.status === 'answered' && entry.session === '' && entry.delivery?.state === 'failed')) && entry.movedFrom && !entry.origin && !(entry.session !== '' && sessionKey(entry.session) in rows))
-  const hosted = new Set<string>()
-  if (wanted.length === 0) return hosted
+  if (wanted.length === 0) return new Set()
   // A question asked with `ask` moved by name alone takes the session of the record that hosts it.
   const named = new Map<string, string>()
+  const { hosted, sessionOf, pausedAt, listed } = await hostsOf($, wanted, alive, asked)
+  for (const entry of wanted) {
+    const session = sessionOf.get(entry.id)
+    if (entry.session === '' && hosted.has(entry.id) && session !== undefined) named.set(entry.id, session)
+  }
+  try {
+    await nameMovedAsked($, named)
+    await deliverHeldAnswers($, named)
+  } catch (err) {
+    await logLine($, 'supervision', `round: ${messageOf(err)}`)
+  }
+  if (listed !== null) {
+    // Left open meanwhile: a session asked to pause, until the coordinator records it sleeping
+    // (PAUSE_HOLD_MS) and for as long as that record lists it, or one of its auditors, by name.
+    const sleeping = await sleepingNames($)
+    const waiting = (entry: RoundEntry) => sleeping.has(withoutReference(entry.from)) || Date.now() - (pausedAt.get(entry.movedFrom ?? '') ?? -Infinity) < PAUSE_HOLD_MS
+    await closeUnhosted($, wanted.filter(entry => entry.status === 'open' && entry.session === '' && !hosted.has(entry.id) && !waiting(entry)), asked)
+  }
+  return hosted
+}
+
+// The reading half of hostedSuccessors, which writes nothing: which of `wanted`, entries moved to a successor, a record the
+// host runs takes (`hosted`), the session that record names for each of `asked`, and the pauses and records read.
+export async function hostsOf($: Host<'env' | 'fs' | 'process'>, wanted: readonly RoundEntry[], alive: StoreRead['alive'], asked: ReadonlySet<string>): Promise<{ hosted: Set<string>; sessionOf: Map<string, string>; pausedAt: Map<string, number>; listed: readonly unknown[] | null }> {
+  const hosted = new Set<string>()
   const sessionOf = new Map<string, string>()
   // A paused session wakes as the session it was (the host resumes its id): its own record takes
   // what it held, which a successor's never does.
@@ -2049,24 +2083,7 @@ async function hostedSuccessors($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
     : argv === null ? new Map<string, ProcessState>()
     : livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null))
   for (const [pid, ids] of pids) if (table === null || runsLive(table, pid)) for (const id of ids) hosted.add(id)
-  for (const entry of wanted) {
-    const session = sessionOf.get(entry.id)
-    if (entry.session === '' && hosted.has(entry.id) && session !== undefined) named.set(entry.id, session)
-  }
-  try {
-    await nameMovedAsked($, named)
-    await deliverHeldAnswers($, named)
-  } catch (err) {
-    await logLine($, 'supervision', `round: ${messageOf(err)}`)
-  }
-  if (listed !== null) {
-    // Left open meanwhile: a session asked to pause, until the coordinator records it sleeping
-    // (PAUSE_HOLD_MS) and for as long as that record lists it, or one of its auditors, by name.
-    const sleeping = await sleepingNames($)
-    const waiting = (entry: RoundEntry) => sleeping.has(withoutReference(entry.from)) || Date.now() - (pausedAt.get(entry.movedFrom ?? '') ?? -Infinity) < PAUSE_HOLD_MS
-    await closeUnhosted($, wanted.filter(entry => entry.status === 'open' && entry.session === '' && !hosted.has(entry.id) && !waiting(entry)), asked)
-  }
-  return hosted
+  return { hosted, sessionOf, pausedAt, listed }
 }
 
 function parseJson(text: string): unknown {
@@ -2361,8 +2378,15 @@ export function registerPaneTool(on: On<Held>): void {
         },
       })
     } catch (err) {
-      // A start never fails on the tool: the commands still open the pane.
+      // A start never fails on the tool: the command still opens the pane.
       await logLine($, 'supervision', `supervision tool not registered: ${messageOf(err)}`)
+    }
+    try {
+      await $.command.register({ name: SUPERVISION_COMMAND, description: 'Open or close the supervision pane and your questions' })
+      commandRefused = false
+    } catch (err) {
+      commandRefused = true
+      await logLine($, 'supervision', `/${SUPERVISION_COMMAND} not registered: ${messageOf(err)}`)
     }
     try {
       if (await paneShown($)) {
@@ -2688,33 +2712,38 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
 
-  // The pane opens on the person's own command alone — the shipped types' «
-  // asked » open, placed at any width — in the two supervising roles: a
-  // coordinator's lists the orchestrators, auditors and coordinators, an orchestrator's its own agents.
-  // Anywhere else the command says so and opens nothing. Every form of the
-  // command answers, the same toggle on the same pane; a bare short name only when its user
-  // command is this plugin's copy, the operator's own command of that name run as he wrote it.
-  for (const command of SUPERVISION_COMMANDS) on('command.run', { command }, async ($, e, next) => {
-    if (isBare(String(e?.command ?? ''))) {
-      const dir = commandsDirOf(await $.env.get('ORCHESTRATOR_COMMANDS_DIR'), await configDir($))
-      if (!isOwnCopy(String(await $.fs.read(`${dir}/${e.command}.md`).catch(() => '')))) return next(e)
-    }
-    const { tty, name, pid } = await walkWithinBound($, await $.session.id())
+  // /supervision, a toggle: the pane with the questions tab beside it in a coordinator or an
+  // orchestrator session, the questions tab alone in any other.
+  on('command.run', { command: SUPERVISION_COMMAND }, async ($, e, next) => {
+    if (commandRefused) return next(e)
+    const sessionId = await $.session.id()
+    const walked = await walkWithinBound($, sessionId)
+    const { tty, pid } = walked
+    // A walk too late on a loaded machine names nothing: the host's record does, or a coordinator would be taken for neither.
+    const name = walked.name ?? (walked.late ? await recordedName($, sessionId) : null)
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
-      return { text: 'The supervision pane opens in a coordinator session (« Coord: … »), listing the orchestrators, auditors and coordinators, or in an orchestrator session (« Orch: … »), listing its workers; /orchestrator:status lists the sessions here.' }
+      if (await questionsShown($) || await forYouShown($)) {
+        await hideQuestions($)
+        await hideForYou($)
+        return { text: 'Questions pane closed.' }
+      }
+      await showQuestions($, false)
+      // Last, with the keys: what waits on him is the tab in front.
+      const placed = await showForYou($, true)
+      if (placed && placed.isPlaced === false) return { text: `Questions pane opened, not drawn yet: ${placed.reason}.` }
+      return { text: `Questions pane opened; type /${SUPERVISION_COMMAND} again to close it.` }
     }
-    // A toggle: the same command closes the pane it opened (Escape does not —
-    // the pane holds no focus), beside the pane's own ✕.
+    // A toggle: the same command closes what it opened.
     if (await paneShown($)) {
       await closeShown($, pane, name)
       return { text: 'Supervision pane closed.' }
     }
     await openPane($, pane, role, tty, pid, name)
-    return { text: 'Supervision pane opened; type /orchestrator-supervision again, or click its ✕, to close it.' }
-  }).catch(async ($, e, next) => {
+    return { text: `Supervision pane opened; your questions are its other tab; type /${SUPERVISION_COMMAND} again to close both.` }
+  }).catch(async ($, _e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
+    return { text: 'The supervision pane could not be opened or closed: the orchestrator plugin itself failed.' }
   })
 
   // The same pane on the operator's plain words: the model calls the tool with `open` or
@@ -2811,12 +2840,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // The open questions asked with `ask` (question.ts), drawn from their fields.
       let asked: Asked[] = []
       let owners = new Map<string, string>()
-      let none = 'type /orchestrator-supervision to open the pane again'
+      let none = 'type /supervision to open the pane again'
       let ownUnattended: UnattendedPaneLine[] | null = null
       let ownFast = false
       let prose: { head: string; text: string }[] = []
       // What each orchestration where nobody works waits on, by its orchestrator's block key.
       const still = new Map<string, string[]>()
+      // Each orchestrator's workers, folded under its block (agents-fold.ts), by the block's key.
+      const folds = new Map<string, Fold>()
       const coordinator = pane.opened?.role === 'coordinator'
       if (coordinator) {
         const store = await readStore($)
@@ -2837,6 +2868,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           // A remote row's sender read its agents: the wait it carries is the one of an orchestration that stands still.
           const lines = row.role !== 'orchestrator' ? null : read.views ? standstillLines(row, read.views) : row.machine ? standstillLines(row, crews.get(key) ?? []) : null
           if (lines !== null) still.set(key, lines)
+          const fold = row.role !== 'orchestrator' ? null : await foldOf($, key, row.name, read.views, row.machine ? remote.find(one => remoteKey(one.name) === key) : undefined, await sideReadBoundMs($))
+          if (fold !== null) folds.set(key, fold)
           return [key, fleetText(read)] as const
         })))
         // Every session's, the workers' among them.
@@ -2982,6 +3015,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const textWidth = width - 2 - WAIT_LABEL_COLUMN
         const unattendedWidth = width - 2 - UNATTENDED_LABEL_COLUMN
         const waits = still.get(row.key)
+        const fold = folds.get(row.key)
+        const workers = fold ? foldDrawn(el, row.key, fold, () => $.ui.invalidate('ui.render')) : null
         return {
           node: el.Box({
             flexDirection: 'column',
@@ -2992,9 +3027,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
               ...(row.blocked !== null ? [labelled(WORDS.blocks, rich(row.blocked))] : []),
               ...(waits ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: [stillBox(waits, rich)] })] : []),
               ...(row.unattended !== null ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: row.unattended.map(said => unattendedRow(said, 2, rich)) })] : []),
+              ...(workers ? [workers.node] : []),
             ],
           }),
           rows: (i > 0 ? 1 : 0)
+            + (width > 0 ? workers?.rows ?? 0 : 0)
             + rowsOf(`● ${row.name} · ${head}${row.fill === '' ? '' : ` · ${row.fill}`}${row.age !== null ? ` · ${row.age}` : ''}`, width)
             + (row.status !== null ? rowsOf(row.status, textWidth) : 0)
             + (row.blocked !== null ? rowsOf(takesRows(row.blocked), textWidth) : 0)
@@ -3221,7 +3258,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // keeps the held picker in view by bringing it to the window's bottom edge, where a pinned
       // line would cover it. While the « Other answer » field is drawn the track alone is left
       // out: its right margin would take columns the field counts as its own (see ANSWER_ROWS).
-      const drawnKey = JSON.stringify([answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], prose, [...still], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
+      const drawnKey = JSON.stringify([answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], prose, [...still], [...folds], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
       pane.drawn = drawnKey
       const measured = pane.measure && pane.measure.drawn === drawnKey ? pane.measure.contentRows : null
       const pinnedRows = keyLine !== null && width > 0 ? wrapWords(keyLine, width) : []

@@ -1,10 +1,10 @@
 // hooks/tests/op-question-pane.test.ts
-// /questions over a faked $: the pane opens and closes on the command, draws this machine's
+// The questions pane over a faked $: it is put and removed, draws this machine's
 // questions with the other machines' copies and says a machine it does not read; the coordinator's
 // pull keeps those copies; a question left open past the delay is submitted back once to the
 // session that owes it.
 import { expect, test } from 'claude-code/testing'
-import { QUESTIONS_COMMAND, QUESTIONS_PANE, listedTables, register as registerPane, shortAnswer } from '../op-question-pane.ts'
+import { QUESTIONS_PANE, listedTables, register as registerPane, hideQuestions, showQuestions, shortAnswer } from '../op-question-pane.ts'
 import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, register as registerOpQuestion, turnEnded, turnStarted } from '../op-question.ts'
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
@@ -73,7 +73,7 @@ function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout
 // `mini` is not in the file: its copy alone shows it, as in a session of an account with no machine file.
 const machines = JSON.stringify({ version: 1, machines: { far: 'far' } })
 
-test('/questions opens the pane and closes it, and draws the thread of every machine, the unanswered at its foot and an unreachable machine on a line', async () => {
+test('the questions pane is put and removed, and draws the thread of every machine, the unanswered at its foot and an unreachable machine on a line', async () => {
   const files = new Map<string, string>([
     [MONTH, lines(
       question('oq-b-1', { status: 'answered', at: '2026-12-03T12:30:00.000Z', answer: { text: 'forty lines', at: '2026-12-03T12:31:00.000Z', from: 'text' } }),
@@ -87,8 +87,7 @@ test('/questions opens the pane and closes it, and draws the thread of every mac
   const hooks = capture(registerPane as (on: On<World>) => void)
   const next = async (x: unknown) => x
   await hookOf(hooks, 'session.start', {}).handler(dollar, { cwd: '/w' }, next as Next<Events['session.start']>)
-  const run = () => hookOf(hooks, 'command.run', { command: QUESTIONS_COMMAND }).handler(dollar, { command: QUESTIONS_COMMAND, args: '' }, next as Next<Events['command.run']>)
-  await run()
+  await showQuestions(dollar, true)
   expect([...panes]).toEqual([QUESTIONS_PANE])
   const drawn = JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, next as Next<Events['ui.render']>))
   expect(drawn.indexOf('words of oq-r-1')).toBeGreaterThan(-1)
@@ -100,7 +99,7 @@ test('/questions opens the pane and closes it, and draws the thread of every mac
   expect(drawn).toContain('mini: unreachable')
   expect(drawn).toContain('exit 255: no route')
   expect(drawn).not.toContain('far: ')
-  await run()
+  await hideQuestions(dollar)
   expect([...panes]).toEqual([])
 })
 

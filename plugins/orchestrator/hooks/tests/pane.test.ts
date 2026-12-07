@@ -149,6 +149,7 @@ type Fx = {
   submitted: string[]
   tools: { name: string; isDeferred?: boolean; inputSchema?: unknown }[]
   notices: string[]
+  tabs: Set<string>
 }
 
 function fakeDollar(over: {
@@ -194,6 +195,7 @@ function fakeDollar(over: {
     plugin: { root: '/plugins/orch-root' },
     prompt: { submit: async (args: { text: string }) => { submitted.push(args.text) } },
     tool: { register: async (spec: { name: string }) => { tools.push(spec) } },
+    command: { register: async () => undefined },
     fs: {
       read: async (p: string) => {
         const text = files.get(p)
@@ -283,12 +285,12 @@ function fakeDollar(over: {
     },
     ui: {
       open: async (pane: { id: string }) => {
-        opened.push(pane)
+        if (pane.id === 'supervision') opened.push(pane)
         open.add(pane.id)
         return { isPlaced: true }
       },
       close: async (pane: { id: string }) => {
-        closed.push(pane)
+        if (pane.id === 'supervision') closed.push(pane)
         open.delete(pane.id)
       },
       panes: async () => [...open].map(id => ({ id, title: '' })),
@@ -317,7 +319,7 @@ function fakeDollar(over: {
       }),
     },
   })
-  return { dollar, files, ran, written, opened, closed, env, timers, invalidated, focused, scrolled, later, state, submitted, tools, notices }
+  return { dollar, files, ran, written, opened, closed, env, timers, invalidated, focused, scrolled, later, state, submitted, tools, notices, tabs: open }
 }
 
 // The host every hook under test is handed: each noun, those the fake does not set throwing.
@@ -375,64 +377,30 @@ test('no start opens the pane, whatever the role', async () => {
   }
 })
 
-// Every command.run registration, in order: the supervision answers to two commands.
-function commandRuns<H>(register: (on: On<H>) => void): { matcher: { readonly [field: string]: unknown } | undefined; handler: Call }[] {
-  return capture(register).filter(hook => hook.event === 'command.run').map(hook => ({ matcher: hook.matcher, handler: callOf(hook) }))
-}
-
-// Measured live: the host hands the plugin's command as `orchestrator:<file>` and the
-// installer's user command as its bare short name; the 0.80.0 `orchestrator:<short>` form stays.
-// One command for both roles, the operator's ruling 229 (« B »): /orchestrator:supervision alone
-// is kept, and no form of the coordinator's own name toggles the pane any more.
-test('the supervision answers to every form of its one short name, one pane whichever was typed', async () => {
-  const runs = commandRuns(registerSupervision)
-  expect(runs.map(run => run.matcher)).toEqual([
-    { command: 'orchestrator:orchestrator-supervision' },
-    { command: 'orchestrator:supervision' },
-    { command: 'orchestrator-supervision' },
-  ])
-  const [shortForm, pluginForm] = [runs[0]!.handler, runs[1]!.handler]
-  for (const [opener, closer] of [[shortForm, pluginForm], [pluginForm, shortForm]] as const) {
-    const coord = fakeDollar({ launchName: 'Coord: main' })
-    expect((await opener(coord.dollar, { command: 'orchestrator:orchestrator-supervision', args: '' })).text).toContain('pane opened')
-    expect(await closer(coord.dollar, { command: 'orchestrator:supervision', args: '' })).toEqual({ text: 'Supervision pane closed.' })
-    expect(coord.opened.length).toBe(1)
-    expect(coord.closed).toEqual([{ id: 'supervision' }])
-  }
-})
-
-// The bare short name is /orchestrator-supervision alone, the operator's ruling 229 (« B »).
-test('a bare short name toggles the pane when its user command is the plugin\'s copy, and runs as written otherwise', async () => {
-  const runs = commandRuns(registerSupervision)
-  const passed = (x: unknown) => ({ passed: x })
-  for (const command of ['orchestrator-supervision']) {
-    const hook = runs.find(run => run.matcher?.['command'] === command)!.handler
-    const e = { command, args: '' }
-    const marked = fakeDollar({ launchName: 'Coord: main' })
-    marked.files.set(`${HOME}/.claude/commands/${command}.md`, '---\ninstalled-by: claude-orchestrator\ndescription: Open or close the supervision pane\n---\n')
-    expect((await hook(marked.dollar, e, passed)).text).toContain('pane opened')
-    expect(marked.opened.length).toBe(1)
-    const foreign = fakeDollar({ launchName: 'Coord: main' })
-    foreign.files.set(`${HOME}/.claude/commands/${command}.md`, '---\ndescription: mine\n---\n')
-    expect(await hook(foreign.dollar, e, passed)).toEqual({ passed: e })
-    expect(foreign.opened).toEqual([])
-    const none = fakeDollar({ launchName: 'Coord: main' })
-    expect(await hook(none.dollar, e, passed)).toEqual({ passed: e })
-  }
-  // The plugin's own file, `/orchestrator:supervision`, needs no copy.
-  const plugin = runs.find(run => run.matcher?.['command'] === 'orchestrator:supervision')!.handler
-  const orch = fakeDollar({ launchName: 'Orch: phase-3' })
-  expect((await plugin(orch.dollar, { command: 'orchestrator:supervision', args: '' }, passed)).text).toContain('pane opened')
-})
-
-test('/orchestrator-supervision opens the pane in a coordinator or an orchestrator session alone', async () => {
+test('/supervision opens the pane and the questions tab and closes both, the questions tab alone in any other session', async () => {
   const { handlers, matchers } = mounted(registerSupervision)
+  expect(matchers['command.run']).toEqual({ command: 'supervision' })
   expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: 'supervision' })
-  const run = { command: 'orchestrator:orchestrator-supervision', args: '' }
+  const run = supervisionRun
+  for (const [launchName, tabs] of [['Coord: main', ['op-questions', 'for-you', 'supervision']], ['Orch: phase-3', ['op-questions', 'for-you', 'supervision']], ['Agent: belt-p3', ['op-questions', 'for-you']], ['Audit: belt', ['op-questions', 'for-you']], [null, ['op-questions', 'for-you']]] as const) {
+    const fx = fakeDollar({ launchName })
+    await handlers['command.run'](fx.dollar, run)
+    expect([...fx.tabs]).toEqual([...tabs])
+    await handlers['command.run'](fx.dollar, run)
+    expect([...fx.tabs]).toEqual([])
+  }
+  // The tool brings both, and a reload puts back the questions tab beside a pane the host still shows.
+  const fx = fakeDollar({ launchName: 'Orch: phase-3' })
+  await handlers['tool.call'](fx.dollar, toolCall('open'))
+  expect([...fx.tabs]).toEqual(['op-questions', 'for-you', 'supervision'])
+  await fx.dollar.ui.close({ id: 'op-questions' })
+  await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
+  expect([...fx.tabs]).toEqual(['for-you', 'supervision', 'op-questions'])
+  await handlers['tool.call'](fx.dollar, toolCall('close'))
+  expect([...fx.tabs]).toEqual([])
 
   const coord = fakeDollar({ launchName: 'Coord: main' })
-  // The one command of both roles, the operator's ruling 229 (« B »).
-  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; type /orchestrator-supervision again, or click its ✕, to close it.' })
+  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; your questions are its other tab; type /supervision again to close both.' })
   expect(coord.opened).toEqual([{ id: 'supervision', title: 'Sessions', focus: true }])
   // Typed again, the command closes the pane it opened.
   expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane closed.' })
@@ -440,16 +408,17 @@ test('/orchestrator-supervision opens the pane in a coordinator or an orchestrat
   expect(coord.opened.length).toBe(1)
 
   const orch = fakeDollar({ launchName: 'Orch: phase-3' })
-  expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; type /orchestrator-supervision again, or click its ✕, to close it.' })
+  expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; your questions are its other tab; type /supervision again to close both.' })
   expect(orch.opened).toEqual([{ id: 'supervision', title: 'Workers', focus: true }])
+})
 
-  for (const launchName of ['Agent: belt-p3', 'Audit: belt', null]) {
-    const fx = fakeDollar({ launchName })
-    const answer = await handlers['command.run'](fx.dollar, run)
-    expect(answer.text).toContain('coordinator session (« Coord: … »), listing the orchestrators, auditors and coordinators, or in an orchestrator session')
-    expect(answer.text).toContain('/orchestrator:status lists the sessions here')
-    expect(fx.opened).toEqual([])
-  }
+test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens both', async () => {
+  const { handlers } = mounted(registerSupervision)
+  const fx = fakeDollar({ hangWalk: true })
+  fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
+  fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-one', name: 'Coord: main' }))
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  expect([...fx.tabs]).toEqual(['op-questions', 'for-you', 'supervision'])
 })
 
 // --- the tool on the operator's plain words ---------------------------------------------------
@@ -519,7 +488,7 @@ test('the supervision tool says when the host holds the pane undrawn', async () 
 })
 
 const renderEvent = { surface: 'terminal', component: 'Pane', requestId: 'supervision', props: {} }
-const supervisionRun = { command: 'orchestrator:orchestrator-supervision', args: '' }
+const supervisionRun = { command: 'supervision', args: '' }
 
 test('a coordinator\'s pane lists the live orchestrators alone, the urgent first and warned', async () => {
   const { handlers } = mounted(registerSupervision)
@@ -574,8 +543,7 @@ test('an orchestrator\'s pane lists the agents its own tab spawned, read from th
 test('a pane the module no longer remembers opening asks to be opened again', async () => {
   const { handlers } = mounted(registerSupervision)
   const text = JSON.stringify(await handlers['ui.render'](fakeDollar().dollar, renderEvent, (x: unknown) => ({ passed: x })))
-  // The one command of both roles, the operator's ruling 229 (« B »).
-  expect(text).toContain('type /orchestrator-supervision to open the pane again')
+  expect(text).toContain('type /supervision to open the pane again')
 })
 
 test('a session in its first turn is listed: its row is written at the turn start, before any measure, and the pane lists it', async () => {
@@ -1648,10 +1616,14 @@ test('the first draw of a question requests the focus on its picker and brings i
   expect(fx.scrolled).toEqual([])
   for (const timer of fx.later) timer.fn()
   expect(fx.scrolled).toEqual([{ to: { key: `choices:${asked.id}` }, in: 'supervision' }])
+  // The « À vous » tab's shot, fired above with the others, has armed its next one.
+  await new Promise(done => setTimeout(done, 0))
+  const armed = fx.later.length
   await render()
+  expect(fx.later.length).toBe(armed)
   for (const timer of fx.later) timer.fn()
   expect(fx.focused.length).toBe(1)
-  expect(fx.later.length).toBe(1)
+  expect(fx.later.filter(t => t.ms === 150).length).toBe(1)
   // For a pane that does not hold the keys yet, the ring starts on the same picker.
   expect(picker(tree).props.autoFocus).toBe(true)
 })
@@ -3349,6 +3321,48 @@ test('an orchestrator that spawned no agent draws no count', async () => {
   const pane = fleet({ a: fleetRow('Orch: a') }, {})
   await pane.open()
   expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
+})
+
+test('an orchestrator\'s workers unfold under it, folded at first: each one\'s state, for how long, and what it does', async () => {
+  const state = `${HOME}/.claude/claude-orchestrator`
+  const ago = (minutes: number) => Date.now() - minutes * 60000
+  const pane = fleet({ a: fleetRow('Orch: a') }, { '901': 's-1', '902': 's-2' })
+  pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }, { tty: 'ttys004' }))
+  pane.fx.files.set(`${PLAN2}/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'busy', statusUpdatedAt: ago(12) }))
+  pane.fx.files.set(`${SESSIONS}/s-2`, JSON.stringify(row({ name: 'Agent: s-2' })) + '\n')
+  pane.fx.files.set(`${state}/store/waits/s-2`, JSON.stringify({ waiting: 'operator', blocks: 'permission dialog: git push', waiting_since: new Date(ago(8)).toISOString(), name: 'Agent: s-2', pid: '902' }) + '\n')
+  pane.fx.files.set(`${state}/records/a`, '/work/d.jsonl\n')
+  pane.fx.files.set('/work/d.jsonl', JSON.stringify({ id: 7, state: 'open', label: 'ROWSEVEN: unfold them', agent: 'Agent: s-1' }) + '\n')
+  await pane.open()
+  const lines = async () => shown(await pane.draw()).map(line => line.replace(/\s+/g, ' '))
+  const under = (all: string[]) => all.slice(all.findIndex(line => line.startsWith('● Orch: a')) + 1)
+  expect(under(await lines())[0]).toBe('▸ workers · 1 waiting for you')
+  expect((await lines()).join('\n')).not.toContain('ROWSEVEN')
+  await button(await pane.draw(), 'workers:sessions/a').props.onPress!()
+  // The one waiting for the operator first, then the one at work.
+  expect(under(await lines()).slice(0, 5)).toEqual([
+    '▾ workers · 1 waiting for you',
+    '● Agent: s-2 · waiting for you 8m',
+    'permission dialog: git push',
+    '● Agent: s-1 · busy 12m',
+    '7 ROWSEVEN: unfold them',
+  ])
+  await button(await pane.draw(), 'workers:sessions/a').props.onPress!()
+  expect(under(await lines())[0]).toBe('▸ workers · 1 waiting for you')
+  expect((await lines()).join('\n')).not.toContain('ROWSEVEN')
+  // Another machine's orchestrator: the workers it sends, the others counted.
+  pane.fx.files.set(`${state}/store/remote-rows/Orch__r`, JSON.stringify({
+    name: 'Orch: r', role: 'orchestrator', context_tokens: 47000, context_percent: 20, window: 1000000,
+    waiting: null, blocks: null, waiting_since: null, updated_at: AGO(), machine: 'mini',
+    repo: null, prs: [], held: null, account: 'plan 2', agents: 3,
+  }))
+  pane.fx.files.set(`${state}/store/remote-workers/Orch__r`, JSON.stringify({ workers: [
+    { name: 'Impl: asks', prose: [{ at: new Date(ago(5)).toISOString(), text: 'Which branch ?' }] },
+  ] }) + '\n')
+  const remote = async () => { const all = await lines(); return all.slice(all.findIndex(line => line.startsWith('● Orch: r')) + 1) }
+  await button(await pane.draw(), 'workers:remote-rows/Orch__r').props.onPress!()
+  expect((await remote()).slice(0, 4)).toEqual(['▾ workers', '● Impl: asks · asked in prose 5m', 'Which branch ?', '2 more on mini, not detailed'])
+  await button(await pane.draw(), 'workers:remote-rows/Orch__r').props.onPress!()
 })
 
 test('an account the facts do not carry draws nothing, and the log names the session and the field', async () => {

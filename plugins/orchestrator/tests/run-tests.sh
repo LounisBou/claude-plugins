@@ -4310,9 +4310,8 @@ check "a command planted under a skill's name falls the check, and names it" "co
 # (`disable-model-invocation: true`) has one: the model's list already holds every other as
 # `orchestrator:<file>`, and a copy would list it twice. A command file of that kind the table does
 # not know is one whose short name nobody chose; one of the other kind the table names is doubled.
-# The pane has one command, for both roles (rule 229 of the rules
-# review, the operator's ruling of 2026-11-04: « B, Ne garder que /orchestrator:supervision »).
-COMMAND_NAMES='audit:orchestrator-audit audit-stop:orchestrator-audit-stop coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping supervision:orchestrator-supervision uninstall:orchestrator-uninstall'
+# The panes have no command file: the module registers `/supervision`, so they have no short name.
+COMMAND_NAMES='audit:orchestrator-audit audit-stop:orchestrator-audit-stop coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping uninstall:orchestrator-uninstall'
 short_names_wrong() {  # <commands dir> <table>: one line per command named, unnamed, unknown or doubled
   local pair f stem listed
   for f in "$1"/*.md; do
@@ -7684,6 +7683,17 @@ if os.environ.get('GATE_SIM'):
         if len(polls) > 2000:
             raise RuntimeError('still waiting after %d polls' % len(polls))
         now[0] += s
+    # GATE_OWN_SAY: his inputs in this session's own tab, its transcript written as the clock moves.
+    if os.environ.get('GATE_OWN_SAY'):
+        own_say = said(os.environ['GATE_OWN_SAY'])
+        own_path = os.path.join(os.environ['ORCHESTRATOR_STATE_DIR'], 'own.jsonl')
+        os.environ['CLAUDE_CODE_SESSION_ID'] = 's-own'
+        ia.transcript_of_session = lambda sid, any_plan=False: own_path
+        write_transcript(own_path, own_say, t0, t0)
+        still_sleep = fake_sleep
+        def fake_sleep(s):
+            still_sleep(s)
+            write_transcript(own_path, own_say, now[0], t0)
     fake.time, fake.sleep = (lambda: now[0]), fake_sleep
     ia.time, ia.LAUNCHED, ia.INPUT_POLL = fake, t0, 2
     ia.SUCCESSION_QUIET, ia.SUCCESSION_NOTICE = 180, 60
@@ -8329,6 +8339,27 @@ res=$(TWAIT=60 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='63@70@PTYPED' PT
 check "text he types once the schedule let it go sends it back to his schedule: three minutes, a second notice, then the kill" \
   "2|1|2|1|killed=@1" \
   "$(printf '%s\n' "$res" | grep -cxF "$SHOWN")|$(hold_lines "$res" 250 262 "$HOLD_SET")|$(printf '%s\n' "$res" | grep -c "$WENT")|$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
+# His successions of 2026-12-07, refused on his own « vas-y ». GATE_OWN_SAY: the successor's tab.
+SAIDGO='takeover: he said « vas-y » to « succession engagée »'
+went_took() { printf '%s|%s|%s' "$(printf '%s\n' "$1" | grep -cxF "$SAIDGO")" "$(printf '%s\n' "$1" | grep -c '^took window 0')" "$(printf '%s\n' "$1" | tail -1)"; }
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='35@queued@vas-y' unsent_takeover "$PEMPTY")
+res2=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='13@enqueue@vas-y' unsent_takeover "$PEMPTY")
+check "his « vas-y » to the notice typed in the successor's tab closes the predecessor at once" \
+  "1|1|killed=@1 1|1|killed=@1" "$(went_took "$res") $(went_took "$res2")"
+check "and in the predecessor's tab, after other words of his since the notice: his box busy past its minute, two messages, then « vas-y »" \
+  "None/$SAIDGO|notices=[2]|busy=50" \
+  "$(CALLS=2 sched_sim '-500@human@x,64@human@les successions bloquent,72@queued@Impossible,74@queued@vas-y' '50@64@les successions')"
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='35@queued@ferme ton prédécesseur dès que possible' unsent_takeover "$PEMPTY")
+check "any other words in the successor's tab still return the command, which says where « vas-y » and « patiente » are read" \
+  "1|killed=" "$(printf '%s\n' "$res" | grep -c '^ERROR: takeover: refused: he typed in this tab .*«ferme ton prédécesseur dès que possible».*« vas-y » alone, typed in either tab, closes at once and « patiente » alone holds$')|$(printf '%s\n' "$res" | grep '^killed=')"
+res=$(GATE_SIM=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='20@queued@patiente' unsent_takeover "$PEMPTY")
+res2=$(GATE_SIM=1 GATE_OWN_WAIT=1 GATE_SAY='-500@human@x' GATE_OWN_SAY='10@queued@vas-y,50@queued@patiente' unsent_takeover "$PEMPTY")
+check "his « patiente » in the successor's tab holds: three minutes again, and after a « vas-y » the predecessor is kept" \
+  "1|2|killed=@1 1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c 'with « patiente »')|$(printf '%s\n' "$res" | grep -cxF "$SHOWN")|$(printf '%s\n' "$res" | tail -1) $(printf '%s\n' "$res2" | grep -c '^ERROR: takeover: refused: he typed in this tab .*«patiente»')|$(printf '%s\n' "$res2" | grep '^killed=')"
+res=$(GATE_SIM=1 GATE_OWN_WAIT=1 GATE_SAY='-500@human@x,100@human@vas-y' unsent_takeover "$PEMPTY")
+check "a « vas-y » too late for the notice, once his silence let it go, refuses nothing" "1|killed=@1" \
+  "$(printf '%s\n' "$res" | grep -c '^took window 0')|$(printf '%s\n' "$res" | tail -1)"
 
 # « succession retenue » in his tab while the takeover waits on text in his box (his answer of
 # 2026-11-30): on the notice's second status line.
@@ -11871,10 +11902,26 @@ if command -v tmux >/dev/null 2>&1; then
   tabterm set -g status off
   tabdrawn 'Tab-00' >/dev/null
 
-  tabselect 7 '^<.*Tab-07.*>$'
+  tabselect 7 '^ *<.*Tab-07.*>$'
   tabclick 0; tableft=$(tabwait 6)
   sleep 0.7; tabclick 79; tabright=$(tabwait 7)
   check "a click on the < marker selects the tab before, one on the > marker the tab after" "6|7" "$tableft|$tabright"
+  # tmux 3.8 draws each marker five columns wide: its inner end moves as its outer one does, and the
+  # column beside it is the tab cut there, which it selects. An older one keeps its one-column marks.
+  if [ "$(tabsrv show -gv @tabs_mark)" = 5 ]; then
+    tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 4; w1=$(tabwait 6); tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 75; w2=$(tabwait 8); tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 5; sleep 0.5; w3=$(tabcur); tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
+    tabclick 74; sleep 0.5; w4=$(tabcur)
+    check "a click on a marker's fifth column moves one tab, on the column beside it selects the tab there" "6|8|3|11" "$w1|$w2|$w3|$w4"
+  else
+    skip_case "a click on a marker's fifth column moves one tab, on the column beside it selects the tab there" "$(tmux -V) keeps its one-column marks"
+  fi
+  tabselect 7 '^ *<.*Tab-07.*>$'; tabfmt=$(tabsrv show -gv 'status-format[0]')
+  tabsrv source-file "$ROOT/skills/iterm-agents/tmux/home.conf"; tabsrv source-file "$ROOT/skills/iterm-agents/tmux/home.conf"
+  check "the conf read twice more gives the same bar, one marker at each end" "1|1" \
+    "$([ "$(tabsrv show -gv 'status-format[0]')" = "$tabfmt" ] && echo 1)|$(tabbar | grep -c '^ *<[^<>]*>$')"
 
   # From the first tab, the > marker is clicked while it is drawn, then back with the < one: each
   # name the bar showed on the way is kept.
@@ -11891,12 +11938,12 @@ if command -v tmux >/dev/null 2>&1; then
   check "by the > marker every tab is shown, up to the last one, where the marker goes" "15|1|0" \
     "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c 'Tab-14 *$')|$(printf '%s' "$tabend" | grep -c '>$')"
   : > "$WORK/tabs-seen.txt"
-  tabselect 14 '^<.*Tab-14'
-  tabwalk 0 '^<' -1; tabend=$(tabbar)
+  tabselect 14 '^ *<.*Tab-14'
+  tabwalk 0 '^ *<' -1; tabend=$(tabbar)
   check "and back by the < marker, down to the first one" "15|1" \
     "$(grep -o 'Tab-[0-9][0-9]' "$WORK/tabs-seen.txt" | sort -u | grep -c .)|$(printf '%s' "$tabend" | grep -c '^ Tab-00')"
 
-  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
   tabclick 0; tabclick 0; tabclick 0
   check "three quick clicks on a marker move three tabs" "4" "$(tabwait 4)"
 
@@ -11907,7 +11954,7 @@ if command -v tmux >/dev/null 2>&1; then
   tabgap() { tabbar | awk -v name="$1" '{ print index($0, name) - 3 }'; }  # the column left of that tab's block
   tabsep=$(tabsrv show -gwv window-status-separator)
   tabsrv set -gw window-status-separator '  '
-  tabselect 7 '^<.*Tab-07.*>$'; sleep 0.7
+  tabselect 7 '^ *<.*Tab-07.*>$'; sleep 0.7
   gapleft=$(tabgap Tab-07); gapright=$(tabgap Tab-08)
   tabclick "$gapleft"; sleep 0.5; w1=$(tabcur); sleep 0.2
   tabclick "$gapright"; sleep 0.5; w2=$(tabcur); sleep 0.2
@@ -11916,7 +11963,7 @@ if command -v tmux >/dev/null 2>&1; then
   tabsrv set -gw window-status-separator "$tabsep"
 
   # The bar takes one wheel step each quarter of a second: two notches are sent further apart.
-  tabselect 7 '^<.*Tab-07.*>$'
+  tabselect 7 '^ *<.*Tab-07.*>$'
   tabmouse 64 0; w1=$(tabwait 6); sleep 0.4; tabmouse 65 79; w2=$(tabwait 7); sleep 0.4
   tabmouse 65 0; w3=$(tabwait 8); sleep 0.4; tabmouse 64 79; w4=$(tabwait 7)
   check "the wheel over either marker moves one tab, up to the left and down to the right" "6|7|8|7" "$w1|$w2|$w3|$w4"
@@ -11928,9 +11975,9 @@ if command -v tmux >/dev/null 2>&1; then
     while [ $i -lt 20 ]; do r="$r$(printf '\033[<%s;41;12M' "$1")"; i=$((i+1)); done
     sleep 0.4; tabterm send-keys -t term -l "$r"; sleep 0.4; tabcur
   }
-  tabselect 7 '^<.*Tab-07.*>$'
+  tabselect 7 '^ *<.*Tab-07.*>$'
   w1=$(tabswipe 67); w2=$(tabswipe 66); w3=$(tabswipe 65); w4=$(tabswipe 64)
-  tabselect 14 '^<.*Tab-14'; w5=$(tabswipe 67)
+  tabselect 14 '^ *<.*Tab-14'; w5=$(tabswipe 67)
   tabselect 0 'Tab-00.*>$'; w6=$(tabswipe 66)
   check "a swipe on the bar, sideways or up and down, moves one tab, and none past the first or the last" \
     "8|7|8|7|14|0" "$w1|$w2|$w3|$w4|$w5|$w6"
@@ -11939,7 +11986,7 @@ if command -v tmux >/dev/null 2>&1; then
   # key the table does not name, which tmux would otherwise look up in the root table.
   tabsrv bind -T copy-mode-vi Any display-message -d 1 taken
   tabsrv set -w -t home:7 mode-keys vi
-  tabinview() { tabselect 7 '^<.*Tab-07.*>$'; tabsrv copy-mode -t home:7; sleep 0.7; }
+  tabinview() { tabselect 7 '^ *<.*Tab-07.*>$'; tabsrv copy-mode -t home:7; sleep 0.7; }
   tabinview; tabclick 0; w1=$(tabwait 6)
   tabinview; tabmouse 65 79; w2=$(tabwait 8)
   check "from a copy mode whose table takes every other key, a click and the wheel down still move" "6|8" "$w1|$w2"
@@ -14611,7 +14658,7 @@ SNMARK='installed-by: claude-orchestrator'
 SNH="$WORK/home-short"; mkdir -p "$SNH/.claude"; stub_venv "$SNH"
 SND="$SNH/.claude/commands"
 snout=$(inst "$SNH" 2>&1)
-check "the installer writes one command per short name, each marked as the plugin's" "8|8|8" \
+check "the installer writes one command per short name, each marked as the plugin's" "7|7|7" \
   "$(ls "$SND" 2>/dev/null | wc -l | tr -d ' ')|$(grep -lx "$SNMARK" "$SND"/*.md 2>/dev/null | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c 'short command written: ')"
 check "each copy is its plugin command, the plugin root spelled out and the marker after the opening line" "" \
   "$(diff <(sed "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g" "$ROOT/commands/sleeping.md" | awk -v m="$SNMARK" 'NR == 2 { print m } { print }') "$SND/orchestrator-sleeping.md" 2>&1)"
@@ -14620,12 +14667,12 @@ check "every copy keeps its plugin command's description" "" \
   "$(while IFS=$'\t' read -r short file; do diff <(sed -n 's/^description: //p' "$ROOT/commands/$file.md") <(sed -n 's/^description: //p' "$SND/$short.md") >/dev/null || echo "differs:$short"; done < "$ROOT/short-names.tsv")"
 check "every copy is its plugin command with the root spelled out and the marker after the opening line" "" \
   "$(while IFS=$'\t' read -r short file; do diff <(sed "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g" "$ROOT/commands/$file.md" | awk -v m="$SNMARK" 'NR == 2 { print m } { print }') "$SND/$short.md" >/dev/null || echo "differs:$short"; done < "$ROOT/short-names.tsv")"
-check "the pane's short name carries the file's own body, and no coordinator copy is written" "|no" \
-  "$(diff <(sed 1,2d "$SND/orchestrator-supervision.md") <(sed -e 1d -e "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g" "$ROOT/commands/supervision.md"))|$([ -e "$SND/coordinator-supervision.md" ] && echo yes || echo no)"
+check "no copy is written for the panes, whose command the module registers" "no|no" \
+  "$([ -e "$SND/orchestrator-supervision.md" ] && echo yes || echo no)|$([ -e "$SND/coordinator-supervision.md" ] && echo yes || echo no)"
 # An update: a copy written by an earlier version names that version's root; it is rewritten.
 sed -i.bak "s#$ROOT#/old/plugin/root#g" "$SND/coordinator.md"; rm -f "$SND"/*.bak
 snout=$(inst "$SNH" 2>&1)
-check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|7" \
+check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|6" \
   "$(grep -c '/old/plugin/root' "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c 'short command rewritten: .*coordinator.md')|$(printf '%s\n' "$snout" | grep -c 'short command up to date: ')"
 # The operator's own file of the same name: kept as written, said, and skipped.
 printf -- '---\ndescription: my own coordinator\n---\nmine\n' > "$SND/coordinator.md"
@@ -14633,15 +14680,15 @@ snout=$(inst "$SNH" 2>&1)
 check "an operator's file of the same name is never overwritten, and the installer says so" "mine|1" \
   "$(tail -1 "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c "kept: $SND/coordinator.md is not this plugin's")"
 snout=$(uninst "$SNH" 2>&1)
-check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|7" \
+check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|6" \
   "$(ls "$SND")|$(printf '%s\n' "$snout" | grep -c 'short command removed: ')"
 SNDRY="$WORK/home-short-dry"; mkdir -p "$SNDRY/.claude"
 snout=$(inst "$SNDRY" --dry-run 2>&1)
-check "a dry run lists each short command and writes none" "none|8" \
+check "a dry run lists each short command and writes none" "none|7" \
   "$([ -d "$SNDRY/.claude/commands" ] && echo written || echo none)|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command written: ')"
 stub_venv "$SNDRY"; inst "$SNDRY" >/dev/null 2>&1
 snout=$(uninst "$SNDRY" --dry-run 2>&1)
-check "an uninstall dry run lists the copies and removes none" "8|8" \
+check "an uninstall dry run lists the copies and removes none" "7|7" \
   "$(ls "$SNDRY/.claude/commands" | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command removed: ')"
 # The shell file, through the real scripts under a fake HOME, once per shell: install adds the
 # one line to that shell's profile and a copy beside the state, a second install changes

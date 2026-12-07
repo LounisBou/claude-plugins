@@ -327,7 +327,7 @@ test('the tool is registered loaded, not deferred, with flat fields', async () =
   expect(registrations).toHaveLength(1)
   expect(registrations[0]?.name).toBe(TODO_TOOL)
   expect(registrations[0]?.isDeferred).toBe(false)
-  expect(Object.keys(fieldsOf(registrations[0]?.inputSchema?.['properties']) ?? {})).toEqual(['action', 'words', 'said_at', 'to', 'label', 'images', 'id', 'outcome', 'row', 'agent', 'waits_on', 'why', 'until', 'deadline', 'fast'])
+  expect(Object.keys(fieldsOf(registrations[0]?.inputSchema?.['properties']) ?? {})).toEqual(['action', 'words', 'said_at', 'to', 'label', 'images', 'id', 'outcome', 'row', 'agent', 'waits_on', 'why', 'until', 'deadline', 'fast', 'him'])
   expect(registrations[0]?.inputSchema?.['required']).toEqual(['action'])
 })
 

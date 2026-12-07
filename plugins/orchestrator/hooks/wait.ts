@@ -38,7 +38,7 @@ type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clo
 export const ASK_FIRST = 'An operator wait waits on the questions this session asked with `ask`, and none is open: ask the question first with `ask`, then declare the wait. If you ask him nothing, declare another kind.'
 
 // Whether blocks names a pull request, as `owner/name#n` or `name#n`, not followed by another digit.
-const namesPr = (blocks: string, u: Unattended): boolean =>
+export const namesPr = (blocks: string, u: Unattended): boolean =>
   [prKey(u.repo, u.pr), `${u.repo.slice(u.repo.indexOf('/') + 1)}#${u.pr}`].some(ref => new RegExp(`(?<![\\w./-])${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\d)`, 'i').test(blocks))
 
 // What `blocks` may hold: one line, short enough to be a reason and not a report.

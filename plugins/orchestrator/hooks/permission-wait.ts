@@ -11,11 +11,12 @@
 // holds the dialog. Only the operator answers a dialog: they are pushed on their phone (the host's
 // PushNotification) for an agent's and for an orchestrator's, and an orchestrator's row waits on them
 // (supervision.ts), on the coordinator's pane, until the dialog is forgotten; so does an agent's, on its
-// orchestrator's pane and the coordinator's. Any other role's is the operator's own tab. The module's
+// orchestrator's pane and the coordinator's. An auditor's or a coordinator's row waits too, with no
+// push and no line, for the « À vous » tab (for-you-pane.ts); a session of no role is the operator's own tab. The module's
 // one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
 // before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
-import { endDialogWait, holdDialogWait, orchestratorOn, selfOf } from './supervision.ts'
+import { DIALOG_BLOCKS, endDialogWait, holdDialogWait, orchestratorOn, selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
 import { askOfDialog, stableJson } from '../core/permission-ask.ts'
@@ -158,7 +159,7 @@ async function push($: Relay, memory: DialogMemory, dialog: Dialog, text: string
 async function hold($: Relay, memory: DialogMemory, dialog: Dialog, name: string, pid: string | null): Promise<void> {
   const sessionId = await $.session.id()
   if (!memory.open.includes(dialog)) return
-  const blocks = `permission dialog: ${dialogWhat(dialog)}`
+  const blocks = `${DIALOG_BLOCKS}${dialogWhat(dialog)}`
   const held = holdDialogWait($, sessionId, name, pid, blocks).catch(err => logLine($, 'supervision', `permission: the row was not held: ${messageOf(err)}`))
   memory.held.set(dialog, () => held.then(() => endDialogWait($, sessionId, blocks)))
   await held
@@ -181,8 +182,8 @@ function endWaits($: Relay, memory: DialogMemory): void {
 /*
  * The line sent to the agent's orchestrator within the bound, nothing sent once it passed. An agent's
  * dialog pushes the operator as it appears, orchestrator found or not, and is given its reminder at
- * the busy bound as soon as its session is known to be an agent's, whatever becomes of the first line. An orchestrator's goes to the operator (alert). Any other role
- * sends and arms nothing; a failure is one log line.
+ * the busy bound as soon as its session is known to be an agent's, whatever becomes of the first line. An orchestrator's goes to the operator (alert); an auditor's
+ * or a coordinator's holds its row alone. No other session's sends or arms anything; a failure is one log line.
  */
 async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: number, reminder: boolean): Promise<void> {
   let who = 'this session'
@@ -193,7 +194,13 @@ async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: numbe
       if (!signal.aborted) await alert($, memory, dialog, self.name, self.pid)
       return
     }
-    if (!self.name || roleOf(self.name) !== 'worker') return
+    const role = self.name ? roleOf(self.name) : null
+    if (self.name && (role === 'auditor' || role === 'coordinator')) {
+      who = self.name
+      if (!signal.aborted) await hold($, memory, dialog, self.name, self.pid)
+      return
+    }
+    if (!self.name || role !== 'worker') return
     who = self.name
     if (!reminder) {
       // The operator too, and first: only they answer a dialog, and an orchestrator may be long to carry it to them.

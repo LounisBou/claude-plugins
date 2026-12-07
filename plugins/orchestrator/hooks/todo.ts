@@ -671,11 +671,11 @@ export function register(on: On<Held>): void {
       await $.tool.register({
         name: TODO_TOOL,
         isDeferred: false,
-        description: "Records, as the operator said it, a request of his that will not be done within this turn or that is for another session, and closes it later; it holds your `done` while one is open. "
+        description: "Records, as the operator said it, a request of his that will not be done within this turn or that is for another session, and closes it later. "
           + 'action: `add` (words: as given; said_at: when; to: another session, whose list is written first and which is sent the message; label: a short name; images: absolute paths of the images he gave; '
           + 'and, unless to names another session, which then takes it, who takes it, row: a dispatch row or agent: an agent\'s session name, or what it waits on, waits_on, why, until and deadline: ISO instants), '
           + '`row` (id, row: a dispatch row it turned into), `wait` (id, waits_on, why, until, deadline: a new wait), `done` (id, outcome: the proof, a pull request, a file or a row), `drop` (id, words: his words that drop it), `defer` (id, words: his ruling that puts it off), `list`. '
-          + '`fast: true` (add, wait): his « voie rapide » state, no taker nor wait; holds no `done`, closed only on his ending words.',
+          + '`fast: true` (add, wait): his « voie rapide » state, no taker nor wait, closed on his ending words. `him: true`: the wait is a trial or gesture of his.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -694,6 +694,7 @@ export function register(on: On<Held>): void {
             until: { type: 'string' },
             deadline: { type: 'string' },
             fast: { type: 'boolean' },
+            him: { type: 'boolean' },
           },
           required: ['action'],
         },
