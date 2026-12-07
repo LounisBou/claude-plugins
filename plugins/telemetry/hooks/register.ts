@@ -37,8 +37,8 @@ export const WRITE_TIMEOUT_MS = 10_000
 export const HEAD_READ_TIMEOUT_MS = 2_000
 /** The read of a repository's remotes is given this long. */
 export const REMOTES_READ_TIMEOUT_MS = 2_000
-/** The export clones and pushes: it is given longer. */
-export const EXPORT_TIMEOUT_MS = 120_000
+/** The export scans the store for minutes, then clones or fetches and pushes: it is given the host's most, ten minutes. */
+export const EXPORT_TIMEOUT_MS = 600_000
 
 const SCRIPT = 'skills/telemetry/scripts/telemetry.ts'
 
@@ -256,8 +256,16 @@ export function mount(on: On, collector: Collector): void {
       } catch (error) {
         return { text: `telemetry: export not run, the buffered events could not be written: ${error instanceof Error ? error.message : String(error)}` }
       }
-      const run = await $.process.run(scriptArgv($.plugin.root, 'export', await configDir($)), { timeoutMs: EXPORT_TIMEOUT_MS })
-      return { text: `${run.stdout}${run.stderr}`.trim() || `export exited ${run.exitCode}` }
+      const argv = scriptArgv($.plugin.root, 'export', await configDir($))
+      const started = await $.clock.now()
+      try {
+        const run = await $.process.run(argv, { timeoutMs: EXPORT_TIMEOUT_MS })
+        return { text: `${run.stdout}${run.stderr}`.trim() || `export exited ${run.exitCode}` }
+      } catch (error) {
+        // The host rejects alike for a command that did not start and one it killed: only the time tells.
+        if ((await $.clock.now()) - started < EXPORT_TIMEOUT_MS) throw error
+        return { text: `telemetry: the export was cut after ${EXPORT_TIMEOUT_MS / 1000} s and nothing says what left; run /telemetry:export again in 10 minutes, once its lock has expired` }
+      }
     } catch (error) {
       return { text: `telemetry: the export did not run: ${error instanceof Error ? error.message : String(error)}` }
     }

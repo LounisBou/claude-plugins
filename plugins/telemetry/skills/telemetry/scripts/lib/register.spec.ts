@@ -243,6 +243,15 @@ test('the export command flushes, runs the export and answers its output without
   assert.deepEqual(await hook('command.run:telemetry:export')(failing, {}, through(undefined)), { text: 'telemetry: the export did not run: no node' })
 })
 
+test('an export killed at the host\'s limit says it was cut, not that it did not run', async () => {
+  const { $ } = host()
+  let at = 0
+  const cut = { ...$, clock: { now: async () => at }, process: { run: async () => { at += 600_000; throw new Error('killed') } } }
+  assert.deepEqual(await hooks().hook('command.run:telemetry:export')(cut, {}, through(undefined)), {
+    text: 'telemetry: the export was cut after 600 s and nothing says what left; run /telemetry:export again in 10 minutes, once its lock has expired',
+  })
+})
+
 test('an export whose flush failed says so, and neither runs nor reports a push', async () => {
   const { $, runs } = host({ exitCode: 1 })
   const { hook } = hooks()
