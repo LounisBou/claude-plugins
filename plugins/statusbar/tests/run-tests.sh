@@ -1134,6 +1134,11 @@ RL_OLD="$RL_DEPLOYS/$(printf 'a%.0s' {1..40})"; RL_NEW="$RL_DEPLOYS/$(printf 'b%
 mkdir -p "$RL_OLD" "$RL_NEW"; printf '%s\n' "$RL_OLD" > "$RL_CFG/statusbar/loaded/sess-reload"
 RL_PAYLOAD="{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"session_id\":\"sess-reload\"}"
 ln -s "$RL_NEW" "$RL_DEPLOYS/current"
+# The sign needs the orchestrator's record of an automatic reload that failed to leave what the session runs.
+RL_ASKED="$RL_CFG/claude-orchestrator/store/reloads/sessions"; mkdir -p "$RL_ASKED"
+printf '%s 2026-01-01T00:00:00Z %s\n' "${RL_NEW##*/}" "${RL_OLD##*/}" > "$RL_ASKED/sess-reload"
+CLAUDE_CONFIG_DIR="$RL_CFG" check "a session behind, whose reload is asked and not failed, shows no sign" "$Q_ONLY" "$RL_PAYLOAD" "plain"
+printf '%s 2026-01-01T00:00:00Z %s failed\n' "${RL_NEW##*/}" "${RL_OLD##*/}" > "$RL_ASKED/sess-reload"
 CLAUDE_CONFIG_DIR="$RL_CFG" check "a session behind the installed plugins is told to reload" \
   "$Q_ONLY" "$RL_PAYLOAD" "plain │ ⟳ /reload-plugins"
 rm "$RL_DEPLOYS/current"; ln -s "$RL_OLD" "$RL_DEPLOYS/current"

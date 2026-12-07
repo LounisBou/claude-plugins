@@ -169,9 +169,11 @@ says `fastlane`, read from the session's shown file the orchestrator plugin writ
 (`docs/contracts.md` of the repository, « To-do list »).
 
 Where the plugins run from a deploy directory, line 1 ends with `⟳ /reload-plugins` while the session
-runs older plugins than the installed ones: the hooks module records what the session loaded
+runs older plugins than the installed ones and the orchestrator plugin's automatic reload of them
+failed: the hooks module records what the session loaded
 (`<config dir>/statusbar/loaded/<session id>`), and the script compares it with the deploy's
-`current` link.
+`current` link and reads the orchestrator's reload record (`docs/contracts.md` of the repository,
+« Reload record »).
 
 When the orchestrator plugin runs on the machine, line 1 of an orchestration session ends with `✋ N`
 (red, `✋ N (U urgent)`, once U of the N are urgent): the operator's open questions

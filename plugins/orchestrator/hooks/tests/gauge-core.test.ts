@@ -446,33 +446,6 @@ test('a state file that cannot be read, or is not valid, is silence', async () =
   expect(await newerInstalled(DEPLOYED_ROOT, reading('{"version":2}').read, null)).toBe(null)
 })
 
-test('a newer install is told only once no other has followed it for half an hour', async () => {
-  const at = Date.parse('2026-01-01T00:00:00Z')
-  const file = reading(deployState(NEWER, OWN))
-  expect(await newerInstalled(DEPLOYED_ROOT, file.read, null, at + 29 * 60_000)).toBe(null)
-  expect(await newerInstalled(DEPLOYED_ROOT, file.read, null, at + 30 * 60_000)).toEqual({ own: OWN, installed: NEWER, ...DIRS(NEWER) })
-})
-
-// A state file whose entries carry their own install times, newest first.
-const timedState = (...history: Array<[string, string]>): string => JSON.stringify({
-  version: 1, repo: 'owner/name', marketplace: 'lounisbou', history: history.map(([commit, at]) => ({ commit, at })), skipped: [], pending: false, plugins: {},
-})
-
-test('an install more than twenty minutes newer than the session\'s own is told once before the settle, then only after it', async () => {
-  const own = Date.parse('2026-01-01T00:00:00Z')
-  const newer = own + 21 * 60_000
-  const file = reading(timedState([NEWER, new Date(newer).toISOString()], [OWN, new Date(own).toISOString()]))
-  // Five minutes after the newer install: the settle has not passed, the cap has.
-  expect(await newerInstalled(DEPLOYED_ROOT, file.read, null, newer + 5 * 60_000)).toEqual({ own: OWN, installed: NEWER, ...DIRS(NEWER) })
-  // A session already told once waits for the settle.
-  expect(await newerInstalled(DEPLOYED_ROOT, file.read, null, newer + 5 * 60_000, true)).toBe(null)
-  expect(await newerInstalled(DEPLOYED_ROOT, file.read, null, newer + 30 * 60_000, true)).toEqual({ own: OWN, installed: NEWER, ...DIRS(NEWER) })
-  // Nineteen minutes apart is under the cap: the settle alone decides.
-  const close = own + 19 * 60_000
-  const near = reading(timedState([NEWER, new Date(close).toISOString()], [OWN, new Date(own).toISOString()]))
-  expect(await newerInstalled(DEPLOYED_ROOT, near.read, null, close + 5 * 60_000)).toBe(null)
-})
-
 const NEWER_DIRS: Newer = { own: OWN, installed: NEWER, ...DIRS(NEWER) }
 const OWN_PLUGINS = `/cfg/deploys/lounisbou/${OWN}/plugins`
 const NEW_PLUGINS = `/cfg/deploys/lounisbou/${NEWER}/plugins`

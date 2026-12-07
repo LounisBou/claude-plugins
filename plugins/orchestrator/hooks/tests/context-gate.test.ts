@@ -1,6 +1,6 @@
 // hooks/tests/context-gate.test.ts
 import { expect, test } from 'claude-code/testing'
-import { roleLine, gateAnnouncement, versionAnnouncement, register as registerGuards } from '../guards.ts'
+import { roleLine, gateAnnouncement, versionAnnouncement, beatReload, register as registerGuards } from '../guards.ts'
 import { register as registerGauge, driftAnnouncement } from '../gauge.ts'
 import { Declarations } from '../wait.ts'
 import { logLineOf, blockOf, disk } from './fakes.ts'
@@ -514,6 +514,63 @@ test('a /clear starts the memo over: the new coordinator session sees the newer 
   dollar.session.id = async () => 's-two'
   await submit(handlers, dollar)
   expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(2)
+})
+
+// The operator, 2026-12-07: « Au plus un rechargement automatique toutes les 2 heures par session, et le signe affiché
+// seulement si le rechargement automatique n'a pas marché. » The record of the last reload outlives the module.
+test('no two reloads within two hours, read by the module that follows; a reload that did not load is marked failed and told, never in the window', async () => {
+  const [later, last] = ['c'.repeat(40), 'd'.repeat(40)]
+  const record = `${HOME}/.claude/claude-orchestrator/store/reloads/sessions/s-gate`
+  const files = new Map<string, string>()
+  const setup: Setup = { root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Coord: belt' }
+  const { dollar, commands, ran } = fakeDollar(setup)
+  const { fs, process } = dollar
+  Object.assign(dollar, {
+    fs: { ...fs, read: async (p: string) => files.get(p) ?? fs.read(p), write: async (p: string, text: string) => { files.set(p, text) } },
+    process: { run: async (argv: readonly string[]) => {
+      if (argv[0] === 'mv') files.set(String(argv.at(-1)), files.get(String(argv.at(-2)))!)
+      return process.run(argv)
+    } },
+  })
+  const age = () => files.set(record, files.get(record)!.replace(/ \S+/, ` ${new Date(Date.now() - 2 * 3_600_000).toISOString()}`))
+  const turn = async (hooks: ReadonlyArray<Captured<World>>) => {
+    const seen = (await submit(hooks, dollar)).context
+    await complete(hooks, dollar)
+    return seen
+  }
+  await turn(mounted())
+  expect(commands).toEqual(['reload-plugins'])
+  expect(files.get(record)).toMatch(new RegExp(`^${INSTALLED} \\S+ ${RUNNING}\n$`))
+  // The reload loaded it; another install follows within the two hours: nothing asked, nothing told, no home reload.
+  Object.assign(dollar, { plugin: { root: `/cfg/deploys/lounisbou/${INSTALLED}/plugins/orchestrator` } })
+  setup.installed = installedState(later, INSTALLED, RUNNING)
+  const second = mounted()
+  expect(await turn(second)).toBeUndefined()
+  expect(commands).toHaveLength(1)
+  expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(1)
+  // Two hours on, the same module asks it.
+  age()
+  await turn(second)
+  expect(commands).toHaveLength(2)
+  // The module is still there: the reload loaded nothing. Told once, and a later install in the window is not.
+  expect(await turn(second)).toEqual([versionAnnouncement({ own: INSTALLED, installed: later })])
+  expect(files.get(record)).toMatch(/ failed\n$/)
+  setup.installed = installedState(last, later, INSTALLED, RUNNING)
+  expect(await turn(second)).toBeUndefined()
+  expect(commands).toHaveLength(2)
+  // A record with no time, as written before: read, and holding nothing back.
+  files.set(record, `${INSTALLED}\n`)
+  expect(await turn(mounted())).toBeUndefined()
+  expect(commands).toHaveLength(3)
+  // An idle session: a beat after the one that asked, the module still there marks the failure.
+  files.delete(record)
+  mounted()
+  await beatReload(dollar as Parameters<typeof beatReload>[0])
+  expect(commands).toHaveLength(4)
+  expect(files.get(record)).not.toMatch(/failed/)
+  await beatReload(dollar as Parameters<typeof beatReload>[0])
+  expect(commands).toHaveLength(4)
+  expect(files.get(record)).toMatch(/ failed\n$/)
 })
 
 test('a session running the installed commit, an agent, and a session with no readable state file are told nothing', async () => {
