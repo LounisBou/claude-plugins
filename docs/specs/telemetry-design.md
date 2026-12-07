@@ -144,9 +144,8 @@ model. A field that is exactly one such mark scans clean, so a stored line passe
 `telemetry.ts export`; when that write fails it says so and exports nothing. The
 repository is read at run time from `CLAUDE_LOGS_REPO`, in the environment or in `~/.env`;
 nothing names it in this repository. Unset, the export pushes nothing and says so in one line.
-Otherwise it passes every day file through the redaction again: a stored line `check` would flag
-leaves redacted again, one that is no event or that no pass settles is left out, both counted in
-the result, and the store's file is not rewritten; then it clones the repository into
+Otherwise it runs `check` over every day file and refuses, naming file, line and pattern (never
+the value), when one finding remains; then it clones the repository into
 `<config>/telemetry/export/` (once, its `origin` set again to the variable's value at each run), copies the day files to `machines/<machine>/`, commits
 them and pushes to `main`, which the first push creates; a commit a refused push left behind is
 pushed by the next export. Git's own output is redacted, the
@@ -163,10 +162,8 @@ beside the clone (`<config>/telemetry/export.lock`) without waiting: sessions en
 leave the export to the one that holds it, and the lock is re-read for the day under it. A
 `/telemetry:export` takes the same lock and waits its turn. The last automatic run's lines are
 in `<config>/telemetry/export.log`. With `CLAUDE_LOGS_REPO` unset the writer says so once, in the
-session's log, and pushes nothing; it says so again if the variable is set and later unset.
-`auto.json` also counts the attempts since the last export that finished, with the first one's
-time and the last one's reason: failing for over a day, the writer says so in one line of a
-session's log, once a UTC day.
+session's log, and pushes nothing; it says so again if the variable is set and later unset. The
+secret scan refuses the automatic export as it refuses the manual one.
 
 ### Index
 
@@ -195,8 +192,6 @@ and the last line, while the host may still be writing it, waits for the next ex
 for a session whose transcript was skipped. A transcript that cannot be read or redacted, or is over
 the size cap, is skipped and named in the result; one export takes up to a bound of transcript
 bytes and the rest waits, so a first export of several GB never holds the day files back; a
-transcript whose copy the repository holds and whose file is unchanged is not read again. A session
-listed in `<config>/telemetry/transcripts-excluded` (one id, or prefix of 8 characters and more, a
-line; `#` opens a comment) keeps its transcript on the machine, counted in the result. The
+transcript whose copy the repository holds and whose file is unchanged is not read again. The
 export refreshes its lock before each git command and each transcript. The index is scanned as the day files are: a secret it would carry
 refuses the export, nothing pushed.

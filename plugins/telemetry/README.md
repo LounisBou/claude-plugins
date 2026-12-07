@@ -34,7 +34,7 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   `owner/name` of its git remote, the same from any worktree (the directory's name when it has none).
   Unset, it pushes nothing and says so. The export also runs by itself: a session's end starts it,
   detached, at most once a UTC day, one at a time per machine; one failing for over a day is said in
-  one line of a session's log, once a UTC day (`telemetry: export failing since <day>, <n> attempts: <reason>`).
+  one line of the log of each session that writes, once a UTC day in each (`telemetry: export failing since <day>, <n> attempts: <reason>`).
   It also archives the files of closed work the orchestrator's module directory holds (`lib/archive.ts`), a day after the row closed,
   at `<project>/<YYYY-MM>/<machine>/<kind>/<name>` of the same repository: the brief of a closed
   dispatch row (the `Row:` line of its header), the report it asks for, the review index its verdict

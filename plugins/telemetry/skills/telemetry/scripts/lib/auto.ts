@@ -1,6 +1,6 @@
 // The automatic export, run from a session's end: at most once a UTC day, retried after a failure
 // no sooner than RETRY_MS, never two at once on a machine, said once when the repository is unset,
-// and once a UTC day when it has been failing for over NOTICE_AFTER_MS.
+// and once a UTC day in each session when it has been failing for over NOTICE_AFTER_MS.
 // A session's end starts it detached so it is not held; the detached run is the one that pushes.
 import { join } from 'node:path'
 import { readText, update, writeAtomic } from '../../../../core/store.ts'
@@ -19,8 +19,8 @@ export interface Failing {
   readonly attempts: number
   /** Why the last one failed, as the export's first line said it: a step and a count, never a value of the store. */
   readonly reason: string
-  /** The UTC day the operator was last told. */
-  readonly noticed_day?: string
+  /** The sessions that showed it on the last UTC day it was shown: a new day starts the list again. */
+  readonly told?: { readonly day: string; readonly sessions: readonly string[] }
 }
 
 export interface AutoState {
@@ -53,13 +53,15 @@ function parseState(raw: string | undefined): AutoState {
     const day = value['exported_day']
     const at = value['attempted_at']
     const failing = (typeof value['failing'] === 'object' && value['failing'] !== null ? value['failing'] : {}) as Record<string, unknown>
-    const { since, attempts, reason, noticed_day } = failing
+    const { since, attempts, reason } = failing
+    const told = (typeof failing['told'] === 'object' && failing['told'] !== null ? failing['told'] : {}) as Record<string, unknown>
+    const sessions = Array.isArray(told['sessions']) ? told['sessions'].filter((session): session is string => typeof session === 'string') : []
     return {
       exported_day: typeof day === 'string' ? day : null,
       attempted_at: typeof at === 'number' && Number.isFinite(at) ? at : null,
       unset_noticed: value['unset_noticed'] === true,
       ...(typeof since === 'number' && typeof attempts === 'number' && typeof reason === 'string'
-        ? { failing: { since, attempts, reason, ...(typeof noticed_day === 'string' ? { noticed_day } : {}) } }
+        ? { failing: { since, attempts, reason, ...(typeof told['day'] === 'string' ? { told: { day: told['day'], sessions } } : {}) } }
         : {}),
     }
   } catch {
@@ -101,17 +103,20 @@ export function exportDue(options: AutoOptions): ExportResult {
 }
 
 /**
- * The line that tells the operator the automatic export has been failing for over a day, at most once
- * a UTC day on this machine (the state is the one that says who told him); undefined otherwise.
+ * The line that tells the operator the automatic export has been failing for over a day, once a UTC
+ * day in each session that writes, so every tab he looks at carries it (the state says which showed
+ * it that day); undefined otherwise.
  */
-export function failingNotice(stateDir: string, now: number): string | undefined {
-  const due = ({ failing }: AutoState): boolean => failing !== undefined && now - failing.since > NOTICE_AFTER_MS && failing.noticed_day !== dayOf(now)
+export function failingNotice(stateDir: string, now: number, session: string): string | undefined {
+  const day = dayOf(now)
+  const shown = (failing: Failing): readonly string[] => (failing.told?.day === day ? failing.told.sessions : [])
+  const due = ({ failing }: AutoState): boolean => failing !== undefined && now - failing.since > NOTICE_AFTER_MS && !shown(failing).includes(session)
   if (!due(readAuto(stateDir))) return undefined
   const told: { failing?: Failing } = {}
   change(stateDir, state => {
     if (!due(state) || state.failing === undefined) return state
     told.failing = state.failing
-    return { ...state, failing: { ...state.failing, noticed_day: dayOf(now) } }
+    return { ...state, failing: { ...state.failing, told: { day, sessions: [...shown(state.failing), session] } } }
   })
   return told.failing === undefined ? undefined : `telemetry: export failing since ${dayOf(told.failing.since)}, ${told.failing.attempts} attempts: ${told.failing.reason}`
 }

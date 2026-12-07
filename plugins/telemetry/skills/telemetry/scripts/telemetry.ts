@@ -298,8 +298,9 @@ export function run(args: readonly string[], deps: Deps): number {
       const { refused } = append(eventsDir(stateDir), lines, secrets)
       for (const reason of refused) deps.err(`telemetry: a line was refused (${reason})`)
       try {
-        // The writer's output is what the hooks module shows the operator: any session's write tells him, once a day.
-        const notice = failingNotice(stateDir, deps.now())
+        // The writer's output is what the hooks module shows in the session that writes, the one its first event names: each is told once a day.
+        const first = raw.map(line => parseEvent(line)).find(event => typeof event !== 'string')
+        const notice = first === undefined || typeof first === 'string' ? undefined : failingNotice(stateDir, deps.now(), first.session)
         if (notice !== undefined) deps.out(notice)
       } catch (error) {
         deps.err(`telemetry: the failing export's notice was skipped: ${error instanceof Error ? error.message : String(error)}`)
