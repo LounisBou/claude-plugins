@@ -2,7 +2,7 @@
 # telemetry's suite: the plugin validates, the scripts' tests pass (events from the hook fixtures,
 # each redaction pattern, the store, the transcript reader, the export against a scratch
 # repository), then the command line end to end: events appended, a planted secret found by
-# `check` and refusing `export`, an export to a scratch bare repository creating its `main`, the
+# `check` and redacted again by `export`, an export to a scratch bare repository creating its `main`, the
 # generated index beside the day files, two exports at once, and the automatic export a session's
 # end starts as a detached process, the sweep it starts too, and the weekly report over a scratch store.
 #
@@ -48,9 +48,12 @@ line 2026-11-13T10:00:01Z "planted a-long-enough-value" >> "$CONFIG/telemetry/ev
 out=$(cli check); code=$?
 check "check finds a planted secret, by line and pattern" "1:2026-11-13.jsonl:2: env" "$code:$(printf '%s\n' "$out" | head -1)"
 out=$(cli export); code=$?
-check "export refuses a planted secret" "1:export refused: 1 secret(s) found in the store, nothing pushed" "$code:$(printf '%s\n' "$out" | head -1)"
-check "the refusal never prints the value" "0" "$(printf '%s\n' "$out" | grep -c 'a-long-enough-value')"
-check "nothing more reached the repository" "1" "$(git -C "$WORK/logs.git" rev-list --count main)"
+check "export is not refused by a planted secret: the line leaves redacted again, counted" \
+  "0:export: 1 stored line(s) redacted again in the exported copy, 0 left out of it" "$code:$(printf '%s\n' "$out" | sed -n 2p)"
+check "the planted value reached neither the output nor the repository" "0:0" \
+  "$(printf '%s\n' "$out" | grep -c 'a-long-enough-value'):$(git -C "$WORK/logs.git" show main:machines/suite/2026-11-13.jsonl | grep -c 'a-long-enough-value')"
+check "the repository holds both lines, the store's file its planted one still" "2:1" \
+  "$(git -C "$WORK/logs.git" show main:machines/suite/2026-11-13.jsonl | wc -l | tr -d ' '):$(grep -c 'a-long-enough-value' "$CONFIG/telemetry/events/2026-11-13.jsonl")"
 
 # The index, two exports at once, and the automatic export, on a second scratch repository.
 head -n 1 "$CONFIG/telemetry/events/2026-11-13.jsonl" > "$CONFIG/telemetry/events/day.tmp" && mv "$CONFIG/telemetry/events/day.tmp" "$CONFIG/telemetry/events/2026-11-13.jsonl"

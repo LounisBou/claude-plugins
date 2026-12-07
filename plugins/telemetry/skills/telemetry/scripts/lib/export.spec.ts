@@ -1,15 +1,15 @@
 // The export against a real git repository made in a scratch directory: unset, it pushes nothing;
-// a planted secret refuses it; otherwise the first push creates main and the next adds to it.
+// a stored line the scan flags leaves redacted again; the first push creates main and the next adds to it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { withLock } from '../../../../core/store.ts'
 import { EVENT_SCHEMA, type KindSpec } from '../../../../hooks/schema.ts'
-import { addressForms, exportExclusive, exportStore, logsRepo, machineName, MAX_RUN_BYTES, MAX_TRANSCRIPT_AGE_DAYS, MAX_TRANSCRIPT_BYTES, safeOutput, type Git } from './export.ts'
-import { append, eventsDir } from './store.ts'
+import { addressForms, EXCLUDED_FILE, exportExclusive, exportStore, logsRepo, machineName, MAX_RUN_BYTES, MAX_TRANSCRIPT_AGE_DAYS, MAX_TRANSCRIPT_BYTES, safeOutput, type Git } from './export.ts'
+import { append, check, eventsDir, scan } from './store.ts'
 
 const S = '60ed5626-9879-4041-892a-5db0ff0bad69'
 const event = (ts: string, extra: Record<string, unknown> = {}): string => JSON.stringify({ v: 1, ts, event: 'turn_end', session: S, ...extra })
@@ -41,16 +41,39 @@ test('unset: the events stay local and the export says so in one line', () => {
   })
 })
 
-test('a planted secret refuses the export, naming file, line and pattern but never the value', () => {
+/** Whether `main` of `remote` lacks `text` everywhere, read as a fixed string. */
+const lacks = (remote: string, text: string): boolean => git(['grep', '-F', '-c', '-e', text, 'main'], remote).status === 1
+
+test('a stored line the scan flags does not refuse the export: it leaves redacted again, the store\'s file untouched', () => {
   scratch((root, remote) => {
     const state = join(root, 'state')
+    const file = join(eventsDir(state), '2026-11-13.jsonl')
     append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
-    appendFileSync(join(eventsDir(state), '2026-11-13.jsonl'), `${event('2026-11-13T10:00:01Z', { note: SECRET })}\n`)
+    // Lines written under older patterns: the residue the former url-credentials left of a sed expression, and a raw token.
+    appendFileSync(file, `${event('2026-11-13T10:00:01Z', { note: 'mysql://[REDACTED:url-credentials]]+@|mysql://x' })}\n${event('2026-11-13T10:00:02Z', { note: SECRET })}\n`)
+    const stored = readFileSync(file, 'utf8')
+    assert.deepEqual(check(eventsDir(state), new Map()).map(f => `${f.line}: ${f.pattern}`), ['2: url-credentials', '3: anthropic-key'])
     const result = exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'm', git })
-    assert.equal(result.code, 1)
-    assert.deepEqual(result.lines, ['export refused: 1 secret(s) found in the store, nothing pushed', '  2026-11-13.jsonl:2: anthropic-key'])
-    assert.ok(!result.lines.join('\n').includes(SECRET))
-    assert.notEqual(git(['rev-parse', '--verify', '--quiet', 'refs/heads/main'], remote).status, 0)
+    assert.deepEqual(result, { lines: ['export: 1 day file(s) of m pushed to the logs repository', 'export: 2 stored line(s) redacted again in the exported copy, 0 left out of it'], code: 0 })
+    const pushed = git(['show', 'main:machines/m/2026-11-13.jsonl'], remote).stdout
+    assert.deepEqual(scan('2026-11-13.jsonl', pushed, new Map()), [])
+    assert.deepEqual(pushed.split('\n').map(line => (line === '' ? '' : (JSON.parse(line) as { note?: string }).note)), [undefined, 'mysql://[REDACTED:url-credentials]|mysql://x', '[REDACTED:anthropic-key]', ''])
+    assert.ok(lacks(remote, SECRET))
+    assert.equal(readFileSync(file, 'utf8'), stored)
+  })
+})
+
+test('a stored line that is no event, or that no pass of the redaction settles, is left out of the exported copy and counted', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    // An invented value of ~/.env that its own mark holds: each pass wraps the mark once more.
+    const secrets = new Map([['ODD_VALUE', 'REDACTED:env']])
+    append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
+    appendFileSync(join(eventsDir(state), '2026-11-13.jsonl'), `${event('2026-11-13T10:00:01Z', { note: 'x REDACTED:env y' })}\nnot an event ${SECRET}\n${event('2026-11-13T10:00:03Z')}\n`)
+    const result = exportStore({ stateDir: state, secrets, repo: remote, machine: 'm', git })
+    assert.deepEqual(result, { lines: ['export: 1 day file(s) of m pushed to the logs repository', 'export: 0 stored line(s) redacted again in the exported copy, 2 left out of it'], code: 0 })
+    assert.equal(git(['show', 'main:machines/m/2026-11-13.jsonl'], remote).stdout, `${event('2026-11-13T10:00:00Z')}\n${event('2026-11-13T10:00:03Z')}\n`)
+    assert.ok(lacks(remote, SECRET))
   })
 })
 
@@ -414,6 +437,28 @@ test('only the transcripts of the sessions the day files name are asked for and 
     assert.equal(exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git, transcript }).code, 0)
     assert.deepEqual([...new Set(asked)], [S])
     assert.equal(git(['ls-tree', '-r', '--name-only', 'main'], remote).stdout.includes('/transcripts/'), false)
+  })
+})
+
+test('the transcript of a session listed in the exclusion file stays on this machine and is counted; the others go', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    const THIRD = '80ed5626-9879-4041-892a-5db0ff0bad69'
+    const files = new Map([S, OTHER, THIRD].map(session => [session, plantTranscript(root, session)]))
+    append(eventsDir(state), [...files.keys()].map(session => event('2026-11-13T10:00:00Z', { session })).join('\n'), new Map())
+    const run = () => exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git, transcript: session => files.get(session) })
+    const pushed = (): string[] => git(['ls-tree', '-r', '--name-only', 'main', '--', 'machines/box/transcripts'], remote).stdout.trim().split('\n')
+    // A whole id, a prefix of 8 characters with a comment, and a prefix too short to name a session.
+    writeFileSync(join(state, EXCLUDED_FILE), `# held for inspection\n${S}\n${OTHER.slice(0, 8)} # a prefix\n\n80\n`)
+    assert.deepEqual(run(), { lines: ['export: 1 day file(s) and 1 transcript(s) of box pushed to the logs repository', `export: 2 transcript(s) listed in ${EXCLUDED_FILE} left on this machine`], code: 0 })
+    assert.deepEqual(pushed(), [`machines/box/transcripts/${THIRD}.jsonl`])
+    // The manifest points at no transcript the repository lacks.
+    const manifest = JSON.parse(git(['show', 'main:index/box/2026-11-13.json'], remote).stdout) as { sessions: { session: string; transcript: string | null }[] }
+    assert.deepEqual(manifest.sessions.filter(s => s.transcript !== null).map(s => s.session), [THIRD])
+    // Without the file nothing is excluded.
+    rmSync(join(state, EXCLUDED_FILE))
+    assert.equal(run().code, 0)
+    assert.deepEqual(pushed(), [S, OTHER, THIRD].map(session => `machines/box/transcripts/${session}.jsonl`))
   })
 })
 

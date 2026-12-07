@@ -294,6 +294,18 @@ test('a session_end written with the repository unset says so once, through the 
   })
 })
 
+test('a write says, through the writer\'s output, that the automatic export has been failing for over a day, once that day', () => {
+  harness((config, deps, setStdin) => {
+    mkdirSync(join(config, 'telemetry'), { recursive: true })
+    const failing = { since: Date.parse('2026-11-11T08:00:00Z'), attempts: 7, reason: 'export failed at push (git exit 1): refused' }
+    writeFileSync(join(config, 'telemetry', 'auto.json'), `${JSON.stringify({ exported_day: '2026-11-10', attempted_at: Date.parse('2026-11-13T20:30:00Z'), unset_noticed: true, failing })}\n`)
+    setStdin(`${JSON.stringify({ v: 1, ts: '2026-11-13T20:00:01.000Z', event: 'turn_end', session: S })}\n`)
+    assert.equal(run(['append', '--config', config], deps), 0)
+    assert.equal(run(['append', '--config', config], deps), 0)
+    assert.deepEqual(deps.outs, ['telemetry: export failing since 2026-11-11, 7 attempts: export failed at push (git exit 1): refused'])
+  })
+})
+
 test('a plain export waits its turn behind a running one, and exits 1 saying so when it stays held', () => {
   harness((config, deps, setStdin) => {
     setStdin(`${end}\n`)

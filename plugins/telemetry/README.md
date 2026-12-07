@@ -21,15 +21,20 @@ session's transcript, which holds them, is exported beside them, redacted (see C
 
 ## Commands
 
-- `/telemetry:export`: scans every day file for secrets and refuses when one is found; otherwise
+- `/telemetry:export`: passes every day file through the redaction again (a stored line the scan
+  would flag leaves redacted again, one that cannot be is left out, both counted in the result; the
+  store's file is not rewritten), then
   commits the day files to `machines/<machine>/` of the repository `CLAUDE_LOGS_REPO` names (in the
   environment or in `~/.env`), with the raw transcript of each session they name, redacted, in
-  `machines/<machine>/transcripts/<session>.jsonl`, and the generated `index/` (a schema page per
+  `machines/<machine>/transcripts/<session>.jsonl` (but a session listed in
+  `<config>/telemetry/transcripts-excluded`, one id or prefix of 8 characters and more a line, `#`
+  opening a comment: its transcript stays on the machine, counted in the result), and the generated `index/` (a schema page per
   event kind and a manifest per day, pointing at those transcripts, and the same manifest per project at
   `index/projects/<owner-name>/<machine>/<day>.json`), and pushes `main`. A session's project is the
   `owner/name` of its git remote, the same from any worktree (the directory's name when it has none).
   Unset, it pushes nothing and says so. The export also runs by itself: a session's end starts it,
-  detached, at most once a UTC day, one at a time per machine.
+  detached, at most once a UTC day, one at a time per machine; one failing for over a day is said in
+  one line of a session's log, once a UTC day (`telemetry: export failing since <day>, <n> attempts: <reason>`).
   It also archives the files of closed work the orchestrator's module directory holds (`lib/archive.ts`), a day after the row closed,
   at `<project>/<YYYY-MM>/<machine>/<kind>/<name>` of the same repository: the brief of a closed
   dispatch row (the `Row:` line of its header), the report it asks for, the review index its verdict
@@ -42,7 +47,7 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   never touched, and nothing is deleted from the repository. The result says how many files were
   exported, removed from this machine and kept.
 - `telemetry.ts export --auto [--foreground] --config <dir>`: the automatic export.
-- `telemetry.ts check --config <dir>`: the scan of the day files, alone (the export scans the archive's files).
+- `telemetry.ts check --config <dir>`: the scan of the day files, alone: a report, which holds no export back (the export scans the archive's files).
 - `telemetry.ts backfill [--calls] --config <dir> <transcript.jsonl>...`: one `session_summary` per past
   transcript; with `--calls`, also one `api_call` per API call of the transcript, for a week the live events
   do not cover. A transcript backfilled twice is written twice; the report counts a call once, by its message id.
