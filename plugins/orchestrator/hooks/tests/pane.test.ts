@@ -3342,7 +3342,7 @@ test('an orchestrator\'s workers unfold under it, folded at first: each one\'s s
   // The one waiting for the operator first, then the one at work.
   expect(under(await lines()).slice(0, 5)).toEqual([
     '▾ workers · 1 waiting for you',
-    '● Agent: s-2 · waiting for the operator 8m',
+    '● Agent: s-2 · waiting for you 8m',
     'permission dialog: git push',
     '● Agent: s-1 · busy 12m',
     '7 ROWSEVEN: unfold them',

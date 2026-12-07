@@ -1,7 +1,8 @@
 // hooks/agents-fold.ts
 // The workers of an orchestrator, unfolded under its block in the coordinator's supervision pane
 // (supervision.ts), folded at first. Unfolded, a worker takes two rows at most, each cut and never
-// wrapped: its name, its state and for how long, then what it blocks while it waits for the operator,
+// wrapped: its name, its state and for how long, then what it blocks while it waits for the operator (said short, so that
+// the time stays at a narrow width),
 // else the open row of its orchestrator's dispatch record that names it. A remote orchestrator shows
 // the workers its machine sends (remote-row.ts RemoteWorker) and counts the others.
 import { type Host, type UiElements } from '../core/host.ts'
@@ -32,7 +33,7 @@ const stated = (words: string, since: string | null | undefined, now: number): s
 function localLine(agent: FoldAgent, work: string | undefined, now: number): Line {
   const name = agent.name ?? agent.row?.name ?? 'unnamed'
   const row: SessionRow | null = agent.row
-  if (row?.waiting === 'operator') return { name, tone: 'waiting', state: stated('waiting for the operator', row.waiting_since, now), detail: row.blocks ?? 'unsaid' }
+  if (row?.waiting === 'operator') return { name, tone: 'waiting', state: stated('waiting for you', row.waiting_since, now), detail: row.blocks ?? 'unsaid' }
   const since = agent.since === undefined ? null : new Date(agent.since).toISOString()
   const detail = work ?? null
   if (agent.status !== 'busy' && row?.waiting) {
@@ -46,7 +47,7 @@ function localLine(agent: FoldAgent, work: string | undefined, now: number): Lin
 function remoteLines(row: RemoteRow, now: number): Line[] {
   return (row.workers ?? []).map(worker => {
     const { name, wait, prose, awaits } = worker
-    if (wait) return { name, tone: 'waiting', state: stated('waiting for the operator', wait.since, now), detail: wait.blocks }
+    if (wait) return { name, tone: 'waiting', state: stated('waiting for you', wait.since, now), detail: wait.blocks }
     const asked = prose?.at(-1)
     if (asked) return { name, tone: 'idle', state: stated('asked in prose', asked.at, now), detail: asked.text }
     return { name, tone: 'idle', state: stated('waiting', awaits?.since, now), detail: awaits?.on ?? null }
