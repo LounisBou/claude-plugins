@@ -22,9 +22,10 @@ const at = (value: unknown, ...keys: string[]): unknown => keys.reduce<unknown>(
 const HOME = '/tmp/h'
 const ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-one`
 const WRITTEN = '/cfg/records/x/review.json\ngithub: Ready'
+const HEAD = '0123456789abcdef0123456789abcdef01234567'
 
 // `more` adds environment variables and files: a launch's record of the orchestrator its session reports to.
-function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string; refusedPs?: boolean } = {}) {
+function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string; refusedPs?: boolean; ancestors?: string[] } = {}) {
   const calls: Record<string, unknown>[] = []
   const logged: string[] = []
   const files: Record<string, string> = {
@@ -44,6 +45,7 @@ function fake(name: string, answer: unknown = { result: 'written' }, more: { env
         const line = logLineOf([...argv])
         if (line !== null) logged.push(line)
         if (argv.join(' ').includes('ppid=') && more.refusedPs) throw new Error('ps: timed out')
+        if (argv[1] === 'rev-list' && more.ancestors !== undefined) return { exitCode: 0, stdout: `${more.ancestors.join('\n')}\n`, stderr: '' }
         if (argv.join(' ') === 'git rev-parse HEAD' && more.head !== undefined) return { exitCode: 0, stdout: `${more.head}\n`, stderr: '' }
         if (argv.join(' ') === 'git remote get-url origin' && more.origin !== undefined) return { exitCode: 0, stdout: `${more.origin}\n`, stderr: '' }
         return { exitCode: 0, stdout: '', stderr: '' }
@@ -420,11 +422,52 @@ for (const [label, change] of [
   })
 }
 
+// ---- an orchestrator's verdict answers a review session's (his answer of 2026-12-07) ----
+
+// A review record of acme/thing#128 as github leaves it.
+function posted(head: string, result: string, session = 's-rev'): Record<string, string> {
+  return {
+    [`${HOME}/.claude/pr-records/acme/thing/${head}/review.20261207T101112Z.${session}.json`]:
+      JSON.stringify({ v: 1, repo: 'acme/thing', pr: 128, head, kind: 'review', result, producer: 'orchestrator', detail: '', session, at: '2026-12-07T10:11:12Z' }),
+  }
+}
+const EARLIER = 'f'.repeat(40)
+const PASSED = { pr: 128, repo: 'acme/thing', dir: '/work/thing', verdict: 'pass' }
+const NO_REVIEW = 'No review session has posted a verdict at 0123456 of acme/thing#128, nor a fail at an earlier head of it: nothing written, no round counted. '
+  + 'In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. '
+  + 'Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.'
+
+test('an orchestrator alone is refused before the gate\'s record and the round\'s count; once another session posted at that head, its verdict is written', async () => {
+  // Its own record at the head is no review.
+  const alone = rowFake(undefined, posted(HEAD, 'pass', 's-one'))
+  expect(await handler()(alone.dollar, { ...PASSED, record: '/b/record.jsonl', row: 4 })).toEqual({ result: NO_REVIEW, isError: true })
+  expect(alone.calls).toEqual([])
+  // No dispatch-record run and no write of the row: the count comes after.
+  expect(alone.runs.filter((r) => r.argv[0] !== 'git')).toEqual([])
+  const reviewed = rowFake(undefined, posted(HEAD, 'pass'))
+  expect((await handler()(reviewed.dollar, { ...PASSED, record: '/b/record.jsonl', row: 4 })).isError).toBeUndefined()
+  expect(reviewed.calls.length).toBe(1)
+})
+
+test('at a correction head, a review session\'s fail at an ancestor lets the orchestrator\'s pass be written', async () => {
+  const fx = fake('Orch: belt', { result: WRITTEN }, { ancestors: [HEAD, EARLIER], files: posted(EARLIER, 'fail') })
+  expect((await handler()(fx.dollar, PASSED)).isError).toBeUndefined()
+  expect(fx.calls.length).toBe(1)
+})
+
+test('a fail at a head a rebase left behind, or an ancestor\'s pass, admits no verdict', async () => {
+  const rebased = fake('Orch: belt', { result: WRITTEN }, { ancestors: [HEAD, 'a'.repeat(40)], files: posted(EARLIER, 'fail') })
+  expect(await handler()(rebased.dollar, PASSED)).toEqual({ result: NO_REVIEW, isError: true })
+  const passed = fake('Orch: belt', { result: WRITTEN }, { ancestors: [HEAD, EARLIER], files: posted(EARLIER, 'pass') })
+  expect(await handler()(passed.dollar, PASSED)).toEqual({ result: NO_REVIEW, isError: true })
+  expect([...rebased.calls, ...passed.calls]).toEqual([])
+})
+
 // ---- level 1 of the review: the verdict, a few words and the findings index, in the dispatch record's row ----
 
 // A fake whose runs answer git's head and dispatch-record's line, each run kept with its init.
-function rowFake(record: { exitCode: number; stdout: string; stderr: string } = { exitCode: 0, stdout: 'row 4: fail — two to fix — findings: /b/review-128.md\n', stderr: '' }) {
-  const fx = fake('Orch: belt', { result: WRITTEN })
+function rowFake(record: { exitCode: number; stdout: string; stderr: string } = { exitCode: 0, stdout: 'row 4: fail — two to fix — findings: /b/review-128.md\n', stderr: '' }, files: Record<string, string> = posted(HEAD, 'fail')) {
+  const fx = fake('Orch: belt', { result: WRITTEN }, { files })
   const runs: { argv: string[]; init: ProcessRunInit | undefined }[] = []
   // Once the gate's record is written, four of the five keys the record script reads are set, and
   // ORCHESTRATOR_JOURNAL_DIR is not; before it, the session's check reads HOME alone.
@@ -551,7 +594,7 @@ test('a verdict whose checkout is gone writes the row at the head the gate\'s re
 test('a row run that throws is a warning on the verdict\'s success', async () => {
   const fx = rowFake()
   fx.dollar.process.run = async (argv: readonly string[]) => {
-    if (argv[0] === 'git') return { exitCode: 0, stdout: '0123456\n', stderr: '' }
+    if (argv[0] === 'git') return { exitCode: 0, stdout: `${HEAD}\n`, stderr: '' }
     throw new Error('timed out after 10000 ms')
   }
   expect(await handler()(fx.dollar, { ...FAILED, record: '/b/record.jsonl', row: 4 }))
@@ -657,7 +700,6 @@ test('an acceptance over an index with no important finding, or an index that ca
 // The review session of a round, as the launcher leaves it: its session row, its launch script naming its brief, the brief
 // `review-brief.sh` filled (the three lines the module reads: the project, the REVIEW agent, the pull request and the head).
 const STORE = `${HOME}/.claude/claude-orchestrator`
-const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const briefOf = (project: string, pr: number, head: string): string => [
   `# ${project} — review: the delivery`, '', 'You are the REVIEW agent for this round. You read; you never implement.', '', '## 1. Required reading, in order', '',
   `4. The delivery: pull request ${pr} (the implementer's report, \`/b/report.md\`), branch \`fix/x\`, head \`${head}\`, base \`origin/main\``,
