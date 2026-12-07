@@ -9593,6 +9593,24 @@ def session_id_on(tty, what):
     return served_by(what, {"api": lambda: ITERM.identity(tty)[0]})
 
 
+def tab_id_on(tty, what):
+    """The app's id of the tab on `tty`, which a chain entry is keyed on, None when no rung
+    gave one."""
+    return served_by(what, {"api": lambda: ITERM.identity(tty)[1]})
+
+
+def ended_since(old):
+    """Whether the old session's host is proved ended, read after the spawn: the process read
+    before it, by pid and start time, is gone, and no host is listed on its tty. Anything that
+    cannot be read is no proof."""
+    if not old["host"] or host_fate(old["host"]) != "ended":
+        return False
+    try:
+        return not host_clis_on(old["host_tty"], strict=True)
+    except Exception:
+        return False
+
+
 def old_session(tty, found_on, title, window, expect):
     """Who a rotation's old session is, read before the spawn: after it, its tty may have been
     handed to another session, and a reading of « what is on the tty » then would take that one
@@ -9603,7 +9621,7 @@ def old_session(tty, found_on, title, window, expect):
     title that holds a word character: no close of it could be guarded once the replacement
     runs."""
     old = {"tty": tty, "host_tty": tty, "host": None, "closing": False, "term": found_on,
-           "window": window, "session": "", "why": "", "expect": expect,
+           "window": window, "session": "", "tab": "", "why": "", "expect": expect,
            "title": stable_title(expect or title or "")}
     if DRY_RUN:
         return old
@@ -9623,6 +9641,10 @@ def old_session(tty, found_on, title, window, expect):
         die(no_session("rotate", tty))
     if sid:
         old["session"] = sid
+        try:
+            old["tab"] = quietly(lambda: tab_id_on(tty, "rotate")) or ""
+        except Unread:
+            pass
         return old
     old["why"] = old["why"] or "the app gave no id for it"
     if not re.search(r"\w", old["title"]):
@@ -9807,7 +9829,7 @@ def finish_rotation(made, old, after):
     """The close of a rotation's old session, once its replacement runs. Once the spawn has
     returned, the replacement is never closed: a recycled tty, a spawn that failed after its
     verification, an old session no longer on its tty, a close that refuses, fails or raises,
-    each ends on one `rotate:` line."""
+    each ends on one `rotate:` line. An old session proved already closed is no failure."""
     tty = old["tty"]
     refuse_recycled(made, old, after)
     if after:
@@ -9820,6 +9842,18 @@ def finish_rotation(made, old, after):
     if (old["window"] or old["session"]) and not DRY_RUN:
         reading = presence(old)
         state, words = reading
+        if state == "gone" and ended_since(old):
+            # Closed by another during the spawn (the module, on a delivery) or gone with its
+            # host: nothing is left to close, and its chain entry goes, as a close drops it.
+            entry = old["term"].stable_id(old["window"]) if old["window"] else old["tab"]
+            try:
+                if entry:
+                    chain_drop_tab(entry)
+            except Exception as exc:
+                print("rotate: the chain entry of the old session on %s was not removed (%s)"
+                      % (tty, exc), file=sys.stderr)
+            print("the old session on %s was already closed" % tty)
+            return
         if state == "gone":
             late_refusal(made, old, False, "", reading=reading, lead=(
                 "the old session on %s was not closed: its window or tab is gone since the "
