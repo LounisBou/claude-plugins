@@ -5973,7 +5973,7 @@ check "and with a real failure too: red, naming only the real one" "ci-watch: re
   "$(rm -rf "$CWS/draft-guard"; cw "$CWD" "2" 1 "wip-check / wip-check\ntests" 7 --repo acme/thing --interval 1)"
 check "a draft's watch runs without --fail-fast, once" "0|1" \
   "$(rm -rf "$CWS/draft-guard"; cw "$CWD" "2" 1 "wip-check / wip-check\ntests" 7 --interval 1 >/dev/null
-     grep -c -e '--fail-fast' "$CW/gh-calls")|$(grep -c -e '--watch' "$CW/gh-calls")"
+     grep -c -e '--fail-fast' "$CW/gh-calls")|$(grep -c -e 'name,bucket,completedAt' "$CW/gh-calls")"
 check "the same failures on a pull request that is no draft: red naming both, --fail-fast never passed, no run read" \
   "ci-watch: red acme/thing#7 $HA wip-check / wip-check, tests|1|0|0" \
   "$(rm -rf "$CWS/draft-guard"; cw "OPEN $HA" "2" 1 "wip-check / wip-check\ntests" 7 --interval 1)|$(grep -c -e '--fail-fast' "$CW/gh-calls")|$(grep -c '^api' "$CW/gh-calls")"
