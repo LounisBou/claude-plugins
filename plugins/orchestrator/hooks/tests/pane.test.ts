@@ -382,7 +382,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   expect(matchers['command.run']).toEqual({ command: 'supervision' })
   expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: 'supervision' })
   const run = supervisionRun
-  for (const [launchName, tabs] of [['Coord: main', ['op-questions', 'for-you', 'supervision']], ['Orch: phase-3', ['op-questions', 'for-you', 'supervision']], ['Agent: belt-p3', ['op-questions', 'for-you']], ['Audit: belt', ['op-questions', 'for-you']], [null, ['op-questions', 'for-you']]] as const) {
+  for (const [launchName, tabs] of [['Coord: main', ['supervision', 'questions', 'op-questions', 'for-you']], ['Orch: phase-3', ['supervision', 'questions', 'op-questions', 'for-you']], ['Agent: belt-p3', ['questions', 'op-questions', 'for-you']], ['Audit: belt', ['questions', 'op-questions', 'for-you']], [null, ['questions', 'op-questions', 'for-you']]] as const) {
     const fx = fakeDollar({ launchName })
     await handlers['command.run'](fx.dollar, run)
     expect([...fx.tabs]).toEqual([...tabs])
@@ -392,16 +392,16 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   // The tool brings both, and a reload puts back the questions tab beside a pane the host still shows.
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })
   await handlers['tool.call'](fx.dollar, toolCall('open'))
-  expect([...fx.tabs]).toEqual(['op-questions', 'for-you', 'supervision'])
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
   await fx.dollar.ui.close({ id: 'op-questions' })
   await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
-  expect([...fx.tabs]).toEqual(['for-you', 'supervision', 'op-questions'])
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
   await handlers['tool.call'](fx.dollar, toolCall('close'))
   expect([...fx.tabs]).toEqual([])
 
   const coord = fakeDollar({ launchName: 'Coord: main' })
   expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; your questions are its other tab; type /supervision again to close both.' })
-  expect(coord.opened).toEqual([{ id: 'supervision', title: 'Sessions', focus: true }])
+  expect(coord.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
   // Typed again, the command closes the pane it opened.
   expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane closed.' })
   expect(coord.closed).toEqual([{ id: 'supervision' }])
@@ -409,7 +409,39 @@ test('/supervision opens the pane and the questions tab and closes both, the que
 
   const orch = fakeDollar({ launchName: 'Orch: phase-3' })
   expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; your questions are its other tab; type /supervision again to close both.' })
-  expect(orch.opened).toEqual([{ id: 'supervision', title: 'Workers', focus: true }])
+  expect(orch.opened).toEqual([{ id: 'supervision', title: '╭Workers╮', focus: true }])
+})
+
+test('the tabs stand in his order whatever stood before, a question waiting in its own tab and in front, none of it in Sessions', async () => {
+  const { handlers } = mounted(registerSupervision)
+  const fx = fakeDollar({ launchName: 'Coord: main' })
+  fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
+  const waiting = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
+  fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(waiting) + '\n')
+  const titles: Record<string, string> = {}
+  const keys: string[] = []
+  const open = fx.dollar.ui.open
+  fx.dollar.ui.open = async pane => {
+    if (pane.title !== undefined) titles[pane.id] = pane.title
+    if (pane.focus) keys.push(pane.id)
+    return open(pane)
+  }
+  // His screen of 2026-12-07: Questions, Sessions, À vous, as the order of the openings left them.
+  for (const id of ['op-questions', 'supervision', 'for-you']) await open({ id })
+  await handlers['tool.call'](fx.dollar, toolCall('open'))
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
+
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  expect([...fx.tabs]).toEqual([])
+  keys.length = 0
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
+  expect(titles).toEqual({ supervision: '╭Sessions╮', questions: '╭Questions╮', 'op-questions': '╭Réponses╮', 'for-you': '╭Décisions╮' })
+  expect(keys).toEqual(['questions'])
+  const drawn = async (requestId: string) => JSON.stringify(await handlers['ui.render'](fx.dollar, { ...renderEvent, requestId }, (x: unknown) => ({ passed: x })))
+  expect(await drawn('questions')).toContain('Questions for you — 1 pending')
+  expect(await drawn('supervision')).toContain('Orch: low')
+  expect(await drawn('supervision')).not.toContain('Questions for you')
 })
 
 test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens both', async () => {
@@ -418,7 +450,7 @@ test('/supervision in a session whose name walk is too late takes the host recor
   fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
   fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-one', name: 'Coord: main' }))
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual(['op-questions', 'for-you', 'supervision'])
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
 })
 
 // --- the tool on the operator's plain words ---------------------------------------------------
@@ -440,7 +472,7 @@ test('the supervision tool is registered at every start, loaded with its schema,
 
 test('the supervision tool opens and closes the pane the commands toggle, by the word it is given', async () => {
   const { handlers } = mounted(registerSupervision)
-  for (const [launchName, title] of [['Coord: main', 'Sessions'], ['Orch: phase-3', 'Workers']] as const) {
+  for (const [launchName, title] of [['Coord: main', '╭Sessions╮'], ['Orch: phase-3', '╭Workers╮']] as const) {
     const fx = fakeDollar({ launchName })
     expect(await handlers['tool.call'](fx.dollar, toolCall('close'))).toEqual({ result: 'The supervision pane is not open.' })
     expect(await handlers['tool.call'](fx.dollar, toolCall('open'))).toEqual({ result: 'Supervision pane opened.' })
@@ -488,6 +520,7 @@ test('the supervision tool says when the host holds the pane undrawn', async () 
 })
 
 const renderEvent = { surface: 'terminal', component: 'Pane', requestId: 'supervision', props: {} }
+const askedEvent = { ...renderEvent, requestId: 'questions' }
 const supervisionRun = { command: 'supervision', args: '' }
 
 test('a coordinator\'s pane lists the live orchestrators alone, the urgent first and warned', async () => {
@@ -746,9 +779,9 @@ const CHOICES = [
   { letter: 'C', text: 'close it — the work is dropped' },
 ]
 
-async function coordinatorRender(fx: Fx, handlers = mounted(registerSupervision).handlers) {
+async function coordinatorRender(fx: Fx, handlers = mounted(registerSupervision).handlers, event = renderEvent) {
   await handlers['command.run'](fx.dollar, supervisionRun)
-  return drawnTree(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
+  return drawnTree(await handlers['ui.render'](fx.dollar, event, (x: unknown) => ({ passed: x })))
 }
 
 test('no open question: nothing is drawn below the rows, and an orchestrator\'s pane never draws the round', async () => {
@@ -760,8 +793,8 @@ test('no open question: nothing is drawn below the rows, and an orchestrator\'s 
   }
   const settledTree = await coordinatorRender(settled)
   expect(JSON.stringify(settledTree)).toBe(JSON.stringify(await coordinatorRender(bare)))
-  // The title, the block and the section's `none`: no question line below the block.
-  expect(kidsOf(settledTree).length).toBe(3)
+  // The title and the block: no question line below the block.
+  expect(kidsOf(settledTree).length).toBe(2)
   expect(JSON.stringify(settledTree)).not.toContain('Merge it?')
 
   const orch = fakeDollar({ launchName: 'Orch: phase-3' })
@@ -776,13 +809,13 @@ test('the archive under the round is read by nothing: an open question planted t
   const hidden = askedObject('live', 'Orch: live', '2026-10-18T10:03:00.000Z')
   fx.files.set(`${ROUND}/archive/${hidden.id}.json`, JSON.stringify(hidden) + '\n')
   expect(await readAsked(fx.dollar)).toEqual([])
-  expect(JSON.stringify(await coordinatorRender(fx))).not.toContain('pending')
+  expect(JSON.stringify(await coordinatorRender(fx, undefined, askedEvent))).not.toContain('pending')
   // The same question directly under the round is drawn: only its place kept it out.
   const control = fakeDollar({ launchName: 'Coord: main' })
   control.files.set(`${SESSIONS}/live`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: live', context_percent: 30 })) + '\n')
   control.files.set(`${ROUND}/${hidden.id}.json`, JSON.stringify(hidden) + '\n')
   expect((await readAsked(control.dollar)).length).toBe(1)
-  expect(JSON.stringify(await coordinatorRender(control))).toContain('Questions for you — 1 pending')
+  expect(JSON.stringify(await coordinatorRender(control, undefined, askedEvent))).toContain('Questions for you — 1 pending')
 })
 
 test('a round directory that cannot be listed is one log line and no entry; one never written is no failure', async () => {
@@ -840,7 +873,7 @@ test('a coordinator\'s pane is not opened by the end of its first turn, nor by a
   expect(fx.later.filter(t => t.ms === 30000).length).toBe(1)
   // Opened by his command, the pane lists what the command's pane lists.
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect(fx.opened).toEqual([{ id: 'supervision', title: 'Sessions', focus: true }])
+  expect(fx.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
   expect(fx.timers.map(t => t.ms)).toEqual([2000])
   fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
   expect(JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))).toContain('Orch: low')
@@ -887,7 +920,7 @@ async function successorStart(predecessor: Fx, launchName: string): Promise<Fx> 
   return successor
 }
 
-const ROLES_WITH_A_PANE = [['Coord: main', 'Sessions'], ['Orch: belt', 'Workers']] as const
+const ROLES_WITH_A_PANE = [['Coord: main', '╭Sessions╮'], ['Orch: belt', '╭Workers╮']] as const
 
 test('a pane open when its session ends is open in the successor, the coordinator\'s and the orchestrator\'s', async () => {
   for (const [launchName, title] of ROLES_WITH_A_PANE) {
@@ -1120,27 +1153,28 @@ function pieces(node: unknown): Piece[] {
 
 const AGO = () => new Date(Date.now() - 3 * 60000).toISOString()
 const SINCE = '2026-10-19T08:05:00.000Z'
-const paneTree = async (rows: Record<string, SessionRow>, round: readonly { readonly id: string }[] = []) => {
+const paneTree = async (rows: Record<string, SessionRow>, round: readonly { readonly id: string }[] = [], event = renderEvent) => {
   const fx = fakeDollar({ launchName: 'Coord: main' })
   for (const [key, value] of Object.entries(rows)) fx.files.set(`${SESSIONS}/${key}`, JSON.stringify(value) + '\n')
   for (const e of round) fx.files.set(`${ROUND}/${e.id}.json`, JSON.stringify(e) + '\n')
-  return coordinatorRender(fx)
+  return coordinatorRender(fx, undefined, event)
 }
+const askedTree = (rows: Record<string, SessionRow>) => paneTree(rows, [], askedEvent)
 const orch = (name: string, over: Partial<SessionRow> = {}) => ({ ...row({ role: 'orchestrator', name, context_percent: 30, updated_at: AGO() }), ...over })
 
 test('the coordinator\'s pane opens with a bold title above the orchestrator blocks, and says when there is none', async () => {
   const tree = await paneTree({ low: orch('Orch: low') })
-  expect(pieces(elAt(tree, 1))).toEqual([{ text: 'Sessions', bold: true }])
+  expect(pieces(elAt(tree, 0))).toEqual([{ text: 'Sessions', bold: true }])
   const empty = await paneTree({})
-  expect(pieces(elAt(empty, 1))).toEqual([{ text: 'Sessions', bold: true }])
-  expect(pieces(elAt(empty, 2))).toEqual([{ text: 'no live session', bold: false }])
+  expect(pieces(elAt(empty, 0))).toEqual([{ text: 'Sessions', bold: true }])
+  expect(pieces(elAt(empty, 1))).toEqual([{ text: 'no live session', bold: false }])
 })
 
 const text = (nodes: { text: string }[]) => nodes.map(p => p.text).join('')
 
 test('a plain orchestrator is one line: a dot, its bold name, then its figures in the normal colour', async () => {
   const tree = await paneTree({ low: orch('Orch: low') })
-  const block = elAt(tree, 2)
+  const block = elAt(tree, 1)
   expect(kidsOf(block).length).toBe(1)
   expect(pieces(elAt(block, 0))).toEqual([
     { text: '●', color: 'suggestion', bold: false },
@@ -1155,7 +1189,7 @@ test('a plain orchestrator is one line: a dot, its bold name, then its figures i
 
 test('an orchestrator waiting for the operator draws a warning dot, a Status line and a Blocks line, both indented', async () => {
   const tree = await paneTree({ w: orch('Orch: w', { waiting: 'operator', waiting_since: SINCE, blocks: 'the merge' }) })
-  const block = elAt(tree, 2)
+  const block = elAt(tree, 1)
   expect(kidsOf(block).length).toBe(3)
   expect(pieces(elAt(block, 0))[0]).toEqual({ text: '●', color: 'warning', bold: false })
   const [status, blocks] = [elAt(block, 1), elAt(block, 2)]
@@ -1172,7 +1206,7 @@ test('an orchestrator waiting for the operator draws a warning dot, a Status lin
 test('a long blocks text stays in a column of its own, wrapping under its first character and not under the label', async () => {
   const long = 'release out of draft and squash merge of geonative-api#1749, geonative-api#1751 and front-office#1545 (G2/G5 with #1751, G6 with #1749 + #1545)'
   const tree = await paneTree({ w: orch('Orch: w', { waiting: 'operator', waiting_since: SINCE, blocks: long }) })
-  const line = elAt(tree, 2, 2)
+  const line = elAt(tree, 1, 2)
   const [labelColumn, textColumn] = [elAt(line, 0), elAt(line, 1)]
   expect(line.props.flexDirection).toBe('row')
   expect(labelColumn.props.width).toBe(8)
@@ -1184,12 +1218,12 @@ test('a long blocks text stays in a column of its own, wrapping under its first 
 
 test('an operator wait that carries no blocks text says unsaid', async () => {
   const tree = await paneTree({ w: orch('Orch: w', { waiting: 'operator', waiting_since: SINCE }) })
-  expect(pieces(elAt(tree, 2, 2))[1]?.text).toBe('unsaid')
+  expect(pieces(elAt(tree, 1, 2))[1]?.text).toBe('unsaid')
 })
 
 test('a done orchestrator draws a success dot and one Status line in success, with no Blocks line', async () => {
   const tree = await paneTree({ d: orch('Orch: d', { waiting: 'done', waiting_since: SINCE }) })
-  const block = elAt(tree, 2)
+  const block = elAt(tree, 1)
   expect(kidsOf(block).length).toBe(2)
   expect(pieces(elAt(block, 0))[0]).toEqual({ text: '●', color: 'success', bold: false })
   const [label, words] = pieces(elAt(block, 1))
@@ -1200,7 +1234,7 @@ test('a done orchestrator draws a success dot and one Status line in success, wi
 
 test('a row past the gate draws its fill and gate words in the error colour, the rest in the normal colour', async () => {
   const tree = await paneTree({ hot: orch('Orch: hot', { context_percent: 85, context_tokens: 85000 }) })
-  expect(pieces(elAt(tree, 2, 0)).slice(3)).toEqual([
+  expect(pieces(elAt(tree, 1, 0)).slice(3)).toEqual([
     { text: ' · orchestrator · ', bold: false },
     { text: '85% past the gate', color: 'error', bold: false },
     { text: ' · 3m', bold: false },
@@ -1209,12 +1243,12 @@ test('a row past the gate draws its fill and gate words in the error colour, the
 
 test('a remote orchestrator keeps its machine in its line', async () => {
   const tree = await paneTree({ r: orch('Orch: r', { machine: 'mini' }) })
-  expect(text(pieces(elAt(tree, 2, 0)))).toBe('● Orch: r · orchestrator · remote mini · 30% · 3m')
+  expect(text(pieces(elAt(tree, 1, 0)))).toBe('● Orch: r · orchestrator · remote mini · 30% · 3m')
 })
 
 test('one blank line separates two blocks', async () => {
   const tree = await paneTree({ a: orch('Orch: a', { context_percent: 40 }), b: orch('Orch: b') })
-  const [first, second] = [elAt(tree, 2), elAt(tree, 3)]
+  const [first, second] = [elAt(tree, 1), elAt(tree, 2)]
   expect(first.props.marginTop).toBeUndefined()
   expect(second.props.marginTop).toBe(1)
   expect(pieces(elAt(first, 0))[2]?.text).toBe('Orch: a')
@@ -1223,22 +1257,21 @@ test('one blank line separates two blocks', async () => {
 test('a done proposal is no question: no row stands out', async () => {
   const done = entry('Orch: d', '2026-10-18T10:03:00.000Z', { session: 'd', kind: 'done', blocks: null })
   const tree = await paneTree({ d: orch('Orch: d', { waiting: 'done', waiting_since: SINCE }) }, [done])
-  const line = pieces(elAt(tree, 2, 0))
+  const line = pieces(elAt(tree, 1, 0))
   expect(line.map(p => p.text)).toEqual(['●', ' ', 'Orch: d', ' · orchestrator · ', '30%', ' · 3m'])
   expect(line.some(p => p.bold && p.color === 'suggestion')).toBe(false)
 })
 
 test('no question: the section says none, or counts the orchestrators waiting when the round holds none', async () => {
-  const none = await paneTree({ low: orch('Orch: low') })
+  const none = await askedTree({ low: orch('Orch: low') })
   expect(pieces(elAt(none, 0))).toEqual([
     { text: 'Questions for you', color: 'suggestion', bold: true },
     { text: 'none', bold: false },
-    { text: '─'.repeat(40), bold: false },
   ])
   const waits = { w1: orch('Orch: w1', { waiting: 'operator', waiting_since: SINCE }), w2: orch('Orch: w2', { waiting: 'operator', waiting_since: SINCE }), d: orch('Orch: d', { waiting: 'done', waiting_since: SINCE }) }
-  const two = await paneTree(waits)
+  const two = await askedTree(waits)
   expect(pieces(elAt(two, 0))[1]).toEqual({ text: 'none in the pane — 2 orchestrators wait for you: ask the coordinator', bold: false })
-  const one = await paneTree({ w1: waits.w1 })
+  const one = await askedTree({ w1: waits.w1 })
   expect(pieces(elAt(one, 0))[1]?.text).toBe('none in the pane — 1 orchestrator waits for you: ask the coordinator')
 })
 
@@ -1309,11 +1342,11 @@ async function askingPane(asked: RoundEntry[], over: { refuse?: string; throws?:
   }
   const { handlers } = mounted(registerSupervision)
   await handlers['command.run'](fx.dollar, supervisionRun)
-  const render = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props, surface: over.surface ?? 'terminal' }, (x: unknown) => ({ passed: x })))
+  const render = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...askedEvent, props, surface: over.surface ?? 'terminal' }, (x: unknown) => ({ passed: x })))
   const stored = (id: string) => JSON.parse(String(fx.files.get(`${ROUND}/${id}.json`))) as RoundEntry
   // The pane's ring moved onto `element`, or off its elements when absent, by the operator.
   const ring = (element?: string) => handlers['ui.focus'](fx.dollar,
-    { component: 'Pane', requestId: 'supervision', ...(element ? { plugin: 'orchestrator', element } : {}), origin: { kind: 'person' } },
+    { component: 'Pane', requestId: 'questions', ...(element ? { plugin: 'orchestrator', element } : {}), origin: { kind: 'person' } },
     () => ({}))
   return { fx, sent, render, stored, ring, handlers }
 }
@@ -1360,13 +1393,13 @@ test('a question asked with ask alone takes the place of the none line, and one 
 // Row 723: a worker stopped on a permission dialog is drawn (it waits on the operator), and counted.
 test('a worker waiting on a permission dialog is counted in the line that says who waits for the operator, and the section is no longer none', async () => {
   const dialog = { ...row({ role: 'worker', name: 'Agent: belt' }), waiting: 'operator' as const, waiting_since: SINCE, blocks: 'permission dialog: Bash ls' }
-  const drawn = texts(await paneTree({ a: orch('Orch: a'), w: dialog }))
-  expect(drawn).toContain('Agent: belt')
+  expect(texts(await paneTree({ a: orch('Orch: a'), w: dialog }))).toContain('Agent: belt')
+  const drawn = texts(await askedTree({ a: orch('Orch: a'), w: dialog }))
   expect(drawn).toContain('none in the pane — 1 session waits for you: ask the coordinator')
   expect(drawn).not.toContain('none')
-  const both = texts(await paneTree({ a: orch('Orch: a', { waiting: 'operator', waiting_since: SINCE }), w: dialog }))
+  const both = texts(await askedTree({ a: orch('Orch: a', { waiting: 'operator', waiting_since: SINCE }), w: dialog }))
   expect(both).toContain('none in the pane — 2 sessions wait for you: ask the coordinator')
-  const running = texts(await paneTree({ a: orch('Orch: a'), w: row({ role: 'worker', name: 'Agent: belt' }) }))
+  const running = texts(await askedTree({ a: orch('Orch: a'), w: row({ role: 'worker', name: 'Agent: belt' }) }))
   expect(running).toContain('none')
   expect(running.some(t => /wait/.test(t) && /for you/.test(t))).toBe(false)
 })
@@ -1374,10 +1407,10 @@ test('a worker waiting on a permission dialog is counted in the line that says w
 test('beside questions asked with ask alone, the section still counts the orchestrators waiting with none drawn, never the asker the pane draws', async () => {
   const rows = { low: orch('Orch: low', { waiting: 'operator', waiting_since: SINCE }), w1: orch('Orch: w1', { waiting: 'operator', waiting_since: SINCE }) }
   const asked = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z')
-  const drawn = texts(await paneTree(rows, [asked]))
+  const drawn = texts(await paneTree(rows, [asked], askedEvent))
   expect(drawn).toContain('1 orchestrator waits for you: ask the coordinator')
   expect(drawn).toContain('Orch: low · orchestrator · box-1')
-  const alone = texts(await paneTree({ low: rows.low }, [asked]))
+  const alone = texts(await paneTree({ low: rows.low }, [asked], askedEvent))
   expect(alone.some(t => /waits? for you/.test(t) || t === 'none')).toBe(false)
 })
 
@@ -1611,11 +1644,11 @@ test('the first draw of a question requests the focus on its picker and brings i
   const asked = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
   const { fx, render } = await askedPane([asked])
   const tree = await render()
-  expect(fx.focused).toEqual([{ requestId: 'supervision', key: `choices:${asked.id}` }])
+  expect(fx.focused).toEqual([{ requestId: 'questions', key: `choices:${asked.id}` }])
   // The scroll names the picker by its key, which the engine knows once the draw has landed.
   expect(fx.scrolled).toEqual([])
   for (const timer of fx.later) timer.fn()
-  expect(fx.scrolled).toEqual([{ to: { key: `choices:${asked.id}` }, in: 'supervision' }])
+  expect(fx.scrolled).toEqual([{ to: { key: `choices:${asked.id}` }, in: 'questions' }])
   // The « À vous » tab's shot, fired above with the others, has armed its next one.
   await new Promise(done => setTimeout(done, 0))
   const armed = fx.later.length
@@ -1633,12 +1666,12 @@ test('without a recommendation the picker starts on the first choice, and a new 
   const second = askedObject('low', 'Orch: low', '2026-10-18T10:05:00.000Z', { subject: 'tag order', recommended: 'B' })
   const { fx, render } = await askedPane([first, second])
   const tree = await render()
-  expect(fx.focused).toEqual([{ requestId: 'supervision', key: `choices:${first.id}` }])
+  expect(fx.focused).toEqual([{ requestId: 'questions', key: `choices:${first.id}` }])
   expect(picker(tree).props.value).toBe('A')
   await pick(tree, 'A')
   const next = await render()
   expect(picker(next).props).toMatchObject({ key: `choices:${second.id}`, value: 'B' })
-  expect(fx.focused).toEqual([{ requestId: 'supervision', key: `choices:${first.id}` }, { requestId: 'supervision', key: `choices:${second.id}` }])
+  expect(fx.focused).toEqual([{ requestId: 'questions', key: `choices:${first.id}` }, { requestId: 'questions', key: `choices:${second.id}` }])
 })
 
 test('the window the module moves itself is drawn again, so the track and the key line follow it', async () => {
@@ -1815,14 +1848,14 @@ test('questions recorded while no pane is open, one already presented in the tab
   expect(fx.files.has(PANE_FILE)).toBe(false)
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect(fx.files.has(PANE_FILE)).toBe(true)
-  const tree = drawnTree(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
+  const tree = drawnTree(await handlers['ui.render'](fx.dollar, askedEvent, (x: unknown) => ({ passed: x })))
   expect(elAt(tree, 0, 0).props.children).toBe('Questions for you — 2 pending')
   expect(JSON.stringify(tree)).toContain('Ship the first?')
   expect(JSON.stringify(tree)).not.toContain('Ship the second?')
   expect(JSON.parse(String(fx.files.get(`${ROUND}/${presented.id}.json`))).status).toBe('open')
   // The controls are the drawn question's: answering it draws the never-presented one.
   await pick(tree, 'A')
-  const next = await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x }))
+  const next = await handlers['ui.render'](fx.dollar, askedEvent, (x: unknown) => ({ passed: x }))
   expect(JSON.stringify(next)).toContain('Questions for you — 1 pending')
   expect(JSON.stringify(next)).toContain('Ship the second?')
 })
@@ -2391,13 +2424,15 @@ test('the record\'s removal is said, and nothing writes it again for a pane clos
 
 // --- one readable block -----------------------------------------------------------------------
 
-test('the questions are drawn first, above the orchestrators, the title counting them once', async () => {
+test('the questions are drawn in their tab, the title counting them once, absent from Sessions', async () => {
   const asked = ['merge order', 'tag order', 'release order'].map((subject, i) => askedObject('low', 'Orch: low', `2026-10-18T10:0${i + 3}:00.000Z`, { subject }))
-  const { render } = await askedPane(asked)
+  const { render, fx, handlers } = await askedPane(asked)
   const tree = await render()
-  const [section, title] = [elAt(tree, 0), elAt(tree, 1)]
+  const section = elAt(tree, 0)
+  const sessions = drawnTree(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
   expect(elAt(section, 0).props.children).toBe('Questions for you — 3 pending')
-  expect(title.props.children).toBe('Sessions')
+  expect(elAt(sessions, 0).props.children).toBe('Sessions')
+  expect(JSON.stringify(sessions)).not.toContain('pending')
   expect(JSON.stringify(tree).split('pending').length - 1).toBe(1)
 })
 
@@ -2410,7 +2445,7 @@ test('answers not delivered are one line at the section\'s foot, below the next 
   const notices = kids.filter(k => k.type === 'Text' && String(k.props.children).startsWith('not delivered:'))
   expect(notices.length).toBe(1)
   expect(saidBy(notices[0]).split(' · ').length).toBe(2)
-  expect(kids.at(-2)).toBe(notices[0])
+  expect(kids.at(-1)).toBe(notices[0])
   expect(texts(kids[1])[0]).toBe('Orch: low · orchestrator · box-1')
 })
 
@@ -2444,7 +2479,7 @@ test('the person\'s move gives the tree\'s height for the content it measured, a
   const counted = kidsOf(await render(props)).find(k => k.props?.position === 'absolute' && k.props.right === 0)!
   expect(kidsOf(counted).length).toBe(8)
   let moved = false
-  await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'supervision', offset: 1, by: 1, bodyRows: 8, contentRows: 80, origin: { kind: 'person' } }, () => { moved = true; return {} })
+  await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', offset: 1, by: 1, bodyRows: 8, contentRows: 80, origin: { kind: 'person' } }, () => { moved = true; return {} })
   expect(moved).toBe(true)
   const thumb = (tree: El) => kidsOf(kidsOf(tree).find(k => k.props?.position === 'absolute' && k.props.right === 0)!).filter(t => t.props.children === '█').length
   expect(thumb(await render(props))).toBe(1)
@@ -2543,7 +2578,8 @@ function withUrls(node: unknown): unknown {
 }
 
 test('at 60 columns the rows counted for a text of links are the rows drawn where the URL is written after each', async () => {
-  const { fx, render } = await askingPane([])
+  const { fx, handlers } = await askingPane([])
+  const render = async (props: object) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props }, (x: unknown) => ({ passed: x })))
   for (const [key, value] of Object.entries({
     w: orch('Orch: w', { waiting: 'operator', waiting_since: SINCE, blocks: GLUED_BLOCKS }),
     i: orch('Orch: i', { repo: 'acme/infra' }),
@@ -2555,19 +2591,6 @@ test('at 60 columns the rows counted for a text of links are the rows drawn wher
     .filter(k => k.props?.position === 'absolute' && k.props.right === 0).length
   expect(await track(rows)).toBe(0)
   expect(await track(rows - 1)).toBe(1)
-})
-
-test('a dim rule line, the pane\'s width wide, stands between the questions and the orchestrators', async () => {
-  for (const [props, width] of [[{}, 40], [{ bodyColumns: 60 }, 58]] as const) {
-    const { render } = await askingPane([entry('Orch: low', '2026-10-18T10:03:00.000Z', { session: 'low', choices: CHOICES, recommendation: 'B' })])
-    const tree = await render(props)
-    const [section, heading] = [elAt(tree, 0), elAt(tree, 1)]
-    const rule = kidsOf(section).at(-1)!
-    expect(rule.props.marginTop).toBe(1)
-    expect(rule.props.children).toHaveLength(1)
-    expect(elAt(rule, 0).props).toMatchObject({ dimColor: true, wrap: 'truncate-end', children: '─'.repeat(width) })
-    expect(texts(heading)).toEqual(['Sessions'])
-  }
 })
 
 // --- a remote orchestrator's question, drawn and answered from the pane -----------------------
@@ -2672,8 +2695,8 @@ test('the lines not delivered are cleared from the pane: recorded on each entry,
   const tree = await render()
   // The line stays the section's foot, its action over it.
   const kids = kidsOf(elAt(tree, 0))
-  expect(saidBy(kids.at(-2))).toBe(`${NOT_DELIVERED} · no acknowledgment after 3 sends — the answer to Orch: belt on far (blocks: acme/app#2)`)
-  expect(kids.at(-3)).toBe(button(tree, 'clear-failed'))
+  expect(saidBy(kids.at(-1))).toBe(`${NOT_DELIVERED} · no acknowledgment after 3 sends — the answer to Orch: belt on far (blocks: acme/app#2)`)
+  expect(kids.at(-2)).toBe(button(tree, 'clear-failed'))
   expect(button(tree, 'clear-failed').props['hotkey']).toBe('x')
   await button(tree, 'clear-failed').props.onPress!()
   for (const replica of replicas) {
@@ -2845,7 +2868,7 @@ test('a question asked with ask moved to a successor not measured yet is drawn',
     const fx = fakeDollar({ launchName: 'Coord: main' })
     fx.files.set(`${ROUND}/${String(asked['id'])}.json`, JSON.stringify(asked) + '\n')
     if (record) fx.files.set(`${HOME}/.claude/sessions/${(record as { pid: number }).pid}.json`, JSON.stringify(record))
-    return JSON.stringify(await coordinatorRender(fx))
+    return JSON.stringify(await coordinatorRender(fx, undefined, askedEvent))
   }
   expect(await drawnWith({ pid: 777, sessionId: 's-two', name: 'Orch: belt-2' })).toContain('Questions for you — 1 pending')
   // The host's record of a process that no longer runs, or of another session, is no successor.
@@ -2865,7 +2888,7 @@ test('a question asked with ask moved to a successor by its name alone is drawn 
     const fx = fakeDollar({ launchName: 'Coord: main' })
     fx.files.set(`${ROUND}/${moved.id}.json`, JSON.stringify(moved) + '\n')
     if (record) fx.files.set(`${HOME}/.claude/sessions/${(record as { pid: number }).pid}.json`, JSON.stringify(record))
-    return JSON.stringify(await coordinatorRender(fx))
+    return JSON.stringify(await coordinatorRender(fx, undefined, askedEvent))
   }
   expect(await drawnWith({ pid: 777, sessionId: 's-two', name: 'Orch: belt-2' })).toContain('Questions for you — 1 pending')
   for (const record of [{ pid: 999, sessionId: 's-two', name: 'Orch: belt-2' }, { pid: 777, sessionId: 's-old', name: 'Orch: belt-2' }, { pid: 777, sessionId: 's-two', name: 'Orch: other' }, null]) {
@@ -2938,7 +2961,7 @@ test('a question asked with ask moved to a successor by its name alone is drawn 
   const fx = fakeDollar({ launchName: 'Coord: main' })
   fx.files.set(`${ROUND}/${moved.id}.json`, JSON.stringify(moved) + '\n')
   fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ pid: 777, sessionId: 's-two', name: 'Orch: belt-2' }))
-  const tree = await coordinatorRender(fx)
+  const tree = await coordinatorRender(fx, undefined, askedEvent)
   expect(JSON.stringify(tree)).toContain('Questions for you — 1 pending')
   expect(texts(tree)).toContain('Orch: belt-2 · orchestrator · box-1')
   const read = JSON.parse(String(fx.files.get(`${ROUND}/${moved.id}.json`)))
@@ -2966,7 +2989,7 @@ test('a question asked with ask moved to a successor by its name alone is withdr
   const fx = fakeDollar({ launchName: 'Coord: main' })
   fx.files.set(`${ROUND}/${moved.id}.json`, JSON.stringify(moved) + '\n')
   fx.files.set(`${HOME}/.claude/sessions/999.json`, JSON.stringify({ pid: 999, sessionId: 's-two', name: 'Orch: belt-2' }))
-  expect(JSON.stringify(await coordinatorRender(fx))).not.toContain('pending')
+  expect(JSON.stringify(await coordinatorRender(fx, undefined, askedEvent))).not.toContain('pending')
   const read = JSON.parse(String(fx.files.get(`${ROUND}/${moved.id}.json`)))
   expect([read.status, read.answer?.by, read.answer?.text]).toEqual(['withdrawn', 'sender', "the sender's session ended"])
 })
@@ -3101,14 +3124,14 @@ test('an orchestrator with pull requests nobody attends draws them under its blo
   ]
   expect(rows.map(r => [r.name, r.unattended])).toEqual([['Orch: u', lines], ['Orch: c', null]])
   const tree = await paneTree({ u: orch('Orch: u', { unattended: UNATTENDED }) })
-  const block = elAt(tree, 2)
+  const block = elAt(tree, 1)
   expect(kidsOf(block).length).toBe(2)
   const drawn = kidsOf(elAt(block, 1))
   expect(drawn.map(node => pieces(node).map(piece => piece.text)).map(([label, ...words]) => [label, words.join('')])).toEqual([['Sans worker', `app#8 · ${local(SINCE)}`], ['Inconnues', 'acme/lib (forge illisible)']])
   // The label and the words carry the colour; a link is the host's to colour.
   expect(drawn.map(node => [pieces(node)[0]?.color, pieces(node).at(-1)?.color])).toEqual([['warning', 'warning'], ['warning', 'warning']])
   const none = await paneTree({ c: orch('Orch: c', { unattended: { at: SINCE, line: null, prs: [], unread: [] } }) })
-  expect(kidsOf(elAt(none, 2)).length).toBe(1)
+  expect(kidsOf(elAt(none, 1)).length).toBe(1)
 })
 
 const SPLIT = {
@@ -3143,7 +3166,7 @@ test('what waits on the operator and what is in anomaly are groups under a label
   // The label column: the continuation of Attend is blank under its label, the words start in one column.
   const raw = drawScreen(tree, 200).map(line => line.replace(/^[│ ]*?(?=Ready|En pause|Attend|app#9|En conflit|Sans worker)/, ''))
   expect(raw.filter(line => /^(Ready|En pause|Attend|En conflit|Sans worker| {12}app#9)/.test(line)).map(line => line.search(/app#|lib#/)).every(column => column === 12)).toBe(true)
-  const colours = kidsOf(elAt(elAt(tree, 2), 1)).map(node => pieces(node)[0]?.color)
+  const colours = kidsOf(elAt(elAt(tree, 1), 1)).map(node => pieces(node)[0]?.color)
   expect(colours).toEqual([undefined, undefined, undefined, undefined, 'warning', 'warning'])
   // Only what waits on him: no line in the warning colour.
   const waits = { ...SPLIT, prs: SPLIT.prs.slice(0, 5) }
@@ -3266,9 +3289,10 @@ function fleet(rows: Record<string, SessionRow>, agents: Record<string, string>,
   for (const [pid, session] of Object.entries(agents)) fx.files.set(`${PLAN2}/sessions/${pid}.json`, JSON.stringify({ sessionId: session, name: `Agent: ${session}`, status: 'busy' }))
   const { handlers } = mounted(registerSupervision)
   const draw = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props }, (x: unknown) => ({ passed: x })))
+  const drawAsked = async () => drawnTree(await handlers['ui.render'](fx.dollar, askedEvent, (x: unknown) => ({ passed: x })))
   const open = () => handlers['command.run'](fx.dollar, supervisionRun)
   const lineOf = async (name: string) => shown(await draw()).find(line => line.includes(name))
-  return { fx, table, open, draw, lineOf, failListing: () => { listing = 'fails' } }
+  return { fx, table, open, draw, drawAsked, lineOf, failListing: () => { listing = 'fails' } }
 }
 const CHAIN = `${HOME}/.claude/claude-orchestrator/chains/ttys002.jsonl`
 // A row without the keys named: an older module's row, written before it carried them.
@@ -3603,8 +3627,8 @@ test('an auditor and a coordinator are listed beside the orchestrators, each wit
     '● Coord: main · coordinator (this session) · plan 2 · 21% · 3m',
     '● Audit: a · auditor · plan 1 · 12% · 3m',
   ])
-  expect(pieces(elAt(await pane.draw(), 1))).toEqual([{ text: 'Sessions', bold: true }])
-  expect(pane.fx.opened).toEqual([{ id: 'supervision', title: 'Sessions', focus: true }])
+  expect(pieces(elAt(await pane.draw(), 0))).toEqual([{ text: 'Sessions', bold: true }])
+  expect(pane.fx.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
 })
 
 test('another coordinator is listed without the mark, and an implementer agent or a row of no role is not listed', async () => {
@@ -3634,8 +3658,8 @@ test('each role counts its own live agents: 2 reads 2 agents, none draws no coun
 test('the context of every role is the measured fill /orchestrator:status prints, past the gate in the error colour', async () => {
   const rows = { u: orch('Audit: a', { role: 'auditor', context_percent: 85, context_tokens: 82000 }), c: orch('Coord: b', { role: 'coordinator', context_percent: 17, context_tokens: 25000 }) }
   const tree = await paneTree(rows)
-  expect(pieces(elAt(tree, 2, 0)).slice(-2)).toEqual([{ text: '85% past the gate', color: 'error', bold: false }, { text: ' · 3m', bold: false }])
-  expect(pieces(elAt(tree, 3, 0)).slice(-2)).toEqual([{ text: '17%', bold: false }, { text: ' · 3m', bold: false }])
+  expect(pieces(elAt(tree, 1, 0)).slice(-2)).toEqual([{ text: '85% past the gate', color: 'error', bold: false }, { text: ' · 3m', bold: false }])
+  expect(pieces(elAt(tree, 2, 0)).slice(-2)).toEqual([{ text: '17%', bold: false }, { text: ' · 3m', bold: false }])
   const status = statusText(rows)
   expect(status).toMatch(/Audit: a +auditor +85% +3m +past the gate/)
   expect(status).toMatch(/Coord: b +coordinator +17% +3m/)
@@ -3643,7 +3667,7 @@ test('the context of every role is the measured fill /orchestrator:status prints
 
 test('only the orchestrators waiting are counted in the line that names orchestrators', async () => {
   const waiting = { waiting: 'operator' as const, waiting_since: SINCE }
-  const drawn = texts(await paneTree({ u: orch('Audit: a', { role: 'auditor', ...waiting }), a: orch('Orch: a', waiting) }))
+  const drawn = texts(await askedTree({ u: orch('Audit: a', { role: 'auditor', ...waiting }), a: orch('Orch: a', waiting) }))
   expect(drawn).toContain('none in the pane — 1 orchestrator waits for you: ask the coordinator')
 })
 
@@ -3875,9 +3899,10 @@ test('a question written in prose, and what an orchestration waits on while nobo
   await handlers['command.run'](fx.dollar, supervisionRun)
   // The same pane draws: `handlers` holds the module memory its command opened.
   const drawn = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
-  expect(drawn).toContain('Not asked with ask — answer in the tab of Orch: phase-3')
-  expect(drawn).toContain('Une question pour confirmer : le terminal est-il bien celui du bureau ?')
-  expect(drawn).not.toContain('tu vois ce que je tape')
+  const asked = JSON.stringify(await handlers['ui.render'](fx.dollar, askedEvent, (x: unknown) => ({ passed: x })))
+  expect(asked).toContain('onglet Orch: phase-3')
+  expect(asked).toContain('Une question pour confirmer : le terminal est-il bien celui du bureau ?')
+  expect(asked).not.toContain('tu vois ce que je tape')
   expect(drawn).toContain('Nobody works — waiting on:')
   expect(drawn).toContain('Orch: phase-3 · Watch the CI run · no end announced')
   expect(drawn).toContain('Work: guard · Run the whole suite · no end announced')
@@ -3957,8 +3982,9 @@ test('a coordinator\'s pane draws an auditor\'s prose question, and what an orch
   pane.fx.files.set(`${store}/u`, JSON.stringify({ prose: [{ at: since, text: 'Le terminal est-il celui du bureau ?' }] }) + '\n')
   await pane.open()
   const drawn = shown(await pane.draw()).join('\n')
-  expect(drawn).toContain('Not asked with ask — answer in the tab of Audit: a')
-  expect(drawn).toContain('Le terminal est-il celui du bureau ?')
+  const asked = shown(await pane.drawAsked()).join('\n')
+  expect(asked).toContain('Not asked with ask — answer in the tab of Audit: a')
+  expect(asked).toContain('Le terminal est-il celui du bureau ?')
   expect(drawn).toContain('Nobody works — waiting on:')
   expect(drawn).toContain('Orch: a · Watch the CI run · no end announced')
   expect(drawn).toContain('Agent: s-1 · Run the whole suite · no end announced')
@@ -3982,12 +4008,13 @@ test('a coordinator\'s pane draws the workers of an orchestrator on another mach
   ] }) + '\n')
   await pane.open()
   const drawn = shown(await pane.draw()).join('\n')
+  const asked = shown(await pane.drawAsked()).join('\n')
   // The worker on the dialog is a block of its own, as a local one is, on its machine.
   expect(drawn).toContain('● Impl: stuck · worker · remote mini · plan 2')
   // And it is one of the sessions that wait for the operator, as a local worker on a dialog is.
-  expect(drawn).toContain('none in the pane — 1 session waits for you: ask the coordinator')
-  expect(drawn).toContain('Not asked with ask — answer in the tab of Impl: asks on mini')
-  expect(drawn).toContain('Which branch should I rebase on ?')
+  expect(asked).toContain('none in the pane — 1 session waits for you: ask the coordinator')
+  expect(asked).toContain('Not asked with ask — answer in the tab of Impl: asks on mini')
+  expect(asked).toContain('Which branch should I rebase on ?')
   expect(drawn).toContain('Nobody works — waiting on:')
   expect(drawn).toContain('Orch: r · Watch the CI run · no end announced')
   expect(drawn).toContain('Impl: stuck · waiting for the operator since')

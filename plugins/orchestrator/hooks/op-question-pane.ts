@@ -1,6 +1,6 @@
 // hooks/op-question-pane.ts
-// The operator's pane on his own questions (op-question-format.ts), a tab /supervision opens and
-// closes (supervision.ts): beside the supervision pane, alone in a session that has none. The thread
+// The operator's pane on his own questions (op-question-format.ts), the « Réponses » tab /supervision
+// opens and closes (supervision.ts): beside the supervision pane, alone in a session that has none. The thread
 // of both months, oldest first, drawn open at its end so that he scrolls back up; at its foot the ones still unanswered, with the session that owes
 // each, and one line for each other machine whose questions are missing or old. This machine's are
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
@@ -14,6 +14,7 @@ import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { localMinute } from './relay.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
+import { tabTitle } from './tabs.ts'
 import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock'>
@@ -191,12 +192,12 @@ export async function questionsShown($: Host<'ui'>): Promise<boolean> {
   return (await $.ui.panes()).some(pane => pane.id === QUESTIONS_PANE)
 }
 
-/** The questions tab put there, one already shown left as it is; `focus` asks for the keys. */
+/** The « Réponses » tab put there, one already shown left as it is; `focus` asks for the keys. */
 export async function showQuestions($: Held, focus: boolean): Promise<UiOpenResult | undefined> {
   if (await questionsShown($)) return undefined
   memory.thread = ''
   memory.unfolded.clear()
-  return $.ui.open({ id: QUESTIONS_PANE, title: 'Questions', ...(focus ? { focus } : {}) })
+  return $.ui.open({ id: QUESTIONS_PANE, title: tabTitle('Réponses'), ...(focus ? { focus } : {}) })
 }
 
 export async function hideQuestions($: Held): Promise<void> {

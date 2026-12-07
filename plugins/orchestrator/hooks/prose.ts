@@ -1,7 +1,7 @@
 // hooks/prose.ts
 // A question written to the operator in a turn's answer instead of asked with `ask`: it waits in a tab nobody
 // reads (seen 2026-12-02: an auditor wrote three in four hours, none in the pane). The turn's end raises it on the
-// session's shown file, which the supervision pane draws; nothing is refused. It stays until the operator types in
+// session's shown file, which the « Questions » tab draws; nothing is refused. It stays until the operator types in
 // that tab, or a turn of the session asks with `ask`.
 import { askedThisTurn, readAsked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'

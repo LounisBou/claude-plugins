@@ -6,7 +6,7 @@
 #                                 [--window <s>] [--interval <s>] [--out <dir>]
 #
 # The live run is not part of `run-tests.sh`, its --dry is: the live run watches the installed
-# release while a person makes a home succession, during an open decision wave, with the coordinator's pane open. The script
+# release while a person makes a home succession, during an open decision wave, with the coordinator's « Questions » tab shown. The script
 # drives nothing and starts no session: it samples, every 5 seconds by default for 180, the
 # round under <state>/round/, the rows of the store (<module>/store/sessions/) and, given
 # --screen, the coordinator's screen as that command prints it (each read bounded by the

@@ -58,7 +58,7 @@ export interface TodoWait {
   readonly why: string
   readonly until: string
   readonly deadline: string
-  /** A trial or a gesture asked of the operator, since this instant: the « À vous » tab lists it (for-you-pane.ts). */
+  /** A trial or a gesture asked of the operator, since this instant: the « Décisions » tab lists it (for-you-pane.ts). */
   readonly him?: string
 }
 
