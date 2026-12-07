@@ -220,6 +220,9 @@ start() {
   tm send-keys -t "$SESSION" '/supervision'
   sleep 1
   tm send-keys -t "$SESSION" Enter
+  # A coordinator with no question to answer opens on Sessions: its Questions tab is clicked, and
+  # the keys given back to the prompt.
+  if [ "$round" = flow ]; then wait_for '╭Questions' 15; click '╭Questions'; press Escape; fi
   wait_for "$drawn" 15
 }
 
@@ -478,13 +481,13 @@ start 50
 record "drawn"
 check "every choice's whole text is drawn above the picker" "1" "$(flat | grep -c 'sees the new pane at once')"
 check "each choice's text is drawn once, the picker's options their letter" "1|1" "$(pane | grep -c 'close it — the work is dropped')|$(pane | grep -c '^C$')"
-check "the questions are drawn above the orchestrators, counted once in their title" "1|1" "$([ "$(line_of 'Questions for you — 2 pending')" -lt "$(line_of 'Sessions')" ] && echo 1)|$(pane | grep -c 'pending')"
+check "the questions are counted once in their title, no session in their tab" "0|1" "$(pane | grep -c '●')|$(pane | grep -c 'pending')"
 check "each asker named once above its questions, in no card" "Orch: alpha · orchestrator · e2e-box|1|0" "$(pane | grep -m1 '^Orch: alpha')|$(pane | grep -c '^Orch: alpha')|$(screen | grep -c '╭─')"
 check "the question's fields in order: subject, context, question, choices, recommendation, blocks, picker" "1" "$(ordered 'Orch: alpha' 'the release' 'The changelog is written' 'Merge the release branch now?' '[A] merge it now' '[B] wait for' '[C] close it' '★ Recommendation' 'Blocks: phase 3' 'Choose: ')"
 check "the recommendation starred, what the question blocks named, nothing of the asker's turn drawn" "1|1|0" "$(pane | grep -c '^★ Recommendation: B — one more pair of eyes')|$(pane | grep -c '^Blocks: phase 3')|$(pane | grep -c 'You decide')"
 check "each choice behind its badge, the recommended one starred" "1|1" "$(pane | grep -c '^\[C\] *close it')|$(pane | grep -c '^\[B\] *wait for the next review — a day lost *★')"
 check "the picker follows the question's last line" "Blocks: phase 3" "$(rawpane | grep -B1 '^Choose: ' | sed -n 1p)"
-check "the rule and the key line, dim, the key line at the foot" "1|1|1" "$(dim_rows '────')|$(dim_rows 'arrows: move')|$([ "$(line_of 'Enter: choose')" -gt "$(line_of 'Sessions')" ] && echo 1)"
+check "no rule in the tab, the key line dim, under the question" "0|1|1" "$(dim_rows '────')|$(dim_rows 'arrows: move')|$([ "$(line_of 'Enter: choose')" -gt "$(line_of 'Blocks:')" ] && echo 1)"
 check "the pane opens with the keys, the recommended choice highlighted in the open picker" "1|B (recommended)" "$(pane | grep -c '^Choose: .*▴')|$(focused)"
 press Escape
 check "Esc gives the keys back to the prompt" "0" "$(pane | grep -c '^Choose: .*▴')"
@@ -562,7 +565,7 @@ wheel down 30
 check "and back down" "0" "$(pane | grep -c '^Questions for you')"
 check "the thumb moved down with the window, the key line still in view" "1|1" "$([ "${top%%,*}" -lt "$(thumb | cut -d, -f1)" ] && echo 1)|$(pane | head -2 | grep -c 'Enter: choose')"
 wheel down 4
-check "the window's end shows the last row, the thumb at the track's end: the content did not grow" "1|1" "$(pane | tail -1 | grep -c 'Coord: e2e')|$([ "$(thumb | tr ',' '\n' | tail -1)" = "$(screen | grep -n '│$\|█$' | cut -d: -f1 | tail -1)" ] && echo 1)"
+check "the window's end shows the last row, the thumb at the track's end: the content did not grow" "1|1" "$(pane | tail -1 | grep -c 'Other answer')|$([ "$(thumb | tr ',' '\n' | tail -1)" = "$(screen | grep -n '│$\|█$' | cut -d: -f1 | tail -1)" ] && echo 1)"
 check "nothing was answered by the walk" "open,open" "$(statuses)"
 press Enter
 check "Enter answers the highlighted choice in the short pane" "A : $LONG" "$(jq -r .answer.text "$SANDBOX/state/round/s-alpha-q1.json")"
@@ -575,8 +578,11 @@ wait_for 'Other answer' 15
 wait_for 'ask the coordinator' 15
 record "drawn"
 check "the wait that asks nothing is no question: two are counted, the section says who waits" "1|1" "$(pane | grep -c '^Questions for you — 2 pending')|$(pane | grep -c '^1 orchestrator waits for you: ask the coordinator')"
-check "its row still shows what it waits on and blocks, each label in its column" "1|1" "$(pane | grep -c '^Status: *waiting for the operator')|$(pane | grep -c '^Blocks: *line 239 (merge of speculoos#53)')"
 check "the question without choices takes its field at once, with no picker" "1|0" "$(pane | grep -c '^Other answer')|$(pane | grep -c '^Choose: ')"
+# Its row is in the Sessions tab: read there, then back to the questions.
+click '╭Sessions'
+check "its row still shows what it waits on and blocks, each label in its column" "1|1" "$(pane | grep -c '^Status: *waiting for the operator')|$(pane | grep -c '^Blocks: *line 239 (merge of speculoos#53)')"
+click '╭Questions'
 # The field is given the keys by a click: the pane holds them at its open, the ring on no element.
 click 'Other answer'
 wait_for '⏎ send' 5
@@ -593,7 +599,7 @@ until_ms 10 status_is s-gamma-q1 answered >/dev/null
 until_ms 15 pane_has 'not delivered:' >/dev/null
 check "Enter answers it, its sender reached by no session" "answered|A : tag it" "$(jq -r .status "$SANDBOX/state/round/s-gamma-q1.json")|$(jq -r .answer.text "$SANDBOX/state/round/s-gamma-q1.json")"
 notice=$(line_of 'not delivered:')
-check "the notice is one line at the section's foot, above the orchestrators" "1|1" "$(pane | grep -c 'not delivered:')|$([ -n "$notice" ] && [ "$notice" -lt "$(line_of 'Sessions')" ] && echo 1)"
+check "the notice is one line at the tab's foot" "1|1" "$(pane | grep -c 'not delivered:')|$([ -n "$notice" ] && pane | tail -1 | grep -c 'the tag)')"
 check "the section holds no question left, and still says who waits" "1|0|1" "$(pane | grep -c '^Questions for you$')|$(pane | grep -c 'Which page goes first')|$(pane | grep -c '^none in the pane — 1 orchestrator waits for you: ask the coordinator')"
 
 # The operator's report of 2026-11-18: a text longer than the field's line was drawn cut with
@@ -689,7 +695,7 @@ press Escape
 
 echo "== the short names as project commands (160x50)"
 start 50
-check "the command opened the pane, its questions tab beside it, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE 'Questions +À vous( \([0-9]+\))? +Sessions')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
+check "the command opened the pane, the four tabs in their order, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE '╭Sessions╮ +╭Questions( \([0-9]+\))?╮ +╭Réponses╮ +╭Décisions( \([0-9]+\))?╮')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
 press Escape
 tm send-keys -t "$SESSION" '/supervision'
 sleep 1

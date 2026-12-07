@@ -12,7 +12,7 @@
 // PushNotification) for an agent's and for an orchestrator's, and an orchestrator's row waits on them
 // (supervision.ts), on the coordinator's pane, until the dialog is forgotten; so does an agent's, on its
 // orchestrator's pane and the coordinator's. An auditor's or a coordinator's row waits too, with no
-// push and no line, for the « À vous » tab (for-you-pane.ts); a session of no role is the operator's own tab. The module's
+// push and no line, for the « Décisions » tab (for-you-pane.ts); a session of no role is the operator's own tab. The module's
 // one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
 // before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
