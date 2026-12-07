@@ -336,6 +336,15 @@ test('the coordinator is told each change of state, never the same state again; 
   expect(prompts[1]).toContain('memory calm again')
 })
 
+test('a change the half hour holds back is said once it is over', async () => {
+  const { prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  await readings(1, NOW + MEM_TICK_MS, () => ({ level: 4, swapGib: 9 }))
+  await readings(35, NOW + 2 * MEM_TICK_MS, () => ({ level: 1, swapGib: 9 }))
+  expect(prompts).toHaveLength(3)
+  expect(prompts[2]).toContain('memory alert')
+})
+
 test("an orchestrator's reading submits no line, and its push goes out all the same", async () => {
   const { pushes, prompts, memory, readings } = world()
   memory.coordinator = false

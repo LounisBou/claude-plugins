@@ -38,7 +38,8 @@ export type Memory = { armed: { sessionId: string } | null; told: Told; before: 
 
 /*
  * What is said of a reading in `seen`: a rise above the state last said at once, a fall once three readings of the
- * lower state held, and a state already said no sooner than 30 minutes after. `repeats`: a state that holds is said again.
+ * lower state held, and a state already said no sooner than 30 minutes after. `repeats`: a state that holds is said again;
+ * without it, only a change the 30 minutes held back, once they are over.
  */
 export function decide(told: Told, seen: State, now: number, repeats = true): { told: Told; say: boolean } {
   const due = (state: State) => now - (told.said[state] ?? -Infinity) >= MEM_REPEAT_MS
@@ -50,7 +51,7 @@ export function decide(told: Told, seen: State, now: number, repeats = true): { 
     const below = told.pending === seen ? told.below + 1 : 1
     return below < MEM_HOLD_READINGS ? { told: { ...told, below, pending: seen }, say: false } : to(due(seen))
   }
-  const again = repeats && seen !== 'calm' && due(seen)
+  const again = due(seen) && (repeats ? seen !== 'calm' : seen !== told.last)
   return { told: again ? { ...told, at: now, below: 0, pending: null, last: seen, said: { ...told.said, [seen]: now } } : { ...told, below: 0, pending: null }, say: again }
 }
 
