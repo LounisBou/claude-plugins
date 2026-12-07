@@ -18,7 +18,8 @@ import { PLAN_NEEDS, REVIEW_ROUNDS, reviewNeed } from '../core/readiness.ts'
 import { isOrchestratorSession, sessionNameOf } from './supervision.ts'
 import { roleOf } from '../core/names.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { dataDir, logLine, storeIo } from './module-io.ts'
+import { configDir, dataDir, logLine, prRecordsRoot, storeIo } from './module-io.ts'
+import { reviewsIn } from './delivered.ts'
 import { updateOver } from '../core/store-io.ts'
 import { planNotePath } from '../skills/orchestrator/scripts/lib/record-paths.ts'
 import { wakeReconciler } from '../core/reconcile-wake.ts'
@@ -67,6 +68,8 @@ const text = (value: unknown): string => (typeof value === 'string' ? value.trim
 // The few words of level 1: dispatch-record.ts's VERDICT_WORDS_MAX, which refuses longer ones.
 const WORDS_MAX = 120
 const ROW_RUN_MS = 10_000
+// How far back a correction head's failed review is looked for.
+const ANCESTORS = 50
 // What stands in github's answer for the detail the verdict sent, which it repeats.
 const ECHOED_DETAIL = 'the detail sent'
 
@@ -326,6 +329,25 @@ export function withIndexIds(findings: readonly Decided[], index: string | null)
   })
 }
 
+// Why an orchestrator's verdict is refused before anything is written, or null: no review session read what it would
+// judge. Another session's pass or fail for the pull request at the checkout's head admits it, as does its fail at an
+// ancestor (a correction head, which no review session reads). A checkout that does not read is github's to refuse.
+async function unreviewed($: Held, call: Record<string, unknown>): Promise<string | null> {
+  const dir = text(call['dir'])
+  const run = await $.process.run(['git', 'rev-list', `--max-count=${ANCESTORS}`, 'HEAD'], { ...(dir ? { cwd: dir } : {}), timeoutMs: ROW_RUN_MS }).catch(() => null)
+  const [head = '', ...earlier] = run?.exitCode === 0 ? run.stdout.split('\n').filter(Boolean) : []
+  if (head === '') return null
+  const repo = text(call['repo']) || await repositoryOf($, '', dir || await $.session.cwd())
+  if (repo === null) return null
+  const me = await $.session.id()
+  const records = `${await prRecordsRoot($, await configDir($))}/${repo.toLowerCase()}`
+  const posted = async (sha: string, results: readonly string[]): Promise<boolean> =>
+    (await reviewsIn($, `${records}/${sha}`)).some(r => r.pr === call['pr'] && r.session !== me && results.includes(r.result))
+  if (await posted(head, ['pass', 'fail'])) return null
+  for (const sha of earlier) if (await posted(sha, ['fail'])) return null
+  return `No review session has posted a verdict at ${head.slice(0, 7)} of ${repo}#${String(call['pr'])}, nor a fail at an earlier head of it: nothing written, no round counted. In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.`
+}
+
 // The record tool's answer as the tool's own: its text, an error when it refused or failed.
 function answerOf(written: unknown): { result: string; isError?: boolean } {
   const w = (typeof written === 'object' && written !== null ? written : {}) as { result?: unknown; deny?: unknown; isError?: unknown }
@@ -429,6 +451,10 @@ export function register(on: On<Held>): void {
       const repo = await repositoryOf($, '', call['dir'])
       if (repo === null) return { result: `the repository of ${call['dir']} is not known (no origin): give repo`, isError: true }
       call['repo'] = repo
+    }
+    if (orchestrator && 'result' in call) {
+      const refusal = await unreviewed($, call)
+      if (refusal !== null) return { result: refusal, isError: true }
     }
     const written = answerOf(await $.tool.call(call))
     if (written.isError !== true && 'plan' in call) {

@@ -32,6 +32,8 @@ function fake(over: Over = {}) {
     [`${STATE}/records/s-orch`, `${RECORD}\n`],
     [`${RECORD}.owner`, `${ORCH}\n`],
     [RECORD, over.rows ?? NAMING],
+    // Its pull request was reviewed at the checkout's head: an orchestrator's verdict answers that review.
+    [`${HOME}/.claude/pr-records/acme/app/${HEAD}/review.20261114T093000Z.s-rev.json`, JSON.stringify({ v: 1, repo: 'acme/app', pr: 12, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '', session: 's-rev', at: '2026-11-14T09:30:00Z' })],
   ])
   const logged: string[] = []
   const calls: Record<string, unknown>[] = []
@@ -39,13 +41,14 @@ function fake(over: Over = {}) {
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
     env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
-    session: { id: async () => 's-orch' },
+    session: { id: async () => 's-orch', cwd: async () => '/work/app' },
     clock: { sleep: async () => undefined },
     tool: { call: async (input: { tool: string } & Record<string, unknown>) => { calls.push(input); return over.answer ?? { result: WRITTEN } } },
     fs: {
       read: async (p: string) => { if (!files.has(p)) throw new Error(`ENOENT: ${p}`); return files.get(p)! },
       write: async (p: string, text: string) => { if (over.readOnly && p.includes('dispatch-record')) throw new Error('disk full'); files.set(p, text) },
       exists: async (p: string) => files.has(p),
+      list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false })),
       stat: async (p: string) => { if (!files.has(p)) throw new Error(`ENOENT: ${p}`); return { kind: 'file' as const, size: 1, mtimeMs: 1 } },
     },
     process: {
@@ -179,7 +182,7 @@ test('with no dir the checkout is the session\'s own cwd, and with neither the r
   const seen: (string | undefined)[] = []
   const fx = fake()
   const run = fx.dollar.process.run
-  fx.dollar.process.run = async (argv: readonly string[], init?: { cwd?: string }) => { if (argv[0] === 'git') seen.push(init?.cwd); return run(argv, init) }
+  fx.dollar.process.run = async (argv: readonly string[], init?: { cwd?: string }) => { if (argv[0] === 'git' && fx.calls.length > 0) seen.push(init?.cwd); return run(argv, init) }
   await handler()(fx.dollar, { ...bare, cwd: '/work/session' })
   expect(seen).toEqual(['/work/session'])
   expect(roundsOf(fx.files)).toEqual({ 1: 1, 2: 1 })
