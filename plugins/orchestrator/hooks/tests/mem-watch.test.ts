@@ -2,7 +2,7 @@
 // The memory watch's reading over a faked $: the machine's figures as each case sets them, the push the host sends or
 // not, the line the session takes now, later or never, and the processes a case lists, with what a signal does to each.
 import { expect, test } from 'claude-code/testing'
-import { MEM_TICK_MS, memTick, NOTHING_TOLD, type Memory } from '../mem-watch-tick.ts'
+import { MEM_TICK_MS, memTick, NOTHING_TOLD, register, type Memory } from '../mem-watch-tick.ts'
 import { lockRun, logLineOf } from './fakes.ts'
 import { hostOf } from '../../core/capture.ts'
 
@@ -362,15 +362,44 @@ test("the coordinator's line names the biggest processes and their session, at t
   for (const line of prompts) expect(line).toContain('80 node 2.0 GiB, session « Orch: Acme »')
 })
 
+// The session's row and its host record, idle since `restMs`.
+const atRest = (files: Map<string, string>, restMs: number) => {
+  files.set('/mod/store/sessions/s-me', JSON.stringify({ role: 'coordinator', name: 'Coord: x', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(), pid: '71' }))
+  files.set('/cfg/sessions/71.json', JSON.stringify({ sessionId: 's-me', status: 'idle', statusUpdatedAt: NOW - restMs }))
+}
+
+// What a module just loaded adds to the session's next prompt.
+const nextPrompt = async (dollar: unknown): Promise<readonly string[]> => {
+  const hooks = new Map<string, (...args: unknown[]) => Promise<{ context?: readonly string[] }>>()
+  register(((name: string, _match: unknown, hook: never) => { hooks.set(name, hook); return { catch: () => undefined } }) as never)
+  return (await hooks.get('prompt.submit')!(dollar, { text: 'go' }, async (e: unknown) => e)).context ?? []
+}
+
 // A coordinator at rest over an hour has lost its cache: the line waits for its next prompt, the push does not.
 test('a coordinator at rest over an hour is submitted nothing: the last state stands for its next prompt; under an hour it is woken', async () => {
   for (const [rest, submitted] of [[2 * 3600_000, 0], [600_000, 1]] as const) {
-    const { files, pushes, prompts, memory, readings } = world()
-    files.set('/mod/store/sessions/s-me', JSON.stringify({ role: 'coordinator', name: 'Coord: x', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(), pid: '71' }))
-    files.set('/cfg/sessions/71.json', JSON.stringify({ sessionId: 's-me', status: 'idle', statusUpdatedAt: NOW - rest }))
+    const { dollar, files, pushes, prompts, readings } = world()
+    atRest(files, rest)
     await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
     expect([pushes.length, prompts.length]).toEqual([1, submitted])
-    if (submitted === 0) expect(memory.held).toContain('memory critical')
-    else expect(memory.held).toBeNull()
+    const said = await nextPrompt(dollar)
+    expect(said).toHaveLength(1 - submitted)
+    if (submitted === 0) expect(said[0]).toContain('memory critical')
   }
+})
+
+test('a kept line outlives a reload of the module, said once; a calm reached since the reload takes its place', async () => {
+  const first = world()
+  atRest(first.files, 2 * 3600_000)
+  await first.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  expect((await nextPrompt(first.dollar)).join()).toContain('memory alert')
+  expect(await nextPrompt(first.dollar)).toEqual([])
+  const second = world()
+  atRest(second.files, 2 * 3600_000)
+  await second.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  second.memory.told = NOTHING_TOLD
+  await second.readings(3, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 0 }))
+  const said = await nextPrompt(second.dollar)
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('memory calm again')
 })

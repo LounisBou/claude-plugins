@@ -12,8 +12,8 @@ import { roleOf } from '../core/names.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, targetsText, type Probe, type State } from './mem-watch.ts'
-import { configDir, logLine, moduleDir, storeIo } from './module-io.ts'
-import { atRestPastCache, sessionNameOf } from './supervision.ts'
+import { configDir, logLine, moduleDir, storeIo, writeAtomic } from './module-io.ts'
+import { atRestPastCache, sessionKey, sessionNameOf } from './supervision.ts'
 
 /** About a minute; not 60 s exactly, the period of the module's other timers, which their tests pick by it. */
 export const MEM_TICK_MS = 59_000
@@ -34,7 +34,7 @@ export const NOTHING_TOLD: Told = { state: 'calm', at: 0, below: 0, pending: nul
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Machine = { push: Told; loggedAt: number; refusedSeen: string }
 /** `lines`: how many lines this session submitted, so a drop answered late knows whether a later line was said. */
-export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null; lines: number; coordinator: boolean; held?: string | null }
+export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null; lines: number; coordinator: boolean }
 
 /*
  * What is said of a reading in `seen`: a rise above the state last said at once, a fall once three readings of the
@@ -75,6 +75,16 @@ async function readMachineFile($: Held, path: string): Promise<Machine> {
   } catch {
     return { push: NOTHING_TOLD, loggedAt: 0, refusedSeen: '' }
   }
+}
+
+// The line kept for the coordinator's next prompt, in a file so a reload of the module does not lose it, with the state
+// it names; empty once said.
+async function keptPath($: Held): Promise<string> {
+  return `${await moduleDir($)}/store/mem-news/${sessionKey(await $.session.id())}`
+}
+
+async function readKept($: Held, path: string) {
+  return fieldsOf(await $.fs.read(path).then(text => JSON.parse(String(text)) as unknown).catch(() => null))
 }
 
 function probeOf($: Held, config: string, machine: string): Probe {
@@ -143,7 +153,9 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
     return { log, push, newRefusal, held, claimed: pushed.told }
   })
   if (machine.log) await logLine($, 'mem-watch', `level ${reading.level} swap ${gib(reading.swapBytes)} ${state}`)
-  const previous = memory.told
+  const kept = await keptPath($)
+  // A module just loaded has said nothing: it starts from the state of the line still kept, so what changed since is said.
+  const previous = memory.told === NOTHING_TOLD ? toldOf(await readKept($, kept)) : memory.told
   const own = decide(previous, state, now, false)
   memory.told = own.told
   // Named at every reading over a limit, not only one that is said: what is ended does not wait on a line being due.
@@ -180,8 +192,10 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   const line = `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`
   // A later state replaces the one kept: the state it names no longer holds.
   const rested = await atRestPastCache($, await $.session.id(), now)
-  memory.held = rested ? line : null
-  if (!rested) submitLine($, memory, previous, line)
+  // One that cannot be kept is submitted.
+  if (rested && await writeAtomic($, kept, JSON.stringify({ state, line })).then(() => true, () => false)) return
+  await writeAtomic($, kept, '').catch(err => logLine($, 'mem-watch', messageOf(err)))
+  submitLine($, memory, previous, line)
 }
 
 function arm($: Held, memory: Memory, sessionId: string): void {
@@ -217,11 +231,12 @@ export function register(on: On<Held>): void {
     await logLine($, 'mem-watch', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
-  on('prompt.submit', {}, async (_$, e, next) => {
-    const held = memory.held
-    if (!held) return next(e)
-    memory.held = null
-    return next({ ...e, context: [...(e.context ?? []), held] })
+  on('prompt.submit', {}, async ($, e, next) => {
+    const path = await keptPath($)
+    const line = (await readKept($, path))?.['line']
+    if (typeof line !== 'string') return next(e)
+    await writeAtomic($, path, '')
+    return next({ ...e, context: [...(e.context ?? []), line] })
   }).catch(async ($, e, next) => {
     await logLine($, 'mem-watch', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
