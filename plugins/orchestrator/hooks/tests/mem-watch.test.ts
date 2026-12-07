@@ -1,6 +1,6 @@
 // hooks/tests/mem-watch.test.ts
 // The memory watch's reading over a faked $: the machine's figures as each case sets them, the push the host sends or
-// not, and the line the session takes now, later or never.
+// not, the line the session takes now, later or never, and the processes a case lists, with what a signal does to each.
 import { expect, test } from 'claude-code/testing'
 import { MEM_TICK_MS, memTick, NOTHING_TOLD, type Memory } from '../mem-watch-tick.ts'
 import { lockRun, logLineOf } from './fakes.ts'
@@ -9,7 +9,14 @@ import { hostOf } from '../../core/capture.ts'
 const GIB = 1024 ** 3
 const NOW = Date.parse('2026-12-03T15:00:00Z')
 
+// A listed process: its size, its directory (unread when absent), and what it does of a signal: `gone` is listed but
+// ended before any signal reaches it, `deaf` outlives TERM, or KILL too.
+type Listed = { pid: number; ppid: number; mib: number; cwd?: string; gone?: boolean; deaf?: 'TERM' | 'KILL' }
+
 function world() {
+  // The processes a case lists (the three below when it lists none), the transcripts directories the host keeps, the
+  // signals sent, and the pid a child of the module reads as its parent's.
+  const table = { procs: null as Listed[] | null, kept: new Set<string>(['/cfg/projects/-h-dev-app']), signals: [] as string[], self: '70' }
   const files = new Map<string, string>([['/cfg/sessions/70.json', JSON.stringify({ name: 'Orch: Acme' })]])
   // What the machine reads now, and what the host does with a push and a prompt.
   const machine = { level: 1, swapGib: 0 }
@@ -19,7 +26,7 @@ function world() {
   const logs: string[] = []
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
-    env: { get: async (key: string) => ({ HOME: '/home', CLAUDE_CONFIG_DIR: '/cfg', ORCHESTRATOR_MODULE_DIR: '/mod' } as Record<string, string>)[key] },
+    env: { get: async (key: string) => ({ HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg', ORCHESTRATOR_MODULE_DIR: '/mod' } as Record<string, string>)[key] },
     session: { id: async () => 's-me' },
     clock: { sleep: async () => undefined, after: () => ({ cancel: () => undefined }) },
     tool: {
@@ -50,6 +57,22 @@ function world() {
         if (argv[0] === 'hostname') return ok('box\n')
         if (argv[0] === 'sysctl') return ok(`${machine.level}\ntotal = 20480,00M  used = ${(machine.swapGib * 1024).toFixed(2)}M  free = 0,00M\n${24 * GIB}\n`)
         // The kernel's name under `ucomm`; under any other column, the title a process gave itself, its arguments in it.
+        if (argv[0] === 'sh' && argv[2] === 'echo $PPID') return ok(`${table.self}\n`)
+        if (argv[0] === 'test') return { exitCode: table.kept.has(String(argv[2])) ? 0 : 1, stdout: '', stderr: '' }
+        if (argv[0] === 'kill') {
+          const [signal, pid] = [String(argv[1]).slice(1), Number(argv[2])]
+          table.signals.push(`${signal} ${pid}`)
+          const at = table.procs?.find(one => one.pid === pid && !one.gone)
+          if (at === undefined) return { exitCode: 1, stdout: '', stderr: 'No such process' }
+          if ((signal === 'TERM' && at.deaf === undefined) || (signal === 'KILL' && at.deaf !== 'KILL')) table.procs = table.procs!.filter(one => one !== at)
+          return ok()
+        }
+        if (table.procs !== null) {
+          if (argv[0] === 'ps') return ok(table.procs.map(one => `${one.pid} ${one.ppid} ${one.mib * 1024} node\n`).join(''))
+          if (argv[0] === 'top') return ok(`PID    MEM\n${table.procs.map(one => `${one.pid}  ${one.mib}M\n`).join('')}`)
+          const cwd = argv[0] === 'lsof' ? table.procs.find(one => String(one.pid) === argv[3])?.cwd : undefined
+          if (argv[0] === 'lsof') return cwd === undefined ? { exitCode: 1, stdout: '', stderr: '' } : ok(`p${argv[3]}\nn${cwd}\n`)
+        }
         if (argv[0] === 'ps') {
           return ok(String(argv[2]).endsWith('ucomm=') ? '  90     1 1048576 node\n  80    70 2097152 node\n  70     1  204800 hostcli\n'
             : '  90     1 1048576 npm exec --token=FAKESECRET tool\n  80    70 2097152 /usr/local/bin/node\n  70     1  204800 /opt/bin/hostcli\n')
@@ -71,8 +94,18 @@ function world() {
     }
   }
   const settle = () => new Promise(resolve => setTimeout(resolve, 5))
-  return { dollar, files, machine, host, pushes, prompts, logs, memory, readings, settle }
+  // Two readings a minute apart over the alert, the listed processes as `procs` gives them at 300 then at `then` MiB.
+  const grown = async (procs: (mib: number) => Listed[], then = 700, second = { level: 1, swapGib: 9 }) => {
+    table.procs = procs(300)
+    await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+    table.procs = procs(then)
+    await readings(1, NOW + MEM_TICK_MS, () => second)
+  }
+  return { dollar, files, machine, host, pushes, prompts, logs, memory, readings, settle, table, grown }
 }
+
+const HOST: Listed = { pid: 70, ppid: 1, mib: 200 }
+const ENDED = 'growing orphan of a session directory'
 
 test('the push goes out while the session is in a turn: the line waits on the host, the reading does not', async () => {
   const { host, pushes, prompts, readings } = world()
@@ -191,4 +224,104 @@ test('a calm again the host does not send is not tried again', async () => {
   await readings(40, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 0 }))
   expect(pushes).toHaveLength(2)
   expect(pushes[1]).toContain('memory calm again')
+})
+
+test('a growing orphan below a session directory is ended by TERM, and the log, the line and the push say it', async () => {
+  const { table, logs, pushes, prompts, grown } = world()
+  await grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/app/packages/web' }], 700, { level: 4, swapGib: 9 })
+  expect(table.signals).toEqual(['TERM 90', '0 90'])
+  expect(logs.filter(line => line.includes(ENDED)).map(line => line.split(' | ').pop())).toEqual([
+    `${ENDED}: 90 node 0.7 GiB (+0.4 GiB in a minute), in /h/dev/app/packages/web, below the session directory /h/dev/app, ended by TERM`,
+  ])
+  // The push names what was ended, then the biggest of what is left.
+  expect(pushes.at(-1)).toBe('box: memory critical, spawns, resumes and rotations refused, pressure 4 ≥ 4. Ended: node 0.7 GiB in …/web. Biggest: « Orch: Acme » 0.2 GiB')
+  expect(prompts.at(-1)).toContain('Growing orphans of a session directory: 90 node 0.7 GiB (+0.4 GiB in a minute), in /h/dev/app/packages/web')
+  // The first reading has nothing to measure a growth against: nothing was signalled at it.
+  expect(prompts[0]).not.toContain('Growing orphans')
+})
+
+test('an orphan ended at a reading that says nothing is ended all the same, with its line in the log', async () => {
+  const { table, logs, pushes, prompts, grown } = world()
+  await grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/app' }])
+  expect([pushes.length, prompts.length]).toEqual([1, 1])
+  expect(table.signals).toEqual(['TERM 90', '0 90'])
+  expect(logs.filter(line => line.includes(ENDED)).map(line => line.split(' | ').pop())).toEqual([`${ENDED}: 90 node 0.7 GiB (+0.4 GiB in a minute), in /h/dev/app, ended by TERM`])
+})
+
+test('an orphan that outlives TERM is sent KILL, and one that outlives both is said to have survived', async () => {
+  const { table, logs, pushes, grown } = world()
+  await grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/app', deaf: 'TERM' }, { pid: 91, ppid: 1, mib: mib + 1, cwd: '/h/dev/app', deaf: 'KILL' }], 700, { level: 4, swapGib: 9 })
+  expect(table.signals.filter(sent => sent.endsWith(' 90'))).toEqual(['TERM 90', '0 90', 'KILL 90', '0 90'])
+  expect(logs.filter(line => line.includes(ENDED)).map(line => line.split(', ').pop()).sort()).toEqual(['ended by KILL', 'survived TERM and KILL'])
+  expect(pushes.at(-1)).toContain('. Ended: node 0.7 GiB in …/app. ')
+})
+
+test('a growing process a session started, or that is a session, is never signalled', async () => {
+  const { table, files, logs, grown } = world()
+  // 91 carries a session's record without a name: an unnamed session is no orphan.
+  files.set('/cfg/sessions/91.json', JSON.stringify({ sessionId: 's-unnamed', status: 'busy' }))
+  await grown(mib => [HOST, { pid: 80, ppid: 70, mib, cwd: '/h/dev/app' }, { pid: 91, ppid: 1, mib, cwd: '/h/dev/app' }])
+  expect(table.signals).toEqual([])
+  expect(logs.some(line => line.includes(ENDED))).toBe(false)
+})
+
+test('a growing orphan outside every session directory, in the home itself or in an unread directory is never signalled', async () => {
+  const { table, grown } = world()
+  for (const kept of ['/cfg/projects/-h', '/cfg/projects/-work-app', '/cfg/projects/-']) table.kept.add(kept)
+  await grown(mib => [
+    HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/other/app' }, { pid: 91, ppid: 1, mib, cwd: '/h' }, { pid: 92, ppid: 1, mib, cwd: '/work/app' }, { pid: 93, ppid: 1, mib },
+  ])
+  expect(table.signals).toEqual([])
+})
+
+test('an orphan of a session directory that grew less than 256 MiB in the minute is never signalled', async () => {
+  const { table, grown } = world()
+  await grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/app' }], 555)
+  expect(table.signals).toEqual([])
+})
+
+test('nothing is signalled while memory is calm', async () => {
+  const { table, readings } = world()
+  table.procs = [HOST, { pid: 90, ppid: 1, mib: 300, cwd: '/h/dev/app' }]
+  await readings(1, NOW, () => ({ level: 1, swapGib: 2 }))
+  table.procs = [HOST, { pid: 90, ppid: 1, mib: 900, cwd: '/h/dev/app' }]
+  await readings(1, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 2 }))
+  expect(table.signals).toEqual([])
+})
+
+test('an orphan already gone when TERM is sent is claimed by no log line, no line and no push', async () => {
+  const { table, logs, pushes, prompts, grown } = world()
+  await grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/app', gone: true }], 700, { level: 4, swapGib: 9 })
+  expect(table.signals).toEqual(['TERM 90'])
+  expect(logs.some(line => line.includes(ENDED))).toBe(false)
+  expect(pushes.at(-1)).not.toContain('Ended')
+  expect(prompts.at(-1)).not.toContain('Growing orphans')
+})
+
+test('the module\'s own process and its ancestors are never signalled, and nothing is when its own process cannot be read', async () => {
+  const first = world()
+  first.files.delete('/cfg/sessions/70.json')
+  await first.grown(mib => [{ pid: 60, ppid: 1, mib, cwd: '/h/dev/app' }, { pid: 70, ppid: 60, mib: 200 }])
+  expect(first.table.signals).toEqual([])
+  expect(first.logs.some(line => line.includes(ENDED))).toBe(false)
+  // Its own process unread: no signal, and the log alone names what the rule designated, at a reading that is said.
+  const second = world()
+  second.table.self = ''
+  await second.grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/app/packages/web' }, { pid: 91, ppid: 1, mib: mib + 1, cwd: '/h/dev/app' }], 700, { level: 4, swapGib: 9 })
+  expect(second.table.signals).toEqual([])
+  expect(second.logs.filter(line => line.includes(ENDED)).map(line => line.split(' | ').pop())).toEqual([
+    `${ENDED}, not signalled: the module's own process could not be read: 90 node 0.7 GiB (+0.4 GiB in a minute), in /h/dev/app/packages/web, below the session directory /h/dev/app; 91 node 0.7 GiB (+0.4 GiB in a minute), in /h/dev/app`,
+  ])
+  expect(second.pushes.at(-1)).not.toContain('Ended')
+  expect(second.pushes.at(-1)).toContain('Biggest: /h/dev/app 0.7 GiB')
+  expect(second.prompts.at(-1)).not.toContain('Growing orphans')
+})
+
+test('a push that names three orphans ended holds in 200 characters, the last dropped whole when it does not fit', async () => {
+  const { pushes, grown } = world()
+  const cwd = (name: string) => `/h/dev/app/${name}-${'checkout'.repeat(3)}`
+  await grown(mib => [HOST, { pid: 90, ppid: 1, mib: mib + 2, cwd: cwd('a') }, { pid: 91, ppid: 1, mib: mib + 1, cwd: cwd('b') }, { pid: 92, ppid: 1, mib, cwd: cwd('c') }], 700, { level: 4, swapGib: 9 })
+  expect(pushes.at(-1)!.length).toBeLessThanOrEqual(200)
+  expect(pushes.at(-1)).toContain(`. Ended: node 0.7 GiB in …/a-${'checkout'.repeat(3)}, node 0.7 GiB in …/b-${'checkout'.repeat(3)}`)
+  expect(pushes.at(-1)).not.toContain('…/c-')
 })

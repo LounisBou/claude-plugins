@@ -8,7 +8,11 @@
 // Each line names the biggest processes and those that grew since the last reading by their executable, never its
 // arguments, each with the session that started it, else its working directory. The phone's push carries the machine,
 // the figure and its limit, and the two biggest by owner and size, within the 200 characters it shows.
-// The reading and the refusal, pure but for the probe they are given; the module's tick is mem-watch-tick.ts.
+// At each reading over a limit the watch also ends what nobody holds (seen the same day: two test runners left at
+// ppid 1 by their script's timeout, grown from 345 MB to 4.58 GB in five minutes): a process that grew by 256 MiB or
+// more in the minute, whose parent is 1, with no session's record on it, and whose working directory is a session's
+// or below one, is sent TERM, then KILL when it still lives five seconds later. The log, the line and the push say it.
+// The reading, the refusal and the ending, pure but for the probe they are given; the module's tick is mem-watch-tick.ts.
 import { hostRecordOf } from './session-name.ts'
 
 const GIB = 1024 ** 3
@@ -20,8 +24,15 @@ export type Limits = { alertLevel: number; refuseLevel: number; alertSwap: numbe
 export type State = 'calm' | 'alert' | 'refuse'
 /** A process, its size the memory it holds compressed or swapped included (top's MEM), else its resident size, in KiB. */
 export type Proc = { pid: number; ppid: number; kb: number; exe: string }
-/** One process named: its executable, its size, what it grew by, and who started it (a session) or where it runs. */
-export type Culprit = { pid: number; exe: string; kb: number; grew: number; session: string | null; dir: string | null }
+/*
+ * One process named: its executable, its size, what it grew by, and who started it (a session) or where it runs.
+ * `orphan`: its parent is 1 and no session's record, named or not, is on it.
+ */
+export type Culprit = { pid: number; exe: string; kb: number; grew: number; session: string | null; dir: string | null; orphan: boolean }
+/** A growing orphan the rule designates, and the session directory it runs in or below. */
+export type Target = { one: Culprit; under: string }
+/** An orphan the watch signalled: the signal that ended it, null when it outlived both. */
+export type Ended = Target & { by: 'TERM' | 'KILL' | null }
 /** What a reading needs of its process: a command's status and output, a file's text or null, and the machine's name. */
 export type Probe = {
   run: (argv: [string, ...string[]]) => Promise<{ code: number | null; stdout: string }>; read: (path: string) => Promise<string | null>; config: string; machine: string
@@ -106,13 +117,15 @@ export async function readProcs(probe: Probe): Promise<Proc[]> {
 }
 
 /** Who started the process: the session of its nearest host ancestor, else the directory it runs in. */
-async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<{ session: string | null; dir: string | null }> {
+async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<{ session: string | null; dir: string | null; orphan: boolean }> {
+  let hosted = false
   for (let at: Proc | undefined = proc, hops = 0; at !== undefined && at.pid > 1 && hops < 40; at = byPid.get(at.ppid), hops++) {
-    const name = hostRecordOf((await probe.read(`${probe.config}/sessions/${at.pid}.json`)) ?? '')?.name
-    if (name) return { session: name, dir: null }
+    const record = hostRecordOf((await probe.read(`${probe.config}/sessions/${at.pid}.json`)) ?? '')
+    hosted ||= record !== null
+    if (record?.name) return { session: record.name, dir: null, orphan: false }
   }
   const cwd = (await probe.run(['lsof', '-a', '-p', String(proc.pid), '-d', 'cwd', '-Fn']).catch(() => null))?.stdout.split('\n').find(line => line.startsWith('n'))?.slice(1)
-  return { session: null, dir: cwd ?? null }
+  return { session: null, dir: cwd ?? null, orphan: proc.ppid === 1 && !hosted }
 }
 
 /** The five biggest processes, and the three grown most since `before` (pid to KiB, 256 MiB or more), each named. */
@@ -123,6 +136,66 @@ export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<num
   const grown = before === null ? [] : procs.map(proc => ({ proc, grew: proc.kb - (before.get(proc.pid) ?? proc.kb) }))
     .filter(one => one.grew >= 256 * 1024).sort((a, b) => b.grew - a.grew).slice(0, 3)
   return { biggest: await Promise.all(biggest.map(proc => named(proc))), growing: await Promise.all(grown.map(one => named(one.proc, one.grew))) }
+}
+
+/*
+ * The session's working directory `dir` is or lies below, or null: the nearest of `dir` and its ancestors, strictly
+ * below the home, that the host keeps a transcripts directory for (`<config>/projects/<the path, each character that
+ * is no letter nor digit a dash>`), which outlives the session. A session opened in the home itself makes no
+ * directory a session's.
+ */
+export async function sessionDirOf(dir: string, home: string, probe: Probe): Promise<string | null> {
+  for (let at = dir; home !== '' && at.startsWith(`${home}/`); at = at.slice(0, at.lastIndexOf('/'))) {
+    const kept = await probe.run(['test', '-d', `${probe.config}/projects/${at.replace(/[^a-zA-Z0-9]/g, '-')}`]).catch(() => null)
+    if (kept?.code === 0) return at
+  }
+  return null
+}
+
+/** How long an orphan is given to end on TERM before KILL (a runner looping on microtasks never runs its handler), then to be gone after KILL. */
+const TERM_WAIT_MS = 5_000
+const KILL_WAIT_MS = 1_000
+
+/*
+ * Ends the orphans among `growing` that run in a session's working directory or below one: TERM, then KILL for one
+ * that still lives `TERM_WAIT_MS` later. Never a process with a session's record on it or above it (`orphan`), one
+ * whose directory was not read, nor this module's own process or an ancestor of it; none at all when its own process
+ * cannot be read, each designated one then given back in `unsent`, for the log to say the watch ended nothing. One
+ * that TERM does not reach is already gone, ended by another session's watch: it is left unsaid.
+ */
+export async function endOrphans(growing: readonly Culprit[], procs: readonly Proc[], home: string, wait: (ms: number) => Promise<void>, probe: Probe): Promise<{ ended: Ended[]; unsent: Target[] }> {
+  const targets: Target[] = []
+  for (const one of growing) {
+    const under = one.orphan && one.pid > 1 && one.dir !== null ? await sessionDirOf(one.dir, home, probe) : null
+    if (under !== null) targets.push({ one, under })
+  }
+  if (targets.length === 0) return { ended: [], unsent: [] }
+  const byPid = new Map(procs.map(proc => [proc.pid, proc]))
+  const self = Number((await probe.run(['sh', '-c', 'echo $PPID']).catch(() => null))?.stdout.trim() || NaN)
+  if (!Number.isInteger(self)) return { ended: [], unsent: targets }
+  const own = new Set([self])
+  for (let at = byPid.get(self), hops = 0; at !== undefined && hops < 40; at = byPid.get(at.ppid), hops++) own.add(at.pid)
+  const sent = (signal: string, pid: number): Promise<boolean> => probe.run(['kill', `-${signal}`, String(pid)]).then(done => done.code === 0, () => false)
+  const ended = await Promise.all(targets.filter(target => !own.has(target.one.pid)).map(async (target): Promise<Ended | null> => {
+    const pid = target.one.pid
+    if (!await sent('TERM', pid)) return null
+    await wait(TERM_WAIT_MS)
+    if (!await sent('0', pid) || !await sent('KILL', pid)) return { ...target, by: 'TERM' }
+    await wait(KILL_WAIT_MS)
+    return { ...target, by: await sent('0', pid) ? null : 'KILL' }
+  }))
+  return { ended: ended.filter(one => one !== null), unsent: [] }
+}
+
+/** The orphans designated, in the module's log: pid, executable, size, growth and directory, no argument. */
+export function targetsText(targets: readonly Target[]): string {
+  return targets.map(({ one, under }) => `${one.pid} ${one.exe} ${gib(one.kb * 1024)} (+${gib(one.grew * 1024)} in a minute), in ${one.dir}`
+    + `${under === one.dir ? '' : `, below the session directory ${under}`}`).join('; ')
+}
+
+/** The orphans signalled, in the module's log and a session's line: what `targetsText` says of each, and its outcome. */
+export function endedText(ended: readonly Ended[]): string {
+  return ended.map(one => `${targetsText([one])}, ${one.by === null ? 'survived TERM and KILL' : `ended by ${one.by}`}`).join('; ')
 }
 
 const ownerText = (one: Culprit): string => (one.session !== null ? `session « ${one.session} »` : `no session, in ${one.dir ?? 'an unread directory'}`)
@@ -147,11 +220,19 @@ export function triggerOf(reading: Reading, limits: Limits): string {
 export const PUSH_ROOM = 200
 
 /*
- * The phone's text: the machine, the state, the figure against its limit, then the two biggest by owner and size. What
- * does not fit is dropped whole, never cut: a directory shortened to its last name first, then the second culprit.
+ * The phone's text: the machine, the state, the figure against its limit, the orphans the watch ended by executable,
+ * size and directory's last name, then the two biggest left by owner and size. What does not fit is dropped whole,
+ * never cut: the last orphan ended first; of the biggest, a directory shortened to its last name first, then the
+ * second culprit.
  */
-export function pushText(head: string, reading: Reading, limits: Limits, biggest: readonly Culprit[], machine: string, prefix = ''): string {
-  const start = `${prefix}${machine}: ${head}, ${triggerOf(reading, limits)}`
+export function pushText(head: string, reading: Reading, limits: Limits, biggest: readonly Culprit[], machine: string, prefix = '', ended: readonly Ended[] = []): string {
+  const gone = ended.filter(one => one.by !== null).map(({ one }) => `${one.exe} ${gib(one.kb * 1024)} in …/${(one.dir ?? '').split('/').pop()}`)
+  biggest = biggest.filter(one => !ended.some(other => other.by !== null && other.one.pid === one.pid))
+  let start = `${prefix}${machine}: ${head}, ${triggerOf(reading, limits)}`
+  for (let n = gone.length; n > 0; n--) {
+    const text = `${start}. Ended: ${gone.slice(0, n).join(', ')}`
+    if (text.length <= PUSH_ROOM) { start = text; break }
+  }
   const owner = (one: Culprit, short: boolean): string =>
     one.session !== null ? `« ${one.session} »` : short ? `…/${(one.dir ?? one.exe).split('/').pop()}` : one.dir ?? one.exe
   const tries = [[2, false], [2, true], [1, false], [1, true]] as const
