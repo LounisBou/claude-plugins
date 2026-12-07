@@ -3448,6 +3448,9 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   }
   // A coordinator elsewhere reads the proposal and the row this machine left for its pull: nothing is sent.
   if (orchestrating) return null
+  // A turn end with no status line writes no wait of its own: until it is sent, the send before it dates nothing, and
+  // its delivery closes nothing (resting.ts).
+  if (!wait && before && !movedOn(held)) await writeWait($, sessionId, { ...clearedWait(before), relayed_at: null, name, pid })
   const to = await orchestratorOn($, tty, name, 'relay')
   if (!to) return `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
   /*
