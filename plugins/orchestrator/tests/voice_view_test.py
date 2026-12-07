@@ -12,12 +12,14 @@ import os
 import pty
 import queue
 import select
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(sys.argv.pop(1) if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "hooks"))
@@ -56,6 +58,42 @@ while True:
         elif byte in (21, 27):
             text, state, run = "", "idle", 0
     draw()
+'''
+
+FAULTY = r'''#!%(python)s
+# An engine that never shows its level bar: one screen, then another once a Space comes.
+import os, tty
+tty.setraw(0)
+def draw(screen):
+    os.write(1, ("\x1b[H\x1b[2J" + screen).encode())
+draw(%(screen)r)
+while True:
+    data = os.read(0, 1024)
+    if not data:
+        break
+    if b"\x15" in data:
+        draw(%(screen)r)
+    elif b" " in data:
+        draw(%(spaced)r)
+'''
+
+
+def boxed(text, below=""):
+    return "─" * 20 + "\r\n❯\xa0" + text + "\r\n" + "─" * 20 + below
+
+
+SILENT = r'''# A remote that takes the question and never says what its prompt holds afterwards.
+import os, sys, tty
+tty.setraw(0)
+log = open(sys.argv[1], "ab", buffering=0)
+os.write(1, b"\x1b]7771;ready\x07 remote")
+while True:
+    data = os.read(0, 4096)
+    if not data:
+        break
+    log.write(data)
+    if b"\x1b]7771;space\x07" in data:
+        os.write(1, b"\x1b]7771;start\x07")
 '''
 
 PANE = r'''# The remote's program: a prompt box as the CLI draws it, every byte read logged. Ctrl+G opens a
@@ -120,14 +158,19 @@ class Rules(unittest.TestCase):
 
     def test_a_paste_passes_whole_whatever_its_chunks(self):
         keys = self.keys()
-        for chunk in (b"\x1b[200~a", b" ", b"b\x1b[201~"):
-            self.assertEqual(keys.feed(chunk, 9.0), [("remote", chunk)])
+        later = 9.0 + vv.PAUSE + 0.1  # long enough after the paste's start for a typed Space to ask
+        for at, chunk in ((9.0, b"\x1b[200~a"), (later, b" "), (later, b"b\x1b[20")):
+            self.assertEqual(keys.feed(chunk, at), [("remote", chunk)])
+            self.assertTrue(keys.pasting)
+        self.assertEqual(keys.feed(b"1~", later), [("remote", b"1~")])
         self.assertFalse(keys.pasting)
+        self.assertEqual(keys.feed(b" ", 20.0), [("ask",)])
 
     def test_a_tap_stops_a_held_key_does_not(self):
         keys = self.keys()
         keys.feed(b" ", 1.0)
         keys.start_said(1.05)
+        keys.heard = True  # the engine records
         for at in (1.5, 1.53, 1.56):  # the starting key still held: its first repeat looks like a tap
             self.assertEqual(keys.feed(b" ", at), [])
         self.assertEqual(keys.tick(2.0), [])
@@ -162,6 +205,36 @@ class Rules(unittest.TestCase):
         self.assertEqual(vv.input_line(screen), ("one two", "three", True))
         self.assertEqual(vv.input_line("no prompt"), ("", "", False))
 
+    def test_a_menu_has_no_input_line(self):
+        menu = "❯ 1. Account with subscription\n  2. Console account"
+        for screen in ("Choose how to log in\n" + menu, "─" * 9 + "\n" + menu + "\n" + "─" * 9):
+            self.assertEqual(vv.input_line(screen), ("", "", False))
+
+    def test_keys_typed_before_anything_records_are_given_back(self):
+        keys = self.keys()
+        keys.feed(b" ", 1.0)
+        keys.start_said(1.0)
+        typed = (b"l", b"s", b" ", b"\r")
+        for at, key in zip((1.1, 1.2, 1.5, 1.6), typed):
+            self.assertEqual(keys.feed(key, at), [])
+        self.assertEqual(keys.tick(2.0), [], "that Space is one of them, no stop")
+        self.assertEqual(keys.done(3.0), [("remote", key) for key in typed])
+        keys.feed(b" ", 10.0)
+        keys.start_said(10.0)
+        keys.feed(b"x", 10.1)
+        self.assertEqual(keys.feed(b"\x1b", 10.2), [("cancel",), ("remote", b"x")], "given up on before it records")
+
+    def test_a_dictation_that_ends_as_it_is_tapped_leaves_no_stop_behind(self):
+        keys = self.keys()
+        keys.feed(b" ", 1.0)
+        keys.start_said(1.0)
+        keys.feed(b" ", 3.0)
+        keys.done(3.05)
+        self.assertEqual(keys.tick(3.0 + vv.REPEAT_GAP), [])
+
+    def test_an_engine_that_cannot_be_ended_ends_no_view(self):
+        vv.Engine({"dir": "/nonexistent", "tmux": "/nonexistent/tmux", "socket": "none"}).kill()
+
     def test_a_dictation_is_sent_as_the_cli_sends_it(self):
         self.assertTrue(vv.submits("un deux trois", "tap", False))
         self.assertFalse(vv.submits("un deux", "tap", False))
@@ -185,11 +258,17 @@ class Home:
             handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": SAID})
         os.chmod(engine, 0o755)
         TEMPORARY.append(self.dir)
+        # Stands in for this Mac's clipboard, which no test touches.
+        self.copied = os.path.join(self.dir, "copied")
+        copy = os.path.join(self.dir, "copy")
+        with open(copy, "w") as handle:
+            handle.write("#!/bin/sh\ncat > %s\n" % shlex.quote(self.copied))
+        os.chmod(copy, 0o755)
         self.socket = "vvengine-%d" % os.getpid()
         self.config = os.path.join(self.dir, "voice.json")
         with open(self.config, "w") as handle:
             json.dump({"version": 1, "tmux": shutil.which("tmux"), "cli": engine, "dir": self.dir + "/voice",
-                       "off": self.off, "socket": self.socket, "configDir": self.dir}, handle)
+                       "off": self.off, "socket": self.socket, "configDir": self.dir, "copy": copy}, handle)
         self.env = dict(os.environ, TERM="xterm-256color", TMUX_TMPDIR=self.dir)
         for name in ("TMUX", "TMUX_PANE"):
             self.env.pop(name, None)
@@ -254,17 +333,56 @@ class Failures(unittest.TestCase):
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertEqual(self.said(1.0), ("failed", 1, "busy in another view"))
 
+    def faulty(self, screen, spaced=None):
+        with open(self.home.dir + "/cli", "w", encoding="utf-8") as handle:
+            handle.write(FAULTY % {"python": sys.executable, "screen": screen, "spaced": spaced or screen})
+
+    def last(self, stop_after):
+        """The dictation's last word, its stop asked after `stop_after` seconds."""
+        events = queue.Queue()
+        dictation = vv.Dictation(self.engine, 1, lambda *event: events.put(event))
+        dictation.thread.join(stop_after)
+        dictation.end(cancel=False)
+        dictation.thread.join(15)
+        said = None
+        while not events.empty():
+            said = events.get()
+        return said
+
+    def runs(self):
+        return self.engine.tmux("has-session", "-t", "engine").returncode == 0
+
+    def test_a_menu_is_no_prompt(self):
+        self.faulty("Choose how to log in\r\n❯ 1. Account with subscription\r\n  2. Console account")
+        with mock.patch.object(vv, "READY_MAX", 1.0):
+            self.assertEqual(self.last(5), ("failed", 1, "the engine showed no prompt"))
+        self.assertFalse(self.runs(), "the engine is ended, to be started again")
+
+    def test_a_box_that_will_not_empty_is_never_dictated_into(self):
+        self.faulty(boxed("left over words"))
+        self.assertEqual(self.last(8), ("failed", 1, "the engine's line would not clear"))
+        self.assertFalse(self.runs(), "the engine is ended, to be started again")
+
+    def test_words_with_no_level_bar_were_never_said(self):
+        self.faulty(boxed(""), boxed("words never said"))
+        self.assertEqual(self.last(1.5), ("result", 1, ""))
+
+    def test_an_engine_that_does_not_record_is_said_with_its_own_line(self):
+        self.faulty(boxed("", "\r\n  microphone access denied"))
+        with mock.patch.object(vv, "LISTEN_MAX", 1.0, create=True):
+            self.assertEqual(self.last(5), ("failed", 1, "no recording: microphone access denied"))
+
 
 @unittest.skipUnless(shutil.which("tmux") and shutil.which("node"), "needs tmux and node")
-class View(unittest.TestCase):
-    """One view from end to end, its steps in order on one connection."""
+class Viewed(unittest.TestCase):
+    """A view on a terminal this test types on, its remote a tmux server of its own."""
 
     def setUp(self):
         self.home = Home()
         self.remote = "vvhome-%d" % os.getpid()
         self.log = os.path.join(self.home.dir, "pane.log")
-        pane = os.path.join(self.home.dir, "pane.py")
-        with open(pane, "w", encoding="utf-8") as handle:
+        self.pane = os.path.join(self.home.dir, "pane.py")
+        with open(self.pane, "w", encoding="utf-8") as handle:
             handle.write(PANE.replace("%%", "%"))
         open(self.log, "wb").close()
         line = subprocess.check_output(
@@ -273,14 +391,20 @@ class View(unittest.TestCase):
             text=True).strip()
         inner = line[len('zsh -lc "'):-1].replace('\\"', '"')
         self.home.tmux(self.remote, "-f", os.path.join(ROOT, "skills/iterm-agents/tmux/home.conf"), "new-session",
-                       "-d", "-s", "home", "-x", "80", "-y", "20", "%s %s %s" % (sys.executable, pane, self.log))
+                       "-d", "-s", "home", "-x", "80", "-y", "20", "%s %s %s" % (sys.executable, self.pane, self.log))
+        command = self.command(inner)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.execve(sys.executable, [sys.executable, os.path.join(ROOT, "hooks", "voice_view.py"), "run",
-                                       self.home.config, "sh", "-c", inner], self.home.env)
+            os.execve(command[0], command, self.home.env)
         self.seen = b""
         self.until(lambda: b"remote" in self.seen)
         self.pause(1.0)
+
+    def relayed(self, *argv):
+        return [sys.executable, os.path.join(ROOT, "hooks", "voice_view.py"), "run", self.home.config, *argv]
+
+    def command(self, inner):
+        return self.relayed("sh", "-c", inner)
 
     def tearDown(self):
         self.home.tmux(self.remote, "kill-server")
@@ -323,6 +447,67 @@ class View(unittest.TestCase):
         self.seen = b""
         self.type(b" ")
         self.until(lambda: "● REC".encode() in self.seen)
+
+    def kept(self):
+        """The text of a dictation the view was not given."""
+        self.until(lambda: os.path.exists(self.home.copied))
+        self.pause()
+        with open(self.home.copied, encoding="utf-8") as handle:
+            text = handle.read()
+        os.remove(self.home.copied)
+        self.assertIn(b"voice: not sent", self.seen)
+        return text
+
+
+class View(Viewed):
+    """One view from end to end."""
+
+    def another_view_opens_and_closes(self):
+        pid, fd = pty.fork()
+        if pid == 0:
+            command = self.relayed("sleep", "30")
+            os.execve(command[0], command, self.home.env)
+        self.pause(1.0)
+        os.kill(pid, 1)
+        end = time.time() + 5
+        while time.time() < end and select.select([fd], [], [], 0.1)[0]:
+            try:
+                os.read(fd, 65536)
+            except OSError:
+                break
+        os.waitpid(pid, 0)
+
+    def test_what_changed_during_a_dictation_is_given_neither_text_nor_enter(self):
+        self.dictate()
+        self.home.tmux(self.remote, "send-keys", "-t", "home:", "C-g")  # a question opens meanwhile
+        self.pause()
+        self.given()
+        self.type(b" ")
+        self.assertEqual(self.kept(), SAID)
+        self.assertEqual(self.given(), b"", "the question is given nothing")
+
+        self.home.tmux(self.remote, "send-keys", "-t", "home:", "C-g")
+        self.pause()
+        self.given()
+        self.dictate()
+        other = os.path.join(self.home.dir, "other.log")
+        open(other, "wb").close()
+        self.home.tmux(self.remote, "new-window", "-t", "home:", "%s %s %s" % (sys.executable, self.pane, other))
+        self.pause(1.0)
+        self.type(b" ")
+        self.assertEqual(self.kept(), SAID)
+        with open(other, "rb") as handle:
+            self.assertEqual((handle.read(), self.given()), (b"", b""), "another window, its prompt empty, is not it")
+
+    def test_a_dictation_that_fails_gives_the_keys_typed_meanwhile(self):
+        os.makedirs(self.home.dir + "/voice", exist_ok=True)
+        with open(self.home.dir + "/voice/dictation.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)  # the engine is another view's
+            self.type(b" ", 0.8)
+            for key in (b"l", b"s", b" ", b"-", b"a", b"\r"):
+                self.type(key)
+            self.pause(3.0)
+        self.assertEqual(self.given().replace(b"\x1b[13u", b"\r"), b"ls -a\r")
 
     def test_a_view(self):
         for key in (b"a", b"b", b" ", b"c"):
@@ -377,10 +562,63 @@ class View(unittest.TestCase):
         self.dictate()
         self.type(b"\x1b", 1.0)
         self.assertTrue(self.engine_runs())
+        self.another_view_opens_and_closes()
+        self.assertTrue(self.engine_runs(), "a view that is not the last leaves the engine")
         os.kill(self.pid, 1)  # the tab closed
         self.pause(3.0)
         os.waitpid(self.pid, 0)
         self.assertFalse(self.engine_runs(), "the last relayed view takes the engine with it")
+
+
+class RemoteAlone(Viewed):
+    """The view's remote relay (view-relay.ts) with this test in the place of this Mac's."""
+
+    def command(self, inner):
+        return ["/bin/sh", "-c", inner]
+
+    def say(self, data):
+        self.seen = b""
+        self.type(data, 1.0)
+        return [word for word in (b"start", b"empty", b"busy") if b"\x1b]7771;" + word + b"\x07" in self.seen]
+
+    def test_the_prompt_is_not_read_while_keys_are_still_on_their_way(self):
+        ask, check = b"\x1b]7771;space\x07", b"\x1b]7771;check\x07"
+        self.given()
+        self.assertEqual(self.say(check), [b"busy"], "no dictation was started")
+        self.assertEqual(self.say(ask), [b"start"])
+        self.assertEqual(self.say(check), [b"empty"])
+        self.assertEqual(self.say(ask), [b"start"])
+        self.assertEqual(self.say(b"x" + check), [b"busy"])
+        self.type(b"\x7f", 0.8)
+        self.given()
+        self.assertEqual(self.say(b"abc" + ask), [], "read in one piece with the keys before it")
+        self.assertEqual(self.given(), b"abc ")
+
+
+class Unanswered(Viewed):
+    """A remote that says no more once the recording is asked for."""
+
+    def command(self, inner):
+        program = os.path.join(self.home.dir, "silent.py")
+        with open(program, "w") as handle:
+            handle.write(SILENT)
+        return self.relayed(sys.executable, program, self.log)
+
+    def test_a_remote_that_does_not_answer_is_given_no_text(self):
+        check = b"\x1b]7771;check\x07"
+        self.dictate()
+        self.type(b" ")
+        self.assertEqual(self.kept(), SAID)
+        given = self.given()
+        self.assertEqual((b"\x1b[200~" in given, b"\r" in given), (False, False))
+        self.dictate()
+        self.type(b" ")
+        self.until(lambda: check in self.logged())
+        self.type(b"\x1b", vv.CHECK_MAX + 0.5)  # given up on while the answer is awaited
+        self.given()
+        self.type(b"z", 0.5)
+        self.assertEqual(self.given(), b"z")
+        self.assertFalse(os.path.exists(self.home.copied))
 
 
 if __name__ == "__main__":

@@ -3,15 +3,17 @@
   voice_view.py check <config>             exit 0 when a view may run behind the relay
   voice_view.py run <config> <command>...  the command (a view's ssh) in a terminal of its own
 
-Every byte passes both ways, with one exchange: a Space typed after a pause is sent to the view's
-remote relay (view-relay.ts) as a question. Where the remote prompt is empty it keeps the Space and
+Every byte passes both ways, with two questions to the view's remote relay (view-relay.ts). A Space
+typed after a pause is sent as the first: where the remote prompt is empty it keeps the Space and
 answers « start »; this Mac then records with a hidden CLI of the host of its own (one for every view,
-started at the first dictation, ended with the last relayed view) until the next Space, and pastes the
-text into the view. The remote receives text, never audio, and a « start » that no typed Space asked
-for is ignored. With no remote relay, or with the `off` file there, every byte passes.
+started at the first dictation, ended with the last relayed view) until the next Space. The second asks,
+with the text in hand, whether the same pane still shows an empty prompt: on « empty » the text is
+pasted into the view; on « busy », or no answer, it is copied to this Mac's clipboard instead and the
+title says so. The remote receives text, never audio, and a « start » that no typed Space asked for is
+ignored. With no remote relay, or with the `off` file there, every byte passes.
 
 <config> is JSON: version 1, tmux, cli (the host's), dir (this relay's own), off, socket (the engine's tmux
-server) and configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null).
+server), configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null) and, if not pbcopy, copy.
 """
 import errno
 import fcntl
@@ -31,6 +33,7 @@ import time
 import tty
 
 ASK = b"\x1b]7771;space\x07"
+CHECK = b"\x1b]7771;check\x07"
 SAID = re.compile(rb"\x1b\]7771;([a-z]+)\x07")
 TITLE = re.compile(rb"\x1b\][012];[^\x07\x1b]*(?:\x07|\x1b\\)")
 # The start of one of those two, cut at the end of a read.
@@ -50,7 +53,10 @@ PUMP = 0.03  # the engine's key held down: a Space this often
 SETTLE_MIN, SETTLE_STABLE, SETTLE_EMPTY, SETTLE_MAX = 0.35, 0.3, 1.5, 10.0
 IDLE_LIMIT, TOTAL_LIMIT = 60.0, 600.0  # as the CLI's tap mode: no new word, and in all
 READY_MAX = 40.0
-NOTICE = 3.0
+LISTEN_MAX = 6.0  # a ready engine that shows no level bar by then does not record
+CHECK_MAX = 3.0  # a remote that has not answered by then has said no
+CLEARS = 60  # a leftover of several lines goes a line at a time
+NOTICE, KEPT_NOTICE = 3.0, 10.0
 LEVELS = "▁▂▃▄▅▆▇█"
 SGR = re.compile(r"\x1b\[([0-9;:]*)m|\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 # What a session this relay was started from would hand its engine.
@@ -115,26 +121,34 @@ class Keys:
         self.armed_until = None
         self.stop_at = None
         self.pasting = False
+        self.paste_tail = b""
+        self.heard = False  # whether the engine was seen recording
         self.queued = []
 
     def feed(self, chunk, now):
         if REPORT.match(chunk):
             return [("remote", chunk)]
         if self.pasting or PASTE_START in chunk:
-            self.pasting = chunk.rfind(PASTE_END) <= chunk.rfind(PASTE_START)
+            seen = self.paste_tail + chunk  # the end marker may be cut between two reads
+            self.pasting = seen.rfind(PASTE_END) <= seen.rfind(PASTE_START)
+            self.paste_tail = seen[1 - len(PASTE_END):] if self.pasting else b""
             self.last_key = now
             return [("remote", chunk)]
         if self.state != "idle" and chunk in CANCEL:
+            kept = [] if self.heard else self.queued  # typed with nothing recording: still given
             self.state, self.stop_at, self.queued = "idle", None, []
-            return [("cancel",)]
+            return [("cancel",)] + [("remote", typed) for typed in kept]
         if self.state == "transcribing":
             self.queued.append(chunk)
             return []
         if self.state == "recording":
-            if chunk == b" ":
+            # A Space stops, unless other keys came before anything recorded: it is then one of them.
+            if chunk == b" " and (self.heard or not self.queued):
                 gap, self.last_space = now - self.last_space, now
                 # A tap stops, unless a repeat follows at once: then the key is only held.
                 self.stop_at = now + REPEAT_GAP if gap >= REPEAT_GAP else None
+            elif not self.heard:  # until the engine records, a key is given once the dictation is over
+                self.queued.append(chunk)
             return []
         quiet, self.last_key = now - self.last_key >= PAUSE, now
         if chunk != b" ":
@@ -149,7 +163,7 @@ class Keys:
         armed, self.armed_until = self.armed_until, None
         if self.state != "idle" or armed is None or now > armed:
             return []
-        self.state, self.stop_at = "recording", None
+        self.state, self.stop_at, self.heard = "recording", None, False
         return [("start",)]
 
     def stop(self):
@@ -161,7 +175,7 @@ class Keys:
 
     def done(self, now):
         """The dictation is over: what was typed meanwhile, as typed."""
-        self.state, queued, self.queued = "idle", self.queued, []
+        self.state, self.stop_at, queued, self.queued = "idle", None, self.queued, []
         self.last_key = now
         return [action for chunk in queued for action in self.feed(chunk, now)]
 
@@ -194,17 +208,25 @@ class Output:
 
 # -------------------------------------------------------------------- the engine
 
-def input_line(screen):
-    """(text, dimmed text, whether the level bar shows) of the prompt of `capture-pane -p -e`."""
+def input_box(screen):
+    """The input box of `capture-pane -p -e`, drawn between two rules: (its lines, the lines below it,
+    plain), or None. A menu's « ❯ » is no input box."""
     lines = screen.split("\n")
-    starts = [i for i, line in enumerate(lines) if SGR.sub("", line).lstrip().startswith("❯")]
-    if not starts:
-        return "", "", False
+    shown = [SGR.sub("", line) for line in lines]
+    for top in range(len(lines) - 1, 0, -1):
+        if shown[top].startswith("❯\xa0") and shown[top - 1].startswith("─"):
+            for bottom in range(top + 1, len(lines)):
+                if shown[bottom].startswith("─"):
+                    return lines[top:bottom], shown[bottom + 1:]
+            return None
+    return None
+
+
+def input_line(screen):
+    """(text, dimmed text, whether the level bar shows) of the input box of `capture-pane -p -e`."""
+    box = input_box(screen)
     texts, dims, level = [], [], False
-    for k, line in enumerate(lines[starts[-1]:]):
-        shown = SGR.sub("", line).strip()
-        if k and (not shown or shown.startswith("─")):
-            break
+    for k, line in enumerate(box[0] if box else []):
         text, dim = split_dim(line)
         if k == 0:
             text = text.lstrip()[1:]
@@ -214,6 +236,13 @@ def input_line(screen):
         texts.append(text)
         dims.append(dim)
     return " ".join(t for t in texts if t), " ".join(d for d in dims if d), level
+
+
+def under_box(screen):
+    """What the engine says under its box (all it shows, with no box): where it names a failure."""
+    box = input_box(screen)
+    words = " ".join(box[1] if box else SGR.sub("", screen).split("\n")).split()
+    return " ".join(words)[:80] or "it says nothing"
 
 
 def split_dim(line):
@@ -270,7 +299,7 @@ class Engine:
                 "--settings", json.dumps(settings)]
 
     def ensure(self, stop):
-        """Whether the engine shows its prompt, started if it is not running."""
+        """Whether the engine shows its input box, started if it is not running."""
         if self.tmux("has-session", "-t", "engine").returncode != 0:
             os.makedirs(self.home, exist_ok=True)
             line = " ".join(shlex.quote(word) for word in self.command())
@@ -278,29 +307,44 @@ class Engine:
             self.tmux("set-option", "-t", "engine", "window-size", "manual")
         end = time.monotonic() + READY_MAX
         while time.monotonic() < end and not stop.is_set():
-            screen = SGR.sub("", self.capture())
-            if "trust this folder" in screen.lower():
+            screen = self.capture()
+            if "trust this folder" in SGR.sub("", screen).lower():
                 self.tmux("send-keys", "-t", "engine", "Enter")  # the engine's own empty directory
-            elif any(line.lstrip().startswith("❯") for line in screen.split("\n")):
+            elif input_box(screen):
                 return True
             time.sleep(0.2)
         return False
 
     def kill(self):
-        self.tmux("kill-server")
+        try:
+            self.tmux("kill-server")
+        except (OSError, subprocess.SubprocessError):  # a view never ends for its engine
+            pass
+
+    def clear(self):
+        """Empties the engine's box and returns the hint it then shows. A box that will not empty ends
+        the engine: what it holds is none of this dictation's."""
+        for _ in range(CLEARS):
+            self.tmux("send-keys", "-t", "engine", "C-u")  # to the start of one line only
+            time.sleep(0.05)
+            screen = self.capture()
+            typed, hint, level = input_line(screen)
+            if input_box(screen) and not typed and not level:
+                return hint
+        self.kill()
+        raise RuntimeError("the engine's line would not clear")
 
     def dictate(self, stop, cancel, post):
-        """Records while `stop` is not set, then returns the text, or None when cancelled."""
+        """Records while `stop` is not set, then returns the text ("" when nothing was recorded), or
+        None when cancelled."""
         if not self.ensure(stop):
             if cancel.is_set():
                 return None
             if stop.is_set():
                 return ""
+            self.kill()
             raise RuntimeError("the engine showed no prompt")
-        self.tmux("send-keys", "-t", "engine", "C-u")
-        time.sleep(0.05)
-        typed, hint, _ = input_line(self.capture())
-        placeholder = "" if typed else hint
+        placeholder = self.clear()
         keys = subprocess.Popen([self.config["tmux"], "-L", self.config["socket"], "-C", "attach", "-t", "engine"],
                                 env=self.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
@@ -313,10 +357,13 @@ class Engine:
                 now = time.monotonic()
                 if now >= look:
                     look = now + (0.5 if listening else 0.15)
-                    text, dim, level = input_line(self.capture())
+                    screen = self.capture()
+                    text, dim, level = input_line(screen)
                     if level and not listening:
                         listening = True
                         post("listening")
+                    if not listening and now - started > LISTEN_MAX:
+                        raise RuntimeError("no recording: " + under_box(screen))
                     if (text, dim) != heard:
                         heard, changed = (text, dim), now
                     if not limited and (now - changed > IDLE_LIMIT or now - started > TOTAL_LIMIT):
@@ -332,7 +379,8 @@ class Engine:
             time.sleep(0.15)
             self.tmux("send-keys", "-t", "engine", "C-u")
             return None
-        text = self.settle(placeholder, cancel)
+        # With no level bar ever seen, what the box holds was never said.
+        text = self.settle(placeholder, cancel) if listening else ""
         self.tmux("send-keys", "-t", "engine", "C-u")
         return None if cancel.is_set() else text
 
@@ -443,6 +491,7 @@ def run(config, argv):
 
     keys = Keys(may_ask)
     current = None  # the dictation whose events count
+    pending = None  # (text, until when): dictated, the remote's word on its prompt awaited
     number = 0
     titled = False
     notice_until = None
@@ -454,6 +503,7 @@ def run(config, argv):
             to_term.extend(b"\x1b[22;0t")
             output.title = None
             titled = True
+        label = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", label)  # an engine's words end no title
         to_term.extend(b"\x1b]0;" + label.encode() + b"\x07")
 
     def untitle():
@@ -463,13 +513,41 @@ def run(config, argv):
             to_term.extend(b"\x1b[23;0t" + (output.title or b""))
             titled = False
 
-    def notice(label):
+    def notice(label, seconds=NOTICE):
         nonlocal notice_until
         title("voice: " + label)
-        notice_until = time.monotonic() + NOTICE
+        notice_until = time.monotonic() + seconds
+
+    def keep(text):
+        """Text the view is not given stays at hand: on this Mac's clipboard, or else in a file."""
+        try:
+            subprocess.run([config.get("copy", "/usr/bin/pbcopy")], input=text.encode(), check=True, timeout=5,
+                           env=dict(os.environ, LC_ALL="en_US.UTF-8"), capture_output=True)
+            return "not sent, copied (Cmd+V)"
+        except (OSError, subprocess.SubprocessError):
+            pass
+        path = os.path.join(config["dir"], "not-sent.txt")
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as err:
+            return "not sent, and not kept: %s" % err.strerror
+        return "not sent, kept in " + path
+
+    def give(empty):
+        """The text into the view where its prompt is still the empty one it started on, else kept."""
+        nonlocal pending
+        text, pending = pending[0], None
+        untitle()
+        if empty:
+            enter = b"\r" if submits(text, settings["mode"], settings["auto"]) else b""
+            to_child.extend(PASTE_START + text.encode() + PASTE_END + enter)
+        else:
+            notice(keep(text), KEPT_NOTICE)
+        apply(keys.done(time.monotonic()))
 
     def apply(actions):
-        nonlocal current, number, notice_until
+        nonlocal current, number, notice_until, pending
         for action in actions:
             if action[0] == "remote":
                 to_child.extend(action[1])
@@ -484,15 +562,16 @@ def run(config, argv):
                 title("voice: transcribing…")
                 current.end(cancel=False)
             else:
-                current.end(cancel=True)
-                current = None
+                if current is not None:
+                    current.end(cancel=True)
+                current = pending = None
                 untitle()
 
     reading = child_open = True
     try:
         while child_open or to_term:
             now = time.monotonic()
-            waits = [at for at in (keys.stop_at, notice_until, cut_until) if at is not None]
+            waits = [at for at in (keys.stop_at, notice_until, cut_until, pending[1] if pending else None) if at is not None]
             readable = ([master] if child_open else []) + ([0] if reading else []) + [wake_read]
             writable = ([1] if to_term else []) + ([master] if to_child else [])
             ready, writing, _ = select.select(readable, writable, [], max(0.0, min(waits) - now) if waits else None)
@@ -505,6 +584,8 @@ def run(config, argv):
                 if data == b"":
                     child_open = False
                     untitle()  # a link lost while recording leaves no « REC » behind
+                    if pending is not None:
+                        give(False)
                     to_term.extend(output.flush())
                 elif data:
                     shown, said = output.feed(data, titled)
@@ -515,6 +596,8 @@ def run(config, argv):
                             remote_relay = True
                         elif word == "start":
                             apply(keys.start_said(now))
+                        elif word in ("empty", "busy") and pending is not None:
+                            give(word == "empty")
             if 0 in ready:
                 try:
                     data = os.read(0, 65536)
@@ -537,22 +620,25 @@ def run(config, argv):
                     elif current is None or which != current.number:
                         continue
                     elif kind == "listening":
+                        keys.heard = True
                         title("● REC (Space: stop, Esc: cancel)")
                     elif kind == "limit":
                         if keys.state == "recording":
                             apply(keys.stop())
+                    elif kind == "result" and value:
+                        current, pending = None, (value, now + CHECK_MAX)
+                        to_child.extend(CHECK)
                     else:
                         current = None
                         untitle()
                         if kind == "failed":
                             notice(value)
-                        elif value:
-                            enter = b"\r" if submits(value, settings["mode"], settings["auto"]) else b""
-                            to_child.extend(PASTE_START + value.encode() + PASTE_END + enter)
                         elif value is not None:
                             notice("nothing heard")
                         apply(keys.done(now))
             apply(keys.tick(now))
+            if pending is not None and now >= pending[1]:
+                give(False)
             if notice_until is not None and now >= notice_until:
                 untitle()
             if cut_until is not None and now >= cut_until:
@@ -576,6 +662,8 @@ def run(config, argv):
         if current is not None:
             current.end(cancel=True)
             current.thread.join(2)
+        if pending is not None:
+            keep(pending[0])
         try:
             termios.tcsetattr(0, termios.TCSADRAIN, saved)
         except termios.error:

@@ -23,10 +23,13 @@
 // terminal hangs up, its client is hung up and so detached. Without a terminal on its input, or without
 // python3, the view runs tmux alone (remote-view.ts).
 //
-// The relay also answers the one question of this Mac's voice relay (voice_view.py): a Space it marks is
+// The relay also answers the two questions of this Mac's voice relay (voice_view.py). A Space it marks is
 // kept, and « start » answered, only where the pane the view shows has an empty prompt box (the cursor in
-// its first column of text, a rule above and below, nothing typed). Any other pane is given the Space. It
-// says « ready » as it starts, which is what lets that relay mark a Space at all.
+// its first column of text, a rule above and below, nothing typed). Any other pane is given the Space.
+// Before the dictated text, « empty » is answered only where that same pane still has an empty prompt box,
+// else « busy ». Neither reads a prompt while keys read before the question are still on their way to
+// tmux: the Space is given, the text refused. It says « ready » as it starts, which is what lets that
+// relay mark a Space at all.
 //
 // No backtick and no dollar followed by a brace below: this is a template literal read as raw text.
 export const VIEW_RELAY = String.raw`import os, sys, pty, select, signal, fcntl, termios, tty, time, re, errno, subprocess
@@ -48,6 +51,8 @@ CLASSES = (
 )
 HALF = re.compile(rb'\x1b(?:\[(?:[?>][0-9;]*\$?|2(?:0(?:0)?)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?|\](?:7(?:7(?:7(?:1(?:;[a-z]*)?)?)?)?)?)')
 ASK = b'\x1b]7771;space\x07'
+CHECK = b'\x1b]7771;check\x07'
+started = None  # the pane 'start' was answered for
 STYLE = re.compile(r'\x1b\[([0-9;:]*)m')
 PASTE = b'\x1b[200~'
 PASTE_END = b'\x1b[201~'
@@ -102,26 +107,28 @@ def typed(row):
 
 
 def blank_prompt():
+    # The pane the view shows, where its prompt box is empty; else None.
     try:
         session = argv[argv.index('-t') + 1].split(':')[0] + ':'
         tmux = [argv[0], '-u', '-L', argv[argv.index('-L') + 1]]
-        read = subprocess.run(tmux + ['display-message', '-p', '-t', session, '#{pane_in_mode} #{cursor_x} #{cursor_y}', ';',
+        read = subprocess.run(tmux + ['display-message', '-p', '-t', session, '#{pane_id} #{pane_in_mode} #{cursor_x} #{cursor_y}', ';',
                                       'capture-pane', '-p', '-e', '-t', session],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=2, check=True).stdout
         head, *rows = read.decode('utf-8', 'replace').split('\n')
-        mode, x, y = head.split()
+        pane, mode, x, y = head.split()
         y = int(y)
         if mode != '0' or x != '2' or y < 1:
-            return False
+            return None
         above, row, below = (STYLE.sub('', line) for line in rows[y - 1:y + 2])
-        return (above.startswith('\u2500') and below.startswith('\u2500') and row.startswith('\u276f\xa0')
-                and not typed(rows[y]).replace('\u276f', '').strip())
+        empty = (above.startswith('\u2500') and below.startswith('\u2500') and row.startswith('\u276f\xa0')
+                 and not typed(rows[y]).replace('\u276f', '').strip())
+        return pane if empty else None
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return False
+        return None
 
 
 def filtered(data):
-    global pasting, ptail
+    global pasting, ptail, started
     out = bytearray()
     i = 0
     while True:
@@ -147,11 +154,20 @@ def filtered(data):
             pasting = True
             continue
         if data.startswith(ASK, j):
-            if blank_prompt():
+            # Keys not yet given to tmux are not on its screen: the line they make cannot be read.
+            pane = None if out or to_child else blank_prompt()
+            if pane:
+                started = pane
                 to_term.extend(b'\x1b]7771;start\x07')
             else:
                 out += b' '
             i = j + len(ASK)
+            continue
+        if data.startswith(CHECK, j):
+            same = started is not None and not out and not to_child and blank_prompt() == started
+            to_term.extend(b'\x1b]7771;empty\x07' if same else b'\x1b]7771;busy\x07')
+            started = None
+            i = j + len(CHECK)
             continue
         for k, (_, answer) in enumerate(CLASSES):
             m = answer.match(data, j)
