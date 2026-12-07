@@ -32,7 +32,7 @@ import { moduleDirUnder } from '../../../core/roots.ts'
 import { firstRepository, makeEvent, remoteUrlsArgv, type Event } from '../../../hooks/collect.ts'
 import { planArchive } from './lib/archive.ts'
 import { apiCalls, callFields, callTotals, END_SLACK_AFTER_MS, lastTurn } from './lib/cache.ts'
-import { failingNotice, runAuto } from './lib/auto.ts'
+import { clearFailing, failingNotice, runAuto } from './lib/auto.ts'
 import { baseName, errors } from './lib/errors.ts'
 import { exportExclusive, logsRepo, machineName, type Git, type GitResult } from './lib/export.ts'
 import { parseOptions, report, type Check, type Gh } from './lib/report.ts'
@@ -330,9 +330,12 @@ export function run(args: readonly string[], deps: Deps): number {
       return findings.length === 0 ? 0 : 1
     }
     case 'export': {
-      const result = operands.includes('--auto')
-        ? runAuto({ ...exportOptions(), now: deps.now, foreground: operands.includes('--foreground'), detach: () => deps.detach(config) })
-        : exportExclusive(exportOptions(), { waitMs: deps.exportWaitMs })
+      const options = exportOptions()
+      const auto = operands.includes('--auto')
+      const result = auto
+        ? runAuto({ ...options, now: deps.now, foreground: operands.includes('--foreground'), detach: () => deps.detach(config) })
+        : exportExclusive(options, { waitMs: deps.exportWaitMs })
+      if (!auto && result.code === 0 && options.repo !== undefined) clearFailing(stateDir)
       for (const line of result.lines) deps.out(line)
       return result.code
     }
@@ -379,7 +382,7 @@ function outcome(result: SpawnSyncReturns<string>, timeoutMs: number): GitResult
   return { status: status ?? 1, stdout: stdout ?? '', stderr: [why, stderr].filter(Boolean).join('\n') }
 }
 
-/** git under a deadline, never prompting for a credential. */
+/** git under a deadline, never prompting for a credential, git-credential-manager included. */
 export const realGit = (args: readonly string[], cwd?: string, timeoutMs = GIT_TIMEOUT_MS): GitResult => {
   const result = spawnSync('git', [...args], {
     cwd,
@@ -387,7 +390,7 @@ export const realGit = (args: readonly string[], cwd?: string, timeoutMs = GIT_T
     timeout: timeoutMs,
     // The listing of a large archive passes the 1 MiB Node reads by default.
     maxBuffer: Infinity,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: '0' },
   })
   return outcome(result, timeoutMs)
 }

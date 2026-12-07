@@ -81,17 +81,24 @@ function entriesOf(dir: string): { name: string; kind: 'file' | 'dir' | 'other' 
 }
 
 /**
- * The non-blank lines of a file; none when it does not exist, `undefined` when it exists and cannot
- * be read or is a link (a link may lead out of the state directory): a reader that guards
- * something treats that as unknown, never as empty.
+ * The non-blank lines of a file, none when it does not exist or is a directory (it holds no line);
+ * when it exists and cannot be read or is a link (a link may lead out of the state directory), why:
+ * the error's code, or `link`. A reader that guards something treats that as unknown, never as empty.
  */
-function readLines(path: string): string[] | undefined {
+function readLines(path: string): string[] | string {
   try {
-    if (lstatSync(path).isSymbolicLink()) return undefined
+    if (lstatSync(path).isSymbolicLink()) return 'link'
     return readFileSync(path, 'utf8').split('\n').filter(line => line.trim() !== '')
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : undefined
+    const { code = 'unreadable' } = error as NodeJS.ErrnoException
+    return code === 'ENOENT' || code === 'EISDIR' ? [] : code
   }
+}
+
+/** The lines of a file whose reader guards nothing: none when it cannot be read. */
+function linesOf(path: string): string[] {
+  const lines = readLines(path)
+  return Array.isArray(lines) ? lines : []
 }
 
 interface Row {
@@ -106,14 +113,14 @@ interface Rows {
   readonly rows: Row[]
   /** The lines that are no JSON: one may be an open row, so what they say counts as an open row's text. */
   readonly broken: string[]
-  /** The record exists and cannot be read: what it holds is unknown. */
-  readonly unreadable: boolean
+  /** Why a record that exists cannot be read: what it holds is then unknown. */
+  readonly unreadable?: string
 }
 
 /** The rows of a record: the lines that carry an `id` and a `state`; the pull request ledger's lines are none. */
 function rowsOf(path: string): Rows {
   const lines = readLines(path)
-  if (lines === undefined) return { rows: [], broken: [], unreadable: true }
+  if (!Array.isArray(lines)) return { rows: [], broken: [], unreadable: lines }
   const rows: Row[] = []
   const broken: string[] = []
   for (const line of lines) {
@@ -128,7 +135,7 @@ function rowsOf(path: string): Rows {
       broken.push(line)
     }
   }
-  return { rows, broken, unreadable: false }
+  return { rows, broken }
 }
 
 /** Whether `haystack` names `needle` as a whole file name, not inside a longer one. */
@@ -146,7 +153,7 @@ const stemOf = (name: string): string => name.replace(/\.md$/, '')
 function recordPaths(moduleDir: string, projects: readonly string[]): Set<string> {
   const paths = new Set(projects.map(project => join(moduleDir, BRIEFS_DIR, project, RECORD_FILE)))
   for (const entry of entriesOf(join(moduleDir, RECORDS_DIR))) {
-    if (entry.kind === 'file') for (const path of readLines(join(moduleDir, RECORDS_DIR, entry.name)) ?? []) paths.add(path.trim())
+    if (entry.kind === 'file') for (const path of linesOf(join(moduleDir, RECORDS_DIR, entry.name))) paths.add(path.trim())
   }
   return paths
 }
@@ -236,7 +243,7 @@ function briefItems(moduleDir: string, project: string, machine: string, now: nu
 function ledgerItems(moduleDir: string, project: string, machine: string, current: string, items: ArchiveItem[]): void {
   const source = archiveOf(join(moduleDir, BRIEFS_DIR, project, RECORD_FILE))
   const months = new Map<string, string[]>()
-  for (const line of readLines(source) ?? []) {
+  for (const line of linesOf(source)) {
     try {
       const archived = Date.parse(text(record(JSON.parse(line))['archived']) ?? '')
       if (!Number.isFinite(archived) || monthOf(archived) >= current) continue
@@ -295,12 +302,12 @@ export function planArchive(options: { readonly moduleDir: string; readonly mach
   const notes: string[] = []
   const projects = entriesOf(join(moduleDir, BRIEFS_DIR)).filter(entry => entry.kind === 'dir').map(entry => entry.name)
   const records = [...recordPaths(moduleDir, projects)].map(path => ({ path, ...rowsOf(path) }))
-  const unreadable = records.filter(each => each.unreadable)
+  const unreadable = records.filter(each => each.unreadable !== undefined)
   const recordsText = records.flatMap(each => [...each.rows.filter(row => !row.closed).map(row => row.line), ...each.broken]).join('\n')
   let kept = 0
   if (unreadable.length > 0) {
     // A record that cannot be read may hold an open row that names a file: no brief, report or review is taken.
-    notes.push(`export: ${unreadable.length} dispatch record(s) cannot be read, no brief, report or review archived`)
+    notes.push(`export: ${unreadable.length} dispatch record(s) cannot be read, no brief, report or review archived: ${unreadable.map(each => `${each.path} (${each.unreadable})`).join(', ')}`)
   }
   for (const project of projects) {
     if (unreadable.length > 0) kept += countFiles(join(moduleDir, BRIEFS_DIR, project))

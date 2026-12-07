@@ -332,6 +332,19 @@ test('a plain export waits its turn behind a running one, and exits 1 saying so 
   })
 })
 
+test('an export by command that succeeds ends the automatic export\'s failing state, the day still due', () => {
+  harness((config, deps, setStdin) => {
+    setStdin(`${end}\n`)
+    run(['append', '--config', config], deps)
+    const logs = withLogs(config, deps)
+    const state = { exported_day: null, attempted_at: Date.parse('2026-11-13T20:30:00Z'), unset_noticed: false }
+    const auto = join(config, 'telemetry', 'auto.json')
+    writeFileSync(auto, `${JSON.stringify({ ...state, failing: { since: state.attempted_at, attempts: 2, reason: 'export failed at push' } })}\n`)
+    assert.equal(run(['export', '--config', config], { ...deps, env: logs.env }), 0)
+    assert.deepEqual(JSON.parse(readFileSync(auto, 'utf8')), state)
+  })
+})
+
 test('report: the week\'s report is printed, an option it does not know refused', () => {
   harness((config, deps) => {
     assert.equal(run(['report', '--config', config, '--week', '2026-11-08', '--tool', 'acme/tool'], { ...deps, gh: () => ({ status: 1, stdout: '', stderr: 'offline' }) }), 0)
@@ -366,6 +379,11 @@ test('gh and the repository of a directory, read for real: a failure is a status
 test('git and gh cut at their deadline say they timed out, not a mute exit 1', () => {
   assert.deepEqual(realGit(['-c', 'alias.hang=!sleep 5', 'hang'], undefined, 200), { status: 1, stdout: '', stderr: 'timed out after 0.2 s' })
   assert.equal(realGh(['--version'], 1).stderr, 'timed out after 0.001 s')
+})
+
+test('git tells git-credential-manager never to wait for a person', () => {
+  // A helper that waits for someone unless it is told not to.
+  assert.equal(realGit(['-c', 'alias.ask=!test "$GCM_INTERACTIVE" = 0 || sleep 5', 'ask'], undefined, 2000).status, 0)
 })
 
 test('git: an output past 1 MiB is read whole, as the listing of a large archive is', () => {

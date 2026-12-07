@@ -76,6 +76,11 @@ function change(stateDir: string, edit: (state: AutoState) => AutoState): void {
   update(statePath(stateDir), current => `${JSON.stringify(edit(parseState(current)))}\n`)
 }
 
+/** An export run by command finished: nothing is failing any more. The day's automatic export stays due. */
+export function clearFailing(stateDir: string): void {
+  if (readAuto(stateDir).failing !== undefined) change(stateDir, ({ failing, ...state }) => state)
+}
+
 /** Whether an automatic export is due at `now`: the day is not the one exported, and the last try is old enough. */
 export function isDue(state: AutoState, now: number): boolean {
   return state.exported_day !== dayOf(now) && (state.attempted_at === null || now - state.attempted_at >= RETRY_MS)
