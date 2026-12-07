@@ -408,8 +408,8 @@ test('the unanswered delivery of a worker closed on it still holds the successor
 const GONE = { session: 's-gone', agent: 'Agent: gone', orchestration: 'Orch: belt', unanswered: '2026-11-30T17:00:00.000Z', head: 'b'.repeat(40), at: '2026-11-30T17:00:10.000Z' }
 const MARKED = (mark: object = {}) => ({ [`${STORE}/closed-delivered/s-gone`]: JSON.stringify({ ...GONE, ...mark }) })
 // The machine's pull request file, read at `at`, holding one pull request at a head.
-const prFile = (state: string, sha: string, at = '2026-11-30T18:00:00.000Z', unread: string[] = []) => ({ [`${DATA}/prs.json`]: JSON.stringify({ v: 1, at, tried: at, viewer: 'me', repos: ['acme/app'], unread,
-  prs: [{ repo: 'acme/app', pr: 7, state, draft: false, head: 'b7', sha, author: 'me', createdAt: null, labels: [], mergeable: null, fork: null }] }) })
+const prFile = (state: string, sha: string, at = '2026-11-30T18:00:00.000Z', unread: string[] = [], labels: string[] = []) => ({ [`${DATA}/prs.json`]: JSON.stringify({ v: 1, at, tried: at, viewer: 'me', repos: ['acme/app'], unread,
+  prs: [{ repo: 'acme/app', pr: 7, state, draft: false, head: 'b7', sha, author: 'me', createdAt: null, labels, mergeable: null, fork: null }] }) })
 
 test('a delivery of a closed worker that is answered, another orchestration\'s, or of a session running again holds nothing', async () => {
   for (const mark of [{ unanswered: null }, { orchestration: 'Orch: other' }]) {
@@ -429,6 +429,13 @@ test('the hold of a closed worker ends with a verdict on its head, or once its p
   // Its row renamed to a fresh worker: the verdict on the head counts all the same.
   const verdict = { id: 1, state: 'open', label: 'a row', agent: 'Agent: fresh', review: { verdict: { head: GONE.head.slice(0, 7), result: 'fail', words: 'x', at: '2026-11-30T18:00:00Z' } } }
   expect(await held(prFile('OPEN', GONE.head), [verdict])).toBe(false)
+})
+
+// In the light lane no verdict is ever due: the gate's Ready is what judges the delivery.
+test('the hold of a closed worker ends once its pull request is Ready at the head delivered', async () => {
+  const held = async (labels: string[]) => !(await call(world({ agents: [], files: { ...MARKED(), ...prFile('OPEN', GONE.head, undefined, [], labels) } }).dollar)).ran
+  expect(await held(['Not Ready'])).toBe(true)
+  expect(await held(['Ready'])).toBe(false)
 })
 
 // A delivery with no pull request of its own, from a checkout at an open one's head: no verdict is ever recorded for it.
