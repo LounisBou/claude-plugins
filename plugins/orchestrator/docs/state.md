@@ -34,6 +34,7 @@ Python launcher.
 |---|---|---|---|
 | `store/sessions/<id>` | module | the session's own hooks (measure, usage); any reader removes a dead row | one writer, one rename |
 | `store/gates/<id>`, `store/successors/<id>`, `store/watched/<id>`, `store/reloads/<id>` | module | the session's own hooks (`reloads`: the last reload its module asked the host for, read by the module that follows it and by the status line, the repository's `../../../docs/contracts.md`, « Reload record ») | one writer, one rename |
+| `store/copies/<id>` | module | the session's own hooks, at its start, a reload's too: the directory of the module's copy it runs, so that a replaced copy's beats decide no reload (`guards.ts`) | one writer, one rename |
 | `store/rested/<id>` | module | the orchestrators' and the coordinator's hooks: the instant the launched session `<id>`'s rest began and who it was acted for (an orchestrator's session, else `operator`) (`resting.ts`) | under `<id>.lock`, one rename; removed with the session's row |
 | `store/held-deliveries/<orchestration>` | module | the hooks of the session holding the orchestration: the delivery reports and close lines not told yet, a JSON list, each removed once its prompt is taken (`delivered.ts`) | under its `.lock`, one rename |
 | `store/closed-delivered/<id>` | module | the orchestrator's hooks, before the close of the session `<id>` on its delivery, removed when the close fails and by that session when it is resumed (`closed-delivery.ts`) | under `<id>.lock`, one rename |
