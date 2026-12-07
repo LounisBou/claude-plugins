@@ -46,7 +46,7 @@ interface Script {
   gateUnverified?: string[]
   /** The contexts `gh pr checks --json name` lists on the head, one per line (none: `reg` gives a count). */
   names?: string
-  /** What each poll of the checks reads, `name:bucket` entries separated by commas; the last repeated (none: `buckets`). */
+  /** What each poll of the checks reads, `name:bucket[:completedAt]` entries separated by commas; the last repeated (none: `buckets`). */
   polls?: string[]
   /** The exit code of each `gh pr checks --json name,bucket` read (default 0). */
   pollExit?: number
@@ -129,7 +129,7 @@ function fake(script: Script): Deps & { readonly calls: string[]; readonly gates
           const answer = nth('polls', script.polls) ?? script.buckets ?? ''
           if (script.pollFails !== undefined) return failed(script.pollFails)
           if (script.pollRaw !== undefined) return ok(script.pollRaw)
-          return { status: script.pollExit ?? 0, stdout: JSON.stringify(answer.split(/[\n,]/).filter(Boolean).map(entry => { const [name = '', bucket = ''] = entry.split(':'); return { name, bucket } })), stderr: '' }
+          return { status: script.pollExit ?? 0, stdout: JSON.stringify(answer.split(/[\n,]/).filter(Boolean).map(entry => { const [name = '', bucket = '', ...at] = entry.split(':'); return { name, bucket, ...(at.length > 0 ? { completedAt: at.join(':') } : {}) } })), stderr: '' }
         }
         const reg = nth('reg', script.reg) ?? '0'
         if (reg === 'none') return failed("no checks reported on the 'feat' branch\n")
@@ -542,7 +542,7 @@ test('a draft: a red of guards alone settles, and its green needs a check behind
   const draft = `OPEN ${HA} draft`
   const deps = fake({ view: [draft], reg: ['2'], watchCodes: [1], failing: 'wip', guard: '', buckets: 'build:pass\nwip:fail', dependents: 'build\n' })
   assert.equal((await watch(options(), deps)).line, `green acme/thing#7 ${HA} ${GATE}`)
-  assert.ok(deps.calls.includes('gh pr checks 7 --watch --interval 1'))
+  assert.ok(deps.calls.includes('gh pr checks 7 --json name,bucket,completedAt'))
   assert.equal(await said({ view: [draft], reg: ['2'], watchCodes: [1], failing: 'wip', buckets: 'secrets:pass\nwip:fail', dependents: '' }), `no-checks acme/thing#7 ${HA} skipped=0|2`)
   assert.equal(await said({ view: [draft], reg: ['2'], watchCodes: [1], failing: 'wip', guard: 'tests\n' }), `red acme/thing#7 ${HA} tests|1`)
   assert.equal(await said({ view: [draft], reg: ['2'], watchCodes: [1] }), `green acme/thing#7 ${HA} ${GATE}|0`)
@@ -551,6 +551,30 @@ test('a draft: a red of guards alone settles, and its green needs a check behind
   const named = fake({ view: [draft], reg: ['2'], failing: 'wip', guard: 'tests\n' })
   await watch(options(['7', '--repo', 'acme/x']), named).catch(() => undefined)
   assert.ok(named.calls.includes('node /plugin/draft-guard.ts acme/x 7'))
+})
+
+// torrent-mate#1057 (2026-12-07): GitHub left a finished job in_progress; gh reads it pending, its completedAt set.
+// A check not completed has Go's zero time there.
+test('a pending check is waited for only while it has no completion date, a draft\'s too', async () => {
+  const stuck = 'changes:pending:2026-12-07T10:41:28Z'
+  const going = (name: string): string => `${name}:pending:0001-01-01T00:00:00Z`
+  for (const view of [`OPEN ${HA}`, `OPEN ${HA} draft`]) {
+    const reads = async (...polls: string[]): Promise<number> => {
+      const deps = fake({ view: [view], reg: ['2'], buckets: 'changes:pass', polls })
+      assert.equal((await watch(options(), deps)).line, `green acme/thing#7 ${HA} ${GATE}`)
+      return deps.calls.filter(call => call.includes('name,bucket')).length
+    }
+    assert.equal(await reads(going('changes'), stuck, 'changes:pass'), 2, `${view}: the dated job is over`)
+    assert.equal(await reads(`${stuck},${going('lint')}`, 'changes:pass'), 2, `${view}: another check is going`)
+    assert.equal(await reads(`${going('changes')},${going('lint')}`, going('lint'), 'lint:pass'), 3, `${view}: a re-run`)
+  }
+  // A failure beside a check going: a draft's wait goes on until that one is done (its guard fails on
+  // purpose), any other's stops there.
+  for (const [view, expected] of [[`OPEN ${HA} draft`, 3], [`OPEN ${HA}`, 1]] as const) {
+    const deps = fake({ view: [view], reg: ['2'], buckets: 'build:pass', polls: [`wip:fail,${going('build')}`, `wip:fail,${going('build')}`, 'wip:fail,build:pass'] })
+    await watch(options(), deps)
+    assert.equal(deps.calls.filter(call => call.includes('name,bucket')).length, expected, view)
+  }
 })
 
 test('auto-merge: the merge is waited for, bounded, and followed', async () => {

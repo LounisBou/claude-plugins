@@ -162,8 +162,10 @@ export function logPath(options: Options, base: boolean): string {
 /** The exit code `gh pr checks` gives while a check is pending (its help: "Checks pending"). */
 const PENDING_EXIT = 8
 
-/** The checks of a `gh pr checks --json name[,bucket]` answer; undefined when it is no such list. */
-export function listed(json: string): { readonly name: string; readonly bucket?: string }[] | undefined {
+interface Listed { readonly name: string; readonly bucket?: string; readonly completedAt?: string }
+
+/** The checks of a `gh pr checks --json name[,bucket,completedAt]` answer; undefined when it is no such list. */
+export function listed(json: string): Listed[] | undefined {
   let entries: unknown
   try {
     entries = JSON.parse(json)
@@ -171,13 +173,20 @@ export function listed(json: string): { readonly name: string; readonly bucket?:
     return undefined
   }
   if (!Array.isArray(entries)) return undefined
-  const checks: { readonly name: string; readonly bucket?: string }[] = []
+  const checks: Listed[] = []
   for (const entry of entries) {
     if (typeof entry?.name !== 'string') return undefined
-    checks.push(typeof entry.bucket === 'string' ? { name: entry.name, bucket: entry.bucket } : { name: entry.name })
+    const { name, bucket, completedAt } = entry
+    checks.push({ name, ...(typeof bucket === 'string' ? { bucket } : {}), ...(typeof completedAt === 'string' ? { completedAt } : {}) })
   }
   return checks
 }
+
+/*
+ * A check to wait for: pending, with no completion date (gh prints Go's zero time, year 1, as a commit status has).
+ * GitHub may leave a finished job in_progress for good, dated (torrent-mate#1057): gh reads it pending.
+ */
+const going = (check: Listed): boolean => check.bucket === 'pending' && (!check.completedAt || check.completedAt.startsWith('0001-'))
 
 /**
  * The checks registered on a head, from `gh pr checks --json name`: the readiness statuses the
@@ -280,17 +289,12 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
     || (ci.result !== 'SUCCESS' && ci.result !== 'NONE' && (ci.running > 0 || ci.unverified))
 
   /*
-   * The wait on the checks. A draft's is `gh pr checks --watch`, which only waits: its exit code
-   * decides nothing, the gate's reading does. Any other pull request's is this loop, not
-   * `--fail-fast`: that flag returns at once on a failed `readiness/*` status, and cannot be told to
-   * skip one, so the checks are read each interval, the readiness contexts left out, and the wait
-   * ends at the first real failure or once no real check is pending.
+   * The wait on the checks, not `gh pr checks --watch`: it cannot be told to skip a `readiness/*`
+   * status, nor a job left pending for good. The checks are read each interval, the readiness
+   * contexts left out, and the wait ends once no real check is going, or, off a draft (whose guard
+   * fails on purpose), at the first real failure. It only waits: the gate's reading decides.
    */
   const checksWatch = async (draft: boolean, append: boolean): Promise<void> => {
-    if (draft) {
-      await gh(['pr', 'checks', pr, '--watch', '--interval', interval], { log: { path: log, append } })
-      return
-    }
     if (!append) {
       try {
         closeSync(openLog(log, false))
@@ -299,15 +303,15 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
       }
     }
     for (;;) {
-      const ran = await gh(['pr', 'checks', pr, '--json', 'name,bucket'], { stderr: 'pipe' })
+      const ran = await gh(['pr', 'checks', pr, '--json', 'name,bucket,completedAt'], { stderr: 'pipe' })
       if (firstLine(ran.stderr).includes('no checks reported')) return
       // `gh pr checks` exits 8 while a check is pending (its list is printed all the same): that is an answer.
       if (ran.status !== 0 && ran.status !== PENDING_EXIT) throw fail('gh pr checks', ran)
       const checks = listed(chomp(ran.stdout))
       if (checks === undefined) throw unread(who, 'gh pr checks failed: an answer that is no list of checks')
       const real = checks.filter(check => !check.name.startsWith(FORGE.prefix))
-      if (real.some(check => check.bucket === 'fail')) return
-      if (!real.some(check => check.bucket === 'pending')) return
+      if (!draft && real.some(check => check.bucket === 'fail')) return
+      if (!real.some(going)) return
       await deps.sleep(Number(interval))
     }
   }
