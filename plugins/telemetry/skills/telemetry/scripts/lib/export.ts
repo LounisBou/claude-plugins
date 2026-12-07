@@ -323,8 +323,8 @@ interface Copied {
   readonly exported: ReadonlySet<string>
   /** The sessions whose transcript file is here. */
   readonly offered: ReadonlySet<string>
-  /** Transcripts written to the clone. */
-  readonly written: number
+  /** The transcripts written to the clone, by path. */
+  readonly written: readonly string[]
   /** The stamp of each exported session's file. */
   readonly stamps: ReadonlyMap<string, Stamp>
   /** What to say of the transcripts left out, for the result. */
@@ -345,7 +345,7 @@ function copyTranscripts(options: ExportOptions, clone: string, sessions: Readon
   const offered = new Set<string>()
   const stamps = new Map<string, Stamp>()
   const notes: string[] = []
-  let written = 0
+  const written: string[] = []
   let taken = 0
   let waiting = 0
   let waitingBytes = 0
@@ -420,7 +420,7 @@ function copyTranscripts(options: ExportOptions, clone: string, sessions: Readon
     }
     exported.add(session)
     stamps.set(session, stamp)
-    written++
+    written.push(path)
   }
   if (excluded > 0) notes.push(`export: ${excluded} transcript(s) listed in ${EXCLUDED_FILE} left on this machine`)
   if (old > 0) notes.push(`export: ${old} transcript(s) last written over ${MAX_TRANSCRIPT_AGE_DAYS} days ago left out`)
@@ -589,6 +589,48 @@ function archiveLines(scanned: Scanned, removal: Removal): string[] {
   return [`export: archive: ${scanned.items.length} file(s) exported, ${removal.removed} removed from this machine, ${scanned.kept + removal.copied + removal.stays.length} kept`, ...scanned.notes, ...removal.stays]
 }
 
+/**
+ * Limits what the clone checks out, and so what it downloads (a partial clone fetches a file's content
+ * to check it out), to what the export reads or removes and this machine's own files, bar its
+ * transcripts, which it only writes. A clone made whole is limited the same way. The patterns are
+ * written by hand: git 2.34 has no `sparse-checkout set --no-cone`.
+ */
+function limitCheckout(git: Git, clone: string, machine: string): GitResult {
+  const own = `/${MACHINES_DIR}/${machine}/`
+  const patterns = [own, `!${own}transcripts/`, `/${INDEX_DIR}/README.md`, `/${INDEX_DIR}/schema.json`, `/${INDEX_DIR}/schema/`, `/${INDEX_DIR}/${machine}/`, `/${PROJECTS_DIR}/*/${machine}/`, `/*/*/${machine}/`]
+  mkdirSync(join(clone, '.git', 'info'), { recursive: true })
+  writeFileSync(join(clone, '.git', 'info', 'sparse-checkout'), `${patterns.join('\n')}\n`)
+  const sparse = git(['config', 'core.sparseCheckout', 'true'], clone)
+  return sparse.status !== 0 ? sparse : git(['config', 'core.sparseCheckoutCone', 'false'], clone)
+}
+
+/** The most paths one git command is given: a command line has a bounded length (1 MB on macOS). */
+const PATHS_PER_COMMAND = 300
+
+/** Runs git with `args` over `paths`, a batch at a time: every output joined, or the first command that failed. */
+function inBatches(git: Git, clone: string, args: readonly string[], paths: readonly string[]): GitResult {
+  let stdout = ''
+  for (let at = 0; at < paths.length; at += PATHS_PER_COMMAND) {
+    const result = git([...args, '--', ...paths.slice(at, at + PATHS_PER_COMMAND)], clone)
+    if (result.status !== 0) return result
+    stdout += result.stdout
+  }
+  return { status: 0, stdout, stderr: '' }
+}
+
+/** The files of `written` the clone's index does not hold as they are on disk, or the git command that could not say. */
+function notStaged(git: Git, clone: string, written: readonly string[]): readonly string[] | GitResult {
+  const hashed = inBatches(git, clone, ['hash-object'], written)
+  if (hashed.status !== 0) return hashed
+  // NUL-separated: git quotes a name with a non-ASCII character otherwise.
+  const listed = inBatches(git, clone, ['ls-files', '--stage', '-z'], written)
+  if (listed.status !== 0) return listed
+  const staged = new Map(listed.stdout.split('\0').map(entry => [entry.slice(entry.indexOf('\t') + 1), entry.split(' ')[1]]))
+  const ids = hashed.stdout.split('\n')
+  // macOS: git records a decomposed file name composed.
+  return written.filter((path, i) => (staged.get(path) ?? staged.get(path.normalize())) !== ids[i])
+}
+
 /** Exports the store; answers the lines to print and the exit code. */
 export function exportStore(options: ExportOptions): ExportResult {
   const { stateDir, secrets, repo, machine } = options
@@ -625,14 +667,17 @@ export function exportStore(options: ExportOptions): ExportResult {
     code: 1,
   })
   if (!existsSync(join(clone, '.git'))) {
-    const cloned = git(['clone', '--quiet', repo, clone])
+    // Without the files' contents: the checkout below asks for those it needs, not the other machines'.
+    const cloned = git(['clone', '--quiet', '--filter=blob:none', '--no-checkout', repo, clone])
     if (cloned.status !== 0) return fail('clone', cloned)
   } else {
     // A clone made for an earlier value of the variable pushes to the repository named now.
     const pointed = git(['remote', 'set-url', 'origin', repo], clone)
     if (pointed.status !== 0) return fail('remote set-url', pointed)
   }
-  const fetched = git(['fetch', '--quiet', 'origin'], clone)
+  const limited = limitCheckout(git, clone, machine)
+  if (limited.status !== 0) return fail('config', limited)
+  const fetched = git(['fetch', '--quiet', '--filter=blob:none', 'origin'], clone)
   if (fetched.status !== 0) return fail('fetch', fetched)
   if (git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], clone).status === 0) {
     const reset = git(['checkout', '--quiet', '-B', 'main', 'origin/main'], clone)
@@ -649,7 +694,7 @@ export function exportStore(options: ExportOptions): ExportResult {
   const stamped = readStamps(stateDir)
   const copied = copyTranscripts(options, clone, planned.sessions, stamped, held)
   if (typeof copied === 'string') return { lines: [copied], code: 1 }
-  const counted = `${days.length} day file(s)${copied.written > 0 ? ` and ${copied.written} transcript(s)` : ''}${scanned.items.length > 0 ? `, ${scanned.items.length} archived file(s)` : ''}`
+  const counted = `${days.length} day file(s)${copied.written.length > 0 ? ` and ${copied.written.length} transcript(s)` : ''}${scanned.items.length > 0 ? `, ${scanned.items.length} archived file(s)` : ''}`
   let index = planned.files
   if (copied.exported.size < copied.offered.size) {
     // A manifest points at the transcript the repository holds, never at one that was skipped.
@@ -661,9 +706,17 @@ export function exportStore(options: ExportOptions): ExportResult {
   if (days.length > 0) writeIndex(clone, machine, index)
   scanned = writeArchive(clone, scanned)
   const projects = [...new Set(scanned.items.map(item => item.rel.split('/')[0] ?? ''))]
+  // A transcript the repository holds is marked checked out: git 2.34 leaves its rewrite out unsaid otherwise.
+  const marked = inBatches(git, clone, ['update-index', '--no-skip-worktree'], copied.written.filter(path => held.has(path)))
+  if (marked.status !== 0) return fail('update-index', marked)
   // Forced: an ignore rule of the clone or the machine matching a day file would leave it out unsaid.
-  const added = git(['add', '--force', '--', ...[join(MACHINES_DIR, machine), INDEX_DIR, ...projects].filter(path => existsSync(join(clone, path)))], clone)
+  // Sparse: the transcripts are outside the checkout.
+  const added = git(['add', '--sparse', '--force', '--', ...[join(MACHINES_DIR, machine), INDEX_DIR, ...projects].filter(path => existsSync(join(clone, path)))], clone)
   if (added.status !== 0) return fail('add', added)
+  // What is counted as pushed, and what leaves this machine, is what the commit holds.
+  const missed = notStaged(git, clone, [...copied.written, ...scanned.items.map(item => item.rel)])
+  if ('status' in missed) return fail('index check', missed)
+  if (missed.length > 0) return { lines: [`export failed at add: ${missed.length} file(s) written to the clone are not in its index, nothing pushed`], code: 1 }
   if (git(['diff', '--cached', '--quiet'], clone).status !== 0) {
     const committed = git(['commit', '--quiet', '-m', `chore(telemetry): ${machine}, ${counted} up to ${days[days.length - 1]?.slice(0, 10) ?? ''}`], clone)
     if (committed.status !== 0) return fail('commit', committed)
@@ -674,7 +727,11 @@ export function exportStore(options: ExportOptions): ExportResult {
   }
   // HEAD now holds a commit main lacks: the new files, or a former export's commit whose push was refused.
   const sent = git(['push', '--quiet', 'origin', 'HEAD:refs/heads/main'], clone)
-  if (sent.status !== 0) return fail('push', sent)
+  if (sent.status !== 0) {
+    // A partial clone cannot copy the former repository's history to one that holds none of it.
+    const emptied = git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], clone).status === 0 && git(['ls-remote', '--exit-code', 'origin', 'refs/heads/main'], clone).status === 2
+    return fail(emptied ? 'push (the repository has no main and this clone lacks history: delete telemetry/export)' : 'push', sent)
+  }
   writeStamps(stateDir, new Map([...stamped, ...copied.stamps]))
   const gone = removeArchived(options, git, clone, scanned.items, machine)
   return { lines: [`export: ${counted} of ${machine} pushed to the logs repository`, ...masked, ...copied.notes, ...archiveLines(scanned, gone)], code: 0 }

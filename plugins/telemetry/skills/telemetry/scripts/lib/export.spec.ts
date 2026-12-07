@@ -106,6 +106,42 @@ test('a reused clone pushes to the repository named now', () => {
   })
 })
 
+test('a machine\'s first export brings back no content of another machine\'s transcripts, and leaves its files as they were', () => {
+  scratch((root, remote) => {
+    // A local path ignores a partial clone's filter: the repository is named by URL and honours it, as GitHub does.
+    assert.equal(git(['config', 'uploadpack.allowFilter', 'true'], remote).status, 0)
+    const run = (machine: string) => {
+      const state = join(root, machine)
+      const transcript = join(root, `${machine}.jsonl`)
+      writeFileSync(transcript, `{"type":"user","message":"of ${machine}"}\n`)
+      append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
+      return exportStore({ stateDir: state, secrets: new Map(), repo: `file://${remote}`, machine, git, transcript: () => transcript })
+    }
+    const at = (path: string): string => git(['rev-parse', `main:${path}`], remote).stdout.trim()
+    assert.equal(run('other').code, 0)
+    const theirs = at('machines/other')
+    assert.deepEqual(run('box'), { lines: ['export: 1 day file(s) and 1 transcript(s) of box pushed to the logs repository'], code: 0 })
+    const missing = git(['rev-list', '--objects', '--all', '--missing=print'], join(root, 'box', 'export')).stdout.split('\n')
+    assert.ok(missing.includes(`?${at(`machines/other/transcripts/${S}.jsonl`)}`), 'the other machine\'s transcript was downloaded')
+    assert.equal(at('machines/other'), theirs)
+  })
+})
+
+test('more files than one command line holds are checked against the index in batches; git failing to check says why', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
+    // 700 archived files, about 120,000 characters of paths, against a command line held to 100,000.
+    const items = Array.from({ length: 700 }, (_, i) => ({ rel: `demo/2026-10/box/round/${'q'.repeat(140)}-${i}.json`, source: join(root, 'absent'), body: Buffer.from(`{"i":${i}}\n`), stays: true as const }))
+    const bounded: Git = (args, cwd) => (args.join(' ').length > 100_000 ? { status: 1, stdout: '', stderr: 'spawnSync git E2BIG' } : git(args, cwd))
+    const run = (through: Git) => exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git: through, archive: () => ({ items, kept: 0, notes: [] }) })
+    const broken: Git = (args, cwd) => (args[0] === 'hash-object' ? { status: 128, stdout: '', stderr: 'fatal: unable to read' } : bounded(args, cwd))
+    assert.deepEqual(run(broken), { lines: ['export failed at index check (git exit 128): fatal: unable to read'], code: 1 })
+    assert.equal(run(bounded).lines[0], 'export: 1 day file(s), 700 archived file(s) of box pushed to the logs repository')
+    assert.equal(git(['ls-tree', '-r', '--name-only', 'main', '--', 'demo'], remote).stdout.trim().split('\n').length, 700)
+  })
+})
+
 test('a day file an ignore rule of the clone or the machine matches is pushed all the same', () => {
   scratch((root, remote) => {
     // The repository's own rule: a committed .gitignore ignoring every day file.
