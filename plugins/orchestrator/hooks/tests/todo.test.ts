@@ -669,6 +669,46 @@ test('a start arms a keeper\'s reading with no read at once: a module reloaded u
   expect(prompts).toHaveLength(1)
 })
 
+test('a to-do due while the session takes turns is said beside its next prompt, once, and the beat wakes nothing; a session with no turn since is woken', async () => {
+  const hooks = capture<World>(registerSurface)
+  const turn = (event: 'turn.start' | 'turn.complete') => hooksOn(hooks, event).at(-1)!.handler
+  const submit = hooksOn(hooks, 'prompt.submit').at(-1)!.handler
+  const { dollar, prompts, files } = surfacing()
+  const beats: (() => void)[] = []
+  let later = 0
+  dollar.clock.now = async () => Date.now() + later
+  dollar.clock.every = (_ms: number, beat: () => void) => { beats.push(beat); return { cancel: () => undefined } }
+  const beat = async () => { beats[0]!(); await new Promise(resolve => setTimeout(resolve, 20)) }
+  const said = async (text: string) => fieldsOf(await submit(dollar, { text, origin: { kind: 'peer' } }, async x => x))?.['context']
+  await turn('turn.complete')(dollar, {}, async () => undefined)
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT, until: '2026-11-01T09:00:00Z' })
+  // Just after a turn, then during one: the session is active.
+  await beat()
+  await turn('turn.start')(dollar, {}, async () => undefined)
+  await beat()
+  expect(prompts).toEqual([])
+  expect(listOf(files, 'Orch: billing')[0]?.surfaced).toBe(undefined)
+  expect(String(await said('a report'))).toContain('to-do 1 (port the fix)')
+  expect(listOf(files, 'Orch: billing')[0]?.surfaced).toEqual(['until', 'deadline'])
+  expect(await said('another report')).toBe(undefined)
+  // The next one falls due, and no turn comes for a whole beat.
+  await turn('turn.complete')(dollar, {}, async () => undefined)
+  await bare(dollar, { action: 'add', words: 'the second', ...WAIT, until: '2026-11-01T09:00:00Z' })
+  later = SURFACE_TICK_MS
+  await beat()
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('to-do 2 (the second)')
+})
+
+test('todo wait keeps what the item waits on and why when only the dates are given anew', async () => {
+  const { dollar, files } = surfacing()
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT })
+  const dates = { until: '2026-11-16T09:00:00Z', deadline: '2026-11-19T18:00:00Z' }
+  expect((await bare(dollar, { action: 'wait', id: 1, ...dates })).isError).toBe(undefined)
+  expect(listOf(files, 'Orch: billing')[0]?.waits).toEqual({ on: WAIT.waits_on, why: WAIT.why, ...dates })
+  expect((await bare(dollar, { action: 'wait', id: 1 })).isError).toBe(true)
+})
+
 // --- his hold on a succession -----------------------------------------------------------------
 
 const SUCCESSION = `${MODULE}/succession`

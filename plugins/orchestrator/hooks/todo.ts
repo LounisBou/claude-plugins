@@ -24,7 +24,7 @@ import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type Remo
 import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
-import { messageOf, type Host, type On, type Timer } from './host.ts'
+import { fieldsOf, messageOf, type Host, type On, type Timer } from './host.ts'
 
 // What a list's reader and writer hold: a session's own name, and the store's lock.
 type Listing = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock'>
@@ -472,7 +472,9 @@ async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | '
   const id = e['id']
   if (typeof id !== 'number' || !Number.isInteger(id)) return refuse(`${action} names the to-do by its \`id\`, a number.`)
   if (action === 'wait') {
-    const wait = parseWait(e)
+    // What it waits on and why are kept when the call does not give them anew: new dates are enough.
+    const kept = (await readTodos($, me.name)).find(item => item.id === id)?.waits
+    const wait = parseWait(kept ? { ...e, waits_on: e['waits_on'] ?? kept.on, why: e['why'] ?? kept.why } : e)
     if ('error' in wait) return refuse(wait.error)
     if (wait.waits === undefined) return refuse('wait names what it waits on anew: waits_on, why, until and deadline.')
     const waits = wait.waits
@@ -584,25 +586,52 @@ export function surfaceText(due: readonly DueTodo[]): string {
     'Do it and close it (todo done), hand it to a row or an agent (todo row, todo add … agent), or wait again with a new date (todo wait).'].join('\n')
 }
 
+// The items due and not said yet; none for the successor of a held succession.
+async function unsaidDue($: Surfacing, name: string, now: number): Promise<DueTodo[]> {
+  const due = dueTodos(await readTodos($, name), now)
+  return due.length === 0 || await standingDown($, await $.session.id(), async () => name) ? [] : due
+}
+
+// Marked only as told: the same item, date and wait. One whose wait was set anew meanwhile is left due.
+async function markSurfaced($: Surfacing, name: string, due: readonly DueTodo[], now: number): Promise<void> {
+  const told = new Set(due.map(entry => toldKey(entry)))
+  await updateOver(storeIo($), todoPath(await dataDir($), name), current => current === undefined ? undefined
+    : surfaceTodos(current, dueTodos(todoItems(current), now).filter(entry => told.has(toldKey(entry)))))
+}
+
+// Why the host did not take a prompt, or null once it did.
+const dropped = (taken: unknown): string | null =>
+  (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop ? String(taken.drop) : null)
+
 /**
  * One reading of the holder's list: the items a wait date of which passed and that were not surfaced
  * for it, told in one line, then marked under the store's lock. A mark that fails tells them again at
  * the next reading: a to-do told twice, never one left untold. Answers the items told.
  */
 export async function surfaceDue($: Surfacing, name: string, now: number = Date.now()): Promise<DueTodo[]> {
-  const due = dueTodos(await readTodos($, name), now)
-  if (due.length === 0 || await standingDown($, await $.session.id(), async () => name)) return []
-  const taken: unknown = await $.prompt.submit({ text: surfaceText(due) })
-  if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
-  // Marked only as told: the same item, date and wait. One whose wait was set anew meanwhile is left due.
-  const told = new Set(due.map(entry => toldKey(entry)))
-  await updateOver(storeIo($), todoPath(await dataDir($), name), current => current === undefined ? undefined
-    : surfaceTodos(current, dueTodos(todoItems(current), now).filter(entry => told.has(toldKey(entry)))))
+  const due = await unsaidDue($, name, now)
+  if (due.length === 0) return []
+  const why = dropped(await $.prompt.submit({ text: surfaceText(due) }))
+  if (why !== null) throw new Error(`the host dropped the wake: ${why}`)
+  await markSurfaced($, name, due, now)
   return due
 }
 
-/** The one timer armed, the session it was armed for, and whether a reading is under way. */
-type Surface = { armed: { sessionId: string; timer: Timer } | null; running: boolean }
+/** The one timer armed and whose it is, whether a reading is under way, and the session's turns: one running, when the last ended. */
+type Surface = { armed: { sessionId: string; name: string; timer: Timer } | null; running: boolean; inTurn: boolean; ended: number }
+
+// The host's clock, which a test sets; the machine's when it gives none.
+async function clockMs($: Surfacing): Promise<number> {
+  try {
+    const now = Number(await $.clock.now())
+    return Number.isFinite(now) ? now : Date.now()
+  } catch {
+    return Date.now()
+  }
+}
+
+// A session in a turn, or whose last ended less than a beat ago, is told beside its next prompt, not woken.
+const isActive = async ($: Surfacing, memory: Surface): Promise<boolean> => memory.inTurn || await clockMs($) - memory.ended < SURFACE_TICK_MS
 
 // The timer armed for this holder; answers the reading it runs.
 function armSurface($: Surfacing, memory: Surface, sessionId: string, name: string): () => Promise<void> {
@@ -618,15 +647,43 @@ function armSurface($: Surfacing, memory: Surface, sessionId: string, name: stri
       memory.running = false
     }
   }
-  memory.armed = { sessionId, timer: $.clock.every(SURFACE_TICK_MS, () => void tick()) }
+  memory.armed = { sessionId, name, timer: $.clock.every(SURFACE_TICK_MS, () => void isActive($, memory).then(active => (active ? undefined : tick()))) }
   return tick
 }
 
 // The reading armed at a keeper's turn end and at its session's start, once per session id (a /clear's new
 // session arms its own), read every SURFACE_TICK_MS, and at once when a turn end armed it. The start's is for a
 // module reloaded under a resting session, which sees no turn end of its own: nothing is submitted during it.
+// The beat wakes a resting session alone: an active one reads what fell due beside its next prompt.
 export function registerSurface(on: On<Surfacing>): void {
-  const memory: Surface = { armed: null, running: false }
+  const memory: Surface = { armed: null, running: false, inTurn: false, ended: 0 }
+  on('turn.start', {}, async ($, e, next) => {
+    if (!e.agentId) memory.inTurn = true
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'todo', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+  on('prompt.submit', {}, async ($, e, next) => {
+    const now = Date.now()
+    const armed = memory.armed
+    let due: DueTodo[] = []
+    try {
+      // Not the beat's own wake, which says them itself, nor a command's line, whose context no model reads.
+      if (armed !== null && !memory.running && e.agentId === undefined && fieldsOf(e)?.['command'] === undefined && armed.sessionId === await $.session.id()) {
+        due = await unsaidDue($, armed.name, now)
+      }
+    } catch (err) {
+      await logLine($, 'todo', `surface: ${messageOf(err)}`)
+    }
+    if (armed === null || due.length === 0) return next(e)
+    const taken = await next({ ...e, context: [...(e.context ?? []), surfaceText(due)] })
+    if (dropped(taken) === null) await markSurfaced($, armed.name, due, now).catch(err => logLine($, 'todo', `surface: ${messageOf(err)}`))
+    return taken
+  }).catch(async ($, e, next) => {
+    await logLine($, 'todo', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
   on('session.start', {}, async ($, e, next) => {
     try {
       const sessionId = await $.session.id()
@@ -643,6 +700,8 @@ export function registerSurface(on: On<Surfacing>): void {
   })
   on('turn.complete', {}, async ($, e, next) => {
     if (e.agentId) return next(e)
+    memory.inTurn = false
+    memory.ended = await clockMs($)
     try {
       const sessionId = await $.session.id()
       const me = await whoAmI($)
@@ -674,7 +733,7 @@ export function register(on: On<Held>): void {
         description: "Records, as the operator said it, a request of his that will not be done within this turn or that is for another session, and closes it later. "
           + 'action: `add` (words: as given; said_at: when; to: another session, whose list is written first and which is sent the message; label: a short name; images: absolute paths of the images he gave; '
           + 'and, unless to names another session, which then takes it, who takes it, row: a dispatch row or agent: an agent\'s session name, or what it waits on, waits_on, why, until and deadline: ISO instants), '
-          + '`row` (id, row: a dispatch row it turned into), `wait` (id, waits_on, why, until, deadline: a new wait), `done` (id, outcome: the proof, a pull request, a file or a row), `drop` (id, words: his words that drop it), `defer` (id, words: his ruling that puts it off), `list`. '
+          + '`row` (id, row: a dispatch row it turned into), `wait` (id, waits_on, why, until, deadline: a new wait; waits_on and why left out are kept), `done` (id, outcome: the proof, a pull request, a file or a row), `drop` (id, words: his words that drop it), `defer` (id, words: his ruling that puts it off), `list`. '
           + '`fast: true` (add, wait): his « voie rapide » state, no taker nor wait, closed on his ending words. `him: true`: the wait is a trial or gesture of his.',
         inputSchema: {
           type: 'object',
