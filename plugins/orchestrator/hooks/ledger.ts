@@ -198,9 +198,14 @@ export function waitingRows(text: string, merged: { repo: string | null; pr: num
   return found
 }
 
-// The line the tick's wake on a merge carries beside it, or null when no open row waits on it.
-export function mergeRelayLine(merged: { repo: string | null; pr: number }, rows: readonly { id: number; label: string; agent: string | null }[]): string | null {
+// The line the tick's wake on a merge carries beside it, or null when no open row waits on it. With `live`, the launcher's
+// listing read, and none of the rows' agents in it, there is no worker to tell: the rows' numbers alone are said.
+export function mergeRelayLine(merged: { repo: string | null; pr: number }, rows: readonly { id: number; label: string; agent: string | null }[], live?: ReadonlySet<string>): string | null {
   if (rows.length === 0) return null
+  if (live !== undefined && !rows.some(row => row.agent !== null && live.has(row.agent.replace(REFERENCED, '').trim()))) {
+    const [noun, on] = rows.length === 1 ? ['row', 'it'] : ['rows', 'them']
+    return `[module] ${merged.repo ?? ''}#${merged.pr} merged; ${noun} ${rows.map(row => row.id).join(', ')} waited on it, no live worker on ${on}.`
+  }
   const named = rows.map(row => `row ${row.id}${row.label === '' ? '' : ` « ${row.label} »`}${row.agent === null ? '' : ` (${row.agent})`}`)
   return `[module] ${merged.repo ?? ''}#${merged.pr} merged; open rows waiting on it: ${named.join(', ')}. Tell each one's worker now.`
 }
@@ -998,7 +1003,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
     // The bare line tells a session nothing of a merge it made itself through pr-merge: left out, the agent and relay lines stay.
     const own = mergedHere.delete(mergeKey(session, repo, pr)) && ended.state === 'MERGED'
     lines.push(...said.length === 0 && first && !own ? [`[module] ${pk} ${what}.`] : said)
-    const relay = first ? mergeRelayLine({ repo, pr }, waitingOn(ended)) : null
+    const relay = first ? mergeRelayLine({ repo, pr }, waitingOn(ended), reading.listed === true ? reading.live : undefined) : null
     if (relay !== null) lines.push(relay)
   }
   // A Ready pull request's agents are done with it: each acted on once per Ready head, so an agent resumed for a fix is closed again only
