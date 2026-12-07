@@ -106,6 +106,17 @@ while True:
 '''
 
 
+DEAF = r'''#!%(python)s
+# A tmux whose client reads nothing, and whose screen is an empty prompt box.
+import sys, time, tty
+if "display-message" in sys.argv:
+    sys.stdout.buffer.write("\n".join(["%%1 0 2 1", "\u2500" * 20, "\u276f\xa0", "\u2500" * 20]).encode())
+else:
+    tty.setraw(0)
+    time.sleep(60)
+'''
+
+
 def boxed(text, below=""):
     return "─" * 20 + "\r\n❯\xa0" + text + "\r\n" + "─" * 20 + below
 
@@ -705,6 +716,51 @@ class RemoteAlone(Viewed):
         self.type(b"\x7f", 0.8)
         self.given()
         self.assertEqual(self.say(b"\x1b]7771;space\x07"), [b"start"])
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class NotYetWritten(unittest.TestCase):
+    """The remote relay with a tmux that reads none of its keys, and whose screen shows an empty prompt."""
+
+    def test_no_prompt_is_read_while_keys_of_an_earlier_read_wait_for_tmux(self):
+        work = tempfile.mkdtemp(prefix="vv")
+        self.addCleanup(shutil.rmtree, work, True)
+        tmux = os.path.join(work, "tmux")
+        with open(tmux, "w", encoding="utf-8") as handle:
+            handle.write(DEAF % {"python": sys.executable})
+        os.chmod(tmux, 0o755)
+        program = subprocess.check_output(
+            ["node", "--experimental-strip-types", "--no-warnings", "-e",
+             "import('%s/hooks/view-relay.ts').then(m => process.stdout.write(m.VIEW_RELAY))" % ROOT], text=True)
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execv(sys.executable, [sys.executable, "-c", program, "-", tmux, "-L", "x", "attach", "-t", "home"])
+
+        def end():
+            os.kill(pid, 9)
+            os.close(fd)
+            os.waitpid(pid, 0)
+
+        self.addCleanup(end)
+        seen = bytearray()
+
+        def say(data, then=1.0):
+            del seen[:]
+            while data:
+                data = data[os.write(fd, data[:512]):]
+                while select.select([fd], [], [], 0.01)[0]:
+                    seen.extend(os.read(fd, 65536))
+            until = time.time() + then
+            while time.time() < until:
+                if select.select([fd], [], [], 0.05)[0]:
+                    seen.extend(os.read(fd, 65536))
+            return [word for word in (b"start", b"empty", b"busy") if b"\x1b]7771;" + word + b"\x07" in seen]
+
+        say(b"", 2.0)
+        self.assertEqual(say(b"\x1b]7771;space\x07"), [b"start"], "nothing waits: the prompt is read")
+        say(b"a" * 65536)
+        self.assertEqual(say(b"\x1b]7771;check\x07"), [b"busy"])
+        self.assertEqual(say(b"\x1b]7771;space\x07"), [])
 
 
 class Unanswered(Viewed):
