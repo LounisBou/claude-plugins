@@ -4,7 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import { RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
-import { relayTurnEnd } from '../supervision.ts'
+import { register as registerSupervision, relayTurnEnd } from '../supervision.ts'
 import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -385,11 +385,20 @@ function lateTurn(send: () => Promise<{ isDelivered: boolean }>) {
     JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
   const relaying = dollar as unknown as Parameters<typeof relayTurnEnd>[0]
   Object.assign(relaying.session, { id: async () => 's-mine', send, usage: async () => ({ context: null }), list: async () => [], root: async () => '', cwd: async () => '' })
-  // The turn end is read by its session, the passes by its orchestrator.
-  const relay = (turn: string) => relayTurnEnd(relaying, 'One more thing the round did not read.', turn)
+  // The turn end is read by its session, the passes by its orchestrator. `held` is the turn it ended in: a try again
+  // made once a later turn started (startTurn) carries the earlier one.
+  const turnStart = hooksOn(capture<World>(registerSupervision), 'turn.start')[0]!.handler
+  const asSession = () => { dollar.session.id = async () => 's-mine' }
+  const startTurn = () => { asSession(); return turnStart(dollar, {}, async () => undefined) }
+  const relay = (turn: string, held = { turn: 0 }, answer = 'One more thing the round did not read.') => {
+    asSession()
+    return relayTurnEnd(relaying, answer, turn, null, 'answer', undefined, held)
+  }
   const asOrchestrator = () => { dollar.session.id = async () => 's-me' }
-  return { ...made, relay, asOrchestrator }
+  return { ...made, relay, startTurn, asOrchestrator }
 }
+
+const RESTING_LINE = 'Work: mine (/dev/ttys002, session s-mine) has not been working for 720 min (no status line)'
 
 test('a delivered review is not closed while its later turn with no status line is being sent, and is at the pass after the send', async () => {
   let reached!: () => void
@@ -418,7 +427,44 @@ test('a delivered review whose later turn with no status line is refused stays o
   await deliveredPass(dollar, NOW)
   await restingTick(dollar, NOW)
   expect(closed()).not.toContain('/dev/ttys002')
-  expect(prompts.join('\n')).toContain('Work: mine (/dev/ttys002, session s-mine) has not been working for 720 min (no status line)')
+  expect(prompts.join('\n')).toContain(RESTING_LINE)
+})
+
+test('a delivered review stays open when an older late turn is sent while a newer one is not, until the newer is', async () => {
+  let refused = true
+  const { dollar, closed, prompts, relay, startTurn, asOrchestrator } = lateTurn(async () => ({ isDelivered: !refused }))
+  await startTurn()
+  await relay('t-older', { turn: 1 })
+  await startTurn()
+  await relay('t-newer', { turn: 2 })
+  refused = false
+  await relay('t-older', { turn: 1 })
+  asOrchestrator()
+  await deliveredPass(dollar, NOW)
+  await restingTick(dollar, NOW)
+  expect(closed()).not.toContain('/dev/ttys002')
+  expect(prompts.join('\n')).toContain(RESTING_LINE)
+  await relay('t-newer', { turn: 2 })
+  asOrchestrator()
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toContain('/dev/ttys002')
+})
+
+test('a delivered review stays open while the stop of a later turn is not sent, and is closed once it is', async () => {
+  let refused = true
+  const { dollar, closed, prompts, relay, asOrchestrator } = lateTurn(async () => ({ isDelivered: !refused }))
+  const stop = () => relay('t-stop', { turn: 0 }, 'API Error: 529 overloaded_error')
+  await stop()
+  asOrchestrator()
+  await deliveredPass(dollar, NOW)
+  await restingTick(dollar, NOW)
+  expect(closed()).not.toContain('/dev/ttys002')
+  expect(prompts.join('\n')).toContain(RESTING_LINE)
+  refused = false
+  await stop()
+  asOrchestrator()
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toContain('/dev/ttys002')
 })
 
 // Review: 866 c, 867 and 867 c, 2026-12-03: each recorded its own verdict and stayed open (no status line, no repository

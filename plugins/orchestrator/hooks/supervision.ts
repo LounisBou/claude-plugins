@@ -3518,6 +3518,8 @@ async function relayStop($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
     await logLine($, 'supervision', `relay: ${name} sends nothing: this stop was relayed already`)
     return null
   }
+  // A stop not yet sent dates nothing, as a turn end with no status line (relayTurnEnd).
+  if (before && !movedOn(held)) await writeWait($, sessionId, { ...before, relayed_at: null, name, pid })
   const to = await orchestratorOn($, tty, name, 'relay')
   if (!to) return `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
   const sent = await $.session.send({ to, text: stopText(name, stop) })
@@ -3553,8 +3555,10 @@ async function markRelayed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
   relayMemory.markedAt = held.turn
   try {
     const over = movedOn(held) ? await readWait($, sessionId) : own
-    // `relayed_at` dates the send: a review session is closed only after one made past its verdict (delivered.ts).
-    await writeWait($, sessionId, { ...(over ?? {}), relayed: key, relayed_at: new Date().toISOString(), name, pid })
+    // `relayed_at` dates the send: a review session is closed only after one made past its verdict (delivered.ts). A null
+    // read once a turn has started is a later end's, still unsent: this earlier send leaves it.
+    const dated = movedOn(held) && over?.relayed_at === null ? {} : { relayed_at: new Date().toISOString() }
+    await writeWait($, sessionId, { ...(over ?? {}), relayed: key, ...dated, name, pid })
   } catch (err) {
     await logLine($, 'supervision', `relay: ${name}'s turn end was sent, its relayed mark not written: ${messageOf(err)}`)
   }
