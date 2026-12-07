@@ -85,25 +85,28 @@ def open_query(k):
 
 
 def typed(row):
-    # The row's text that is not dimmed: a hint is dimmed, what the user typed is not.
-    out, dim, at = [], False, 0
+    # The row's text the user typed: a hint is dimmed, and where the CLI draws its own cursor, the
+    # inverse cell right before dimmed text is that cursor on the hint's first letter.
+    runs, dim, inverse, at = [], False, False, 0
     for m in STYLE.finditer(row):
-        if not dim:
-            out.append(row[at:m.start()])
+        runs.append((row[at:m.start()], dim, inverse))
         at = m.end()
         codes, i = m.group(1).split(';'), 0
         while i < len(codes):
             if codes[i] in ('38', '48'):
                 i += 3 if codes[i + 1:i + 2] == ['5'] else 5
                 continue
-            if codes[i] in ('', '0', '22'):
-                dim = False
-            elif codes[i] == '2':
-                dim = True
+            if codes[i] in ('', '0'):
+                dim = inverse = False
+            elif codes[i] in ('2', '22'):
+                dim = codes[i] == '2'
+            elif codes[i] in ('7', '27'):
+                inverse = codes[i] == '7'
             i += 1
-    if not dim:
-        out.append(row[at:])
-    return ''.join(out)
+    runs.append((row[at:], dim, inverse))
+    runs = [run for run in runs if run[0]]
+    return ''.join(text for k, (text, dim, inverse) in enumerate(runs)
+                   if not dim and not (inverse and k + 1 < len(runs) and runs[k + 1][1]))
 
 
 def blank_prompt():

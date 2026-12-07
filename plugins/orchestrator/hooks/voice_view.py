@@ -246,10 +246,11 @@ def under_box(screen):
 
 
 def split_dim(line):
-    """A styled line as (normal text, dimmed text)."""
-    normal, dimmed, dim, at = [], [], False, 0
+    """A styled line as (normal text, dimmed text). Where the CLI draws its own cursor, the inverse
+    cell right before dimmed text is that cursor on its hint's first letter: dimmed with it."""
+    runs, dim, inverse, at = [], False, False, 0
     for match in SGR.finditer(line):
-        (dimmed if dim else normal).append(line[at: match.start()])
+        runs.append((line[at: match.start()], dim, inverse))
         at = match.end()
         if match.group(1) is None:
             continue
@@ -259,12 +260,19 @@ def split_dim(line):
             if codes[i] in ("38", "48"):  # a colour: its own figures say nothing of dim
                 i += 3 if codes[i + 1: i + 2] == ["5"] else 5
                 continue
-            if codes[i] in ("", "0", "22"):
-                dim = False
-            elif codes[i] == "2":
-                dim = True
+            if codes[i] in ("", "0"):
+                dim = inverse = False
+            elif codes[i] in ("2", "22"):
+                dim = codes[i] == "2"
+            elif codes[i] in ("7", "27"):
+                inverse = codes[i] == "7"
             i += 1
-    (dimmed if dim else normal).append(line[at:])
+    runs.append((line[at:], dim, inverse))
+    runs = [run for run in runs if run[0]]
+    normal, dimmed = [], []
+    for k, (text, dim, inverse) in enumerate(runs):
+        on_hint = inverse and text not in LEVELS and k + 1 < len(runs) and runs[k + 1][1]
+        (dimmed if dim or on_hint else normal).append(text)
     return "".join(normal), "".join(dimmed)
 
 

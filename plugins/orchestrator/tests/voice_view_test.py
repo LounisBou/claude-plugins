@@ -136,7 +136,10 @@ def draw():
         out += "❯ 1. Yes\r\n  2. No"
     else:
         shown = text.replace("\r", "")
-        out += "─" * 30 + "\r\n\x1b[38;5;246m❯\xa0\x1b[39m" + (shown or "\x1b[2mTry this\x1b[0m")
+        # With a file beside the log, the CLI draws its own cursor, on the hint's first letter.
+        drawn = os.path.exists(sys.argv[1] + ".drawn")
+        hint = "\x1b[7mT\x1b[0;2mry this\x1b[0m" if drawn else "\x1b[2mTry this\x1b[0m"
+        out += "─" * 30 + "\r\n\x1b[38;5;246m❯\xa0\x1b[39m" + (shown or hint)
         out += "\r\n" + "─" * 30 + "\x1b[3;%%dH" %% (3 + len(shown))
     os.write(1, out.encode())
 draw()
@@ -232,6 +235,12 @@ class Rules(unittest.TestCase):
         screen = "─" * 9 + "\n\x1b[38;5;2m❯\xa0one\x1b[39m two\x1b[2m three\x1b[0m▃\n" + "─" * 9
         self.assertEqual(vv.input_line(screen), ("one two", "three", True))
         self.assertEqual(vv.input_line("no prompt"), ("", "", False))
+
+    def test_a_cursor_the_cli_draws_on_its_hint_is_no_typed_text(self):
+        # Rows as the CLI draws them where it draws its own cursor.
+        row = "─" * 9 + "\n\x1b[39m❯\xa0%s\n" + "─" * 9
+        self.assertEqual(vv.input_line(row % '\x1b[7mT\x1b[0;2mry "edit"\x1b[0m'), ("", 'Try "edit"', False))
+        self.assertEqual(vv.input_line(row % "\x1b[7ma\x1b[0mbc"), ("abc", "", False))
 
     def test_a_menu_has_no_input_line(self):
         menu = "❯ 1. Account with subscription\n  2. Console account"
@@ -627,6 +636,13 @@ class RemoteAlone(Viewed):
         self.given()
         self.assertEqual(self.say(b"abc" + ask), [], "read in one piece with the keys before it")
         self.assertEqual(self.given(), b"abc ")
+
+    def test_a_cursor_the_cli_draws_on_its_hint_leaves_the_prompt_empty(self):
+        open(self.log + ".drawn", "w").close()
+        self.type(b"x", 0.5)
+        self.type(b"\x7f", 0.8)
+        self.given()
+        self.assertEqual(self.say(b"\x1b]7771;space\x07"), [b"start"])
 
 
 class Unanswered(Viewed):
