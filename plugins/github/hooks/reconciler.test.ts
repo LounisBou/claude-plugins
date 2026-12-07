@@ -68,6 +68,8 @@ function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string
     ownWaits: undefined as Promise<void> | undefined,
     // With `gateFails`, the text the gate fails with.
     gateError: 'gh: HTTP 502',
+    // Reading a path matching this is refused.
+    readFails: undefined as RegExp | undefined,
     // Removing a file fails; the gate's second read of the head finds another one.
     rmFails: false,
     headMoves: false,
@@ -120,7 +122,10 @@ function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string
     return { value: undefined }
   })
   on('env.get', (_$, e) => ({ value: ({ CLAUDE_CONFIG_DIR: CFG, CLAUDE_PLUGIN_DATA: '/data/github' } as Record<string, string>)[e.name] }))
-  on('fs.read', (_$, e) => (files.has(e.path) ? { value: files.get(e.path)?.text } : { deny: 'ENOENT ' + e.path }))
+  on('fs.read', (_$, e) => {
+    if (state.readFails?.test(e.path)) return { deny: 'EACCES ' + e.path }
+    return files.has(e.path) ? { value: files.get(e.path)?.text } : { deny: 'ENOENT ' + e.path }
+  })
   on('fs.exists', (_$, e) => ({ value: files.has(e.path) || dirs.has(e.path) }))
   on('fs.write', (_$, e) => {
     if (state.writeFails?.test(e.path)) return { deny: 'EACCES ' + e.path }
@@ -385,6 +390,16 @@ test('another session holding the lease reconciles alone; this one takes over on
   expect(count(state.runs, 'pr-panel')).toBe(1)
   expect(files.get(LEASE)?.text).toContain('"holder":"session-r:')
   expect(JSON.parse(files.get(LEASE)?.text ?? '{}').until).toBe(T0 + 4 * TICK_MS + LEASE_MS)
+})
+
+test('a lease that cannot be read is taken and written again, said once: the beat goes on', async ($, on) => {
+  const held = JSON.stringify({ v: 1, holder: 'session-other:1', until: T0 + 3600 * 1000 })
+  const { clock, state, files } = await started($, on, { files: { [LEASE]: held } })
+  state.readFails = /\/\.lease$/
+  await beat(clock)
+  expect(count(state.runs, 'pr-panel')).toBe(1)
+  expect(files.get(LEASE)?.text).toContain('"holder":"session-r:')
+  expect(state.said.filter((line) => line.includes('lease could not be read'))).toHaveLength(1)
 })
 
 test('a repository with no recent records, and no orchestrator file naming it, is never listed and takes no lease', async ($, on) => {

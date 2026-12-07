@@ -1254,8 +1254,9 @@ async function changeSeen($: Mod, repo: string, pr: number, change: (current: Se
       next = change(kept)
       return kept !== undefined && seenText(kept) === seenText(next) ? undefined : seenText(next)
     })
-  } catch {
-    // A file that cannot be written leaves what was seen where it was: this instance's.
+  } catch (err: unknown) {
+    // A file that cannot be read or written leaves what was seen where it was: this instance's.
+    note($, 'github: what was seen of ' + repo + '#' + pr + ' was not kept in its file: ' + reasonOf(err).trim(), 'debug')
     next = change(seenInMemory.get(memory))
     seenInMemory.set(memory, next)
   }
@@ -1767,7 +1768,12 @@ async function holdLease($: Mod, rec: Reconciler, io: ReturnType<typeof journalI
   const whose = leaseOf(lease, rec.me, now, runs)
   if (whose === 'other') return false
   if (!leaseDue(lease, rec.me, now, runs)) return true
-  if ((await updateOver(io, leasePath, (current) => takenLease(current, rec.me, now, rec.counts, runs))) === undefined) return false
+  // A lease is no data to keep: one that cannot be read is taken and written again, never a beat stopped.
+  const lenient = { ...io, read: (path: string) => io.read(path).catch((err: unknown) => {
+    sayOnce($, rec, 'github: the reconciler\'s lease could not be read, so it is taken: ' + reasonOf(err).trim())
+    return undefined
+  }) }
+  if ((await updateOver(lenient, leasePath, (current) => takenLease(current, rec.me, now, rec.counts, runs))) === undefined) return false
   await journalCounts($, rec, io, config, now)
   return true
 }

@@ -4,7 +4,7 @@
 // script writes through journal-sync.ts. Writing is an observation: the caller catches what this
 // throws, logs it, and lets its own decision stand.
 import { foldDropped, journalEntryOf, journalFileOf, JOURNAL_FOLD_FILE, prunable } from './learning.ts'
-import type { Host } from './host.ts'
+import { reasonOf, type Host } from './host.ts'
 import { removeArgv, withLockOver, writeAtomicOver, type StoreIo } from './store-io.ts'
 
 export interface JournalIo extends StoreIo {
@@ -12,11 +12,17 @@ export interface JournalIo extends StoreIo {
   readonly list: (dir: string) => Promise<readonly string[]>
 }
 
-/** The journal's I/O over a hooks module's host: files through `$.fs`, the rename and the removal through `$.process`. */
-export function journalIoOf($: Host<'fs' | 'process' | 'clock'>): JournalIo {
+/*
+ * The journal's I/O over a hooks module's host: files through `$.fs`, the rename and the removal through `$.process`.
+ * A read answers undefined for an absent file only and throws otherwise: a file taken for absent is written over.
+ */
+export function journalIoOf($: Host<'fs' | 'process'> & { readonly clock: Host<'clock'>['clock'] | Pick<Host<'clock'>['clock'], 'sleep'> }): JournalIo {
   return {
     write: (path, text) => $.fs.write(path, text),
-    read: (path) => $.fs.read(path).then((text) => String(text), () => undefined),
+    read: (path) => $.fs.read(path).then((text) => String(text), (err: unknown) => {
+      if (/ENOENT|no such/i.test(reasonOf(err))) return undefined
+      throw err
+    }),
     run: (argv) => $.process.run(argv, { timeoutMs: 5000 }),
     mtimeMs: (path) => $.fs.stat(path).then((stat) => stat.mtimeMs, () => undefined),
     sleep: (ms) => $.clock.sleep(ms),
