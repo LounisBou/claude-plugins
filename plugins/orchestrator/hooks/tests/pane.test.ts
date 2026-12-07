@@ -422,7 +422,7 @@ test('the tabs stand in his order whatever stood before, a question waiting in i
   const keys: string[] = []
   const open = fx.dollar.ui.open
   fx.dollar.ui.open = async pane => {
-    if (pane.title !== undefined) titles[pane.id] = pane.title
+    if (pane.title !== undefined && pane.title.trim() !== '') titles[pane.id] = pane.title
     if (pane.focus) keys.push(pane.id)
     return open(pane)
   }
@@ -433,6 +433,19 @@ test('the tabs stand in his order whatever stood before, a question waiting in i
 
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect([...fx.tabs]).toEqual([])
+  // A host too narrow to draw a tab opened unasked: none of his is closed, the one reopened would not show.
+  const narrow = fakeDollar({ launchName: 'Coord: main' })
+  const put = narrow.dollar.ui.open
+  narrow.dollar.ui.open = async pane => ({ ...await put(pane), isPlaced: false, reason: 'unasked below 144 columns' })
+  const shut: string[] = []
+  const close = narrow.dollar.ui.close
+  narrow.dollar.ui.close = async pane => {
+    shut.push(pane.id)
+    return close(pane)
+  }
+  for (const id of ['op-questions', 'supervision', 'for-you']) await put({ id })
+  await handlers['tool.call'](narrow.dollar, toolCall('open'))
+  expect(shut.filter(id => ['op-questions', 'supervision', 'for-you'].includes(id))).toEqual([])
   keys.length = 0
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
