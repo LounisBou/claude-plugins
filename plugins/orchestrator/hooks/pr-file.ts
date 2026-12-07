@@ -1,7 +1,8 @@
 // hooks/pr-file.ts
 // The machine's one pull request file: `<state>/prs.json`, every pull request the dispatch records on
 // the machine name (their ledger lines), every open one of their repositories and of those the
-// workspace checkouts are clones of (`prs.wanted`, the sweep's), and those seen merged or closed within ENDED_KEPT_MS, with its state,
+// workspace checkouts are clones of (`prs.wanted`, the sweep's), those the rows of the operator's open requests name (requests.ts),
+// and those seen merged or closed within ENDED_KEPT_MS, with its state,
 // draft, head, base and their commits, labels, mergeable and fork, beside `<state>/prs.log`, one line per change.
 // It reads no CI: the module's CI is the github gate's (`pr-gate`, read by `relay.ts`). No daemon refreshes it: a reader that finds it older than PR_FILE_INTERVAL_MS refreshes
 // it, under the file's lock, in one forge call for every repository (one GraphQL query), so the
@@ -17,6 +18,7 @@ import { dataDir, logLine, storeIo, writeAtomic } from './module-io.ts'
 import {
   ENDED_KEPT_MS, filePrOf, isFresh, parsePrFile, prFilePath, prLogPath, prWantedPath, PR_FILE_VERSION, wantedRepos, type FilePr, type PrFile,
 } from './pr-file-format.ts'
+import { requestedPrs } from './requests.ts'
 
 // The nouns a refresh holds.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>
@@ -204,9 +206,19 @@ export async function fileWanted($: Host<'fs'>, state: string, now: number): Pro
   return wantedRepos(await readOr($, prWantedPath(state)), now).length > 0
 }
 
-/** The repositories to read: those the records name, with their numbers, and those the sweep wants. */
-export async function reposToRead($: Host<'fs'>, state: string, now: number): Promise<Map<string, number[]>> {
+/** The repositories to read: those the records and his open requests name, with their numbers, and those the sweep wants. */
+export async function reposToRead($: Held, state: string, now: number): Promise<Map<string, number[]>> {
   const tracked = await trackedPrs($, state)
+  const asked = await requestedPrs($, state).catch(async (err: unknown) => {
+    await logLine($, 'prs', `the open requests' pull requests not read: ${messageOf(err)}`)
+    return []
+  })
+  for (const { repo, pr } of asked) {
+    const named = [...tracked.keys()].find(known => known.toLowerCase() === repo.toLowerCase()) ?? repo
+    const numbers = tracked.get(named) ?? []
+    if (!numbers.includes(pr)) numbers.push(pr)
+    tracked.set(named, numbers)
+  }
   for (const repo of wantedRepos(await readOr($, prWantedPath(state)), now)) if (!tracked.has(repo)) tracked.set(repo, [])
   return tracked
 }

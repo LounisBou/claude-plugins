@@ -2,10 +2,12 @@
 // The « Demandes » tab /supervision opens, the last of the bar: each of his requests and where it stands (requests.ts),
 // the open ones first, the last said first, one cut line each, unfolded by its button into his whole words and the facts
 // of its state. Every hour shown is Paris time. Nothing is answered or written from here, and nothing is read while the
-// tab is not drawn: its clock starts with its first draw and stops with its close.
+// tab is not drawn: its clock starts with its first draw and stops with its close. A list taller than the pane has the
+// scroll track of « Sessions » (supervision.ts).
 import { dataDir, logLine } from './module-io.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { readRequests, shortRef, type Request, type Requests, type RequestRow, type State } from './requests.ts'
+import { scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
 import { tabTitle } from './tabs.ts'
 import { TODO_CONTRACT } from './todo-format.ts'
 import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
@@ -23,8 +25,12 @@ const COLOUR: Readonly<Record<State, object>> = {
 const STATE_WIDTH = 'fusionnée '.length
 const PR_WORDS: Readonly<Record<string, string>> = { MERGED: 'fusionnée', OPEN: 'ouverte', CLOSED: 'fermée sans fusion' }
 
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string> }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set() }
+// A card's cells beside its text: its indent, its border and its padding.
+const CARD_COLUMNS = 6
+
+// `drawn` names the content last drawn; `measure` is the host's own count of its rows, told at the person's move.
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string>; drawn: string; measure: { rows: number; drawn: string } | null }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set(), drawn: '', measure: null }
 
 const PARIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
@@ -50,15 +56,28 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
   const el = $.ui.resolve(e)
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
   const today = paris(now)?.date
+  const columns: number = e.props?.bodyColumns ?? 0
+  const width = columns - TRACK_COLUMNS
+  // The rows the tree takes, counted as drawn, for the track: the host tells them only at the person's own move.
+  let counted = 0
+  const count = (text: string, at: number = width): void => {
+    if (width > 0) counted += text.split('\n').reduce((sum, line) => sum + wrapWords(line, Math.max(1, at)).length, 0)
+  }
+  const said = (line: string, style: object = {}) => {
+    count(line)
+    return text(line, style)
+  }
   const card = (request: Request) => {
-    const said = paris(Date.parse(request.saidAt))
+    const when = paris(Date.parse(request.saidAt))
     const facts = [
-      `dite le ${said ? `${said.day} à ${said.time}` : '?'} · ${request.holder}`,
+      `dite le ${when ? `${when.day} à ${when.time}` : '?'} · ${request.holder}`,
       ...request.rows.map(rowLine),
       ...(request.state === 'prouvée' ? request.rows.flatMap(row => row.proofs.map(proof => `ligne ${row.id} : preuve ${proof.machine} ${provedAt(proof.at)}`)) : []),
       ...(request.isClosed && request.outcome !== '' ? [`Résultat : ${request.outcome}`] : []),
       ...(request.cause === null ? [] : [`Illisible : ${request.cause}`]),
     ]
+    for (const line of [request.words, ...facts]) count(line, width - CARD_COLUMNS)
+    counted += 2
     return el.Box({
       paddingLeft: 2,
       flexDirection: 'column',
@@ -73,8 +92,9 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
   }
   const entry = (request: Request) => {
     const isOpen = memory.unfolded.has(request.key)
-    const said = paris(Date.parse(request.saidAt))
-    const when = said === null ? '?' : said.date === today ? said.time : said.day
+    const at = paris(Date.parse(request.saidAt))
+    const when = at === null ? '?' : at.date === today ? at.time : at.day
+    counted += 1
     const turn = () => {
       if (!memory.unfolded.delete(request.key)) memory.unfolded.add(request.key)
       $.ui.invalidate('ui.render')
@@ -93,16 +113,28 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
     return isOpen ? [line, card(request)] : [line]
   }
   const { open, closed, unread, machines } = found
+  const head = (line: string) => said(line, { bold: true })
+  const children = [
+    // With a source not read, an empty list says nothing about what he asked.
+    open.length === 0 && unread.length === 0 ? said('Aucune demande ouverte.') : head(`Ouvertes (${open.length})`),
+    ...open.flatMap(entry),
+  ]
+  if (closed.length > 0) {
+    counted += 1
+    children.push(el.Box({ marginTop: 1, children: [head(`Closes depuis moins de 48 h (${closed.length})`)] }), ...closed.flatMap(entry))
+  }
+  children.push(
+    ...unread.map(line => said(line, { color: 'error' })),
+    ...(machines.length === 0 ? [] : [said(`Demandes des autres machines non montrées : ${machines.join(', ')}.`, { dimColor: true })]),
+  )
+  const scroll: { offset: number; bodyRows: number } | undefined = e.props?.scroll
+  memory.drawn = JSON.stringify([open, closed, unread, machines, [...memory.unfolded], columns, scroll?.bodyRows ?? null])
+  const measured = memory.measure?.drawn === memory.drawn ? memory.measure.rows : null
+  const track = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
   return el.Box({
     flexDirection: 'column',
-    children: [
-      // With a source not read, an empty list says nothing about what he asked.
-      ...(open.length === 0 && unread.length === 0 ? [text('Aucune demande ouverte.')] : [text(`Ouvertes (${open.length})`, { bold: true })]),
-      ...open.flatMap(entry),
-      ...(closed.length === 0 ? [] : [el.Box({ marginTop: 1, children: [text(`Closes depuis moins de 48 h (${closed.length})`, { bold: true })] }), ...closed.flatMap(entry)]),
-      ...unread.map(line => text(line, { color: 'error' })),
-      ...(machines.length === 0 ? [] : [text(`Demandes des autres machines non montrées : ${machines.join(', ')}.`, { dimColor: true })]),
-    ],
+    ...(track ? { paddingRight: TRACK_COLUMNS } : {}),
+    children: [...children, ...(scroll && track ? [trackBox(el, scroll.offset, track)] : [])],
   })
 }
 
@@ -155,6 +187,12 @@ export function register(on: On<Held>): void {
     } catch (err) {
       await logLine($, 'supervision', `requests: ${messageOf(err)}`)
     }
+    return next(e)
+  }).catch(async (_$, e, next) => next(e))
+
+  // The window moving at the person's wheel or keys: the host's count of the rows is kept for the track.
+  on('ui.scroll', { component: 'Pane', requestId: REQUESTS_PANE }, async (_$, e, next) => {
+    memory.measure = { rows: e.contentRows, drawn: memory.drawn }
     return next(e)
   }).catch(async (_$, e, next) => next(e))
 

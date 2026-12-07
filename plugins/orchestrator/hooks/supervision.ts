@@ -358,7 +358,7 @@ const WAIT_LABEL_COLUMN = 8
 
 // The columns the scroll track takes on the pane's right edge, the track and a gap; the content
 // keeps clear of them. Drawn only once the body is known to scroll.
-const TRACK_COLUMNS = 2
+export const TRACK_COLUMNS = 2
 
 // The cells of the track drawn on the body's right edge over a tree taller than its window: one
 // per window row, true where the thumb is, its length the window's share of the tree and its
@@ -369,6 +369,14 @@ export function scrollTrack(offset: number, bodyRows: number, contentRows: numbe
   const travel = Math.min(1, Math.max(0, offset / (contentRows - bodyRows)))
   const start = Math.round(travel * (bodyRows - thumb))
   return Array.from({ length: bodyRows }, (_, row) => row >= start && row < start + thumb)
+}
+
+// That track as it is drawn: over the tree's right edge, at the window's own rows (the offset).
+export function trackBox(el: Pick<ReturnType<Host<'ui'>['ui']['resolve']>, 'Box' | 'Text'>, offset: number, track: readonly boolean[]) {
+  return el.Box({
+    position: 'absolute', top: offset, right: 0, width: 1, flexDirection: 'column',
+    children: track.map(thumb => el.Text(thumb ? { color: 'suggestion', children: '█' } : { dimColor: true, children: '│' })),
+  })
 }
 
 // A line cut into rows of at most `width` cells at its spaces, a word longer than a row cut
@@ -3325,10 +3333,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const track = fieldDrawn ? null : taller
       const pinned = taller !== null && pinnedRows.length > 0 ? pinnedRows : null
       const overlays = taller === null || !scroll ? [] : [
-        ...(track === null ? [] : [el.Box({
-          position: 'absolute', top: scroll.offset, right: 0, width: 1, flexDirection: 'column',
-          children: track.map(thumb => el.Text(thumb ? { color: 'suggestion', children: '█' } : { dimColor: true, children: '│' })),
-        })]),
+        ...(track === null ? [] : [trackBox(el, scroll.offset, track)]),
         ...(pinned === null ? [] : [el.Box({
           position: 'absolute', top: scroll.offset, left: 0, width, flexDirection: 'column',
           children: pinned.map(row => el.Text({ dimColor: true, children: row.padEnd(width) })),

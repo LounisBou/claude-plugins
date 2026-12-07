@@ -1,12 +1,12 @@
 // hooks/requests.ts
 // His requests and where each stands, for the « Demandes » tab (requests-pane.ts). A request is an item of a to-do list
-// (his voie rapide left out), the same words in two lists being one. Its state is computed, never typed: from the rows it
+// (his voie rapide left out), the same words said at the same time in two lists being one. Its state is computed, never typed: from the rows it
 // names, in the dispatch record its list's holder owns; from their pull requests (the row's own, and the ledger lines
 // that name its agent); and from the machine's pull request file, with no call to the forge. A row's prose is never
 // read, its `proof` lines apart, whose grammar the dispatch record imposes.
 import { RECORDS_DIR } from '../core/orchestration.ts'
 import { prFilePath } from '../core/pr-file.ts'
-import { archiveOf, everyAgentOf, isLedgerMarked, ledgerLines, prKey, type LedgerLine } from '../core/pr-ledger.ts'
+import { archiveOf, everyAgentOf, isLedgerMarked, ledgerLines, parsePrRef, prKey, type LedgerLine } from '../core/pr-ledger.ts'
 import { dataDir, logLine, stateDir } from './module-io.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { parsePrFile } from './pr-file-format.ts'
@@ -118,7 +118,8 @@ function requestOf({ item, holder }: Item, records: readonly Record_[], states: 
     const proofs = [...`${text(row['note'])}\n${text(row['verdict'])}`.matchAll(PROOF)].map(found => ({ machine: found[1]!, at: found[2]! }))
     rows.push({ id, isClosed, proofs, prs: refs.map(ref => ({ ref, state: states.get(ref.toLowerCase()) ?? null })) })
     isTaken ||= text(row['agent']) !== '' || refs.length > 0
-    isWaitingPr ||= !isClosed && refs.length === 0
+    // An open row with no pull request, or only ones closed unmerged, is left to do.
+    isWaitingPr ||= !isClosed && refs.every(ref => states.get(ref.toLowerCase()) === 'CLOSED')
   }
   const prs = rows.flatMap(row => row.prs)
   const live = prs.filter(pr => pr.state !== 'CLOSED')
@@ -139,6 +140,24 @@ function requestOf({ item, holder }: Item, records: readonly Record_[], states: 
 
 /** `name#n`, the repository's owner left out. */
 export const shortRef = (ref: string): string => ref.slice(ref.indexOf('/') + 1)
+
+/**
+ * The pull requests the rows of his open requests name. The pull request file reads each by its number (pr-file.ts):
+ * once its ledger line is archived it would else leave the file within a week, its request « fusionnée » then unreadable.
+ */
+export async function requestedPrs($: Held, root: string): Promise<{ repo: string; pr: number }[]> {
+  const lists = `${root}/${TODO_CONTRACT.dir}`
+  const open: Item[] = []
+  for (const file of await $.fs.list(lists).catch((err: unknown) => { if (isAbsent(err)) return []; throw err })) {
+    if (file.kind !== 'file' || !file.name.endsWith(TODO_CONTRACT.suffix) || file.name.includes('.tmp-')) continue
+    const content = await textOf($, `${lists}/${file.name}`)
+    if (typeof content !== 'string') continue
+    const holder = file.name.slice(0, -TODO_CONTRACT.suffix.length)
+    open.push(...todoItems(content).filter(item => !item.fast && item.state === 'open' && item.rows?.length).map(item => ({ item, holder })))
+  }
+  const records = await recordsOf($, root, new Set(open.map(({ holder }) => `${holder}${TODO_CONTRACT.suffix}`)))
+  return open.flatMap(item => requestOf(item, records, new Map()).rows.flatMap(row => row.prs.flatMap(one => parsePrRef(one.ref) ?? [])))
+}
 
 // The copy of the same words that is drawn: the one with rows, else the open one, else an orchestrator's.
 const rank = ({ item, holder }: Item): number => (item.rows?.length ? 4 : 0) + (item.state === 'open' ? 2 : 0) + (holder.startsWith('Orch') ? 1 : 0)
@@ -167,9 +186,9 @@ export async function readRequests($: Held, now: number): Promise<Requests> {
     const holder = file.name.slice(0, -TODO_CONTRACT.suffix.length)
     for (const item of todoItems(content)) {
       if (item.fast) continue
-      const words = item.words.replace(/\s+/g, ' ').trim()
-      const kept = said.get(words)
-      if (!kept || rank({ item, holder }) > rank(kept)) said.set(words, { item, holder })
+      const key = `${item.said_at} ${item.words.replace(/\s+/g, ' ').trim()}`
+      const kept = said.get(key)
+      if (!kept || rank({ item, holder }) > rank(kept)) said.set(key, { item, holder })
     }
   }
   const shown = [...said.values()].filter(({ item }) => item.state === 'open' || now - Date.parse(item.closed ?? '') < CLOSED_KEPT_MS)

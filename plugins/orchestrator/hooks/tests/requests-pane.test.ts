@@ -4,6 +4,8 @@
 import { expect, test } from 'claude-code/testing'
 import { REQUESTS_PANE, register as registerPane } from '../requests-pane.ts'
 import { drawScreen } from './screen.ts'
+import { reposToRead } from '../pr-file.ts'
+import { scrollTrack } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
@@ -120,4 +122,82 @@ test('each of his requests shows the state its sources give it, the open ones fi
   ]) expect(open).toContain(said)
   expect(open).not.toContain('preuve box-2')
   for (const [path, text] of written) expect(store.get(path)).toBe(text)
+})
+
+// files(), with items added to the orchestrator's list and lines to its record.
+function withMore(items: object[], lines: object[] = []): Map<string, string> {
+  const store = files()
+  for (const [path, more] of [[`${ROOT}/todo/Orch: billing.jsonl`, items], [RECORD, lines]] as const) store.set(path, `${store.get(path)}${jsonl(...more)}`)
+  return store
+}
+
+test('the same words said again are another request: a closed one never hides it', async () => {
+  const store = withMore([
+    todo('the pane is empty', '2026-12-02T08:00:00Z', { rows: [3], state: 'closed', closed: '2026-12-02T09:00:00Z' }),
+    todo('the pane is empty', '2026-12-08T08:00:00Z'),
+  ])
+  expect(lineOf((await drawn(world(store))).screen, 'the pane is empty')).toContain('▸ reçue')
+})
+
+test('a request is not « fusionnée » while a row of it is left to do, nor on a pull request that is not its own', async () => {
+  const store = withMore([
+    todo('half has no pull request', '2026-12-07T08:00:00Z', { rows: [10, 11] }),
+    todo('half was closed unmerged', '2026-12-07T08:00:00Z', { rows: [10, 12] }),
+    todo('its pull request is unknown', '2026-12-07T08:00:00Z', { rows: [13] }),
+    todo('its agent worked before it', '2026-12-07T08:00:00Z', { rows: [14] }),
+  ], [
+    row(10, { prs: [{ pr: 'acme/api#5' }] }),
+    row(11),
+    row(12, { prs: [{ pr: 'acme/api#8' }] }),
+    row(13, { prs: [{ pr: 'acme/api#9' }] }),
+    row(14, { agent: 'Work: early', opened: '2026-12-05T00:00:00Z' }),
+    line(5, { status: 'working', agent: 'Work: early' }),
+  ])
+  store.set(`${ROOT}/prs.json`, JSON.stringify({ v: 1, at: null, tried: '2026-12-08T09:59:00Z', viewer: null, repos: ['acme/api'], unread: [], prs: [pr(5, 'MERGED'), pr(7, 'MERGED'), pr(8, 'CLOSED')] }))
+  const { screen } = await drawn(world(store))
+  expect(lineOf(screen, 'half has no pull request')).toContain('▸ en cours')
+  expect(lineOf(screen, 'half was closed unmerged')).toContain('▸ en cours')
+  expect(lineOf(screen, 'its pull request is unknown')).toContain('▸ illisible 07/12 its pull request is unknown — api#9 absente de prs.json')
+  expect(lineOf(screen, 'its agent worked before it')).toContain('▸ en cours')
+})
+
+test('the pull request file reads the pull requests of his open requests by number, those whose ledger line is archived too', async () => {
+  // api#5: its line archived, named by the row of an open request; api#6: by the row of a closed one alone.
+  const store = withMore([todo('shipped and closed', '2026-12-07T08:00:00Z', { rows: [20], state: 'closed', closed: '2026-12-07T09:00:00Z' })], [row(20, { prs: [{ pr: 'acme/api#6' }] })])
+  expect((await reposToRead(world(store), ROOT, NOW)).get('acme/api')?.sort()).toEqual([5, 7])
+})
+
+test('a list taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the host\'s own count', async () => {
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const dollar = world(withMore([todo(`a long request ${'and its many words '.repeat(12)}`, '2026-12-07T08:00:00Z')]))
+  const next = async (x: unknown) => x
+  const render = async (bodyRows: number) => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: REQUESTS_PANE })
+    .handler(dollar, { requestId: REQUESTS_PANE, props: { bodyColumns: 50, scroll: { offset: 0, bodyRows } } } as never, next as Next<Events['ui.render']>) as Tree
+  // The thumb of the track drawn at the window's own rows, null with no track.
+  const thumb = (tree: Tree): boolean[] | null => {
+    const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
+    return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
+  }
+  for (const button of buttons(await render(200))) (button.props['onPress'] as () => void)()
+  expect(thumb(await render(200))).toBe(null)
+  const tree = await render(10)
+  expect(tree.props['paddingRight']).toBe(2)
+  expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 50).length))
+  await hookOf(hooks, 'ui.scroll', { component: 'Pane', requestId: REQUESTS_PANE })
+    .handler(dollar, { requestId: REQUESTS_PANE, contentRows: 400 } as never, next as Next<Events['ui.scroll']>)
+  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
+})
+
+test('the tab closed, its clock stops', async () => {
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const dollar = world(files())
+  const next = async (x: unknown) => x
+  const close = () => hookOf(hooks, 'ui.close', { id: REQUESTS_PANE }).handler(dollar, { id: REQUESTS_PANE } as never, next as Next<Events['ui.close']>)
+  await close()
+  let running = 0
+  dollar.clock.every = () => { running++; return { cancel: () => { running-- } } }
+  await drawn(dollar)
+  expect(running).toBe(1)
+  await close()
+  expect(running).toBe(0)
 })
