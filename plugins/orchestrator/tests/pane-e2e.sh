@@ -599,7 +599,7 @@ until_ms 10 status_is s-gamma-q1 answered >/dev/null
 until_ms 15 pane_has 'not delivered:' >/dev/null
 check "Enter answers it, its sender reached by no session" "answered|A : tag it" "$(jq -r .status "$SANDBOX/state/round/s-gamma-q1.json")|$(jq -r .answer.text "$SANDBOX/state/round/s-gamma-q1.json")"
 notice=$(line_of 'not delivered:')
-check "the notice is one line at the tab's foot" "1|1" "$(pane | grep -c 'not delivered:')|$([ -n "$notice" ] && [ "$(pane | wc -l)" -le "$((notice + 1))" ] && echo 1)"
+check "the notice is one line at the tab's foot" "1|1" "$(pane | grep -c 'not delivered:')|$([ -n "$notice" ] && pane | tail -1 | grep -c 'the tag)')"
 check "the section holds no question left, and still says who waits" "1|0|1" "$(pane | grep -c '^Questions for you$')|$(pane | grep -c 'Which page goes first')|$(pane | grep -c '^none in the pane — 1 orchestrator waits for you: ask the coordinator')"
 
 # The operator's report of 2026-11-18: a text longer than the field's line was drawn cut with
