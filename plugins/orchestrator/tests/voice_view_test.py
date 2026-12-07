@@ -117,6 +117,11 @@ else:
 '''
 
 
+# What a terminal says by itself, one of each form.
+REPORTS = (b"\x1b[I", b"\x1b[<35;10;10M", b"\x1b[M !!", b"\x1b[?64;1;2c", b"\x1b[>64;2500;0c", b"\x1b[?2026;2$y",
+           b"\x1b]11;rgb:0/0/0\x1b\\", b"\x1b]10;rgb:f/f/f\x07", b"\x1bP>|iTerm2 3\x1b\\")
+
+
 def boxed(text, below=""):
     return "─" * 20 + "\r\n❯\xa0" + text + "\r\n" + "─" * 20 + below
 
@@ -297,6 +302,41 @@ class Rules(unittest.TestCase):
         self.assertEqual(keys.done(1.2), [("remote", b"\r"), ("remote", b"\r")])
         for report in (b"\x1b[?64;1;2c", b"\x1b[?2026;2$y", b"\x1b]11;rgb:0/0/0\x07", b"\x1bP>|iTerm2\x1b\\", b"\x1b[M !!"):
             self.assertEqual(keys.feed(report, 2.0), [("remote", report)])
+
+    def dictating(self):
+        keys = self.keys()
+        keys.feed(b" ", 1.0)
+        keys.start_said(1.0)
+        return keys
+
+    def test_a_report_cut_by_a_read_during_a_dictation_never_reaches_the_view(self):
+        for report in REPORTS:
+            for at in range(1, len(report)):  # right after its ESC, and inside its end, included
+                for between in (None, "heard", "stop", "done"):  # what happens between the two reads
+                    keys = self.dictating()
+                    got = keys.feed(report[:at], 1.1)
+                    if between == "heard":
+                        keys.heard = True
+                    elif between:
+                        got += getattr(keys, between)(*([] if between == "stop" else [1.1]))
+                    got += keys.feed(report[at:], 1.1) + keys.done(1.2)
+                    self.assertEqual([a for a in got if a[0] == "remote"], [], (report, at, between))
+        for read in (b"x", b"\x1b[200~p\x1b[201~"):  # a report cut after something else in the same read
+            keys = self.dictating()
+            got = keys.feed(read + b"\x1b[<35;1", 1.1) + keys.feed(b"0;10M", 1.1) + keys.done(1.2)
+            self.assertEqual(got, [("remote", b"x")] if read == b"x" else [], read)
+
+    def test_a_lone_escape_cancels_at_once_and_what_only_looks_cut_is_kept(self):
+        keys = self.dictating()
+        self.assertEqual(keys.feed(b"\x1b", 1.1), [("cancel",)])
+        self.assertEqual(keys.feed(b"[", 1.5), [("remote", b"[")], "typed later than a report's rest")
+        keys = self.dictating()
+        keys.feed(b"\x1b", 1.1)
+        self.assertEqual(keys.feed(b"a", 1.1), [("remote", b"a")])
+        keys = self.dictating()
+        keys.feed(b"\x1b[", 1.1)  # an arrow the read cut
+        keys.feed(b"A", 1.1)
+        self.assertEqual(keys.done(1.2), [("remote", b"\x1b[A")])
 
     def test_a_paste_during_a_dictation_overtakes_no_key_set_aside(self):
         keys = self.keys()
@@ -843,6 +883,20 @@ class AnsweredInTime(Silent):
             self.type(b"\x1b[I\x1b", 0.3)  # the Escape read with a focus report
             self.type(b"b", 2.5)
         self.assertEqual(self.given(), b"\x1b[I\x1b]7771;check\x07ab")
+
+
+class CancelledWhileAsked(Silent):
+    late = ("1.5",)
+
+    def test_escape_while_the_question_is_out_drops_the_text_and_keeps_the_keys_in_order(self):
+        self.dictate()
+        self.type(b" ", 0.25)
+        self.type(b"a")
+        self.until(lambda: b"\x1b]7771;check\x07" in self.logged())
+        self.given()
+        self.type(b"\x1b", 0.3)
+        self.type(b"b", 2.5)
+        self.assertEqual(self.given(), b"ab")
 
 
 class Unanswered(Silent):

@@ -43,6 +43,9 @@ CUT_HOLD = 0.05
 # What the terminal says by itself, whole (focus, mouse, answers to queries): no key of the user's.
 REPORT = re.compile(rb"\x1b(?:\[(?:[IO]|<[0-9;]*[Mm]|M[\s\S]{3}|[?>][0-9;:]*\$?[A-Za-z])"
                     rb"|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\)")
+# The start of one, cut at the end of a read, from its ESC on. Its rest comes at once.
+PARTIAL = re.compile(rb"\x1b(?:\[(?:<[0-9;]*|M[\s\S]{0,2}|[?>][0-9;:]*\$?)?|\][^\x07\x1b]*\x1b?|P[^\x1b]*\x1b?)?\Z")
+REPORT_REST = 0.1
 PASTE_START = b"\x1b[200~"
 PASTE_END = b"\x1b[201~"
 # Esc and Ctrl+C, plain or as the extended keys a home server asks the terminal for.
@@ -125,15 +128,43 @@ class Keys:
         self.pasting = False
         self.paste_tail = b""
         self.paste_dropped = False  # begun during a dictation: it would overtake the keys set aside
+        self.cut = None  # (a report's start held back during a dictation, taken as a key already, until when)
         self.heard = False  # whether the engine was seen recording
         self.queued = []
 
     def feed(self, chunk, now):
+        if self.cut:
+            chunk = self.rest(chunk, now)
         reports = []  # each goes on as it is: what was read with it follows the rules
         while not self.pasting and (report := REPORT.match(chunk)):
             reports.append(("remote", report.group()))
             chunk = chunk[report.end():]
+        # A report cut here during a dictation is dropped whole: set aside, its halves could part and be typed.
+        cut = PARTIAL.search(chunk) if self.state != "idle" else None
+        if cut:
+            before = self.paste_tail + chunk[: cut.start()]
+            if (self.pasting or PASTE_START in before) and before.rfind(PASTE_END) <= before.rfind(PASTE_START):
+                cut = None  # the user's text, within a paste
+        if cut:
+            escape = chunk == b"\x1b"  # a lone one is the key, taken at once, and may yet start a report
+            self.cut = (chunk[cut.start():], escape, now + REPORT_REST)
+            if not escape:
+                chunk = chunk[: cut.start()]
         return reports + (self.typed(chunk, now) if chunk else [])
+
+    def rest(self, chunk, now):
+        """What is left of a read once the report cut before it is taken out."""
+        (start, taken, until), self.cut = self.cut, None
+        if now > until:
+            return chunk
+        seen = start + chunk
+        report = REPORT.match(seen)
+        if report:
+            return seen[report.end():]
+        if PARTIAL.fullmatch(seen):
+            self.cut = (seen, taken, now + REPORT_REST)
+            return b""
+        return chunk if taken else seen  # no report after all: its start was a key's
 
     def typed(self, chunk, now):
         if self.pasting or PASTE_START in chunk:
