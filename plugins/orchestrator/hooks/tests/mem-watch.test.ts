@@ -85,7 +85,7 @@ function world() {
       },
     },
   })
-  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null, lines: 0 }
+  const memory: Memory = { armed: null, told: NOTHING_TOLD, before: null, lines: 0, coordinator: true }
   // `n` readings a minute apart from `from`, each with the figures `at` gives.
   const readings = async (n: number, from: number, at: (i: number) => { level: number; swapGib: number } = () => machine) => {
     for (let i = 0; i < n; i++) {
@@ -324,4 +324,31 @@ test('a push that names three orphans ended holds in 200 characters, the last dr
   expect(pushes.at(-1)!.length).toBeLessThanOrEqual(200)
   expect(pushes.at(-1)).toContain(`. Ended: node 0.7 GiB in …/a-${'checkout'.repeat(3)}, node 0.7 GiB in …/b-${'checkout'.repeat(3)}`)
   expect(pushes.at(-1)).not.toContain('…/c-')
+})
+
+test('the coordinator is told each change of state, never the same state again; the push says it again', async () => {
+  const { pushes, prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  await readings(1, NOW + 31 * 60_000)
+  expect([pushes.length, prompts.length]).toEqual([2, 1])
+  await readings(3, NOW + 32 * 60_000, () => ({ level: 1, swapGib: 0 }))
+  expect(prompts).toHaveLength(2)
+  expect(prompts[1]).toContain('memory calm again')
+})
+
+test("an orchestrator's reading submits no line, and its push goes out all the same", async () => {
+  const { pushes, prompts, memory, readings } = world()
+  memory.coordinator = false
+  await readings(1, NOW, () => ({ level: 4, swapGib: 0 }))
+  expect([pushes.length, prompts.length]).toEqual([1, 0])
+  expect(pushes[0]).toContain('memory critical')
+})
+
+// The coordinator orders the one session at fault to stop: its line names it, at the alert as at the refusal.
+test("the coordinator's line names the biggest processes and their session, at the alert and at the refusal", async () => {
+  const { prompts, readings } = world()
+  await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  await readings(1, NOW + MEM_TICK_MS, () => ({ level: 4, swapGib: 9 }))
+  expect(prompts).toHaveLength(2)
+  for (const line of prompts) expect(line).toContain('80 node 2.0 GiB, session « Orch: Acme »')
 })

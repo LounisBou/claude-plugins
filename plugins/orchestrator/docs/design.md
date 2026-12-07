@@ -195,7 +195,7 @@ hooks/close-agent.ts                 the module's close of an agent done with it
 hooks/delivered.ts                   a worker's delivery on its orchestrator's side: held to be told with the others in one prompt, its session closed on it; a review session closed on its own recorded verdict
 hooks/closed-delivery.ts             the store's files of the sessions closed on their delivery
 hooks/resting.ts                     the launched sessions that are not working (`restingSessions`): told to their orchestrator, else closed once done or told to the operator once
-hooks/mem-watch.ts, hooks/mem-watch-tick.ts  the machine's memory: the reading, the limits and the spawn's refusal (the launcher's); the minute's reading in each orchestrator's and the coordinator's session, its lines and the operator's push
+hooks/mem-watch.ts, hooks/mem-watch-tick.ts  the machine's memory: the reading, the limits and the spawn's refusal (the launcher's); the minute's reading in each orchestrator's and the coordinator's session, the coordinator's line and the operator's push
 hooks/unpushed.ts                    whether a checkout's commits are on its remote, a pull request's pin held to its head on the origin
 hooks/ready-agent.ts                 what says an agent is done with a Ready pull request, read from the label at its head, pure
 hooks/unattended.ts                  the pull requests of the orchestration's own lines that nobody attends, and the holds that follow
