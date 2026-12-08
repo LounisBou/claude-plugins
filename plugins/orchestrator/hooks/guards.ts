@@ -113,8 +113,8 @@ async function copyPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string)
   return `${await moduleDir($)}/store/copies/${sessionKey(sessionId)}`
 }
 
-// The tick's lines kept for a session's next prompt (atRestPastCache).
-async function newsPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
+// The module's lines kept for a session's next prompt (atRestPastCache).
+export async function newsPath($: Host<'env'> & Partial<Host<'fs'>>, sessionId: string): Promise<string> {
   return `${await moduleDir($)}/store/news/${sessionKey(sessionId)}`
 }
 

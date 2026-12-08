@@ -4,6 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import { RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
+import { atRestPastCache } from '../supervision.ts'
 import { register as registerSupervision, relayTurnEnd } from '../supervision.ts'
 import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
@@ -212,6 +213,8 @@ const fromPeer = (name: string, body: string) => ({ origin: { kind: 'peer' }, te
 
 test('a recorded delivery is closed at once, its orchestrator told how to resume it', async () => {
   const { dollar, files, prompts, closed } = world()
+  // This orchestrator is at work: its own rest is not what is read here.
+  files.set(`${SESSIONS}/501.json`, JSON.stringify({ sessionId: 's-me', name: 'Orch: billing', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
   deliveredBy(files, 's-mine', { unanswered: '2026-12-02T10:59:00.000Z' })
   // It has rested no time at all.
   files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
@@ -616,6 +619,8 @@ test('held lines that cannot be read are never written over: the delivery receiv
 
 test('a store that fails keeps no agent open unsaid: unmarked it stays open for later, closed it is said from memory', async () => {
   const { dollar, files, prompts, closed } = world()
+  // This orchestrator is at work: its own rest is not what is read here.
+  files.set(`${SESSIONS}/501.json`, JSON.stringify({ sessionId: 's-me', name: 'Orch: billing', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
   chainOf(files, 'ttys002', 'ttys006')
   deliveredBy(files, 's-mine')
   deliveredBy(files, 's-done')
@@ -830,4 +835,27 @@ test('a worker whose turn ends with no status line sends nothing then, and is na
   await relayTurnEnd(relaying, 'acme/app#7 abcdef0 — gate green — blocking: none — report: /r.md', 't-verdict')
   expect(sent).toHaveLength(1)
   expect(sent[0]).toContain('acme/app#7 abcdef0')
+})
+
+test('a status changed with no model call since still reads at rest past the cache', async () => {
+  const { dollar, files } = world()
+  files.set(`${SESSIONS}/501.json`, JSON.stringify({ sessionId: 's-me', status: 'idle', statusUpdatedAt: NOW }))
+  const transcript = `${HOME}/.claude/projects/p/s-me.jsonl`
+  const reply = (at: number, model: string) => JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { model } })
+  files.set(transcript, [reply(NOW - 2 * 3600_000, 'm'), reply(NOW, '<synthetic>'), JSON.stringify({ type: 'mode' })].join('\n'))
+  const { list } = dollar.fs
+  dollar.fs.list = async (dir: string) => dir === `${HOME}/.claude/projects` ? [{ name: 'p', kind: 'dir' as never, size: 1, isLink: false, mtimeMs: NOW }] : list(dir)
+  const { run } = dollar.process
+  dollar.process.run = async (argv: readonly string[]) => argv[0] === 'tail' ? { exitCode: 0, stdout: files.get(argv[3]!)!, stderr: '' } : run(argv)
+  expect(await atRestPastCache(dollar, 's-me', NOW)).toBe(2 * 3600_000)
+})
+
+test('close lines alone wake no orchestrator at rest past its cache: they are kept for its next prompt', async () => {
+  const { dollar, files, prompts, closed } = world()
+  deliveredBy(files, 's-mine')
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(prompts).toEqual([])
+  expect([...files].find(([path]) => path.endsWith('/store/news/sessions/s-me'))?.[1]).toContain('Work: mine (/dev/ttys002, session s-mine) is closed on its delivery')
+  expect(JSON.parse(files.get(HELD)!)).toEqual([])
 })
