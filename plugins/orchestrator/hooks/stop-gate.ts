@@ -272,9 +272,13 @@ export function unansweredQuestions(agents: readonly OwnAgent[], waits: Readonly
 }
 
 // Whether an own agent will wake its orchestrator: it is in a turn, or a command of its own wakes it,
-// unless its turn ended blocked, which waits on the orchestrator.
-export const willWake = (agent: OwnAgent, waits: ReadonlyMap<string, AgentWait>): boolean =>
-  agent.state === 'busy' || (agent.onCommand === true && waits.get(agent.tty)?.waiting !== 'blocked')
+// unless its turn ended blocked past its deadline or with none: one still to come brings the wait to
+// the orchestrator by itself (wait-deadline.ts), whichever of the command and the orchestrator it waits on.
+export function willWake(agent: OwnAgent, waits: ReadonlyMap<string, AgentWait>): boolean {
+  if (agent.state === 'busy') return true
+  const wait = waits.get(agent.tty)
+  return agent.onCommand === true && (wait?.waiting !== 'blocked' || (waitDeadline(wait.blocks ?? '') ?? 0) > Date.now())
+}
 
 /** The refusal of a turn end that leaves an agent's question with nobody to carry it. */
 export const questionsLeft = (questions: readonly { label: string; blocks: string }[]): string =>
