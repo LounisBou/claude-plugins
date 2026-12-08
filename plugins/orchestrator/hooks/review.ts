@@ -17,7 +17,7 @@ import { parseFindingId, parseLensFindings } from '../core/lens.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS, reviewNeed } from '../core/readiness.ts'
 import { isOrchestratorSession, sessionNameOf } from './supervision.ts'
 import { roleOf } from '../core/names.ts'
-import { messageOf, type Host, type On } from './host.ts'
+import { messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { configDir, dataDir, logLine, prRecordsRoot, storeIo } from './module-io.ts'
 import { reviewsIn } from './delivered.ts'
 import { updateOver } from '../core/store-io.ts'
@@ -68,8 +68,6 @@ const text = (value: unknown): string => (typeof value === 'string' ? value.trim
 // The few words of level 1: dispatch-record.ts's VERDICT_WORDS_MAX, which refuses longer ones.
 const WORDS_MAX = 120
 const ROW_RUN_MS = 10_000
-// How far back a correction head's failed review is looked for.
-const ANCESTORS = 50
 // What stands in github's answer for the detail the verdict sent, which it repeats.
 const ECHOED_DETAIL = 'the detail sent'
 
@@ -334,12 +332,13 @@ export function withIndexIds(findings: readonly Decided[], index: string | null)
 }
 
 // Why an orchestrator's verdict is refused before anything is written: no review session read what it would
-// judge. Another session's pass or fail for the pull request at the checkout's head admits it, as does its fail at an
-// ancestor (`correction`: a correction head, which no review session reads). A checkout that does not read is github's to refuse.
+// judge. Another session's pass or fail for the pull request at the checkout's head admits it, as does its fail at any
+// other head of it, one a rebase left behind included (`correction`: a correction head, which no review session reads).
+// A checkout that does not read is github's to refuse.
 async function unreviewed($: Held, call: Record<string, unknown>): Promise<{ refusal?: string; correction?: boolean }> {
   const dir = text(call['dir'])
-  const run = await $.process.run(['git', 'rev-list', `--max-count=${ANCESTORS}`, 'HEAD'], { ...(dir ? { cwd: dir } : {}), timeoutMs: ROW_RUN_MS }).catch(() => null)
-  const [head = '', ...earlier] = run?.exitCode === 0 ? run.stdout.split('\n').filter(Boolean) : []
+  const run = await $.process.run(['git', 'rev-list', '--max-count=1', 'HEAD'], { ...(dir ? { cwd: dir } : {}), timeoutMs: ROW_RUN_MS }).catch(() => null)
+  const head = run?.exitCode === 0 ? run.stdout.trim() : ''
   if (head === '') return {}
   const repo = text(call['repo']) || await repositoryOf($, '', dir || await $.session.cwd())
   if (repo === null) return {}
@@ -348,8 +347,9 @@ async function unreviewed($: Held, call: Record<string, unknown>): Promise<{ ref
   const posted = async (sha: string, results: readonly string[]): Promise<boolean> =>
     (await reviewsIn($, `${records}/${sha}`)).some(r => r.pr === call['pr'] && r.session !== me && results.includes(r.result))
   if (await posted(head, ['pass', 'fail'])) return {}
-  for (const sha of earlier) if (await posted(sha, ['fail'])) return { correction: true }
-  return { refusal: `No review session has posted a verdict at ${head.slice(0, 7)} of ${repo}#${String(call['pr'])}, nor a fail at an earlier head of it: nothing written, no round counted. In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.` }
+  const heads = (await $.fs.list(records).catch((): FsEntry[] => [])).map(entry => entry.name)
+  if ((await Promise.all(heads.map(sha => posted(sha, ['fail'])))).includes(true)) return { correction: true }
+  return { refusal: `No review session has posted a verdict at ${head.slice(0, 7)} of ${repo}#${String(call['pr'])}, nor a fail at another head of it: nothing written, no round counted. In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.` }
 }
 
 // The record tool's answer as the tool's own: its text, an error when it refused or failed.

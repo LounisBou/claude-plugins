@@ -25,7 +25,7 @@ const WRITTEN = '/cfg/records/x/review.json\ngithub: Ready'
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 
 // `more` adds environment variables and files: a launch's record of the orchestrator its session reports to.
-function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string; refusedPs?: boolean; ancestors?: string[] } = {}) {
+function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string; refusedPs?: boolean; read?: string } = {}) {
   const calls: Record<string, unknown>[] = []
   const logged: string[] = []
   const files: Record<string, string> = {
@@ -38,14 +38,15 @@ function fake(name: string, answer: unknown = { result: 'written' }, more: { env
     plugin: { root: '/plugins/orch-root' },
     fs: {
       read: async (p: string) => { const text = files[p]; if (text !== undefined) return text; throw new Error(`ENOENT: ${p}`) },
-      list: async (dir: string) => Object.keys(files).filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/')).map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 0, isLink: false })),
+      list: async (dir: string) => [...new Set(Object.keys(files).filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1).split('/')[0]!))]
+        .map(name => ({ name, kind: files[`${dir}/${name}`] === undefined ? 'dir' as const : 'file' as const, size: 0, isLink: false })),
     },
     process: {
       run: async (argv: readonly string[]) => {
         const line = logLineOf([...argv])
         if (line !== null) logged.push(line)
         if (argv.join(' ').includes('ppid=') && more.refusedPs) throw new Error('ps: timed out')
-        if (argv[1] === 'rev-list' && more.ancestors !== undefined) return { exitCode: 0, stdout: `${more.ancestors.join('\n')}\n`, stderr: '' }
+        if (argv[1] === 'rev-list' && more.read !== undefined) return { exitCode: 0, stdout: `${more.read}\n`, stderr: '' }
         if (argv.join(' ') === 'git rev-parse HEAD' && more.head !== undefined) return { exitCode: 0, stdout: `${more.head}\n`, stderr: '' }
         if (argv.join(' ') === 'git remote get-url origin' && more.origin !== undefined) return { exitCode: 0, stdout: `${more.origin}\n`, stderr: '' }
         return { exitCode: 0, stdout: '', stderr: '' }
@@ -433,7 +434,7 @@ function posted(head: string, result: string, session = 's-rev'): Record<string,
 }
 const EARLIER = 'f'.repeat(40)
 const PASSED = { pr: 128, repo: 'acme/thing', dir: '/work/thing', verdict: 'pass' }
-const NO_REVIEW = 'No review session has posted a verdict at 0123456 of acme/thing#128, nor a fail at an earlier head of it: nothing written, no round counted. '
+const NO_REVIEW = 'No review session has posted a verdict at 0123456 of acme/thing#128, nor a fail at another head of it: nothing written, no round counted. '
   + 'In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. '
   + 'Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.'
 
@@ -449,18 +450,19 @@ test('an orchestrator alone is refused before the gate\'s record and the round\'
   expect(reviewed.calls.length).toBe(1)
 })
 
-test('at a correction head, a review session\'s fail at an ancestor lets the orchestrator\'s pass be written', async () => {
-  const fx = fake('Orch: belt', { result: WRITTEN }, { ancestors: [HEAD, EARLIER], files: posted(EARLIER, 'fail') })
+// The fail is read at every head the pull request was recorded at: a rebase leaves the failed head out of the new one's ancestors.
+test('at a correction head, a review session\'s fail at another head of the pull request lets the orchestrator\'s pass be written', async () => {
+  const fx = fake('Orch: belt', { result: WRITTEN }, { read: HEAD, files: posted(EARLIER, 'fail') })
   expect((await handler()(fx.dollar, PASSED)).isError).toBeUndefined()
   expect(fx.calls.length).toBe(1)
 })
 
-test('a fail at a head a rebase left behind, or an ancestor\'s pass, admits no verdict', async () => {
-  const rebased = fake('Orch: belt', { result: WRITTEN }, { ancestors: [HEAD, 'a'.repeat(40)], files: posted(EARLIER, 'fail') })
-  expect(await handler()(rebased.dollar, PASSED)).toEqual({ result: NO_REVIEW, isError: true })
-  const passed = fake('Orch: belt', { result: WRITTEN }, { ancestors: [HEAD, EARLIER], files: posted(EARLIER, 'pass') })
-  expect(await handler()(passed.dollar, PASSED)).toEqual({ result: NO_REVIEW, isError: true })
-  expect([...rebased.calls, ...passed.calls]).toEqual([])
+test('a pass at another head, its own fail, or another pull request\'s fail admits no verdict', async () => {
+  for (const [files, pr] of [[posted(EARLIER, 'pass'), 128], [posted(EARLIER, 'fail', 's-one'), 128], [posted(EARLIER, 'fail'), 129]] as const) {
+    const fx = fake('Orch: belt', { result: WRITTEN }, { read: HEAD, files })
+    expect(await handler()(fx.dollar, { ...PASSED, pr })).toEqual({ result: NO_REVIEW.replace('#128', `#${pr}`), isError: true })
+    expect(fx.calls).toEqual([])
+  }
 })
 
 // ---- level 1 of the review: the verdict, a few words and the findings index, in the dispatch record's row ----
@@ -607,13 +609,12 @@ test('a warning of a row written comes back with its line', async () => {
     .toEqual({ result: `${WRITTEN} · row 4: fail\n${ROUNDS}\nWARNING: verdict: row 4 has no review recorded: recording the verdict anyway` })
 })
 
-// A correction head: the review session's fail stands at an ancestor, so the record script refuses a verdict at this head.
+// A correction head: the review session's fail stands at another head, so the record script refuses a verdict at this head.
 function correctionFake(fixed = { exitCode: 0, stdout: '', stderr: '' }) {
   const fx = rowFake({ exitCode: 1, stdout: '', stderr: 'ERROR: verdict: no review session has posted a pass or a fail at this head\n' }, posted(EARLIER, 'fail'))
   const run = fx.dollar.process.run
   fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
     const done = await run(argv, init)
-    if (argv[1] === 'rev-list') return { exitCode: 0, stdout: `${HEAD}\n${EARLIER}\n`, stderr: '' }
     return argv[2] === 'fixed' ? fixed : done
   }
   return fx
