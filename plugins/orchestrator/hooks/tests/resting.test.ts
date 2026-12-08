@@ -213,6 +213,8 @@ const fromPeer = (name: string, body: string) => ({ origin: { kind: 'peer' }, te
 
 test('a recorded delivery is closed at once, its orchestrator told how to resume it', async () => {
   const { dollar, files, prompts, closed } = world()
+  // This orchestrator is at work: its own rest is not what is read here.
+  files.set(`${SESSIONS}/501.json`, JSON.stringify({ sessionId: 's-me', name: 'Orch: billing', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
   deliveredBy(files, 's-mine', { unanswered: '2026-12-02T10:59:00.000Z' })
   // It has rested no time at all.
   files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
@@ -617,6 +619,8 @@ test('held lines that cannot be read are never written over: the delivery receiv
 
 test('a store that fails keeps no agent open unsaid: unmarked it stays open for later, closed it is said from memory', async () => {
   const { dollar, files, prompts, closed } = world()
+  // This orchestrator is at work: its own rest is not what is read here.
+  files.set(`${SESSIONS}/501.json`, JSON.stringify({ sessionId: 's-me', name: 'Orch: billing', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone' }))
   chainOf(files, 'ttys002', 'ttys006')
   deliveredBy(files, 's-mine')
   deliveredBy(files, 's-done')
