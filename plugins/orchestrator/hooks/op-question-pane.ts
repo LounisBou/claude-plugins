@@ -32,9 +32,9 @@ const SCROLL_AFTER_DRAW_MS = 150
 // A card's cells beside its text: its border and its padding.
 const CARD_COLUMNS = 4
 
-// `drawn` names the content last drawn; `measure` is the host's own count of its rows, told at the person's move.
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string>; drawn: string; measure: { rows: number; drawn: string } | null }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set(), drawn: '', measure: null }
+// `thread` names the questions and answers drawn, `placed` those the window was last brought to the end of; `drawn` names the content last drawn; `measure` is the host's own count of its rows, told at the person's move.
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; placed: string; unfolded: Set<string>; drawn: string; measure: { rows: number; drawn: string } | null }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', placed: '', unfolded: new Set(), drawn: '', measure: null }
 
 export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
@@ -198,7 +198,7 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
 /** The tab no longer drawn: its clock ends, and the next draw starts it again at the thread's end, every answer folded once the pane is closed. */
 export function stopThread(isClosed: boolean): void {
   if (isClosed) memory.unfolded.clear()
-  memory.thread = ''
+  memory.thread = memory.placed = ''
   memory.ticker?.cancel()
   memory.ticker = null
 }
@@ -220,6 +220,9 @@ export function measureThread(rows: number): void {
   memory.measure = { rows, drawn: memory.drawn }
 }
 
+/** The window brought to the end of the thread drawn, or with nothing to bring it to. */
+export const isThreadPlaced = (): boolean => memory.placed === memory.thread
+
 export async function drawThread($: Held, e: Events['ui.render']): Promise<unknown> {
   const now = Number(await $.clock.now())
   const thread = await readThread($, now)
@@ -233,7 +236,10 @@ export async function drawThread($: Held, e: Events['ui.render']): Promise<unkno
       // Another tab shown meanwhile keeps its own place.
       if (!memory.ticker) return
       // Drawn again once there: the host draws nothing after a plugin's own move, and the track sits at the offset it read.
-      void Promise.resolve($.ui.scroll({ to: 'end', in: e.requestId ?? PANE_ID })).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)
+      void Promise.resolve($.ui.scroll({ to: 'end', in: e.requestId ?? PANE_ID })).catch(() => undefined).then(() => {
+        if (memory.thread === news) memory.placed = news
+        $.ui.invalidate('ui.render')
+      })
     })
   }
   return draw($, e, thread, now)

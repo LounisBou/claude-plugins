@@ -31,7 +31,7 @@ import {
 } from './session-name.ts'
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { drawThread, measureThread, stopThread } from './op-question-pane.ts'
+import { drawThread, isThreadPlaced, measureThread, stopThread } from './op-question-pane.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, drawCards, FOR_YOU_PANE, measureCards, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
 import { BAR_ROWS, clearOfBar, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
@@ -2960,7 +2960,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const framed = (content: unknown) => {
         // A draw of the tab before, still running at the press, is not the one waited for, nor its picker this tab's.
         // Nor is one with a later draw started: asked between the two, the ring lands on what is still on screen.
-        if (pane.turned === tab && nth === pane.draws) {
+        // Nor is one of « Réponses » before its window is at the thread's end: the host moves the window, telling nothing,
+        // to the name the ring lands on, and that name is still drawn at the top.
+        if (pane.turned === tab && nth === pane.draws && (tab !== 'op-questions' || isThreadPlaced())) {
           pane.turned = null
           if (!(asking && pane.focusedFor)) $.clock.after(SCROLL_AFTER_DRAW_MS, () => ringTab($, here, tab))
         }
