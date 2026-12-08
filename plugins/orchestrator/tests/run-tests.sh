@@ -9022,6 +9022,9 @@ if command -v tmux >/dev/null 2>&1; then
   check "the same pastes and stray answer, a view run as before, are all given to the pane" \
     "b'before \\x1b[?64;1;2;4;6;17;18;21;22;52c after\\x1b[?64;1;2cmid \\x1b[?64;1;2;4;6;17;18;21;22;52c endin \\x1b[?64;1;2;4;6;17;18;21;22;52c outz'" "$(vrfield plain-paste pane)"
   check "the terminal's own notice of a change of theme, after the window of tmux's queries, reaches tmux, which reads it" "light|none" "$(vrfield theme theme)|$(vrleak theme)"
+  # Dictation in a view: this Mac's relay and the question it asks the view's, a view from end to end
+  # with stand-ins for the remote's program and for the engine (no microphone, no claude).
+  check_status "a view dictates through this Mac's voice relay, which records only for a Space typed" 0 "$py" "$ROOT/tests/voice_view_test.py" "$ROOT"
 else
   echo "  skip a view's window is not checked: no tmux"
 fi

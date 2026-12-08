@@ -59,6 +59,8 @@ type World = {
   versions?: Record<string, string>
   // What the attach tried with no tab answers for a socket, in tmux's words: it ends 1.
   refuses?: Record<string, string>
+  // What this Mac answers when asked where its tmux and its host's CLI are.
+  tools?: string
 }
 
 function fake(world: Partial<World> = {}, file: string | null = machines(), env: Record<string, string> = {}, shared?: Map<string, string>) {
@@ -102,6 +104,7 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
         }
         runs.push([...argv])
         const ok = { exitCode: 0, stdout: '', stderr: '' }
+        if (argv[0] === '/bin/sh') return { ...ok, stdout: w.tools ?? '' }
         if (argv[0] === 'rm') {
           for (const p of argv.slice(2)) files.delete(p)
           return ok
@@ -606,6 +609,27 @@ test("a view whose ssh runs on another terminal is its tab's by descent: one vie
   await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
   expect([checks(fx.runs), opens(fx.runs), kills(fx.runs)]).toEqual([[], [], []])
   expect(fx.runs.find(argv => argv[0] === 'ps')).toContain('pid=,tty=,ppid=,command=')
+})
+
+test("a view is opened behind this Mac's voice relay where it has the relay's program, tmux and the host's CLI, else alone", async () => {
+  const program = '/plugins/orch-root/hooks/voice_view.py'
+  const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
+  const env = { CLAUDE_CONFIG_DIR: `${HOME}/.claude` }
+  const fx = fake({ tools: '/opt/bin/tmux\n/opt/bin/hostcli\n' }, machines(), env, new Map([[program, '# relay']]))
+  await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
+  const relay = `/usr/bin/python3 ${STATE}/views/voice_view.py`
+  expect(fx.files.get(path)!.split('\n').slice(2, 5)).toEqual([
+    'relay=',
+    `/usr/bin/python3 '${STATE}/views/voice_view.py' check '${STATE}/views/voice.json' 2>/dev/null && relay='${relay} run ${STATE}/views/voice.json'`,
+    `while $relay ${viewArgv('izno', SOCKET).map(w => `'${w}'`).join(' ')}; [ $? -eq 255 ]; do sleep 5; done`,
+  ])
+  expect(fx.files.get(`${STATE}/views/voice_view.py`)).toBe('# relay')
+  expect(JSON.parse(fx.files.get(`${STATE}/views/voice.json`)!)).toEqual({
+    version: 1, tmux: '/opt/bin/tmux', cli: '/opt/bin/hostcli', dir: `${STATE}/voice`, off: `${STATE}/views/voice-off`, socket: 'voice-relay', configDir: env.CLAUDE_CONFIG_DIR,
+  })
+  const lacking = fake({ tools: '/opt/bin/tmux\n' }, machines(), {}, new Map([[program, '# relay']]))
+  await syncViews(lacking.dollar, [row()], newViewsMemory(), { now: NOW })
+  expect(lacking.files.get(path)).toBe(launchScript('izno', SOCKET, 'Orch: far'))
 })
 
 test('a machine out of reach opens nothing, and is tried again after its bound', async () => {
