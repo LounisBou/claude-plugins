@@ -1078,6 +1078,11 @@ test('a Ready note names the agent put on the pull request before as well as the
   assert.equal(readyNote('Agent: other', [line], () => false, ready), undefined)
 })
 
+test('a Ready pull request with several lines is named once', () => {
+  const line = { v: 1, ledger: 'pr', since: '2026-11-14T09:00:00Z', updated: '2026-11-14T09:30:00Z', repo: 'acme/app', pr: 17, status: 'working', agent: 'Agent: p17' } as const
+  assert.equal(readyNote('Agent: p17', [line, line], () => false, () => 'a'.repeat(40)), 'Ready (acme/app#17): the module closes it once done')
+})
+
 test('a Ready note holds nothing for a waiting line whose pull request carries Ready', () => {
   const at = { v: 1, ledger: 'pr', since: '2026-11-14T09:00:00Z', updated: '2026-11-14T09:30:00Z' } as const
   const lines = [
