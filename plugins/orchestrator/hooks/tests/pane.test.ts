@@ -433,6 +433,11 @@ test('the bar frames every tab over the window wherever it scrolled, the shown o
   for (let i = 0; i < 20 && fx.scrolled.length === 0; i++) await new Promise(done => setTimeout(done, 1))
   expect(fx.opened.slice(before)).toEqual([{ id: 'supervision', title: 'Supervision · Réponses' }])
   expect(fx.scrolled).toEqual([{ to: 'start', in: 'supervision' }])
+  fx.later.length = 0
+  await tabs('Supervision · Réponses', 76)
+  for (const timer of fx.later.filter(one => one.ms < 1000)) await timer.fn()
+  const ring = { requestId: 'supervision', key: 'tab:op-questions' }
+  expect(fx.focused).toEqual([ring, ring])
   expect(fx.submitted).toEqual([])
   // Too narrow for the whole names, the others are shortened, and the bar still fits.
   const narrow = (await tabs('Supervision · Réponses', 50)).lines

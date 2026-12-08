@@ -1507,6 +1507,8 @@ export type PaneMemory = {
   tab?: TabId
   // The entry whose recommended choice was last asked the focus: once per entry and per showing of its tab, never at a redraw.
   focusedFor?: string | null
+  // Another tab was just shown: its first draw brings the ring to its name, unless a picker took it.
+  turned?: boolean
   // The clock's ticks since the pane was last drawn, and the round directory's mtime that draw
   // read: the clock redraws when the first reaches PANE_REFRESH_MS or the second moves.
   ticksSinceDraw?: number
@@ -1614,6 +1616,12 @@ function stopTabs(): void {
   stopCounts()
 }
 
+// The ring on the shown tab's name: a click leaves it on another's, which the host draws lit. Asked at the press and once
+// the tab is drawn, the host keeping the ring by its rank among elements that changed.
+async function ringTab($: Host<'ui'>, id: string, tab: TabId): Promise<void> {
+  await Promise.resolve($.ui.focus({ requestId: id, key: `tab:${tab}` })).catch(() => undefined)
+}
+
 // Another tab shown: the pane's title names it, the one before stops its clock, and the window goes
 // to its top, then to the picker or to the thread's end as the tab's own draw asks. Nothing is
 // submitted to the session.
@@ -1622,9 +1630,11 @@ async function showTab($: Host<'ui'>, pane: PaneMemory, id: string, tab: TabId):
   stopThread(false)
   stopRequests(false)
   pane.focusedFor = null
+  await ringTab($, id, tab)
   await $.ui.open({ id, title: paneTitle(tab) })
   // The host's `start`, which the shared type does not name.
   await $.ui.scroll({ to: 'start' as 'end', in: id })
+  pane.turned = true
   $.ui.invalidate('ui.render')
 }
 
@@ -2917,10 +2927,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const folds = new Map<string, Fold>()
       const coordinator = pane.opened?.role === 'coordinator'
       const counts = await waitingCounts($)
-      const framed = (content: unknown) => withBar($.ui.resolve(whole), whole, {
-        shown: tab, counts, first: pane.opened ? PANE_TITLES[pane.opened.role] : tab === PANE_ID ? PANE_TITLES.coordinator : null,
-        press: to => void showTab($, pane, here, to).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`)),
-      }, content) as ReturnType<typeof next>
+      const framed = (content: unknown) => {
+        if (pane.turned && !pane.focusedFor) $.clock.after(SCROLL_AFTER_DRAW_MS, () => ringTab($, here, tab))
+        pane.turned = false
+        return withBar($.ui.resolve(whole), whole, {
+          shown: tab, counts, first: pane.opened ? PANE_TITLES[pane.opened.role] : tab === PANE_ID ? PANE_TITLES.coordinator : null,
+          press: to => void showTab($, pane, here, to).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`)),
+        }, content) as ReturnType<typeof next>
+      }
       // A tab that fails says so under its bar, the others one press away.
       const other = (content: Promise<unknown>) => content.catch(async (err: unknown) => {
         await logLine($, 'supervision', `${tab} not drawn: ${messageOf(err)}`)
