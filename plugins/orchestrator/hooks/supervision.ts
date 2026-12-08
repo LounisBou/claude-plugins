@@ -1509,6 +1509,8 @@ export type PaneMemory = {
   focusedFor?: string | null
   // The tab just shown, until its first draw, which brings the ring to its name, unless its picker took it.
   turned?: TabId | null
+  // The draws started: a tab whose reading is slow has several at once.
+  draws?: number
   // The element the ring last landed on.
   ring?: string | undefined
   // The clock's ticks since the pane was last drawn, and the round directory's mtime that draw
@@ -2907,6 +2909,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   on('ui.render', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, whole, next) => {
     const here = whole.requestId ?? PANE_ID
     const tab = pane.tab = shownTab(here, fieldsOf(whole.props)?.['title'])
+    const nth = pane.draws = (pane.draws ?? 0) + 1
     const asking = tab === ASKED_PANE
     const e = underBar(whole)
     const started = await clockNow($)
@@ -2936,7 +2939,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const counts = await waitingCounts($)
       const framed = (content: unknown) => {
         // A draw of the tab before, still running at the press, is not the one waited for, nor its picker this tab's.
-        if (pane.turned === tab) {
+        // Nor is one with a later draw started: asked between the two, the ring lands on what is still on screen.
+        if (pane.turned === tab && nth === pane.draws) {
           pane.turned = null
           if (!(asking && pane.focusedFor)) $.clock.after(SCROLL_AFTER_DRAW_MS, () => ringTab($, here, tab))
         }

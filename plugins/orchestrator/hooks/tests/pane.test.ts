@@ -524,6 +524,28 @@ test('a draw of the tab before that ends after the press leaves the ring to the 
   expect(fx.focused.filter(one => one.key === 'tab:supervision').length).toBe(2)
 })
 
+// Two draws of « Sessions » at once, the last still reading: the ring asked after the first landed on the tree before.
+test('the ring goes to the tab shown once the last of its draws ends, not the first', async () => {
+  const { fx, handlers } = await waitingPane()
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:supervision')
+  const rings = () => fx.focused.filter(one => one.key === 'tab:supervision').length
+  await afterDraw(fx)
+  const pressed = rings()
+  let go = () => {}
+  const held = new Promise<void>(done => { go = done })
+  const list = fx.dollar.fs.list
+  const slow = { ...fx, dollar: { ...fx.dollar, fs: { ...fx.dollar.fs, list: async (dir: string) => { await held; return list(dir) } } } }
+  const first = tabsDrawn(fx, handlers, SESSIONS_TAB)
+  const last = tabsDrawn(slow, handlers, SESSIONS_TAB)
+  await first
+  await afterDraw(fx)
+  expect(rings()).toBe(pressed)
+  go()
+  await last
+  await afterDraw(fx)
+  expect(rings()).toBe(pressed + 1)
+})
+
 test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens its pane', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = fakeDollar({ hangWalk: true })
