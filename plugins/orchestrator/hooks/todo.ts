@@ -484,7 +484,9 @@ async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | '
     if (wait.waits === undefined) return refuse('wait names what it waits on anew: waits_on, why, until and deadline.')
     const waits = wait.waits
     const made = await writeTodos($, me.name, text => waitTodo(text, id, waits, e['fast'] === true))
-    return 'error' in made ? refuse(made.error) : { result: `To-do ${id} waits on ${waits.on} until ${waits.until}, deadline ${waits.deadline}.` }
+    // The dates alone: what was kept is not said again.
+    const on = e['waits_on'] === undefined && e['why'] === undefined ? '' : `on ${waits.on} `
+    return 'error' in made ? refuse(made.error) : { result: `To-do ${id} waits ${on}until ${waits.until}, deadline ${waits.deadline}.` }
   }
   if (action === 'row') {
     const row = e['row']
@@ -589,11 +591,11 @@ export const SURFACE_TICK_MS = 5 * 60_000
 
 const toldKey = ({ item, date }: DueTodo): string => `${item.id} ${date} ${item.waits?.until} ${item.waits?.deadline}`
 
-/** The line the holder is told for the items a wait date of which passed. */
+/** What the holder is told for the items a wait date of which passed: one line each, its wait read with `list`. */
 export function surfaceText(due: readonly DueTodo[]): string {
   return [`[module] ${due.length === 1 ? 'A to-do of your list is' : `${due.length} to-dos of your list are`} due:`,
-    ...due.map(({ item, date }) => `- to-do ${todoName(item)} waited on ${item.waits?.on} (${item.waits?.why}); ${date === 'until' ? `its wait ended at ${item.waits?.until}` : `its deadline ${item.waits?.deadline} passed`}.`),
-    'Do it and close it (todo done), hand it to a row or an agent (todo row, todo add … agent), or wait again with a new date (todo wait).'].join('\n')
+    ...due.map(({ item }) => `- to-do ${todoName(item)}`),
+    'What one waited on: todo list with its id. Do it and close it (todo done), hand it to a row or an agent (todo row, todo add … agent), or wait again with a new date (todo wait).'].join('\n')
 }
 
 // The items due and not said yet; none for the successor of a held succession.
@@ -627,8 +629,8 @@ export async function surfaceDue($: Surfacing, name: string, now: number = Date.
   return due
 }
 
-/** The one timer armed and whose it is, whether a reading is under way, and the session's turns: one running, when the last ended. */
-type Surface = { armed: { sessionId: string; name: string; timer: Timer } | null; running: boolean; inTurn: boolean; ended: number }
+/** The one timer armed and whose it is, whether a reading is under way, the session's turns (one running, when the last ended), and the due items last held back. */
+type Surface = { armed: { sessionId: string; name: string; timer: Timer } | null; running: boolean; inTurn: boolean; ended: number; held: string }
 
 // The host's clock, which a test sets; the machine's when it gives none.
 async function clockMs($: Surfacing): Promise<number> {
@@ -657,7 +659,18 @@ function armSurface($: Surfacing, memory: Surface, sessionId: string, name: stri
       memory.running = false
     }
   }
-  memory.armed = { sessionId, name, timer: $.clock.every(SURFACE_TICK_MS, () => void isActive($, memory).then(active => (active ? undefined : tick()))) }
+  // Said when what is held back changes: the beat takes the same decision again.
+  const hold = async (): Promise<void> => {
+    try {
+      const due = await unsaidDue($, name, Date.now())
+      const keys = due.map(toldKey).join()
+      if (keys !== memory.held && due.length > 0) await logLine($, 'todo', `${due.length} due to-dos not woken: session active`)
+      memory.held = keys
+    } catch (err) {
+      await logLine($, 'todo', `surface: ${messageOf(err)}`)
+    }
+  }
+  memory.armed = { sessionId, name, timer: $.clock.every(SURFACE_TICK_MS, () => void isActive($, memory).then(active => (active ? hold() : tick()))) }
   return tick
 }
 
@@ -666,7 +679,7 @@ function armSurface($: Surfacing, memory: Surface, sessionId: string, name: stri
 // module reloaded under a resting session, which sees no turn end of its own: nothing is submitted during it.
 // The beat wakes a resting session alone: an active one reads what fell due beside its next prompt.
 export function registerSurface(on: On<Surfacing>): void {
-  const memory: Surface = { armed: null, running: false, inTurn: false, ended: 0 }
+  const memory: Surface = { armed: null, running: false, inTurn: false, ended: 0, held: '' }
   on('turn.start', {}, async ($, e, next) => {
     if (!e.agentId) memory.inTurn = true
     return next(e)
@@ -688,7 +701,10 @@ export function registerSurface(on: On<Surfacing>): void {
     }
     if (armed === null || due.length === 0) return next(e)
     const taken = await next({ ...e, context: [...(e.context ?? []), surfaceText(due)] })
-    if (dropped(taken) === null) await markSurfaced($, armed.name, due, now).catch(err => logLine($, 'todo', `surface: ${messageOf(err)}`))
+    if (dropped(taken) === null) {
+      await logLine($, 'todo', `${due.length} due to-dos given beside the prompt`)
+      await markSurfaced($, armed.name, due, now).catch(err => logLine($, 'todo', `surface: ${messageOf(err)}`))
+    }
     return taken
   }).catch(async ($, e, next) => {
     await logLine($, 'todo', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)

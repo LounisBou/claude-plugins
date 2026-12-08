@@ -406,3 +406,15 @@ test('a kept line outlives a reload of the module, said once; a calm reached sin
   expect(said).toHaveLength(1)
   expect(said[0]).toContain('memory calm again')
 })
+
+test('a line not said to an orchestrator, and one kept for a resting coordinator, are one log line each, at the change alone', async () => {
+  const orch = world()
+  orch.memory.coordinator = false
+  await orch.readings(3, NOW, () => ({ level: 4, swapGib: 0 }))
+  const coord = world()
+  atRest(coord.files, 2 * 3600_000)
+  await coord.readings(3, NOW, () => ({ level: 1, swapGib: 9 }))
+  expect([...orch.logs, ...coord.logs].filter(line => /not said to|kept for/.test(line)).map(line => line.split(' | ').slice(1).join(' | '))).toEqual([
+    'mem-watch | refuse not said to s-me: not the coordinator', "mem-watch | alert kept for Coord: x's next prompt (at rest 120 min)",
+  ])
+})

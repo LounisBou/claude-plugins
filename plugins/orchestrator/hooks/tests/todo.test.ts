@@ -748,3 +748,31 @@ test('the successor of a held succession is told of no to-do that falls due', as
   expect(await surfaceDue(dollar, 'Orch: billing [ref-1]', Date.parse('2026-11-15T09:00:00Z'))).toEqual([])
   expect(prompts).toEqual([])
 })
+
+test('the beats that wake an active session for nothing are one log line, and the prompt that carries the to-do another', async () => {
+  const hooks = capture<World>(registerSurface)
+  const { dollar, logs } = surfacing()
+  const beats: (() => void)[] = []
+  dollar.clock.now = async () => Date.now()
+  dollar.clock.every = (_ms: number, beat: () => void) => { beats.push(beat); return { cancel: () => undefined } }
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT, until: '2026-11-01T09:00:00Z' })
+  for (let n = 0; n < 2; n++) { beats[0]!(); await new Promise(resolve => setTimeout(resolve, 20)) }
+  await hooksOn(hooks, 'prompt.submit').at(-1)!.handler(dollar, { text: 'go', origin: { kind: 'peer' } }, async x => x)
+  expect(logs.map(line => line.split(' | ').pop())).toEqual(['1 due to-dos not woken: session active', '1 due to-dos given beside the prompt'])
+})
+
+test('a due to-do is told on one line, its id and label alone', async () => {
+  const { dollar, prompts } = surfacing()
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT })
+  await surfaceDue(dollar, 'Orch: billing', Date.parse('2026-11-15T10:00:00Z'))
+  expect(prompts[0]!.split('\n')[1]).toBe('- to-do 1 (port the fix)')
+  for (const kept of [WAIT.waits_on, WAIT.why]) expect(prompts[0]).not.toContain(kept)
+})
+
+test('todo wait given the dates alone answers the dates, without the text kept', async () => {
+  const { dollar } = surfacing()
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT })
+  const dates = { until: '2026-11-16T09:00:00Z', deadline: '2026-11-19T18:00:00Z' }
+  expect((await bare(dollar, { action: 'wait', id: 1, ...dates })).result).toBe(`To-do 1 waits until ${dates.until}, deadline ${dates.deadline}.`)
+})

@@ -611,6 +611,7 @@ test("a successor the launcher finds already in its home session is given no tur
   expect(fx.processes.length).toBe(1)
   expect(fx.submits).toEqual([])
   expect(fx.logged.some(line => line.includes('the launcher kept the session where it is: this session already runs in a home session'))).toBe(true)
+  expect(fx.logged.some(line => line.includes('| naming | takeover line kept for the next prompt'))).toBe(true)
   expect(TAKEN_OVER_HOME_TEXT).toContain('step 4')
   expect(TAKEN_OVER_HOME_TEXT).not.toContain('did not happen')
   const peer = { text: 'done', origin: { kind: 'peer' } }

@@ -312,8 +312,10 @@ export function register(on: On<Held>): void {
         askMoveExit($, hold, 'exit after the move into the home session failed')
         return next(e)
       }
-      if (done === 'home') owed = TAKEN_OVER_HOME_TEXT
-      else {
+      if (done === 'home') {
+        owed = TAKEN_OVER_HOME_TEXT
+        await logLine($, 'naming', 'takeover line kept for the next prompt')
+      } else {
         $.prompt.submit({ text: TAKEN_OVER_STAYED_TEXT })
           .catch((err: unknown) => logLine($, 'naming', `the wake of a successor that stays in its tab failed: ${reasonOf(err)}`))
       }

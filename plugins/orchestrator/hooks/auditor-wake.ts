@@ -210,7 +210,13 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
     if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
     await logLine($, 'auditor-wake', `woken on ${due.map(finding => finding.key).join(', ')}`)
   }
-  await writeAtomic($, path, `${JSON.stringify({ told, seen })}\n`)
+  // Nothing due: said when what is found changes, not at every reading.
+  const none = due.length > 0 ? undefined : findings.map(finding => finding.told ?? finding.key).join(', ')
+  if (none !== undefined && none !== memory.none) {
+    const each = findings.map(finding => `${finding.key} told at ${new Date(memory.told[finding.told ?? finding.key] ?? now).toISOString()}`)
+    await logLine($, 'auditor-wake', `${findings.length} findings, none due${each.length === 0 ? '' : `: ${each.join(', ')}`}`)
+  }
+  await writeAtomic($, path, `${JSON.stringify({ told, seen, none })}\n`)
   return WATCH_TICK_MS
 }
 
