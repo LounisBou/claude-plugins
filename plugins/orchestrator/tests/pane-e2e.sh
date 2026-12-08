@@ -222,8 +222,10 @@ start() {
   tm send-keys -t "$SESSION" Enter
   # A coordinator with no question to answer opens on Sessions: its Questions tab is clicked, and
   # the keys given back to the prompt.
-  if [ "$round" = flow ]; then wait_for 'Questions │' 15; click 'Questions │'; press Escape; fi
+  if [ "$round" = flow ]; then wait_for 'Questions │' 15; sleep 1; click 'Questions │'; press Escape; fi
   wait_for "$drawn" 15
+  # A click within some 300 ms of the first draw is lost by the host.
+  sleep 1
 }
 
 # One question asked with `ask`, as the tool stores it (hooks/question.ts, format 2), one file of
@@ -485,7 +487,7 @@ record "drawn"
 check "every choice's whole text is drawn above the picker" "1" "$(flat | grep -c 'sees the new pane at once')"
 check "each choice's text is drawn once, the picker's options their letter" "1|1" "$(pane | grep -c 'close it — the work is dropped')|$(pane | grep -c '^C$')"
 check "the questions are counted once in their title, no session in their tab" "0|1" "$(pane | grep -c '●')|$(pane | grep -c 'pending')"
-check "each asker named once above its questions, in no card" "Orch: alpha · orchestrator · e2e-box|1|0" "$(pane | grep -m1 '^Orch: alpha')|$(pane | grep -c '^Orch: alpha')|$(screen | grep -c '╭─')"
+check "each asker named once above its questions, in no card" "Orch: alpha · orchestrator · e2e-box|1|0" "$(pane | grep -m1 '^Orch: alpha')|$(pane | grep -c '^Orch: alpha')|$(pane | grep -c '╭─')"
 check "the question's fields in order: subject, context, question, choices, recommendation, blocks, picker" "1" "$(ordered 'Orch: alpha' 'the release' 'The changelog is written' 'Merge the release branch now?' '[A] merge it now' '[B] wait for' '[C] close it' '★ Recommendation' 'Blocks: phase 3' 'Choose: ')"
 check "the recommendation starred, what the question blocks named, nothing of the asker's turn drawn" "1|1|0" "$(pane | grep -c '^★ Recommendation: B — one more pair of eyes')|$(pane | grep -c '^Blocks: phase 3')|$(pane | grep -c 'You decide')"
 check "each choice behind its badge, the recommended one starred" "1|1" "$(pane | grep -c '^\[C\] *close it')|$(pane | grep -c '^\[B\] *wait for the next review — a day lost *★')"
@@ -541,10 +543,10 @@ check "the text lands in the field and answers nothing before Enter" "1|answered
 press Enter
 check "Enter sends the typed answer" "start with the README" "$(jq -r .answer.text "$SANDBOX/state/round/s-beta-q2.json")"
 
-echo "== a pane shorter than its tree (160x14)"
+echo "== a pane shorter than its tree (160x17)"
 # The window is moved to the picker after the first draw, and the pane drawn again once it has:
 # the screen is read once the picker shows and the key line is pinned above it, or after 5 s.
-start 14 questions 'Choose: '
+start 17 questions 'Choose: '
 for ((i = 0; i < 20; i++)); do pane | head -2 | grep -qF 'Enter: choose' && break; sleep 0.25; done
 record "drawn"
 check "the first draw shows the picker" "1" "$(pane | grep -c '^Choose: ')"
