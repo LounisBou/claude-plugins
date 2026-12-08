@@ -1,5 +1,5 @@
 // hooks/requests-pane.ts
-// The « Demandes » tab /supervision opens, the last of the bar: each of his requests and where it stands (requests.ts),
+// The « Demandes » tab of /supervision, the last of the bar: each of his requests and where it stands (requests.ts),
 // the open ones first, the last said first, one cut line each, unfolded by its button into his whole words and the facts
 // of its state. Every hour shown is Paris time. An open one is closed from there by his press alone (act): « Ça marche » or
 // « Abandonner », each request's list written by todo.ts, the proof on its rows by the dispatch record. Nothing is read while
@@ -9,14 +9,13 @@ import { dataDir, logLine } from './module-io.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { readRequests, shortRef, type Request, type Requests, type RequestRow, type State } from './requests.ts'
 import { machineOf, scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
-import { tabTitle } from './tabs.ts'
+import { clearOfBar } from './tabs.ts'
 import { closeByHim } from './todo.ts'
 import { DROPPED, TODO_CONTRACT } from './todo-format.ts'
-import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
+import { messageOf, type Events, type Host, type Timer } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock' | 'session' | 'prompt'>
 
-export const REQUESTS_PANE = 'requests'
 const POLL_MS = 2000
 const REDRAW_MS = 60 * 1000
 // How long a first press waits for the second.
@@ -131,7 +130,7 @@ const isAsked = (key: string, action: Action, now: number): boolean =>
   memory.asked?.key === key && memory.asked.action === action && now - memory.asked.at < CONFIRM_MS
 
 function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests, now: number): unknown {
-  const el = $.ui.resolve(e)
+  const el = clearOfBar($.ui.resolve(e))
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
   const today = paris(now)?.date
   const columns: number = e.props?.bodyColumns ?? 0
@@ -239,13 +238,16 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
   return stamps.join(' ')
 }
 
-function stop(): void {
+/** The tab no longer drawn: its clock ends, the next draw starts it again, a first press forgotten; once the pane is closed, every request folded too. */
+export function stopRequests(isClosed: boolean): void {
+  memory.asked = null
+  if (isClosed) for (const kept of [memory.unfolded, memory.failed]) kept.clear()
   memory.ticker?.cancel()
   memory.ticker = null
 }
 
 function watch($: Held): void {
-  stop()
+  memory.ticker?.cancel()
   memory.ticker = $.clock.every(POLL_MS, () => {
     void storeMoved($).then(stamp => {
       if (stamp === memory.seen && ++memory.sinceDraw * POLL_MS < REDRAW_MS) return
@@ -256,54 +258,14 @@ function watch($: Held): void {
   })
 }
 
-export async function requestsShown($: Host<'ui'>): Promise<boolean> {
-  return (await $.ui.panes()).some(pane => pane.id === REQUESTS_PANE)
+/** The host's own count of the content's rows, told at the person's move, kept for the track. */
+export function measureRequests(rows: number): void {
+  memory.measure = { rows, drawn: memory.drawn }
 }
 
-/** The « Demandes » tab put there, one already shown left as it is. */
-export async function showRequests($: Held): Promise<UiOpenResult | undefined> {
-  if (await requestsShown($)) return undefined
-  memory.unfolded.clear()
-  memory.failed.clear()
-  return $.ui.open({ id: REQUESTS_PANE, title: tabTitle('Demandes') })
-}
-
-export async function hideRequests($: Held): Promise<void> {
-  stop()
-  if (await requestsShown($)) await $.ui.close({ id: REQUESTS_PANE })
-}
-
-export function register(on: On<Held>): void {
-  on('session.start', {}, async ($, e, next) => {
-    stop()
-    try {
-      // A reload's start finds the pane the host still shows.
-      if (await requestsShown($)) watch($)
-    } catch (err) {
-      await logLine($, 'supervision', `requests: ${messageOf(err)}`)
-    }
-    return next(e)
-  }).catch(async (_$, e, next) => next(e))
-
-  // The window moving at the person's wheel or keys: the host's count of the rows is kept for the track.
-  on('ui.scroll', { component: 'Pane', requestId: REQUESTS_PANE }, async (_$, e, next) => {
-    memory.measure = { rows: e.contentRows, drawn: memory.drawn }
-    return next(e)
-  }).catch(async (_$, e, next) => next(e))
-
-  on('ui.close', { id: REQUESTS_PANE }, async (_$, e, next) => {
-    stop()
-    memory.asked = null
-    return next(e)
-  }).catch(async (_$, e, next) => next(e))
-
-  on('ui.render', { component: 'Pane', requestId: REQUESTS_PANE }, async ($, e, _next) => {
-    const now = Number(await $.clock.now())
-    const found = await readRequests($, now)
-    if (!memory.ticker) watch($)
-    return draw($, e, found, now)
-  }).catch(async ($, e, next) => {
-    await logLine($, 'supervision', `requests not drawn (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
-  })
+export async function drawRequests($: Held, e: Events['ui.render']): Promise<unknown> {
+  const now = Number(await $.clock.now())
+  const found = await readRequests($, now)
+  if (!memory.ticker) watch($)
+  return draw($, e, found, now)
 }

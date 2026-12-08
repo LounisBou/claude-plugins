@@ -1,56 +1,112 @@
 // hooks/tabs.ts
-// The tabs /supervision opens, in the one order the bar shows them, and how a title reads. The host
-// draws the bar: a title's text is all the module chooses (the colour and the style are the host's),
-// a tab opened goes after those already there, and below its width one opened unasked is not drawn.
+// The one pane /supervision opens and the tab bar the module draws over its content: the tabs in their
+// one order, which one is shown, and the bar. The tab shown is in the pane's title, which the host draws
+// nowhere while the pane is alone and keeps through a reload. The bar is drawn over the first rows of the
+// window, wherever it scrolled to, the content under it starting BAR_ROWS lower.
 //
-// The set of the release before (« Sessions », « Questions », « À vous », his questions in
-// « Sessions ») is left whole where the host would not draw a new tab: its titles tell it apart, and
-// each tab draws what its title meant then. Elsewhere it takes the new titles at once. Transitional:
-// once no session started before the four tabs still runs, OLD_TITLE and what reads it can go.
-import { type Host, type UiPane } from './host.ts'
+// The releases before opened a pane a tab, under the ids of TAB_ORDER: one of them is kept as the pane
+// (keepOnePane), none opened, since the host may not draw a pane opened unasked. Transitional: once no
+// session started before the one pane still runs, PANE_IDS is PANE_ID alone.
+import { type Events, type Host, type UiElements, type UiPane } from './host.ts'
 
-export const TAB_ORDER = ['supervision', 'questions', 'op-questions', 'for-you', 'requests'] as const
+export const PANE_ID = 'supervision'
+export const TAB_ORDER = [PANE_ID, 'questions', 'op-questions', 'for-you', 'requests'] as const
+export type TabId = (typeof TAB_ORDER)[number]
+export const PANE_IDS: readonly string[] = TAB_ORDER
 
-export const counted = (name: string, count = 0): string => `${name}${count > 0 ? ` (${count})` : ''}`
+const NAMES: Readonly<Record<TabId, string>> = { supervision: 'Sessions', questions: 'Questions', 'op-questions': 'Réponses', 'for-you': 'Décisions', requests: 'Demandes' }
+const SHORT: Readonly<Partial<Record<TabId, string>>> = { questions: 'Quest.', 'op-questions': 'Rép.', 'for-you': 'Déc.', requests: 'Dem.' }
+const TITLE = 'Supervision · '
 
-export const tabTitle = (name: string, count = 0): string => ` ${counted(name, count)} `
+export const paneTitle = (tab: TabId): string => `${TITLE}${NAMES[tab]}`
 
-// A tab opened and closed at once, only to hear whether the host draws one opened now.
-const PROBE = 'tab-probe'
-
-async function wouldDraw($: Host<'ui'>): Promise<boolean> {
-  const probe = await $.ui.open({ id: PROBE, title: ' ' })
-  await $.ui.close({ id: PROBE })
-  return probe?.isPlaced !== false
+/** The tab a pane shows: the one its title names, or, opened by a release before, the one it was. */
+export function shownTab(id: string | undefined, title: unknown): TabId {
+  return TAB_ORDER.find(tab => title === paneTitle(tab)) ?? TAB_ORDER.find(tab => tab === id) ?? PANE_ID
 }
 
-const OLD_TITLE = /^(Sessions|Workers|Questions|À vous)(?: \(\d+\))?$/
-const RENAMED: Record<string, string> = { Questions: 'Réponses', 'À vous': 'Décisions' }
-const oldName = (pane: UiPane): string | undefined => ((TAB_ORDER as readonly string[]).includes(pane.id) ? OLD_TITLE.exec(pane.title ?? '')?.[1] : undefined)
-
-/** Whether the tabs there are those of the release before. */
-export const isOldSet = (panes: readonly UiPane[]): boolean => panes.some(pane => oldName(pane) !== undefined)
-
-/** Whether the set of the release before stays as it is, the host drawing no new tab; where it would,
- * each of its tabs takes its new title at once, for the caller to put the set in order.
- */
-export async function keptOld($: Host<'ui'>): Promise<boolean> {
-  const panes = await $.ui.panes()
-  if (!isOldSet(panes)) return false
-  if (!(await wouldDraw($))) return true
-  for (const pane of panes) {
-    const name = oldName(pane)
-    if (name !== undefined) await $.ui.open({ id: pane.id, title: tabTitle(RENAMED[name] ?? name) })
-  }
-  return false
+/** The module's pane, the one drawn first where a release before left several; undefined with none. */
+export async function ownPane($: Host<'ui'>): Promise<UiPane | undefined> {
+  const own = (await $.ui.panes()).filter(pane => PANE_IDS.includes(pane.id))
+  const drawn = own.filter(pane => pane.isPlaced !== false)
+  return drawn.find(pane => pane.id === PANE_ID) ?? drawn[0] ?? own[0]
 }
 
-/** Closes each tab standing out of its place, with those after it, for its opener to put back in order;
- * none where the host would not draw it again: moving it would take it off his screen.
+/** The pane there, alone and under its title; the tabs of a release before become it, on the one he was reading. */
+export async function keepOnePane($: Host<'ui'>): Promise<UiPane | undefined> {
+  const kept = await ownPane($)
+  if (!kept) return undefined
+  const own = (await $.ui.panes()).filter(pane => PANE_IDS.includes(pane.id))
+  const read = own.find(pane => pane.isShown) ?? kept
+  const title = paneTitle(shownTab(read.id, read.title))
+  if (kept.title !== title) await $.ui.open({ id: kept.id, title })
+  for (const pane of own) if (pane.id !== kept.id) await $.ui.close({ id: pane.id })
+  return kept
+}
+
+// The bar's rows: the frames' top, the names, and the line the shown tab's frame opens through.
+export const BAR_ROWS = 3
+const ACCENT = { color: 'suggestion' }
+
+/** The event a tab's content is drawn with: its window is what the bar leaves of the pane's. */
+export function underBar(e: Events['ui.render']): Events['ui.render'] {
+  const scroll = e.props?.scroll
+  return scroll ? { ...e, props: { ...e.props, scroll: { ...scroll, bodyRows: Math.max(1, scroll.bodyRows - BAR_ROWS) } } } : e
+}
+
+/** The elements a tab's content is drawn with. The host does not know the bar covers the window's first rows, nor
+ * `keyRows()` more under it: a Box of no width, drawn before each element that takes the ring and under its key, spans
+ * the element and those rows above it, and a scroll to the key, which takes the first drawn, brings both into view.
  */
-export async function closeMisplaced($: Host<'ui'>, wanted: readonly string[] = TAB_ORDER): Promise<void> {
-  const there = (await $.ui.panes()).map(pane => pane.id).filter(id => wanted.includes(id))
-  const misplaced = there.findIndex((id, at) => id !== wanted[at])
-  if (misplaced < 0 || !(await wouldDraw($))) return
-  for (const id of there.slice(misplaced)) await $.ui.close({ id })
+export function clearOfBar(el: UiElements, keyRows = () => 0): UiElements {
+  const cleared = (draw: UiElements['Box']): UiElements['Box'] => props => el.Box({
+    flexDirection: 'column', flexShrink: 0,
+    children: [el.Box({ key: props['key'], position: 'absolute', top: -BAR_ROWS - keyRows(), bottom: 0, left: 0, width: 0, children: [] }), draw(props)],
+  })
+  return { ...el, Button: cleared(el.Button), ...(el.Select ? { Select: cleared(el.Select) } : {}), ...(el.Input ? { Input: cleared(el.Input) } : {}) }
+}
+
+export type Bar = { shown: TabId; first: string | null; counts: Partial<Record<TabId, number>>; press: (tab: TabId) => void }
+
+/** The content under its bar. `first` names the first tab, null in a session that has none; a count is
+ * what waits on him there. Frames too wide for the pane lose their gaps, then the other tabs' whole names,
+ * then the spaces around the names.
+ */
+export function withBar(el: UiElements, e: Events['ui.render'], bar: Bar, content: unknown): unknown {
+  const columns = e.props?.bodyColumns ?? 0
+  const tabs = TAB_ORDER.filter(tab => tab !== PANE_ID || bar.first !== null)
+  const labelled = (short: boolean, pad: string) => tabs.map(tab => {
+    const whole = tab === PANE_ID ? bar.first ?? '' : NAMES[tab]
+    const name = short && tab !== bar.shown ? SHORT[tab] ?? `${whole.slice(0, 4)}.` : whole
+    const count = bar.counts[tab] ? ` (${bar.counts[tab]})` : ''
+    return { tab, name: `${pad}${name}`, count: `${count}${pad}`, waits: count !== '', width: name.length + count.length + 2 * pad.length }
+  })
+  const widthOf = (labels: ReturnType<typeof labelled>, gap: number) => labels.reduce((sum, label) => sum + label.width + 2 + gap, -gap)
+  const forms = [[1, labelled(false, ' ')], [0, labelled(false, ' ')], [0, labelled(true, ' ')], [0, labelled(true, '')]] as const
+  const [gap, labels] = forms.find(([space, each]) => widthOf(each, space) <= columns) ?? forms[3]
+  const left = Math.max(0, columns - widthOf(labels, gap))
+  const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
+  const row = (of: (label: (typeof labels)[number], isShown: boolean, style: object) => unknown[], between: string, rest: string) => el.Box({
+    flexDirection: 'row',
+    children: [...labels.flatMap((label, at) => {
+      const isShown = label.tab === bar.shown
+      return [...(at > 0 && gap > 0 ? [text(between, ACCENT)] : []), ...of(label, isShown, isShown ? ACCENT : label.waits ? { color: 'warning' } : { dimColor: true })]
+    }), text(rest.repeat(left), ACCENT)],
+  })
+  const bars = el.Box({
+    position: 'absolute', top: e.props?.scroll?.offset ?? 0, left: 0, width: columns, height: BAR_ROWS, overflow: 'hidden', flexDirection: 'column',
+    children: [
+      row((label, _isShown, style) => [text(`╭${'─'.repeat(label.width)}╮`, style)], ' ', ' '),
+      row((label, isShown, style) => [
+        text('│', style),
+        el.Button({
+          key: `tab:${label.tab}`, label: `${label.name}${label.count}`, plain: true, onPress: () => bar.press(label.tab),
+          children: [text(label.name, { ...style, bold: isShown }), text(label.count, label.waits ? { color: 'warning', bold: isShown } : style)],
+        }),
+        text('│', style),
+      ], ' ', ' '),
+      row((label, isShown) => [text(isShown ? `╯${' '.repeat(label.width)}╰` : `┴${'─'.repeat(label.width)}┴`, ACCENT)], '─', '─'),
+    ],
+  })
+  return el.Box({ flexDirection: 'column', paddingTop: BAR_ROWS, children: [content, bars] })
 }

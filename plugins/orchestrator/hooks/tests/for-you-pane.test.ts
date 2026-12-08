@@ -2,7 +2,8 @@
 // The « Décisions » and « Questions » tabs over a faked $: it lists what waits on the operator alone, with since when and the
 // tab to act in, and nothing that waits on nobody.
 import { expect, test } from 'claude-code/testing'
-import { ASKED_PANE, FOR_YOU_PANE, drawCards, register as registerPane, showForYou } from '../for-you-pane.ts'
+import { ASKED_PANE, FOR_YOU_PANE, drawCards, measureCards, waitingCounts } from '../for-you-pane.ts'
+import { PANE_ID } from '../tabs.ts'
 import { cutWords, dialogLine, dialogTarget, TARGET_ROOM } from '../permission-wait.ts'
 import { addTodo, deferTodo, parseWait, waitTodo, type TodoWait } from '../todo-format.ts'
 import { PR_FILE_VERSION } from '../pr-file-format.ts'
@@ -86,9 +87,7 @@ function world(files: Map<string, string>, refused: string) {
 }
 
 async function drawn(dollar: World): Promise<string> {
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const next = async (x: unknown) => x
-  const tree = await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: FOR_YOU_PANE }).handler(dollar, { requestId: FOR_YOU_PANE }, next as Next<Events['ui.render']>)
+  const tree = await drawCards(dollar, { requestId: FOR_YOU_PANE }, FOR_YOU_PANE, Date.now())
   return drawScreen(tree as Parameters<typeof drawScreen>[0], 120).join('\n')
 }
 
@@ -121,9 +120,8 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
     [`${ROOT}/todo/Audit: billing.jsonl`, todos()],
     [`${ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { 'box-2': 'box-2' } })],
   ])
-  const { dollar, panes, ticks } = world(files, unreadable)
+  const { dollar, ticks } = world(files, unreadable)
   const written = new Map(files)
-  await showForYou(dollar, false)
   const screen = await drawn(dollar)
   const questions = drawScreen(await drawCards(dollar, { requestId: ASKED_PANE }, ASKED_PANE, Number(await dollar.clock.now())) as Parameters<typeof drawScreen>[0], 120).join('\n')
   for (const said of [
@@ -135,11 +133,14 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
   for (const said of ['Questions à trancher (3)', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject']) expect(questions).toContain(said)
   for (const unsaid of ['api#8', 'api#9', 'api#12', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
 
-  // The tab's own clock, started when it is shown, retitles it with no draw.
-  panes.set(FOR_YOU_PANE, ' Décisions ')
+  // The counts' own clock, started with the bar, reads them again with no draw.
+  await dollar.ui.open({ id: PANE_ID, title: '' })
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 3, [FOR_YOU_PANE]: 5 })
+  files.delete(`${ROOT}/round/q-open.json`)
+  written.delete(`${ROOT}/round/q-open.json`)
   ticks[0]!()
-  for (let i = 0; i < 100 && panes.get(FOR_YOU_PANE) === ' Décisions '; i++) await new Promise(done => setTimeout(done, 5))
-  expect(panes.get(FOR_YOU_PANE)).toBe(' Décisions (5) ')
+  for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 3; i++) await new Promise(done => setTimeout(done, 5))
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 2, [FOR_YOU_PANE]: 5 })
   for (const [path, text] of written) expect(files.get(path)).toBe(text)
 })
 
@@ -168,21 +169,17 @@ test('« Décisions » taller than the pane has a scroll track on its right edge
     [`${ROOT}/store/waits/s-${n}`, JSON.stringify({ name: `Agent: ${n}`, pid: null, waiting: 'operator', blocks: `permission dialog: Bash echo ${n}`, waiting_since: iso(3) })],
   ] as [string, string][]).flat())
   const { dollar } = world(files, '')
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const next = async (x: unknown) => x
   // The thumb of the track drawn at the window's own rows, null with no track.
   type Tree = { type: string; props: Record<string, unknown> }
   const thumb = (tree: Tree): boolean[] | null => {
     const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
     return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
   }
-  const render = async (bodyRows: number) => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: FOR_YOU_PANE })
-    .handler(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 30, scroll: { offset: 0, bodyRows } } } as never, next as Next<Events['ui.render']>) as Tree
+  const render = async (bodyRows: number) => await drawCards(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 30, scroll: { offset: 0, bodyRows } } }, FOR_YOU_PANE, Date.now()) as Tree
   expect(thumb(await render(200))).toBe(null)
   const tree = await render(10)
   expect(tree.props['paddingRight']).toBe(2)
   expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 30).length))
-  await hookOf(hooks, 'ui.scroll', { component: 'Pane', requestId: FOR_YOU_PANE })
-    .handler(dollar, { requestId: FOR_YOU_PANE, contentRows: 400 } as never, next as Next<Events['ui.scroll']>)
+  measureCards(400)
   expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
 })

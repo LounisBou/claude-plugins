@@ -24,8 +24,8 @@ import { DECLARATIONS } from '../wait.ts'
 import { register as registerWaitDeadline } from '../wait-deadline.ts'
 import { proseQuestions, register as registerProse } from '../prose.ts'
 import { logLineOf, blockOf, lockRun } from './fakes.ts'
-import { drawScreen, textOf } from './screen.ts'
-import { drawCards } from '../for-you-pane.ts'
+import { coveredKeys, drawScreen, textOf } from './screen.ts'
+import { BAR_ROWS, PANE_IDS } from '../tabs.ts'
 import { GLUED_BLOCKS } from './fixtures.ts'
 
 const HOME = '/tmp/h'
@@ -164,6 +164,7 @@ function fakeDollar(over: {
   const opened: object[] = []
   const closed: object[] = []
   const open = new Set<string>()
+  const titles = new Map<string, string>()
   const env: Record<string, string> = { HOME, ORCHESTRATOR_HOST_CLI: 'hostcli' }
   const timers: { ms: number; fn: () => void; cancelled: boolean }[] = []
   const invalidated: string[] = []
@@ -285,16 +286,17 @@ function fakeDollar(over: {
       },
     },
     ui: {
-      open: async (pane: { id: string }) => {
+      open: async (pane: { id: string; title?: string }) => {
         if (pane.id === 'supervision') opened.push(pane)
         open.add(pane.id)
+        titles.set(pane.id, pane.title ?? '')
         return { isPlaced: true }
       },
       close: async (pane: { id: string }) => {
         if (pane.id === 'supervision') closed.push(pane)
         open.delete(pane.id)
       },
-      panes: async () => [...open].map(id => ({ id, title: '' })),
+      panes: async () => [...open].map(id => ({ id, title: titles.get(id) ?? '' })),
       toast: () => undefined,
       log: (text: string) => { notices.push(text) },
       invalidate: (what: string) => { invalidated.push(what) },
@@ -378,93 +380,205 @@ test('no start opens the pane, whatever the role', async () => {
   }
 })
 
-test('/supervision opens the pane and the questions tab and closes both, the questions tab alone in any other session', async () => {
+test('/supervision opens one pane in every session and closes it', async () => {
   const { handlers, matchers } = mounted(registerSupervision)
   expect(matchers['command.run']).toEqual({ command: 'supervision' })
-  expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: ['supervision', 'questions'] })
-  const run = supervisionRun
-  for (const [launchName, tabs] of [['Coord: main', ['supervision', 'questions', 'op-questions', 'for-you', 'requests']], ['Orch: phase-3', ['supervision', 'questions', 'op-questions', 'for-you', 'requests']], ['Agent: belt-p3', ['questions', 'op-questions', 'for-you', 'requests']], ['Audit: belt', ['questions', 'op-questions', 'for-you', 'requests']], [null, ['questions', 'op-questions', 'for-you', 'requests']]] as const) {
+  expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: [...PANE_IDS] })
+  for (const launchName of ['Coord: main', 'Orch: phase-3', 'Agent: belt-p3', 'Audit: belt']) {
     const fx = fakeDollar({ launchName })
-    await handlers['command.run'](fx.dollar, run)
-    expect([...fx.tabs]).toEqual([...tabs])
-    await handlers['command.run'](fx.dollar, run)
+    const isRole = /^(Coord|Orch)/.test(launchName)
+    const said = await handlers['command.run'](fx.dollar, supervisionRun)
+    if (isRole) expect(said).toEqual({ text: `Supervision pane opened; tabs: ${launchName.startsWith('Coord') ? 'Sessions' : 'Workers'}, Questions, Réponses, Décisions, Demandes; type /supervision again to close it.` })
+    expect(fx.opened).toEqual([{ id: 'supervision', title: `Supervision · ${isRole ? 'Sessions' : 'Questions'}`, focus: true }])
+    expect([...fx.tabs]).toEqual(['supervision'])
+    // Typed again, the command closes the pane it opened.
+    expect(await handlers['command.run'](fx.dollar, supervisionRun)).toEqual({ text: `${isRole ? 'Supervision' : 'Questions'} pane closed.` })
     expect([...fx.tabs]).toEqual([])
+    expect(fx.opened.length).toBe(1)
   }
-  // The tool brings both, and a reload puts back the questions tab beside a pane the host still shows.
-  const fx = fakeDollar({ launchName: 'Orch: phase-3' })
-  await handlers['tool.call'](fx.dollar, toolCall('open'))
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
-  await fx.dollar.ui.close({ id: 'op-questions' })
-  await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
-  await handlers['tool.call'](fx.dollar, toolCall('close'))
-  expect([...fx.tabs]).toEqual([])
-
-  const coord = fakeDollar({ launchName: 'Coord: main' })
-  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Sessions, Questions, Réponses, Décisions, Demandes; type /supervision again to close them.' })
-  expect(coord.opened).toEqual([{ id: 'supervision', title: ' Sessions ', focus: true }])
-  // Typed again, the command closes the pane it opened.
-  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane closed.' })
-  expect(coord.closed).toEqual([{ id: 'supervision' }])
-  expect(coord.opened.length).toBe(1)
-
-  const orch = fakeDollar({ launchName: 'Orch: phase-3' })
-  expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Workers, Questions, Réponses, Décisions, Demandes; type /supervision again to close them.' })
-  expect(orch.opened).toEqual([{ id: 'supervision', title: ' Workers ', focus: true }])
 })
 
-test('the tabs stand in his order whatever stood before, a question waiting in its own tab and in front, none of it in Sessions', async () => {
+test('a question waiting opens the pane on « Questions », none of it in Sessions', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = fakeDollar({ launchName: 'Coord: main' })
   fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
   const waiting = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
   fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(waiting) + '\n')
-  const titles: Record<string, string> = {}
-  const keys: string[] = []
-  const open = fx.dollar.ui.open
-  fx.dollar.ui.open = async pane => {
-    if (pane.title !== undefined && pane.title.trim() !== '') titles[pane.id] = pane.title
-    if (pane.focus) keys.push(pane.id)
-    return open(pane)
-  }
-  // His screen of 2026-12-07: Questions, Sessions, À vous, as the order of the openings left them.
-  for (const id of ['op-questions', 'supervision', 'for-you']) await open({ id })
-  await handlers['tool.call'](fx.dollar, toolCall('open'))
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
-
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual([])
-  // A host too narrow to draw a tab opened unasked: none of his is closed, the one reopened would not show.
-  const narrow = fakeDollar({ launchName: 'Coord: main' })
-  const put = narrow.dollar.ui.open
-  narrow.dollar.ui.open = async pane => ({ ...await put(pane), isPlaced: false, reason: 'unasked below 144 columns' })
-  const shut: string[] = []
-  const close = narrow.dollar.ui.close
-  narrow.dollar.ui.close = async pane => {
-    shut.push(pane.id)
-    return close(pane)
-  }
-  for (const id of ['op-questions', 'supervision', 'for-you']) await put({ id })
-  await handlers['tool.call'](narrow.dollar, toolCall('open'))
-  expect(shut.filter(id => ['op-questions', 'supervision', 'for-you'].includes(id))).toEqual([])
-  keys.length = 0
-  await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
-  expect(titles).toEqual({ supervision: ' Sessions ', questions: ' Questions ', 'op-questions': ' Réponses ', 'for-you': ' Décisions ', requests: ' Demandes ' })
-  expect(keys).toEqual(['questions'])
-  const drawn = async (requestId: string) => JSON.stringify(await handlers['ui.render'](fx.dollar, { ...renderEvent, requestId }, (x: unknown) => ({ passed: x })))
-  expect(await drawn('questions')).toContain('Questions for you — 1 pending')
-  expect(await drawn('supervision')).toContain('Orch: low')
-  expect(await drawn('supervision')).not.toContain('Questions for you')
+  expect(fx.opened).toEqual([{ id: 'supervision', title: 'Supervision · Questions', focus: true }])
+  const drawn = async (title: string) => JSON.stringify(await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { title } }, passed))
+  expect(await drawn('Supervision · Questions')).toContain('Questions for you — 1 pending')
+  expect(await drawn('Supervision · Sessions')).toContain('Orch: low')
+  expect(await drawn('Supervision · Sessions')).not.toContain('Questions for you')
 })
 
-test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens both', async () => {
+test('the bar frames every tab over the window wherever it scrolled, the shown one open onto its content, and a press shows another with nothing submitted', async () => {
+  const { handlers } = mounted(registerSupervision)
+  const fx = fakeDollar({ launchName: 'Coord: main' })
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  const tabs = async (title: string, bodyColumns: number) => {
+    const tree = await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { title, bodyColumns, scroll: { offset: 7, bodyRows: 20 } } }, passed) as unknown as El
+    const bar = kidsOf(tree)[1]!
+    expect([tree.props['paddingTop'], bar.props['position'], bar.props['top']]).toEqual([BAR_ROWS, 'absolute', 7])
+    return { lines: kidsOf(bar).map(line => textOf(line as never)), buttons: kidsOf(kidsOf(bar)[1]!).filter(kid => kid.type === 'Button') }
+  }
+  const { lines, buttons } = await tabs('Supervision · Sessions', 76)
+  expect(lines).toEqual([
+    '╭──────────╮ ╭───────────╮ ╭──────────╮ ╭───────────╮ ╭──────────╮        ',
+    '│ Sessions │ │ Questions │ │ Réponses │ │ Décisions │ │ Demandes │        ',
+    '╯          ╰─┴───────────┴─┴──────────┴─┴───────────┴─┴──────────┴────────',
+  ].map(line => line.padEnd(76, line.at(-1))))
+  const before = fx.opened.length
+  buttons[2]!.props.onPress!()
+  for (let i = 0; i < 20 && fx.scrolled.length === 0; i++) await new Promise(done => setTimeout(done, 1))
+  expect(fx.opened.slice(before)).toEqual([{ id: 'supervision', title: 'Supervision · Réponses' }])
+  expect(fx.scrolled).toEqual([{ to: 'start', in: 'supervision' }])
+  fx.later.length = 0
+  await tabs('Supervision · Réponses', 76)
+  for (const timer of fx.later.filter(one => one.ms < 1000)) await timer.fn()
+  const ring = { requestId: 'supervision', key: 'tab:op-questions' }
+  expect(fx.focused).toEqual([ring, ring])
+  expect(fx.submitted).toEqual([])
+  // Too narrow for the whole names, the others are shortened, and the bar still fits.
+  const narrow = (await tabs('Supervision · Réponses', 50)).lines
+  expect(narrow[1]).toContain('│ Sess. ││ Quest. ││ Réponses ││ Déc. ││ Dem. │')
+  expect(narrow.map(line => line.length)).toEqual([50, 50, 50])
+})
+
+// The bar's tabs as drawn, each its button.
+const tabsDrawn = async (fx: Fx, handlers: Handlers, props: object) =>
+  findAll(await handlers['ui.render'](fx.dollar, { ...renderEvent, props }, passed), n => n.type === 'Button' && String(n.props.key).startsWith('tab:'))
+// The timers armed for right after a draw, fired, and what they ask let through.
+const afterDraw = async (fx: Fx) => {
+  for (const timer of fx.later.splice(0).filter(one => one.ms < 1000)) timer.fn()
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}
+// A tab pressed, its title given and its window brought to the top.
+const pressTab = async (fx: Fx, tabs: readonly El[], key: string) => {
+  const moved = fx.scrolled.length
+  tabs.find(tab => tab.props.key === key)!.props.onPress!()
+  for (let i = 0; i < 20 && fx.scrolled.length === moved; i++) await new Promise(done => setTimeout(done, 1))
+}
+// A coordinator's pane, one question waiting in it.
+const waitingPane = async () => {
+  const { handlers } = mounted(registerSupervision)
+  const fx = fakeDollar({ launchName: 'Coord: main' })
+  fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
+  const waiting = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
+  fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(waiting) + '\n')
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  return { fx, handlers, waiting }
+}
+const QUESTIONS = { title: 'Supervision · Questions', bodyColumns: 100 }
+const SESSIONS_TAB = { title: 'Supervision · Sessions', bodyColumns: 100 }
+
+test('an orchestrator\'s first tab is « Workers », shortened to its own name', async () => {
+  for (const [launchName, whole, short] of [['Orch: belt', ' Workers ', ' Work. '], ['Coord: main', ' Sessions ', ' Sess. ']] as const) {
+    const { handlers } = mounted(registerSupervision)
+    const fx = fakeDollar({ launchName })
+    await handlers['command.run'](fx.dollar, supervisionRun)
+    const first = async (bodyColumns: number) => (await tabsDrawn(fx, handlers, { ...QUESTIONS, bodyColumns }))[0]!.props.label
+    expect([await first(100), await first(50)]).toEqual([whole, short])
+  }
+})
+
+test('the bar draws what waits in each tab, in the warning colour, and is drawn again with the new count once the store moved', async () => {
+  const { fx, handlers } = await waitingPane()
+  const questions = async () => {
+    const tab = (await tabsDrawn(fx, handlers, SESSIONS_TAB)).find(one => one.props.key === 'tab:questions')!
+    return pieces({ type: 'Box', props: { children: tab.props.children } })
+  }
+  expect(await questions()).toEqual([{ text: ' Questions', color: 'warning', bold: false }, { text: ' (1) ', color: 'warning', bold: false }])
+  const second = askedObject('low', 'Orch: low', '2026-10-18T10:05:00.000Z', { subject: 'tag order' })
+  fx.files.set(`${ROUND}/${second.id}.json`, JSON.stringify(second) + '\n')
+  const stat = fx.dollar.fs.stat
+  fx.dollar.fs.stat = async (p: string) => (p === ROUND ? { kind: 'dir', size: 0, mtimeMs: 5 } : stat(p))
+  fx.invalidated.length = 0
+  for (const timer of fx.later.splice(0).filter(one => one.ms === 2000)) timer.fn()
+  for (let i = 0; i < 100 && fx.invalidated.length === 0; i++) await new Promise(done => setTimeout(done, 1))
+  expect(fx.invalidated).toEqual(['ui.render'])
+  expect((await questions()).map(piece => piece.text)).toEqual([' Questions', ' (2) '])
+})
+
+test('coming back to « Questions » asks the ring for the waiting question\'s picker again', async () => {
+  const { fx, handlers, waiting } = await waitingPane()
+  const onPicker = () => fx.focused.filter(one => one.key === `choices:${waiting.id}`).length
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:supervision')
+  const before = onPicker()
+  await pressTab(fx, await tabsDrawn(fx, handlers, SESSIONS_TAB), 'tab:questions')
+  expect(onPicker()).toBe(before)
+  await tabsDrawn(fx, handlers, QUESTIONS)
+  expect([before, onPicker()]).toEqual([1, 2])
+})
+
+// The old tab's draw, still running at the press, took the ring for its picker, and the name of the tab that stood at
+// the same rank stayed lit (host 2.1.339, 2026-12-08).
+test('a draw of the tab before that ends after the press leaves the ring to the tab shown', async () => {
+  const { fx, handlers } = await waitingPane()
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:supervision')
+  await tabsDrawn(fx, handlers, QUESTIONS)
+  await afterDraw(fx)
+  await tabsDrawn(fx, handlers, SESSIONS_TAB)
+  await afterDraw(fx)
+  expect(fx.focused.at(-1)).toEqual({ requestId: 'supervision', key: 'tab:supervision' })
+  expect(fx.focused.filter(one => one.key === 'tab:supervision').length).toBe(2)
+})
+
+// Two draws of « Sessions » at once, the last still reading: the ring asked after the first landed on the tree before.
+test('the ring goes to the tab shown once the last of its draws ends, not the first', async () => {
+  const { fx, handlers } = await waitingPane()
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:supervision')
+  const rings = () => fx.focused.filter(one => one.key === 'tab:supervision').length
+  await afterDraw(fx)
+  const pressed = rings()
+  let go = () => {}
+  const held = new Promise<void>(done => { go = done })
+  const list = fx.dollar.fs.list
+  const slow = { ...fx, dollar: { ...fx.dollar, fs: { ...fx.dollar.fs, list: async (dir: string) => { await held; return list(dir) } } } }
+  const first = tabsDrawn(fx, handlers, SESSIONS_TAB)
+  const last = tabsDrawn(slow, handlers, SESSIONS_TAB)
+  await first
+  await afterDraw(fx)
+  expect(rings()).toBe(pressed)
+  go()
+  await last
+  await afterDraw(fx)
+  expect(rings()).toBe(pressed + 1)
+})
+
+// Readings of every session at each tick of the wheel piled up, the bar seconds behind the window (hosts 2.1.336 and
+// 2.1.339, 2026-12-08).
+test('« Sessions » follows the window\'s moves without reading the sessions, then reads them once', async () => {
+  const { fx, handlers } = await waitingPane()
+  const draw = async (offset: number, title = SESSIONS_TAB.title) => {
+    const tree = await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { ...SESSIONS_TAB, title, scroll: { offset, bodyRows: 10 } } }, passed) as unknown as El
+    return { top: kidsOf(tree)[1]!.props.top, isNew: JSON.stringify(tree).includes('Orch: new') }
+  }
+  await draw(0)
+  fx.files.set(`${SESSIONS}/new`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: new', context_percent: 30 })) + '\n')
+  fx.later.length = fx.invalidated.length = 0
+  expect([await draw(1), await draw(2), await draw(1)]).toEqual([{ top: 1, isNew: false }, { top: 2, isNew: false }, { top: 1, isNew: false }])
+  const due = fx.later.filter(one => one.ms === 400)
+  expect(due.length).toBe(1)
+  due[0]!.fn()
+  expect(fx.invalidated).toEqual(['ui.render'])
+  // Read even where the window moved again before that draw.
+  expect(await draw(3)).toEqual({ top: 3, isNew: true })
+  // Any other draw reads: one in the same place, and the first once another tab was shown.
+  fx.files.delete(`${SESSIONS}/new`)
+  expect((await draw(3)).isNew).toBe(false)
+  fx.files.set(`${SESSIONS}/new`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: new', context_percent: 30 })) + '\n')
+  await draw(0, 'Supervision · Demandes')
+  expect((await Promise.all([draw(5), draw(6)])).map(one => one.isNew)).toEqual([true, true])
+})
+
+test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens its pane', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = fakeDollar({ hangWalk: true })
   fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
   fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-one', name: 'Coord: main' }))
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
+  expect(fx.opened).toEqual([{ id: 'supervision', title: 'Supervision · Sessions', focus: true }])
 })
 
 // --- the tool on the operator's plain words ---------------------------------------------------
@@ -486,11 +600,12 @@ test('the supervision tool is registered at every start, loaded with its schema,
 
 test('the supervision tool opens and closes the pane the commands toggle, by the word it is given', async () => {
   const { handlers } = mounted(registerSupervision)
-  for (const [launchName, title] of [['Coord: main', ' Sessions '], ['Orch: phase-3', ' Workers ']] as const) {
+  for (const [launchName, title, first] of [['Coord: main', 'Supervision · Sessions', ' Sessions '], ['Orch: phase-3', 'Supervision · Sessions', ' Workers ']] as const) {
     const fx = fakeDollar({ launchName })
     expect(await handlers['tool.call'](fx.dollar, toolCall('close'))).toEqual({ result: 'The supervision pane is not open.' })
     expect(await handlers['tool.call'](fx.dollar, toolCall('open'))).toEqual({ result: 'Supervision pane opened.' })
     expect(fx.opened).toEqual([{ id: 'supervision', title, focus: true }])
+    expect((await tabsDrawn(fx, handlers, SESSIONS_TAB))[0]!.props.label).toBe(first)
     // Not a toggle: open again leaves it open.
     expect(await handlers['tool.call'](fx.dollar, toolCall('open'))).toEqual({ result: 'The supervision pane is already open.' })
     expect(fx.opened.length).toBe(1)
@@ -688,7 +803,7 @@ test('an open pane redraws on its own clock while its session waits, and the clo
   // the others saw their rows frozen at its last turn. The open starts a clock that
   // re-raises the render; the command's close and the pane's own close both stop it.
   const { handlers, matchers } = mounted(registerSupervision)
-  expect(matchers['ui.close']).toEqual({ id: 'supervision' })
+  expect(matchers['ui.close']).toEqual({ id: [...PANE_IDS] })
   const fx = fakeDollar({ launchName: 'Coord: main' })
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect(fx.timers.length).toBe(1)
@@ -887,7 +1002,7 @@ test('a coordinator\'s pane is not opened by the end of its first turn, nor by a
   expect(fx.later.filter(t => t.ms === 30000).length).toBe(1)
   // Opened by his command, the pane lists what the command's pane lists.
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect(fx.opened).toEqual([{ id: 'supervision', title: ' Sessions ', focus: true }])
+  expect(fx.opened).toEqual([{ id: 'supervision', title: 'Supervision · Sessions', focus: true }])
   expect(fx.timers.map(t => t.ms)).toEqual([2000])
   fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
   expect(JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))).toContain('Orch: low')
@@ -898,7 +1013,7 @@ test('a pane he closed, by the command, the tool or his ✕, stays closed throug
   const closers: [string, (fx: Fx) => Promise<unknown>][] = [
     ['the command', fx => handlers['command.run'](fx.dollar, supervisionRun)],
     ['the tool', fx => handlers['tool.call'](fx.dollar, toolCall('close'))],
-    ['his ✕', async fx => { await fx.dollar.ui.close({ id: 'questions' }); await fx.dollar.ui.close({ id: 'supervision' }); return handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x) }],
+    ['his ✕', async fx => { await fx.dollar.ui.close({ id: 'supervision' }); return handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x) }],
   ]
   for (const [, close] of closers) {
     const fx = coordinatorSession()
@@ -927,17 +1042,18 @@ async function endedByHost(fx: Fx, handlers: Handlers): Promise<void> {
 
 // A session of `launchName`'s role over the machine's files as its predecessor left them, its
 // host state its own, its first turn started by a fresh module.
-async function successorStart(predecessor: Fx, launchName: string): Promise<Fx> {
+async function successorStart(predecessor: Fx, launchName: string): Promise<Fx & { handlers: Handlers }> {
   const successor = fakeDollar({ launchName })
   for (const [path, text] of predecessor.files) successor.files.set(path, text)
-  await mounted(registerSupervision).handlers['turn.start'](successor.dollar, { turnId: 't' }, (x: unknown) => x)
-  return successor
+  const { handlers } = mounted(registerSupervision)
+  await handlers['turn.start'](successor.dollar, { turnId: 't' }, (x: unknown) => x)
+  return { ...successor, handlers }
 }
 
-const ROLES_WITH_A_PANE = [['Coord: main', ' Sessions '], ['Orch: belt', ' Workers ']] as const
+const ROLES_WITH_A_PANE = [['Coord: main', 'Supervision · Sessions', ' Sessions '], ['Orch: belt', 'Supervision · Sessions', ' Workers ']] as const
 
 test('a pane open when its session ends is open in the successor, the coordinator\'s and the orchestrator\'s', async () => {
-  for (const [launchName, title] of ROLES_WITH_A_PANE) {
+  for (const [launchName, title, first] of ROLES_WITH_A_PANE) {
     const { handlers } = mounted(registerSupervision)
     const fx = fakeDollar({ launchName })
     await handlers['command.run'](fx.dollar, supervisionRun)
@@ -945,6 +1061,7 @@ test('a pane open when its session ends is open in the successor, the coordinato
     const successor = await successorStart(fx, launchName)
     expect(successor.opened).toEqual([{ id: 'supervision', title, focus: true }])
     expect(successor.timers.map(t => t.ms)).toEqual([2000])
+    expect((await tabsDrawn(successor, successor.handlers, SESSIONS_TAB))[0]!.props.label).toBe(first)
   }
 })
 
@@ -1127,10 +1244,12 @@ type Props = {
   readonly onSubmit?: (value: string) => unknown
   readonly [prop: string]: unknown
 }
-// A render's answer, the tree it drew.
+// A render's answer, the content it drew under the tab bar.
 function drawnTree(answer: unknown): El {
-  return answer as El
+  return kidsOf(answer as El)[0]!
 }
+// The props of a pane whose window leaves the content that of `props`, the bar's rows above it.
+const underTabs = (props: { scroll?: { offset: number; bodyRows: number } } & object) => (props.scroll ? { ...props, scroll: { ...props.scroll, bodyRows: props.scroll.bodyRows + BAR_ROWS } } : props)
 const isEl = (node: unknown): node is El => typeof node === 'object' && node !== null && 'type' in node && 'props' in node
 // An element's children as the elements they are, in their places.
 function kidsOf(node: El): El[] {
@@ -1356,7 +1475,7 @@ async function askingPane(asked: RoundEntry[], over: { refuse?: string; throws?:
   }
   const { handlers } = mounted(registerSupervision)
   await handlers['command.run'](fx.dollar, supervisionRun)
-  const render = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...askedEvent, props, surface: over.surface ?? 'terminal' }, (x: unknown) => ({ passed: x })))
+  const render = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...askedEvent, props: underTabs(props), surface: over.surface ?? 'terminal' }, (x: unknown) => ({ passed: x })))
   const stored = (id: string) => JSON.parse(String(fx.files.get(`${ROUND}/${id}.json`))) as RoundEntry
   // The pane's ring moved onto `element`, or off its elements when absent, by the operator.
   const ring = (element?: string) => handlers['ui.focus'](fx.dollar,
@@ -1552,7 +1671,7 @@ async function shortWindowKeepsTheKeyLine(render: (props?: object) => Promise<El
 // The host brings a field that takes the ring into view by moving the window itself, and tells
 // the module nothing of that move: the pane is drawn again once it has, so the key line is pinned
 // at the window's new top.
-test('the field taking the ring draws the pane again once the host has moved the window to it', async () => {
+test('the field or the picker taking the ring draws the pane again once the host has moved the window to it', async () => {
   const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z', { choices: [], recommended: null, why: null })
   const { fx, render, ring } = await askedPane([first])
   await render()
@@ -1565,7 +1684,33 @@ test('the field taking the ring draws the pane again once the host has moved the
   fx.later.length = 0
   await ring(`choices:${first.id}`)
   for (const timer of fx.later) timer.fn()
-  expect(fx.invalidated).toEqual(['ui.render'])
+  expect(fx.invalidated).toEqual(['ui.render', 'ui.render'])
+  // One draw a ring: that draw asks for no ring, and for no other draw.
+  fx.later.length = 0
+  const rings = fx.focused.length
+  await render()
+  for (const timer of fx.later) timer.fn()
+  expect([fx.focused.length, fx.invalidated.length]).toEqual([rings, 2])
+})
+
+// The host counts the rows the bar and the key line cover as seen, and leaves there an element that takes the ring.
+test('the element the ring lands on is brought into view clear of the bar and the key line, a tab\'s name and one already left are not', async () => {
+  const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z')
+  const { fx, render, ring } = await askedPane([first])
+  const short = { scroll: { offset: 4, bodyRows: 6 }, bodyColumns: 80, isFocused: true }
+  expect(coveredKeys(await render(short), BAR_ROWS + 1)).toEqual([])
+  await pick(await render(short), 'other')
+  const field = await render(short)
+  expect(input(field).props.key).toBe(`answer:${first.id}`)
+  expect(coveredKeys(field, BAR_ROWS + 1)).toEqual([])
+  fx.later.length = fx.scrolled.length = 0
+  await ring('tab:questions')
+  await afterDraw(fx)
+  expect(fx.scrolled).toEqual([])
+  await ring(`answer:${first.id}`)
+  await ring(`choices:${first.id}`)
+  await afterDraw(fx)
+  expect(fx.scrolled).toEqual([{ to: { key: `choices:${first.id}` }, in: 'questions' }])
 })
 
 test('a question without choices, its field drawn at once, keeps its key line pinned in a short window, with no track', async () => {
@@ -1687,6 +1832,19 @@ test('a focus the host refuses from inside the draw is asked once more after it,
   }
   await render()
   expect(fx.focused.map(f => f.key)).toEqual([`choices:${asked.id}`, `choices:${asked.id}`])
+})
+
+test('a focus that lands once the tab is drawn has the pane drawn again, the host having moved the window to the opened picker', async () => {
+  const { fx, render } = await askedPane([askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')])
+  fx.dollar.ui.focus = async (args: { requestId: string; key: string }) => { fx.focused.push(args); return fx.focused.length === 1 ? { deny: 'not drawn' } : {} }
+  fx.dollar.ui.scroll = async () => new Promise<never>(() => undefined)
+  await render()
+  fx.invalidated.length = 0
+  for (let round = 0; round < 4; round++) {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    for (const timer of fx.later.splice(0).filter(one => one.ms === 150)) timer.fn()
+  }
+  expect([fx.focused.length, fx.invalidated]).toEqual([2, ['ui.render']])
 })
 
 test('without a recommendation the picker starts on the first choice, and a new question asks the focus again', async () => {
@@ -2362,7 +2520,7 @@ for (const [how, listing] of FAILED_LISTINGS) {
 test('a pane the host still shows when the module starts over is taken back: drawn, its clock running, recorded, not opened twice', async () => {
   const fx = coordinatorSession()
   fx.files.set(KEPT_OPEN, 'open\n')
-  await fx.dollar.ui.open({ id: 'supervision' })
+  await fx.dollar.ui.open({ id: 'supervision', title: 'Supervision · Sessions' })
   const { handlers } = mounted(registerSupervision)
   await handlers['turn.start'](fx.dollar, { turnId: 't' }, (x: unknown) => x)
   expect(recorded(fx)).toEqual(OWN_PANE)
@@ -2376,7 +2534,7 @@ test('a pane the host still shows when the module starts over is taken back: dra
 test('a reload\'s start takes a shown pane back, drawn with no turn after it; a closed one is not opened', async () => {
   const fx = coordinatorSession()
   fx.files.set(KEPT_OPEN, 'open\n')
-  await fx.dollar.ui.open({ id: 'supervision' })
+  await fx.dollar.ui.open({ id: 'supervision', title: 'Supervision · Sessions' })
   const { handlers } = mounted(registerSupervision)
   await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
   const drawn = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
@@ -2411,7 +2569,6 @@ function titledHost(fx: Fx) {
   fx.dollar.ui.panes = async () => [...fx.tabs].map(id => ({ id, title: host.titles.get(id) ?? '', isPlaced: !host.undrawn.has(id) }))
   return host
 }
-const titlesOf = (fx: Fx, host: ReturnType<typeof titledHost>) => [...fx.tabs].map(id => [id, host.titles.get(id)])
 const passed = (x: unknown) => x
 
 test('a coordinator\'s record holds only while the tab with the picker is drawn: at its open, when taken back and at a turn\'s start', async () => {
@@ -2435,113 +2592,74 @@ test('a coordinator\'s record holds only while the tab with the picker is drawn:
   expect(recorded(fx)).toEqual(OWN_PANE)
 })
 
-test('a start where no new tab would be drawn leaves the tabs of the release before whole, his question in « Sessions » with its picker and its record held', async () => {
-  const fx = coordinatorSession()
-  fx.files.set(KEPT_OPEN, 'open\n')
-  fx.files.set(PANE_FILE, staleRecord())
-  fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
-  const waiting = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
-  fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(waiting) + '\n')
-  const host = titledHost(fx)
-  const before = [['op-questions', 'Questions'], ['supervision', 'Sessions'], ['for-you', 'À vous (1)']] as const
-  for (const [id, title] of before) await fx.dollar.ui.open({ id, title })
-  host.narrow = true
-  const { handlers } = mounted(registerSupervision)
-  await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, passed)
-  expect(titlesOf(fx, host)).toEqual(before.map(tab => [...tab]))
-  const sessions = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, passed))
-  for (const said of ['Questions for you — 1 pending', `choices:${waiting.id}`, 'Orch: low']) expect(sessions).toContain(said)
-  const cards = JSON.stringify(await drawCards(fx.dollar, { ...renderEvent, requestId: 'for-you' }, 'for-you', Date.now()))
-  expect(cards).toContain('Questions à trancher (1)')
-  expect(recorded(fx)).toEqual(OWN_PANE)
-  // His ✕ on the tab with the picker: no tab is left to answer in.
-  await fx.dollar.ui.close({ id: 'supervision' })
-  await handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, passed)
-  await handlers['turn.start'](fx.dollar, { turnId: 't' }, passed)
-  expect(fx.files.has(PANE_FILE)).toBe(false)
-})
-
-test('a start in a session with no supervision pane gives the old tabs their new titles and brings « Questions » with « Décisions », or leaves them whole where none would be drawn', async () => {
-  mounted(registerSupervision)
-  const start = mounted(registerPaneTool).handlers['session.start']
-  const old = [['op-questions', 'Questions'], ['for-you', 'À vous (1)']]
-  for (const [narrow, before, after] of [
-    [false, old, [['questions', ' Questions '], ['op-questions', ' Réponses '], ['for-you', ' Décisions '], ['requests', ' Demandes ']]],
-    [false, old.slice(0, 1), [['op-questions', ' Réponses ']]],
-    [true, old, old],
+test('a start makes one pane of the tabs a release before left, on the one he was reading, with none opened, his question\'s picker and record held', async () => {
+  for (const [launchName, before, read, kept, title] of [
+    ['Coord: main', ['supervision', 'questions', 'op-questions', 'for-you', 'requests'], 'questions', 'supervision', 'Questions'],
+    ['Coord: main', ['op-questions', 'supervision', 'for-you'], 'for-you', 'supervision', 'Décisions'],
+    // His ✕ had closed « Sessions » alone.
+    ['Coord: main', ['questions', 'op-questions'], 'questions', 'questions', 'Questions'],
+    ['Audit: belt', ['op-questions', 'for-you'], 'op-questions', 'op-questions', 'Réponses'],
   ] as const) {
-    const fx = fakeDollar({ launchName: 'Audit: belt' })
+    const fx = launchName === 'Coord: main' ? coordinatorSession() : fakeDollar({ launchName })
+    fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
+    const waiting = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
+    fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(waiting) + '\n')
     const host = titledHost(fx)
-    for (const [id, title] of before) await fx.dollar.ui.open({ id: id!, title: title! })
-    host.narrow = narrow
-    await start(fx.dollar, startEvent, passed)
-    expect(titlesOf(fx, host)).toEqual(after.map(tab => [...tab]))
+    for (const id of before) await fx.dollar.ui.open({ id, title: `╭ ${id} ╮` })
+    const panes = fx.dollar.ui.panes
+    fx.dollar.ui.panes = async () => (await panes()).map(pane => ({ ...pane, isShown: pane.id === read }))
+    host.narrow = true
+    const { handlers } = mounted(registerSupervision)
+    await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, passed)
+    expect([...fx.tabs].map(id => [id, host.titles.get(id)])).toEqual([[kept, `Supervision · ${title}`]])
+    expect(host.undrawn.size).toBe(0)
+    if (launchName !== 'Coord: main') continue
+    expect(recorded(fx)).toEqual(OWN_PANE)
+    expect(JSON.stringify(await handlers['ui.render'](fx.dollar, { ...renderEvent, requestId: kept, props: { title: 'Supervision · Questions' } }, passed))).toContain(`choices:${waiting.id}`)
+    // An old tab closed beside the pane kept is no close of it.
+    await handlers['ui.close'](fx.dollar, { id: 'requests', origin: { kind: 'plugin' } }, passed)
+    expect(recorded(fx)).toEqual(OWN_PANE)
   }
 })
 
-test('his ✕ on « Questions » leaves no tab to answer in: the record goes, and a turn\'s start writes none', async () => {
-  const hooks = capture(registerSupervision)
-  const turn = callOf(hooks.find(hook => hook.event === 'turn.start')!)
-  const fx = coordinatorSession()
-  const tool = hooks.find(hook => hook.event === 'tool.call' && fieldsOf(hook.matcher)?.['tool'] === `mcp__orchestrator__${SUPERVISION_TOOL}`)!
-  await callOf(tool)(fx.dollar, toolCall('open'))
-  await turn(fx.dollar, { turnId: 't' }, passed)
-  expect(recorded(fx)).toEqual(OWN_PANE)
-  await fx.dollar.ui.close({ id: 'questions' })
-  const closed = hooks.find(hook => hook.event === 'ui.close' && fieldsOf(hook.matcher)?.['id'] === 'questions')!
-  await callOf(closed)(fx.dollar, { id: 'questions', origin: { kind: 'person' } }, passed)
-  expect(fx.files.has(PANE_FILE)).toBe(false)
-  await turn(fx.dollar, { turnId: 't' }, passed)
-  expect(fx.files.has(PANE_FILE)).toBe(false)
-})
-
-test('his ✕ on « Sessions » alone leaves « Questions » to answer in: the record holds and nothing is pushed, a reload takes the tab back, and its own ✕ brings the due question once', async () => {
-  // One module life: every hook of it from one registration.
-  const loaded = () => {
-    const hooks = capture(registerSupervision)
-    return (event: string, id?: string) => callOf(hooks.find(hook => hook.event === event && (id === undefined || fieldsOf(hook.matcher)?.['id'] === id))!)
-  }
-  let hook = loaded()
+test('his ✕ leaves no pane to answer in: the record goes, a turn\'s start writes none, and the due question comes once', async () => {
+  const { handlers } = mounted(registerSupervision)
   const fx = coordinatorSession()
   const waiting = entry('Orch: a', minutesAgo(1), { session: 'sa' })
   fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(askedOf(waiting)) + '\n')
   fx.files.set(`${SESSIONS}/${waiting.session}`, JSON.stringify(row({ role: 'orchestrator', name: waiting.from })) + '\n')
   const tick = async () => { await fx.later.filter(t => t.ms === 30000).at(-1)!.fn() }
-  const his = async (id: string) => {
-    await fx.dollar.ui.close({ id })
-    await hook('ui.close', id)(fx.dollar, { id, origin: { kind: 'person' } }, passed)
-  }
-  await hook('command.run')(fx.dollar, supervisionRun)
-  await hook('turn.complete')(fx.dollar, firstTurn, passed)
-  await his('supervision')
-  expect(recorded(fx)).toEqual(OWN_PANE)
-  await hook('turn.start')(fx.dollar, { turnId: 't' }, passed)
+  await handlers['command.run'](fx.dollar, supervisionRun)
+  await handlers['turn.complete'](fx.dollar, firstTurn, passed)
+  // Whichever tab is shown, the pane drawn holds the record and nothing is pushed.
+  await fx.dollar.ui.open({ id: 'supervision', title: 'Supervision · Sessions' })
+  await handlers['turn.start'](fx.dollar, { turnId: 't' }, passed)
   await tick()
   expect(recorded(fx)).toEqual(OWN_PANE)
   expect(fx.submitted).toEqual([])
-  hook = loaded()
-  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, passed)
-  expect(JSON.stringify(await hook('ui.render')(fx.dollar, askedEvent, passed))).toContain(`choices:${waiting.id}`)
-  await his('questions')
+  await fx.dollar.ui.close({ id: 'supervision' })
+  await handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, passed)
   expect(fx.files.has(PANE_FILE)).toBe(false)
-  await hook('turn.complete')(fx.dollar, firstTurn, passed)
+  await handlers['turn.start'](fx.dollar, { turnId: 't' }, passed)
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+  await handlers['turn.complete'](fx.dollar, firstTurn, passed)
   await tick()
   await tick()
   expect(fx.submitted.length).toBe(1)
 })
 
-test('a kept pane waiting undrawn on a narrow terminal is shown by /supervision with its whole set of tabs, and closed by the next one', async () => {
+test('a kept pane waiting undrawn on a narrow terminal is shown by /supervision, and closed by the next one', async () => {
   const fx = coordinatorSession()
   fx.files.set(KEPT_OPEN, 'open\n')
   const host = titledHost(fx)
   host.narrow = true
   const { handlers } = mounted(registerSupervision)
   await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, passed)
-  expect(host.undrawn.size).toBe(5)
+  expect(host.undrawn.size).toBe(1)
   // His command: the host draws what it opens, at any width.
   host.narrow = false
   expect(JSON.stringify(await handlers['command.run'](fx.dollar, supervisionRun))).toContain('Supervision pane opened')
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
+  expect([...fx.tabs]).toEqual(['supervision'])
   expect(host.undrawn.size).toBe(0)
   expect(recorded(fx)).toEqual(OWN_PANE)
   expect(await handlers['command.run'](fx.dollar, supervisionRun)).toEqual({ text: 'Supervision pane closed.' })
@@ -2665,7 +2783,7 @@ test('the person\'s move gives the tree\'s height for the content it measured, a
   const counted = kidsOf(await render(props)).find(k => k.props?.position === 'absolute' && k.props.right === 0)!
   expect(kidsOf(counted).length).toBe(8)
   let moved = false
-  await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', offset: 1, by: 1, bodyRows: 8, contentRows: 80, origin: { kind: 'person' } }, () => { moved = true; return {} })
+  await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', offset: 1, by: 1, bodyRows: 8 + BAR_ROWS, contentRows: 80 + BAR_ROWS, origin: { kind: 'person' } }, () => { moved = true; return {} })
   expect(moved).toBe(true)
   const thumb = (tree: El) => kidsOf(kidsOf(tree).find(k => k.props?.position === 'absolute' && k.props.right === 0)!).filter(t => t.props.children === '█').length
   expect(thumb(await render(props))).toBe(1)
@@ -2765,7 +2883,7 @@ function withUrls(node: unknown): unknown {
 
 test('at 60 columns the rows counted for a text of links are the rows drawn where the URL is written after each', async () => {
   const { fx, handlers } = await askingPane([])
-  const render = async (props: object) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props }, (x: unknown) => ({ passed: x })))
+  const render = async (props: object) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props: underTabs(props) }, (x: unknown) => ({ passed: x })))
   for (const [key, value] of Object.entries({
     w: orch('Orch: w', { waiting: 'operator', waiting_since: SINCE, blocks: GLUED_BLOCKS }),
     i: orch('Orch: i', { repo: 'acme/infra' }),
@@ -2882,7 +3000,7 @@ test('the lines not delivered are cleared from the pane: recorded on each entry,
   // The line stays the section's foot, its action over it.
   const kids = kidsOf(elAt(tree, 0))
   expect(saidBy(kids.at(-1))).toBe(`${NOT_DELIVERED} · no acknowledgment after 3 sends — the answer to Orch: belt on far (blocks: acme/app#2)`)
-  expect(kids.at(-2)).toBe(button(tree, 'clear-failed'))
+  expect(button(kids.at(-2), 'clear-failed')).toBe(button(tree, 'clear-failed'))
   expect(button(tree, 'clear-failed').props['hotkey']).toBe('x')
   await button(tree, 'clear-failed').props.onPress!()
   for (const replica of replicas) {
@@ -3396,7 +3514,7 @@ test('a wait of 200 characters is cut to the pane\'s width on one line, its time
   fx.files.set(`${SESSIONS}/s-one`, JSON.stringify({ ...row({ role: 'orchestrator', name: 'Orch: long', updated_at: AGO(), repo: 'acme/app' }), unattended: LONG }) + '\n')
   const { handlers } = mounted(registerSupervision)
   await coordinatorRender(fx, handlers)
-  const render = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props }, (x: unknown) => ({ passed: x })))
+  const render = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props: underTabs(props) }, (x: unknown) => ({ passed: x })))
   for (const columns of [60, 200]) {
     const lines = drawScreen(await render({ bodyColumns: columns }), columns - 2).map(line => line.replace(/^[│ ]+|[│ ]+$/g, ''))
     const at = lines.findIndex(line => line.startsWith('Attend'))
@@ -3474,7 +3592,7 @@ function fleet(rows: Record<string, SessionRow>, agents: Record<string, string>,
   // The host's record of each live agent, in the configuration directory its orchestrator runs on.
   for (const [pid, session] of Object.entries(agents)) fx.files.set(`${PLAN2}/sessions/${pid}.json`, JSON.stringify({ sessionId: session, name: `Agent: ${session}`, status: 'busy' }))
   const { handlers } = mounted(registerSupervision)
-  const draw = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props }, (x: unknown) => ({ passed: x })))
+  const draw = async (props: object = {}) => drawnTree(await handlers['ui.render'](fx.dollar, { ...renderEvent, props: underTabs(props) }, (x: unknown) => ({ passed: x })))
   const drawAsked = async () => drawnTree(await handlers['ui.render'](fx.dollar, askedEvent, (x: unknown) => ({ passed: x })))
   const open = () => handlers['command.run'](fx.dollar, supervisionRun)
   const lineOf = async (name: string) => shown(await draw()).find(line => line.includes(name))
@@ -3814,7 +3932,7 @@ test('an auditor and a coordinator are listed beside the orchestrators, each wit
     '● Audit: a · auditor · plan 1 · 12% · 3m',
   ])
   expect(pieces(elAt(await pane.draw(), 0))).toEqual([{ text: 'Sessions', bold: true }])
-  expect(pane.fx.opened).toEqual([{ id: 'supervision', title: ' Sessions ', focus: true }])
+  expect(pane.fx.opened).toEqual([{ id: 'supervision', title: 'Supervision · Sessions', focus: true }])
 })
 
 test('another coordinator is listed without the mark, and an implementer agent or a row of no role is not listed', async () => {
