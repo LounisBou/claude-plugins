@@ -964,11 +964,11 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
   assert.deepEqual((row(1)['reads'] as Record<string, unknown>[]).map(read => [read['head'], read['kept'], read['set_aside']]),
     [['abc1234', { critical: 1, important: 1 }, { important: 1 }], ['def5678', {}, {}]])
 
-  // Row 2: a small pull request a record reviewed with no plan noted has no lane.
+  // Row 2: a pull request a record reviewed with no plan noted took the contract's own review, whatever its size.
   await open('study')
   await cli(['surface', r, '2', '--ui', 'o/r#4'], d)
   await cli(['close', r, '2', '--verdict', 'done'], d)
-  assert.deepEqual([row(2)['lines'], row(2)['lane']], [2, null])
+  assert.deepEqual([row(2)['lines'], row(2)['lane']], [2, 'full'])
 
   // Row 3: a defect whose pull request the ledger names by its agent, opened after the period, from #7.
   const later = forge({ ...deps(), now: () => new Date('2026-12-01T00:00:00Z') })
@@ -1013,11 +1013,75 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
     '| docs | one-pass | 1 | 1 | 2 (1/1) | 260 (1/1) | - | - | - | 0 | 55 (1/1) |',
     '| feature | one-pass | 1 | 1 | 1 (1/1) | 260 (1/1) | 1/1/0 (1/1) | 1 | 0.5 (1/1) | 1 | 55 (1/1) |',
     '| fix | ? | 1 | 1 | 0 (1/1) | - | - | - | - | 0 | 55 (1/1) |',
-    '| study | ? | 1 | 1 | 0 (1/1) | 2 (1/1) | - | - | - | 0 | 55 (1/1) |',
+    '| study | full | 1 | 1 | 0 (1/1) | 2 (1/1) | - | - | - | 0 | 55 (1/1) |',
     'escape: row 3 from o/r#7 (lane one-pass, left unreviewed), on row 1',
     'escape: row 6 from o/r#99 (lane light, left unreviewed), on no row',
-    'not counted, of 6: no lane 4, no lines 3, reviewed with partial or no findings 2, no cost 5, no spend 0, closed defects with no origin 1',
+    'not counted, of 6: no lane 3, no lines 3, reviewed with partial or no findings 2, no cost 5, no spend 0, closed defects with no origin 1',
     '|',
   ])
   assert.match(await cli(['yield', r, '--since', 'May'], d), /--since takes a date/)
+})
+
+test('note: a pull request the note says merged gives the open row its lane at once, read on the forge once', async () => {
+  await withGoals()
+  const r = rec()
+  const read: string[] = []
+  const base = deps()
+  let up = false
+  const d: Deps & World = { ...base, run: async argv => {
+    if (argv[1] !== 'api') return base.run(argv)
+    read.push(argv[3] ?? '')
+    return { ...ok('40\t2\tsrc/a.ts\n'), status: up ? 0 : 1 }
+  } }
+  // github's records hold the repository, with a review of another pull request.
+  const records = join(dir, 'cfg', 'pr-records', 'o', 'r', 'f'.repeat(40))
+  mkdirSync(records, { recursive: true })
+  writeFileSync(join(records, 'review.x.json'), JSON.stringify({ v: 1, repo: 'o/r', pr: 4, head: 'f'.repeat(40), kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's', at: '2026-11-08T10:00:00Z' }))
+  const row = (): Record<string, unknown> => rows().find(one => one['id'] === 1) ?? {}
+  await cli(['open', r, '--class', 'defect', '--tier', 'light', '--from', 'none'], d)
+  await cli(['pr', r, 'o/r#7', '--waiting', 'CI'], d)
+  await cli(['note', r, '1', 'r#7 in CI, after r#4'], d)
+  assert.equal(row()['prs'], undefined)
+  // The forge unread: the pull request is kept, its lane read again at the next note.
+  await cli(['note', r, '1', 'r#7 merged abc1234'], d)
+  assert.deepEqual([row()['prs'], row()['lane']], [[{ pr: 'o/r#7', lines: null, lane: null }], null])
+  up = true
+  await cli(['note', r, '1', 'r#7 merged abc1234 | installed'], d)
+  assert.deepEqual([row()['state'], row()['prs'], row()['lane']], ['open', [{ pr: 'o/r#7', lines: 42, lane: 'light' }], 'light'])
+  await cli(['note', r, '1', 'r#7 merged abc1234 | installed | proved'], d)
+  assert.equal(read.length, 2)
+})
+
+test('yield --repo: the defects per merged pull request, reviewed or not and by size, with no row to carry its lane', async () => {
+  await withGoals()
+  const r = rec()
+  const base = deps()
+  let status = 0
+  const asked: string[][] = []
+  const d: Deps & World = { ...base, run: async argv => {
+    if (argv[1] === 'api') return ok('')
+    if (argv[1] !== 'pr') return base.run(argv)
+    asked.push([...argv])
+    return { ...ok('7\t40\t2026-11-05T10:00:00Z\n8\t60\t2026-11-06T10:00:00Z\n4\t900\t2026-11-07T10:00:00Z\n9\t10\t2026-12-05T10:00:00Z\n'), status }
+  } }
+  const records = join(dir, 'cfg', 'pr-records', 'o', 'r', 'f'.repeat(40))
+  mkdirSync(records, { recursive: true })
+  writeFileSync(join(records, 'review.x.json'), JSON.stringify({ v: 1, repo: 'o/r', pr: 4, head: 'f'.repeat(40), kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's', at: '2026-11-08T10:00:00Z' }))
+  for (const from of [['--from', 'o/r#7'], ['--from', 'o/r#7'], ['--from', 'none'], []]) await cli(['open', r, '--class', 'defect', '--tier', 'light', ...from], d)
+  const said = async (): Promise<string[]> => {
+    const lines = (await cli(['yield', r, '--since', '2026-11-01', '--until', '2026-12-01', '--repo', 'o/r'], d)).split('\n')
+    return lines.slice(lines.findIndex(line => line.startsWith('merged pull requests')))
+  }
+  assert.deepEqual((await said()).slice(0, 6), [
+    'merged pull requests of o/r: 3, read on the forge; lines with tests; a defect is a row whose origin (--from) names the pull request',
+    '| review | size | pull requests | lines | with a defect | defects | defects per 1000 lines |',
+    '|---|---|---|---|---|---|---|',
+    '| left unreviewed | up to 200 | 2 | 100 | 1 (50 %) | 2 | 20.00 |',
+    '| reviewed | over 200 | 1 | 900 | 0 (0 %) | 0 | 0.00 |',
+    'defect rows opened in the period: 4, 2 naming their origin, 1 saying nothing of it',
+  ])
+  assert.ok(asked[0]?.includes('merged:>=2026-11-01'))
+  status = 1
+  assert.equal((await said())[0], 'merged pull requests of o/r: the forge could not be read')
+  assert.match(await cli(['yield', r, '--repo', 'r'], d), /--repo takes <owner\/name>/)
 })

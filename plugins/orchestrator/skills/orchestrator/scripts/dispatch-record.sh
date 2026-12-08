@@ -20,7 +20,7 @@
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
 #   dispatch-record.sh facts   <record> <id> --head <sha> [--pr <owner/name>#<n>]... [--kept <severity>]... [--set-aside <severity>]...   (the review tool writes it; severity: critical, important, minor or unknown)
 #   dispatch-record.sh summary <record> [--open [--ids | --label <id>[,<id>...]]]
-#   dispatch-record.sh yield   <record> [--since <date>] [--until <date>]   (what each class and lane found and cost; reads only)
+#   dispatch-record.sh yield   <record> [--since <date>] [--until <date>] [--repo <owner/name>]...   (what each class and lane found and cost, then the defects per merged pull request of each repository; reads only)
 #   dispatch-record.sh goals   <record> init --spec <path>|none [--aim "<text>"] [--goal "<text>"]... [--replace]
 #   dispatch-record.sh goals   <record> status | plan <G> --phase "<text>" | met <G> --evidence "<token>"...
 #   dispatch-record.sh goals   <record> rule-out <G> --ruling "<his words>" | defer <G> --ruling "<his words, dated>"
@@ -136,7 +136,7 @@
 #
 # What sizing the review is decided on is written on the row by the steps themselves (lib/yield.ts):
 # `open` and the first `agent` the accounts' quotas (`spend`), `verdict` one reading per round
-# (`reads`), `facts` the findings it kept and set aside by severity and, with `close`, each pull
+# (`reads`), `facts` the findings it kept and set aside by severity and, with `close` and a `note` that says `<ref> merged`, each pull
 # request's lines outside tests, read on the forge, and its lane (`prs`, `lines`, `lane`). `--from` names the pull
 # request a defect came from (`from`, with whether it left unreviewed); `close` asks it of a defect
 # row that says none. `yield` prints the table of the rows opened in a period; a row written before
