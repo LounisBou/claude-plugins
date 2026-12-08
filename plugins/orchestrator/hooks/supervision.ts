@@ -2792,10 +2792,12 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (placed && placed.isPlaced === false) return { text: `Questions pane opened, not drawn yet: ${placed.reason}.` }
       return { text: `Questions pane opened; type /${SUPERVISION_COMMAND} again to close it.` }
     }
-    // A toggle: the same command closes what it opened.
-    if (await paneShown($)) {
+    // A toggle: the same command closes what it opened. A kept pane waiting undrawn (opened unasked on a narrow
+    // terminal) is on no screen: closed, then opened again by his word, which the host draws at any width.
+    const there = (await $.ui.panes()).find(open => open.id === PANE_ID)
+    if (there) {
       await closeShown($, pane, name)
-      return { text: 'Supervision pane closed.' }
+      if (there.isPlaced !== false) return { text: 'Supervision pane closed.' }
     }
     await openPane($, pane, role, tty, pid, name)
     return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions, Demandes; type /${SUPERVISION_COMMAND} again to close them.` }

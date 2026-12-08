@@ -2530,6 +2530,24 @@ test('his ✕ on « Sessions » alone leaves « Questions » to answer in: the r
   expect(fx.submitted.length).toBe(1)
 })
 
+test('a kept pane waiting undrawn on a narrow terminal is shown by /supervision with its whole set of tabs, and closed by the next one', async () => {
+  const fx = coordinatorSession()
+  fx.files.set(KEPT_OPEN, 'open\n')
+  const host = titledHost(fx)
+  host.narrow = true
+  const { handlers } = mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, passed)
+  expect(host.undrawn.size).toBe(5)
+  // His command: the host draws what it opens, at any width.
+  host.narrow = false
+  expect(JSON.stringify(await handlers['command.run'](fx.dollar, supervisionRun))).toContain('Supervision pane opened')
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
+  expect(host.undrawn.size).toBe(0)
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  expect(await handlers['command.run'](fx.dollar, supervisionRun)).toEqual({ text: 'Supervision pane closed.' })
+  expect([...fx.tabs]).toEqual([])
+})
+
 // A `--resume` with no prompt takes no turn: the pane its role left open is put back at the start.
 test('a start with the role\'s pane kept open and none shown opens it, once, with no turn; a role that closed it gets none', async () => {
   const fx = coordinatorSession()
