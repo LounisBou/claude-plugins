@@ -594,7 +594,7 @@ const toldKey = ({ item, date }: DueTodo): string => `${item.id} ${date} ${item.
 /** What the holder is told for the items a wait date of which passed: one line each, its wait read with `list`. */
 export function surfaceText(due: readonly DueTodo[]): string {
   return [`[module] ${due.length === 1 ? 'A to-do of your list is' : `${due.length} to-dos of your list are`} due:`,
-    ...due.map(({ item }) => `- to-do ${todoName(item)}`),
+    ...due.map(({ item, date }) => `- to-do ${todoName(item)}${date === 'deadline' ? ', deadline passed' : ''}`),
     'What one waited on: todo list with its id. Do it and close it (todo done), hand it to a row or an agent (todo row, todo add … agent), or wait again with a new date (todo wait).'].join('\n')
 }
 

@@ -604,7 +604,7 @@ test('the module surfaces an item when its wait ends, once, then again when its 
   expect(listOf(files, 'Orch: billing')[0]?.surfaced).toEqual(['until'])
   expect(await surfaceDue(dollar, 'Orch: billing [ref-1]', at + SURFACE_TICK_MS)).toEqual([])
   expect((await surfaceDue(dollar, 'Orch: billing [ref-1]', Date.parse(WAIT.deadline))).map(due => due.date)).toEqual(['deadline'])
-  expect(prompts[1]!.split('\n')[1]).toBe('- to-do 1 (port the fix)')
+  expect(prompts[1]!.split('\n')[1]).toBe('- to-do 1 (port the fix), deadline passed')
   for (const kept of [WAIT.waits_on, WAIT.why]) expect(prompts[1]).not.toContain(kept)
   expect(await surfaceDue(dollar, 'Orch: billing [ref-1]', Date.parse(WAIT.deadline) + 1)).toEqual([])
 })
