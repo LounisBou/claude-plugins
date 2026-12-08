@@ -8,12 +8,13 @@
 // Each question is a card: when and who, dim, his question in colour, the answer as its Markdown reads, the button in the accent colour.
 // An answer too long for its place is unfolded whole, and folded back, by the button under it.
 // Nothing is answered or written from here. Redrawn when the store moves, as the supervision pane
-// watches its round.
+// watches its round. A thread taller than the pane has the scroll track of « Sessions » (supervision.ts).
 import { dataDir, logLine, stateDir } from './module-io.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { localMinute } from './relay.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
+import { scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
 import { tabTitle } from './tabs.ts'
 import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
 
@@ -30,9 +31,12 @@ const ANSWER_LINES = 3
 const ANSWER_CHARS = 240
 const FOOT_WORDS = 80
 const SCROLL_AFTER_DRAW_MS = 150
+// A card's cells beside its text: its border and its padding.
+const CARD_COLUMNS = 4
 
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string> }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set() }
+// `drawn` names the content last drawn; `measure` is the host's own count of its rows, told at the person's move.
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string>; drawn: string; measure: { rows: number; drawn: string } | null }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set(), drawn: '', measure: null }
 
 export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
@@ -122,6 +126,17 @@ const asked = (entry: OpQuestion): string => entry.excerpt ?? entry.words
 function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, now: number): unknown {
   const el = $.ui.resolve(e)
   const text = (children: string, style: object = {}) => el.Text({ ...style, children: children === '' ? ' ' : children })
+  const columns: number = e.props?.bodyColumns ?? 0
+  const width = columns - TRACK_COLUMNS
+  // The rows the tree takes, counted as drawn, for the track: the host tells them only at the person's own move.
+  let counted = 0
+  const count = (line: string, at: number = width): void => {
+    if (width > 0) counted += line.split('\n').reduce((sum, one) => sum + wrapWords(one, Math.max(1, at)).length, 0)
+  }
+  const said = (line: string, style: object = {}) => {
+    count(line)
+    return text(line, style)
+  }
   const block = (entry: OpQuestion) => {
     const open = entry.status === 'open'
     const state = ` · unanswered${entry.nudged_at === undefined ? '' : `, nudged ${when(entry.nudged_at, now)}`}`
@@ -132,7 +147,12 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
     const isUnfolded = isCut && memory.unfolded.has(entry.id)
     const isWhole = isUnfolded || !isCut
     const lines = isWhole ? answer.split('\n') : short.slice(0, -1).map(unmarked)
-    const said = isWhole && typeof el.Markdown === 'function' ? [el.Markdown({ text: answer })] : lines.map(line => text(line))
+    const shown = isWhole && typeof el.Markdown === 'function' ? [el.Markdown({ text: answer })] : lines.map(line => text(line))
+    const name = entry.name ?? `session ${entry.session.slice(0, 8)}`
+    const fold = isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`
+    counted += 2
+    for (const line of [`${when(entry.at, now)} · ${name} · ${entry.machine}${open ? state : ''}`, `❯ ${asked(entry)}`, ...(isCut ? [fold] : [])]) count(line, width - CARD_COLUMNS)
+    if (answer !== '') for (const line of lines) count(line, width - CARD_COLUMNS - 2)
     const turn = () => {
       if (!memory.unfolded.delete(entry.id)) memory.unfolded.add(entry.id)
       $.ui.invalidate('ui.render')
@@ -143,24 +163,30 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
       ...(open ? { borderColor: 'warning' } : { borderDimColor: true }),
       paddingX: 1,
       children: [
-        el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(entry.name ?? `session ${entry.session.slice(0, 8)}`, { color: 'success' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : [])] }),
+        el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(name, { color: 'success' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : [])] }),
         text(`❯ ${asked(entry)}`, { bold: true, color: 'autoAccept' }),
-        ...(answer === '' ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: said })]),
-        ...(isCut ? [el.Button({ key: `fold-${entry.id}`, label: isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`, variant: 'primary', onPress: turn })] : []),
+        ...(answer === '' ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: shown })]),
+        ...(isCut ? [el.Button({ key: `fold-${entry.id}`, label: fold, variant: 'primary', onPress: turn })] : []),
       ],
     })
   }
   const open = thread.entries.filter(entry => entry.status === 'open')
   // With a file not read, an empty thread or foot says nothing about what he asked.
   const whole = thread.unread.length === 0
+  const children = [
+    ...(thread.entries.length === 0 && whole ? [said('No question of yours in the store.')] : thread.entries.slice(-SHOWN).map(block)),
+    ...(open.length === 0 && !whole ? [] : [said(open.length === 0 ? 'Nothing unanswered.' : `Unanswered (${open.length})`, open.length === 0 ? { dimColor: true } : { bold: true, color: 'warning' })]),
+    ...open.map(entry => said(`• ${when(entry.at, now)} · ${asker(entry)}: ${asked(entry).replace(/\s+/g, ' ').replace(new RegExp(`^(.{${FOOT_WORDS}}).+$`), '$1…')}`, { color: 'warning' })),
+    ...[...thread.unread, ...thread.machines].map(line => said(line, { color: 'error' })),
+  ]
+  const scroll: { offset: number; bodyRows: number } | undefined = e.props?.scroll
+  memory.drawn = JSON.stringify([thread, [...memory.unfolded], columns, scroll?.bodyRows ?? null])
+  const measured = memory.measure?.drawn === memory.drawn ? memory.measure.rows : null
+  const track = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
   return el.Box({
     flexDirection: 'column',
-    children: [
-      ...(thread.entries.length === 0 && whole ? [text('No question of yours in the store.')] : thread.entries.slice(-SHOWN).map(block)),
-      ...(open.length === 0 && !whole ? [] : [text(open.length === 0 ? 'Nothing unanswered.' : `Unanswered (${open.length})`, open.length === 0 ? { dimColor: true } : { bold: true, color: 'warning' })]),
-      ...open.map(entry => text(`• ${when(entry.at, now)} · ${asker(entry)}: ${asked(entry).replace(/\s+/g, ' ').replace(new RegExp(`^(.{${FOOT_WORDS}}).+$`), '$1…')}`, { color: 'warning' })),
-      ...[...thread.unread, ...thread.machines].map(line => text(line, { color: 'error' })),
-    ],
+    ...(track ? { paddingRight: TRACK_COLUMNS } : {}),
+    children: [...children, ...(scroll && track ? [trackBox(el, scroll.offset, track)] : [])],
   })
 }
 
@@ -217,6 +243,12 @@ export function register(on: On<Held>): void {
     return next(e)
   }).catch(async (_$, e, next) => next(e))
 
+  // The window moving at the person's wheel or keys: the host's count of the rows is kept for the track.
+  on('ui.scroll', { component: 'Pane', requestId: QUESTIONS_PANE }, async (_$, e, next) => {
+    memory.measure = { rows: e.contentRows, drawn: memory.drawn }
+    return next(e)
+  }).catch(async (_$, e, next) => next(e))
+
   on('ui.close', { id: QUESTIONS_PANE }, async (_$, e, next) => {
     stop()
     return next(e)
@@ -232,7 +264,8 @@ export function register(on: On<Held>): void {
     if (news !== memory.thread) {
       memory.thread = news
       $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
-        void Promise.resolve($.ui.scroll({ to: 'end', in: QUESTIONS_PANE })).catch(() => undefined)
+        // Drawn again once there: the host draws nothing after a plugin's own move, and the track sits at the offset it read.
+        void Promise.resolve($.ui.scroll({ to: 'end', in: QUESTIONS_PANE })).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)
       })
     }
     return draw($, e, thread, now)

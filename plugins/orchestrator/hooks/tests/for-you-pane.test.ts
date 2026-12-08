@@ -6,6 +6,7 @@ import { ASKED_PANE, FOR_YOU_PANE, drawCards, register as registerPane, showForY
 import { cutWords, dialogLine, dialogTarget, TARGET_ROOM } from '../permission-wait.ts'
 import { addTodo, deferTodo, parseWait, waitTodo, type TodoWait } from '../todo-format.ts'
 import { drawScreen } from './screen.ts'
+import { scrollTrack } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
@@ -155,4 +156,29 @@ test('a question dialog is titled « question posée dans l’onglet », with th
   expect(screen.split('question posée dans l’onglet').length).toBe(3)
   expect(screen).toContain('Which export format?')
   expect(screen).not.toContain('AskUserQuestion')
+})
+
+test('« Décisions » taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the host\'s own count', async () => {
+  const files = new Map<string, string>(Array.from({ length: 6 }, (_, n) => [
+    [`${ROOT}/store/sessions/s-${n}`, row(`Agent: ${n}`, 'worker')],
+    [`${ROOT}/store/waits/s-${n}`, JSON.stringify({ name: `Agent: ${n}`, pid: null, waiting: 'operator', blocks: `permission dialog: Bash echo ${n}`, waiting_since: iso(3) })],
+  ] as [string, string][]).flat())
+  const { dollar } = world(files, '')
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const next = async (x: unknown) => x
+  // The thumb of the track drawn at the window's own rows, null with no track.
+  type Tree = { type: string; props: Record<string, unknown> }
+  const thumb = (tree: Tree): boolean[] | null => {
+    const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
+    return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
+  }
+  const render = async (bodyRows: number) => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: FOR_YOU_PANE })
+    .handler(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 30, scroll: { offset: 0, bodyRows } } } as never, next as Next<Events['ui.render']>) as Tree
+  expect(thumb(await render(200))).toBe(null)
+  const tree = await render(10)
+  expect(tree.props['paddingRight']).toBe(2)
+  expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 30).length))
+  await hookOf(hooks, 'ui.scroll', { component: 'Pane', requestId: FOR_YOU_PANE })
+    .handler(dollar, { requestId: FOR_YOU_PANE, contentRows: 400 } as never, next as Next<Events['ui.scroll']>)
+  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
 })
