@@ -222,7 +222,7 @@ start() {
   tm send-keys -t "$SESSION" Enter
   # A coordinator with no question to answer opens on Sessions: its Questions tab is clicked, and
   # the keys given back to the prompt.
-  if [ "$round" = flow ]; then wait_for '╭Questions' 15; click '╭Questions'; press Escape; fi
+  if [ "$round" = flow ]; then wait_for 'Demandes ' 15; click Questions "$(bar_row)"; press Escape; fi
   wait_for "$drawn" 15
 }
 
@@ -300,10 +300,13 @@ press() {
   sleep 1
   record "after: $*"
 }
-# A left click (SGR press then release) on the first cell of `$1` on the screen.
+# The row of the tab bar, its titles in their order with no mark between them.
+BAR='Sessions +Questions( \([0-9]+\))? +Réponses +Décisions( \([0-9]+\))? +Demandes'
+bar_row() { screen | grep -nE "$BAR" | head -1 | cut -d: -f1; }
+# A left click (SGR press then release) on the first cell of `$1` on the screen, or on the row `$2`.
 click() {
   local row col
-  row=$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)
+  row=${2:-$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)}
   col=$(( $(screen | sed -n "${row}p" | awk -v t="$1" '{ print substr($0, 1, index($0, t) - 1) }' | tr -d '\n' | LC_ALL=en_US.UTF-8 wc -m) + 1 ))
   tm send-keys -t "$SESSION" -l $'\e[<0;'"$col;$row"'M'
   sleep 0.08
@@ -580,9 +583,9 @@ record "drawn"
 check "the wait that asks nothing is no question: two are counted, the section says who waits" "1|1" "$(pane | grep -c '^Questions for you — 2 pending')|$(pane | grep -c '^1 orchestrator waits for you: ask the coordinator')"
 check "the question without choices takes its field at once, with no picker" "1|0" "$(pane | grep -c '^Other answer')|$(pane | grep -c '^Choose: ')"
 # Its row is in the Sessions tab: read there, then back to the questions.
-click '╭Sessions'
+click Sessions "$(bar_row)"
 check "its row still shows what it waits on and blocks, each label in its column" "1|1" "$(pane | grep -c '^Status: *waiting for the operator')|$(pane | grep -c '^Blocks: *line 239 (merge of speculoos#53)')"
-click '╭Questions'
+click Questions "$(bar_row)"
 # The field is given the keys by a click: the pane holds them at its open, the ring on no element.
 click 'Other answer'
 wait_for '⏎ send' 5
@@ -695,7 +698,7 @@ press Escape
 
 echo "== the short names as project commands (160x50)"
 start 50
-check "the command opened the pane, the five tabs in their order, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE '╭Sessions╮ +╭Questions( \([0-9]+\))?╮ +╭Réponses╮ +╭Décisions( \([0-9]+\))?╮ +╭Demandes╮')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
+check "the command opened the pane, the five tabs in their order, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE "$BAR")|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
 press Escape
 tm send-keys -t "$SESSION" '/supervision'
 sleep 1
