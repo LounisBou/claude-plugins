@@ -383,7 +383,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   expect(matchers['command.run']).toEqual({ command: 'supervision' })
   expect(matchers['ui.render']).toEqual({ component: 'Pane', requestId: ['supervision', 'questions'] })
   const run = supervisionRun
-  for (const [launchName, tabs] of [['Coord: main', ['supervision', 'questions', 'op-questions', 'for-you']], ['Orch: phase-3', ['supervision', 'questions', 'op-questions', 'for-you']], ['Agent: belt-p3', ['questions', 'op-questions', 'for-you']], ['Audit: belt', ['questions', 'op-questions', 'for-you']], [null, ['questions', 'op-questions', 'for-you']]] as const) {
+  for (const [launchName, tabs] of [['Coord: main', ['supervision', 'questions', 'op-questions', 'for-you', 'requests']], ['Orch: phase-3', ['supervision', 'questions', 'op-questions', 'for-you', 'requests']], ['Agent: belt-p3', ['questions', 'op-questions', 'for-you', 'requests']], ['Audit: belt', ['questions', 'op-questions', 'for-you', 'requests']], [null, ['questions', 'op-questions', 'for-you', 'requests']]] as const) {
     const fx = fakeDollar({ launchName })
     await handlers['command.run'](fx.dollar, run)
     expect([...fx.tabs]).toEqual([...tabs])
@@ -393,15 +393,15 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   // The tool brings both, and a reload puts back the questions tab beside a pane the host still shows.
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })
   await handlers['tool.call'](fx.dollar, toolCall('open'))
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
   await fx.dollar.ui.close({ id: 'op-questions' })
   await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
   await handlers['tool.call'](fx.dollar, toolCall('close'))
   expect([...fx.tabs]).toEqual([])
 
   const coord = fakeDollar({ launchName: 'Coord: main' })
-  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Sessions, Questions, Réponses, Décisions; type /supervision again to close them.' })
+  expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Sessions, Questions, Réponses, Décisions, Demandes; type /supervision again to close them.' })
   expect(coord.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
   // Typed again, the command closes the pane it opened.
   expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane closed.' })
@@ -409,7 +409,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
   expect(coord.opened.length).toBe(1)
 
   const orch = fakeDollar({ launchName: 'Orch: phase-3' })
-  expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Workers, Questions, Réponses, Décisions; type /supervision again to close them.' })
+  expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Workers, Questions, Réponses, Décisions, Demandes; type /supervision again to close them.' })
   expect(orch.opened).toEqual([{ id: 'supervision', title: '╭Workers╮', focus: true }])
 })
 
@@ -430,7 +430,7 @@ test('the tabs stand in his order whatever stood before, a question waiting in i
   // His screen of 2026-12-07: Questions, Sessions, À vous, as the order of the openings left them.
   for (const id of ['op-questions', 'supervision', 'for-you']) await open({ id })
   await handlers['tool.call'](fx.dollar, toolCall('open'))
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
 
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect([...fx.tabs]).toEqual([])
@@ -449,8 +449,8 @@ test('the tabs stand in his order whatever stood before, a question waiting in i
   expect(shut.filter(id => ['op-questions', 'supervision', 'for-you'].includes(id))).toEqual([])
   keys.length = 0
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
-  expect(titles).toEqual({ supervision: '╭Sessions╮', questions: '╭Questions╮', 'op-questions': '╭Réponses╮', 'for-you': '╭Décisions╮' })
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
+  expect(titles).toEqual({ supervision: '╭Sessions╮', questions: '╭Questions╮', 'op-questions': '╭Réponses╮', 'for-you': '╭Décisions╮', requests: '╭Demandes╮' })
   expect(keys).toEqual(['questions'])
   const drawn = async (requestId: string) => JSON.stringify(await handlers['ui.render'](fx.dollar, { ...renderEvent, requestId }, (x: unknown) => ({ passed: x })))
   expect(await drawn('questions')).toContain('Questions for you — 1 pending')
@@ -464,7 +464,7 @@ test('/supervision in a session whose name walk is too late takes the host recor
   fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
   fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-one', name: 'Coord: main' }))
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you'])
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
 })
 
 // --- the tool on the operator's plain words ---------------------------------------------------
@@ -2451,7 +2451,7 @@ test('a start in a session with no supervision pane gives the old tabs their new
   const start = mounted(registerPaneTool).handlers['session.start']
   const old = [['op-questions', 'Questions'], ['for-you', 'À vous (1)']]
   for (const [narrow, before, after] of [
-    [false, old, [['questions', '╭Questions╮'], ['op-questions', '╭Réponses╮'], ['for-you', '╭Décisions╮']]],
+    [false, old, [['questions', '╭Questions╮'], ['op-questions', '╭Réponses╮'], ['for-you', '╭Décisions╮'], ['requests', '╭Demandes╮']]],
     [false, old.slice(0, 1), [['op-questions', '╭Réponses╮']]],
     [true, old, old],
   ] as const) {

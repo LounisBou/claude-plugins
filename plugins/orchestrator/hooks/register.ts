@@ -32,6 +32,7 @@ import { register as registerQuestion, registerSettle } from './question.ts'
 import { register as registerOpQuestion, registerSteps as registerOpQuestionSteps } from './op-question.ts'
 import { register as registerOpQuestionPane } from './op-question-pane.ts'
 import { register as registerForYouPane } from './for-you-pane.ts'
+import { register as registerRequestsPane } from './requests-pane.ts'
 import { register as registerReview } from './review.ts'
 import { register as registerLensIds } from './lens-ids.ts'
 import { register as registerCommands, registerEnd as registerCommandsEnd, registerStatusSkill } from './commands.ts'
@@ -88,6 +89,7 @@ export function register(on: On<Mod>): void {
   registerOpQuestionSteps(on as unknown as OnStream<Mod>)
   registerOpQuestionPane(on)
   registerForYouPane(on)
+  registerRequestsPane(on)
   registerReview(on)
   registerLensIds(on)
   registerCommands(on)

@@ -1,7 +1,8 @@
 // hooks/pr-file.ts
 // The machine's one pull request file: `<state>/prs.json`, every pull request the dispatch records on
 // the machine name (their ledger lines), every open one of their repositories and of those the
-// workspace checkouts are clones of (`prs.wanted`, the sweep's), and those seen merged or closed within ENDED_KEPT_MS, with its state,
+// workspace checkouts are clones of (`prs.wanted`, the sweep's), those the rows of the operator's open requests name (requests.ts),
+// and those seen merged or closed within ENDED_KEPT_MS (past it while an open request names them), with its state,
 // draft, head, base and their commits, labels, mergeable and fork, beside `<state>/prs.log`, one line per change.
 // It reads no CI: the module's CI is the github gate's (`pr-gate`, read by `relay.ts`). No daemon refreshes it: a reader that finds it older than PR_FILE_INTERVAL_MS refreshes
 // it, under the file's lock, in one forge call for every repository (one GraphQL query), so the
@@ -17,6 +18,7 @@ import { dataDir, logLine, storeIo, writeAtomic } from './module-io.ts'
 import {
   ENDED_KEPT_MS, filePrOf, isFresh, parsePrFile, prFilePath, prLogPath, prWantedPath, PR_FILE_VERSION, wantedRepos, type FilePr, type PrFile,
 } from './pr-file-format.ts'
+import { requestedPrs } from './requests.ts'
 
 // The nouns a refresh holds.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>
@@ -27,6 +29,7 @@ export const PR_FILE_CALL_MS = 15_000
 export const OPEN_PAGE = 100
 export const ENDED_PAGE = 50
 const LABELS_PAGE = 10
+const HOUR_MS = 60 * 60 * 1000
 /** The change log's last lines kept. */
 export const LOG_KEPT = 500
 
@@ -82,16 +85,18 @@ function nodePr(repo: string, node: unknown): FilePr | undefined {
 }
 
 /*
- * The aliases of the repositories the forge answers do not exist: an error typed NOT_FOUND whose path is the repository's alias.
- * An error with no such path, or any other type (a refused token, a network failure), names no repository gone.
+ * What the forge answers does not exist, by its path: a repository (`r0`) or a pull request's number in one (`r0.n9`),
+ * each an error typed NOT_FOUND on its own path. An error with no such path, or any other type (a refused token, a
+ * network failure), names nothing gone.
  */
 function goneAliases(errors: unknown): Set<string> {
   const gone = new Set<string>()
   if (!Array.isArray(errors)) return gone
   for (const error of errors) {
     const { type, path, message } = (error ?? {}) as { type?: unknown; path?: unknown; message?: unknown }
-    const alias = Array.isArray(path) ? path[0] : undefined
-    if (type === 'NOT_FOUND' && typeof alias === 'string' && /^r\d+$/.test(alias) && typeof message === 'string' && message.startsWith('Could not resolve to a Repository')) gone.add(alias)
+    const at = Array.isArray(path) ? path.join('.') : ''
+    const what = /^r\d+$/.test(at) ? 'Repository' : /^r\d+\.n\d+$/.test(at) ? 'PullRequest' : null
+    if (type === 'NOT_FOUND' && what !== null && typeof message === 'string' && message.startsWith(`Could not resolve to a ${what}`)) gone.add(at)
   }
   return gone
 }
@@ -139,7 +144,7 @@ export function parsePrAnswer(tracked: ReadonlyMap<string, readonly number[]>, s
       if (pr !== undefined) byNumber.set(pr.pr, pr)
     }
     for (const n of numbers) {
-      const pr = nodePr(repo, r[`n${n}`])
+      const pr = nodePr(repo, r[`n${n}`]) ?? (missing.has(`r${i}.n${n}`) ? filePrOf({ repo, pr: n, state: 'CLOSED' }) : undefined)
       if (pr !== undefined) byNumber.set(n, pr)
     }
     answer.prs.push(...byNumber.values())
@@ -204,24 +209,49 @@ export async function fileWanted($: Host<'fs'>, state: string, now: number): Pro
   return wantedRepos(await readOr($, prWantedPath(state)), now).length > 0
 }
 
-/** The repositories to read: those the records name, with their numbers, and those the sweep wants. */
-export async function reposToRead($: Host<'fs'>, state: string, now: number): Promise<Map<string, number[]>> {
+/** The pull requests the rows of his open requests name, by `owner/name#n` in lower case; none when they cannot be read. */
+export async function askedPrs($: Held, state: string): Promise<Map<string, { repo: string; pr: number }>> {
+  const found = await requestedPrs($, state).catch(async (err: unknown) => {
+    await logLine($, 'prs', `the open requests' pull requests not read: ${messageOf(err)}`)
+    return []
+  })
+  return new Map(found.map(one => [prKey(one.repo, one.pr).toLowerCase(), one]))
+}
+
+/**
+ * The repositories to read: those the records name, with their numbers, those of his open requests' pull requests the
+ * file (`before`) does not hold settled, and those the sweep wants. Only a merged one is final: read once, then kept.
+ * A closed one may be reopened, or have been answered NOT_FOUND for a moment (a repository the token does not see):
+ * it is asked again at the first refresh whose UTC hour differs from the one the file was last read in.
+ */
+export async function reposToRead($: Held, state: string, now: number, before?: PrFile, asked?: ReadonlyMap<string, { repo: string; pr: number }>): Promise<Map<string, number[]>> {
   const tracked = await trackedPrs($, state)
+  const isSameHour = Math.floor(now / HOUR_MS) === Math.floor(Date.parse(before?.at ?? '') / HOUR_MS)
+  const settled = new Set((before?.prs ?? []).filter(pr => pr.state === 'MERGED' || (pr.state === 'CLOSED' && isSameHour)).map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
+  for (const [key, { repo, pr }] of asked ?? await askedPrs($, state)) {
+    if (settled.has(key)) continue
+    const named = [...tracked.keys()].find(known => known.toLowerCase() === repo.toLowerCase()) ?? repo
+    const numbers = tracked.get(named) ?? []
+    if (!numbers.includes(pr)) numbers.push(pr)
+    tracked.set(named, numbers)
+  }
   for (const repo of wantedRepos(await readOr($, prWantedPath(state)), now)) if (!tracked.has(repo)) tracked.set(repo, [])
   return tracked
 }
 
 /**
  * The pull requests a new reading holds: the answer's, each merged or closed one stamped with when the
- * file first saw it ended, then those of the file before, ended within ENDED_KEPT_MS, in a repository
- * read and not in the answer.
+ * file first saw it ended, then those of the file before, ended and not in the answer: those `asked`
+ * (his open requests', in lower case), and those ended within ENDED_KEPT_MS in a repository read.
  */
-export function withEnded(before: PrFile | undefined, answer: readonly FilePr[], read: readonly string[], now: number, at: string): FilePr[] {
+export function withEnded(before: PrFile | undefined, answer: readonly FilePr[], read: readonly string[], now: number, at: string, asked: { has(key: string): boolean } = new Set<string>()): FilePr[] {
   const was = new Map((before?.prs ?? []).map(pr => [prKey(pr.repo, pr.pr), pr]))
   const fresh = answer.map(pr => (pr.state === 'OPEN' ? pr : { ...pr, ended: was.get(prKey(pr.repo, pr.pr))?.ended ?? at }))
-  const seen = new Set(fresh.map(pr => prKey(pr.repo, pr.pr)))
-  const kept = (before?.prs ?? []).filter(pr => pr.ended !== undefined && read.includes(pr.repo) && !seen.has(prKey(pr.repo, pr.pr))
-    && now - Date.parse(pr.ended) <= ENDED_KEPT_MS)
+  const seen = new Set(fresh.map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
+  const kept = (before?.prs ?? []).filter(pr => {
+    const key = prKey(pr.repo, pr.pr).toLowerCase()
+    return pr.ended !== undefined && !seen.has(key) && (asked.has(key) || (read.includes(pr.repo) && now - Date.parse(pr.ended) <= ENDED_KEPT_MS))
+  })
   return [...fresh, ...kept]
 }
 
@@ -252,7 +282,8 @@ export async function refreshPrFile($: Held, now: number = Date.now()): Promise<
 
 async function refreshUnder($: Held, state: string, before: PrFile | undefined, now: number): Promise<void> {
   const at = new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z')
-  const tracked = await reposToRead($, state, now)
+  const asked = await askedPrs($, state)
+  const tracked = await reposToRead($, state, now, before, asked)
   const kept = { at: before?.at ?? null, viewer: before?.viewer ?? null, repos: before?.repos ?? [], unread: before?.unread ?? [], prs: before?.prs ?? [] }
   let answer: PrAnswer | undefined
   let failure = ''
@@ -273,12 +304,12 @@ async function refreshUnder($: Held, state: string, before: PrFile | undefined, 
   const partial = answer !== undefined && failure !== '' ? failure : undefined
   const truncated = answer?.truncated ?? []
   const file: PrFile = answer === undefined
-    ? { v: PR_FILE_VERSION, ...kept, tried: at, ...(tracked.size > 0 ? { error: failure } : { repos: [], unread: [], prs: [] }) }
+    ? { v: PR_FILE_VERSION, ...kept, tried: at, ...(tracked.size > 0 ? { error: failure } : { repos: [], unread: [], prs: withEnded(before, [], [], now, at, asked) }) }
     : {
       // A repository whose open list ran past its page is read only in part: unread for every reader.
       v: PR_FILE_VERSION, at, tried: at, viewer: answer.viewer, repos: answer.repos.filter(repo => !truncated.includes(repo)), unread: [...answer.unread, ...truncated],
       ...(answer.gone.length === 0 ? {} : { gone: answer.gone }),
-      ...(answer.cost === null ? {} : { cost: answer.cost }), ...(partial === undefined ? {} : { partial }), prs: withEnded(before, answer.prs, [...answer.repos, ...answer.gone], now, at),
+      ...(answer.cost === null ? {} : { cost: answer.cost }), ...(partial === undefined ? {} : { partial }), prs: withEnded(before, answer.prs, [...answer.repos, ...answer.gone], now, at, asked),
     }
   const lines = answer === undefined
     ? (tracked.size > 0 ? [`${at} refresh failed: ${failure}`] : [])

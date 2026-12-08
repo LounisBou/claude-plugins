@@ -9,7 +9,7 @@
 // once no session started before the four tabs still runs, OLD_TITLE and what reads it can go.
 import { type Host, type UiPane } from './host.ts'
 
-export const TAB_ORDER = ['supervision', 'questions', 'op-questions', 'for-you'] as const
+export const TAB_ORDER = ['supervision', 'questions', 'op-questions', 'for-you', 'requests'] as const
 
 export const counted = (name: string, count = 0): string => `${name}${count > 0 ? ` (${count})` : ''}`
 

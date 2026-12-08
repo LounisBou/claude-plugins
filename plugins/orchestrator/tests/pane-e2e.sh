@@ -695,7 +695,7 @@ press Escape
 
 echo "== the short names as project commands (160x50)"
 start 50
-check "the command opened the pane, the four tabs in their order, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE '╭Sessions╮ +╭Questions( \([0-9]+\))?╮ +╭Réponses╮ +╭Décisions( \([0-9]+\))?╮')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
+check "the command opened the pane, the five tabs in their order, and no copy is written for it" "1|1|no" "$(pane | grep -c '^Questions for you')|$(screen | grep -cE '╭Sessions╮ +╭Questions( \([0-9]+\))?╮ +╭Réponses╮ +╭Décisions( \([0-9]+\))?╮ +╭Demandes╮')|$([ -e "$COMMANDS/orchestrator-supervision.md" ] && echo yes || echo no)"
 press Escape
 tm send-keys -t "$SESSION" '/supervision'
 sleep 1
