@@ -17,7 +17,7 @@ import { orchestratorRoots } from '../../../core/roots.ts'
 import { claimOwner, createOnly, firstLineOf, readText, releaseOwner, update } from '../../../core/store.ts'
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 import { goalsFileOf, ownerFileOf, planNotePath } from './lib/record-paths.ts'
-import { laneOf, linesOutsideTests, objects, overPrs, SEVERITIES, yieldLines, type Lane } from './lib/yield.ts'
+import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
 import { archiveOf, everyAgentOf, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
@@ -481,6 +481,8 @@ export function protectedRoot(env: Env): string {
 
 /** The bound of the one network read of a write: past it, the lines stay unknown and the write goes on. */
 const FILES_BOUND_MS = 5000
+// The bound of the listing of a repository's merged pull requests, several pages of the forge's search.
+const MERGED_BOUND_MS = 60_000
 
 const fileText = (path: string): string | undefined => {
   try {
@@ -522,16 +524,16 @@ function recordsRoot(ctx: Context): string {
   return setting(ctx.deps.env, 'PR_RECORDS_DIR') ?? join(configDir(ctx.deps.env), 'pr-records')
 }
 
-/** Whether github's records hold a review of the pull request at any head; null when they hold nothing of its repository. */
-function reviewedOf(ctx: Context, repo: string, pr: number): boolean | null {
+/** The pull requests of a repository github's records hold a review of, at any head; null when they hold nothing of it. */
+function reviewedPrs(ctx: Context, repo: string): ReadonlySet<number> | null {
   const dir = join(recordsRoot(ctx), ...repo.toLowerCase().split('/'))
   const heads = namesIn(dir)
   if (heads.length === 0) return null
-  return heads.some(head => namesIn(join(dir, head)).some(name => {
-    const record = name.endsWith('.json') ? parsePrRecord(jsonOf(join(dir, head, name))) : undefined
-    return record?.kind === 'review' && record.pr === pr
-  }))
+  const found = heads.flatMap(head => namesIn(join(dir, head)).map(name => name.endsWith('.json') ? parsePrRecord(jsonOf(join(dir, head, name))) : undefined))
+  return new Set(found.flatMap(record => record?.kind === 'review' && typeof record.pr === 'number' ? [record.pr] : []))
 }
+
+const reviewedOf = (ctx: Context, repo: string, pr: number): boolean | null => reviewedPrs(ctx, repo)?.has(pr) ?? null
 
 /**
  * Whether github's records hold, at `head` (either side may abbreviate it), a review of result pass or fail
@@ -581,6 +583,28 @@ async function keepPrs(ctx: Context, id: string, refs: readonly string[]): Promi
   })
 }
 
+/** The pull requests `words` say merged (`<ref> merged`): a reference by the repository's name alone takes its owner from the ledger. */
+function mergedIn(lines: ReturnType<typeof ledgerLines>, words: string): string[] {
+  return prRefsOf(words).filter(ref => words.includes(`${ref} merged`)).flatMap(ref => {
+    if (parsePrRef(ref) !== undefined) return [ref]
+    const [name = '', number = ''] = ref.split('#')
+    const line = lines.find(l => l.repo.split('/')[1]?.toLowerCase() === name.toLowerCase())
+    return line === undefined ? [] : [`${line.repo}#${number}`]
+  })
+}
+
+/**
+ * The pull requests a row's note says merged, kept on the row with their lane as the note is written: a row waits for
+ * its proof long after its merge, and one closed weeks later had no lane meanwhile. One whose lane is known is not read again.
+ */
+async function keepMerged(ctx: Context, id: string, note: string): Promise<void> {
+  const row = rowOf(ctx, id)
+  const lines = [ctx.record, archiveOf(ctx.record)].flatMap(path => ledgerLines(fileText(path) ?? ''))
+  const known = new Set(objects(row['prs']).filter(pr => typeof pr['lane'] === 'string').map(pr => String(pr['pr']).toLowerCase()))
+  const source = String(field(row['from'], 'pr') ?? '').toLowerCase()
+  await keepPrs(ctx, id, [...new Set(mergedIn(lines, note))].filter(ref => !known.has(ref.toLowerCase()) && ref.toLowerCase() !== source))
+}
+
 /**
  * The pull requests of a row being closed: those a review named (`facts`, `surface`); with none, those the ledger
  * says its agent worked on, when that agent is on no other row; with none, those the closing words say merged.
@@ -590,20 +614,13 @@ function rowPrs(ctx: Context, row: Row, words: string): string[] {
   const lines = [ctx.record, archiveOf(ctx.record)].flatMap(path => ledgerLines(fileText(path) ?? ''))
   const source = String(field(row['from'], 'pr') ?? '').toLowerCase()
   const notSource = (refs: readonly string[]): string[] => refs.filter(ref => ref.toLowerCase() !== source)
-  // A reference by the repository's name alone takes its owner from the ledger.
-  const full = (ref: string): string[] => {
-    if (parsePrRef(ref) !== undefined) return [ref]
-    const [name = '', number = ''] = ref.split('#')
-    const line = lines.find(l => l.repo.split('/')[1]?.toLowerCase() === name.toLowerCase())
-    return line === undefined ? [] : [`${line.repo}#${number}`]
-  }
   const surfacePr = field(row['surface'], 'pr')
   let found = notSource([...objects(row['prs']).map(pr => String(pr['pr'])), ...(typeof surfacePr === 'string' && surfacePr !== '' ? [surfacePr] : [])])
   const agent = typeof row['agent'] === 'string' ? row['agent'] : ''
   if (found.length === 0 && agent !== '' && readRows(ctx).filter(r => r['agent'] === agent).length === 1) {
     found = notSource(lines.filter(line => everyAgentOf(line).includes(agent)).map(line => prKey(line.repo, line.pr)))
   }
-  if (found.length === 0) found = notSource(prRefsOf(words).filter(ref => words.includes(`${ref} merged`)).flatMap(full))
+  if (found.length === 0) found = notSource(mergedIn(lines, words))
   return [...new Map(found.map(ref => [ref.toLowerCase(), ref])).values()]
 }
 
@@ -1006,14 +1023,35 @@ async function close(ctx: Context, id: string, args: readonly string[]): Promise
   noteLink(ctx, 'orchestrator.dispatch.close', id, { prs: prRefsOf(verdict) })
 }
 
-/** `yield`: the table of what each class and lane found and cost, over a period. Reads only. */
-function yieldReport(ctx: Context, args: readonly string[]): void {
-  const found = options(ctx, 'yield', args, ['--since', '--until'])
+/** The pull requests a repository merged in a period, on the forge; null when it cannot be read. */
+async function mergedPrs(ctx: Context, repo: string, since: string, until: string): Promise<MergedPr[] | null> {
+  const read = await ctx.deps.run(
+    ['gh', 'pr', 'list', '-R', repo, '--state', 'merged', '--limit', '1000', ...(since ? ['--search', `merged:>=${since}`] : []), '--json', 'number,additions,deletions,mergedAt',
+      '--jq', '.[]|[.number,.additions+.deletions,.mergedAt]|@tsv'],
+    { signal: AbortSignal.timeout(MERGED_BOUND_MS) },
+  )
+  if (read.status !== 0) return null
+  return read.stdout.split('\n').filter(line => line !== '').map(line => line.split('\t'))
+    .filter(([, , at = '']) => at >= since && (until === '' || at < until))
+    .map(([number, lines]) => ({ number: Number(number), lines: Number(lines) }))
+}
+
+/** `yield`: the table of what each class and lane found and cost, over a period, then each `--repo`'s merged pull requests. Reads only. */
+async function yieldReport(ctx: Context, args: readonly string[]): Promise<void> {
+  const found = options(ctx, 'yield', args, ['--since', '--until', '--repo'])
+  const repos = found.filter(([flag]) => flag === '--repo').map(([, value]) => value)
+  for (const repo of repos) if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) die(ctx, `yield: --repo takes <owner/name>, got: ${repo || 'nothing'}`)
   for (const [flag, value] of found) {
-    if (!/^\d{4}-\d{2}-\d{2}(T[0-9:]+Z)?$/.test(value)) die(ctx, `yield: ${flag} takes a date, YYYY-MM-DD or an ISO UTC time, got: ${value || 'nothing'}`)
+    if (flag !== '--repo' && !/^\d{4}-\d{2}-\d{2}(T[0-9:]+Z)?$/.test(value)) die(ctx, `yield: ${flag} takes a date, YYYY-MM-DD or an ISO UTC time, got: ${value || 'nothing'}`)
   }
   if (!isFile(ctx.record)) return say(ctx, `dispatch-record: no record at ${ctx.record}`)
-  for (const line of yieldLines(readRows(ctx).map(withCurrentClass), last(found, '--since'), last(found, '--until'))) say(ctx, line)
+  const [rows, since, until] = [readRows(ctx).map(withCurrentClass), last(found, '--since'), last(found, '--until')]
+  for (const line of yieldLines(rows, since, until)) say(ctx, line)
+  for (const repo of repos) {
+    const merged = await mergedPrs(ctx, repo, since, until)
+    if (merged === null) say(ctx, `merged pull requests of ${repo}: the forge could not be read`)
+    else for (const line of mergedLines(rows, repo, merged, reviewedPrs(ctx, repo), since, until)) say(ctx, line)
+  }
 }
 
 /**
@@ -1269,10 +1307,11 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> (undefer it to give it another blocker), got: ${value}`)
     if (cmd === 'note') guardOccurrence(ctx, value)
     else if (untilOf(value) !== undefined) guardOccurrence(ctx, withNote(rowOf(ctx, id)))
-    return rewrite(ctx, id, row => {
+    rewrite(ctx, id, row => {
       if (cmd === 'note' && value === '') delete row['note']
       else row[cmd] = value
     })
+    return cmd === 'note' ? keepMerged(ctx, id, value) : undefined
   }
   // agent: the session working the open row, a fact the launcher writes at the spawn of its brief's row; `"" <name>` takes
   // that name off the row if it still holds it (the module's close of a finished worker), and prints `kept` when it does not.

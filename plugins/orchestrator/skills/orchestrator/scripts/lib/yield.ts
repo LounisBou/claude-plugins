@@ -35,13 +35,13 @@ export function linesOutsideTests(listing: string): number | null {
 }
 
 /**
- * The lane of a pull request: its noted plan's review rounds, else its size when no review record names it. Null when
- * nothing says it: no line count, records unread, or a reviewed one with no plan noted here.
+ * The lane of a pull request: its noted plan's review rounds, else the contract's own review when a record shows one,
+ * else its size when none names it. Null when nothing says it: no line count, or records unread.
  */
 export function laneOf(planRounds: number | undefined, lines: number | null, reviewed: boolean | null): Lane | null {
   if (planRounds !== undefined) return planRounds === 1 ? 'one-pass' : 'full'
-  if (lines === null || reviewed !== false) return null
-  return lines <= LIGHT_LINES ? 'light' : 'full'
+  if (lines === null || reviewed === null) return null
+  return reviewed || lines > LIGHT_LINES ? 'full' : 'light'
 }
 
 /** A row's lines and lane over its pull requests: the sum and the heaviest, each null when one is unknown. */
@@ -158,5 +158,43 @@ export function yieldLines(all: readonly Row[], since: string, until: string): s
   const without = (test: (row: Row) => boolean): number => rows.filter(test).length
   out.push(...escapeLines)
   out.push(`not counted, of ${rows.length}: no lane ${without(row => typeof row['lane'] !== 'string')}, no lines ${without(row => numberOf(row['lines']) === undefined)}, reviewed with partial or no findings ${without(row => isReviewed(row) && readingsOf(row) === undefined)}, no cost ${without(row => costOf(row) === undefined)}, no spend ${without(row => sevenDayOf(row) === undefined)}, closed defects with no origin ${without(row => row['state'] === 'closed' && isDefectClass(row['class']) && row['from'] === undefined)}`)
+  return out
+}
+
+/** A merged pull request as the forge lists it: its number and the lines it changed, tests included. */
+export interface MergedPr {
+  readonly number: number
+  readonly lines: number
+}
+
+/**
+ * The rate of escapes over every pull request a repository merged in a period, read on the forge: no row has to carry
+ * its lane for one to be counted. By what the review records say of it (`reviewed`, null when they hold nothing of the
+ * repository) and by size, then how many defect rows name no origin, which no rate counts.
+ */
+export function mergedLines(all: readonly Row[], repo: string, merged: readonly MergedPr[], reviewed: ReadonlySet<number> | null, since: string, until: string): string[] {
+  const defects = new Map<number, number>()
+  for (const row of all) {
+    const ref = fromPr(row)?.toLowerCase()
+    const pr = ref?.startsWith(`${repo.toLowerCase()}#`) ? Number(ref.split('#')[1]) : undefined
+    if (pr !== undefined) defects.set(pr, (defects.get(pr) ?? 0) + 1)
+  }
+  const out = [
+    `merged pull requests of ${repo}: ${merged.length}, read on the forge; lines with tests; a defect is a row whose origin (--from) names the pull request`,
+    '| review | size | pull requests | lines | with a defect | defects | defects per 1000 lines |',
+    '|---|---|---|---|---|---|---|',
+  ]
+  for (const review of reviewed === null ? ['unknown'] : ['left unreviewed', 'reviewed']) {
+    for (const [size, fits] of [[`up to ${LIGHT_LINES}`, (n: number) => n <= LIGHT_LINES], [`over ${LIGHT_LINES}`, (n: number) => n > LIGHT_LINES]] as const) {
+      const group = merged.filter(pr => fits(pr.lines) && (reviewed === null || reviewed.has(pr.number) === (review === 'reviewed')))
+      if (group.length === 0) continue
+      const lines = group.reduce((n, pr) => n + pr.lines, 0)
+      const hit = group.filter(pr => defects.has(pr.number)).length
+      const found = group.reduce((n, pr) => n + (defects.get(pr.number) ?? 0), 0)
+      out.push(`| ${review} | ${size} | ${group.length} | ${lines} | ${hit} (${Math.round((100 * hit) / group.length)} %) | ${found} | ${lines === 0 ? '-' : ((1000 * found) / lines).toFixed(2)} |`)
+    }
+  }
+  const opened = all.filter(row => isDefectClass(row['class']) && String(row['opened'] ?? '') >= since && (until === '' || String(row['opened'] ?? '') < until))
+  out.push(`defect rows opened in the period: ${opened.length}, ${opened.filter(row => fromPr(row) !== undefined).length} naming their origin, ${opened.filter(row => row['from'] === undefined).length} saying nothing of it`)
   return out
 }
