@@ -402,7 +402,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
 
   const coord = fakeDollar({ launchName: 'Coord: main' })
   expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Sessions, Questions, Réponses, Décisions, Demandes; type /supervision again to close them.' })
-  expect(coord.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
+  expect(coord.opened).toEqual([{ id: 'supervision', title: '╭ Sessions ╮', focus: true }])
   // Typed again, the command closes the pane it opened.
   expect(await handlers['command.run'](coord.dollar, run)).toEqual({ text: 'Supervision pane closed.' })
   expect(coord.closed).toEqual([{ id: 'supervision' }])
@@ -410,7 +410,7 @@ test('/supervision opens the pane and the questions tab and closes both, the que
 
   const orch = fakeDollar({ launchName: 'Orch: phase-3' })
   expect(await handlers['command.run'](orch.dollar, run)).toEqual({ text: 'Supervision pane opened; tabs: Workers, Questions, Réponses, Décisions, Demandes; type /supervision again to close them.' })
-  expect(orch.opened).toEqual([{ id: 'supervision', title: '╭Workers╮', focus: true }])
+  expect(orch.opened).toEqual([{ id: 'supervision', title: '╭ Workers ╮', focus: true }])
 })
 
 test('the tabs stand in his order whatever stood before, a question waiting in its own tab and in front, none of it in Sessions', async () => {
@@ -450,7 +450,7 @@ test('the tabs stand in his order whatever stood before, a question waiting in i
   keys.length = 0
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
-  expect(titles).toEqual({ supervision: '╭Sessions╮', questions: '╭Questions╮', 'op-questions': '╭Réponses╮', 'for-you': '╭Décisions╮', requests: '╭Demandes╮' })
+  expect(titles).toEqual({ supervision: '╭ Sessions ╮', questions: '╭ Questions ╮', 'op-questions': '╭ Réponses ╮', 'for-you': '╭ Décisions ╮', requests: '╭ Demandes ╮' })
   expect(keys).toEqual(['questions'])
   const drawn = async (requestId: string) => JSON.stringify(await handlers['ui.render'](fx.dollar, { ...renderEvent, requestId }, (x: unknown) => ({ passed: x })))
   expect(await drawn('questions')).toContain('Questions for you — 1 pending')
@@ -486,7 +486,7 @@ test('the supervision tool is registered at every start, loaded with its schema,
 
 test('the supervision tool opens and closes the pane the commands toggle, by the word it is given', async () => {
   const { handlers } = mounted(registerSupervision)
-  for (const [launchName, title] of [['Coord: main', '╭Sessions╮'], ['Orch: phase-3', '╭Workers╮']] as const) {
+  for (const [launchName, title] of [['Coord: main', '╭ Sessions ╮'], ['Orch: phase-3', '╭ Workers ╮']] as const) {
     const fx = fakeDollar({ launchName })
     expect(await handlers['tool.call'](fx.dollar, toolCall('close'))).toEqual({ result: 'The supervision pane is not open.' })
     expect(await handlers['tool.call'](fx.dollar, toolCall('open'))).toEqual({ result: 'Supervision pane opened.' })
@@ -887,7 +887,7 @@ test('a coordinator\'s pane is not opened by the end of its first turn, nor by a
   expect(fx.later.filter(t => t.ms === 30000).length).toBe(1)
   // Opened by his command, the pane lists what the command's pane lists.
   await handlers['command.run'](fx.dollar, supervisionRun)
-  expect(fx.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
+  expect(fx.opened).toEqual([{ id: 'supervision', title: '╭ Sessions ╮', focus: true }])
   expect(fx.timers.map(t => t.ms)).toEqual([2000])
   fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
   expect(JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))).toContain('Orch: low')
@@ -934,7 +934,7 @@ async function successorStart(predecessor: Fx, launchName: string): Promise<Fx> 
   return successor
 }
 
-const ROLES_WITH_A_PANE = [['Coord: main', '╭Sessions╮'], ['Orch: belt', '╭Workers╮']] as const
+const ROLES_WITH_A_PANE = [['Coord: main', '╭ Sessions ╮'], ['Orch: belt', '╭ Workers ╮']] as const
 
 test('a pane open when its session ends is open in the successor, the coordinator\'s and the orchestrator\'s', async () => {
   for (const [launchName, title] of ROLES_WITH_A_PANE) {
@@ -2466,8 +2466,8 @@ test('a start in a session with no supervision pane gives the old tabs their new
   const start = mounted(registerPaneTool).handlers['session.start']
   const old = [['op-questions', 'Questions'], ['for-you', 'À vous (1)']]
   for (const [narrow, before, after] of [
-    [false, old, [['questions', '╭Questions╮'], ['op-questions', '╭Réponses╮'], ['for-you', '╭Décisions╮'], ['requests', '╭Demandes╮']]],
-    [false, old.slice(0, 1), [['op-questions', '╭Réponses╮']]],
+    [false, old, [['questions', '╭ Questions ╮'], ['op-questions', '╭ Réponses ╮'], ['for-you', '╭ Décisions ╮'], ['requests', '╭ Demandes ╮']]],
+    [false, old.slice(0, 1), [['op-questions', '╭ Réponses ╮']]],
     [true, old, old],
   ] as const) {
     const fx = fakeDollar({ launchName: 'Audit: belt' })
@@ -3814,7 +3814,7 @@ test('an auditor and a coordinator are listed beside the orchestrators, each wit
     '● Audit: a · auditor · plan 1 · 12% · 3m',
   ])
   expect(pieces(elAt(await pane.draw(), 0))).toEqual([{ text: 'Sessions', bold: true }])
-  expect(pane.fx.opened).toEqual([{ id: 'supervision', title: '╭Sessions╮', focus: true }])
+  expect(pane.fx.opened).toEqual([{ id: 'supervision', title: '╭ Sessions ╮', focus: true }])
 })
 
 test('another coordinator is listed without the mark, and an implementer agent or a row of no role is not listed', async () => {
