@@ -3520,15 +3520,35 @@ export async function selfOf($: Host<'env' | 'fs' | 'process'>, sessionId: strin
 }
 
 // A session at rest this long has lost its prompt cache, and a turn rewrites it whole: a line that asks nothing of it
-// waits for its next prompt. Read in its own host record: not in a turn, its status unchanged since. Answers the rest
-// once past that, else 0.
+// waits for its next prompt. Not in a turn by its own host record, and its rest read from its last model call
+// (lastCallAt): the record's status changes with no call made, so it dates the rest only when no call is read.
+// Answers the rest once past that, else 0.
 export const COLD_MS = 60 * 60_000
 
-export async function atRestPastCache($: Host<'env' | 'fs'>, sessionId: string, now: number): Promise<number> {
+// The transcript's end read for the last model call: the entries a host writes after one reach 150 KB.
+const CALL_TAIL_BYTES = 524288
+
+// When the session's transcript holds its last model reply, undefined when none is read. Not its mtime: the host
+// appends titles, modes and attachments with no call.
+async function lastCallAt($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<number | undefined> {
+  const path = await transcriptPathOf($, sessionId)
+  if (path === '') return undefined
+  const tail = await $.process.run(['tail', '-c', String(CALL_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS }).catch(() => null)
+  for (const text of tail?.exitCode === 0 ? String(tail.stdout ?? '').split('\n').reverse() : []) {
+    try {
+      const line = JSON.parse(text) as { type?: unknown; isSidechain?: unknown; timestamp?: unknown; message?: { model?: unknown } } | null
+      const at = Date.parse(String(line?.timestamp))
+      if (line?.type === 'assistant' && line.isSidechain !== true && line.message?.model !== '<synthetic>' && !Number.isNaN(at)) return at
+    } catch { /* the tail's first line is cut */ }
+  }
+  return undefined
+}
+
+export async function atRestPastCache($: Host<'env' | 'fs' | 'process'>, sessionId: string, now: number): Promise<number> {
   const read = async (path: string) => String(await $.fs.read(path).catch(() => ''))
   const pid = parseSessionRow(await read(`${await storeOf($)}/${sessionKey(sessionId)}`))?.pid
   const record = pid ? hostRecordOf(await read(`${await configDir($)}/sessions/${pid}.json`)) : null
-  const rested = record?.since !== undefined && record.status !== 'busy' ? now - record.since : 0
+  const rested = record?.since !== undefined && record.status !== 'busy' ? now - (await lastCallAt($, sessionId) ?? record.since) : 0
   return rested > COLD_MS ? rested : 0
 }
 
