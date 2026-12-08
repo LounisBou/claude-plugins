@@ -1,6 +1,5 @@
 // hooks/op-question-pane.ts
-// The operator's pane on his own questions (op-question-format.ts), the « Réponses » tab /supervision
-// opens and closes (supervision.ts): beside the supervision pane, alone in a session that has none. The thread
+// The operator's own questions (op-question-format.ts), the « Réponses » tab of /supervision (tabs.ts). The thread
 // of both months, oldest first, drawn open at its end so that he scrolls back up; at its foot the ones still unanswered, with the session that owes
 // each, and one line for each other machine whose questions are missing or old. This machine's are
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
@@ -15,12 +14,11 @@ import { localMinute } from './relay.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
 import { scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
-import { tabTitle } from './tabs.ts'
-import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
+import { PANE_ID } from './tabs.ts'
+import { messageOf, type Events, type Host, type Timer } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock'>
 
-export const QUESTIONS_PANE = 'op-questions'
 const POLL_MS = 2000
 const REDRAW_MS = 60 * 1000
 // A machine is read every half minute while a coordinator runs here: past this, nobody reads it.
@@ -197,13 +195,16 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
   return stamps.join(' ')
 }
 
-function stop(): void {
+/** The tab no longer drawn: its clock ends, and the next draw starts it again at the thread's end, every answer folded once the pane is closed. */
+export function stopThread(isClosed: boolean): void {
+  if (isClosed) memory.unfolded.clear()
+  memory.thread = ''
   memory.ticker?.cancel()
   memory.ticker = null
 }
 
 function watch($: Held): void {
-  stop()
+  memory.ticker?.cancel()
   memory.ticker = $.clock.every(POLL_MS, () => {
     void storeMoved($).then(stamp => {
       if (stamp === memory.seen && ++memory.sinceDraw * POLL_MS < REDRAW_MS) return
@@ -214,63 +215,26 @@ function watch($: Held): void {
   })
 }
 
-export async function questionsShown($: Host<'ui'>): Promise<boolean> {
-  return (await $.ui.panes()).some(pane => pane.id === QUESTIONS_PANE)
+/** The host's own count of the content's rows, told at the person's move, kept for the track. */
+export function measureThread(rows: number): void {
+  memory.measure = { rows, drawn: memory.drawn }
 }
 
-/** The « Réponses » tab put there, one already shown left as it is; `focus` asks for the keys. */
-export async function showQuestions($: Held, focus: boolean): Promise<UiOpenResult | undefined> {
-  if (await questionsShown($)) return undefined
-  memory.thread = ''
-  memory.unfolded.clear()
-  return $.ui.open({ id: QUESTIONS_PANE, title: tabTitle('Réponses'), ...(focus ? { focus } : {}) })
-}
-
-export async function hideQuestions($: Held): Promise<void> {
-  stop()
-  if (await questionsShown($)) await $.ui.close({ id: QUESTIONS_PANE })
-}
-
-export function register(on: On<Held>): void {
-  on('session.start', {}, async ($, e, next) => {
-    stop()
-    try {
-      // A reload's start finds the pane the host still shows.
-      if (await questionsShown($)) watch($)
-    } catch (err) {
-      await logLine($, 'op-question', `pane: ${messageOf(err)}`)
-    }
-    return next(e)
-  }).catch(async (_$, e, next) => next(e))
-
-  // The window moving at the person's wheel or keys: the host's count of the rows is kept for the track.
-  on('ui.scroll', { component: 'Pane', requestId: QUESTIONS_PANE }, async (_$, e, next) => {
-    memory.measure = { rows: e.contentRows, drawn: memory.drawn }
-    return next(e)
-  }).catch(async (_$, e, next) => next(e))
-
-  on('ui.close', { id: QUESTIONS_PANE }, async (_$, e, next) => {
-    stop()
-    return next(e)
-  }).catch(async (_$, e, next) => next(e))
-
-  on('ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }, async ($, e, _next) => {
-    const now = Number(await $.clock.now())
-    const thread = await readThread($, now)
-    // The clock starts with the first draw: a tab never shown ticks for nothing.
-    if (!memory.ticker) watch($)
-    // Brought to its end at the open and when a question or an answer comes, never at a redraw alone.
-    const news = thread.entries.map(entry => `${entry.id}:${entry.status}`).join(' ')
-    if (news !== memory.thread) {
-      memory.thread = news
-      $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
-        // Drawn again once there: the host draws nothing after a plugin's own move, and the track sits at the offset it read.
-        void Promise.resolve($.ui.scroll({ to: 'end', in: QUESTIONS_PANE })).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)
-      })
-    }
-    return draw($, e, thread, now)
-  }).catch(async ($, e, next) => {
-    await logLine($, 'op-question', `pane not drawn (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
-  })
+export async function drawThread($: Held, e: Events['ui.render']): Promise<unknown> {
+  const now = Number(await $.clock.now())
+  const thread = await readThread($, now)
+  // The clock starts with the first draw: a tab never shown ticks for nothing.
+  if (!memory.ticker) watch($)
+  // Brought to its end when the tab is shown and when a question or an answer comes, never at a redraw alone.
+  const news = thread.entries.map(entry => `${entry.id}:${entry.status}`).join(' ')
+  if (news !== memory.thread) {
+    memory.thread = news
+    $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
+      // Another tab shown meanwhile keeps its own place.
+      if (!memory.ticker) return
+      // Drawn again once there: the host draws nothing after a plugin's own move, and the track sits at the offset it read.
+      void Promise.resolve($.ui.scroll({ to: 'end', in: e.requestId ?? PANE_ID })).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)
+    })
+  }
+  return draw($, e, thread, now)
 }

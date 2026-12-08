@@ -31,11 +31,11 @@ import {
 } from './session-name.ts'
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { hideQuestions, questionsShown, showQuestions } from './op-question-pane.ts'
+import { drawThread, measureThread, stopThread } from './op-question-pane.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
-import { ASKED_PANE, askedShown, drawCards, forYouShown, hideAsked, hideForYou, readWaiting, showAsked, showForYou } from './for-you-pane.ts'
-import { closeMisplaced, isOldSet, keptOld, tabTitle, TAB_ORDER } from './tabs.ts'
-import { hideRequests, requestsShown, showRequests } from './requests-pane.ts'
+import { ASKED_PANE, drawCards, FOR_YOU_PANE, measureCards, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
+import { BAR_ROWS, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
+import { drawRequests, measureRequests, stopRequests } from './requests-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -229,11 +229,7 @@ export function livePids(result: unknown): Map<string, ProcessState> | null {
   return table.size === 0 ? null : table
 }
 
-// The supervision pane: the id names it at the engine (the open, the render's
-// requestId), the title its tab while more than one pane is open — what it
-// lists, by the role it was opened in. The id's spelling is the shipped type's
-// own contract — letters, digits, `_` and `-`.
-const PANE_ID = 'supervision'
+// The first tab's name: what it lists, by the role the pane was opened in.
 const PANE_TITLES = { coordinator: 'Sessions', orchestrator: 'Workers' } as const
 
 // The one command that opens or closes the panes, registered by the module under its bare name.
@@ -1507,6 +1503,10 @@ export type PaneMemory = {
   // The content last drawn, as the module counts its rows, and the tree's height as the
   // person's last move measured it, with the content it measured.
   drawn?: string
+  // The tab last drawn.
+  tab?: TabId
+  // The entry whose recommended choice was last asked the focus: once per entry and per showing of its tab, never at a redraw.
+  focusedFor?: string | null
   // The clock's ticks since the pane was last drawn, and the round directory's mtime that draw
   // read: the clock redraws when the first reaches PANE_REFRESH_MS or the second moves.
   ticksSinceDraw?: number
@@ -1527,7 +1527,7 @@ function freshPane(): PaneMemory {
 async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<UiOpenResult | undefined> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
-  const placed = await putTabs($, role)
+  const placed = await putPane($, role)
   startTicker($, pane)
   if (role === 'coordinator') {
     if (await pickerDrawn($)) await keepPaneRecord($, pid, tty, 'the pane opened')
@@ -1536,23 +1536,15 @@ async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
   return placed
 }
 
-// The role's tabs put there in their order, those in place left as they are. When the first one is
-// opened, the keys are asked for the one to be in front: Questions when a question waits to be
-// answered in it, so its picker answers at once, the first otherwise. The host grants them only over
-// an empty prompt, never taking text the operator is typing, and keeps the asking while the other
-// tabs open after it.
-async function putTabs($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, role: 'coordinator' | 'orchestrator'): Promise<UiOpenResult | undefined> {
-  // A set of the release before left whole (tabs.ts): only its « Sessions », closed since, is put back.
-  if (await keptOld($)) return (await paneShown($)) ? undefined : $.ui.open({ id: PANE_ID, title: PANE_TITLES[role], focus: true })
-  await closeMisplaced($)
-  const there = (await $.ui.panes()).find(open => open.id === PANE_ID)
-  const asks = !there && role === 'coordinator' && (await readWaiting($)).entries.some(entry => entry.answerable)
-  const placed = there ? undefined : await $.ui.open({ id: PANE_ID, title: tabTitle(PANE_TITLES[role]), ...(asks ? {} : { focus: true as const }) })
-  await showAsked($, asks)
-  await showQuestions($, false)
-  await showForYou($, false)
-  await showRequests($)
-  return placed
+// The pane put there, one already shown kept as it is. Opened, it asks for the keys, which the host
+// grants only over an empty prompt, never taking text the operator is typing, on the tab to read
+// first: Questions when a question waits to be answered in it, so its picker answers at once, and in
+// a session with no first tab; the first otherwise.
+async function putPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, role: 'coordinator' | 'orchestrator' | null): Promise<UiOpenResult | undefined> {
+  if (await keepOnePane($)) return undefined
+  const asks = role === null || (role === 'coordinator' && (await readWaiting($)).entries.some(entry => entry.answerable))
+  stopTabs()
+  return $.ui.open({ id: PANE_ID, title: paneTitle(asks ? ASKED_PANE : PANE_ID), focus: true })
 }
 
 // A pane the host shows already, opened by no call of this one: the module takes it as its own, so
@@ -1560,7 +1552,7 @@ async function putTabs($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | '
 async function takeShownPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<void> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
-  await putTabs($, role)
+  await putPane($, role)
   if (!pane.ticker) startTicker($, pane)
   $.ui.invalidate('ui.render')
   if (role !== 'coordinator') return
@@ -1605,28 +1597,47 @@ async function roundMtime($: Host<'env' | 'fs'>): Promise<number | null> {
 // The pane open at the host, and its close by the command or the tool: the clock stops and a
 // coordinator's record goes with it.
 async function paneShown($: Host<'ui'>): Promise<boolean> {
-  const panes: readonly { id: string }[] = await $.ui.panes()
-  return panes.some(open => open.id === PANE_ID)
+  return (await ownPane($)) !== undefined
 }
 
 // The one rule of a coordinator's record: it holds the round's questions back from the tab while, and
-// only while, the tab with its picker is drawn — « Questions », or « Sessions » in the set of the
-// release before (tabs.ts).
+// only while, the pane with their picker is drawn, whichever of its tabs is shown: the bar counts them.
 async function pickerDrawn($: Host<'ui'>): Promise<boolean> {
-  const panes = await $.ui.panes()
-  const picker = isOldSet(panes) ? PANE_ID : ASKED_PANE
-  return panes.some(open => open.id === picker && open.isPlaced !== false)
+  const there = await ownPane($)
+  return there !== undefined && there.isPlaced !== false
+}
+
+// The clocks of the tabs' contents and of the bar's counts, stopped with the pane.
+function stopTabs(): void {
+  stopThread(true)
+  stopRequests(true)
+  stopCounts()
+}
+
+// Another tab shown: the pane's title names it, the one before stops its clock, and the window goes
+// to its top, then to the picker or to the thread's end as the tab's own draw asks. Nothing is
+// submitted to the session.
+async function showTab($: Host<'ui'>, pane: PaneMemory, id: string, tab: TabId): Promise<void> {
+  if (tab === pane.tab) return
+  stopThread(false)
+  stopRequests(false)
+  pane.focusedFor = null
+  await $.ui.open({ id, title: paneTitle(tab) })
+  // The host's `start`, which the shared type does not name.
+  await $.ui.scroll({ to: 'start' as 'end', in: id })
+  $.ui.invalidate('ui.render')
+}
+
+async function closePanes($: Host<'ui'>): Promise<void> {
+  stopTabs()
+  for (const pane of await $.ui.panes()) if (PANE_IDS.includes(pane.id)) await $.ui.close({ id: pane.id })
 }
 
 async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, name: string): Promise<void> {
   pane.ticker?.cancel()
   pane.ticker = null
   await keepPaneState($, name, false)
-  await hideAsked($)
-  await hideQuestions($)
-  await hideForYou($)
-  await hideRequests($)
-  await $.ui.close({ id: PANE_ID })
+  await closePanes($)
   await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
 }
 
@@ -1663,14 +1674,17 @@ async function restorePane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
   if (name === null) return
   pane.restored = true
   const role = roleOf(name)
-  if (role !== 'coordinator' && role !== 'orchestrator') return
-  if (!(await $.fs.exists(paneStatePath(await dataDir($), name)))) {
-    // His ✕ on « Sessions » alone leaves « Questions » to answer in: taken back, or it draws cards with no picker.
-    if (role === 'coordinator' && await pickerDrawn($)) pane.opened = { role, tty, name, pid }
+  const shown = await paneShown($)
+  if (role !== 'coordinator' && role !== 'orchestrator') {
+    // The tabs of a release before become the one pane, drawn again by this module.
+    if (shown) {
+      await keepOnePane($)
+      $.ui.invalidate('ui.render')
+    }
     return
   }
-  if (await paneShown($)) await takeShownPane($, pane, role, tty, pid, name)
-  else await openPane($, pane, role, tty, pid, name)
+  if (shown) await takeShownPane($, pane, role, tty, pid, name)
+  else if (await $.fs.exists(paneStatePath(await dataDir($), name))) await openPane($, pane, role, tty, pid, name)
 }
 
 // The coordinator's pane as `coordinator.sh round` reads it, `<state>/pane.json`: the session
@@ -2438,15 +2452,6 @@ export function registerPaneTool(on: On<Held>): void {
       if (await paneShown($)) {
         const taken = await withDeadline(restorePane($, shownPane), RELAY_BOUND_MS)
         if (isDegradedPass(taken)) await logLine($, 'supervision', `pane: did not finish within ${RELAY_BOUND_MS} ms`)
-      } else if (!(await keptOld($)) && await forYouShown($) && !(await askedShown($))) {
-        // No supervision pane: old tabs are retitled or left whole (keptOld); « Décisions » lists the
-        // questions no more, so their tab comes with it.
-        const replies = await questionsShown($)
-        await closeMisplaced($, TAB_ORDER.slice(1))
-        await showAsked($, false)
-        if (replies) await showQuestions($, false)
-        await showForYou($, false)
-        await showRequests($)
       }
     } catch (err) {
       await logLine($, 'supervision', `pane: ${messageOf(err)}`)
@@ -2513,8 +2518,6 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // A reload forgets it: its start takes a shown pane back (registerPaneTool), else a turn's start
   // or the tool's open (takeShownPane), the pane asking to be opened again until then.
   const pane = shownPane = freshPane()
-  // The entry whose recommended choice was last asked the focus: once per entry, never at a redraw.
-  let focusedFor: string | null = null
   // This session's own repository, read once it answers: its owner names the pull requests the
   // pane links. A read that did not answer is no answer, and the next render reads it again.
   const ownRepo: { read: Promise<string | null | undefined> | null } = { read: null }
@@ -2767,8 +2770,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
 
-  // /supervision, a toggle: the four tabs in a coordinator or an orchestrator session, the three
-  // after Sessions in any other.
+  // /supervision, a toggle of the one pane, in every session.
   on('command.run', { command: SUPERVISION_COMMAND }, async ($, e, next) => {
     if (commandRefused) return next(e)
     const sessionId = await $.session.id()
@@ -2778,31 +2780,23 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const name = walked.name ?? (walked.late ? await recordedName($, sessionId) : null)
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) {
-      if (await askedShown($) || await questionsShown($) || await forYouShown($) || await requestsShown($)) {
-        await hideAsked($)
-        await hideQuestions($)
-        await hideForYou($)
-        await hideRequests($)
+      if (await paneShown($)) {
+        await closePanes($)
         return { text: 'Questions pane closed.' }
       }
-      await closeMisplaced($, TAB_ORDER.slice(1))
-      // The first of the bar, with the keys: it is the tab in front.
-      const placed = await showAsked($, true)
-      await showQuestions($, false)
-      await showForYou($, false)
-      await showRequests($)
+      const placed = await putPane($, null)
       if (placed && placed.isPlaced === false) return { text: `Questions pane opened, not drawn yet: ${placed.reason}.` }
       return { text: `Questions pane opened; type /${SUPERVISION_COMMAND} again to close it.` }
     }
     // A toggle: the same command closes what it opened. A kept pane waiting undrawn (opened unasked on a narrow
     // terminal) is on no screen: closed, then opened again by his word, which the host draws at any width.
-    const there = (await $.ui.panes()).find(open => open.id === PANE_ID)
+    const there = await ownPane($)
     if (there) {
       await closeShown($, pane, name)
       if (there.isPlaced !== false) return { text: 'Supervision pane closed.' }
     }
     await openPane($, pane, role, tty, pid, name)
-    return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions, Demandes; type /${SUPERVISION_COMMAND} again to close them.` }
+    return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions, Demandes; type /${SUPERVISION_COMMAND} again to close it.` }
   }).catch(async ($, _e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return { text: 'The supervision pane could not be opened or closed: the orchestrator plugin itself failed.' }
@@ -2836,26 +2830,16 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return { result: "the supervision pane could not be opened or closed; the module's log says why", isError: true }
   })
 
-  // His ✕ on the Questions tab leaves no pane to answer in: the record goes, and the round's
-  // questions come due in the tab.
-  on('ui.close', { id: ASKED_PANE }, async ($, e, next) => {
-    if (fieldsOf(fieldsOf(e)?.['origin'])?.['kind'] === 'person') await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
-    return next(e)
-  }).catch(async ($, e, next) => {
-    await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
-  })
-
   // The pane closed, by its ✕ or its key or by the module or the host: its clock stops with it and
-  // its record goes, unless his ✕ leaves « Questions » drawn with the picker. His ✕ is his word and
+  // its record goes. A tab of a release before closed beside the pane kept is no close of it. His ✕ is his word and
   // the role keeps it closed; the close the host makes when a session ends is not, and leaves the
   // role's state for the successor.
-  on('ui.close', { id: PANE_ID }, async ($, e, next) => {
+  on('ui.close', { id: [...PANE_IDS] }, async ($, e, next) => {
+    if ((await $.ui.panes()).some(open => PANE_IDS.includes(open.id) && open.id !== e.id)) return next(e)
     stopTicker()
+    stopTabs()
     const byHim = fieldsOf(fieldsOf(e)?.['origin'])?.['kind'] === 'person'
-    const panes = byHim ? await $.ui.panes() : []
-    const answersStay = !isOldSet(panes) && panes.some(open => open.id === ASKED_PANE && open.isPlaced !== false)
-    if (!answersStay) await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
+    await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
     if (byHim) {
       const name = pane.opened?.name ?? (await walkWithinBound($, await $.session.id())).name
       if (name !== null) await keepPaneState($, name, false)
@@ -2868,8 +2852,12 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
 
   // The body's window moving at the person's wheel or keys: the host's measure of the tree is
   // kept for the track, with the content it measured. A plugin's own move never reaches here.
-  on('ui.scroll', { component: 'Pane', requestId: [PANE_ID, ASKED_PANE] }, async ($, e, next) => {
-    if (pane.drawn) pane.measure = { contentRows: e.contentRows, drawn: pane.drawn }
+  on('ui.scroll', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
+    const rows = e.contentRows - BAR_ROWS
+    if (pane.tab === 'op-questions') measureThread(rows)
+    else if (pane.tab === 'requests') measureRequests(rows)
+    else if (pane.tab === FOR_YOU_PANE || (pane.tab === ASKED_PANE && pane.opened?.role !== 'coordinator')) measureCards(rows)
+    else if (pane.drawn) pane.measure = { contentRows: rows, drawn: pane.drawn }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -2878,32 +2866,32 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
 
   // The pane's ring leaving the text field, for the picker or off the pane: the field goes
   // with it, so that Tab from a choice never reaches it, until « Other answer » is picked again.
-  // The ring landing on a field: the host moves the window to bring it into view and tells the
-  // module nothing of that move, so the pane is drawn again once it has, its key line pinned at
-  // the window's new top.
-  on('ui.focus', { component: 'Pane', requestId: [PANE_ID, ASKED_PANE] }, async ($, e, next) => {
+  // The ring landing on an element: the host moves the window to bring it into view and tells the
+  // module nothing of that move, so the pane is drawn again once it has, its bar and its
+  // key line at the window's new top.
+  on('ui.focus', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
     const result = await next(e)
     if (isRecord(result) && result['deny']) return result
-    // « Sessions » has a field of its own only in the set of the release before.
-    if (e.requestId === PANE_ID && !isOldSet(await $.ui.panes())) return result
     if (pane.writing !== null && e.element !== answerKey(pane.writing)) {
       pane.writing = null
       $.ui.invalidate('ui.render')
     }
-    if (typeof e.element === 'string' && e.element.startsWith(answerKey(''))) {
-      $.clock.after(SCROLL_AFTER_DRAW_MS, () => $.ui.invalidate('ui.render'))
-    }
+    if (e.element !== undefined) $.clock.after(SCROLL_AFTER_DRAW_MS, () => $.ui.invalidate('ui.render'))
     return result
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
 
-  // The render of the Sessions tab and of the Questions tab, one reading for both: the matcher names
+  // The render of the pane: the bar over the tab its title names. The first tab and a coordinator's
+  // questions are drawn here, one reading for both, the others by their own file. The matcher names
   // the render envelope's component and requestId — the pane's id — so they are drawn in this
-  // plugin's panes alone and never in another plugin's.
-  on('ui.render', { component: 'Pane', requestId: [PANE_ID, ASKED_PANE] }, async ($, e, next) => {
-    const asking = e.requestId === ASKED_PANE
+  // plugin's pane alone and never in another plugin's.
+  on('ui.render', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, whole, next) => {
+    const here = whole.requestId ?? PANE_ID
+    const tab = pane.tab = shownTab(here, fieldsOf(whole.props)?.['title'])
+    const asking = tab === ASKED_PANE
+    const e = underBar(whole)
     const started = await clockNow($)
     try {
       // The store at draw time: the gauge's invalidate after every measure and
@@ -2928,12 +2916,21 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // Each orchestrator's workers, folded under its block (agents-fold.ts), by the block's key.
       const folds = new Map<string, Fold>()
       const coordinator = pane.opened?.role === 'coordinator'
-      // « Sessions » of the release before keeps his questions, as its title meant then (tabs.ts).
-      const old = !asking && isOldSet(await $.ui.panes())
-      // The tab drawn, which the picker's ring and window moves name.
-      const here = asking ? ASKED_PANE : PANE_ID
+      const counts = await waitingCounts($)
+      const framed = (content: unknown) => withBar($.ui.resolve(whole), whole, {
+        shown: tab, counts, first: pane.opened ? PANE_TITLES[pane.opened.role] : tab === PANE_ID ? PANE_TITLES.coordinator : null,
+        press: to => void showTab($, pane, here, to).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`)),
+      }, content) as ReturnType<typeof next>
+      // A tab that fails says so under its bar, the others one press away.
+      const other = (content: Promise<unknown>) => content.catch(async (err: unknown) => {
+        await logLine($, 'supervision', `${tab} not drawn: ${messageOf(err)}`)
+        return $.ui.resolve(whole).Text({ color: 'error', children: `Onglet non dessiné : ${messageOf(err)}` })
+      }).then(framed)
+      if (tab === 'op-questions') return other(drawThread($, e))
+      if (tab === 'requests') return other(drawRequests($, e))
+      if (tab === FOR_YOU_PANE) return other(drawCards($, e, FOR_YOU_PANE, started))
       // Only a coordinator's questions are answered from here: elsewhere they are read, as cards.
-      if (asking && !coordinator) return drawCards($, e, ASKED_PANE, started) as ReturnType<typeof next>
+      if (asking && !coordinator) return other(drawCards($, e, ASKED_PANE, started))
       if (coordinator) {
         const store = await readStore($)
         const local = store.rows
@@ -2996,7 +2993,6 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ownUnattended = own ? unattendedOfRow(own) : null
         ownFast = own?.fast === true
         const agents = isDegradedPass(views) ? [] : views
-        if (old) prose = proseNotices([own, ...agents.map(agent => agent.row)])
         const waited = own && withWait(own, String(await $.fs.read(`${await storeOf($)}/${waitKey(sessionId)}`).catch(() => '')))
         const lines = isDegradedPass(views) ? null : standstillLines(waited, agents)
         if (lines !== null) still.set(sessionId, lines)
@@ -3027,11 +3023,10 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       })
       if (!coordinator) {
         const plain = (words: string) => el.Text({ children: words })
-        return el.Box({
+        return framed(el.Box({
           flexDirection: 'column',
           children: [
             ...(ownFast ? [el.Text({ color: 'warning', children: WORDS.fast })] : []),
-            ...prose.map(one => proseBox(one, plain)),
             ...[...still.values()].map(lines => stillBox(lines, plain)),
             ...(ownUnattended !== null ? ownUnattended.map(said => unattendedRow(said, 0, (words, style, outer) => el.Text({ ...style, ...outer, children: words }))) : []),
             ...(rows.length === 0
@@ -3043,7 +3038,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
                 return el.Text({ children: [el.Text({ ...tint, bold: true, children: row.name }), el.Text({ ...tint, children: row.rest })] })
               })),
           ],
-        })
+        }))
       }
       // Every piece below is drawn with the rows it takes at the content's width: the host tells
       // the tree's height only at the person's own `ui.scroll` (never at a plugin's), so until a
@@ -3141,16 +3136,16 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const Select = el.Select
       const picker = Select !== undefined
       // The first question asked with `ask` takes the controls: its picker, its choices, its field.
-      const answering: Asked | null = asking || old ? asked[0] ?? null : null
+      const answering: Asked | null = asking ? asked[0] ?? null : null
       const answeringPick = answering === null ? null : (answering.choices.find(c => c.letter === answering.recommended) ?? answering.choices[0])?.letter ?? null
       const focus = answering === null || answeringPick === null ? null : picker ? `choices:${answering.id}` : `choice:${answeringPick}`
       const focusFor = answering?.id ?? null
-      if (focusFor !== null && focus !== null && focusedFor !== focusFor) {
+      if (focusFor !== null && focus !== null && pane.focusedFor !== focusFor) {
         // Once per question: the ring to its first choice for a pane already holding the keys,
         // and the window to it, so a question drawn below the rows shows its choice. Never
         // awaited, so the draw never waits on itself, and a refusal (the pane holds no keys yet)
         // is not an error.
-        focusedFor = focusFor
+        pane.focusedFor = focusFor
         // From inside the draw the host refuses an element not drawn yet, and a pane that kept the keys through a
         // reload takes no autoFocus: refused, it is asked once more after the draw.
         const ring = () => $.ui.focus({ requestId: here, key: focus })
@@ -3332,7 +3327,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ? `${e.props?.isFocused ? '' : 'ctrl+x tab or a click: give the pane the keys · '}arrows: move · Enter: choose · Esc: back to the prompt`
         : 'ctrl+x tab: give the pane the keys · arrows or Tab: move · Enter: choose · a letter: pick it · Esc: back to the prompt'
       const flow: Drawn[] = [
-        ...(asking || old ? [{ node: el.Box({ flexDirection: 'column', children: section.map(piece => piece.node) }), rows: section.reduce((sum, piece) => sum + piece.rows, 0) }] : []),
+        ...(asking ? [{ node: el.Box({ flexDirection: 'column', children: section.map(piece => piece.node) }), rows: section.reduce((sum, piece) => sum + piece.rows, 0) }] : []),
         ...(asking ? [] : [heading, ...listed]),
       ]
       // The body's window and the tree's height: a track on the right edge and the key line
@@ -3356,16 +3351,16 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           children: pinned.map(row => el.Text({ dimColor: true, children: row.padEnd(width) })),
         })]),
       ]
-      return el.Box({
+      return framed(el.Box({
         flexDirection: 'column',
         ...(track !== null ? { paddingRight: TRACK_COLUMNS } : {}),
         ...(pinned !== null ? { paddingTop: pinned.length } : {}),
         children: [...flow.map(piece => piece.node), ...(pinned === null && keyLine !== null ? [el.Text({ dimColor: true, children: keyLine })] : []), ...overlays],
-      })
+      }))
     } catch (err) {
       // A pane that fails to draw never blocks the render: the engine draws its own.
       await logLine($, 'supervision', messageOf(err))
-      return next(e)
+      return next(whole)
     } finally {
       const took = await clockNow($) - started
       if (took > PANE_RENDER_BOUND_MS && !renderSlow) await logLine($, 'supervision', `pane: the render took ${took} ms, past its bound of ${PANE_RENDER_BOUND_MS} ms`)

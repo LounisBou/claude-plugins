@@ -1,10 +1,11 @@
 // hooks/tests/op-question-pane.test.ts
-// The questions pane over a faked $: it is put and removed, draws this machine's
+// The « Réponses » tab over a faked $: it draws this machine's
 // questions with the other machines' copies and says a machine it does not read; the coordinator's
 // pull keeps those copies; a question left open past the delay is submitted back once to the
 // session that owes it.
 import { expect, test } from 'claude-code/testing'
-import { QUESTIONS_PANE, listedTables, register as registerPane, hideQuestions, showQuestions, shortAnswer } from '../op-question-pane.ts'
+import { drawThread, listedTables, measureThread, shortAnswer } from '../op-question-pane.ts'
+import { PANE_ID } from '../tabs.ts'
 import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, register as registerOpQuestion, turnEnded, turnStarted } from '../op-question.ts'
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
@@ -75,7 +76,7 @@ function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout
 // `mini` is not in the file: its copy alone shows it, as in a session of an account with no machine file.
 const machines = JSON.stringify({ version: 1, machines: { far: 'far' } })
 
-test('the questions pane is put and removed, and draws the thread of every machine, the unanswered at its foot and an unreachable machine on a line', async () => {
+test('« Réponses » draws the thread of every machine, the unanswered at its foot and an unreachable machine on a line', async () => {
   const files = new Map<string, string>([
     [MONTH, lines(
       question('oq-b-1', { status: 'answered', at: '2026-12-03T12:30:00.000Z', answer: { text: 'forty lines', at: '2026-12-03T12:31:00.000Z', from: 'text' } }),
@@ -85,13 +86,8 @@ test('the questions pane is put and removed, and draws the thread of every machi
     [`${ROOT}/${OPQ_DIR}/remote/far.json`, JSON.stringify({ at: new Date(NOW).toISOString(), cause: null, lines: [JSON.stringify(question('oq-r-1', { machine: 'box-2', name: 'Orch: far' }))] })],
     [`${ROOT}/${OPQ_DIR}/remote/mini.json`, JSON.stringify({ at: new Date(NOW).toISOString(), cause: 'exit 255: no route', lines: [] })],
   ])
-  const { dollar, panes } = world(files)
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const next = async (x: unknown) => x
-  await hookOf(hooks, 'session.start', {}).handler(dollar, { cwd: '/w' }, next as Next<Events['session.start']>)
-  await showQuestions(dollar, true)
-  expect([...panes]).toEqual([QUESTIONS_PANE])
-  const drawn = JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, next as Next<Events['ui.render']>))
+  const { dollar } = world(files)
+  const drawn = JSON.stringify(await drawThread(dollar, { requestId: PANE_ID }))
   expect(drawn.indexOf('words of oq-r-1')).toBeGreaterThan(-1)
   expect(drawn.indexOf('words of oq-r-1')).toBeLessThan(drawn.indexOf('words of oq-b-1'))
   expect(drawn).toContain('forty lines')
@@ -101,8 +97,6 @@ test('the questions pane is put and removed, and draws the thread of every machi
   expect(drawn).toContain('mini: unreachable')
   expect(drawn).toContain('exit 255: no route')
   expect(drawn).not.toContain('far: ')
-  await hideQuestions(dollar)
-  expect([...panes]).toEqual([])
 })
 
 test('an answer is shown as its first three lines, 240 characters at most, then how many are left', () => {
@@ -121,11 +115,9 @@ test('a cut answer has a button that unfolds it whole, then folds it back; a sho
   const resolve = dollar.ui.resolve
   dollar.ui.resolve = (e => ({ ...resolve(e), Button: (props: { label: string; onPress: () => void }) => { buttons.push(props); return null } })) as typeof resolve
   dollar.ui.invalidate = (() => { redrawn++ }) as typeof dollar.ui.invalidate
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const next = async (x: unknown) => x
   const draw = async () => {
     buttons = []
-    return JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, next as Next<Events['ui.render']>))
+    return JSON.stringify(await drawThread(dollar, { requestId: PANE_ID }))
   }
   expect(await draw()).not.toContain('the end')
   expect(buttons.map(one => one.label)).toEqual(['▸ Déplier … (+2 lignes)'])
@@ -146,8 +138,7 @@ test('a table is a list naming its columns, at any width; a code block and a lon
 test('a whole answer is drawn as its Markdown, a folded one without its marks, the question and its session in colour', async () => {
   const answered = (id: string, text: string) => question(id, { status: 'answered', answer: { text, at: '2026-12-03T12:31:00.000Z', from: 'text' } })
   const { dollar } = world(new Map([[MONTH, lines(answered('oq-m-1', '**yes**, `npm test`'), answered('oq-f-1', `**first**\n\`two\`\nthree **${'x'.repeat(300)}**`))]]))
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const drawn = JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, (async (x: unknown) => x) as Next<Events['ui.render']>))
+  const drawn = JSON.stringify(await drawThread(dollar, { requestId: PANE_ID }))
   expect(drawn).toContain('{"markdown":{"text":"**yes**, `npm test`"}}')
   expect(drawn).toContain('{"text":{"children":"first"}}')
   expect(drawn).toContain('{"text":{"children":"two"}}')
@@ -235,9 +226,7 @@ test('a month of the store that cannot be read is said on a line, never drawn as
     if (path === MONTH) throw new Error('EACCES: permission denied')
     return read(path)
   }) as typeof read
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const next = async (x: unknown) => x
-  const drawn = JSON.stringify(await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE }).handler(dollar, { requestId: QUESTIONS_PANE }, next as Next<Events['ui.render']>))
+  const drawn = JSON.stringify(await drawThread(dollar, { requestId: PANE_ID }))
   expect(drawn).toContain('Not read: 2026-12.jsonl (EACCES: permission denied)')
   expect(drawn).not.toContain('No question of yours')
   expect(drawn).not.toContain('Nothing unanswered')
@@ -286,22 +275,18 @@ test('« Réponses » taller than the pane has a scroll track, sized by the rows
   const invalidated: string[] = []
   dollar.clock.after = ((_ms: number, run: () => void) => { later.push(run); return {} }) as never
   dollar.ui.invalidate = ((what: string) => { invalidated.push(what) }) as never
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const next = async (x: unknown) => x
   // The thumb of the track drawn at the window's own rows, null with no track.
   type Tree = { type: string; props: Record<string, unknown> }
   const thumb = (tree: Tree): boolean[] | null => {
     const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
     return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
   }
-  const render = async (bodyRows: number) => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE })
-    .handler(dollar, { requestId: QUESTIONS_PANE, props: { bodyColumns: 40, scroll: { offset: 0, bodyRows } } } as never, next as Next<Events['ui.render']>) as Tree
+  const render = async (bodyRows: number) => await drawThread(dollar, { requestId: PANE_ID, props: { bodyColumns: 40, scroll: { offset: 0, bodyRows } } }) as Tree
   expect(thumb(await render(200))).toBe(null)
   const tree = await render(10)
   expect(tree.props['paddingRight']).toBe(2)
   expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 40).length))
-  await hookOf(hooks, 'ui.scroll', { component: 'Pane', requestId: QUESTIONS_PANE })
-    .handler(dollar, { requestId: QUESTIONS_PANE, contentRows: 400 } as never, next as Next<Events['ui.scroll']>)
+  measureThread(400)
   expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
   // The host draws nothing after a plugin's own move: the track would stay above the window.
   for (const run of later) run()

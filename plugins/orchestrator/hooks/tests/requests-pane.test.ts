@@ -2,7 +2,8 @@
 // The « Demandes » tab over a faked $: each of his requests with the state the to-do lists, the dispatch records, the pull
 // request ledger and the pull request file give it, in Paris time; nothing written but by his press on a button.
 import { expect, test } from 'claude-code/testing'
-import { CONFIRM_MS, REQUESTS_PANE, register as registerPane } from '../requests-pane.ts'
+import { CONFIRM_MS, drawRequests, measureRequests, stopRequests } from '../requests-pane.ts'
+import { PANE_ID } from '../tabs.ts'
 import { registerSurface } from '../todo.ts'
 import { todoItems } from '../todo-format.ts'
 import { drawScreen } from './screen.ts'
@@ -85,9 +86,7 @@ function buttons(node: unknown): Tree[] {
 }
 
 async function drawn(dollar: World): Promise<{ screen: string; unfoldAll: () => void }> {
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const next = async (x: unknown) => x
-  const tree = await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: REQUESTS_PANE }).handler(dollar, { requestId: REQUESTS_PANE }, next as Next<Events['ui.render']>)
+  const tree = await drawRequests(dollar, { requestId: PANE_ID })
   return {
     screen: drawScreen(tree as Parameters<typeof drawScreen>[0], 240).join('\n'),
     unfoldAll: () => { for (const button of buttons(tree)) if (button.props['label'] === '▸') (button.props['onPress'] as () => void)() },
@@ -175,11 +174,8 @@ test('the pull request file reads the pull requests of his open requests by numb
 })
 
 test('a list taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the host\'s own count', async () => {
-  const hooks = capture(registerPane as (on: On<World>) => void)
   const dollar = world(withMore([todo(`a long request ${'and its many words '.repeat(12)}`, '2026-12-07T08:00:00Z')]))
-  const next = async (x: unknown) => x
-  const render = async (bodyRows: number) => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: REQUESTS_PANE })
-    .handler(dollar, { requestId: REQUESTS_PANE, props: { bodyColumns: 50, scroll: { offset: 0, bodyRows } } } as never, next as Next<Events['ui.render']>) as Tree
+  const render = async (bodyRows: number) => await drawRequests(dollar, { requestId: PANE_ID, props: { bodyColumns: 50, scroll: { offset: 0, bodyRows } } }) as Tree
   // The thumb of the track drawn at the window's own rows, null with no track.
   const thumb = (tree: Tree): boolean[] | null => {
     const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
@@ -190,22 +186,18 @@ test('a list taller than the pane has a scroll track on its right edge, sized by
   const tree = await render(10)
   expect(tree.props['paddingRight']).toBe(2)
   expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 50).length))
-  await hookOf(hooks, 'ui.scroll', { component: 'Pane', requestId: REQUESTS_PANE })
-    .handler(dollar, { requestId: REQUESTS_PANE, contentRows: 400 } as never, next as Next<Events['ui.scroll']>)
+  measureRequests(400)
   expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
 })
 
 test('the tab closed, its clock stops', async () => {
-  const hooks = capture(registerPane as (on: On<World>) => void)
   const dollar = world(files())
-  const next = async (x: unknown) => x
-  const close = () => hookOf(hooks, 'ui.close', { id: REQUESTS_PANE }).handler(dollar, { id: REQUESTS_PANE } as never, next as Next<Events['ui.close']>)
-  await close()
+  stopRequests(true)
   let running = 0
   dollar.clock.every = () => { running++; return { cancel: () => { running-- } } }
   await drawn(dollar)
   expect(running).toBe(1)
-  await close()
+  stopRequests(true)
   expect(running).toBe(0)
 })
 
@@ -234,16 +226,14 @@ function pressed(store: Map<string, string>, over: { proof?: string; undelivered
     ran.push(argv)
     return { exitCode: over.proof ? 1 : 0, stdout: '', stderr: over.proof ?? '' }
   }
-  const hooks = capture(registerPane as (on: On<World>) => void)
-  const tree = async () => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: REQUESTS_PANE })
-    .handler(dollar, { requestId: REQUESTS_PANE }, (async (x: unknown) => x) as Next<Events['ui.render']>) as Tree
+  const tree = async () => await drawRequests(dollar, { requestId: PANE_ID }) as Tree
   const keyOf = (words: string) => `Orch: billing#${item(words).id}`
   const item = (words: string, holder = 'Orch: billing') => todoItems(store.get(`${ROOT}/todo/${holder}.jsonl`)!).find(one => one.words === words)!
   const button = async (kind: 'request' | 'works' | 'drop', words: string) => buttons(await tree()).find(one => one.props['key'] === `${kind}:${keyOf(words)}`)
   const press = async (kind: 'request' | 'works' | 'drop', words: string) => { await ((await button(kind, words))!.props['onPress'] as () => unknown)() }
   // Unfolded whatever the test before left.
   const unfold = async (words: string) => { if ((await button('request', words))!.props['label'] === '▸') await press('request', words) }
-  return { dollar, hooks, ran, sent, prompts, clock, item, button, press, unfold, screen: async () => drawScreen(await tree() as Parameters<typeof drawScreen>[0], 240).join('\n') }
+  return { dollar, ran, sent, prompts, clock, item, button, press, unfold, screen: async () => drawScreen(await tree() as Parameters<typeof drawScreen>[0], 240).join('\n') }
 }
 
 test('« Ça marche » on a delivered request proves its delivered rows for this machine, closes it and wakes nobody', async () => {
@@ -326,9 +316,11 @@ test('a follow-up that cannot be read, or a proof refused, never holds the close
 test('nothing but his press writes: every event of the tab leaves the lists and the record as they are', async () => {
   const store = files()
   const written = new Map(store)
-  const { dollar, hooks, ran, sent, prompts, unfold } = pressed(store)
+  const { dollar, ran, sent, prompts, unfold } = pressed(store)
   await unfold('fix the totals')
-  for (const hook of hooks) await (hook.handler as (...args: unknown[]) => unknown)(dollar, { requestId: REQUESTS_PANE, id: REQUESTS_PANE, contentRows: 10 }, async (x: unknown) => x)
+  await drawRequests(dollar, { requestId: PANE_ID })
+  measureRequests(10)
+  for (const isClosed of [false, true]) stopRequests(isClosed)
   expect([...ran, ...sent, ...prompts]).toEqual([])
   expect([...store]).toEqual([...written])
 })
