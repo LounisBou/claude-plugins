@@ -39,6 +39,12 @@ test('a resumed coordinator re-registers its record on its own tty and pid, the 
   expect(runs).toEqual([['bash', '/plugins/orch-root/skills/coordinator/scripts/coordinator.sh', 'register', '--name', NAME, '--tty', '/dev/ttys021']])
 })
 
+test('a record registered with the host\'s reference is the resumed session\'s, whose own name has none: the dead reference leaves it', async () => {
+  const { $, runs } = over(recordOf('Coord: general [a1b2c3]', '/dev/ttys001', 5818))
+  expect(await refreshRecord($, { name: 'Coord: general', tty: '/dev/ttys002', pid: '99431' })).toBe('registered')
+  expect(runs).toEqual([['bash', '/plugins/orch-root/skills/coordinator/scripts/coordinator.sh', 'register', '--name', 'Coord: general', '--tty', '/dev/ttys002']])
+})
+
 test('a record that already names this session\'s pid and tty is left alone', async () => {
   const { $, runs } = over(recordOf(NAME, '/dev/ttys021', 9454))
   expect(await refreshRecord($, { name: NAME, tty: '/dev/ttys021', pid: '9454' })).toBe('current')
