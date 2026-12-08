@@ -25,6 +25,7 @@ import { register as registerWaitDeadline } from '../wait-deadline.ts'
 import { proseQuestions, register as registerProse } from '../prose.ts'
 import { logLineOf, blockOf, lockRun } from './fakes.ts'
 import { coveredKeys, drawScreen, textOf } from './screen.ts'
+import { monthFile } from '../op-question-format.ts'
 import { BAR_ROWS, PANE_IDS } from '../tabs.ts'
 import { GLUED_BLOCKS } from './fixtures.ts'
 
@@ -544,6 +545,44 @@ test('the ring goes to the tab shown once the last of its draws ends, not the fi
   await last
   await afterDraw(fx)
   expect(rings()).toBe(pressed + 1)
+})
+
+// Asked together with the window's move to the thread's end, the ring took the window back to the name drawn at the top,
+// and the bar was left on the window's last row (host 2.1.336, 2026-12-08).
+test('« Réponses » takes the ring once its window is at the thread\'s end and drawn there, not before', async () => {
+  const { fx, handlers } = await waitingPane()
+  const now = '2026-12-08T17:00:00.000Z'
+  fx.dollar.clock.now = async () => Date.parse(now)
+  fx.files.set(monthFile(`${HOME}/.claude/claude-orchestrator`, now), JSON.stringify({
+    v: 1, id: 'oq-1', at: now, words: 'Where is it?', excerpt: null, session: 'low', name: 'Orch: low', role: 'orchestrator', orchestration: null,
+    machine: 'box-1', opened_at: now, status: 'answered', answer: { text: 'Merged.', at: now, from: 'text' }, withdrawn: null,
+  }) + '\n')
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:op-questions')
+  await afterDraw(fx)
+  const rings = () => fx.focused.filter(one => one.key === 'tab:op-questions').length
+  const pressed = rings()
+  const THREAD = { title: 'Supervision · Réponses', bodyColumns: 100 }
+  await tabsDrawn(fx, handlers, THREAD)
+  await afterDraw(fx)
+  expect([fx.scrolled.at(-1), rings()]).toEqual([{ to: 'end', in: 'supervision' }, pressed])
+  await tabsDrawn(fx, handlers, THREAD)
+  await afterDraw(fx)
+  expect(rings()).toBe(pressed + 1)
+})
+
+// Left at the thread's end, the window was not at the top when the ring landed on the next tab's name: the host brought
+// the name alone into view, the frames' top above the window (hosts 2.1.336 and 2.1.339, 2026-12-08).
+test('another tab\'s window is brought back to its top right before the ring is asked on its name', async () => {
+  const { fx, handlers } = await waitingPane()
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:requests')
+  await afterDraw(fx)
+  const asked: string[] = []
+  const { scroll, focus } = fx.dollar.ui
+  fx.dollar.ui.scroll = async args => { asked.push(String(args.to)); return scroll(args) }
+  fx.dollar.ui.focus = async args => { asked.push(args.key); return focus(args) }
+  await tabsDrawn(fx, handlers, { title: 'Supervision · Demandes', bodyColumns: 100 })
+  await afterDraw(fx)
+  expect(asked).toEqual(['start', 'tab:requests'])
 })
 
 // Readings of every session at each tick of the wheel piled up, the bar seconds behind the window (hosts 2.1.336 and

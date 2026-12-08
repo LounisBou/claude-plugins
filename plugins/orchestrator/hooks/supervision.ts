@@ -31,7 +31,7 @@ import {
 } from './session-name.ts'
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { drawThread, measureThread, stopThread } from './op-question-pane.ts'
+import { drawThread, isThreadPlaced, measureThread, stopThread } from './op-question-pane.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, drawCards, FOR_YOU_PANE, measureCards, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
 import { BAR_ROWS, clearOfBar, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
@@ -1641,6 +1641,11 @@ async function ringTab($: Host<'ui'>, id: string, tab: TabId): Promise<void> {
   await Promise.resolve($.ui.focus({ requestId: id, key: `tab:${tab}` })).catch(() => undefined)
 }
 
+// The host's `start`, which the shared type does not name.
+async function toTop($: Host<'ui'>, id: string): Promise<void> {
+  await $.ui.scroll({ to: 'start' as 'end', in: id })
+}
+
 // Another tab shown: the pane's title names it, the one before stops its clock, and the window goes
 // to its top, then to the picker or to the thread's end as the tab's own draw asks. Nothing is
 // submitted to the session.
@@ -1651,8 +1656,7 @@ async function showTab($: Host<'ui'>, pane: PaneMemory, id: string, tab: TabId):
   pane.focusedFor = null
   await ringTab($, id, tab)
   await $.ui.open({ id, title: paneTitle(tab) })
-  // The host's `start`, which the shared type does not name.
-  await $.ui.scroll({ to: 'start' as 'end', in: id })
+  await toTop($, id)
   pane.turned = tab
   $.ui.invalidate('ui.render')
 }
@@ -2960,9 +2964,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const framed = (content: unknown) => {
         // A draw of the tab before, still running at the press, is not the one waited for, nor its picker this tab's.
         // Nor is one with a later draw started: asked between the two, the ring lands on what is still on screen.
-        if (pane.turned === tab && nth === pane.draws) {
+        // The host moves the window, telling nothing, to what the ring lands on: the ring is asked with the window where the
+        // bar is drawn, the thread's end for « Réponses », the top for another tab, which the ring kept by its rank may have left.
+        if (pane.turned === tab && nth === pane.draws && (tab !== 'op-questions' || isThreadPlaced())) {
           pane.turned = null
-          if (!(asking && pane.focusedFor)) $.clock.after(SCROLL_AFTER_DRAW_MS, () => ringTab($, here, tab))
+          if (!(asking && pane.focusedFor)) $.clock.after(SCROLL_AFTER_DRAW_MS, async () => {
+            if (tab !== 'op-questions') await toTop($, here).catch(() => undefined)
+            await ringTab($, here, tab)
+          })
         }
         return withBar($.ui.resolve(whole), whole, {
           shown: tab, counts, first: pane.opened ? PANE_TITLES[pane.opened.role] : tab === PANE_ID ? PANE_TITLES.coordinator : null,
