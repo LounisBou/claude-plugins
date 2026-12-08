@@ -16,6 +16,7 @@ import {
   ancestors, branchFacts, carryStore, copyable, copyFiles, copyList, encode, leavesRepository, main, manifestPath, neverCopied, parseCwds,
   settingsRules, underRoot, USAGE, type Deps,
 } from './workspace.ts'
+import { scratchName } from './lib/leftovers.ts'
 
 // The children git runs read the identity and the global config from the process's own environment.
 process.env['GIT_CONFIG_GLOBAL'] = '/nonexistent/gitconfig'
@@ -1978,3 +1979,54 @@ test('create: what the global excludes name inside a virtual environment never t
     else process.env['HOME'] = home
   }
 })
+
+test("sweep frees what agents leave: a dead session's scratch, an idle checkout, an agent's docker image; work is never removed, its orchestrator told", async () => {
+  const src = pushed('proj')
+  const w = world({ CLAUDE_CODE_SESSION_ID: 's41', ORCHESTRATOR_DOCKER: 'fake-docker' })
+  const maker = { pid: 41, name: 'Orch: Maker', cwd: src }
+  registry(w, [maker], new Set([41]))
+  const idle = await clone(w, src, 'idle', 'feat/idle')
+  const dirty = await clone(w, src, 'dirty', 'feat/dirty', 'dirty')
+  const dotted = join(dir, 'root', '.claude', 'side')
+  g(src, 'clone', '-q', '-b', 'main', join(dir, 'proj.git'), dotted)
+  const scratch = (session: string): string => {
+    const at = join(dir, 'host', 's', scratchName(session))
+    mkdirSync(join(at, 'scratchpad'), { recursive: true })
+    return at
+  }
+  const [mine, dead, working] = [scratch('s41'), scratch('gone'), scratch('lost')]
+  repo(join(working, 'scratchpad', 'trial'))
+  const docker: string[] = []
+  const real = w.deps.run
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] !== 'fake-docker') return real(argv, options)
+      const asked = argv.slice(1).join(' ')
+      docker.push(asked)
+      if (asked.startsWith('images')) return ok('gsb-toolchain:1216236342\nreview-busy:latest\nredis:7\nghcr.io/acme/gsb-toolchain:1216236342\n')
+      if (asked.startsWith('ps')) return ok(asked.includes('review-busy') ? 'c0ffee\n' : '')
+      if (asked.startsWith('image inspect')) return ok('"2026-01-01T00:00:00.000000001Z"\n')
+      return ok(asked.startsWith('builder') ? 'Total:\t3GB\n' : '')
+    },
+  }
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 49 * HOUR
+  const would = await bare(w, 'sweep', '--dry-run')
+  for (const line of [`would delete ${idle}: `, `would delete ${dead}: `, 'would delete docker image gsb-toolchain:1216236342', `would tell Orch: Maker: ${dirty}: the tree is dirty`]) assert.ok(would.out.includes(line), would.out)
+  assert.ok(existsSync(idle) && existsSync(dead) && !docker.some(c => c.startsWith('rmi') || c.startsWith('builder')), 'a dry run removes nothing')
+  const r = await bare(w, 'sweep')
+  assert.deepEqual([idle, dirty, mine, dead, working].map(p => existsSync(p)), [false, true, true, false, true], r.out)
+  assert.ok(r.out.includes(`deleted ${dotted}\n`), r.out)
+  assert.deepEqual(docker.filter(c => c.startsWith('rmi') || c.startsWith('builder')), ['rmi gsb-toolchain:1216236342', 'builder prune --force --filter until=48h'])
+  assert.ok(r.out.includes('deleted docker image gsb-toolchain:1216236342\n') && r.out.includes('deleted docker build cache: Total:\t3GB\n'), r.out)
+  assert.ok(r.err.includes(`workspace: tell s41 ${dirty} stays, the sweep never removes it: the tree is dirty\n`), r.err)
+  assert.ok(!(await bare(w, 'sweep')).err.includes('workspace: tell'), 'told once a day')
+  // No live session's scratch found: the naming is not trusted, and no scratch goes.
+  const left = scratch('later')
+  registry(w, [], new Set())
+  w.clock += 49 * HOUR
+  await bare(w, 'sweep')
+  assert.ok(existsSync(left) && existsSync(mine))
+})
+

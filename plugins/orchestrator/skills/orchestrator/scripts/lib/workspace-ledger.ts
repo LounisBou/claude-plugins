@@ -111,6 +111,8 @@ export interface WorkspaceEntry {
   readonly reason_at?: string
   /** When the reason was last said by the sweep: it is said again once a day (`RESAY_MS`), so a checkout never stays silently. */
   readonly said?: string
+  /** When the orchestrator was last told of work a held checkout has left untouched: once a day. */
+  readonly told?: string
   /**
    * When `close --keep-checkout` asked for the checkout to stay (`workspace.sh keep`): once its orchestrator and
    * agent are gone the sweep never ends it, whoever made it, and only a `delete` does.
@@ -145,6 +147,7 @@ export function parseEntry(line: string): WorkspaceEntry | null {
   if (r['reason'] !== undefined && !isText(r['reason'])) return null
   if (r['reason_at'] !== undefined && !isText(r['reason_at'])) return null
   if (r['said'] !== undefined && !isText(r['said'])) return null
+  if (r['told'] !== undefined && !isText(r['told'])) return null
   if (r['kept'] !== undefined && !isText(r['kept'])) return null
   if (r['adopted'] !== undefined && r['adopted'] !== true) return null
   return read as WorkspaceEntry

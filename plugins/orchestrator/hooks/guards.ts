@@ -862,6 +862,13 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     // reason is first written on its ledger line.
     for (const line of String(outcome.stderr ?? '').split('\n')) {
       if (line.startsWith('workspace: ledger: ')) await logLine($, 'guards', `stop gate: sweep ${line.slice('workspace: '.length)}`)
+      // Work the sweep keeps is told to its orchestrator: kept for that session's next prompt.
+      const [, owner, told] = /^workspace: tell ([A-Za-z0-9-]+) (.+)$/.exec(line) ?? []
+      if (owner !== undefined) {
+        const kept = await newsPath($, owner)
+        const held = String(await $.fs.read(kept).catch(() => '')).split('\n').filter(l => l !== '')
+        await writeAtomic($, kept, [...held, `[module] workspace sweep: ${told}`].join('\n'))
+      }
     }
     if (outcome.exitCode !== 0) {
       await logLine($, 'guards', `stop gate: sweep error exit ${outcome.exitCode}: ${firstLine(String(outcome.stderr ?? ''))}`)
