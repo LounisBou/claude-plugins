@@ -3,10 +3,13 @@
 // a resume runs the coordinator in a new process on a new tty, and nothing registers it again, so the record names a
 // process that is gone and every reader takes the coordinator for stopped. At each session start, a session the record
 // names by name re-registers itself on its own pid and tty (`coordinator.sh register`, under the same lock); a record
-// of another name, or one that already names this process, is left alone.
+// of another name, or one that already names this process, is left alone. The record may carry the reference the host
+// lists beside the name (« Coord: general [46346a] »), which the session's own name never has and which changes with the
+// process: the names are compared without it.
 import { readName } from './guards.ts'
 import { logLine, stateDir } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
+import { REFERENCED } from './supervision.ts'
 
 type Held = Parameters<typeof readName>[0]
 
@@ -33,7 +36,7 @@ export async function refreshRecord($: Host<'plugin' | 'env' | 'fs' | 'process'>
   }
   if (typeof record !== 'object' || record === null || Array.isArray(record)) return 'not-recorded'
   const fields = record as Record<string, unknown>
-  if (fields['name'] !== own.name) return 'not-recorded'
+  if (String(fields['name'] ?? '').replace(REFERENCED, '') !== own.name.replace(REFERENCED, '')) return 'not-recorded'
   if (String(fields['pid'] ?? '') === own.pid && bareTty(String(fields['tty'] ?? '')) === bareTty(own.tty)) return 'current'
   const done = await $.process.run(
     ['bash', `${$.plugin.root}/skills/coordinator/scripts/coordinator.sh`, 'register', '--name', own.name, '--tty', own.tty],
