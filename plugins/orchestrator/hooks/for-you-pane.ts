@@ -11,6 +11,8 @@ import { DIALOG_BLOCKS, hostsOf, readRemoteRows, readSessions, scrollTrack, sess
 import { askedAsEntry, askedGroups, readAsked } from './question.ts'
 import { waitingOnMerge } from './unattended.ts'
 import { namesPr } from './wait.ts'
+import { parsePrFile } from './pr-file-format.ts'
+import { prFilePath } from '../core/pr-file.ts'
 import { when } from './op-question-pane.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
@@ -92,6 +94,10 @@ export async function readWaiting($: Held): Promise<ForYou> {
     const remote = await readRemoteRows($)
     const rows = withRemoteWorkers(withRemote(local, remote, Date.now(), REMOTE_STALE_AFTER_MS), remote)
     const merges = new Map<string, Waiting>()
+    // A session publishes its pull requests between its turns only: one the machine's file says ended waits on him no more.
+    const prFile = await textOf($, prFilePath(root))
+    if (typeof prFile !== 'string') await failed('prs.json', prFile.error)
+    const ended = new Set((typeof prFile === 'string' ? parsePrFile(prFile)?.prs ?? [] : []).filter(pr => pr.state !== 'OPEN').map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
     for (const row of Object.values(rows)) {
       const at = { tab: row.name ?? 'sans nom', machine: row.machine ?? null }
       if (row.machine) machines.set(row.machine.toLowerCase(), row.machine)
@@ -104,6 +110,7 @@ export async function readWaiting($: Held): Promise<ForYou> {
       // The wait he declared on, when it is neither a dialog nor the module's own listing of the pull requests.
       const declared = row.waiting === 'operator' && dialog === null && !row.blocks?.startsWith(WAITS_HEAD) ? row.blocks ?? '' : ''
       for (const pr of waitingOnMerge(row.unattended?.prs ?? [])) {
+        if (ended.has(prKey(pr.repo, pr.pr).toLowerCase())) continue
         const name = `${pr.repo.slice(pr.repo.lastIndexOf('/') + 1)}#${pr.pr}`
         merges.set(prKey(pr.repo, pr.pr), {
           kind: 'merge',

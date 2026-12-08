@@ -5,6 +5,7 @@ import { expect, test } from 'claude-code/testing'
 import { ASKED_PANE, FOR_YOU_PANE, drawCards, register as registerPane, showForYou } from '../for-you-pane.ts'
 import { cutWords, dialogLine, dialogTarget, TARGET_ROOM } from '../permission-wait.ts'
 import { addTodo, deferTodo, parseWait, waitTodo, type TodoWait } from '../todo-format.ts'
+import { PR_FILE_VERSION } from '../pr-file-format.ts'
 import { drawScreen } from './screen.ts'
 import { scrollTrack } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -99,6 +100,7 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
         { repo: 'acme/api', pr: 7, since: iso(50), waits: { why: 'ready' } },
         { repo: 'acme/api', pr: 8, since: iso(50), waits: { why: 'hold' } },
         { repo: 'acme/api', pr: 9, since: iso(50) },
+        { repo: 'acme/api', pr: 12, since: iso(50), waits: { why: 'ready' } },
         { repo: 'acme/api', pr: 11, since: iso(45), waits: { why: 'record', on: 'his look at the migration' } },
       ] },
     })],
@@ -109,6 +111,8 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
     [`${ROOT}/round/q-gone.json`, asked('q-gone', 'A gone subject', { movedFrom: 's-old', sender: { session: 's-dead', name: 'Orch: gone', role: 'orchestrator', machine: 'box-1' } })],
     [`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-next', name: 'Orch: next', pid: 777 })],
     [unreadable, ''],
+    // Merged since the session last published its pull requests.
+    [`${ROOT}/prs.json`, JSON.stringify({ v: PR_FILE_VERSION, at: iso(1), tried: iso(1), viewer: null, repos: ['acme/api'], unread: [], prs: [{ repo: 'acme/api', pr: 7, state: 'OPEN' }, { repo: 'acme/api', pr: 12, state: 'MERGED' }] })],
     [`${ROOT}/store/sessions/s-work`, row('Agent: parser', 'worker')],
     [`${ROOT}/store/waits/s-work`, JSON.stringify({ name: 'Agent: parser', pid: null, waiting: 'operator', blocks: 'permission dialog: Bash rm -r build', waiting_since: iso(38) })],
     [`${ROOT}/store/remote-rows/Orch__far`, JSON.stringify({ name: 'Orch: far', role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 1, waiting: 'operator', blocks: 'permission dialog: AskUserQuestion', waiting_since: iso(125), updated_at: iso(2), machine: 'box-2', repo: null, prs: [] })],
@@ -129,7 +133,7 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
     'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'non portés jusqu’ici : box-2',
   ]) expect(screen).toContain(said)
   for (const said of ['Questions à trancher (3)', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject']) expect(questions).toContain(said)
-  for (const unsaid of ['api#8', 'api#9', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
+  for (const unsaid of ['api#8', 'api#9', 'api#12', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
 
   // The tab's own clock, started when it is shown, retitles it with no draw.
   panes.set(FOR_YOU_PANE, '╭ Décisions ╮')
