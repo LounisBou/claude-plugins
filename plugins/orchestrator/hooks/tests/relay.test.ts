@@ -743,6 +743,17 @@ for (const [label, name, before] of [
   })
 }
 
+test('a move into a home session holds the question at the end it makes, and no longer at a later end with no successor', async () => {
+  for (const [agoMs, status] of [[1_000, 'open'], [3 * 24 * 3_600_000, 'withdrawn']] as const) {
+    const chains = mounted()
+    const fx = fake()
+    const { read } = withAsked(fx)
+    fx.files.set(`${HOME}/.claude/claude-orchestrator/store/paused/s-one`, JSON.stringify({ at: new Date(Date.now() - agoMs).toISOString(), moved: true }))
+    await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+    expect(read('q-mine').status).toBe(status)
+  }
+})
+
 test('a paused session takes back what it held once its own id runs again, under another name too; with no pause it does not', async () => {
   for (const [paused, taken] of [[true, ['q-mine']], [false, []]] as const) {
     const fx = fake()

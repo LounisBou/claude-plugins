@@ -550,9 +550,10 @@ export function restedKey(id: string): string {
 }
 
 // The pause a session was asked for (`paused/<id>`: `{"at": ISO}`), written by its receive path when
-// the coordinator's word or its orchestrator's reaches it, and by its move into a home session. Unlike
-// the other keys it does not go with the session's row: its end reads it, and the questions it holds
-// by name read it after.
+// the coordinator's word or its orchestrator's reaches it. Its move into a home session writes it too,
+// with `moved`: that one speaks for the end the move makes, not for a later one (PAUSE_HOLD_MS).
+// Unlike the other keys it does not go with the session's row: its end reads it, and the questions it
+// holds by name read it after.
 export function pausedKey(id: string): string {
   return `paused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
@@ -4000,7 +4001,10 @@ export async function readSuccessor($: Host<'env' | 'fs'>, sessionId: string): P
 // it learnt), or it was asked to pause (pausedKey): its wake is a session of that name. A session
 // ended for good, with neither, withdraws them.
 async function heldByName($: Host<'env' | 'fs'>, sessionId: string, name: string): Promise<LearntSuccessor | null> {
-  const paused = (await $.fs.read(`${await storeOf($)}/${pausedKey(sessionId)}`).catch(() => '')) !== ''
+  const text = String(await $.fs.read(`${await storeOf($)}/${pausedKey(sessionId)}`).catch(() => ''))
+  const mark = parseJson(text)
+  const pastMove = isRecord(mark) && mark['moved'] === true && !(Date.now() - Date.parse(String(mark['at'])) < PAUSE_HOLD_MS)
+  const paused = text !== '' && !pastMove
   if (!paused && (roleOf(name) === 'orchestrator' || !(await registeredSession($, name, '', { exclude: sessionId })))) return null
   return { name, from: null, session: null, at: new Date().toISOString() }
 }

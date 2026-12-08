@@ -514,7 +514,7 @@ async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session' | 'fs'
       else onHeld(first.slice('moved: '.length).split(/[ ,]/)[0] ?? '', waitS)
       // Its end is a sleep window 0 wakes it from, under the same id: what it asked him stays open, as at a pause.
       try {
-        await writeAtomic($, `${await storeOf($)}/${pausedKey(sessionId)}`, JSON.stringify({ at: new Date().toISOString() }) + '\n')
+        await writeAtomic($, `${await storeOf($)}/${pausedKey(sessionId)}`, JSON.stringify({ at: new Date().toISOString(), moved: true }) + '\n')
       } catch (err) {
         await logLine($, 'naming', `the move is not noted, an open question is withdrawn with the old session: ${reasonOf(err)}`)
       }
