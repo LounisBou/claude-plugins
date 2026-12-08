@@ -1,13 +1,15 @@
 // hooks/tests/requests-pane.test.ts
 // The « Demandes » tab over a faked $: each of his requests with the state the to-do lists, the dispatch records, the pull
-// request ledger and the pull request file give it, in Paris time, and nothing written.
+// request ledger and the pull request file give it, in Paris time; nothing written but by his press on a button.
 import { expect, test } from 'claude-code/testing'
-import { REQUESTS_PANE, register as registerPane } from '../requests-pane.ts'
+import { CONFIRM_MS, REQUESTS_PANE, register as registerPane } from '../requests-pane.ts'
+import { registerSurface } from '../todo.ts'
+import { todoItems } from '../todo-format.ts'
 import { drawScreen } from './screen.ts'
 import { reposToRead } from '../pr-file.ts'
 import { scrollTrack } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
-import { capture, hookOf, hostOf } from '../../core/capture.ts'
+import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
 
 type World = Host<Noun>
@@ -88,7 +90,7 @@ async function drawn(dollar: World): Promise<{ screen: string; unfoldAll: () => 
   const tree = await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: REQUESTS_PANE }).handler(dollar, { requestId: REQUESTS_PANE }, next as Next<Events['ui.render']>)
   return {
     screen: drawScreen(tree as Parameters<typeof drawScreen>[0], 240).join('\n'),
-    unfoldAll: () => { for (const button of buttons(tree)) (button.props['onPress'] as () => void)() },
+    unfoldAll: () => { for (const button of buttons(tree)) if (button.props['label'] === '▸') (button.props['onPress'] as () => void)() },
   }
 }
 
@@ -103,10 +105,10 @@ test('each of his requests shows the state its sources give it, the open ones fi
   const { screen } = folded
   expect(lineOf(screen, 'wait for the vendor')).toContain('▸ reçue 07/12')
   expect(lineOf(screen, 'export in CSV')).toContain('▸ en cours 07/12')
-  expect(lineOf(screen, 'fix the totals')).toContain('▸ fusionnée 07/12')
-  expect(lineOf(screen, 'send the invoice twice')).toContain('▸ prouvée 01/07')
+  expect(lineOf(screen, 'fix the totals')).toContain('▸ preuve attendue 07/12')
+  expect(lineOf(screen, 'send the invoice twice')).toContain('▸ à clore 01/07')
   expect(lineOf(screen, 'the lost subject')).toContain('▸ illisible 15/01 the lost subject — ligne 99 introuvable')
-  expect(lineOf(screen, 'where is the key')).toContain('▸ close 07/12')
+  expect(lineOf(screen, 'where is the key')).toContain('▸ terminée 07/12')
   expect(screen.split('export in').length).toBe(2)
   for (const unsaid of ['an old story', 'go fast', 'answered in the tab', 'box-1']) expect(screen).not.toContain(unsaid)
   const order = ['Ouvertes (5)', 'fix the totals', 'export in CSV', 'wait for the vendor', 'send the invoice twice', 'the lost subject', 'Closes depuis moins de 48 h (1)', 'where is the key', 'Demandes des autres machines non montrées : box-2']
@@ -139,7 +141,12 @@ test('the same words said again are another request: a closed one never hides it
   expect(lineOf((await drawn(world(store))).screen, 'the pane is empty')).toContain('▸ reçue')
 })
 
-test('a request is not « fusionnée » while a row of it is left to do, nor on a pull request that is not its own', async () => {
+test('a closed request whose rows are proved reads « prouvée »', async () => {
+  const store = withMore([todo('closed and proved', '2026-12-07T08:00:00Z', { rows: [3], state: 'closed', closed: '2026-12-07T09:00:00Z', verdict: 'sent once' })])
+  expect(lineOf((await drawn(world(store))).screen, 'closed and proved')).toContain(' prouvée 07/12')
+})
+
+test('a request is not delivered while a row of it is left to do, nor on a pull request that is not its own', async () => {
   const store = withMore([
     todo('half has no pull request', '2026-12-07T08:00:00Z', { rows: [10, 11] }),
     todo('half was closed unmerged', '2026-12-07T08:00:00Z', { rows: [10, 12] }),
@@ -178,7 +185,7 @@ test('a list taller than the pane has a scroll track on its right edge, sized by
     const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
     return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
   }
-  for (const button of buttons(await render(200))) (button.props['onPress'] as () => void)()
+  for (const button of buttons(await render(200))) if (button.props['label'] === '▸') (button.props['onPress'] as () => void)()
   expect(thumb(await render(200))).toBe(null)
   const tree = await render(10)
   expect(tree.props['paddingRight']).toBe(2)
@@ -200,4 +207,142 @@ test('the tab closed, its clock stops', async () => {
   expect(running).toBe(1)
   await close()
   expect(running).toBe(0)
+})
+
+// A world he presses in: what the dispatch record was run with, whom a message went to, and a clock that moves.
+function pressed(store: Map<string, string>, over: { proof?: string; undelivered?: string } = {}) {
+  const dollar = world(store)
+  const ran: (readonly string[])[] = []
+  const sent: { to: unknown; text: string }[] = []
+  const prompts: string[] = []
+  const clock = { now: NOW }
+  const run = dollar.process.run
+  dollar.clock.now = async () => clock.now
+  dollar.clock.after = () => undefined
+  dollar.clock.sleep = async () => undefined
+  dollar.fs.write = async (path: string, text: string) => { store.set(path, text) }
+  dollar.session = {
+    id: async () => 's-me',
+    send: async (args: { to: unknown; text: string }) => { sent.push(args); return over.undelivered ? { isDelivered: false, reason: over.undelivered } : { isDelivered: true } },
+  } as unknown as World['session']
+  dollar.prompt = { submit: async ({ text }: { text: string }) => { prompts.push(text) } }
+  dollar.process.run = async (argv, init) => {
+    if (argv[0] === 'hostname') return { exitCode: 0, stdout: 'box-1\n', stderr: '' }
+    if (argv[0] === 'mv') { store.set(argv[3]!, store.get(argv[2]!)!); store.delete(argv[2]!) }
+    if (argv[0] === 'rm') for (const path of argv.slice(2)) store.delete(path)
+    if (argv[0] !== 'env') return run(argv, init)
+    ran.push(argv)
+    return { exitCode: over.proof ? 1 : 0, stdout: '', stderr: over.proof ?? '' }
+  }
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const tree = async () => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: REQUESTS_PANE })
+    .handler(dollar, { requestId: REQUESTS_PANE }, (async (x: unknown) => x) as Next<Events['ui.render']>) as Tree
+  const keyOf = (words: string) => `Orch: billing#${item(words).id}`
+  const item = (words: string, holder = 'Orch: billing') => todoItems(store.get(`${ROOT}/todo/${holder}.jsonl`)!).find(one => one.words === words)!
+  const button = async (kind: 'request' | 'works' | 'drop', words: string) => buttons(await tree()).find(one => one.props['key'] === `${kind}:${keyOf(words)}`)
+  const press = async (kind: 'request' | 'works' | 'drop', words: string) => { await ((await button(kind, words))!.props['onPress'] as () => unknown)() }
+  // Unfolded whatever the test before left.
+  const unfold = async (words: string) => { if ((await button('request', words))!.props['label'] === '▸') await press('request', words) }
+  return { dollar, hooks, ran, sent, prompts, clock, item, button, press, unfold, screen: async () => drawScreen(await tree() as Parameters<typeof drawScreen>[0], 240).join('\n') }
+}
+
+test('« Ça marche » on a delivered request proves its delivered rows for this machine, closes it and wakes nobody', async () => {
+  const store = withMore([todo('two rows', '2026-12-07T13:00:00Z', { rows: [2, 3], waits: { on: 'your look', why: 'w', until: 'u', deadline: 'd', him: '2026-12-08T08:00:00Z' } })])
+  const { press, unfold, item, ran, sent, prompts, screen } = pressed(store)
+  expect(lineOf(await screen(), 'two rows')).toContain(' à confirmer 07/12')
+  await unfold('two rows')
+  expect(await screen()).toContain('Attend : vous — your look')
+  await press('works', 'two rows')
+  const said = 'proof box-1 2026-12-08T10:00:00Z: son regard, depuis le volet'
+  expect(ran.map(argv => argv.slice(0, 3).concat(argv.slice(5)))).toEqual(['2', '3'].map(id => ['env', '-u', 'CLAUDE_CODE_SESSION_ID', 'proof', RECORD, id, said]))
+  expect([item('two rows').state, item('two rows').verdict, item('two rows').untold]).toEqual(['closed', 'son regard, depuis le volet, 08/12 11:00', true])
+  expect([...sent, ...prompts]).toEqual([])
+  expect(await screen()).toContain('Résultat : son regard, depuis le volet, 08/12 11:00')
+})
+
+test('nothing delivered, or « Abandonner »: the second press closes, the first is forgotten after its time or with the fold', async () => {
+  const { press, unfold, button, item, ran, sent, clock } = pressed(files())
+  const words = 'export in CSV'
+  await unfold(words)
+  await press('works', words)
+  expect((await button('works', words))?.props['label']).toBe('Confirmer : ça marche')
+  // The other button takes the question over, then each way to forget it.
+  await press('drop', words)
+  expect((await button('works', words))?.props['label']).toBe('Ça marche')
+  clock.now += CONFIRM_MS
+  expect((await button('drop', words))?.props['label']).toBe('Abandonner')
+  // Two presses on one drawing are one.
+  const drawnOnce = (await button('drop', words))!.props['onPress'] as () => unknown
+  await drawnOnce()
+  await drawnOnce()
+  await press('request', words)
+  await press('request', words)
+  expect((await button('drop', words))?.props['label']).toBe('Abandonner')
+  expect(item(words).state).toBe('open')
+  await press('works', words)
+  await press('works', words)
+  // Its row is not delivered: no proof on it.
+  expect([item(words).state, ran, sent]).toEqual(['closed', [], []])
+})
+
+test('« Abandonner » on work in progress wakes its holder once, every copy closed; not reached, the holder reads it at its next prompt', async () => {
+  for (const undelivered of [undefined, 'no such session']) {
+    const store = files()
+    const { press, unfold, item, sent, screen } = pressed(store, { ...(undelivered ? { undelivered } : {}) })
+    await unfold('export in CSV')
+    await press('drop', 'export in CSV')
+    await press('drop', 'export in CSV')
+    expect(sent.map(one => one.to)).toEqual(['Orch: billing'])
+    expect(sent[0]?.text).toContain('He dropped it')
+    expect(item('export in CSV').untold).toBe(undelivered ? true : undefined)
+    const copy = item('export in  CSV', 'Audit: billing')
+    expect([copy.state, copy.verdict, copy.untold]).toEqual(['closed', 'dropped: son choix, depuis le volet, 08/12 11:00', true])
+    expect(lineOf(await screen(), 'export in CSV')).toContain('abandonnée')
+  }
+})
+
+test('« Abandonner » on a request nobody works on wakes nobody: its holder reads it at its next prompt', async () => {
+  const { press, unfold, item, sent, prompts } = pressed(files())
+  await unfold('wait for the vendor')
+  await press('drop', 'wait for the vendor')
+  await press('drop', 'wait for the vendor')
+  expect([...sent, ...prompts]).toEqual([])
+  expect([item('wait for the vendor').state, item('wait for the vendor').untold]).toEqual(['closed', true])
+})
+
+test('a follow-up that cannot be read, or a proof refused, never holds the close', async () => {
+  const lost = pressed(files())
+  await lost.unfold('the lost subject')
+  expect(await lost.screen()).toContain('Illisible : ligne 99 introuvable')
+  await lost.press('works', 'the lost subject')
+  await lost.press('works', 'the lost subject')
+  expect([lost.item('the lost subject').state, lost.ran]).toEqual(['closed', []])
+  const refused = pressed(files(), { proof: 'ERROR: locked' })
+  await refused.unfold('fix the totals')
+  await refused.press('works', 'fix the totals')
+  expect(refused.item('fix the totals').verdict).toContain('preuve non écrite : ligne 2 (ERROR: locked)')
+})
+
+test('nothing but his press writes: every event of the tab leaves the lists and the record as they are', async () => {
+  const store = files()
+  const written = new Map(store)
+  const { dollar, hooks, ran, sent, prompts, unfold } = pressed(store)
+  await unfold('fix the totals')
+  for (const hook of hooks) await (hook.handler as (...args: unknown[]) => unknown)(dollar, { requestId: REQUESTS_PANE, id: REQUESTS_PANE, contentRows: 10 }, async (x: unknown) => x)
+  expect([...ran, ...sent, ...prompts]).toEqual([])
+  expect([...store]).toEqual([...written])
+})
+
+test('the holder reads a close beside its next prompt, once, and is not woken for it', async () => {
+  const store = files()
+  store.set(`${ROOT}/store/sessions/s-me`, JSON.stringify({ role: 'orchestrator', name: 'Orch: billing', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString() }))
+  const { dollar, press, unfold, item, prompts } = pressed(store)
+  await unfold('fix the totals')
+  await press('works', 'fix the totals')
+  const surface = capture<World>(registerSurface)
+  await hooksOn(surface, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  const submit = async () => JSON.stringify(await hooksOn(surface, 'prompt.submit').at(-1)!.handler(dollar, { text: 'hello' }, async x => x))
+  expect(await submit()).toContain('He saw it work')
+  expect(await submit()).not.toContain('He saw it work')
+  expect([item('fix the totals').untold, prompts]).toEqual([undefined, []])
 })

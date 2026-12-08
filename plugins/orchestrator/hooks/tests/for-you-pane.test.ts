@@ -136,10 +136,10 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
   for (const unsaid of ['api#8', 'api#9', 'api#12', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
 
   // The tab's own clock, started when it is shown, retitles it with no draw.
-  panes.set(FOR_YOU_PANE, '╭ Décisions ╮')
+  panes.set(FOR_YOU_PANE, ' Décisions ')
   ticks[0]!()
-  for (let i = 0; i < 100 && panes.get(FOR_YOU_PANE) === '╭ Décisions ╮'; i++) await new Promise(done => setTimeout(done, 5))
-  expect(panes.get(FOR_YOU_PANE)).toBe('╭ Décisions (5) ╮')
+  for (let i = 0; i < 100 && panes.get(FOR_YOU_PANE) === ' Décisions '; i++) await new Promise(done => setTimeout(done, 5))
+  expect(panes.get(FOR_YOU_PANE)).toBe(' Décisions (5) ')
   for (const [path, text] of written) expect(files.get(path)).toBe(text)
 })
 

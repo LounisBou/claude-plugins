@@ -15,7 +15,7 @@
 import { updateOver } from '../core/store-io.ts'
 import {
   addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
-  isImageList, parseTodoItem, waitTodo, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
+  isImageList, parseTodoItem, untoldTodos, waitTodo, DROPPED, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
 import { coordinatorAddress, machineOf, parseSessionRow, publishShown, readOldRemoteRows, sessionKey, sessionNameOf, sessionRole, storeOf, walkedName } from './supervision.ts'
@@ -504,11 +504,49 @@ async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | '
   if (action === 'defer' && said('words') === '') return refuse('defer passes in `words` his ruling that puts it off, dated.')
   const made = await writeTodos($, me.name, text => {
     if (action === 'done') return closeTodo(text, id, said('outcome'), now)
-    if (action === 'drop') return closeTodo(text, id, `dropped: ${said('words')}`, now)
+    if (action === 'drop') return closeTodo(text, id, `${DROPPED}${said('words')}`, now)
     return deferTodo(text, id, said('words'))
   })
   if ('error' in made) return refuse(made.error)
   return { result: action === 'defer' ? `To-do ${id} put off; it stays open.` : `To-do ${id} closed.` }
+}
+
+const closedLine = (item: TodoItem): string => `- to-do ${todoName(item)}: ${item.verdict}. ` + (item.verdict.startsWith(DROPPED)
+  ? 'He dropped it: stop its work, and close its rows that no other open to-do names.'
+  : 'He saw it work: ask him nothing more about it; its rows stay followed for the other machines.')
+
+/** The line a holder is told for the items he closed from the « Demandes » tab. */
+export const closedText = (items: readonly TodoItem[]): string => ['[module] The operator closed from his « Demandes » tab:', ...items.map(closedLine)].join('\n')
+
+/**
+ * An item of `holder`'s list closed by his press in the « Demandes » tab: null once closed, else why not.
+ * Its holder reads it beside its next prompt; `wakes` sends it one message instead.
+ */
+export async function closeByHim($: Listing & Host<'prompt'>, holder: string, id: number, verdict: string, now: Date, wakes: boolean): Promise<string | null> {
+  const made = await writeTodos($, holder, text => closeTodo(text, id, verdict, now, !wakes))
+  if ('error' in made) return made.error
+  if (!wakes) return null
+  const text = closedText([made.item])
+  let why: string | null
+  try {
+    const me = await whoAmI($)
+    if (me !== null && todoFile(me.name) === todoFile(holder)) why = dropped(await $.prompt.submit({ text }))
+    else {
+      const sent = await $.session.send({ to: holder, text })
+      why = sent.isDelivered ? null : sent.reason
+    }
+  } catch (err) {
+    why = messageOf(err)
+  }
+  if (why === null) return null
+  await logLine($, 'todo', `to-do ${id} of ${holder} dropped from the tab, its holder not woken, told at its next prompt: ${why}`)
+  await markTold($, holder, [made.item], true)
+  return null
+}
+
+// The items told to their holder, or, `untold`, still to be said beside its next prompt.
+async function markTold($: Listing, name: string, items: readonly TodoItem[], untold = false): Promise<void> {
+  await updateOver(storeIo($), todoPath(await dataDir($), name), current => (current === undefined ? undefined : untoldTodos(current, items.map(item => item.id), untold)))
 }
 
 /** What the tool answers to one call; `now` is the instant it records. */
@@ -596,6 +634,12 @@ export function surfaceText(due: readonly DueTodo[]): string {
   return [`[module] ${due.length === 1 ? 'A to-do of your list is' : `${due.length} to-dos of your list are`} due:`,
     ...due.map(({ item, date }) => `- to-do ${todoName(item)}${date === 'deadline' ? ', deadline passed' : ''}`),
     'What one waited on: todo list with its id. Do it and close it (todo done), hand it to a row or an agent (todo row, todo add … agent), or wait again with a new date (todo wait).'].join('\n')
+}
+
+// The items he closed from the tab and not said yet; none for the successor of a held succession.
+async function untoldClosed($: Surfacing, name: string): Promise<TodoItem[]> {
+  const closed = (await readTodos($, name)).filter(item => item.untold)
+  return closed.length === 0 || await standingDown($, await $.session.id(), async () => name) ? [] : closed
 }
 
 // The items due and not said yet; none for the successor of a held succession.
@@ -691,20 +735,25 @@ export function registerSurface(on: On<Surfacing>): void {
     const now = Date.now()
     const armed = memory.armed
     let due: DueTodo[] = []
+    let closed: TodoItem[] = []
     try {
       // Not the beat's own wake, which says them itself, nor a command's line, whose context no model reads.
       if (armed !== null && !memory.running && e.agentId === undefined && fieldsOf(e)?.['command'] === undefined && armed.sessionId === await $.session.id()) {
         due = await unsaidDue($, armed.name, now)
+        closed = await untoldClosed($, armed.name)
       }
     } catch (err) {
       await logLine($, 'todo', `surface: ${messageOf(err)}`)
     }
-    if (armed === null || due.length === 0) return next(e)
-    const taken = await next({ ...e, context: [...(e.context ?? []), surfaceText(due)] })
-    if (dropped(taken) === null) {
+    if (armed === null || (due.length === 0 && closed.length === 0)) return next(e)
+    const taken = await next({ ...e, context: [...(e.context ?? []), ...(due.length === 0 ? [] : [surfaceText(due)]), ...(closed.length === 0 ? [] : [closedText(closed)])] })
+    if (dropped(taken) !== null) return taken
+    const failed = (err: unknown) => logLine($, 'todo', `surface: ${messageOf(err)}`)
+    if (due.length > 0) {
       await logLine($, 'todo', `${due.length} due to-dos given beside the prompt`)
-      await markSurfaced($, armed.name, due, now).catch(err => logLine($, 'todo', `surface: ${messageOf(err)}`))
+      await markSurfaced($, armed.name, due, now).catch(failed)
     }
+    if (closed.length > 0) await markTold($, armed.name, closed).catch(failed)
     return taken
   }).catch(async ($, e, next) => {
     await logLine($, 'todo', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)

@@ -50,7 +50,12 @@ export interface TodoItem {
   readonly waits?: TodoWait
   /** The dates of `waits` the module already surfaced it for. */
   readonly surfaced?: readonly TodoDate[]
+  /** Closed by the operator from the « Demandes » tab, its holder not told yet: said beside its next prompt. Written only when true. */
+  readonly untold?: true
 }
+
+/** What the verdict of an item dropped, closed without being done, starts with. */
+export const DROPPED = 'dropped: '
 
 /** What an item waits on: the fact, why, the instant the wait ends, and the instant it is owed by (ISO, UTC). */
 export interface TodoWait {
@@ -202,6 +207,7 @@ export function parseTodoItem(raw: unknown): TodoItem | undefined {
   if (o['told'] !== undefined && !filled(o['told'])) return undefined
   if (o['waits'] !== undefined && !isWait(o['waits'])) return undefined
   if (o['surfaced'] !== undefined && !(Array.isArray(o['surfaced']) && o['surfaced'].every(date => DATES.includes(date)))) return undefined
+  if (o['untold'] !== undefined && o['untold'] !== true) return undefined
   return raw as TodoItem
 }
 
@@ -263,9 +269,19 @@ function change(text: string, id: number, apply: (item: TodoItem) => TodoItem | 
   return { text: textOf(items.map(item => (item === found ? next : item))), item: next }
 }
 
-/** The list with the item closed by its outcome, or why it cannot be. */
-export function closeTodo(text: string, id: number, verdict: string, now: Date): { text: string; item: TodoItem } | { error: string } {
-  return change(text, id, item => (item.state === 'closed' ? { error: `to-do ${id} is already closed` } : { ...item, state: 'closed', verdict, closed: stamp(now) }))
+/** The list with the item closed by its outcome, `untold` when its holder is still to be told, or why it cannot be. */
+export function closeTodo(text: string, id: number, verdict: string, now: Date, untold = false): { text: string; item: TodoItem } | { error: string } {
+  return change(text, id, item => (item.state === 'closed' ? { error: `to-do ${id} is already closed` }
+    : { ...item, state: 'closed', verdict, closed: stamp(now), ...(untold ? { untold: true as const } : {}) }))
+}
+
+/** The list with the items of `ids` marked untold, or told. */
+export function untoldTodos(text: string, ids: readonly number[], untold: boolean): string {
+  return textOf(todoItems(text).map(item => {
+    if (!ids.includes(item.id)) return item
+    const { untold: _untold, ...rest } = item
+    return untold ? { ...rest, untold: true as const } : rest
+  }))
 }
 
 /** The list with the item put off by his ruling, still open, or why it cannot be. */

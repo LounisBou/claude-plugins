@@ -12,7 +12,7 @@ import { isAbsent, textOf } from './op-question.ts'
 import { parsePrFile } from './pr-file-format.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { ownerOf } from './stop-gate.ts'
-import { todoFile, todoItems, TODO_CONTRACT, type TodoItem } from './todo-format.ts'
+import { DROPPED, todoFile, todoItems, TODO_CONTRACT, type TodoItem } from './todo-format.ts'
 import { realOf } from './unattended.ts'
 import { messageOf, type Host } from './host.ts'
 
@@ -21,12 +21,19 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process'>
 // How long a closed request stays in the tab.
 export const CLOSED_KEPT_MS = 48 * 60 * 60 * 1000
 
-export type State = 'reçue' | 'en cours' | 'fusionnée' | 'prouvée' | 'close' | 'illisible'
+// No word is both an open request's and a closed one's.
+export type OpenState = 'reçue' | 'en cours' | 'à confirmer' | 'preuve attendue' | 'à clore' | 'illisible'
+export type State = OpenState | 'terminée' | 'prouvée' | 'abandonnée'
 
-export type RequestRow = { id: number; isClosed: boolean; prs: readonly { ref: string; state: string | null }[]; proofs: readonly { machine: string; at: string }[] }
+/** `isDelivered`: closed, or every pull request of it that was not closed unmerged is merged, one at least. */
+export type RequestRow = { id: number; record: string; isClosed: boolean; isDelivered: boolean; prs: readonly { ref: string; state: string | null }[]; proofs: readonly { machine: string; at: string }[] }
 export type Request = {
   key: string
   holder: string
+  /** The open items it is drawn from, the same words in two lists being one request. */
+  copies: readonly { holder: string; id: number }[]
+  /** What it waits on, and whether that is him; null for a closed one. */
+  waits: { on: string; isHim: boolean } | null
   label: string
   words: string
   saidAt: string
@@ -41,8 +48,9 @@ export type Request = {
 export type Requests = { open: readonly Request[]; closed: readonly Request[]; machines: readonly string[]; unread: readonly string[] }
 
 type Item = { item: TodoItem; holder: string }
+type Said = Item & { copies: readonly Item[] }
 type Row = Record<string, unknown>
-type Record_ = { owner: string; rows: Map<number, Row>; lines: readonly LedgerLine[]; error: string | null }
+type Record_ = { path: string; owner: string; rows: Map<number, Row>; lines: readonly LedgerLine[]; error: string | null }
 
 // A proof in real use, as the dispatch record takes it (`proof <machine> <UTC date>: <what was seen>`): « not concerned » is none.
 const PROOF = /\bproof ([A-Za-z0-9_-]+) (\d{4}-\d{2}-\d{2}(?:T[0-9:.]+Z)?)(?:(?!: )[^|\n])*: (?!not concerned)\S/gi
@@ -84,7 +92,7 @@ async function recordsOf($: Held, root: string, holders: ReadonlySet<string>): P
     const failed = typeof content !== 'string' ? content.error : typeof archive !== 'string' ? archive.error : null
     // The archive first: a pull request opened again has its newer line in the record.
     const lines = ledgerLines(`${typeof archive === 'string' ? archive : ''}\n${typeof content === 'string' ? content : ''}`)
-    found.set(real, { owner: todoFile(owner), rows: rowsOf(typeof content === 'string' ? content : ''), lines, error: failed })
+    found.set(real, { path: real, owner: todoFile(owner), rows: rowsOf(typeof content === 'string' ? content : ''), lines, error: failed })
   }
   return [...found.values()]
 }
@@ -99,13 +107,12 @@ function prsOf(row: Row, lines: readonly LedgerLine[]): string[] {
 }
 
 /** An item's state with the rows that give it, `states` the pull request file's state of each, by `owner/name#n` in lower case. */
-function requestOf({ item, holder }: Item, records: readonly Record_[], states: ReadonlyMap<string, string>): Request {
+function requestOf({ item, holder, copies }: Said, records: readonly Record_[], states: ReadonlyMap<string, string>): Request {
   const own = records.filter(record => record.owner === `${holder}${TODO_CONTRACT.suffix}`)
   const broken = own.find(record => record.error !== null)
   const causes: string[] = []
   const rows: RequestRow[] = []
   let isTaken = false
-  let isWaitingPr = false
   for (const id of item.rows ?? []) {
     const holding = own.filter(record => record.rows.has(id))
     const [record] = holding
@@ -116,25 +123,36 @@ function requestOf({ item, holder }: Item, records: readonly Record_[], states: 
     const refs = prsOf(row, record.lines)
     const isClosed = row['state'] === 'closed'
     const proofs = [...`${text(row['note'])}\n${text(row['verdict'])}`.matchAll(PROOF)].map(found => ({ machine: found[1]!, at: found[2]! }))
-    rows.push({ id, isClosed, proofs, prs: refs.map(ref => ({ ref, state: states.get(ref.toLowerCase()) ?? null })) })
+    const prs = refs.map(ref => ({ ref, state: states.get(ref.toLowerCase()) ?? null }))
+    const kept = prs.filter(pr => pr.state !== 'CLOSED')
+    rows.push({ id, record: record.path, isClosed, isDelivered: isClosed || (kept.length > 0 && kept.every(pr => pr.state === 'MERGED')), proofs, prs })
     isTaken ||= text(row['agent']) !== '' || refs.length > 0
-    // An open row with no pull request, or only ones closed unmerged, is left to do.
-    isWaitingPr ||= !isClosed && refs.every(ref => states.get(ref.toLowerCase()) === 'CLOSED')
   }
-  const prs = rows.flatMap(row => row.prs)
-  const live = prs.filter(pr => pr.state !== 'CLOSED')
-  const lost = prs.find(pr => pr.state === null)
-  const areClosed = rows.length > 0 && rows.every(row => row.isClosed)
-  const [state, cause]: [State, string | null] = causes.length > 0 ? ['illisible', causes[0]!]
-    : areClosed && rows.every(row => row.proofs.length > 0) ? ['prouvée', null]
-    : live.length > 0 && live.every(pr => pr.state === 'MERGED') && !isWaitingPr ? ['fusionnée', null]
-    : item.state === 'closed' || areClosed ? ['close', null]
+  const lost = rows.flatMap(row => row.prs).find(pr => pr.state === null)
+  const isDelivered = rows.length > 0 && rows.every(row => row.isDelivered)
+  const isProved = rows.length > 0 && causes.length === 0 && rows.every(row => row.proofs.length > 0)
+  const isHim = item.waits?.him !== undefined
+  const [state, cause]: [State, string | null] = item.state === 'closed' ? [item.verdict.startsWith(DROPPED) ? 'abandonnée' : isProved ? 'prouvée' : 'terminée', causes[0] ?? null]
+    : causes.length > 0 ? ['illisible', causes[0]!]
+    : isDelivered ? [isHim ? 'à confirmer' : isProved && rows.every(row => row.isClosed) ? 'à clore' : 'preuve attendue', null]
     : lost ? ['illisible', `${shortRef(lost.ref)} absente de prs.json`]
     : isTaken || (rows.length === 0 && item.agent !== undefined) ? ['en cours', null]
     : ['reçue', null]
   return {
-    key: `${holder}#${item.id}`, holder, label: item.label, words: item.words, saidAt: item.said_at,
-    isClosed: item.state === 'closed', outcome: item.verdict, state, cause, rows,
+    key: `${holder}#${item.id}`, holder, copies: copies.filter(copy => copy.item.state === 'open').map(copy => ({ holder: copy.holder, id: copy.item.id })),
+    waits: item.state === 'closed' ? null : { on: item.waits?.on ?? waitOf(state as OpenState, item, holder), isHim }, label: item.label, words: item.words, saidAt: item.said_at,
+    isClosed: item.state === 'closed', outcome: item.verdict.startsWith(DROPPED) ? item.verdict.slice(DROPPED.length) : item.verdict, state, cause, rows,
+  }
+}
+
+// What an open request with no wait of its own waits on.
+function waitOf(state: OpenState, item: TodoItem, holder: string): string {
+  switch (state) {
+    case 'illisible': return 'inconnu, son suivi est illisible'
+    case 'à clore': return `que ${holder} la ferme`
+    case 'reçue': return `que ${holder} la lance`
+    case 'en cours': return item.agent === undefined ? 'la fin du travail en cours' : `la fin du travail de ${item.agent}`
+    default: return 'une preuve en usage réel'
   }
 }
 
@@ -143,7 +161,7 @@ export const shortRef = (ref: string): string => ref.slice(ref.indexOf('/') + 1)
 
 /**
  * The pull requests the rows of his open requests name. The pull request file reads each by its number (pr-file.ts):
- * once its ledger line is archived it would else leave the file within a week, its request « fusionnée » then unreadable.
+ * once its ledger line is archived it would else leave the file within a week, its delivered request then unreadable.
  */
 export async function requestedPrs($: Held, root: string): Promise<{ repo: string; pr: number }[]> {
   const lists = `${root}/${TODO_CONTRACT.dir}`
@@ -156,7 +174,7 @@ export async function requestedPrs($: Held, root: string): Promise<{ repo: strin
     open.push(...todoItems(content).filter(item => !item.fast && item.state === 'open' && item.rows?.length).map(item => ({ item, holder })))
   }
   const records = await recordsOf($, root, new Set(open.map(({ holder }) => `${holder}${TODO_CONTRACT.suffix}`)))
-  return open.flatMap(item => requestOf(item, records, new Map()).rows.flatMap(row => row.prs.flatMap(one => parsePrRef(one.ref) ?? [])))
+  return open.flatMap(item => requestOf({ ...item, copies: [] }, records, new Map()).rows.flatMap(row => row.prs.flatMap(one => parsePrRef(one.ref) ?? [])))
 }
 
 // The copy of the same words that is drawn: the one with rows, else the open one, else an orchestrator's.
@@ -175,7 +193,7 @@ export async function readRequests($: Held, now: number): Promise<Requests> {
     if (!isAbsent(err)) await failed('les to-dos', messageOf(err))
     return []
   })
-  const said = new Map<string, Item>()
+  const said = new Map<string, Said>()
   for (const file of files) {
     if (file.kind !== 'file' || !file.name.endsWith(TODO_CONTRACT.suffix) || file.name.includes('.tmp-')) continue
     const content = await textOf($, `${lists}/${file.name}`)
@@ -188,7 +206,8 @@ export async function readRequests($: Held, now: number): Promise<Requests> {
       if (item.fast) continue
       const key = `${item.said_at} ${item.words.replace(/\s+/g, ' ').trim()}`
       const kept = said.get(key)
-      if (!kept || rank({ item, holder }) > rank(kept)) said.set(key, { item, holder })
+      const one = { item, holder }
+      said.set(key, { ...(!kept || rank(one) > rank(kept) ? one : kept), copies: [...(kept?.copies ?? []), one] })
     }
   }
   const shown = [...said.values()].filter(({ item }) => item.state === 'open' || now - Date.parse(item.closed ?? '') < CLOSED_KEPT_MS)
