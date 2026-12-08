@@ -546,6 +546,32 @@ test('the ring goes to the tab shown once the last of its draws ends, not the fi
   expect(rings()).toBe(pressed + 1)
 })
 
+// Readings of every session at each tick of the wheel piled up, the bar seconds behind the window (hosts 2.1.336 and
+// 2.1.339, 2026-12-08).
+test('« Sessions » follows the window\'s moves without reading the sessions, then reads them once', async () => {
+  const { fx, handlers } = await waitingPane()
+  const draw = async (offset: number, title = SESSIONS_TAB.title) => {
+    const tree = await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { ...SESSIONS_TAB, title, scroll: { offset, bodyRows: 10 } } }, passed) as unknown as El
+    return { top: kidsOf(tree)[1]!.props.top, isNew: JSON.stringify(tree).includes('Orch: new') }
+  }
+  await draw(0)
+  fx.files.set(`${SESSIONS}/new`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: new', context_percent: 30 })) + '\n')
+  fx.later.length = fx.invalidated.length = 0
+  expect([await draw(1), await draw(2), await draw(1)]).toEqual([{ top: 1, isNew: false }, { top: 2, isNew: false }, { top: 1, isNew: false }])
+  const due = fx.later.filter(one => one.ms === 400)
+  expect(due.length).toBe(1)
+  due[0]!.fn()
+  expect(fx.invalidated).toEqual(['ui.render'])
+  // Read even where the window moved again before that draw.
+  expect(await draw(3)).toEqual({ top: 3, isNew: true })
+  // Any other draw reads: one in the same place, and the first once another tab was shown.
+  fx.files.delete(`${SESSIONS}/new`)
+  expect((await draw(3)).isNew).toBe(false)
+  fx.files.set(`${SESSIONS}/new`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: new', context_percent: 30 })) + '\n')
+  await draw(0, 'Supervision · Demandes')
+  expect((await Promise.all([draw(5), draw(6)])).map(one => one.isNew)).toEqual([true, true])
+})
+
 test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens its pane', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = fakeDollar({ hangWalk: true })

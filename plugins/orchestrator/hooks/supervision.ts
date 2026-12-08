@@ -341,6 +341,10 @@ const CODE_COLOR = 'background'
 // picker by its key, which the engine knows only once the draw has landed.
 const SCROLL_AFTER_DRAW_MS = 150
 
+// How long after the first of a run of the window's moves over « Sessions » the sessions are read again: meanwhile its
+// draws take the reading on screen.
+const READ_AFTER_MOVE_MS = 400
+
 // The picker's own last option where the surface draws one: picking it moves the ring to the
 // text field, so the arrows reach the free answer as they reach a choice. No letter is A to E.
 const OTHER_VALUE = 'other'
@@ -1489,6 +1493,12 @@ async function startRow($: Held): Promise<void> {
   await refreshDeck($)
 }
 
+// What a coordinator's « Sessions » is drawn from.
+type SessionsRead = {
+  blocks: PaneRow[]; fleet: Map<string, string>; owners: Map<string, string>; none: string; prose: { head: string; text: string }[]
+  asked: Asked[]; pending: number; failed: { entry: RoundEntry; reason: string }[]; delivering: Asked[]; still: Map<string, string[]>; folds: Map<string, Fold>
+}
+
 // The pane as the module remembers it: what it was opened to list, and its clock, started by
 // the open and cancelled by any close. A coordinator's pane also keeps the questions whose
 // « other answer » was pressed (their ids: the hint is drawn under them), the questions whose
@@ -1511,6 +1521,11 @@ export type PaneMemory = {
   turned?: TabId | null
   // The draws started: a tab whose reading is slow has several at once.
   draws?: number
+  // The tab and window last drawn, the window's place apart; the last reading of « Sessions » in them; when the next is
+  // due after a move.
+  window?: { shape: string; offset: number } | undefined
+  reading?: { at: number; read: SessionsRead } | undefined
+  readDue?: number
   // The element the ring last landed on.
   ring?: string | undefined
   // The clock's ticks since the pane was last drawn, and the round directory's mtime that draw
@@ -2912,6 +2927,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const nth = pane.draws = (pane.draws ?? 0) + 1
     const asking = tab === ASKED_PANE
     const e = underBar(whole)
+    const window = { shape: JSON.stringify({ ...whole.props, scroll: whole.props?.scroll?.bodyRows }), offset: whole.props?.scroll?.offset ?? 0 }
+    const isMove = !asking && pane.window?.shape === window.shape && pane.window.offset !== window.offset
+    // `undefined` is a reading due in the same window (below): the one on screen still serves the moves meanwhile.
+    if (pane.window && pane.window.shape !== window.shape) pane.reading = undefined
+    pane.window = window
     const started = await clockNow($)
     try {
       // The store at draw time: the gauge's invalidate after every measure and
@@ -2932,9 +2952,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       let ownFast = false
       let prose: { head: string; text: string }[] = []
       // What each orchestration where nobody works waits on, by its orchestrator's block key.
-      const still = new Map<string, string[]>()
+      let still = new Map<string, string[]>()
       // Each orchestrator's workers, folded under its block (agents-fold.ts), by the block's key.
-      const folds = new Map<string, Fold>()
+      let folds = new Map<string, Fold>()
       const coordinator = pane.opened?.role === 'coordinator'
       const counts = await waitingCounts($)
       const framed = (content: unknown) => {
@@ -2959,7 +2979,19 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (tab === FOR_YOU_PANE) return other(drawCards($, e, FOR_YOU_PANE, started))
       // Only a coordinator's questions are answered from here: elsewhere they are read, as cards.
       if (asking && !coordinator) return other(drawCards($, e, ASKED_PANE, started))
-      if (coordinator) {
+      // « Sessions » drawn again for the window's move alone, at each tick of the wheel, reads nothing: readings of every
+      // session at once slow each other until the bar is seconds behind the window. The sessions are read again soon
+      // after, with whatever else asked for one of these draws. A reading older than the pane's clock leaves is no screen's.
+      if (coordinator && isMove && pane.reading && started - pane.reading.at < 2 * PANE_REFRESH_MS) {
+        ({ blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds } = pane.reading.read)
+        if ((pane.readDue ?? 0) <= started) {
+          pane.readDue = started + READ_AFTER_MOVE_MS
+          $.clock.after(READ_AFTER_MOVE_MS, () => {
+            pane.window = undefined
+            $.ui.invalidate('ui.render')
+          })
+        }
+      } else if (coordinator) {
         const store = await readStore($)
         const local = store.rows
         const remote = await readRemoteRows($)
@@ -3008,6 +3040,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           .map(entry => ({ entry: askedAsEntry(entry), reason: entry.delivery!.reason ?? 'no answer' }))
         // A replica's answer on its way to its owner's machine, until the owner acknowledges it.
         delivering = localAsked.filter(entry => entry.origin !== undefined && (entry.delivery?.state === 'pending' || entry.delivery?.state === 'sent'))
+        if (!asking) pane.reading = { at: await clockNow($), read: { blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds } }
       } else if (pane.opened?.role === 'orchestrator') {
         // Bounded like every side read: an agent list that cannot be read in
         // time draws as none, never a held render.
