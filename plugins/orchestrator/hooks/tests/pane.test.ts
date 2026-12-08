@@ -1684,6 +1684,19 @@ test('a focus the host refuses from inside the draw is asked once more after it,
   expect(fx.focused.map(f => f.key)).toEqual([`choices:${asked.id}`, `choices:${asked.id}`])
 })
 
+test('a focus that lands once the tab is drawn has the pane drawn again, the host having moved the window to the opened picker', async () => {
+  const { fx, render } = await askedPane([askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')])
+  fx.dollar.ui.focus = async (args: { requestId: string; key: string }) => { fx.focused.push(args); return fx.focused.length === 1 ? { deny: 'not drawn' } : {} }
+  fx.dollar.ui.scroll = async () => new Promise<never>(() => undefined)
+  await render()
+  fx.invalidated.length = 0
+  for (let round = 0; round < 4; round++) {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    for (const timer of fx.later.splice(0).filter(one => one.ms === 150)) timer.fn()
+  }
+  expect([fx.focused.length, fx.invalidated]).toEqual([2, ['ui.render']])
+})
+
 test('without a recommendation the picker starts on the first choice, and a new question asks the focus again', async () => {
   const first = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z', { recommended: null, why: null })
   const second = askedObject('low', 'Orch: low', '2026-10-18T10:05:00.000Z', { subject: 'tag order', recommended: 'B' })

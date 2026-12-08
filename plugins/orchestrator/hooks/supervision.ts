@@ -3161,11 +3161,13 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // is not an error.
         pane.focusedFor = focusFor
         // From inside the draw the host refuses an element not drawn yet, and a pane that kept the keys through a
-        // reload takes no autoFocus: refused, it is asked once more after the draw.
+        // reload takes no autoFocus: refused, it is asked once more after the draw. Landed then, it opens the picker and
+        // the host moves the window to it, telling the module neither: the pane is drawn again, its bar at the new top.
         const ring = () => $.ui.focus({ requestId: here, key: focus })
+        const redraw = () => $.clock.after(SCROLL_AFTER_DRAW_MS, () => $.ui.invalidate('ui.render'))
         try {
           Promise.resolve(ring()).then(done => {
-            if (fieldsOf(done)?.['deny']) $.clock.after(SCROLL_AFTER_DRAW_MS, () => void Promise.resolve().then(ring).catch(() => undefined))
+            if (fieldsOf(done)?.['deny']) $.clock.after(SCROLL_AFTER_DRAW_MS, () => void Promise.resolve().then(ring).then(again => fieldsOf(again)?.['deny'] ? undefined : redraw()).catch(() => undefined))
           }).catch(() => undefined)
         } catch {
           // A host without the call: the autoFocus mark still starts the ring.
