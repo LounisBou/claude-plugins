@@ -550,8 +550,9 @@ export function restedKey(id: string): string {
 }
 
 // The pause a session was asked for (`paused/<id>`: `{"at": ISO}`), written by its receive path when
-// the coordinator's word or its orchestrator's reaches it. Unlike the other keys it does not go with
-// the session's row: its end reads it, and the questions it holds by name read it after.
+// the coordinator's word or its orchestrator's reaches it, and by its move into a home session. Unlike
+// the other keys it does not go with the session's row: its end reads it, and the questions it holds
+// by name read it after.
 export function pausedKey(id: string): string {
   return `paused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
@@ -2108,7 +2109,7 @@ export async function hostsOf($: Host<'env' | 'fs' | 'process'>, wanted: readonl
   }
   const takes = (entry: RoundEntry, record: RegistryRecord) => entry.session !== ''
     ? record.sessionId === entry.session
-    : record.name === entry.from && (record.sessionId !== entry.movedFrom || pausedAt.has(entry.movedFrom))
+    : record.sessionId === entry.movedFrom ? pausedAt.has(entry.movedFrom) : record.name === entry.from
   const dir = `${await configDir($)}/sessions`
   const pids = new Map<string, string[]>()
   const listed: { name: string; kind: string }[] | null = await $.fs.list(dir).catch(() => null)

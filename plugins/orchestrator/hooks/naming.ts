@@ -11,8 +11,8 @@
 import { launcherOf } from '../core/orchestration.ts'
 import { answerOf, messageOf, reasonOf, type Host, type On } from './host.ts'
 import { currentSessionName, parseSessionName } from '../core/names.ts'
-import { logLine } from './module-io.ts'
-import { sessionNameOf, sessionRole } from './supervision.ts'
+import { logLine, writeAtomic } from './module-io.ts'
+import { pausedKey, sessionNameOf, sessionRole, storeOf } from './supervision.ts'
 import { typedByOperator } from './models-guard.ts'
 import { keepingOn, standingDown } from './succession-standing.ts'
 import { ownOrchestrator } from './todo.ts'
@@ -501,7 +501,7 @@ function waitOf(line: string): number | null {
   return seconds === undefined || Number(seconds) <= 0 ? null : Number(seconds)
 }
 
-async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session'>, name: string, prompt: string, onHeld: (server: string, waitS: number) => void): Promise<'moved' | 'home' | 'held' | null> {
+async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock'>, name: string, prompt: string, onHeld: (server: string, waitS: number) => void): Promise<'moved' | 'home' | 'held' | null> {
   try {
     const sessionId = await $.session.id()
     const done = await $.process.run(homeArgv($.plugin.root, sessionId, name, prompt), { timeoutMs: HOME_MOVE_MS })
@@ -512,6 +512,12 @@ async function movedHome($: Host<'plugin' | 'env' | 'process' | 'session'>, name
       const waitS = waitOf(String(done.stdout ?? '').split('\n')[1] ?? '')
       if (waitS === null) await logLine($, 'naming', 'the launcher gave no wait for the old session: a prompt typed before it ends is not held')
       else onHeld(first.slice('moved: '.length).split(/[ ,]/)[0] ?? '', waitS)
+      // Its end is a sleep window 0 wakes it from, under the same id: what it asked him stays open, as at a pause.
+      try {
+        await writeAtomic($, `${await storeOf($)}/${pausedKey(sessionId)}`, JSON.stringify({ at: new Date().toISOString() }) + '\n')
+      } catch (err) {
+        await logLine($, 'naming', `the move is not noted, an open question is withdrawn with the old session: ${reasonOf(err)}`)
+      }
       return 'moved'
     }
     if (done?.exitCode !== 0) {
