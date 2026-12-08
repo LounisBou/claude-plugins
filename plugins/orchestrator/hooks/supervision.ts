@@ -34,7 +34,7 @@ import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver
 import { drawThread, measureThread, stopThread } from './op-question-pane.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, drawCards, FOR_YOU_PANE, measureCards, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
-import { BAR_ROWS, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
+import { BAR_ROWS, clearOfBar, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
 import { drawRequests, measureRequests, stopRequests } from './requests-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
@@ -1507,8 +1507,10 @@ export type PaneMemory = {
   tab?: TabId
   // The entry whose recommended choice was last asked the focus: once per entry and per showing of its tab, never at a redraw.
   focusedFor?: string | null
-  // Another tab was just shown: its first draw brings the ring to its name, unless a picker took it.
-  turned?: boolean
+  // The tab just shown, until its first draw, which brings the ring to its name, unless its picker took it.
+  turned?: TabId | null
+  // The element the ring last landed on.
+  ring?: string | undefined
   // The clock's ticks since the pane was last drawn, and the round directory's mtime that draw
   // read: the clock redraws when the first reaches PANE_REFRESH_MS or the second moves.
   ticksSinceDraw?: number
@@ -1634,7 +1636,7 @@ async function showTab($: Host<'ui'>, pane: PaneMemory, id: string, tab: TabId):
   await $.ui.open({ id, title: paneTitle(tab) })
   // The host's `start`, which the shared type does not name.
   await $.ui.scroll({ to: 'start' as 'end', in: id })
-  pane.turned = true
+  pane.turned = tab
   $.ui.invalidate('ui.render')
 }
 
@@ -2878,7 +2880,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // with it, so that Tab from a choice never reaches it, until « Other answer » is picked again.
   // The ring landing on an element: the host moves the window to bring it into view and tells the
   // module nothing of that move, so the pane is drawn again once it has, its bar and its
-  // key line at the window's new top.
+  // key line at the window's new top. The host counts the rows those two cover as seen: the window is moved, the
+  // least and only where the element is under them, to bring it below (clearOfBar). A tab's name is in the bar.
   on('ui.focus', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
     const result = await next(e)
     if (isRecord(result) && result['deny']) return result
@@ -2886,7 +2889,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       pane.writing = null
       $.ui.invalidate('ui.render')
     }
-    if (e.element !== undefined) $.clock.after(SCROLL_AFTER_DRAW_MS, () => $.ui.invalidate('ui.render'))
+    const key = pane.ring = e.element
+    if (key !== undefined) $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
+      if (pane.ring === key && !key.startsWith('tab:')) void Promise.resolve().then(() => $.ui.scroll({ to: { key }, in: e.requestId ?? PANE_ID })).catch(() => undefined)
+      $.ui.invalidate('ui.render')
+    })
     return result
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -2928,8 +2935,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const coordinator = pane.opened?.role === 'coordinator'
       const counts = await waitingCounts($)
       const framed = (content: unknown) => {
-        if (pane.turned && !pane.focusedFor) $.clock.after(SCROLL_AFTER_DRAW_MS, () => ringTab($, here, tab))
-        pane.turned = false
+        // A draw of the tab before, still running at the press, is not the one waited for, nor its picker this tab's.
+        if (pane.turned === tab) {
+          pane.turned = null
+          if (!(asking && pane.focusedFor)) $.clock.after(SCROLL_AFTER_DRAW_MS, () => ringTab($, here, tab))
+        }
         return withBar($.ui.resolve(whole), whole, {
           shown: tab, counts, first: pane.opened ? PANE_TITLES[pane.opened.role] : tab === PANE_ID ? PANE_TITLES.coordinator : null,
           press: to => void showTab($, pane, here, to).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`)),
@@ -3011,7 +3021,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const lines = isDegradedPass(views) ? null : standstillLines(waited, agents)
         if (lines !== null) still.set(sessionId, lines)
       }
-      const el = $.ui.resolve(e)
+      let keyRows = 0
+      const el = clearOfBar($.ui.resolve(e), () => keyRows)
       const columns: number = e.props?.bodyColumns ?? 0
       // One line of the unattended reading: its label in a column of its own, its words beside it, a
       // group wrapping under its first character and one pull request cut to the line, never wrapped.
@@ -3154,6 +3165,13 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const answeringPick = answering === null ? null : (answering.choices.find(c => c.letter === answering.recommended) ?? answering.choices[0])?.letter ?? null
       const focus = answering === null || answeringPick === null ? null : picker ? `choices:${answering.id}` : `choice:${answeringPick}`
       const focusFor = answering?.id ?? null
+      // The key line, dim, at the foot: once the pane holds the keys, how to give them is no
+      // longer said.
+      const keyLine = answering === null ? null : picker
+        ? `${e.props?.isFocused ? '' : 'ctrl+x tab or a click: give the pane the keys · '}arrows: move · Enter: choose · Esc: back to the prompt`
+        : 'ctrl+x tab: give the pane the keys · arrows or Tab: move · Enter: choose · a letter: pick it · Esc: back to the prompt'
+      const pinnedRows = keyLine !== null && width > 0 ? wrapWords(keyLine, width) : []
+      keyRows = pinnedRows.length
       if (focusFor !== null && focus !== null && pane.focusedFor !== focusFor) {
         // Once per question: the ring to its first choice for a pane already holding the keys,
         // and the window to it, so a question drawn below the rows shows its choice. Never
@@ -3337,11 +3355,6 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ...notices,
       ]
       const heading: Drawn = { node: el.Text({ bold: true, children: WORDS.sessions }), rows: rowsOf(WORDS.sessions, width) }
-      // The key line, dim, at the foot: once the pane holds the keys, how to give them is no
-      // longer said.
-      const keyLine = answering === null ? null : picker
-        ? `${e.props?.isFocused ? '' : 'ctrl+x tab or a click: give the pane the keys · '}arrows: move · Enter: choose · Esc: back to the prompt`
-        : 'ctrl+x tab: give the pane the keys · arrows or Tab: move · Enter: choose · a letter: pick it · Esc: back to the prompt'
       const flow: Drawn[] = [
         ...(asking ? [{ node: el.Box({ flexDirection: 'column', children: section.map(piece => piece.node) }), rows: section.reduce((sum, piece) => sum + piece.rows, 0) }] : []),
         ...(asking ? [] : [heading, ...listed]),
@@ -3355,7 +3368,6 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const drawnKey = JSON.stringify([asking, answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], prose, [...still], [...folds], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
       pane.drawn = drawnKey
       const measured = pane.measure && pane.measure.drawn === drawnKey ? pane.measure.contentRows : null
-      const pinnedRows = keyLine !== null && width > 0 ? wrapWords(keyLine, width) : []
       const counted = width > 0 ? flow.reduce((sum, piece) => sum + piece.rows, 0) + pinnedRows.length : 0
       const taller = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
       const track = fieldDrawn ? null : taller

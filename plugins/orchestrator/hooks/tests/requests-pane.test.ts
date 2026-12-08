@@ -3,10 +3,10 @@
 // request ledger and the pull request file give it, in Paris time; nothing written but by his press on a button.
 import { expect, test } from 'claude-code/testing'
 import { CONFIRM_MS, drawRequests, measureRequests, stopRequests } from '../requests-pane.ts'
-import { PANE_ID } from '../tabs.ts'
+import { BAR_ROWS, PANE_ID } from '../tabs.ts'
 import { registerSurface } from '../todo.ts'
 import { todoItems } from '../todo-format.ts'
-import { drawScreen } from './screen.ts'
+import { coveredKeys, drawScreen } from './screen.ts'
 import { reposToRead } from '../pr-file.ts'
 import { scrollTrack } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -123,6 +123,14 @@ test('each of his requests shows the state its sources give it, the open ones fi
   ]) expect(open).toContain(said)
   expect(open).not.toContain('preuve box-2')
   for (const [path, text] of written) expect(store.get(path)).toBe(text)
+})
+
+test('every button of « Demandes », its cards unfolded, is brought into view clear of the bar', async () => {
+  const dollar = world(files())
+  ;(await drawn(dollar)).unfoldAll()
+  const tree = await drawRequests(dollar, { requestId: PANE_ID })
+  expect(buttons(tree).map(one => one.props['label'])).toContain('Abandonner')
+  expect(coveredKeys(tree as Parameters<typeof coveredKeys>[0], BAR_ROWS)).toEqual([])
 })
 
 // files(), with items added to the orchestrator's list and lines to its record.

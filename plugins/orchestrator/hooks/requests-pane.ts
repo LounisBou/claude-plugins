@@ -9,6 +9,7 @@ import { dataDir, logLine } from './module-io.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { readRequests, shortRef, type Request, type Requests, type RequestRow, type State } from './requests.ts'
 import { machineOf, scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { clearOfBar } from './tabs.ts'
 import { closeByHim } from './todo.ts'
 import { DROPPED, TODO_CONTRACT } from './todo-format.ts'
 import { messageOf, type Events, type Host, type Timer } from './host.ts'
@@ -129,7 +130,7 @@ const isAsked = (key: string, action: Action, now: number): boolean =>
   memory.asked?.key === key && memory.asked.action === action && now - memory.asked.at < CONFIRM_MS
 
 function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests, now: number): unknown {
-  const el = $.ui.resolve(e)
+  const el = clearOfBar($.ui.resolve(e))
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
   const today = paris(now)?.date
   const columns: number = e.props?.bodyColumns ?? 0

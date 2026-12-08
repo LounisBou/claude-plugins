@@ -5,12 +5,12 @@
 // session that owes it.
 import { expect, test } from 'claude-code/testing'
 import { drawThread, listedTables, measureThread, shortAnswer } from '../op-question-pane.ts'
-import { PANE_ID } from '../tabs.ts'
+import { BAR_ROWS, PANE_ID } from '../tabs.ts'
 import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, register as registerOpQuestion, turnEnded, turnStarted } from '../op-question.ts'
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
 import { logLineOf, lockRun } from './fakes.ts'
-import { drawScreen } from './screen.ts'
+import { coveredKeys, drawScreen } from './screen.ts'
 import { scrollTrack } from '../supervision.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
@@ -127,6 +127,15 @@ test('a cut answer has a button that unfolds it whole, then folds it back; a sho
   expect(buttons.map(one => one.label)).toEqual(['▾ Replier'])
   buttons[0]!.onPress()
   expect(await draw()).not.toContain('the end')
+})
+
+test('the button of a cut answer is brought into view clear of the bar', async () => {
+  const { dollar } = world(new Map([[MONTH, lines(question('oq-c-1', { status: 'answered', answer: { text: 'one\ntwo\nthree\n\nfour\nthe end', at: '2026-12-03T12:31:00.000Z', from: 'text' } }))]]))
+  const element = (type: string) => (props: object) => ({ type, props })
+  dollar.ui.resolve = (() => ({ Box: element('Box'), Text: element('Text'), Button: element('Button') })) as never
+  const tree = await drawThread(dollar, { requestId: PANE_ID }) as Parameters<typeof coveredKeys>[0]
+  expect(JSON.stringify(tree)).toContain('Déplier')
+  expect(coveredKeys(tree, BAR_ROWS)).toEqual([])
 })
 
 test('a table is a list naming its columns, at any width; a code block and a lone bar are left as they are', () => {

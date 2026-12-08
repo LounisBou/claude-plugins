@@ -15,7 +15,7 @@ export type TabId = (typeof TAB_ORDER)[number]
 export const PANE_IDS: readonly string[] = TAB_ORDER
 
 const NAMES: Readonly<Record<TabId, string>> = { supervision: 'Sessions', questions: 'Questions', 'op-questions': 'Réponses', 'for-you': 'Décisions', requests: 'Demandes' }
-const SHORT: Readonly<Record<TabId, string>> = { supervision: 'Sess.', questions: 'Quest.', 'op-questions': 'Rép.', 'for-you': 'Déc.', requests: 'Dem.' }
+const SHORT: Readonly<Partial<Record<TabId, string>>> = { questions: 'Quest.', 'op-questions': 'Rép.', 'for-you': 'Déc.', requests: 'Dem.' }
 const TITLE = 'Supervision · '
 
 export const paneTitle = (tab: TabId): string => `${TITLE}${NAMES[tab]}`
@@ -54,6 +54,18 @@ export function underBar(e: Events['ui.render']): Events['ui.render'] {
   return scroll ? { ...e, props: { ...e.props, scroll: { ...scroll, bodyRows: Math.max(1, scroll.bodyRows - BAR_ROWS) } } } : e
 }
 
+/** The elements a tab's content is drawn with. The host does not know the bar covers the window's first rows, nor
+ * `keyRows()` more under it: a Box of no width, drawn before each element that takes the ring and under its key, spans
+ * the element and those rows above it, and a scroll to the key, which takes the first drawn, brings both into view.
+ */
+export function clearOfBar(el: UiElements, keyRows = () => 0): UiElements {
+  const cleared = (draw: UiElements['Box']): UiElements['Box'] => props => el.Box({
+    flexDirection: 'column', flexShrink: 0,
+    children: [el.Box({ key: props['key'], position: 'absolute', top: -BAR_ROWS - keyRows(), bottom: 0, left: 0, width: 0, children: [] }), draw(props)],
+  })
+  return { ...el, Button: cleared(el.Button), ...(el.Select ? { Select: cleared(el.Select) } : {}), ...(el.Input ? { Input: cleared(el.Input) } : {}) }
+}
+
 export type Bar = { shown: TabId; first: string | null; counts: Partial<Record<TabId, number>>; press: (tab: TabId) => void }
 
 /** The content under its bar. `first` names the first tab, null in a session that has none; a count is
@@ -64,7 +76,8 @@ export function withBar(el: UiElements, e: Events['ui.render'], bar: Bar, conten
   const columns = e.props?.bodyColumns ?? 0
   const tabs = TAB_ORDER.filter(tab => tab !== PANE_ID || bar.first !== null)
   const labelled = (short: boolean, pad: string) => tabs.map(tab => {
-    const name = short && tab !== bar.shown ? SHORT[tab] : tab === PANE_ID ? bar.first ?? '' : NAMES[tab]
+    const whole = tab === PANE_ID ? bar.first ?? '' : NAMES[tab]
+    const name = short && tab !== bar.shown ? SHORT[tab] ?? `${whole.slice(0, 4)}.` : whole
     const count = bar.counts[tab] ? ` (${bar.counts[tab]})` : ''
     return { tab, name: `${pad}${name}`, count: `${count}${pad}`, waits: count !== '', width: name.length + count.length + 2 * pad.length }
   })

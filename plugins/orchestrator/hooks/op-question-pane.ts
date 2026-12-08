@@ -14,7 +14,7 @@ import { localMinute } from './relay.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
 import { scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
-import { PANE_ID } from './tabs.ts'
+import { clearOfBar, PANE_ID } from './tabs.ts'
 import { messageOf, type Events, type Host, type Timer } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock'>
@@ -122,7 +122,7 @@ const asker = (entry: OpQuestion): string => `${entry.name ?? `session ${entry.s
 const asked = (entry: OpQuestion): string => entry.excerpt ?? entry.words
 
 function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, now: number): unknown {
-  const el = $.ui.resolve(e)
+  const el = clearOfBar($.ui.resolve(e))
   const text = (children: string, style: object = {}) => el.Text({ ...style, children: children === '' ? ' ' : children })
   const columns: number = e.props?.bodyColumns ?? 0
   const width = columns - TRACK_COLUMNS
