@@ -6356,7 +6356,8 @@ def host_cuts(role):
 def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_file="",
                   account_connectors=False, gate_tokens=0, effort="", keep_tools=(),
                   drop_tools=(), keep_synced_skills=False, session=(), plugin_dirs=(),
-                  caller_plugins=None, reports_to="", brief="", extra_settings=None, tier=""):
+                  caller_plugins=None, reports_to="", brief="", extra_settings=None, tier="",
+                  compact_window=0):
     """The command iTerm2 runs in the new tab. It is HANDED to the app, never typed, so
     its length and its bytes stop being a hazard. No model argument at all when neither a
     tier nor an explicit identifier says which: the host's own default is the right
@@ -6406,6 +6407,11 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
         # gate and its band. Exported when asked for, and for an agent by default: absent,
         # the module's own default holds.
         parts.insert(2, "export ORCHESTRATOR_CONTEXT_GATE_TOKENS=%d" % gate_tokens)
+    if compact_window:
+        # The launch's own compaction window, given by the operator for one trial (--compact-window,
+        # his answer of 2026-12-08T20:33:53Z: a 24 h trial on Orch: TorrentMate alone). Absent, no
+        # launch sets it: the operator's own setting applies.
+        parts.insert(2, "export CLAUDE_CODE_AUTO_COMPACT_WINDOW=%d" % compact_window)
     cli = [shq(cli_path)]
     if model:
         cli += ["--model", shq(model)]
@@ -7303,7 +7309,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                            mcp_file, args.account_connectors, gate_tokens, effort,
                            args.keep_tool, args.drop_tool, args.keep_synced_skills,
                            session_words, plugin_dirs, caller_plugins, args.orchestrator,
-                           start_brief, tier=args.tier or "")
+                           start_brief, tier=args.tier or "",
+                           compact_window=int(getattr(args, "compact_window", 0) or 0))
 
     if DRY_RUN:
         print("launch=%s" % launch)

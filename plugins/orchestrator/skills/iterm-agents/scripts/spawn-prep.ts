@@ -97,6 +97,13 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     gateTokens = Number(gate)
   }
   o['gate_tokens'] = gateTokens
+  const compact = given['compact_window']
+  let compactWindow = 0
+  if (typeof compact === 'string') {
+    if (!/^[0-9]+$/.test(compact) || Number(compact) < 1) refuse(`spawn: --compact-window must be a positive integer of tokens, got '${compact}'`)
+    compactWindow = Number(compact)
+  }
+  o['compact_window'] = compactWindow
   const title = text(o, 'title')
   const [dir, model, tier, effort] = [text(o, 'dir'), text(o, 'model'), text(o, 'tier'), text(o, 'effort')]
   const [leftOf, rightOf, of, resume] = [text(o, 'left_of'), text(o, 'right_of'), text(o, 'of'), text(o, 'resume')]

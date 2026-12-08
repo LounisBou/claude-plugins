@@ -25,6 +25,11 @@ describe('the launcher argument set', () => {
     assert.equal(request.options['trust'], true)
     assert.equal(request.options['mode'], 'auto')
     assert.equal(request.options['gate_tokens'], null)
+    assert.equal(request.options['compact_window'], null)
+  })
+
+  it('reads --compact-window as a value, absent by default', () => {
+    assert.equal(parseLauncherArgs('spawn', ['--dir', '/w', '--compact-window', '300000']).options['compact_window'], '300000')
   })
 
   it('takes a unique prefix for its flag, and refuses an ambiguous one', () => {
