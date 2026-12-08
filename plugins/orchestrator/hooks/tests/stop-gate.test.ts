@@ -701,6 +701,24 @@ const WAITS_ON_ASKED: DeclaredWait = { kind: 'operator', blocks: 'the mode', ask
 const STANDING: DeclaredWait[] = [WAITS_ON_ASKED, { kind: 'operator', blocks: 'acme/app#1', asked: [] }, { kind: 'done', blocks: '' }, { kind: 'deferred', blocks: '2 items' }]
 const ASKED_ROUND = { 'q-a1b2c3-1.json': ASKED_HERE }
 
+// Seen 2026-12-08: a reload emptied the module's memory under an orchestrator whose question was open, and the end of the
+// next turn was refused, the wait to declare again.
+test('a reload under a session at rest on its open question keeps its wait: the next turn end passes', async () => {
+  const end = async (waiting: string | null, round: Record<string, string> = ASKED_ROUND) => {
+    const declarations = new Declarations()
+    const stored = JSON.stringify({ name: 'Orch: belt', pid: null, waiting, blocks: 'the mode', waiting_since: '2026-11-14T10:00:00Z' })
+    const { dollar } = fakeDollar({ launchName: 'Orch: belt', round, files: { [`${STATE}/store/waits/a1b2c3`]: stored } })
+    await hookOf(capture<World>(on => registerWait(on, declarations)), 'session.start', {}).handler(dollar, {} as never, async x => x)
+    expect(declarations.current()).toBeNull()
+    await waitHears(declarations).start('[module] acme/app#1 merged.')
+    return (await endTurn(mounted(declarations).handlers, dollar)).block
+  }
+  expect(await end('operator')).toBeUndefined()
+  // No question open any more, or no wait of the operator's at the reload: nothing to take back.
+  expect(await end('operator', {})).toBe(NOTHING_WAKES)
+  expect(await end(null)).toBe(NOTHING_WAKES)
+})
+
 test('in a turn the round wake opened, the last declared wait still stands: the stop passes, and the wait is that turn\'s own', async () => {
   for (const launchName of RESTING) {
     for (const wait of STANDING) {

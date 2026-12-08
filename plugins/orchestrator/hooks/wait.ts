@@ -32,6 +32,7 @@ import { isAskedAgainInTurn, isAskedInTurn, readAsked } from './question.ts'
 import { PLUGIN } from './audit-events.ts'
 import { HELD_DELIVERY } from './relay.ts'
 import { typedByOperator } from './models-guard.ts'
+import { parseWaitRecord, storeOf, waitKey } from './supervision.ts'
 
 // The nouns the declaration holds.
 type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'settings'>
@@ -112,6 +113,11 @@ export class Declarations {
     this.declared = { wait, turn: this.turn }
     this.last = wait
     this.words = null
+  }
+
+  // The wait the session still rests on, after a reload emptied this memory: no turn's own until its end keeps it.
+  restore(wait: DeclaredWait): void {
+    this.last ??= wait
   }
 
   // A wake that brings the session nothing new is about to be submitted: the turn it opens keeps the last wait.
@@ -287,6 +293,14 @@ export async function startRetrospective($: Held): Promise<void> {
   }
 }
 
+// A reload under a session at rest on its open questions: its operator wait is taken back from the store.
+async function restoreWait($: Held, declarations: Declarations): Promise<void> {
+  const wait = parseWaitRecord(String(await $.fs.read(`${await storeOf($)}/${waitKey(await $.session.id())}`).catch(() => '')))
+  if (wait?.waiting !== 'operator') return
+  const asked = (await openAsked($)).map(question => question.id)
+  if (asked.length > 0) declarations.restore({ kind: 'operator', blocks: wait.blocks ?? '', asked })
+}
+
 // Mounted before the supervision: a chain answers in registration order, so the turn's end reads
 // the answer this module hands on.
 export function register(on: On<Held>, declarations: Declarations = DECLARATIONS): void {
@@ -315,6 +329,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // A start never fails on the tool: the last line still declares the wait.
       await logLine($, 'wait', `${WAIT_TOOL} not registered: ${messageOf(err)}`)
     }
+    await restoreWait($, declarations).catch((err: unknown) => logLine($, 'wait', `the wait not taken back: ${messageOf(err)}`))
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'wait', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
