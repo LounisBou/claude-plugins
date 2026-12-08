@@ -13,7 +13,7 @@ export const TAB_ORDER = ['supervision', 'questions', 'op-questions', 'for-you',
 
 export const counted = (name: string, count = 0): string => `${name}${count > 0 ? ` (${count})` : ''}`
 
-export const tabTitle = (name: string, count = 0): string => `╭${counted(name, count)}╮`
+export const tabTitle = (name: string, count = 0): string => `╭ ${counted(name, count)} ╮`
 
 // A tab opened and closed at once, only to hear whether the host draws one opened now.
 const PROBE = 'tab-probe'
