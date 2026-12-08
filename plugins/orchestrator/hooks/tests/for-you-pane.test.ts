@@ -3,8 +3,10 @@
 // tab to act in, and nothing that waits on nobody.
 import { expect, test } from 'claude-code/testing'
 import { ASKED_PANE, FOR_YOU_PANE, drawCards, register as registerPane, showForYou } from '../for-you-pane.ts'
+import { cutWords, dialogLine, dialogTarget, TARGET_ROOM } from '../permission-wait.ts'
 import { addTodo, deferTodo, parseWait, waitTodo, type TodoWait } from '../todo-format.ts'
 import { drawScreen } from './screen.ts'
+import { scrollTrack } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
@@ -121,7 +123,7 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
   const screen = await drawn(dollar)
   const questions = drawScreen(await drawCards(dollar, { requestId: ASKED_PANE }, ASKED_PANE, Number(await dollar.clock.now())) as Parameters<typeof drawScreen>[0], 120).join('\n')
   for (const said of [
-    'Autorisations (2)', 'Bash rm -r build', '38 min', 'onglet Agent: parser', 'AskUserQuestion', '2 h 05', 'onglet Orch: far · box-2',
+    'Autorisations (2)', 'Bash rm -r build', '38 min', 'onglet Agent: parser', 'question posée dans l’onglet', '2 h 05', 'onglet Orch: far · box-2',
     'Fusions à valider (2)', 'api#7 · Ready', '50 min', 'api#11 · his look at the migration', 'bloque : the release, on api#11',
     'Essais demandés (1)', 'try the export', 'bloque : why try the export', '(2 j)', 'onglet Audit: billing',
     'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'non portés jusqu’ici : box-2',
@@ -135,4 +137,48 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
   for (let i = 0; i < 100 && panes.get(FOR_YOU_PANE) === '╭Décisions╮'; i++) await new Promise(done => setTimeout(done, 5))
   expect(panes.get(FOR_YOU_PANE)).toBe('╭Décisions (5)╮')
   for (const [path, text] of written) expect(files.get(path)).toBe(text)
+})
+
+test('a question dialog is titled « question posée dans l’onglet », with the question\'s first line cut to its room, or the title alone', async () => {
+  const target = dialogTarget({ questions: [{ question: `Which export ${'format '.repeat(30)}\nand a second line` }] })
+  expect(target).toContain('Which export format')
+  expect(target).not.toContain('second line')
+  expect(dialogLine('Orch: billing', { id: null, tool: 'AskUserQuestion', agent: undefined, input: '', target, reason: null }, null)).toContain(`AskUserQuestion ${cutWords(target, TARGET_ROOM)};`)
+  expect(dialogTarget({ questions: [{}] })).toBe('')
+  const wait = (name: string, line: string) => JSON.stringify({ name, pid: null, waiting: 'operator', blocks: `permission dialog: AskUserQuestion${line}`, waiting_since: iso(3) })
+  const files = new Map<string, string>([
+    [`${ROOT}/store/sessions/s-orch`, row('Orch: billing', 'orchestrator')],
+    [`${ROOT}/store/waits/s-orch`, wait('Orch: billing', ' Which export format?')],
+    [`${ROOT}/store/sessions/s-work`, row('Agent: parser', 'worker')],
+    [`${ROOT}/store/waits/s-work`, wait('Agent: parser', '')],
+  ])
+  const screen = await drawn(world(files, '').dollar)
+  expect(screen.split('question posée dans l’onglet').length).toBe(3)
+  expect(screen).toContain('Which export format?')
+  expect(screen).not.toContain('AskUserQuestion')
+})
+
+test('« Décisions » taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the host\'s own count', async () => {
+  const files = new Map<string, string>(Array.from({ length: 6 }, (_, n) => [
+    [`${ROOT}/store/sessions/s-${n}`, row(`Agent: ${n}`, 'worker')],
+    [`${ROOT}/store/waits/s-${n}`, JSON.stringify({ name: `Agent: ${n}`, pid: null, waiting: 'operator', blocks: `permission dialog: Bash echo ${n}`, waiting_since: iso(3) })],
+  ] as [string, string][]).flat())
+  const { dollar } = world(files, '')
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const next = async (x: unknown) => x
+  // The thumb of the track drawn at the window's own rows, null with no track.
+  type Tree = { type: string; props: Record<string, unknown> }
+  const thumb = (tree: Tree): boolean[] | null => {
+    const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
+    return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
+  }
+  const render = async (bodyRows: number) => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: FOR_YOU_PANE })
+    .handler(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 30, scroll: { offset: 0, bodyRows } } } as never, next as Next<Events['ui.render']>) as Tree
+  expect(thumb(await render(200))).toBe(null)
+  const tree = await render(10)
+  expect(tree.props['paddingRight']).toBe(2)
+  expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 30).length))
+  await hookOf(hooks, 'ui.scroll', { component: 'Pane', requestId: FOR_YOU_PANE })
+    .handler(dollar, { requestId: FOR_YOU_PANE, contentRows: 400 } as never, next as Next<Events['ui.scroll']>)
+  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
 })

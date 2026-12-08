@@ -9,6 +9,8 @@ import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, register as regist
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
 import { logLineOf, lockRun } from './fakes.ts'
+import { drawScreen } from './screen.ts'
+import { scrollTrack } from '../supervision.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
 
@@ -270,4 +272,39 @@ test('the nudge is armed at session start, and a session of the asked one\'s nam
   await fire(asked + 2 * OPQ_NUDGE_AFTER_MS)
   expect(submitted).toHaveLength(1)
   expect(submitted[0]).toContain('oq-n-1')
+})
+
+test('« Réponses » taller than the pane has a scroll track, sized by the rows drawn, then by the host\'s own count, and is drawn again once brought to its end', async () => {
+  const files = new Map<string, string>([[MONTH, lines(
+    ...Array.from({ length: 4 }, (_, n) => question(`oq-${n}`, { status: 'answered', answer: { text: `answer ${'and its many words '.repeat(20)}`, at: '2026-12-03T12:31:00.000Z', from: 'text' } })),
+    question('oq-open'),
+  )]])
+  const { dollar } = world(files)
+  const element = (type: string) => (props: object) => ({ type, props })
+  dollar.ui.resolve = (() => ({ Box: element('Box'), Text: element('Text'), Button: element('Button') })) as never
+  const later: (() => void)[] = []
+  const invalidated: string[] = []
+  dollar.clock.after = ((_ms: number, run: () => void) => { later.push(run); return {} }) as never
+  dollar.ui.invalidate = ((what: string) => { invalidated.push(what) }) as never
+  const hooks = capture(registerPane as (on: On<World>) => void)
+  const next = async (x: unknown) => x
+  // The thumb of the track drawn at the window's own rows, null with no track.
+  type Tree = { type: string; props: Record<string, unknown> }
+  const thumb = (tree: Tree): boolean[] | null => {
+    const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
+    return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
+  }
+  const render = async (bodyRows: number) => await hookOf(hooks, 'ui.render', { component: 'Pane', requestId: QUESTIONS_PANE })
+    .handler(dollar, { requestId: QUESTIONS_PANE, props: { bodyColumns: 40, scroll: { offset: 0, bodyRows } } } as never, next as Next<Events['ui.render']>) as Tree
+  expect(thumb(await render(200))).toBe(null)
+  const tree = await render(10)
+  expect(tree.props['paddingRight']).toBe(2)
+  expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 40).length))
+  await hookOf(hooks, 'ui.scroll', { component: 'Pane', requestId: QUESTIONS_PANE })
+    .handler(dollar, { requestId: QUESTIONS_PANE, contentRows: 400 } as never, next as Next<Events['ui.scroll']>)
+  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
+  // The host draws nothing after a plugin's own move: the track would stay above the window.
+  for (const run of later) run()
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+  expect(invalidated).toContain('ui.render')
 })

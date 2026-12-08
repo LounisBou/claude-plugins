@@ -898,7 +898,7 @@ test('a pane he closed, by the command, the tool or his ✕, stays closed throug
   const closers: [string, (fx: Fx) => Promise<unknown>][] = [
     ['the command', fx => handlers['command.run'](fx.dollar, supervisionRun)],
     ['the tool', fx => handlers['tool.call'](fx.dollar, toolCall('close'))],
-    ['his ✕', async fx => { await fx.dollar.ui.close({ id: 'supervision' }); return handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x) }],
+    ['his ✕', async fx => { await fx.dollar.ui.close({ id: 'questions' }); await fx.dollar.ui.close({ id: 'supervision' }); return handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x) }],
   ]
   for (const [, close] of closers) {
     const fx = coordinatorSession()
@@ -1675,6 +1675,20 @@ test('the first draw of a question requests the focus on its picker and brings i
   expect(picker(tree).props.autoFocus).toBe(true)
 })
 
+// A pane that kept the keys through a reload takes no autoFocus: only this call puts the ring back on the picker.
+test('a focus the host refuses from inside the draw is asked once more after it, and no more when refused again', async () => {
+  const asked = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
+  const { fx, render } = await askedPane([asked])
+  fx.dollar.ui.focus = async (args: { requestId: string; key: string }) => { fx.focused.push(args); return { deny: 'no element of its own is drawn under that key' } }
+  await render()
+  for (let round = 0; round < 3; round++) {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    for (const timer of fx.later.splice(0)) timer.fn()
+  }
+  await render()
+  expect(fx.focused.map(f => f.key)).toEqual([`choices:${asked.id}`, `choices:${asked.id}`])
+})
+
 test('without a recommendation the picker starts on the first choice, and a new question asks the focus again', async () => {
   const first = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z', { recommended: null, why: null })
   const second = askedObject('low', 'Orch: low', '2026-10-18T10:05:00.000Z', { subject: 'tag order', recommended: 'B' })
@@ -1749,6 +1763,7 @@ test('the coordinator\'s pane, once open, is recorded for coordinator.sh round, 
   expect(fx.files.has(PANE_FILE)).toBe(false)
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect(fx.files.has(PANE_FILE)).toBe(true)
+  await fx.dollar.ui.close({ id: 'questions' })
   await handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x)
   expect(fx.files.has(PANE_FILE)).toBe(false)
   await handlers['command.run'](fx.dollar, supervisionRun)
@@ -2478,6 +2493,59 @@ test('his ✕ on « Questions » leaves no tab to answer in: the record goes, an
   expect(fx.files.has(PANE_FILE)).toBe(false)
   await turn(fx.dollar, { turnId: 't' }, passed)
   expect(fx.files.has(PANE_FILE)).toBe(false)
+})
+
+test('his ✕ on « Sessions » alone leaves « Questions » to answer in: the record holds and nothing is pushed, a reload takes the tab back, and its own ✕ brings the due question once', async () => {
+  // One module life: every hook of it from one registration.
+  const loaded = () => {
+    const hooks = capture(registerSupervision)
+    return (event: string, id?: string) => callOf(hooks.find(hook => hook.event === event && (id === undefined || fieldsOf(hook.matcher)?.['id'] === id))!)
+  }
+  let hook = loaded()
+  const fx = coordinatorSession()
+  const waiting = entry('Orch: a', minutesAgo(1), { session: 'sa' })
+  fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(askedOf(waiting)) + '\n')
+  fx.files.set(`${SESSIONS}/${waiting.session}`, JSON.stringify(row({ role: 'orchestrator', name: waiting.from })) + '\n')
+  const tick = async () => { await fx.later.filter(t => t.ms === 30000).at(-1)!.fn() }
+  const his = async (id: string) => {
+    await fx.dollar.ui.close({ id })
+    await hook('ui.close', id)(fx.dollar, { id, origin: { kind: 'person' } }, passed)
+  }
+  await hook('command.run')(fx.dollar, supervisionRun)
+  await hook('turn.complete')(fx.dollar, firstTurn, passed)
+  await his('supervision')
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  await hook('turn.start')(fx.dollar, { turnId: 't' }, passed)
+  await tick()
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  expect(fx.submitted).toEqual([])
+  hook = loaded()
+  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, passed)
+  expect(JSON.stringify(await hook('ui.render')(fx.dollar, askedEvent, passed))).toContain(`choices:${waiting.id}`)
+  await his('questions')
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+  await hook('turn.complete')(fx.dollar, firstTurn, passed)
+  await tick()
+  await tick()
+  expect(fx.submitted.length).toBe(1)
+})
+
+test('a kept pane waiting undrawn on a narrow terminal is shown by /supervision with its whole set of tabs, and closed by the next one', async () => {
+  const fx = coordinatorSession()
+  fx.files.set(KEPT_OPEN, 'open\n')
+  const host = titledHost(fx)
+  host.narrow = true
+  const { handlers } = mounted(registerSupervision)
+  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, passed)
+  expect(host.undrawn.size).toBe(5)
+  // His command: the host draws what it opens, at any width.
+  host.narrow = false
+  expect(JSON.stringify(await handlers['command.run'](fx.dollar, supervisionRun))).toContain('Supervision pane opened')
+  expect([...fx.tabs]).toEqual(['supervision', 'questions', 'op-questions', 'for-you', 'requests'])
+  expect(host.undrawn.size).toBe(0)
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  expect(await handlers['command.run'](fx.dollar, supervisionRun)).toEqual({ text: 'Supervision pane closed.' })
+  expect([...fx.tabs]).toEqual([])
 })
 
 // A `--resume` with no prompt takes no turn: the pane its role left open is put back at the start.

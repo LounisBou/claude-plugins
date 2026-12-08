@@ -1607,13 +1607,13 @@ async function paneShown($: Host<'ui'>): Promise<boolean> {
   return panes.some(open => open.id === PANE_ID)
 }
 
-// The one rule of a coordinator's record: it holds the round's questions back from the tab only while
-// the pane is there and the tab with its picker is drawn — « Questions », or « Sessions » in the set of
-// the release before (tabs.ts).
+// The one rule of a coordinator's record: it holds the round's questions back from the tab while, and
+// only while, the tab with its picker is drawn — « Questions », or « Sessions » in the set of the
+// release before (tabs.ts).
 async function pickerDrawn($: Host<'ui'>): Promise<boolean> {
   const panes = await $.ui.panes()
   const picker = isOldSet(panes) ? PANE_ID : ASKED_PANE
-  return panes.some(open => open.id === PANE_ID) && panes.some(open => open.id === picker && open.isPlaced !== false)
+  return panes.some(open => open.id === picker && open.isPlaced !== false)
 }
 
 async function closeShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, name: string): Promise<void> {
@@ -1662,7 +1662,11 @@ async function restorePane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
   pane.restored = true
   const role = roleOf(name)
   if (role !== 'coordinator' && role !== 'orchestrator') return
-  if (!(await $.fs.exists(paneStatePath(await dataDir($), name)))) return
+  if (!(await $.fs.exists(paneStatePath(await dataDir($), name)))) {
+    // His ✕ on « Sessions » alone leaves « Questions » to answer in: taken back, or it draws cards with no picker.
+    if (role === 'coordinator' && await pickerDrawn($)) pane.opened = { role, tty, name, pid }
+    return
+  }
   if (await paneShown($)) await takeShownPane($, pane, role, tty, pid, name)
   else await openPane($, pane, role, tty, pid, name)
 }
@@ -2788,10 +2792,12 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (placed && placed.isPlaced === false) return { text: `Questions pane opened, not drawn yet: ${placed.reason}.` }
       return { text: `Questions pane opened; type /${SUPERVISION_COMMAND} again to close it.` }
     }
-    // A toggle: the same command closes what it opened.
-    if (await paneShown($)) {
+    // A toggle: the same command closes what it opened. A kept pane waiting undrawn (opened unasked on a narrow
+    // terminal) is on no screen: closed, then opened again by his word, which the host draws at any width.
+    const there = (await $.ui.panes()).find(open => open.id === PANE_ID)
+    if (there) {
       await closeShown($, pane, name)
-      return { text: 'Supervision pane closed.' }
+      if (there.isPlaced !== false) return { text: 'Supervision pane closed.' }
     }
     await openPane($, pane, role, tty, pid, name)
     return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions, Demandes; type /${SUPERVISION_COMMAND} again to close them.` }
@@ -2839,12 +2845,16 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   })
 
   // The pane closed, by its ✕ or its key or by the module or the host: its clock stops with it and
-  // its record goes. His ✕ is his word and the role keeps it closed; the close the host makes when
-  // a session ends is not, and leaves the role's state for the successor.
+  // its record goes, unless his ✕ leaves « Questions » drawn with the picker. His ✕ is his word and
+  // the role keeps it closed; the close the host makes when a session ends is not, and leaves the
+  // role's state for the successor.
   on('ui.close', { id: PANE_ID }, async ($, e, next) => {
     stopTicker()
-    await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
-    if (fieldsOf(fieldsOf(e)?.['origin'])?.['kind'] === 'person') {
+    const byHim = fieldsOf(fieldsOf(e)?.['origin'])?.['kind'] === 'person'
+    const panes = byHim ? await $.ui.panes() : []
+    const answersStay = !isOldSet(panes) && panes.some(open => open.id === ASKED_PANE && open.isPlaced !== false)
+    if (!answersStay) await recordPaneClosed($).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`))
+    if (byHim) {
       const name = pane.opened?.name ?? (await walkWithinBound($, await $.session.id())).name
       if (name !== null) await keepPaneState($, name, false)
     }
@@ -3139,8 +3149,13 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // awaited, so the draw never waits on itself, and a refusal (the pane holds no keys yet)
         // is not an error.
         focusedFor = focusFor
+        // From inside the draw the host refuses an element not drawn yet, and a pane that kept the keys through a
+        // reload takes no autoFocus: refused, it is asked once more after the draw.
+        const ring = () => $.ui.focus({ requestId: here, key: focus })
         try {
-          Promise.resolve($.ui.focus({ requestId: here, key: focus })).catch(() => undefined)
+          Promise.resolve(ring()).then(done => {
+            if (fieldsOf(done)?.['deny']) $.clock.after(SCROLL_AFTER_DRAW_MS, () => void Promise.resolve().then(ring).catch(() => undefined))
+          }).catch(() => undefined)
         } catch {
           // A host without the call: the autoFocus mark still starts the ring.
         }
