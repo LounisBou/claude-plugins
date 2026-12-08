@@ -397,7 +397,7 @@ test('one absent from the file is read once, then no more', async () => {
   expect(held(file(), 'acme/app')).toContainEqual([20, 'MERGED'])
 })
 
-test('a number or a repository the forge says does not exist is asked once', async () => {
+test('a number or a repository the forge says does not exist is not asked again within the hour', async () => {
   const { dollar, files, calls, file } = world()
   asks(files, 'acme/app#99', 'acme/gone#1')
   const run = dollar.process.run
@@ -413,4 +413,40 @@ test('a number or a repository the forge says does not exist is asked once', asy
   expect(calls.at(-1)?.at(-1)).not.toContain('name:"gone"')
   expect(file()?.prs.find(p => p.repo === 'acme/app' && p.pr === 99)?.state).toBe('CLOSED')
   expect(held(file(), 'acme/gone')).toEqual([[1, 'CLOSED']])
+})
+
+// An open request alone names acme/priv#5, which the forge answers as `answers.now` says; `at` refreshes that long after NOW and reads its state in the file.
+function priv() {
+  const { dollar, files, file } = world()
+  files.set(RECORD, '')
+  files.set(LIB_RECORD, '')
+  asks(files, 'acme/priv#5')
+  const answers: { now: 'OPEN' | 'CLOSED' | 'NOT_FOUND' } = { now: 'OPEN' }
+  const run = dollar.process.run
+  dollar.process.run = async (argv, init) => prQueryRun(argv, () => (answers.now === 'NOT_FOUND' ? undefined : answers.now === 'OPEN' ? '[{"number":5}]' : '[]'), { 'acme/priv': { 5: 'CLOSED' } }, ['acme/priv']) ?? run(argv, init)
+  const at = async (later: number) => {
+    await refreshPrFile(dollar, NOW + later)
+    return file()?.prs.find(p => p.pr === 5)?.state
+  }
+  return { answers, at }
+}
+const HOUR = 60 * 60 * 1000
+
+test('an open one answered NOT_FOUND once is held closed until the next hour, then read open again', async () => {
+  const { answers, at } = priv()
+  const seen = [await at(0)]
+  answers.now = 'NOT_FOUND'
+  seen.push(await at(PR_FILE_INTERVAL_MS))
+  answers.now = 'OPEN'
+  for (const later of [2 * PR_FILE_INTERVAL_MS, 3 * PR_FILE_INTERVAL_MS, HOUR - PR_FILE_INTERVAL_MS, HOUR]) seen.push(await at(later))
+  expect(seen).toEqual(['OPEN', 'CLOSED', 'CLOSED', 'CLOSED', 'CLOSED', 'OPEN'])
+})
+
+test('a closed one reopened is seen again at the next hour', async () => {
+  const { answers, at } = priv()
+  answers.now = 'CLOSED'
+  const seen = [await at(0)]
+  answers.now = 'OPEN'
+  seen.push(await at(PR_FILE_INTERVAL_MS), await at(HOUR))
+  expect(seen).toEqual(['CLOSED', 'CLOSED', 'OPEN'])
 })

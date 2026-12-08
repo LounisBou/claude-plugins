@@ -29,6 +29,7 @@ export const PR_FILE_CALL_MS = 15_000
 export const OPEN_PAGE = 100
 export const ENDED_PAGE = 50
 const LABELS_PAGE = 10
+const HOUR_MS = 60 * 60 * 1000
 /** The change log's last lines kept. */
 export const LOG_KEPT = 500
 
@@ -219,13 +220,16 @@ export async function askedPrs($: Held, state: string): Promise<Map<string, { re
 
 /**
  * The repositories to read: those the records name, with their numbers, those of his open requests' pull requests the
- * file (`before`) does not hold ended (an ended one no longer moves: read once, then kept), and those the sweep wants.
+ * file (`before`) does not hold settled, and those the sweep wants. Only a merged one is final: read once, then kept.
+ * A closed one may be reopened, or have been answered NOT_FOUND for a moment (a repository the token does not see):
+ * it is asked again at the first refresh whose UTC hour differs from the one the file was last read in.
  */
 export async function reposToRead($: Held, state: string, now: number, before?: PrFile, asked?: ReadonlyMap<string, { repo: string; pr: number }>): Promise<Map<string, number[]>> {
   const tracked = await trackedPrs($, state)
-  const ended = new Set((before?.prs ?? []).filter(pr => pr.state !== 'OPEN').map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
+  const isSameHour = Math.floor(now / HOUR_MS) === Math.floor(Date.parse(before?.at ?? '') / HOUR_MS)
+  const settled = new Set((before?.prs ?? []).filter(pr => pr.state === 'MERGED' || (pr.state === 'CLOSED' && isSameHour)).map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
   for (const [key, { repo, pr }] of asked ?? await askedPrs($, state)) {
-    if (ended.has(key)) continue
+    if (settled.has(key)) continue
     const named = [...tracked.keys()].find(known => known.toLowerCase() === repo.toLowerCase()) ?? repo
     const numbers = tracked.get(named) ?? []
     if (!numbers.includes(pr)) numbers.push(pr)
