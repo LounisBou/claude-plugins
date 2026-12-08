@@ -332,6 +332,7 @@ ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
 # internal and undocumented, the second too: a probe proves each on the host version that
 # ships with a change to this list, and a launcher test keeps the keys passed.
 TOTAL_TOKENS_ENV = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
+COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 SILENT_TURN_ENV = "CLAUDE_CODE_SILENT_TURN_REMINDER"
 # The gate an agent runs under, below the 300 thousand default of an orchestrator. The host's
 # compaction window is the operator's to set in his own settings, never the launcher's.
@@ -6407,11 +6408,6 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
         # gate and its band. Exported when asked for, and for an agent by default: absent,
         # the module's own default holds.
         parts.insert(2, "export ORCHESTRATOR_CONTEXT_GATE_TOKENS=%d" % gate_tokens)
-    if compact_window:
-        # The launch's own compaction window, given by the operator for one trial (--compact-window,
-        # his answer of 2026-12-08T20:33:53Z: a 24 h trial on Orch: TorrentMate alone). Absent, no
-        # launch sets it: the operator's own setting applies.
-        parts.insert(2, "export CLAUDE_CODE_AUTO_COMPACT_WINDOW=%d" % compact_window)
     cli = [shq(cli_path)]
     if model:
         cli += ["--model", shq(model)]
@@ -6472,6 +6468,11 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     if plugins:
         settings["enabledPlugins"] = dict(plugins, **settings.get("enabledPlugins", {}))
     settings.update(host_cuts(title_role(title)))
+    if compact_window:
+        # The launch's own compaction window, for one trial (--compact-window; the operator's answer of
+        # 2026-12-08T20:33:53Z). It rides in the launch's --settings env: a shell export loses to the
+        # operator's settings.json env in this version of the host. Absent, no launch sets it.
+        settings["env"][COMPACT_WINDOW_ENV] = str(compact_window)
     cli += ["--settings", shq(json.dumps(settings, separators=(",", ":")))]
     # The prompt goes BEFORE the options that follow it, and --name is the LAST of them or
     # next to last. `ps` shows a command line with the shell's quoting gone, so whatever

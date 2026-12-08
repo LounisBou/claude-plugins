@@ -16170,10 +16170,10 @@ check "an agent's settings cut the synced skills, the pr-review plugins, the rec
   "$(leanl --title 'Agent: x' | leansettings)"
 check "an agent's settings carry no compaction window, and no switch for the 1M window" "0|0" \
   "$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'DISABLE_1M_CONTEXT')"
-# --compact-window is the one way a launch sets the window: its launch exports the variable at
-# the given tokens, and a launch without it exports none (the default checks above).
-check "a launch given --compact-window exports that window, and only that one" "1|0" \
-  "$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000')|$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'AUTO_COMPACT_WINDOW=533000')"
+# --compact-window is the one way a launch sets the window: it rides in the launch's --settings
+# env at the given tokens, and no shell export is made (the default checks above).
+check "a launch given --compact-window carries that window in its --settings env, and exports no shell variable" "1|0" \
+  "$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"')|$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW')"
 check "no role's settings carry a compaction window: the host's own setting applies" "0|0|0|0|0" \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c 'AUTO_COMPACT_WINDOW')|$(succ "$PSTAB" --successor | grep -c 'AUTO_COMPACT_WINDOW')|$(audl --auditor --title 'Audit: tm' | grep -c 'AUTO_COMPACT_WINDOW')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')"
 check "no role exports a percentage gate: the gate is a token count" "0|0|0|0|0" \
