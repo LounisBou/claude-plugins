@@ -21,7 +21,7 @@ import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
 import { askOfDialog, stableJson } from '../core/permission-ask.ts'
 import { refuseRemoval } from './removal-refusal.ts'
-import { fieldsOf, messageOf, type Caught, type Events, type Host, type On } from './host.ts'
+import { dialogOf, fieldsOf, messageOf, type Caught, type Events, type Host, type On } from './host.ts'
 
 // The bound on the relay of one line: the session's row, its orchestrator found, the send.
 export const PERMISSION_BOUND_MS = 5000
@@ -51,11 +51,11 @@ export function newDialogMemory(): DialogMemory {
 const textOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
 
 // What the call's arguments name plainly, on one line: a path, a command line, a URL, a skill, a
-// pattern; '' when they name none.
+// pattern, or the first line of a question dialog's first question; '' when they name none.
 export function dialogTarget(input: unknown): string {
   const args = fieldsOf(input) ?? {}
   const named = ['file_path', 'notebook_path', 'path', 'command', 'url', 'skill', 'pattern'].map(key => textOf(args[key])).find(value => value !== null)
-  return named ? named.replace(/\s+/g, ' ').trim() : ''
+  return (named ?? dialogOf(args).question.trim().split('\n')[0]!).replace(/\s+/g, ' ').trim()
 }
 
 // An http(s) URL's origin, which carries no credentials; null for anything else.

@@ -55,6 +55,8 @@ const tabIn = (id: Tab, old: boolean) => (old && id === FOR_YOU_PANE ? OLD_FOR_Y
 export type Waiting = {
   kind: (typeof KINDS)[number]['kind']
   what: string
+  /** A question dialog's question, under its title. */
+  detail?: string
   /** A pull request's address: `what` then starts with its name, the link's text. */
   link?: { href: string; text: string }
   blocks: string | null
@@ -91,7 +93,10 @@ export async function readWaiting($: Held): Promise<ForYou> {
       const at = { tab: row.name ?? 'sans nom', machine: row.machine ?? null }
       if (row.machine) machines.set(row.machine.toLowerCase(), row.machine)
       const dialog = row.waiting === 'operator' && row.blocks?.startsWith(DIALOG_BLOCKS) ? row.blocks.slice(DIALOG_BLOCKS.length) : null
-      if (dialog !== null) entries.push({ kind: 'dialog', what: dialog, blocks: null, since: row.waiting_since ?? null, ...at })
+      // A question dialog names its question, not a call (permission-wait.ts): titled as what it is, never by its tool.
+      const question = /^AskUserQuestion(?: (.*))?$/.exec(dialog ?? '')
+      const title = question ? { what: 'question posée dans l’onglet', ...(question[1] ? { detail: question[1] } : {}) } : { what: dialog ?? '' }
+      if (dialog !== null) entries.push({ kind: 'dialog', ...title, blocks: null, since: row.waiting_since ?? null, ...at })
       for (const one of row.prose ?? []) entries.push({ kind: 'question', what: one.text, blocks: null, since: one.at, ...at })
       // The wait he declared on, when it is neither a dialog nor the module's own listing of the pull requests.
       const declared = row.waiting === 'operator' && dialog === null && !row.blocks?.startsWith(WAITS_HEAD) ? row.blocks ?? '' : ''
@@ -171,6 +176,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], id: Tab, old: bo
       paddingX: 1,
       children: [
         what,
+        ...(entry.detail ? [cut(entry.detail)] : []),
         ...(entry.blocks ? [cut(`bloque : ${entry.blocks}`)] : []),
         text(`${since} · onglet ${entry.tab}${entry.machine ? ` · ${entry.machine}` : ''}`, { dimColor: true }),
       ],
