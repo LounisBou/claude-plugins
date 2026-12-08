@@ -1087,6 +1087,12 @@ test('a Ready note holds nothing for a waiting line whose pull request carries R
   assert.equal(readyNote('Agent: p17', lines, () => false, () => 'a'.repeat(40)), 'Ready (acme/app#17): the module closes it once done')
 })
 
+test('a pull request with several lines is named once among those an agent still holds', () => {
+  const line = (repo: string, pr: number) => ({ v: 1, ledger: 'pr', repo, pr, status: 'working', agent: 'Agent: p17', since: '2026-11-14T09:00:00Z', updated: '2026-11-14T09:30:00Z' } as const)
+  const ready = (repo: string): string | undefined => repo === 'acme/app' ? 'a'.repeat(40) : undefined
+  assert.equal(readyNote('Agent: p17', [line('acme/app', 17), line('acme/lib', 21), line('acme/lib', 21)], () => false, ready), 'Ready acme/app#17, still holds acme/lib#21: tell it')
+})
+
 // ----- the predecessor's agents in its home server, and the record's ownership (orphans, to-do 78) -----
 
 const HOME_ROWS = [

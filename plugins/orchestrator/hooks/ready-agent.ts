@@ -14,9 +14,9 @@ export function readyHeadsOf(prs: readonly FilePr[]): Map<string, string> {
   return heads
 }
 
-/** The pull requests an agent still holds besides its Ready ones: its other lines that name it, whatever their status, parked included, among `kept` (the lines still open). */
+/** The pull requests an agent still holds besides its Ready ones: its other lines that name it, whatever their status, parked included, among `kept` (the lines still open), each once. */
 export function holdsOf(kept: readonly LedgerLine[], isAgent: (agent: string) => boolean, isReady: (key: string) => boolean): string[] {
-  return kept.filter(other => everyAgentOf(other).some(isAgent) && !isReady(prKey(other.repo, other.pr))).map(other => prKey(other.repo, other.pr))
+  return [...new Set(kept.filter(other => everyAgentOf(other).some(isAgent) && !isReady(prKey(other.repo, other.pr))).map(other => prKey(other.repo, other.pr)))]
 }
 
 /*
