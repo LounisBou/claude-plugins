@@ -1,36 +1,48 @@
 // hooks/requests-pane.ts
 // The « Demandes » tab /supervision opens, the last of the bar: each of his requests and where it stands (requests.ts),
 // the open ones first, the last said first, one cut line each, unfolded by its button into his whole words and the facts
-// of its state. Every hour shown is Paris time. Nothing is answered or written from here, and nothing is read while the
-// tab is not drawn: its clock starts with its first draw and stops with its close. A list taller than the pane has the
+// of its state. Every hour shown is Paris time. An open one is closed from there by his press alone (act): « Ça marche » or
+// « Abandonner », each request's list written by todo.ts, the proof on its rows by the dispatch record. Nothing is read while
+// the tab is not drawn: its clock starts with its first draw and stops with its close. A list taller than the pane has the
 // scroll track of « Sessions » (supervision.ts).
 import { dataDir, logLine } from './module-io.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { readRequests, shortRef, type Request, type Requests, type RequestRow, type State } from './requests.ts'
-import { scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { machineOf, scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
 import { tabTitle } from './tabs.ts'
-import { TODO_CONTRACT } from './todo-format.ts'
+import { closeByHim } from './todo.ts'
+import { DROPPED, TODO_CONTRACT } from './todo-format.ts'
 import { messageOf, type Host, type On, type Timer, type UiOpenResult } from './host.ts'
 
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock'>
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock' | 'session' | 'prompt'>
 
 export const REQUESTS_PANE = 'requests'
 const POLL_MS = 2000
 const REDRAW_MS = 60 * 1000
+// How long a first press waits for the second.
+export const CONFIRM_MS = 10 * 1000
+const PROOF_BOUND_MS = 20 * 1000
 
 const COLOUR: Readonly<Record<State, object>> = {
-  'reçue': { color: 'warning' }, 'en cours': { color: 'suggestion' }, 'fusionnée': { color: 'autoAccept' },
-  'prouvée': { color: 'success' }, close: { dimColor: true }, illisible: { color: 'error' },
+  'reçue': { color: 'warning' }, 'en cours': { color: 'suggestion' }, 'à confirmer': { color: 'warning', bold: true }, 'preuve attendue': { color: 'autoAccept' },
+  'à clore': { color: 'success' }, illisible: { color: 'error' }, 'prouvée': { color: 'success' }, 'terminée': { dimColor: true }, 'abandonnée': { dimColor: true },
 }
-const STATE_WIDTH = 'fusionnée '.length
+const STATE_WIDTH = 'preuve attendue'.length
 const PR_WORDS: Readonly<Record<string, string>> = { MERGED: 'fusionnée', OPEN: 'ouverte', CLOSED: 'fermée sans fusion' }
 
 // A card's cells beside its text: its indent, its border and its padding.
 const CARD_COLUMNS = 6
 
+// The two ways he closes a request, by the button's label.
+const ACTIONS = { works: 'Ça marche', drop: 'Abandonner' } as const
+type Action = keyof typeof ACTIONS
+// Nothing delivered, or nobody knows: « Ça marche » is asked twice too.
+const UNDELIVERED: readonly State[] = ['reçue', 'en cours', 'illisible']
+
+// `asked` is the first press waiting for its second, `closing` the requests being closed, `failed` why one was not;
 // `drawn` names the content last drawn; `measure` is the host's own count of its rows, told at the person's move.
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string>; drawn: string; measure: { rows: number; drawn: string } | null }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set(), drawn: '', measure: null }
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string>; asked: { key: string; action: Action; at: number } | null; closing: Set<string>; failed: Map<string, string>; drawn: string; measure: { rows: number; drawn: string } | null }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set(), asked: null, closing: new Set(), failed: new Map(), drawn: '', measure: null }
 
 const PARIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
@@ -52,6 +64,72 @@ const rowLine = (row: RequestRow): string => [
   ...row.prs.map(pr => `${shortRef(pr.ref)} ${pr.state === null ? 'état non lu' : PR_WORDS[pr.state] ?? pr.state}`),
 ].join(' · ')
 
+// His proof on one row for this machine: null once written, else why not. Run as from his own shell, outside any session:
+// the tab is drawn in sessions that do not own the record, and the press is his, not theirs.
+async function prove($: Held, row: RequestRow, machine: string, now: number): Promise<string | null> {
+  const script = `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`
+  const line = `proof ${machine} ${new Date(now).toISOString().slice(0, 19)}Z: son regard, depuis le volet`
+  try {
+    const ran = await $.process.run(['env', '-u', 'CLAUDE_CODE_SESSION_ID', 'bash', script, 'proof', row.record, String(row.id), line], { timeoutMs: PROOF_BOUND_MS })
+    return ran.exitCode === 0 ? null : String(ran.stderr ?? '').trim().split('\n').at(-1) || `dispatch-record.sh exited ${ran.exitCode}`
+  } catch (err) {
+    return messageOf(err)
+  }
+}
+
+// One request closed by his press. A proof that could not be written is said in the outcome, and never holds the close.
+// Every open copy is closed, or the one left would be drawn open again; only work in progress he drops wakes its holder.
+async function act($: Held, request: Request, action: Action, now: number): Promise<void> {
+  const unproved: string[] = []
+  if (action === 'works') {
+    const machine = await machineOf($)
+    for (const row of request.rows.filter(one => one.isDelivered)) {
+      const why = await prove($, row, machine, now)
+      if (why !== null) unproved.push(`ligne ${row.id} (${why})`)
+    }
+  }
+  const at = paris(now)
+  const seen = `${action === 'works' ? 'son regard' : `${DROPPED}son choix`}, depuis le volet, ${at?.day} ${at?.time}`
+  const verdict = `${seen}${unproved.length === 0 ? '' : ` ; preuve non écrite : ${unproved.join(', ')}`}`
+  const failed: string[] = []
+  for (const copy of request.copies) {
+    const wakes = action === 'drop' && request.state === 'en cours' && `${copy.holder}#${copy.id}` === request.key
+    const why = await closeByHim($, copy.holder, copy.id, verdict, new Date(now), wakes)
+    if (why !== null) failed.push(why)
+  }
+  if (failed.length > 0) throw new Error(failed.join(' ; '))
+}
+
+// A button pressed: closed at once, or at the second press while the first still stands. `confirms` is what the button
+// pressed read: two presses on the same drawing are one.
+async function press($: Held, request: Request, action: Action, confirms: boolean): Promise<void> {
+  const { key } = request
+  if (memory.closing.has(key)) return
+  const now = Number(await $.clock.now())
+  const needsTwo = action === 'drop' || UNDELIVERED.includes(request.state)
+  if (needsTwo && !(confirms && isAsked(key, action, now))) {
+    memory.asked = { key, action, at: now }
+    $.clock.after(CONFIRM_MS, () => $.ui.invalidate('ui.render'))
+    $.ui.invalidate('ui.render')
+    return
+  }
+  memory.asked = null
+  memory.failed.delete(key)
+  memory.closing.add(key)
+  try {
+    await act($, request, action, now)
+  } catch (err) {
+    memory.failed.set(key, messageOf(err))
+    await logLine($, 'supervision', `requests: ${key} not closed: ${messageOf(err)}`)
+  } finally {
+    memory.closing.delete(key)
+    $.ui.invalidate('ui.render')
+  }
+}
+
+const isAsked = (key: string, action: Action, now: number): boolean =>
+  memory.asked?.key === key && memory.asked.action === action && now - memory.asked.at < CONFIRM_MS
+
 function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests, now: number): unknown {
   const el = $.ui.resolve(e)
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
@@ -72,12 +150,21 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
     const facts = [
       `dite le ${when ? `${when.day} à ${when.time}` : '?'} · ${request.holder}`,
       ...request.rows.map(rowLine),
-      ...(request.state === 'prouvée' ? request.rows.flatMap(row => row.proofs.map(proof => `ligne ${row.id} : preuve ${proof.machine} ${provedAt(proof.at)}`)) : []),
-      ...(request.isClosed && request.outcome !== '' ? [`Résultat : ${request.outcome}`] : []),
+      ...request.rows.flatMap(row => row.proofs.map(proof => `ligne ${row.id} : preuve ${proof.machine} ${provedAt(proof.at)}`)),
+      ...(request.isClosed && request.outcome !== '' ? [`${request.state === 'abandonnée' ? 'Raison' : 'Résultat'} : ${request.outcome}`] : []),
       ...(request.cause === null ? [] : [`Illisible : ${request.cause}`]),
     ]
-    for (const line of [request.words, ...facts]) count(line, width - CARD_COLUMNS)
-    counted += 2
+    const { waits } = request
+    const waited = waits === null ? [] : [`Attend : ${waits.isHim ? 'vous — ' : ''}${waits.on}`]
+    const failed = memory.failed.get(request.key)
+    const refused = failed === undefined ? [] : [`Pas fermée : ${failed}`]
+    const button = (action: Action) => {
+      const confirms = isAsked(request.key, action, now)
+      const label = confirms ? `Confirmer : ${ACTIONS[action].toLowerCase()}` : ACTIONS[action]
+      return el.Button({ key: `${action}:${request.key}`, label, ...(confirms ? { variant: 'primary' } : {}), onPress: () => press($, request, action, confirms) })
+    }
+    for (const line of [...waited, request.words, ...facts, ...refused]) count(line, width - CARD_COLUMNS)
+    counted += request.isClosed ? 2 : 3
     return el.Box({
       paddingLeft: 2,
       flexDirection: 'column',
@@ -86,7 +173,13 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
         borderStyle: 'round',
         ...(request.isClosed ? { borderDimColor: true } : { borderColor: 'warning' }),
         paddingX: 1,
-        children: [text(request.words, { bold: true }), ...facts.map(fact => text(fact, { dimColor: true }))],
+        children: [
+          ...waited.map(line => text(line, waits?.isHim ? { color: 'warning' } : {})),
+          text(request.words, { bold: true }),
+          ...facts.map(fact => text(fact, { dimColor: true })),
+          ...refused.map(line => text(line, { color: 'error' })),
+          ...(request.isClosed ? [] : [el.Box({ flexDirection: 'row', gap: 2, children: [button('works'), button('drop')] })]),
+        ],
       })],
     })
   }
@@ -97,6 +190,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
     counted += 1
     const turn = () => {
       if (!memory.unfolded.delete(request.key)) memory.unfolded.add(request.key)
+      else if (memory.asked?.key === request.key) memory.asked = null
       $.ui.invalidate('ui.render')
     }
     const line = el.Box({
@@ -106,7 +200,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
         text([
           text(` ${request.state.padEnd(STATE_WIDTH)}`, COLOUR[request.state]),
           text(` ${when.padEnd(5)}  ${request.label.replace(/\s+/g, ' ')}`),
-          ...(request.cause === null ? [] : [text(` — ${request.cause}`, { color: 'error' })]),
+          ...(request.state === 'illisible' ? [text(` — ${request.cause}`, { color: 'error' })] : []),
         ], { wrap: 'truncate-end' }),
       ],
     })
@@ -128,7 +222,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
     ...(machines.length === 0 ? [] : [said(`Demandes des autres machines non montrées : ${machines.join(', ')}.`, { dimColor: true })]),
   )
   const scroll: { offset: number; bodyRows: number } | undefined = e.props?.scroll
-  memory.drawn = JSON.stringify([open, closed, unread, machines, [...memory.unfolded], columns, scroll?.bodyRows ?? null])
+  memory.drawn = JSON.stringify([open, closed, unread, machines, [...memory.unfolded], [...memory.failed], columns, scroll?.bodyRows ?? null])
   const measured = memory.measure?.drawn === memory.drawn ? memory.measure.rows : null
   const track = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
   return el.Box({
@@ -170,6 +264,7 @@ export async function requestsShown($: Host<'ui'>): Promise<boolean> {
 export async function showRequests($: Held): Promise<UiOpenResult | undefined> {
   if (await requestsShown($)) return undefined
   memory.unfolded.clear()
+  memory.failed.clear()
   return $.ui.open({ id: REQUESTS_PANE, title: tabTitle('Demandes') })
 }
 
@@ -198,6 +293,7 @@ export function register(on: On<Held>): void {
 
   on('ui.close', { id: REQUESTS_PANE }, async (_$, e, next) => {
     stop()
+    memory.asked = null
     return next(e)
   }).catch(async (_$, e, next) => next(e))
 

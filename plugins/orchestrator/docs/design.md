@@ -212,7 +212,7 @@ hooks/op-question.ts                 the `op_question` tool: his question opened
 hooks/op-question-pane.ts            the « Réponses » tab of `/supervision`: those questions and their answers, every machine's
 hooks/for-you-pane.ts                the « Décisions » and « Questions » tabs of `/supervision`: what waits on the operator alone, since when and in which tab
 hooks/requests.ts                    his requests and the state computed for each, from the to-do lists, the dispatch records and the pull request file
-hooks/requests-pane.ts               the « Demandes » tab of `/supervision`: those requests, one line each, unfolded by its button
+hooks/requests-pane.ts               the « Demandes » tab of `/supervision`: those requests, one line each, unfolded by its button, and closed there by his press
 hooks/tabs.ts                        the order of those tabs, how a title reads, and the tabs of the release before
 hooks/review.ts                      the orchestrator's tool for its review verdict, written through github's record tool
 hooks/review-rounds.ts               the round a review verdict counts, raised on the dispatch-record row; never a refusal
