@@ -1,20 +1,21 @@
 // hooks/op-question-pane.ts
 // The operator's own questions (op-question-format.ts), the « Réponses » tab of /supervision (tabs.ts). The thread
-// of both months, oldest first, drawn open at its end so that he scrolls back up; at its foot the ones still unanswered, with the session that owes
+// of both months, oldest first, drawn open at its end so that he scrolls back up, in a window the module keeps itself
+// (window.ts); at its foot the ones still unanswered, with the session that owes
 // each, and one line for each other machine whose questions are missing or old. This machine's are
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
 // A file that is there and cannot be read has its line too: it is never drawn as an empty one.
 // Each question is a card: when and who, dim, his question in colour, the answer as its Markdown reads, the button in the accent colour.
 // An answer too long for its place is unfolded whole, and folded back, by the button under it.
 // Nothing is answered or written from here. Redrawn when the store moves, as the supervision pane
-// watches its round. A thread taller than the pane has the scroll track of « Sessions » (supervision.ts).
+// watches its round.
 import { dataDir, logLine, stateDir } from './module-io.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { localMinute } from './relay.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
-import { scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
-import { clearOfBar, PANE_ID } from './tabs.ts'
+import { TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
 import { messageOf, type Events, type Host, type Timer } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'ui' | 'clock'>
@@ -28,13 +29,13 @@ const SHOWN = 100
 const ANSWER_LINES = 3
 const ANSWER_CHARS = 240
 const FOOT_WORDS = 80
-const SCROLL_AFTER_DRAW_MS = 150
 // A card's cells beside its text: its border and its padding.
 const CARD_COLUMNS = 4
 
-// `thread` names the questions and answers drawn, `placed` those the window was last brought to the end of; `drawn` names the content last drawn; `measure` is the host's own count of its rows, told at the person's move.
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; placed: string; unfolded: Set<string>; drawn: string; measure: { rows: number; drawn: string } | null }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', placed: '', unfolded: new Set(), drawn: '', measure: null }
+// `thread` names the questions and answers drawn.
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string> }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set() }
+export const threadWindow = ownWindow('thread')
 
 export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
@@ -122,20 +123,21 @@ const asker = (entry: OpQuestion): string => `${entry.name ?? `session ${entry.s
 const asked = (entry: OpQuestion): string => entry.excerpt ?? entry.words
 
 function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, now: number): unknown {
-  const el = clearOfBar($.ui.resolve(e))
+  const el = keptPresses($.ui.resolve(e))
   const text = (children: string, style: object = {}) => el.Text({ ...style, children: children === '' ? ' ' : children })
   const columns: number = e.props?.bodyColumns ?? 0
   const width = columns - TRACK_COLUMNS
-  // The rows the tree takes, counted as drawn, for the track: the host tells them only at the person's own move.
-  let counted = 0
-  const count = (line: string, at: number = width): void => {
-    if (width > 0) counted += line.split('\n').reduce((sum, one) => sum + wrapWords(one, Math.max(1, at)).length, 0)
+  // The rows a line takes: the window's first guess of a card's height.
+  const count = (line: string, at: number = width): number =>
+    width > 0 ? line.split('\n').reduce((sum, one) => sum + wrapWords(one, Math.max(1, at)).length, 0) : 0
+  // The lines under the cards, one piece of the window.
+  const foot: unknown[] = []
+  let footRows = 0
+  const said = (line: string, style: object = {}): void => {
+    footRows += count(line)
+    foot.push(text(line, style))
   }
-  const said = (line: string, style: object = {}) => {
-    count(line)
-    return text(line, style)
-  }
-  const block = (entry: OpQuestion) => {
+  const block = (entry: OpQuestion): Piece => {
     const open = entry.status === 'open'
     const state = ` · unanswered${entry.nudged_at === undefined ? '' : `, nudged ${when(entry.nudged_at, now)}`}`
     const answer = listedTables(entry.answer?.text.trim() ?? '')
@@ -148,14 +150,15 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
     const shown = isWhole && typeof el.Markdown === 'function' ? [el.Markdown({ text: answer })] : lines.map(line => text(line))
     const name = entry.name ?? `session ${entry.session.slice(0, 8)}`
     const fold = isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`
-    counted += 2
-    for (const line of [`${when(entry.at, now)} · ${name} · ${entry.machine}${open ? state : ''}`, `❯ ${asked(entry)}`, ...(isCut ? [fold] : [])]) count(line, width - CARD_COLUMNS)
-    if (answer !== '') for (const line of lines) count(line, width - CARD_COLUMNS - 2)
+    let rows = 2
+    for (const line of [`${when(entry.at, now)} · ${name} · ${entry.machine}${open ? state : ''}`, `❯ ${asked(entry)}`, ...(isCut ? [fold] : [])]) rows += count(line, width - CARD_COLUMNS)
+    if (answer !== '') for (const line of lines) rows += count(line, width - CARD_COLUMNS - 2)
     const turn = () => {
       if (!memory.unfolded.delete(entry.id)) memory.unfolded.add(entry.id)
       $.ui.invalidate('ui.render')
     }
-    return el.Box({
+    const button = isCut ? el.Button({ key: `fold-${entry.id}`, label: fold, variant: 'primary', onPress: turn }) : null
+    const node = el.Box({
       flexDirection: 'column',
       borderStyle: 'round',
       ...(open ? { borderColor: 'warning' } : { borderDimColor: true }),
@@ -164,28 +167,24 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
         el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(name, { color: 'success' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : [])] }),
         text(`❯ ${asked(entry)}`, { bold: true, color: 'autoAccept' }),
         ...(answer === '' ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: shown })]),
-        ...(isCut ? [el.Button({ key: `fold-${entry.id}`, label: fold, variant: 'primary', onPress: turn })] : []),
+        ...(button === null ? [] : [button]),
       ],
     })
+    // The button is the card's last row but one, above its border.
+    return { id: entry.id, form: `${entry.status}${isUnfolded ? ' open' : ''}`, rows, isOpen: isUnfolded, node, ...(button === null ? {} : { stop: { key: `fold-${entry.id}`, fromEnd: 2, node: button } }) }
   }
   const open = thread.entries.filter(entry => entry.status === 'open')
   // With a file not read, an empty thread or foot says nothing about what he asked.
   const whole = thread.unread.length === 0
-  const children = [
-    ...(thread.entries.length === 0 && whole ? [said('No question of yours in the store.')] : thread.entries.slice(-SHOWN).map(block)),
-    ...(open.length === 0 && !whole ? [] : [said(open.length === 0 ? 'Nothing unanswered.' : `Unanswered (${open.length})`, open.length === 0 ? { dimColor: true } : { bold: true, color: 'warning' })]),
-    ...open.map(entry => said(`• ${when(entry.at, now)} · ${asker(entry)}: ${asked(entry).replace(/\s+/g, ' ').replace(new RegExp(`^(.{${FOOT_WORDS}}).+$`), '$1…')}`, { color: 'warning' })),
-    ...[...thread.unread, ...thread.machines].map(line => said(line, { color: 'error' })),
-  ]
-  const scroll: { offset: number; bodyRows: number } | undefined = e.props?.scroll
-  memory.drawn = JSON.stringify([thread, [...memory.unfolded], columns, scroll?.bodyRows ?? null])
-  const measured = memory.measure?.drawn === memory.drawn ? memory.measure.rows : null
-  const track = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
-  return el.Box({
-    flexDirection: 'column',
-    ...(track ? { paddingRight: TRACK_COLUMNS } : {}),
-    children: [...children, ...(scroll && track ? [trackBox(el, scroll.offset, track)] : [])],
-  })
+  if (thread.entries.length === 0 && whole) said('No question of yours in the store.')
+  const cards = thread.entries.slice(-SHOWN).map(block)
+  if (open.length > 0 || whole) said(open.length === 0 ? 'Nothing unanswered.' : `Unanswered (${open.length})`, open.length === 0 ? { dimColor: true } : { bold: true, color: 'warning' })
+  for (const entry of open) said(`• ${when(entry.at, now)} · ${asker(entry)}: ${asked(entry).replace(/\s+/g, ' ').replace(new RegExp(`^(.{${FOOT_WORDS}}).+$`), '$1…')}`, { color: 'warning' })
+  for (const line of [...thread.unread, ...thread.machines]) said(line, { color: 'error' })
+  const pieces: Piece[] = [...cards, ...(foot.length === 0 ? [] : [{ id: 'foot', form: String(footRows), rows: footRows, isOpen: false, node: el.Box({ flexDirection: 'column', children: foot }) }])]
+  const scroll = e.props?.scroll
+  if (!scroll || !fitsWindow(e)) return el.Box({ flexDirection: 'column', children: pieces.map(piece => piece.node) })
+  return threadWindow.draw(el, pieces, scroll.bodyRows, width)
 }
 
 // What moves when a question is written here or a machine's copy is.
@@ -198,7 +197,8 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
 /** The tab no longer drawn: its clock ends, and the next draw starts it again at the thread's end, every answer folded once the pane is closed. */
 export function stopThread(isClosed: boolean): void {
   if (isClosed) memory.unfolded.clear()
-  memory.thread = memory.placed = ''
+  memory.thread = ''
+  threadWindow.reset()
   memory.ticker?.cancel()
   memory.ticker = null
 }
@@ -215,32 +215,16 @@ function watch($: Held): void {
   })
 }
 
-/** The host's own count of the content's rows, told at the person's move, kept for the track. */
-export function measureThread(rows: number): void {
-  memory.measure = { rows, drawn: memory.drawn }
-}
-
-/** The window brought to the end of the thread drawn, or with nothing to bring it to. */
-export const isThreadPlaced = (): boolean => memory.placed === memory.thread
-
 export async function drawThread($: Held, e: Events['ui.render']): Promise<unknown> {
   const now = Number(await $.clock.now())
   const thread = await readThread($, now)
   // The clock starts with the first draw: a tab never shown ticks for nothing.
   if (!memory.ticker) watch($)
-  // Brought to its end when the tab is shown and when a question or an answer comes, never at a redraw alone.
+  // At its end when the tab is shown and when a question or an answer comes, never at a redraw alone.
   const news = thread.entries.map(entry => `${entry.id}:${entry.status}`).join(' ')
   if (news !== memory.thread) {
     memory.thread = news
-    $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
-      // Another tab shown meanwhile keeps its own place.
-      if (!memory.ticker) return
-      // Drawn again once there: the host draws nothing after a plugin's own move, and the track sits at the offset it read.
-      void Promise.resolve($.ui.scroll({ to: 'end', in: e.requestId ?? PANE_ID })).catch(() => undefined).then(() => {
-        if (memory.thread === news) memory.placed = news
-        $.ui.invalidate('ui.render')
-      })
-    })
+    threadWindow.toEnd()
   }
   return draw($, e, thread, now)
 }

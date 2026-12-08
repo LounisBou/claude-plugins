@@ -413,14 +413,17 @@ test('a question waiting opens the pane on « Questions », none of it in Sessio
   expect(await drawn('Supervision · Sessions')).not.toContain('Questions for you')
 })
 
-test('the bar frames every tab over the window wherever it scrolled, the shown one open onto its content, and a press shows another with nothing submitted', async () => {
+test('the bar frames every tab over the window wherever it scrolled, first in the tree over « Réponses », the shown one open onto its content, and a press shows another with nothing submitted', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = fakeDollar({ launchName: 'Coord: main' })
   await handlers['command.run'](fx.dollar, supervisionRun)
   const tabs = async (title: string, bodyColumns: number) => {
     const tree = await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { title, bodyColumns, scroll: { offset: 7, bodyRows: 20 } } }, passed) as unknown as El
-    const bar = kidsOf(tree)[1]!
-    expect([tree.props['paddingTop'], bar.props['position'], bar.props['top']]).toEqual([BAR_ROWS, 'absolute', 7])
+    // « Réponses » is on the module's own window: its tree is as tall as the pane, the bar its first rows.
+    const isOwn = title.endsWith('Réponses')
+    const bar = kidsOf(tree)[isOwn ? 0 : 1]!
+    expect([tree.props['paddingTop'], tree.props['height'], bar.props['position'], bar.props['top']])
+      .toEqual(isOwn ? [undefined, 20, undefined, undefined] : [BAR_ROWS, undefined, 'absolute', 7])
     return { lines: kidsOf(bar).map(line => textOf(line as never)), buttons: kidsOf(kidsOf(bar)[1]!).filter(kid => kid.type === 'Button') }
   }
   const { lines, buttons } = await tabs('Supervision · Sessions', 76)
@@ -547,27 +550,70 @@ test('the ring goes to the tab shown once the last of its draws ends, not the fi
   expect(rings()).toBe(pressed + 1)
 })
 
-// Asked together with the window's move to the thread's end, the ring took the window back to the name drawn at the top,
-// and the bar was left on the window's last row (host 2.1.336, 2026-12-08).
-test('« Réponses » takes the ring once its window is at the thread\'s end and drawn there, not before', async () => {
+// A thread of `count` answers too long for their card, in the store the pane reads, at a fixed hour.
+const THREAD_AT = '2026-12-08T17:00:00.000Z'
+const seedThread = (fx: Fx, count: number) => {
+  fx.dollar.clock.now = async () => Date.parse(THREAD_AT)
+  fx.files.set(monthFile(`${HOME}/.claude/claude-orchestrator`, THREAD_AT), Array.from({ length: count }, (_, n) => JSON.stringify({
+    v: 1, id: `oq-${n}`, at: THREAD_AT, words: `Question ${n}?`, excerpt: null, session: 'low', name: 'Orch: low', role: 'orchestrator', orchestration: null,
+    machine: 'box-1', opened_at: THREAD_AT, status: 'answered', answer: { text: 'one\ntwo\nthree\nfour\nthe end', at: THREAD_AT, from: 'text' }, withdrawn: null,
+  }) + '\n').join(''))
+}
+const THREAD = { title: 'Supervision · Réponses', bodyColumns: 100, scroll: { offset: 0, bodyRows: 20 } }
+
+// The window is the module's own: the host has nothing to bring to the thread's end, nor anywhere before the ring.
+test('« Réponses » takes the ring at its first draw, with no move asked of the host', async () => {
   const { fx, handlers } = await waitingPane()
-  const now = '2026-12-08T17:00:00.000Z'
-  fx.dollar.clock.now = async () => Date.parse(now)
-  fx.files.set(monthFile(`${HOME}/.claude/claude-orchestrator`, now), JSON.stringify({
-    v: 1, id: 'oq-1', at: now, words: 'Where is it?', excerpt: null, session: 'low', name: 'Orch: low', role: 'orchestrator', orchestration: null,
-    machine: 'box-1', opened_at: now, status: 'answered', answer: { text: 'Merged.', at: now, from: 'text' }, withdrawn: null,
-  }) + '\n')
+  seedThread(fx, 1)
   await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:op-questions')
   await afterDraw(fx)
   const rings = () => fx.focused.filter(one => one.key === 'tab:op-questions').length
-  const pressed = rings()
-  const THREAD = { title: 'Supervision · Réponses', bodyColumns: 100 }
+  const [pressed, moved] = [rings(), fx.scrolled.length]
   await tabsDrawn(fx, handlers, THREAD)
   await afterDraw(fx)
-  expect([fx.scrolled.at(-1), rings()]).toEqual([{ to: 'end', in: 'supervision' }, pressed])
-  await tabsDrawn(fx, handlers, THREAD)
+  expect([rings(), fx.scrolled.length]).toEqual([pressed + 1, moved])
+})
+
+// The host's window moved before the module drew its bar where it went: the bar jumped, and a click on it was lost
+// (host 2.1.336, 2026-12-09).
+test('over « Réponses » the module answers the wheel, the keys and the ring itself, and runs a press the host held no closure for', async () => {
+  const { fx, handlers } = await waitingPane()
+  seedThread(fx, 8)
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:op-questions')
+  const render = async () => await handlers['ui.render'](fx.dollar, { ...renderEvent, props: THREAD }, passed) as unknown as El
+  const isAtEnd = (tree: El) => findAll(tree, n => n.props['justifyContent'] === 'flex-end').length === 1
+  const margin = (tree: El) => Number(findAll(tree, n => n.props.marginTop !== undefined)[0]?.props.marginTop)
+  const folds = (tree: El) => findAll(tree, n => n.type === 'Button' && String(n.props.key).startsWith('fold-'))
+  let beneath = 0
+  const below = async () => { beneath++; return {} }
+  const site = { component: 'Pane', requestId: 'supervision' }
+  expect(isAtEnd(await render())).toBe(true)
+  await handlers['ui.scroll'](fx.dollar, { ...site, by: -3, contentRows: 20 }, below)
+  const up = margin(await render())
+  await handlers['ui.key'](fx.dollar, { ...site, action: 'pane:pageUp' }, below)
+  expect(margin(await render())).toBe(up + 17)
+  expect(beneath).toBe(0)
+  await handlers['ui.key'](fx.dollar, { ...site, action: 'app:interrupt' }, below)
+  expect(beneath).toBe(1)
+  await handlers['ui.key'](fx.dollar, { ...site, action: 'pane:bottom' }, below)
+  expect(isAtEnd(await render())).toBe(true)
+  // The ring on the first card's button, far above: the window goes to it, no move asked of the host.
   await afterDraw(fx)
-  expect(rings()).toBe(pressed + 1)
+  const asked = fx.scrolled.length
+  const first = String(folds(await render())[0]!.props.key)
+  await handlers['ui.focus'](fx.dollar, { ...site, element: first }, below)
+  await afterDraw(fx)
+  expect([isAtEnd(await render()), fx.scrolled.length]).toEqual([false, asked])
+  // A press whose drawing was replaced: the last drawing's closure is run, and both are told in the debug log.
+  const done = await handlers['ui.press'](fx.dollar, { ...site, element: first }, async () => { throw new Error('no handler is held under handle 12') })
+  expect(done).toEqual({ element: first })
+  expect(folds(await render())[0]!.props.label).toBe('▾ Replier')
+  expect(fx.notices.filter(line => line.startsWith(`orchestrator ${THREAD_AT} ui.press ${first} on draw `)).length).toBe(1)
+  expect(fx.notices.some(line => line.startsWith(`orchestrator ${THREAD_AT} ui.render op-questions draw `))).toBe(true)
+  // Heights told together are drawn once.
+  fx.later.length = 0
+  for (const id of ['thread|oq-0|answered|98', 'thread|oq-1|answered|98']) await handlers['ui.message'](fx.dollar, { ...site, data: { id, rows: 9 } }, below)
+  expect(fx.later.filter(one => one.ms === 5).length).toBe(1)
 })
 
 // Left at the thread's end, the window was not at the top when the ring landed on the next tab's name: the host brought
