@@ -141,6 +141,11 @@ test('the same words said again are another request: a closed one never hides it
   expect(lineOf((await drawn(world(store))).screen, 'the pane is empty')).toContain('▸ reçue')
 })
 
+test('a closed request whose rows are proved reads « prouvée »', async () => {
+  const store = withMore([todo('closed and proved', '2026-12-07T08:00:00Z', { rows: [3], state: 'closed', closed: '2026-12-07T09:00:00Z', verdict: 'sent once' })])
+  expect(lineOf((await drawn(world(store))).screen, 'closed and proved')).toContain(' prouvée 07/12')
+})
+
 test('a request is not delivered while a row of it is left to do, nor on a pull request that is not its own', async () => {
   const store = withMore([
     todo('half has no pull request', '2026-12-07T08:00:00Z', { rows: [10, 11] }),
@@ -294,6 +299,15 @@ test('« Abandonner » on work in progress wakes its holder once, every copy clo
     expect([copy.state, copy.verdict, copy.untold]).toEqual(['closed', 'dropped: son choix, depuis le volet, 08/12 11:00', true])
     expect(lineOf(await screen(), 'export in CSV')).toContain('abandonnée')
   }
+})
+
+test('« Abandonner » on a request nobody works on wakes nobody: its holder reads it at its next prompt', async () => {
+  const { press, unfold, item, sent, prompts } = pressed(files())
+  await unfold('wait for the vendor')
+  await press('drop', 'wait for the vendor')
+  await press('drop', 'wait for the vendor')
+  expect([...sent, ...prompts]).toEqual([])
+  expect([item('wait for the vendor').state, item('wait for the vendor').untold]).toEqual(['closed', true])
 })
 
 test('a follow-up that cannot be read, or a proof refused, never holds the close', async () => {
