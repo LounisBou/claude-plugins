@@ -898,7 +898,7 @@ test('a pane he closed, by the command, the tool or his ✕, stays closed throug
   const closers: [string, (fx: Fx) => Promise<unknown>][] = [
     ['the command', fx => handlers['command.run'](fx.dollar, supervisionRun)],
     ['the tool', fx => handlers['tool.call'](fx.dollar, toolCall('close'))],
-    ['his ✕', async fx => { await fx.dollar.ui.close({ id: 'supervision' }); return handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x) }],
+    ['his ✕', async fx => { await fx.dollar.ui.close({ id: 'questions' }); await fx.dollar.ui.close({ id: 'supervision' }); return handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x) }],
   ]
   for (const [, close] of closers) {
     const fx = coordinatorSession()
@@ -1763,6 +1763,7 @@ test('the coordinator\'s pane, once open, is recorded for coordinator.sh round, 
   expect(fx.files.has(PANE_FILE)).toBe(false)
   await handlers['command.run'](fx.dollar, supervisionRun)
   expect(fx.files.has(PANE_FILE)).toBe(true)
+  await fx.dollar.ui.close({ id: 'questions' })
   await handlers['ui.close'](fx.dollar, { id: 'supervision', origin: { kind: 'person' } }, (x: unknown) => x)
   expect(fx.files.has(PANE_FILE)).toBe(false)
   await handlers['command.run'](fx.dollar, supervisionRun)
@@ -2492,6 +2493,41 @@ test('his ✕ on « Questions » leaves no tab to answer in: the record goes, an
   expect(fx.files.has(PANE_FILE)).toBe(false)
   await turn(fx.dollar, { turnId: 't' }, passed)
   expect(fx.files.has(PANE_FILE)).toBe(false)
+})
+
+test('his ✕ on « Sessions » alone leaves « Questions » to answer in: the record holds and nothing is pushed, a reload takes the tab back, and its own ✕ brings the due question once', async () => {
+  // One module life: every hook of it from one registration.
+  const loaded = () => {
+    const hooks = capture(registerSupervision)
+    return (event: string, id?: string) => callOf(hooks.find(hook => hook.event === event && (id === undefined || fieldsOf(hook.matcher)?.['id'] === id))!)
+  }
+  let hook = loaded()
+  const fx = coordinatorSession()
+  const waiting = entry('Orch: a', minutesAgo(1), { session: 'sa' })
+  fx.files.set(`${ROUND}/${waiting.id}.json`, JSON.stringify(askedOf(waiting)) + '\n')
+  fx.files.set(`${SESSIONS}/${waiting.session}`, JSON.stringify(row({ role: 'orchestrator', name: waiting.from })) + '\n')
+  const tick = async () => { await fx.later.filter(t => t.ms === 30000).at(-1)!.fn() }
+  const his = async (id: string) => {
+    await fx.dollar.ui.close({ id })
+    await hook('ui.close', id)(fx.dollar, { id, origin: { kind: 'person' } }, passed)
+  }
+  await hook('command.run')(fx.dollar, supervisionRun)
+  await hook('turn.complete')(fx.dollar, firstTurn, passed)
+  await his('supervision')
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  await hook('turn.start')(fx.dollar, { turnId: 't' }, passed)
+  await tick()
+  expect(recorded(fx)).toEqual(OWN_PANE)
+  expect(fx.submitted).toEqual([])
+  hook = loaded()
+  await mounted(registerStartState).handlers['session.start'](fx.dollar, startEvent, passed)
+  expect(JSON.stringify(await hook('ui.render')(fx.dollar, askedEvent, passed))).toContain(`choices:${waiting.id}`)
+  await his('questions')
+  expect(fx.files.has(PANE_FILE)).toBe(false)
+  await hook('turn.complete')(fx.dollar, firstTurn, passed)
+  await tick()
+  await tick()
+  expect(fx.submitted.length).toBe(1)
 })
 
 // A `--resume` with no prompt takes no turn: the pane its role left open is put back at the start.
