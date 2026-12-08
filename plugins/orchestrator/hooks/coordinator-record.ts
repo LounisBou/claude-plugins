@@ -4,7 +4,7 @@
 // process that is gone and every reader takes the coordinator for stopped. At each session start, a session the record
 // names by name re-registers itself on its own pid and tty (`coordinator.sh register`, under the same lock); a record
 // of another name, or one that already names this process, is left alone. The record may carry the reference the host
-// lists beside the name (« Coord: general [46346a] »), which the session's own name never has and which changes with the
+// lists beside the name (« Coord: general [a1b2c3] »), which the session's own name never has and which changes with the
 // process: the names are compared without it.
 import { readName } from './guards.ts'
 import { logLine, stateDir } from './module-io.ts'
