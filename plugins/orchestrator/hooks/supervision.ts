@@ -3139,8 +3139,13 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // awaited, so the draw never waits on itself, and a refusal (the pane holds no keys yet)
         // is not an error.
         focusedFor = focusFor
+        // From inside the draw the host refuses an element not drawn yet, and a pane that kept the keys through a
+        // reload takes no autoFocus: refused, it is asked once more after the draw.
+        const ring = () => $.ui.focus({ requestId: here, key: focus })
         try {
-          Promise.resolve($.ui.focus({ requestId: here, key: focus })).catch(() => undefined)
+          Promise.resolve(ring()).then(done => {
+            if (fieldsOf(done)?.['deny']) $.clock.after(SCROLL_AFTER_DRAW_MS, () => void Promise.resolve().then(ring).catch(() => undefined))
+          }).catch(() => undefined)
         } catch {
           // A host without the call: the autoFocus mark still starts the ring.
         }

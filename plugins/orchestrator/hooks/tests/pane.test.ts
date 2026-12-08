@@ -1675,6 +1675,20 @@ test('the first draw of a question requests the focus on its picker and brings i
   expect(picker(tree).props.autoFocus).toBe(true)
 })
 
+// A pane that kept the keys through a reload takes no autoFocus: only this call puts the ring back on the picker.
+test('a focus the host refuses from inside the draw is asked once more after it, and no more when refused again', async () => {
+  const asked = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
+  const { fx, render } = await askedPane([asked])
+  fx.dollar.ui.focus = async (args: { requestId: string; key: string }) => { fx.focused.push(args); return { deny: 'no element of its own is drawn under that key' } }
+  await render()
+  for (let round = 0; round < 3; round++) {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    for (const timer of fx.later.splice(0)) timer.fn()
+  }
+  await render()
+  expect(fx.focused.map(f => f.key)).toEqual([`choices:${asked.id}`, `choices:${asked.id}`])
+})
+
 test('without a recommendation the picker starts on the first choice, and a new question asks the focus again', async () => {
   const first = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z', { recommended: null, why: null })
   const second = askedObject('low', 'Orch: low', '2026-10-18T10:05:00.000Z', { subject: 'tag order', recommended: 'B' })
