@@ -570,6 +570,21 @@ test('« Réponses » takes the ring once its window is at the thread\'s end and
   expect(rings()).toBe(pressed + 1)
 })
 
+// Left at the thread's end, the window was not at the top when the ring landed on the next tab's name: the host brought
+// the name alone into view, the frames' top above the window (hosts 2.1.336 and 2.1.339, 2026-12-08).
+test('another tab\'s window is brought back to its top right before the ring is asked on its name', async () => {
+  const { fx, handlers } = await waitingPane()
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:requests')
+  await afterDraw(fx)
+  const asked: string[] = []
+  const { scroll, focus } = fx.dollar.ui
+  fx.dollar.ui.scroll = async args => { asked.push(String(args.to)); return scroll(args) }
+  fx.dollar.ui.focus = async args => { asked.push(args.key); return focus(args) }
+  await tabsDrawn(fx, handlers, { title: 'Supervision · Demandes', bodyColumns: 100 })
+  await afterDraw(fx)
+  expect(asked).toEqual(['start', 'tab:requests'])
+})
+
 // Readings of every session at each tick of the wheel piled up, the bar seconds behind the window (hosts 2.1.336 and
 // 2.1.339, 2026-12-08).
 test('« Sessions » follows the window\'s moves without reading the sessions, then reads them once', async () => {
