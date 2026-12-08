@@ -1550,6 +1550,12 @@ test('the field or the picker taking the ring draws the pane again once the host
   await ring(`choices:${first.id}`)
   for (const timer of fx.later) timer.fn()
   expect(fx.invalidated).toEqual(['ui.render', 'ui.render'])
+  // One draw a ring: that draw asks for no ring, and for no other draw.
+  fx.later.length = 0
+  const rings = fx.focused.length
+  await render()
+  for (const timer of fx.later) timer.fn()
+  expect([fx.focused.length, fx.invalidated.length]).toEqual([rings, 2])
 })
 
 test('a question without choices, its field drawn at once, keeps its key line pinned in a short window, with no track', async () => {
