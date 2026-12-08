@@ -354,3 +354,13 @@ test('what was told goes with the session\'s row', async () => {
   await deleteSession(dollar, 's-me')
   expect(runs.some(argv => argv[0] === 'rm' && argv.includes(TOLD))).toBe(true)
 })
+
+test('a reading with nothing due is one log line, written again only once the findings change', async () => {
+  const { dollar, files, logs } = world({ asked: NOW - QUESTION_MS })
+  for (const beat of [0, 1, 2]) await watchTick(dollar, NOW + beat * WATCH_TICK_MS)
+  files.delete(`${DATA}/round/q-orch-1.json`)
+  for (const beat of [3, 4]) await watchTick(dollar, NOW + beat * WATCH_TICK_MS)
+  expect(logs.filter(line => line.includes('none due')).map(line => line.split(' | ').pop())).toEqual([
+    `1 findings, none due: question:q-orch-1 told at ${new Date(NOW).toISOString()}`, '0 findings, none due',
+  ])
+})

@@ -1108,7 +1108,7 @@ function prWorld(open: number[], drops = 0, over: Parameters<typeof fakeDollar>[
       return undefined
     } },
   } as unknown as World
-  return { dollar, timers, submitted, ran: fx.ran, wrote: fx.wrote }
+  return { dollar, timers, submitted, ran: fx.ran, wrote: fx.wrote, written: fx.written }
 }
 
 test('a pull request of the orchestration merged outside the session wakes it at the tick, its agent no longer running, the line archived', async () => {
@@ -2642,4 +2642,25 @@ test('a line that asks for an act wakes a session at rest over an hour, with the
   await tickOnce(handlers, w)
   expect(w.submitted).toEqual(['[module] acme/lib#2 merged.\n[module] acme/app#9 en anomalie (sans worker depuis 2026-11-15T07:00Z) — reattach a worker, refresh its wait, or ask'])
   expect(w.wrote[news]).toBe('')
+})
+
+test('a wait taken for a turn\'s own, and the tick lines kept then given with the prompt, are one log line each', async () => {
+  const written: string[] = []
+  for (const wait of [WAITS_ON_ASKED, { kind: 'deferred', blocks: '2 items' } satisfies DeclaredWait]) {
+    const declarations = new Declarations()
+    declarations.declare(wait)
+    declarations.keepsThrough(ROUND_WAKE)
+    await waitHears(declarations).start(framed(ROUND_WAKE))
+    const fx = fakeDollar({ round: ASKED_ROUND })
+    await endTurn(mounted(declarations).handlers, fx.dollar)
+    written.push(...fx.written)
+  }
+  const { handlers } = mounted()
+  const w = restedWorld(2 * HOUR, nineRow('closed'))
+  await tickOnce(handlers, w)
+  await handlers['prompt.submit'](w.dollar, { text: 'go', origin: { kind: 'peer' } } as never, async e => e)
+  expect([...written, ...w.written].filter(line => /\| (wait|tick) \|/.test(line)).map(line => line.slice(line.indexOf('| ') + 2))).toEqual([
+    'wait | operator wait on q-a1b2c3-1 kept, not declared again', 'wait | deferred wait on 2 items kept, not declared again',
+    "tick | 1 lines kept for Orch: belt's next prompt (at rest 120 min)", 'tick | 1 kept lines given with the prompt',
+  ])
 })

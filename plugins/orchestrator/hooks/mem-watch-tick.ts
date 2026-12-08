@@ -188,13 +188,18 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
       await logLine($, 'mem-watch', `no push, tried again at the next reading: ${failed}: ${text}`)
     }
   }
-  if (!own.say || !memory.coordinator) return
+  if (!own.say) return
+  const id = await $.session.id()
+  const session = await sessionNameOf($, id) ?? id
+  if (!memory.coordinator) return logLine($, 'mem-watch', `${state} not said to ${session}: not the coordinator`)
   const line = `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`
   // A later state replaces the one kept: the state it names no longer holds.
   // A refusal wakes a coordinator at rest too: no orchestrator is told, and a test a live worker runs is stopped by nobody else.
-  const rested = state !== 'refuse' && await atRestPastCache($, await $.session.id(), now)
+  const rested = state !== 'refuse' ? await atRestPastCache($, id, now) : 0
   // One that cannot be kept is submitted.
-  if (rested && await writeAtomic($, kept, JSON.stringify({ state, line })).then(() => true, () => false)) return
+  if (rested && await writeAtomic($, kept, JSON.stringify({ state, line })).then(() => true, () => false)) {
+    return logLine($, 'mem-watch', `${state} kept for ${session}'s next prompt (at rest ${Math.floor(rested / 60_000)} min)`)
+  }
   await writeAtomic($, kept, '').catch(err => logLine($, 'mem-watch', messageOf(err)))
   submitLine($, memory, previous, line)
 }

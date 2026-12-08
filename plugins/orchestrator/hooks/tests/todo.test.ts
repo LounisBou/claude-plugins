@@ -598,11 +598,14 @@ test('the module surfaces an item when its wait ends, once, then again when its 
   const at = Date.parse('2026-11-15T09:00:00Z')
   expect((await surfaceDue(dollar, 'Orch: billing [ref-1]', at)).map(due => [due.item.id, due.date])).toEqual([[1, 'until']])
   expect(prompts).toHaveLength(1)
-  for (const part of ['[module]', 'to-do 1 (port the fix)', WAIT.waits_on, 'its wait ended at 2026-11-15T09:00:00Z', 'todo wait']) expect(prompts[0]).toContain(part)
+  for (const part of ['[module]', 'todo wait']) expect(prompts[0]).toContain(part)
+  expect(prompts[0]!.split('\n')[1]).toBe('- to-do 1 (port the fix)')
+  for (const kept of [WAIT.waits_on, WAIT.why]) expect(prompts[0]).not.toContain(kept)
   expect(listOf(files, 'Orch: billing')[0]?.surfaced).toEqual(['until'])
   expect(await surfaceDue(dollar, 'Orch: billing [ref-1]', at + SURFACE_TICK_MS)).toEqual([])
   expect((await surfaceDue(dollar, 'Orch: billing [ref-1]', Date.parse(WAIT.deadline))).map(due => due.date)).toEqual(['deadline'])
-  expect(prompts[1]).toContain(`its deadline ${WAIT.deadline} passed`)
+  expect(prompts[1]!.split('\n')[1]).toBe('- to-do 1 (port the fix), deadline passed')
+  for (const kept of [WAIT.waits_on, WAIT.why]) expect(prompts[1]).not.toContain(kept)
   expect(await surfaceDue(dollar, 'Orch: billing [ref-1]', Date.parse(WAIT.deadline) + 1)).toEqual([])
 })
 
@@ -747,4 +750,24 @@ test('the successor of a held succession is told of no to-do that falls due', as
   await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT })
   expect(await surfaceDue(dollar, 'Orch: billing [ref-1]', Date.parse('2026-11-15T09:00:00Z'))).toEqual([])
   expect(prompts).toEqual([])
+})
+
+test('the beats that wake an active session for nothing are one log line, and the prompt that carries the to-do another', async () => {
+  const hooks = capture<World>(registerSurface)
+  const { dollar, logs } = surfacing()
+  const beats: (() => void)[] = []
+  dollar.clock.now = async () => Date.now()
+  dollar.clock.every = (_ms: number, beat: () => void) => { beats.push(beat); return { cancel: () => undefined } }
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT, until: '2026-11-01T09:00:00Z' })
+  for (let n = 0; n < 2; n++) { beats[0]!(); await new Promise(resolve => setTimeout(resolve, 20)) }
+  await hooksOn(hooks, 'prompt.submit').at(-1)!.handler(dollar, { text: 'go', origin: { kind: 'peer' } }, async x => x)
+  expect(logs.map(line => line.split(' | ').pop())).toEqual(['1 due to-dos not woken: session active', '1 due to-dos given beside the prompt'])
+})
+
+test('todo wait given the dates alone answers the dates, without the text kept', async () => {
+  const { dollar } = surfacing()
+  await bare(dollar, { action: 'add', words: 'port the fix', ...WAIT })
+  const dates = { until: '2026-11-16T09:00:00Z', deadline: '2026-11-19T18:00:00Z' }
+  expect((await bare(dollar, { action: 'wait', id: 1, ...dates })).result).toBe(`To-do 1 waits until ${dates.until}, deadline ${dates.deadline}.`)
 })

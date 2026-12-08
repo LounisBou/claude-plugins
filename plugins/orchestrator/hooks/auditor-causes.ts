@@ -181,8 +181,8 @@ export function wakeText(audited: string, findings: readonly Finding[], sessions
     ...(sessions === null ? ['Its sessions: not read.'] : ['Its sessions on this machine now:', ...sessions.map(session => stateLine(session, now))])].join('\n')
 }
 
-/** What was told and first seen, each an instant by key. */
-export type Memory = { told: Record<string, number>; seen: Record<string, number> }
+/** What was told and first seen, each an instant by key; `none`, the findings last said as none due. */
+export type Memory = { told: Record<string, number>; seen: Record<string, number>; none?: string }
 
 export function parseMemory(text: string): Memory {
   let read: Record<string, unknown> | undefined
@@ -191,5 +191,6 @@ export function parseMemory(text: string): Memory {
   } catch { /* no memory kept yet, or a file that is none */ }
   const instants = (value: unknown): Record<string, number> => Object.fromEntries(Object.entries(fieldsOf(value) ?? {})
     .flatMap(([key, at]): [string, number][] => (typeof at === 'number' ? [[key, at]] : [])))
-  return { told: instants(read?.['told']), seen: instants(read?.['seen']) }
+  const none = read?.['none']
+  return { told: instants(read?.['told']), seen: instants(read?.['seen']), ...(typeof none === 'string' ? { none } : {}) }
 }

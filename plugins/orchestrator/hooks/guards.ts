@@ -325,6 +325,15 @@ async function stillWaits($: Held, wait: DeclaredWait | null, sessionId: string)
   return open.size === asked.length && asked.every(id => open.has(id)) && readyRefusal(await boundedReading($, sessionId)) === null
 }
 
+// The standing wait taken for this turn's own, said in the log: no call declares it.
+async function keepWait($: Held, declarations: Declarations): Promise<void> {
+  const wait = declarations.standing()
+  if (wait === null) return
+  declarations.keep()
+  const on = wait.asked?.join(', ') || wait.blocks
+  await logLine($, 'wait', `${wait.kind} wait${on ? ` on ${on}` : ''} kept, not declared again`)
+}
+
 // `declarations`: the waits this session's turns declared and its hand-over (wait.ts), read at the turn's end (supervision.ts).
 export function register(on: On<Held & Host<'command'>>, declarations: Declarations = DECLARATIONS): void {
   // Module memory (`tick.memo`, a ReloadMemo), the gauge's own law: a reload resets it all. The transcript's
@@ -368,6 +377,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       if (news !== '') {
         blocks.push(news)
         await writeAtomic($, kept, '')
+        await logLine($, 'tick', `${news.split('\n').length} kept lines given with the prompt`)
       }
       if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null, past: false }
       if (tick.memo.transcript === null) {
@@ -616,7 +626,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
       // An operator wait on its questions, unchanged, is this turn's own: published again, nothing to declare.
       if (declarations.current() === null && !declarations.handedOver(sessionId) && declarations.standing()?.asked?.length
-        && await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, false)) declarations.keep()
+        && await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, false)) await keepWait($, declarations)
       // Nothing but an agent of its own could wake it. A host that lists no tasks says nothing of them.
       const resting = !refired && declarations.current() === null && !declarations.handedOver(sessionId)
         && hostTasks(e.background_tasks, e.session_crons)?.length === 0
@@ -664,7 +674,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       const waits = resting && agents.some(agent => agent.onCommand) ? await quietly($, () => agentWaits($), until, new Map()) : new Map<string, AgentWait>()
       if (resting && (owner !== '' || entries.length === 0) && !agents.some(agent => willWake(agent, waits))) {
         // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
-        if (await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) declarations.keep()
+        if (await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) await keepWait($, declarations)
         // A watched auditor is never refused: the module wakes it (auditor-wake.ts).
         else if (role !== 'auditor' || watchedIn(String(await quietly($, () => $.fs.read(watchRecordPath(state, tty)), until, ''))) === null) {
           refused = sessionId
@@ -981,8 +991,11 @@ async function moduleTick($: Ticking, memory: TickMemory, timer: unknown): Promi
       const kept = await newsPath($, session)
       const held = String(await $.fs.read(kept).catch(() => '')).split('\n').filter(line => line !== '')
       const said = [...held, ...lines].join('\n')
-      if (lines.every(line => quiet.includes(line)) && await atRestPastCache($, session, now)) await writeAtomic($, kept, said)
-      else {
+      const rested = lines.every(line => quiet.includes(line)) ? await atRestPastCache($, session, now) : 0
+      if (rested) {
+        await writeAtomic($, kept, said)
+        await logLine($, 'tick', `${said.split('\n').length} lines kept for ${await sessionNameOf($, session) ?? session}'s next prompt (at rest ${Math.floor(rested / 60_000)} min)`)
+      } else {
         const taken: unknown = await $.prompt.submit({ text: said })
         if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the wake: ${String(taken.drop)}`)
         if (held.length > 0) await writeAtomic($, kept, '')
