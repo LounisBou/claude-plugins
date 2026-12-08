@@ -7,7 +7,7 @@
 import { expect, test } from 'claude-code/testing'
 import { declaredWait, waitPatch, fingerprint, relayText, coordinatorOf, waitLabel, waitParts, heldQuestion, openQuestions, confirmsTakeover, RELAY_CAP } from '../relay.ts'
 import { roundEntry, type RoundEntry } from '../round.ts'
-import { keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, leaveOwnRow, proseNotices, readRemoteRows, standstillLines, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
+import { hostsOf, keptText, settledText, successorText, parseSessionRow, paneRows, withWait, writeSession, readSessions, leaveOwnRow, proseNotices, readRemoteRows, standstillLines, ALREADY_ANSWERED, ANSWER_RESEND_MS, WORKS_AGAIN, HANDED_ON, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, moveAsked, settle, withdrawAsked } from '../question.ts'
 import { callTodo } from '../todo.ts'
@@ -742,6 +742,28 @@ for (const [label, name, before] of [
     expect(read('q-theirs')).toEqual(theirs)
   })
 }
+
+test('a move into a home session holds the question at the end it makes, and no longer at a later end with no successor', async () => {
+  for (const [agoMs, status] of [[1_000, 'open'], [3 * 24 * 3_600_000, 'withdrawn']] as const) {
+    const chains = mounted()
+    const fx = fake()
+    const { read } = withAsked(fx)
+    fx.files.set(`${HOME}/.claude/claude-orchestrator/store/paused/s-one`, JSON.stringify({ at: new Date(Date.now() - agoMs).toISOString(), moved: true }))
+    await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+    expect(read('q-mine').status).toBe(status)
+  }
+})
+
+test('a paused session takes back what it held once its own id runs again, under another name too; with no pause it does not', async () => {
+  for (const [paused, taken] of [[true, ['q-mine']], [false, []]] as const) {
+    const fx = fake()
+    fx.files.set(`${HOME}/.claude/sessions/9003.json`, JSON.stringify({ pid: 9003, sessionId: 's-one', name: 'Orch: belt' }))
+    if (paused) fx.files.set(`${HOME}/.claude/claude-orchestrator/store/paused/s-one`, JSON.stringify({ at: '2026-12-07T04:15:27.000Z' }))
+    const held = { id: 'q-mine', from: 'Orch : belt', session: '', status: 'open', movedFrom: 's-one' } as RoundEntry
+    const { hosted } = await hostsOf(fx.dollar, [held], null, new Set(['q-mine']))
+    expect([...hosted]).toEqual([...taken])
+  }
+})
 
 test('a question asked with ask withdrawn at its session end is told settled to the coordinator that was shown it, the other not', async () => {
   const chains = mounted()

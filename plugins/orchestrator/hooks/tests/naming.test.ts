@@ -260,6 +260,18 @@ test("an orchestrator's naming turn moves it into its home session, then ends it
   expect(fx.submits).toEqual([])
 })
 
+test('the move is noted as a pause before the old session ends, so what it asked him stays open for the session window 0 resumes', async () => {
+  for (const [stdout, noted] of [['moved: orch-S1, shown on /dev/ttys970\n', true], ['stay: this session already runs in a home session\n', false]] as const) {
+    const { handlers } = mounted()
+    const fx = movingDollar({ exitCode: 0, stdout })
+    const at: { path: string; ended: boolean }[] = []
+    fx.dollar.fs = { ...fx.dollar.fs, write: async (path: string) => { if (path.includes('/store/paused/S-1')) at.push({ path, ended: fx.order.includes('command:exit') }) } }
+    await handlers['tool.call'](fx.dollar, { name: 'Orch: phase-3' })
+    await handlers['turn.complete'](fx.dollar, {}, pass)
+    expect(at.map(write => write.ended)).toEqual(noted ? [false] : [])
+  }
+})
+
 // A prompt typed once the move is made never starts a turn in the old host: the old host would run
 // it ahead of the queued exit and go on in its old tab, window 0 waiting for a session that never
 // ends. The launcher says how long window 0 waits (`wait:`), and the module holds the typed prompts
