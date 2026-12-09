@@ -1756,8 +1756,9 @@ const HARDENED = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT
 /**
  * Why a repository outside the dependencies holds its scratchpad, '' when it holds nothing: a
  * setting of its own that would make git run a command, no ssh or https remote, an uncommitted
- * or untracked file, a stash, a submodule, a commit reachable from any ref or worktree on none of those remotes. Read-only, one git at a time,
- * the cheap answers first; a repository git cannot read holds it too.
+ * or untracked file, a stash, a submodule, a commit reachable from any ref or worktree on none of
+ * those remotes. Read-only, one git at a time, the cheap answers first; a repository git cannot
+ * read holds it too.
  */
 async function repoHold(ctx: Context, repo: string): Promise<string> {
   const read = (...args: string[]): Promise<Ran> => gitRead(ctx, repo, ['--no-optional-locks', ...args], undefined, HARDENED)
@@ -1789,9 +1790,9 @@ async function repoHold(ctx: Context, repo: string): Promise<string> {
 /**
  * A session's scratchpad goes when nothing was written in it for 6 h, no live process has a file
  * open in it, and every repository in it outside the dependencies is clean, without a stash, and
- * has every commit of its refs and worktrees on an ssh or https remote. The repositories are read one at a
- * time; those found clean are written in `sweep.repos`, so that a scratchpad of hundreds goes on
- * at the next stop where the deadline cut it, as long as nothing in it was written since.
+ * has every commit of its refs and worktrees on an ssh or https remote. The repositories are read
+ * one at a time; those found clean are written in `sweep.repos`, so that a scratchpad of hundreds
+ * goes on at the next stop where the deadline cut it, as long as nothing in it was written since.
  */
 async function sweepScratch(s: Sweep, dir: string): Promise<boolean | 'progress'> {
   const ctx = s.ctx
