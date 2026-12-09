@@ -95,7 +95,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { ENV } from '../../../core/env.ts'
 import { configDir, setting, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
-import { readText, update } from '../../../core/store.ts'
+import { readText, update, writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
 import type { FactsRun } from '../../../hooks/relay.ts'
 import { PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
@@ -1588,59 +1588,82 @@ async function sweepIdle(s: Sweep, real: string, entry: WorkspaceEntry): Promise
   return true
 }
 
+/** One item of the long passes: its place, `<pass> <item>`, and its work, false once the deadline cut it. */
+interface Unit {
+  readonly at: string
+  readonly run: () => Promise<boolean>
+}
+
+/** The units from the place the last sweep stopped, round to just before it: from the top when it names none. */
+function resumed(units: readonly Unit[], last: string): readonly Unit[] {
+  const exact = units.findIndex(u => u.at === last)
+  const from = exact >= 0 ? exact : units.findIndex(u => u.at.split(' ')[0] === last.split(' ')[0])
+  return from <= 0 ? units : [...units.slice(from), ...units.slice(0, from)]
+}
+
 /**
  * The scratchpads of sessions that are gone. The name is the host's own spelling of a session id,
- * read and not promised: unless a live session's scratchpad is found under it, none goes. False when
- * the deadline cut it.
+ * read and not promised: unless a live session's scratchpad is found under it, none goes.
  */
-async function sweepScratch(s: Sweep): Promise<boolean> {
+function scratchUnits(s: Sweep): Unit[] {
   const ctx = s.ctx
   const base = `${ctx.hostTmp}/s`
-  if (!ctx.scratch || !isDir(base)) return true
+  if (!ctx.scratch || !isDir(base)) return []
   const names = readdirSync(base).filter(n => /^[0-9]{12}$/.test(n)).sort()
-  if (names.length === 0) return true
   const env = ctx.deps.env
   const home = setting(env, 'HOME') ?? ''
-  const live = liveScratch(configDirs(home, configDir(env, home)), ctx.deps.alive ?? pidAlive)
-  if (live === null || !names.some(n => live.has(n))) {
-    say(ctx, `sweep: no live session's scratchpad is told apart under ${base}; none is deleted`)
-    return true
+  // Read at the first scratchpad the sweep takes, once; null when no live one is told apart.
+  let read: ReadonlySet<string> | null | undefined
+  const liveNames = (): ReadonlySet<string> | null => {
+    if (read !== undefined) return read
+    const live = liveScratch(configDirs(home, configDir(env, home)), ctx.deps.alive ?? pidAlive)
+    read = live !== null && names.some(n => live.has(n)) ? live : null
+    if (read === null) say(ctx, `sweep: no live session's scratchpad is told apart under ${base}; none is deleted`)
+    return read
   }
-  for (const name of names) {
-    const dir = `${base}/${name}`
-    if (live.has(name) || isSymlink(dir) || !isDir(dir)) continue
-    if (spent(s)) {
-      sayDeadline(s)
-      return false
-    }
-    const repos = untouched(dir, ctx.deps.now() - SCRATCH_IDLE_MS)
-    if (repos === null) continue
-    // No git runs here: what a scratchpad holds may be anyone's, and its settings would run its commands.
-    const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await liveHold(ctx, realOf(dir))
-    if (held !== '') keep(ctx, dir, held)
-    else if (s.dry) out(ctx, `would delete ${dir}: no live session, untouched 24 h`)
-    else {
-      trashRemove(ctx, dir, hostTrash(ctx))
-      if (present(dir)) keep(ctx, dir, 'it could not be removed')
-      else out(ctx, `deleted ${dir}`)
-    }
+  return names.map(name => ({
+    at: `scratchpads ${base}/${name}`,
+    run: async () => {
+      const live = liveNames()
+      if (live !== null && !live.has(name)) await sweepScratch(s, `${base}/${name}`)
+      return true
+    },
+  }))
+}
+
+async function sweepScratch(s: Sweep, dir: string): Promise<void> {
+  const ctx = s.ctx
+  if (isSymlink(dir) || !isDir(dir)) return
+  const repos = untouched(dir, ctx.deps.now() - SCRATCH_IDLE_MS)
+  if (repos === null) return
+  // No git runs here: what a scratchpad holds may be anyone's, and its settings would run its commands.
+  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await liveHold(ctx, realOf(dir))
+  if (held !== '') keep(ctx, dir, held)
+  else if (s.dry) out(ctx, `would delete ${dir}: no live session, untouched 24 h`)
+  else {
+    trashRemove(ctx, dir, hostTrash(ctx))
+    if (present(dir)) keep(ctx, dir, 'it could not be removed')
+    else out(ctx, `deleted ${dir}`)
   }
-  return true
 }
 
 /**
  * The images agents built that no container uses, then the build cache. `rmi` is never forced, so
  * docker itself refuses an image in use. A docker that is not there or does not answer says nothing.
+ * False when the deadline cut it.
  */
-async function sweepDocker(s: Sweep): Promise<void> {
+async function sweepDocker(s: Sweep): Promise<boolean> {
   const ctx = s.ctx
   const command = ctx.docker
-  if (command === undefined || spent(s)) return
+  if (command === undefined) return true
   const docker = (...args: string[]): Promise<Ran> => ctx.deps.run([command, ...args], { stderr: 'pipe', ...(ctx.signal === undefined ? {} : { signal: ctx.signal }) })
   const listed = await docker('images', '--format', '{{.Repository}}:{{.Tag}}')
-  if (listed.status !== 0) return
+  if (listed.status !== 0) return true
   for (const image of listed.stdout.split('\n').filter(l => AGENT_IMAGE.test(l))) {
-    if (spent(s)) return sayDeadline(s)
+    if (spent(s)) {
+      sayDeadline(s)
+      return false
+    }
     const used = await docker('ps', '-aq', '--filter', `ancestor=${image}`)
     if (used.status !== 0 || used.stdout.trim() !== '') continue
     const tagged = await docker('image', 'inspect', '--format', '{{json .Metadata.LastTagTime}}', image)
@@ -1652,11 +1675,15 @@ async function sweepDocker(s: Sweep): Promise<void> {
     else keep(ctx, `docker image ${image}`, 'it could not be removed')
   }
   const filter = `until=${IDLE_MS / 3_600_000}h`
-  if (s.dry) return out(ctx, `would delete docker build cache: dangling, ${filter}`)
-  if (ctx.journal?.(`docker build cache, ${filter}`) === false) return
+  if (s.dry) {
+    out(ctx, `would delete docker build cache: dangling, ${filter}`)
+    return true
+  }
+  if (ctx.journal?.(`docker build cache, ${filter}`) === false) return true
   const pruned = await docker('builder', 'prune', '--force', '--filter', filter)
   const total = pruned.stdout.trim().split('\n').at(-1) ?? ''
   if (pruned.status === 0 && total !== '' && !/\b0 ?B$/.test(total)) out(ctx, `deleted docker build cache: ${total}`)
+  return true
 }
 
 /**
@@ -1845,26 +1872,46 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
   }
   const sctx: Context = { ...ctx, journal, ...(signal === undefined ? {} : { signal }) }
   const s: Sweep = { ctx: sctx, dry, deadline, t0, file: parsePrFile(readText(prFilePath(state)) ?? ''), wanted: new Set(), prs: new Map(), ledger: new Map(readLedger(ctx.root).map(e => [e.path, e])) }
+  // Where the sweep is: `<pass> <item>` of what it takes, then `finished`. The next one takes the long
+  // passes up from there, so none of them waits for ever behind another; the module logs it.
+  const atFile = join(state, 'sweep.at')
+  const last = (readText(atFile) ?? '').trim()
+  const at = (where: string): void => {
+    if (dry) return
+    try {
+      mkdirSync(state, { recursive: true })
+      writeAtomic(atFile, `${where}\n`)
+    } catch (error) {
+      say(ctx, `sweep: ${atFile} not written: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   try {
-    // The trashes, then the orphans — local and cheap — then the checkouts, which read the pull
-    // requests: a sweep cut by its deadline has done the cheap part first.
-    if (!(await sweepTrash(s))) return
-    if (!(await sweepOrphans(s, root))) return
-    if (!sweepEmptyDirs(s)) return
+    // The trashes, then the orphans — local and cheap — then the long passes: a sweep cut by its
+    // deadline has done the cheap part first.
+    if (!(await sweepTrash(s))) return at('trash')
+    if (!(await sweepOrphans(s, root))) return at('orphans')
+    if (!sweepEmptyDirs(s)) return at('empty directories')
     // A line whose checkout is no longer there (removed by hand) is closed: the ledger names what exists.
     if (!dry) {
       for (const e of s.ledger.values()) {
         if (!present(e.path)) ledgerWrite(ctx, `the close of ${e.path}`, () => closeEntry(ctx.root, e.path, 'gone', iso(ctx.deps.now()), 'sweep'))
       }
     }
-    for (const d of checkoutDirs(ctx.root)) {
-      if (!present(join(d, '.git'))) continue
+    const checkouts: Unit[] = checkoutDirs(ctx.root).filter(d => present(join(d, '.git'))).map(d => ({
+      at: `checkouts ${d}`,
+      run: async () => {
+        await sweepOne(s, d)
+        return true
+      },
+    }))
+    const docker: Unit[] = sctx.docker === undefined ? [] : [{ at: 'docker', run: () => sweepDocker(s) }]
+    // The machine's other stores after the checkouts: what they hold waits for no pull request.
+    for (const unit of resumed([...checkouts, ...scratchUnits(s), ...docker], last)) {
+      at(unit.at)
       if (spent(s)) return sayDeadline(s)
-      await sweepOne(s, d)
+      if (!(await unit.run())) return
     }
-    // The machine's other stores last: what they hold waits for no pull request, and a first pass may be long.
-    if (!(await sweepScratch(s))) return
-    await sweepDocker(s)
+    at('finished')
   } finally {
     if (s.wanted.size > 0) {
       try {

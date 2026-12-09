@@ -2182,3 +2182,47 @@ test('sweep: a checkout whose worker is gone and that holds work is told to its 
   assert.ok(r.err.includes(`workspace: tell s41\t${dirty}\tthe tree is dirty\n`), r.out + r.err)
 })
 
+
+test('sweep: one cut by its deadline is taken up where it stopped, so the scratchpads and docker are reached, and where it stopped is written', async () => {
+  const src = pushed('proj')
+  const w = world({ ORCHESTRATOR_DOCKER: 'fake-docker' })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
+  const a = await clone(w, src, 'a', 'feat/a')
+  const b = await clone(w, src, 'b', 'feat/b')
+  const [mine, dead] = ['s41', 'dead'].map(session => {
+    const at = join(dir, 'host', 's', scratchName(session))
+    mkdirSync(join(at, 'scratchpad'), { recursive: true })
+    return at
+  }) as [string, string]
+  // Each checkout costs more than the whole deadline, as one holding thousands of files does.
+  const paid = new Set<string>()
+  let docker = 0
+  const real = w.deps.run
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] === 'fake-docker') {
+        docker += 1
+        return ok('')
+      }
+      const at = argv[2] ?? ''
+      if (argv[0] === 'git' && (at === a || at === b) && !paid.has(at)) {
+        paid.add(at)
+        w.clock += 20_000
+      }
+      return real(argv, options)
+    },
+  }
+  w.clock += 49 * HOUR
+  const stoppedAt = (): string => readFileSync(join(dir, 'state', 'sweep.at'), 'utf8')
+  const cut = async (): Promise<void> => {
+    paid.clear()
+    await ws(w, 'sweep', '--deadline', '10')
+  }
+  await cut()
+  assert.equal(stoppedAt(), `checkouts ${b}\n`)
+  await cut()
+  assert.equal(stoppedAt(), `scratchpads ${[mine, dead].sort()[0]}\n`)
+  await cut()
+  assert.deepEqual([existsSync(dead), existsSync(mine), docker > 0], [false, true, true])
+})

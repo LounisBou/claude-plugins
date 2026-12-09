@@ -853,6 +853,7 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     }
     if (isDegradedPass(outcome)) {
       await logLine($, 'guards', `stop gate: sweep error did not finish within ${Math.floor(left + 1.5)}s`)
+      await logSweptTo($, stateRoot)
       return
     }
     for (const line of String(outcome.stdout ?? '').split('\n')) {
@@ -869,7 +870,14 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     if (outcome.exitCode !== 0) {
       await logLine($, 'guards', `stop gate: sweep error exit ${outcome.exitCode}: ${firstLine(String(outcome.stderr ?? ''))}`)
     }
+    await logSweptTo($, stateRoot)
   } catch { /* the sweep never refuses or delays a stop; its failures are said above */ }
+}
+
+// Where the sweep stopped, as its script left it (`sweep.at`): `finished`, or what the next one takes first.
+async function logSweptTo($: Held, stateRoot: string): Promise<void> {
+  const at = String(await $.fs.read(`${stateRoot}/sweep.at`).catch(() => '')).trim()
+  if (at !== '') await logLine($, 'guards', at === 'finished' ? 'stop gate: sweep finished' : `stop gate: sweep stopped at ${at}`)
 }
 
 // Work the sweep keeps, told to its orchestrator: the line is kept for that session's next prompt, and
