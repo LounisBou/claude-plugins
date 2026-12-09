@@ -1642,10 +1642,6 @@ function stopTabs(): void {
 // The window the module keeps for the tab shown, once drawn in it (window.ts); the other tabs are the host's to scroll.
 const shownWindow = (tab: TabId | undefined) => tab === 'op-questions' && threadWindow.isOn() ? threadWindow : undefined
 
-// What a key bound to the pane's scroll moves that window by, `page` being its rows.
-const keyMove = (action: string | undefined, page: number): number | undefined =>
-  new Map([['pane:scrollUp', -1], ['pane:scrollDown', 1], ['pane:pageUp', -page], ['pane:pageDown', page], ['pane:top', -Infinity], ['pane:bottom', Infinity]]).get(action ?? '')
-
 // A line of the host's debug log, stamped, so that a press lost can be set beside the draws around it.
 function trace($: Host<'ui'>, at: number, said: string): void {
   try {
@@ -2916,20 +2912,6 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     else if (pane.tab === FOR_YOU_PANE || (pane.tab === ASKED_PANE && pane.opened?.role !== 'coordinator')) measureCards(rows)
     else if (pane.drawn) pane.measure = { contentRows: rows, drawn: pane.drawn }
     return next(e)
-  }).catch(async ($, e, next) => {
-    await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
-  })
-
-  // With nothing of the host's to scroll, its keys would move the ring: they move the module's window, once longer
-  // than its rows, as they move the host's. No wait before the answer: the host gives it 50 ms.
-  on('ui.key', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
-    const own = shownWindow(pane.tab)
-    const by = own?.isLong() ? keyMove(e.action, own.page()) : undefined
-    if (!own || by === undefined) return next(e)
-    own.move(by)
-    $.ui.invalidate('ui.render')
-    return {}
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)

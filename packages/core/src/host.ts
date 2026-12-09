@@ -163,8 +163,6 @@ export type Events = {
   'ui.scroll': { readonly requestId?: string; readonly contentRows: number; readonly by: number }
   // A press of a `Button`, by its key, before its closure runs beneath `next`.
   'ui.press': { readonly requestId?: string; readonly element: string }
-  // A key pressed in a pane holding the keys: `action` is what the key is bound to there (`pane:pageUp`).
-  'ui.key': { readonly requestId?: string; readonly action?: string }
   // What a `Client`'s module posted: `data` came from code, read through a validator.
   'ui.message': { readonly requestId?: string; readonly data?: unknown }
   // The ring moving in a pane: the element it reaches, by its key.

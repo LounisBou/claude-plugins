@@ -560,6 +560,22 @@ const seedThread = (fx: Fx, count: number) => {
   }) + '\n').join(''))
 }
 const THREAD = { title: 'Supervision · Réponses', bodyColumns: 100, scroll: { offset: 0, bodyRows: 20 } }
+const SITE = { component: 'Pane', requestId: 'supervision' }
+// « Réponses » shown over `count` such answers, and what the tests read of its window.
+const threadShown = async (count: number) => {
+  const { fx, handlers } = await waitingPane()
+  seedThread(fx, count)
+  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:op-questions')
+  const render = async () => await handlers['ui.render'](fx.dollar, { ...renderEvent, props: THREAD }, passed) as unknown as El
+  const isAtEnd = (tree: El) => findAll(tree, n => n.props['justifyContent'] === 'flex-end').length === 1
+  // The rows above the window, where it is not laid against its end.
+  const above = async () => Math.abs(Number(findAll(await render(), n => n.props.marginTop !== undefined)[0]?.props.marginTop))
+  const folds = (tree: El) => findAll(tree, n => n.type === 'Button' && String(n.props.key).startsWith('fold-'))
+  const wheel = (by: number, beneath: () => Promise<unknown> = async () => ({})) => handlers['ui.scroll'](fx.dollar, { ...SITE, by, contentRows: 20 }, beneath)
+  // A press as the host makes it: the button's closure runs beneath the module's hook.
+  const press = (button: El) => handlers['ui.press'](fx.dollar, { ...SITE, element: String(button.props.key) }, async () => { (button.props['onPress'] as () => void)(); return {} })
+  return { fx, handlers, render, isAtEnd, above, folds, wheel, press }
+}
 
 // The window is the module's own: the host has nothing to bring to the thread's end, nor anywhere before the ring.
 test('« Réponses » takes the ring at its first draw, with no move asked of the host', async () => {
@@ -576,44 +592,67 @@ test('« Réponses » takes the ring at its first draw, with no move asked of th
 
 // The host's window moved before the module drew its bar where it went: the bar jumped, and a click on it was lost
 // (host 2.1.336, 2026-12-09).
-test('over « Réponses » the module answers the wheel, the keys and the ring itself, and runs a press the host held no closure for', async () => {
-  const { fx, handlers } = await waitingPane()
-  seedThread(fx, 8)
-  await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), 'tab:op-questions')
-  const render = async () => await handlers['ui.render'](fx.dollar, { ...renderEvent, props: THREAD }, passed) as unknown as El
-  const isAtEnd = (tree: El) => findAll(tree, n => n.props['justifyContent'] === 'flex-end').length === 1
-  const margin = (tree: El) => Number(findAll(tree, n => n.props.marginTop !== undefined)[0]?.props.marginTop)
-  const folds = (tree: El) => findAll(tree, n => n.type === 'Button' && String(n.props.key).startsWith('fold-'))
+test('over « Réponses » the module answers the wheel and the ring itself, and runs a press the host held no closure for', async () => {
+  const { fx, handlers, render, isAtEnd, above, folds, wheel } = await threadShown(8)
   let beneath = 0
   const below = async () => { beneath++; return {} }
-  const site = { component: 'Pane', requestId: 'supervision' }
   expect(isAtEnd(await render())).toBe(true)
-  await handlers['ui.scroll'](fx.dollar, { ...site, by: -3, contentRows: 20 }, below)
-  const up = margin(await render())
-  await handlers['ui.key'](fx.dollar, { ...site, action: 'pane:pageUp' }, below)
-  expect(margin(await render())).toBe(up + 17)
+  fx.invalidated.length = 0
+  await wheel(-3, below)
+  expect(fx.invalidated).toEqual(['ui.render'])
+  const up = await above()
+  // A page of the host's counts the whole tree's rows, the bar's three among them: the window moves by its own.
+  await wheel(-20, below)
+  expect(await above()).toBe(up - 17)
   expect(beneath).toBe(0)
-  await handlers['ui.key'](fx.dollar, { ...site, action: 'app:interrupt' }, below)
-  expect(beneath).toBe(1)
-  await handlers['ui.key'](fx.dollar, { ...site, action: 'pane:bottom' }, below)
+  await wheel(20, below)
+  await wheel(20, below)
   expect(isAtEnd(await render())).toBe(true)
   // The ring on the first card's button, far above: the window goes to it, no move asked of the host.
   await afterDraw(fx)
   const asked = fx.scrolled.length
   const first = String(folds(await render())[0]!.props.key)
-  await handlers['ui.focus'](fx.dollar, { ...site, element: first }, below)
+  await handlers['ui.focus'](fx.dollar, { ...SITE, element: first }, below)
   await afterDraw(fx)
   expect([isAtEnd(await render()), fx.scrolled.length]).toEqual([false, asked])
+  // The wheel then takes the ringed button out of view: no draw brings the window back to it.
+  const ringed = await above()
+  await wheel(17)
+  await render()
+  expect(await above()).toBe(ringed + 17)
   // A press whose drawing was replaced: the last drawing's closure is run, and both are told in the debug log.
-  const done = await handlers['ui.press'](fx.dollar, { ...site, element: first }, async () => { throw new Error('no handler is held under handle 12') })
+  const done = await handlers['ui.press'](fx.dollar, { ...SITE, element: first }, async () => { throw new Error('no handler is held under handle 12') })
   expect(done).toEqual({ element: first })
   expect(folds(await render())[0]!.props.label).toBe('▾ Replier')
   expect(fx.notices.filter(line => line.startsWith(`orchestrator ${THREAD_AT} ui.press ${first} on draw `)).length).toBe(1)
   expect(fx.notices.some(line => line.startsWith(`orchestrator ${THREAD_AT} ui.render op-questions draw `))).toBe(true)
   // Heights told together are drawn once.
   fx.later.length = 0
-  for (const id of ['thread|oq-0|answered|98', 'thread|oq-1|answered|98']) await handlers['ui.message'](fx.dollar, { ...site, data: { id, rows: 9 } }, below)
+  for (const id of ['thread|oq-0|answered|98', 'thread|oq-1|answered|98']) await handlers['ui.message'](fx.dollar, { ...SITE, data: { id, rows: 9 } }, below)
   expect(fx.later.filter(one => one.ms === 5).length).toBe(1)
+})
+
+test('over « Réponses » a fold keeps the place he reads, a card folded around him is shown from its head, and a new answer brings the end', async () => {
+  const { fx, render, isAtEnd, above, folds, wheel, press } = await threadShown(8)
+  // The rows above the window at its end: one up from it, and back.
+  await render()
+  await wheel(-1)
+  const end = await above() + 1
+  await wheel(1)
+  expect(isAtEnd(await render())).toBe(true)
+  // The last card unfolded from the end: the rows above stay, the window no longer glued to the end.
+  await press(folds(await render()).at(-1)!)
+  expect([isAtEnd(await render()), await above()]).toEqual([false, end])
+  // The first card unfolded, one of its rows hidden, then folded.
+  for (let n = 0; n < 6; n++) await wheel(-17)
+  await press(folds(await render())[0]!)
+  await render()
+  await wheel(1)
+  expect(await above()).toBe(1)
+  await press(folds(await render())[0]!)
+  expect(await above()).toBe(0)
+  seedThread(fx, 9)
+  expect(isAtEnd(await render())).toBe(true)
 })
 
 // Left at the thread's end, the window was not at the top when the ring landed on the next tab's name: the host brought

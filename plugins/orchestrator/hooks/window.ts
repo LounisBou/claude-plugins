@@ -73,13 +73,12 @@ export function ownWindow(name: string) {
 
   return {
     isOn: (): boolean => drawn !== null,
-    isLong: (): boolean => drawn !== null && total() > drawn.body,
-    page: (): number => drawn?.body ?? 1,
     reset(): void { place = null; drawn = null; followed = null },
     toEnd(): void { place = null; followed = null },
+    // At most a window at a time: the host's page counts the rows of the whole tree, the bar's among them.
     move(by: number): void {
       followed = null
-      if (drawn) moveTo(offset() + by)
+      if (drawn) moveTo(offset() + Math.max(-drawn.body, Math.min(drawn.body, by)))
     },
     // Before a press changes a card: what it changes is read from where he is, not from the end.
     hold(): void {
