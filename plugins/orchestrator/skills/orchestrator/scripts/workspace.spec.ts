@@ -2725,11 +2725,11 @@ test('sweep: no setting of a repository that names a command lets git run it, wh
     return [dirOf, shown] as const
   })
   const r = await bare(w, 'sweep')
+  assert.deepEqual(marks.filter(m => existsSync(m)), [], 'no command of a repository ran')
   for (const [dirOf, key] of named) {
     assert.ok(existsSync(dirOf), r.out)
     assert.ok(keptFor(r.out, dirOf, `its configuration names ${key}, which git would run or load`), `${key}\n${r.out}`)
   }
-  assert.deepEqual(marks.filter(m => existsSync(m)), [], 'no command of a repository ran')
 })
 
 test("sweep: the sweep's git reads no global configuration: a filter named there is not run, and does not keep a clean repository", async () => {
