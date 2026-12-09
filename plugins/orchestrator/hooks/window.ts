@@ -1,11 +1,12 @@
 // hooks/window.ts
 // The window the module keeps itself over a tab's content, in place of the host's scroll: the tree under the bar is
-// exactly as tall as the window and hides what passes it, so the host has nothing to scroll and the bar cannot move.
+// exactly as tall as the window and hides what passes it, so the bar cannot move, the host's own moves answered here.
 // The content is moved by a negative margin, the person's moves answered by the module (supervision.ts).
 // The place is a card and the rows hidden of it, never a row of the tree, so a height learnt late above moves nothing;
 // with no place the window is at the end, laid against the bottom of its box, which needs no height.
 // A card's height is the caller's count until measure.ts, beside the card, has told the one the host laid out.
 import { scrollTrack, trackBox, TRACK_COLUMNS } from './supervision.ts'
+import { BAR_ROWS } from './tabs.ts'
 import { fieldsOf, type Events, type UiElements } from './host.ts'
 
 export type Piece = {
@@ -75,10 +76,13 @@ export function ownWindow(name: string) {
     isOn: (): boolean => drawn !== null,
     reset(): void { place = null; drawn = null; followed = null },
     toEnd(): void { place = null; followed = null },
-    // At most a window at a time: the host's page counts the rows of the whole tree, the bar's among them.
+    // At most a window at a time: the host's page counts the rows of the whole pane, the bar's among them. A move past
+    // that page is Home or End, the tree's rows (tabs.ts): the whole way.
     move(by: number): void {
       followed = null
-      if (drawn) moveTo(offset() + Math.max(-drawn.body, Math.min(drawn.body, by)))
+      if (!drawn) return
+      const step = Math.max(-drawn.body, Math.min(drawn.body, by))
+      moveTo(Math.abs(by) > drawn.body + BAR_ROWS ? (by < 0 ? 0 : most()) : offset() + step)
     },
     // Before a press changes a card: what it changes is read from where he is, not from the end.
     hold(): void {
