@@ -35,7 +35,7 @@ const CARD_COLUMNS = 4
 // `thread` names the questions and answers drawn.
 type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: string; unfolded: Set<string> }
 const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set() }
-export const threadWindow = ownWindow('thread')
+export const threadWindow = ownWindow('thread', 'end')
 
 export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
 
@@ -171,7 +171,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
       ],
     })
     // The button is the card's last row but one, above its border.
-    return { id: entry.id, form: `${entry.status}${isUnfolded ? ' open' : ''}`, rows, isOpen: isUnfolded, node, ...(button === null ? {} : { stop: { key: `fold-${entry.id}`, fromEnd: 2, node: button } }) }
+    return { id: entry.id, form: `${entry.status}${isUnfolded ? ' open' : ''}`, rows, isOpen: isUnfolded, node, ...(button === null ? {} : { stop: { keys: [`fold-${entry.id}`], fromEnd: 2, node: button } }) }
   }
   const open = thread.entries.filter(entry => entry.status === 'open')
   // With a file not read, an empty thread or foot says nothing about what he asked.

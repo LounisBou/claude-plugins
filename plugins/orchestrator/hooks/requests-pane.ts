@@ -3,13 +3,13 @@
 // the open ones first, the last said first, one cut line each, unfolded by its button into his whole words and the facts
 // of its state. Every hour shown is Paris time. An open one is closed from there by his press alone (act): « Ça marche » or
 // « Abandonner », each request's list written by todo.ts, the proof on its rows by the dispatch record. Nothing is read while
-// the tab is not drawn: its clock starts with its first draw and stops with its close. A list taller than the pane has the
-// scroll track of « Sessions » (supervision.ts).
+// the tab is not drawn: its clock starts with its first draw and stops with its close. Drawn in a window the module keeps
+// itself (window.ts), from its top.
 import { dataDir, logLine } from './module-io.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { readRequests, shortRef, type Request, type Requests, type RequestRow, type State } from './requests.ts'
-import { machineOf, scrollTrack, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
-import { clearOfBar } from './tabs.ts'
+import { machineOf, TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
 import { closeByHim } from './todo.ts'
 import { DROPPED, TODO_CONTRACT } from './todo-format.ts'
 import { messageOf, type Events, type Host, type Timer } from './host.ts'
@@ -38,10 +38,10 @@ type Action = keyof typeof ACTIONS
 // Nothing delivered, or nobody knows: « Ça marche » is asked twice too.
 const UNDELIVERED: readonly State[] = ['reçue', 'en cours', 'illisible']
 
-// `asked` is the first press waiting for its second, `closing` the requests being closed, `failed` why one was not;
-// `drawn` names the content last drawn; `measure` is the host's own count of its rows, told at the person's move.
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string>; asked: { key: string; action: Action; at: number } | null; closing: Set<string>; failed: Map<string, string>; drawn: string; measure: { rows: number; drawn: string } | null }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set(), asked: null, closing: new Set(), failed: new Map(), drawn: '', measure: null }
+// `asked` is the first press waiting for its second, `closing` the requests being closed, `failed` why one was not.
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string>; asked: { key: string; action: Action; at: number } | null; closing: Set<string>; failed: Map<string, string> }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set(), asked: null, closing: new Set(), failed: new Map() }
+export const requestsWindow = ownWindow('requests', 'top')
 
 const PARIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
@@ -130,21 +130,20 @@ const isAsked = (key: string, action: Action, now: number): boolean =>
   memory.asked?.key === key && memory.asked.action === action && now - memory.asked.at < CONFIRM_MS
 
 function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests, now: number): unknown {
-  const el = clearOfBar($.ui.resolve(e))
+  const el = keptPresses($.ui.resolve(e))
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
   const today = paris(now)?.date
   const columns: number = e.props?.bodyColumns ?? 0
   const width = columns - TRACK_COLUMNS
-  // The rows the tree takes, counted as drawn, for the track: the host tells them only at the person's own move.
-  let counted = 0
-  const count = (text: string, at: number = width): void => {
-    if (width > 0) counted += text.split('\n').reduce((sum, line) => sum + wrapWords(line, Math.max(1, at)).length, 0)
+  // The rows a line takes: the window's first guess of a piece's height.
+  const count = (text: string, at: number = width): number =>
+    width > 0 ? text.split('\n').reduce((sum, line) => sum + wrapWords(line, Math.max(1, at)).length, 0) : 0
+  const pieces: Piece[] = []
+  const piece = (id: string, rows: number, node: unknown, stop?: Piece['stop']): void => {
+    pieces.push({ id, form: String(rows), rows, isOpen: false, node, ...(stop ? { stop } : {}) })
   }
-  const said = (line: string, style: object = {}) => {
-    count(line)
-    return text(line, style)
-  }
-  const card = (request: Request) => {
+  const said = (id: string, line: string, style: object = {}) => piece(id, count(line), text(line, style))
+  const card = (id: string, request: Request) => {
     const when = paris(Date.parse(request.saidAt))
     const facts = [
       `dite le ${when ? `${when.day} à ${when.time}` : '?'} · ${request.holder}`,
@@ -160,11 +159,13 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
     const button = (action: Action) => {
       const confirms = isAsked(request.key, action, now)
       const label = confirms ? `Confirmer : ${ACTIONS[action].toLowerCase()}` : ACTIONS[action]
-      return el.Button({ key: `${action}:${request.key}`, label, ...(confirms ? { variant: 'primary' } : {}), onPress: () => press($, request, action, confirms) })
+      // A press lost may be a second click on the drawing before, which asked for no confirmation: it never gives one.
+      return el.Button({ key: `${action}:${request.key}`, label, ...(confirms ? { variant: 'primary' } : {}), onPress: () => press($, request, action, confirms), onLost: () => press($, request, action, false) })
     }
-    for (const line of [...waited, request.words, ...facts, ...refused]) count(line, width - CARD_COLUMNS)
-    counted += request.isClosed ? 2 : 3
-    return el.Box({
+    let rows = request.isClosed ? 2 : 3
+    for (const line of [...waited, request.words, ...facts, ...refused]) rows += count(line, width - CARD_COLUMNS)
+    const buttons = request.isClosed ? null : el.Box({ flexDirection: 'row', gap: 2, children: [button('works'), button('drop')] })
+    const node = el.Box({
       paddingLeft: 2,
       flexDirection: 'column',
       children: [el.Box({
@@ -177,25 +178,28 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
           text(request.words, { bold: true }),
           ...facts.map(fact => text(fact, { dimColor: true })),
           ...refused.map(line => text(line, { color: 'error' })),
-          ...(request.isClosed ? [] : [el.Box({ flexDirection: 'row', gap: 2, children: [button('works'), button('drop')] })]),
+          ...(buttons === null ? [] : [buttons]),
         ],
       })],
     })
+    // The buttons are the card's last row but one, above its border.
+    piece(id, rows, node, buttons === null ? undefined : { keys: [`works:${request.key}`, `drop:${request.key}`], fromEnd: 2, node: buttons })
   }
-  const entry = (request: Request) => {
+  // `section` is part of the id: a request closed under his eyes leaves the window where it is, never takes it along.
+  const entry = (section: string) => (request: Request) => {
     const isOpen = memory.unfolded.has(request.key)
     const at = paris(Date.parse(request.saidAt))
     const when = at === null ? '?' : at.date === today ? at.time : at.day
-    counted += 1
     const turn = () => {
       if (!memory.unfolded.delete(request.key)) memory.unfolded.add(request.key)
       else if (memory.asked?.key === request.key) memory.asked = null
       $.ui.invalidate('ui.render')
     }
+    const fold = el.Button({ key: `request:${request.key}`, label: isOpen ? '▾' : '▸', variant: 'primary', onPress: turn })
     const line = el.Box({
       flexDirection: 'row',
       children: [
-        el.Button({ key: `request:${request.key}`, label: isOpen ? '▾' : '▸', variant: 'primary', onPress: turn }),
+        fold,
         text([
           text(` ${request.state.padEnd(STATE_WIDTH)}`, COLOUR[request.state]),
           text(` ${when.padEnd(5)}  ${request.label.replace(/\s+/g, ' ')}`),
@@ -203,32 +207,25 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
         ], { wrap: 'truncate-end' }),
       ],
     })
-    return isOpen ? [line, card(request)] : [line]
+    piece(`${section}:${request.key}`, 1, line, { keys: [`request:${request.key}`], fromEnd: 1, node: fold })
+    if (isOpen) card(`${section}-card:${request.key}`, request)
   }
   const { open, closed, unread, machines } = found
-  const head = (line: string) => said(line, { bold: true })
-  const children = [
-    // With a source not read, an empty list says nothing about what he asked.
-    open.length === 0 && unread.length === 0 ? said('Aucune demande ouverte.') : head(`Ouvertes (${open.length})`),
-    ...open.flatMap(entry),
-  ]
+  const head = { bold: true }
+  // With a source not read, an empty list says nothing about what he asked.
+  if (open.length === 0 && unread.length === 0) said('head', 'Aucune demande ouverte.')
+  else said('head', `Ouvertes (${open.length})`, head)
+  open.forEach(entry('open'))
   if (closed.length > 0) {
-    counted += 1
-    children.push(el.Box({ marginTop: 1, children: [head(`Closes depuis moins de 48 h (${closed.length})`)] }), ...closed.flatMap(entry))
+    const line = `Closes depuis moins de 48 h (${closed.length})`
+    piece('closed-head', 1 + count(line), el.Box({ marginTop: 1, children: [text(line, head)] }))
+    closed.forEach(entry('closed'))
   }
-  children.push(
-    ...unread.map(line => said(line, { color: 'error' })),
-    ...(machines.length === 0 ? [] : [said(`Demandes des autres machines non montrées : ${machines.join(', ')}.`, { dimColor: true })]),
-  )
-  const scroll: { offset: number; bodyRows: number } | undefined = e.props?.scroll
-  memory.drawn = JSON.stringify([open, closed, unread, machines, [...memory.unfolded], [...memory.failed], columns, scroll?.bodyRows ?? null])
-  const measured = memory.measure?.drawn === memory.drawn ? memory.measure.rows : null
-  const track = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
-  return el.Box({
-    flexDirection: 'column',
-    ...(track ? { paddingRight: TRACK_COLUMNS } : {}),
-    children: [...children, ...(scroll && track ? [trackBox(el, scroll.offset, track)] : [])],
-  })
+  unread.forEach((line, n) => said(`unread:${n}`, line, { color: 'error' }))
+  if (machines.length > 0) said('machines', `Demandes des autres machines non montrées : ${machines.join(', ')}.`, { dimColor: true })
+  const scroll = e.props?.scroll
+  if (!scroll || !fitsWindow(e)) return el.Box({ flexDirection: 'column', children: pieces.map(one => one.node) })
+  return requestsWindow.draw(el, pieces, scroll.bodyRows, width)
 }
 
 // What moves when a to-do or the pull request file is written; a dispatch record's write waits for REDRAW_MS.
@@ -242,6 +239,7 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
 export function stopRequests(isClosed: boolean): void {
   memory.asked = null
   if (isClosed) for (const kept of [memory.unfolded, memory.failed]) kept.clear()
+  requestsWindow.reset()
   memory.ticker?.cancel()
   memory.ticker = null
 }
@@ -256,11 +254,6 @@ function watch($: Held): void {
       $.ui.invalidate('ui.render')
     }).catch((err: unknown) => logLine($, 'supervision', `requests: ${messageOf(err)}`))
   })
-}
-
-/** The host's own count of the content's rows, told at the person's move, kept for the track. */
-export function measureRequests(rows: number): void {
-  memory.measure = { rows, drawn: memory.drawn }
 }
 
 export async function drawRequests($: Held, e: Events['ui.render']): Promise<unknown> {

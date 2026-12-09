@@ -34,9 +34,9 @@ import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver
 import { drawThread, stopThread, threadWindow } from './op-question-pane.ts'
 import { fitsWindow, lostPress } from './window.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
-import { ASKED_PANE, drawCards, FOR_YOU_PANE, measureCards, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
+import { ASKED_PANE, cardsWindow, drawCards, FOR_YOU_PANE, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
 import { BAR_ROWS, clearOfBar, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
-import { drawRequests, measureRequests, stopRequests } from './requests-pane.ts'
+import { drawRequests, requestsWindow, stopRequests } from './requests-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
@@ -1637,10 +1637,21 @@ function stopTabs(): void {
   stopThread(true)
   stopRequests(true)
   stopCounts()
+  cardsWindow.reset()
 }
 
-// The window the module keeps for the tab shown, once drawn in it (window.ts); the other tabs are the host's to scroll.
-const shownWindow = (tab: TabId | undefined) => tab === 'op-questions' && threadWindow.isOn() ? threadWindow : undefined
+// The window the module keeps over a tab (window.ts); the others are the host's to scroll, a coordinator's questions among them.
+const keptWindow = (tab: TabId | undefined, isCoordinator: boolean) =>
+  tab === 'op-questions' ? threadWindow
+    : tab === 'requests' ? requestsWindow
+      : tab === FOR_YOU_PANE || (tab === ASKED_PANE && !isCoordinator) ? cardsWindow
+        : undefined
+
+// That of the tab shown, once drawn in it.
+function shownWindow(pane: PaneMemory) {
+  const own = keptWindow(pane.tab, pane.opened?.role === 'coordinator')
+  return own?.isOn() ? own : undefined
+}
 
 // A line of the host's debug log, stamped, so that a press lost can be set beside the draws around it.
 function trace($: Host<'ui'>, at: number, said: string): void {
@@ -1667,6 +1678,7 @@ async function showTab($: Host<'ui'>, pane: PaneMemory, id: string, tab: TabId):
   if (tab === pane.tab) return
   stopThread(false)
   stopRequests(false)
+  cardsWindow.reset()
   pane.focusedFor = null
   await ringTab($, id, tab)
   await $.ui.open({ id, title: paneTitle(tab) })
@@ -2901,16 +2913,13 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // here, with no `next`. For the host's, its measure of the tree is kept for the track, with the content it
   // measured. A plugin's own move never reaches here.
   on('ui.scroll', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
-    const own = shownWindow(pane.tab)
+    const own = shownWindow(pane)
     if (own) {
       own.move(e.by)
       $.ui.invalidate('ui.render')
       return {}
     }
-    const rows = e.contentRows - BAR_ROWS
-    if (pane.tab === 'requests') measureRequests(rows)
-    else if (pane.tab === FOR_YOU_PANE || (pane.tab === ASKED_PANE && pane.opened?.role !== 'coordinator')) measureCards(rows)
-    else if (pane.drawn) pane.measure = { contentRows: rows, drawn: pane.drawn }
+    if (pane.drawn) pane.measure = { contentRows: e.contentRows - BAR_ROWS, drawn: pane.drawn }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -2921,8 +2930,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   on('ui.press', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
     const at = clockNow($)
     const draws = pane.draws
-    // What an unfolding or a folding changes is read from where he is.
-    if (e.element.startsWith('fold-')) shownWindow(pane.tab)?.hold()
+    // What a press on a card changes is read from where he is.
+    if (!e.element.startsWith('tab:')) shownWindow(pane)?.hold()
     // A click leaves the ring on what it pressed, and the host says nothing of it.
     pane.ring = e.element
     let lost = ''
@@ -2946,7 +2955,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // The heights measure.ts tells: the pane is drawn once for those that come together.
   let measureDue = false
   on('ui.message', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
-    if (shownWindow(pane.tab)?.measured(e.data) && !measureDue) {
+    if (shownWindow(pane)?.measured(e.data) && !measureDue) {
       measureDue = true
       $.clock.after(MEASURED_DRAW_MS, () => {
         measureDue = false
@@ -2967,7 +2976,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // least and only where the element is under them, to bring it below (clearOfBar). A tab's name is in the bar.
   on('ui.focus', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
     // A window of the module's own is moved before the ring, so that both are in the draw that follows.
-    const own = shownWindow(pane.tab)
+    const own = shownWindow(pane)
     own?.follow(e.element !== undefined && !e.element.startsWith('tab:') ? e.element : null)
     const result = await next(e)
     if (isRecord(result) && result['deny']) return result
@@ -3050,7 +3059,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const other = (content: Promise<unknown>) => content.catch(async (err: unknown) => {
         await logLine($, 'supervision', `${tab} not drawn: ${messageOf(err)}`)
         return $.ui.resolve(whole).Text({ color: 'error', children: `Onglet non dessiné : ${messageOf(err)}` })
-      }).then(drawn => framed(drawn, tab === 'op-questions' && fitsWindow(whole)))
+      }).then(drawn => framed(drawn, keptWindow(tab, coordinator) !== undefined && fitsWindow(whole)))
       if (tab === 'op-questions') return other(drawThread($, e))
       if (tab === 'requests') return other(drawRequests($, e))
       if (tab === FOR_YOU_PANE) return other(drawCards($, e, FOR_YOU_PANE, started))

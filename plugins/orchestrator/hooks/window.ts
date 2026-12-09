@@ -3,7 +3,8 @@
 // exactly as tall as the window and hides what passes it, so the bar cannot move, the host's own moves answered here.
 // The content is moved by a negative margin, the person's moves answered by the module (supervision.ts).
 // The place is a card and the rows hidden of it, never a row of the tree, so a height learnt late above moves nothing;
-// with no place the window is at the end, laid against the bottom of its box, which needs no height.
+// with no place the window is where the tab is read from: its top, or its end, laid against the bottom of its box, which
+// needs no height. A card gone since leaves the window at the row it was on.
 // A card's height is the caller's count until measure.ts, beside the card, has told the one the host laid out.
 import { scrollTrack, trackBox, TRACK_COLUMNS } from './supervision.ts'
 import { BAR_ROWS } from './tabs.ts'
@@ -17,16 +18,17 @@ export type Piece = {
   readonly rows: number
   readonly isOpen: boolean
   readonly node: unknown
-  // The element it holds that takes the ring, `fromEnd` rows above its end, drawn alone while the card is far.
-  readonly stop?: { readonly key: string; readonly fromEnd: number; readonly node: unknown }
+  // The elements it holds that take the ring, on one row `fromEnd` above its end, drawn alone while the card is far.
+  readonly stop?: { readonly keys: readonly string[]; readonly fromEnd: number; readonly node: unknown }
 }
 
 /** Whether a pane drawn with these props can hold a window of the module's. */
 export const fitsWindow = (e: Events['ui.render']): boolean => e.props?.scroll !== undefined && (e.props.bodyColumns ?? 0) > TRACK_COLUMNS
 
-export function ownWindow(name: string) {
+export function ownWindow(name: string, from: 'top' | 'end') {
+  const isTop = from === 'top'
   const heights = new Map<string, number>()
-  let place: { readonly at: string; readonly hidden: number; readonly isOpen: boolean } | null = null
+  let place: { readonly at: string; readonly hidden: number; readonly isOpen: boolean; readonly row: number } | null = null
   let drawn: { readonly pieces: readonly Piece[]; readonly body: number; readonly width: number } | null = null
   // The element the ring landed on, kept in view until the person moves the window or presses.
   let followed: string | null = null
@@ -38,10 +40,10 @@ export function ownWindow(name: string) {
   const topOf = (index: number): number => drawn!.pieces.slice(0, index).reduce((sum, piece) => sum + high(piece), 0)
 
   const offset = (): number => {
-    if (!place) return most()
+    if (!place) return isTop ? 0 : most()
     const index = drawn!.pieces.findIndex(piece => piece.id === place!.at)
     const piece = drawn!.pieces[index]
-    if (!piece) return 0
+    if (!piece) return Math.min(most(), place.row)
     // A card folded since, or now shorter than the rows hidden of it, is shown from its head.
     const hidden = (place.isOpen && !piece.isOpen) || place.hidden >= high(piece) ? 0 : place.hidden
     return Math.min(most(), topOf(index) + hidden)
@@ -50,7 +52,7 @@ export function ownWindow(name: string) {
     let top = 0
     for (const piece of drawn!.pieces) {
       if (top + high(piece) > row) {
-        place = { at: piece.id, hidden: row - top, isOpen: piece.isOpen }
+        place = { at: piece.id, hidden: row - top, isOpen: piece.isOpen, row }
         return
       }
       top += high(piece)
@@ -58,12 +60,12 @@ export function ownWindow(name: string) {
   }
   const moveTo = (to: number): void => {
     const row = Math.max(0, Math.min(most(), to))
-    if (row >= most()) place = null
+    if (isTop ? row <= 0 : row >= most()) place = null
     else anchor(row)
   }
   // The least move that shows the element of that key.
   const reveal = (key: string): void => {
-    const index = drawn!.pieces.findIndex(piece => piece.stop?.key === key)
+    const index = drawn!.pieces.findIndex(piece => piece.stop?.keys.includes(key))
     const piece = drawn!.pieces[index]
     if (!piece?.stop) return
     const row = topOf(index) + high(piece) - piece.stop.fromEnd
@@ -105,8 +107,10 @@ export function ownWindow(name: string) {
       drawn = { pieces, body, width }
       if (followed !== null) reveal(followed)
       const row = offset()
+      // The row it is on, for the card gone later: cards may have come or left above since the last move.
+      if (place) place = { ...place, row }
       const isLong = total() > body
-      const isPinned = place === null && isLong
+      const isPinned = !isTop && place === null && isLong
       const { Client } = el
       let top = 0
       const children = pieces.map(piece => {
@@ -143,12 +147,12 @@ export function ownWindow(name: string) {
 // under handle »), and the press would be lost. The last drawing's closure of that key is kept for it.
 const presses = new Map<string, () => void>()
 
-/** The elements whose presses are kept by their key. */
+/** The elements whose presses are kept by their key; a button's `onLost` is kept instead of its press, where a press lost must do less. */
 export function keptPresses(el: UiElements): UiElements {
   return {
     ...el,
-    Button: props => {
-      const run = props['onPress']
+    Button: ({ onLost, ...props }) => {
+      const run = onLost ?? props['onPress']
       if (typeof run === 'function') presses.set(String(props['key']), () => { run() })
       return el.Button(props)
     },

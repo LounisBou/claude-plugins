@@ -2,13 +2,14 @@
 // The « Demandes » tab over a faked $: each of his requests with the state the to-do lists, the dispatch records, the pull
 // request ledger and the pull request file give it, in Paris time; nothing written but by his press on a button.
 import { expect, test } from 'claude-code/testing'
-import { CONFIRM_MS, drawRequests, measureRequests, stopRequests } from '../requests-pane.ts'
-import { BAR_ROWS, PANE_ID } from '../tabs.ts'
+import { CONFIRM_MS, drawRequests, requestsWindow, stopRequests } from '../requests-pane.ts'
+import { PANE_ID } from '../tabs.ts'
 import { registerSurface } from '../todo.ts'
 import { todoItems } from '../todo-format.ts'
-import { coveredKeys, drawScreen } from './screen.ts'
+import { drawScreen } from './screen.ts'
 import { reposToRead } from '../pr-file.ts'
 import { scrollTrack } from '../supervision.ts'
+import { lostPress } from '../window.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
@@ -125,12 +126,23 @@ test('each of his requests shows the state its sources give it, the open ones fi
   for (const [path, text] of written) expect(store.get(path)).toBe(text)
 })
 
-test('every button of « Demandes », its cards unfolded, is brought into view clear of the bar', async () => {
+test('every button of « Demandes », its cards unfolded, is brought into view by the window when the ring lands on it', async () => {
   const dollar = world(files())
   ;(await drawn(dollar)).unfoldAll()
-  const tree = await drawRequests(dollar, { requestId: PANE_ID })
-  expect(buttons(tree).map(one => one.props['label'])).toContain('Abandonner')
-  expect(coveredKeys(tree as Parameters<typeof coveredKeys>[0], BAR_ROWS)).toEqual([])
+  const render = async () => await drawRequests(dollar, { requestId: PANE_ID, props: { bodyColumns: 100, scroll: { offset: 0, bodyRows: 3 } } }) as Tree
+  const all = buttons(await drawRequests(dollar, { requestId: PANE_ID }))
+  expect(all.map(one => one.props['label'])).toContain('Abandonner')
+  for (const one of all) {
+    // From the top each time: two buttons share a row, and the second would be in view already.
+    requestsWindow.reset()
+    requestsWindow.follow(String(one.props['key']))
+    const content = ((await render()).props['children'] as Tree[])[0]!.props['children'] as Tree[]
+    const { marginTop, ...props } = content[0]!.props
+    const rows = drawScreen({ type: 'Box', props } as Parameters<typeof drawScreen>[0], 98)
+    const top = Math.abs(Number(marginTop))
+    expect(rows.slice(top, top + 3).join('\n')).toContain(String(one.props['label']))
+  }
+  stopRequests(true)
 })
 
 // files(), with items added to the orchestrator's list and lines to its record.
@@ -181,7 +193,8 @@ test('the pull request file reads the pull requests of his open requests by numb
   expect((await reposToRead(world(store), ROOT, NOW)).get('acme/api')?.sort()).toEqual([5, 7])
 })
 
-test('a list taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the host\'s own count', async () => {
+test('a list taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the heights measured', async () => {
+  stopRequests(true)
   const dollar = world(withMore([todo(`a long request ${'and its many words '.repeat(12)}`, '2026-12-07T08:00:00Z')]))
   const render = async (bodyRows: number) => await drawRequests(dollar, { requestId: PANE_ID, props: { bodyColumns: 50, scroll: { offset: 0, bodyRows } } }) as Tree
   // The thumb of the track drawn at the window's own rows, null with no track.
@@ -192,10 +205,13 @@ test('a list taller than the pane has a scroll track on its right edge, sized by
   for (const button of buttons(await render(200))) if (button.props['label'] === '▸') (button.props['onPress'] as () => void)()
   expect(thumb(await render(200))).toBe(null)
   const tree = await render(10)
-  expect(tree.props['paddingRight']).toBe(2)
-  expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 50).length))
-  measureRequests(400)
-  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
+  // The content leaves the track its two columns.
+  expect(((tree.props['children'] as Tree[])[0]!.props['children'] as Tree[])[0]!.props['width']).toBe(48)
+  const rows = drawScreen(tree as Parameters<typeof drawScreen>[0], 50).length
+  expect(thumb(tree)).toEqual(scrollTrack(0, 10, rows))
+  expect(requestsWindow.measured({ id: 'requests|head|1|48', rows: 400 })).toBe(true)
+  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, rows + 399))
+  stopRequests(true)
 })
 
 test('the tab closed, its clock stops', async () => {
@@ -283,6 +299,24 @@ test('nothing delivered, or « Abandonner »: the second press closes, the first
   expect([item(words).state, ran, sent]).toEqual(['closed', [], []])
 })
 
+// A second click made on a drawing replaced since reaches no closure: what the last drawing kept under the key is run
+// instead (supervision.ts), and that drawing reads « Confirmer », which he did not click.
+test('a press the host held no closure for asks for the confirmation, never gives it', async () => {
+  const words = 'export in CSV'
+  for (const kind of ['drop', 'works'] as const) {
+    stopRequests(true)
+    const { press, unfold, button, item } = pressed(files())
+    await unfold(words)
+    await press(kind, words)
+    const key = String((await button(kind, words))!.props['key'])
+    lostPress(key, 'no handler is held under handle 12')!()
+    await new Promise(done => setTimeout(done, 20))
+    expect(item(words).state).toBe('open')
+    expect(String((await button(kind, words))!.props['label'])).toContain('Confirmer')
+  }
+  stopRequests(true)
+})
+
 test('« Abandonner » on work in progress wakes its holder once, every copy closed; not reached, the holder reads it at its next prompt', async () => {
   for (const undelivered of [undefined, 'no such session']) {
     const store = files()
@@ -327,7 +361,7 @@ test('nothing but his press writes: every event of the tab leaves the lists and 
   const { dollar, ran, sent, prompts, unfold } = pressed(store)
   await unfold('fix the totals')
   await drawRequests(dollar, { requestId: PANE_ID })
-  measureRequests(10)
+  requestsWindow.measured({ id: 'requests|head|1|48', rows: 10 })
   for (const isClosed of [false, true]) stopRequests(isClosed)
   expect([...ran, ...sent, ...prompts]).toEqual([])
   expect([...store]).toEqual([...written])
