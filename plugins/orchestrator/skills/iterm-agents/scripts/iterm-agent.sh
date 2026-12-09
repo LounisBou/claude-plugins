@@ -9,7 +9,7 @@
 #                        [--effort low|medium|high|xhigh|max] [--permission-mode auto] [--title <t>]
 #                        (--prompt <text> | --prompt-file <path> | --brief <path> --orchestrator <name>)
 #                        [--left-of <tty> | --right-of <tty> | --right-of self | --successor] [--no-verify]
-#                        [--gate-tokens <positive integer>] [--resident]
+#                        [--gate-tokens <positive integer>] [--compact-window <positive integer>] [--resident]
 #                        [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
 #     Every launch carries its model and its effort: an agent's are its orchestrator's (a tier,
 #     whose effort is the map's, else the plugin's shipped one, else for deep the caller's own;

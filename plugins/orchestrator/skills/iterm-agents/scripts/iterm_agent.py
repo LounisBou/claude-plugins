@@ -332,6 +332,7 @@ ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
 # internal and undocumented, the second too: a probe proves each on the host version that
 # ships with a change to this list, and a launcher test keeps the keys passed.
 TOTAL_TOKENS_ENV = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
+COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 SILENT_TURN_ENV = "CLAUDE_CODE_SILENT_TURN_REMINDER"
 # The gate an agent runs under, below the 300 thousand default of an orchestrator. The host's
 # compaction window is the operator's to set in his own settings, never the launcher's.
@@ -6356,7 +6357,8 @@ def host_cuts(role):
 def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_file="",
                   account_connectors=False, gate_tokens=0, effort="", keep_tools=(),
                   drop_tools=(), keep_synced_skills=False, session=(), plugin_dirs=(),
-                  caller_plugins=None, reports_to="", brief="", extra_settings=None, tier=""):
+                  caller_plugins=None, reports_to="", brief="", extra_settings=None, tier="",
+                  compact_window=0):
     """The command iTerm2 runs in the new tab. It is HANDED to the app, never typed, so
     its length and its bytes stop being a hazard. No model argument at all when neither a
     tier nor an explicit identifier says which: the host's own default is the right
@@ -6466,6 +6468,11 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     if plugins:
         settings["enabledPlugins"] = dict(plugins, **settings.get("enabledPlugins", {}))
     settings.update(host_cuts(title_role(title)))
+    if compact_window:
+        # The launch's own compaction window, for one trial (--compact-window; the operator's answer of
+        # 2026-12-08T20:33:53Z). It rides in the launch's --settings env: a shell export loses to the
+        # operator's settings.json env in this version of the host. Absent, no launch sets it.
+        settings["env"][COMPACT_WINDOW_ENV] = str(compact_window)
     cli += ["--settings", shq(json.dumps(settings, separators=(",", ":")))]
     # The prompt goes BEFORE the options that follow it, and --name is the LAST of them or
     # next to last. `ps` shows a command line with the shell's quoting gone, so whatever
@@ -7303,7 +7310,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                            mcp_file, args.account_connectors, gate_tokens, effort,
                            args.keep_tool, args.drop_tool, args.keep_synced_skills,
                            session_words, plugin_dirs, caller_plugins, args.orchestrator,
-                           start_brief, tier=args.tier or "")
+                           start_brief, tier=args.tier or "",
+                           compact_window=int(getattr(args, "compact_window", 0) or 0))
 
     if DRY_RUN:
         print("launch=%s" % launch)

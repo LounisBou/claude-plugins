@@ -162,6 +162,12 @@
           "default": null
         },
         {
+          "flag": "--compact-window",
+          "dest": "compact_window",
+          "kind": "value",
+          "default": null
+        },
+        {
           "flag": "--keep-tool",
           "dest": "keep_tool",
           "kind": "list"

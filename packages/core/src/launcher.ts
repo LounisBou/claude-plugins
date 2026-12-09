@@ -59,6 +59,7 @@ const SPAWN: readonly LauncherOption[] = [
   flag('--no-tab', 'no_tab'),
   flag('--open', 'open_'), value('--resume', 'resume'), value('--plan', 'plan'), list('--mcp', 'mcp'),
   flag('--account-connectors', 'account_connectors'), value('--gate-tokens', 'gate_tokens', null),
+  value('--compact-window', 'compact_window', null),
   list('--keep-tool', 'keep_tool'), list('--drop-tool', 'drop_tool'), flag('--keep-synced-skills', 'keep_synced_skills'),
 ]
 

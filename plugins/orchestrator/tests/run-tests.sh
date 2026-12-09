@@ -669,11 +669,13 @@ check "the dry run of every spawn form is byte-identical to the recorded one" "s
   "$(cmp -s "$DRYGOLD" "$DRYNOW" && echo same || diff "$DRYGOLD" "$DRYNOW" | head -5)"
 # The host compacts where the operator's settings say, and no launch sets it for any role:
 # a compaction window passed by the launcher put sessions under or past their gate three
-# times. Neither the recorded dry run, nor this run's, nor any launcher script names the
-# host's compaction key. The name is split here so this line is not its own finding.
+# times. Neither the recorded dry run, nor this run's, names the host's compaction key; the
+# only script that names it is the launcher's `--compact-window` option, which the operator
+# gave for one 24 h trial (his answer of 2026-12-08T20:33:53Z), so the option is the one
+# file allowed. The name is split here so this line is not its own finding.
 COMPACT_KEY="AUTO_COMPACT""_WINDOW"
-check "no launch sets a compaction window: the recorded dry run, this run's and the scripts" "0|0|" \
-  "$(grep -c -F "$COMPACT_KEY" "$DRYGOLD")|$(grep -c -F "$COMPACT_KEY" "$DRYNOW")|$(cd "$ROOT" && git grep -n -F "$COMPACT_KEY" -- 'skills/*/scripts/*' 'hooks/*.ts' 2>/dev/null)"
+check "no launch sets a compaction window unless --compact-window is given: the recorded dry run, this run's, and only the option's script" "0|0|skills/iterm-agents/scripts/iterm_agent.py" \
+  "$(grep -c -F "$COMPACT_KEY" "$DRYGOLD")|$(grep -c -F "$COMPACT_KEY" "$DRYNOW")|$(cd "$ROOT" && git grep -l -F "$COMPACT_KEY" -- 'skills/*/scripts/*' 'hooks/*.ts' 2>/dev/null)"
 check "and the recording covers the forms: successor, auditor, coordinator, wake, open, chain, close, rotate, move" "1|1|1|1|1|1|1|1|1" \
   "$(for h in '### successor, derived name' '### auditor$' '### coordinator successor' '### wake' '### open$' '### agent, right of self, chain of two' '### close$' '### rotate$' '### move, leftmost'; do grep -c -- "$h" "$DRYGOLD"; done | paste -sd'|' -)"
 
@@ -16168,6 +16170,10 @@ check "an agent's settings cut the synced skills, the pr-review plugins, the rec
   "$(leanl --title 'Agent: x' | leansettings)"
 check "an agent's settings carry no compaction window, and no switch for the 1M window" "0|0" \
   "$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'DISABLE_1M_CONTEXT')"
+# --compact-window is the one way a launch sets the window: it rides in the launch's --settings
+# env at the given tokens, and no shell export is made (the default checks above).
+check "a launch given --compact-window carries that window in its --settings env, and exports no shell variable" "1|0" \
+  "$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"')|$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW')"
 check "no role's settings carry a compaction window: the host's own setting applies" "0|0|0|0|0" \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c 'AUTO_COMPACT_WINDOW')|$(succ "$PSTAB" --successor | grep -c 'AUTO_COMPACT_WINDOW')|$(audl --auditor --title 'Audit: tm' | grep -c 'AUTO_COMPACT_WINDOW')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')"
 check "no role exports a percentage gate: the gate is a token count" "0|0|0|0|0" \
