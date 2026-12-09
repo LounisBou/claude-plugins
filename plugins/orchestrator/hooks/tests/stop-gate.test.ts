@@ -1807,6 +1807,26 @@ test('a due sweep logs what it pushed and the reason a checkout stays when first
   expect(fx.written.some(l => l.includes('kept') || l.includes('other'))).toBe(false)
 })
 
+test('work a sweep keeps is added to its orchestrator’s next prompt, and the checkout marked told only once the line is there', async () => {
+  const news = `${HOME}/.claude/claude-orchestrator/store/news/sessions/sid-7`
+  const told = `bash ${WORKSPACE} told /tmp/h/work/repo/y`
+  const setup: Setup = { stampMtimeMs: OLD_STAMP, files: { [news]: 'an older line' }, sweep: { exitCode: 0, stdout: '', stderr: 'workspace: tell sid-7\t/tmp/h/work/repo/y\tthe tree is dirty\n' } }
+  const fx = fakeDollar(setup)
+  await stop(mounted().handlers['classic.Stop'], fx.dollar, stopEvent(PASSING))
+  expect(fx.wrote[news]).toBe('an older line\n[module] workspace sweep: /tmp/h/work/repo/y stays, the sweep never removes it: the tree is dirty')
+  expect(fx.ran.indexOf(told) > fx.ran.findIndex(l => l.startsWith(`mv -f ${news}.tmp-`))).toBe(true)
+  // A line that cannot be written leaves the checkout untold, and is said.
+  const failing = fakeDollar(setup)
+  const write = failing.dollar.fs.write
+  failing.dollar.fs.write = async (path: string, text: string) => {
+    if (path.startsWith(news)) throw new Error('ENOSPC')
+    return write(path, text)
+  }
+  await stop(mounted().handlers['classic.Stop'], failing.dollar, stopEvent(PASSING))
+  expect(failing.ran.includes(told)).toBe(false)
+  expect(failing.written.some(l => l.includes('sweep could not tell of /tmp/h/work/repo/y'))).toBe(true)
+})
+
 test('a sweep that overruns lets the stop answer on time, said once, the stamp already written', async () => {
   const { handlers } = mounted()
   const fx = fakeDollar({

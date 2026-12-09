@@ -16,7 +16,7 @@ import {
   ancestors, branchFacts, carryStore, copyable, copyFiles, copyList, encode, leavesRepository, main, manifestPath, neverCopied, parseCwds,
   settingsRules, underRoot, USAGE, type Deps,
 } from './workspace.ts'
-import { scratchName } from './lib/leftovers.ts'
+import { scratchName, stores } from './lib/leftovers.ts'
 
 // The children git runs read the identity and the global config from the process's own environment.
 process.env['GIT_CONFIG_GLOBAL'] = '/nonexistent/gitconfig'
@@ -77,6 +77,7 @@ function world(env: Record<string, string> = {}): World {
   }
   const fake: Run = async (argv, options = {}) => {
     if (argv[0] === 'lsof') return typeof w.cwds === 'string' ? ok(w.cwds) : w.cwds
+    if (argv[0] === 'docker') return { status: 1, stdout: '', stderr: 'no docker in a spec\n' }
     if (argv[0] === 'gh') {
       const origin = g(options.cwd ?? '/', 'remote', 'get-url', 'origin')
       w.gh.push(`${origin} ${argv.slice(1).join(' ')}`)
@@ -2020,7 +2021,10 @@ test("sweep frees what agents leave: a dead session's scratch, an idle checkout,
   assert.ok(r.out.includes(`deleted ${dotted}\n`), r.out)
   assert.deepEqual(docker.filter(c => c.startsWith('rmi') || c.startsWith('builder')), ['rmi gsb-toolchain:1216236342', 'builder prune --force --filter until=48h'])
   assert.ok(r.out.includes('deleted docker image gsb-toolchain:1216236342\n') && r.out.includes('deleted docker build cache: Total:\t3GB\n'), r.out)
-  assert.ok(r.err.includes(`workspace: tell s41 ${dirty} stays, the sweep never removes it: the tree is dirty\n`), r.err)
+  const telling = `workspace: tell s41\t${dirty}\tthe tree is dirty\n`
+  assert.ok(r.err.includes(telling), r.err)
+  assert.ok((await bare(w, 'sweep')).err.includes(telling), 'asked again until delivered')
+  assert.equal((await bare(w, 'told', dirty)).code, 0)
   assert.ok(!(await bare(w, 'sweep')).err.includes('workspace: tell'), 'told once a day')
   // No live session's scratch found: the naming is not trusted, and no scratch goes.
   const left = scratch('later')
@@ -2028,5 +2032,153 @@ test("sweep frees what agents leave: a dead session's scratch, an idle checkout,
   w.clock += 49 * HOUR
   await bare(w, 'sweep')
   assert.ok(existsSync(left) && existsSync(mine))
+})
+
+/** A directory and all it holds, last changed at `at`. */
+function touched(path: string, at: number): void {
+  utimesSync(path, new Date(at), new Date(at))
+}
+
+test('sweep keeps what a guard holds: touched, kept, a live worker, a process, a repository, a live session of any configuration, a young image; each removal journaled first', async () => {
+  const src = pushed('proj')
+  const w = world({ CLAUDE_CODE_SESSION_ID: 's41', ORCHESTRATOR_DOCKER: 'fake-docker' })
+  const sessions = [{ pid: 41, name: 'Orch: Maker', cwd: src }, { pid: 42, name: 'Agent: away', cwd: '/elsewhere' }]
+  registry(w, sessions, new Set([41, 42, 43]))
+  const second = join(dir, 'home', '.claude-bis', 'sessions')
+  mkdirSync(second, { recursive: true })
+  writeFileSync(join(second, '43.json'), JSON.stringify({ pid: 43, sessionId: 'other-account' }))
+  const [gone, kept, worked, recent, young, committed, bare_, nested] = [
+    await clone(w, src, 'gone', 'feat/gone'), await clone(w, src, 'kept', 'feat/kept'), await clone(w, src, 'worked', 'feat/worked'), await clone(w, src, 'recent', 'feat/recent'),
+    await clone(w, src, 'young', 'feat/young'), await clone(w, src, 'committed', 'feat/committed'), await clone(w, src, 'bare', 'feat/bare'), await clone(w, src, 'nested', 'feat/nested'),
+  ]
+  assert.equal((await ws(w, 'keep', kept)).code, 0)
+  changeEntryOf(worked, e => ({ ...e, agent: 'Agent: away' }))
+  const ignore = (checkout: string): void => appendFileSync(join(checkout, '.git', 'info', 'exclude'), 'inner/\n')
+  ignore(bare_)
+  execFileSync('git', ['init', '-q', '--bare', join(bare_, 'inner')])
+  ignore(nested)
+  repo(join(nested, 'inner'))
+  // A nested clone, pushed and clean, whose own filter a status would run.
+  const filtered = await clone(w, src, 'filtered', 'feat/filtered')
+  ignore(filtered)
+  g(src, 'clone', '-q', '-b', 'main', join(dir, 'proj.git'), join(filtered, 'inner'))
+  const inside = join(dir, 'nested-filter-ran')
+  g(join(filtered, 'inner'), 'config', 'filter.probe.clean', `touch ${inside}; cat`)
+  writeFileSync(join(filtered, 'inner', '.git', 'info', 'attributes'), '*.md filter=probe\n')
+  touched(join(filtered, 'inner', 'README.md'), w.clock - HOUR)
+  // A hand-made tree of a settings source, with work to push, adopted with no dispatch row.
+  const hand = join(dir, 'root', '.claude', 'hand')
+  g(src, 'clone', '-q', '-b', 'main', join(dir, 'proj.git'), hand)
+  g(hand, 'checkout', '-q', '-b', 'feat/hand')
+  g(hand, 'commit', '-q', '--allow-empty', '-m', 'By hand')
+  const scratch = (session: string): string => {
+    const at = join(dir, 'host', 's', scratchName(session))
+    mkdirSync(join(at, 'scratchpad'), { recursive: true })
+    return at
+  }
+  const [mine, theirs, dead, fresh, busy, mirror, hostile, locked] = ['s41', 'other-account', 'dead', 'fresh', 'busy', 'mirror', 'hostile', 'locked'].map(scratch) as [string, string, string, string, string, string, string, string]
+  execFileSync('git', ['init', '-q', '--bare', join(mirror, 'scratchpad', 'work.git')])
+  // A repository whose filter would run on a status.
+  const trap = repo(join(hostile, 'scratchpad', 'trap'))
+  const marker = join(dir, 'filter-ran')
+  g(trap, 'config', 'filter.probe.clean', `touch ${marker}; cat`)
+  writeFileSync(join(trap, '.gitattributes'), '*.md filter=probe\n')
+  writeFileSync(join(trap, 'README.md'), 'changed\n')
+  mkdirSync(join(locked, 'scratchpad', 'closed'))
+  chmodSync(join(locked, 'scratchpad', 'closed'), 0o000)
+  const docker: string[] = []
+  const real = w.deps.run
+  const journal = (): string => readFileSync(join(dir, 'state', 'sweep.log'), 'utf8')
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] !== 'fake-docker') return real(argv, options)
+      const asked = argv.slice(1).join(' ')
+      docker.push(asked)
+      // The line is on disk before the command runs: a sweep killed here leaves it.
+      if (argv[1] === 'rmi') assert.match(journal(), /removing docker image review-old:1\n/)
+      if (argv[1] === 'builder') assert.match(journal(), /removing docker build cache, until=48h\n/)
+      if (argv[1] === 'images') return ok('review-old:1\nreview-new:1\n')
+      if (argv[1] === 'image') return ok(JSON.stringify(new Date(w.clock - (asked.includes('review-new') ? HOUR : 49 * HOUR))))
+      return ok('')
+    },
+  }
+  w.cwds = lsofOf(join(busy, 'scratchpad'))
+  w.clock += 49 * HOUR
+  // Touched since: a file of a checkout and of a scratchpad, a commit in a checkout's log, a line born an hour or two ago.
+  touched(join(recent, 'README.md'), w.clock)
+  touched(join(committed, '.git', 'logs', 'HEAD'), w.clock)
+  touched(join(fresh, 'scratchpad'), w.clock)
+  changeEntryOf(young, e => ({ ...e, created: new Date(w.clock - 2 * HOUR).toISOString() }))
+  touched(join(hand, 'README.md'), w.clock)
+  const r = await bare(w, 'sweep')
+  chmodSync(join(locked, 'scratchpad', 'closed'), 0o700)
+  const there = (paths: readonly string[]): boolean[] => paths.map(p => existsSync(p))
+  assert.deepEqual(there([gone, dead]), [false, false], r.out + r.err)
+  const stay = [kept, worked, recent, young, committed, bare_, nested, filtered, hand, mine, theirs, fresh, busy, mirror, hostile, locked]
+  assert.deepEqual(there(stay), stay.map(() => true), r.out)
+  assert.ok(!existsSync(marker), 'no git runs in a scratchpad')
+  assert.ok(!existsSync(inside), 'a repository inside that names a filter is not read')
+  assert.ok(r.out.includes(`kept ${hostile}: it holds a git repository: `), r.out)
+  for (const held of [bare_, nested]) assert.ok(r.err.includes(`workspace: tell s41\t${held}\ta repository inside holds work: ${join(held, 'inner')}\n`), r.err)
+  assert.deepEqual(docker.filter(c => c.startsWith('rmi')), ['rmi review-old:1'])
+  for (const removed of [gone, dead]) assert.ok(journal().includes(`removing ${removed}\n`), journal())
+  assert.match((await bare(w, 'delete', nested)).err, /delete: a repository inside holds work: /)
+  // Left alone 48 h, the hand-made tree is judged like any other.
+  w.clock += 49 * HOUR
+  assert.ok((await bare(w, 'sweep', '--dry-run')).out.includes(`would delete ${hand}: `))
+  // A journal that cannot be written removes nothing; a registry or a live session's record that cannot be read stops the scratchpads.
+  const left = scratch('later')
+  const trashed = join(dir, 'root', '.trash', 'zz')
+  const empty = join(dir, 'root', 'emptied')
+  mkdirSync(trashed, { recursive: true })
+  mkdirSync(empty)
+  rmSync(join(dir, 'state', 'sweep.log'))
+  mkdirSync(join(dir, 'state', 'sweep.log'))
+  w.clock += 49 * HOUR
+  const mute = await bare(w, 'sweep')
+  assert.deepEqual(there([left, hand, trashed, empty]), [true, true, true, true], mute.out)
+  rmSync(join(dir, 'state', 'sweep.log'), { recursive: true })
+  chmodSync(second, 0o000)
+  const shut = await bare(w, 'sweep')
+  chmodSync(second, 0o700)
+  assert.ok(existsSync(left) && existsSync(theirs), shut.out + shut.err)
+  for (const removed of [trashed, empty]) assert.ok(journal().includes(`${removed}\n`), journal())
+  writeFileSync(join(second, '43.json'), '{"pid":43')
+  const blind = await bare(w, 'sweep')
+  assert.ok(existsSync(left) && existsSync(theirs), blind.out + blind.err)
+})
+
+test('sweep: a pin whose clone is gone stays while a repository inside it holds work', async () => {
+  const src = pushed('proj')
+  const w = world()
+  const clone_ = (await ws(w, 'create', src, 'source', '--base', 'main')).out.trim()
+  const pin = (await ws(w, 'pin', clone_, 'review', 'main')).out.trim()
+  assert.equal((await ws(w, 'delete', clone_, '--discard')).code, 0)
+  execFileSync('git', ['init', '-q', '--bare', join(pin, 'inner')])
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 2 * HOUR
+  const r = await bare(w, 'sweep')
+  assert.ok(r.out.includes(`: a repository inside holds work: ${join(pin, 'inner')}\n`) && existsSync(pin), r.out + r.err)
+})
+
+test('sweep: the machine’s other stores are its own only when the root is, or when they are given too', () => {
+  assert.deepEqual(stores({}, 501), { hostTmp: '/private/tmp/claude-501', scratch: true, docker: 'docker' })
+  assert.deepEqual(stores({ ORCHESTRATOR_WORKSPACES: '/sandbox' }, 501), { hostTmp: '/private/tmp/claude-501', scratch: false, docker: undefined })
+  assert.deepEqual(stores({ ORCHESTRATOR_WORKSPACES: '/sandbox', ORCHESTRATOR_HOST_TMP: '/h', ORCHESTRATOR_DOCKER: 'd' }, 501), { hostTmp: '/h', scratch: true, docker: 'd' })
+})
+
+test('sweep: a checkout whose worker is gone and that holds work is told to its live orchestrator', async () => {
+  const src = pushed('proj')
+  const w = world({ CLAUDE_CODE_SESSION_ID: 's41' })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
+  const dirty = await clone(w, src, 'dirty', 'feat/dirty', 'dirty')
+  const folder = join(dir, 'home', '.claude', 'projects', encode(dirty))
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'turn.jsonl'), '{}\n')
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 2 * HOUR
+  const r = await bare(w, 'sweep')
+  assert.ok(r.err.includes(`workspace: tell s41\t${dirty}\tthe tree is dirty\n`), r.out + r.err)
 })
 

@@ -1,8 +1,10 @@
-// What agents leave on a machine, read for the sweep: whether a tree was touched, which session
-// scratchpads a live session names, and which docker images are an agent's own build.
+// What agents leave on a machine, read for the sweep: which stores it takes, whether a tree was
+// touched and which repositories it holds, which session scratchpads a live session names, and which
+// docker images are an agent's own build.
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { setting, type Env } from '../../../../core/paths.ts'
 import { HOST_SESSIONS_DIR } from '../../../../core/session-orchestration.ts'
 import { readText } from '../../../../core/store.ts'
 
@@ -16,24 +18,40 @@ export const IDLE_MS = 48 * 60 * 60 * 1000
 export const AGENT_IMAGE = /^(gsb-toolchain:[0-9a-f]{7,}|review-[a-z0-9._-]+:[A-Za-z0-9._-]+)$/
 
 /**
+ * The host's temporary area and the machine's other stores a sweep takes. A workspaces root of the
+ * caller's own is a sandbox: the scratchpads and docker are then left alone unless given too.
+ */
+export function stores(env: Env, uid: number): { readonly hostTmp: string; readonly scratch: boolean; readonly docker: string | undefined } {
+  const own = setting(env, 'ORCHESTRATOR_WORKSPACES') !== undefined
+  const hostTmp = setting(env, 'ORCHESTRATOR_HOST_TMP')
+  return {
+    hostTmp: hostTmp ?? `/private/tmp/claude-${uid}`,
+    scratch: !own || hostTmp !== undefined,
+    docker: setting(env, 'ORCHESTRATOR_DOCKER') ?? (own ? undefined : 'docker'),
+  }
+}
+
+/**
  * Walks `top`: null as soon as anything in it changed after `since` or cannot be read, else the git
- * trees in it. A `.git` is not walked, since a read of git rewrites its index: only the log of its
- * HEAD says a commit or a switch.
+ * repositories in it, bare ones among them. A `.git` is not walked, since a read of git rewrites its
+ * index: only the log of its HEAD says a commit or a switch.
  */
 export function untouched(top: string, since: number): string[] | null {
-  const trees: string[] = []
+  const repos: string[] = []
   const queue = [top]
   try {
     for (let path = queue.pop(); path !== undefined; path = queue.pop()) {
       const info = lstatSync(path)
       if (info.mtimeMs > since) return null
       if (!info.isDirectory()) continue
-      for (const name of readdirSync(path)) {
+      const names = readdirSync(path)
+      if (['HEAD', 'objects', 'refs'].every(n => names.includes(n))) repos.push(path)
+      for (const name of names) {
         if (name !== '.git') {
           queue.push(join(path, name))
           continue
         }
-        trees.push(path)
+        repos.push(path)
         // A pin's `.git` is a file, with no log below it.
         const log = join(path, name, 'logs', 'HEAD')
         if (existsSync(log) && statSync(log).mtimeMs > since) return null
@@ -42,7 +60,7 @@ export function untouched(top: string, since: number): string[] | null {
   } catch {
     return null
   }
-  return trees
+  return repos
 }
 
 /** The name the host gives a session's scratch directory, `<host tmp>/s/<name>`. */

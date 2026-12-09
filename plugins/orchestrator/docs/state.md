@@ -70,6 +70,7 @@ Python launcher.
 | `iterm-order.json` | protected | the launcher: before each tab it closes or makes, when a `verify` takes a predecessor's place, after each `spawn`, `close`, `move`, `rotate`, `list`, `home` or `home-release` that reached the app, and the restart's live read and its restored order when whole | read and written under its lock, one rename; `windows`, the tabs' order of the app as its last read found it, what a restart keeps when iTerm2 does not answer; `places` (`tab_order.py`), each window's tabs in that order with the closed ones kept where they were, what a reopened session goes back to; not written in a dry run |
 | `home-release.log` | protected | the launch script of a home move | appends |
 | `sweep.stamp` | data | every session's stop gate | one rename, before the sweep runs |
+| `sweep.log` | data | `workspace.ts sweep` | appends, one line before each removal, refusing a link |
 | `draft-guard/<kind>-<hash>.json` | data | `draft-guard.ts` | a unique temporary name, one rename (core's `writeAtomic`); a cache that cannot be written is no cache |
 
 A link a session plants in the data root at the last name of a file a writer uses is never written

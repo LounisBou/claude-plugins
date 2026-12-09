@@ -111,7 +111,7 @@ export interface WorkspaceEntry {
   readonly reason_at?: string
   /** When the reason was last said by the sweep: it is said again once a day (`RESAY_MS`), so a checkout never stays silently. */
   readonly said?: string
-  /** When the orchestrator was last told of work a held checkout has left untouched: once a day. */
+  /** When a line telling its orchestrator of the work it holds was last delivered (`workspace.sh told`): once a day. */
   readonly told?: string
   /**
    * When `close --keep-checkout` asked for the checkout to stay (`workspace.sh keep`): once its orchestrator and
