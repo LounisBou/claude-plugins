@@ -2,8 +2,8 @@
 // The one pane /supervision opens and the tab bar the module draws over its content: the tabs in their
 // one order, which one is shown, and the bar. The tab shown is in the pane's title, which the host draws
 // nowhere while the pane is alone and keeps through a reload. The bar is drawn over the first rows of the
-// host's window, wherever it scrolled to, the content under it starting BAR_ROWS lower; over a window the
-// module keeps (window.ts), it is the tree's first rows.
+// host's window, wherever it scrolled to, the content under it starting BAR_ROWS lower (an orchestrator's « Workers »);
+// over a window the module keeps (window.ts), the others' tabs, it is the tree's first rows.
 //
 // The releases before opened a pane a tab, under the ids of TAB_ORDER: one of them is kept as the pane
 // (keepOnePane), none opened, since the host may not draw a pane opened unasked. Transitional: once no
@@ -54,18 +54,6 @@ const ACCENT = { color: 'suggestion' }
 export function underBar(e: Events['ui.render']): Events['ui.render'] {
   const scroll = e.props?.scroll
   return scroll ? { ...e, props: { ...e.props, scroll: { ...scroll, bodyRows: Math.max(1, scroll.bodyRows - BAR_ROWS) } } } : e
-}
-
-/** The elements a tab's content is drawn with. The host does not know the bar covers the window's first rows, nor
- * `keyRows()` more under it: a Box of no width, drawn before each element that takes the ring and under its key, spans
- * the element and those rows above it, and a scroll to the key, which takes the first drawn, brings both into view.
- */
-export function clearOfBar(el: UiElements, keyRows = () => 0): UiElements {
-  const cleared = (draw: UiElements['Box']): UiElements['Box'] => props => el.Box({
-    flexDirection: 'column', flexShrink: 0,
-    children: [el.Box({ key: props['key'], position: 'absolute', top: -BAR_ROWS - keyRows(), bottom: 0, left: 0, width: 0, children: [] }), draw(props)],
-  })
-  return { ...el, Button: cleared(el.Button), ...(el.Select ? { Select: cleared(el.Select) } : {}), ...(el.Input ? { Input: cleared(el.Input) } : {}) }
 }
 
 export type Bar = { shown: TabId; first: string | null; counts: Partial<Record<TabId, number>>; press: (tab: TabId) => void }
