@@ -3326,6 +3326,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         } catch {
           // A host without the call: the autoFocus mark still starts the ring.
         }
+      } else if (isOwn && answering !== null && focus === null && pane.focusedFor !== answering.id) {
+        // No picker to take the ring: the window is brought to the field once per showing, so a text typed in it is in
+        // view again where a reload put the window back at the top.
+        pane.focusedFor = answering.id
+        questionsWindow.follow(answerKey(answering.id))
       }
       // An answer not delivered is one line at the section's foot, every one of them in it, so a
       // notice never stands between the title and the next question.

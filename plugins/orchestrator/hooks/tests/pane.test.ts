@@ -2030,6 +2030,18 @@ test('over « Questions » the ring the module asked on the picker is noted, the
   expect(button(await render(props), 'clear-failed')).toBeDefined()
 })
 
+test('over « Questions » a question without choices has its field brought into view once, with no ring asked', async () => {
+  const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z', { choices: [], recommended: null, why: null, context: 'Two pull requests touch one file. '.repeat(20).trim() })
+  const { fx, render, handlers } = await askedPane([first])
+  const props = { scroll: { offset: 0, bodyRows: 12 }, bodyColumns: 50 }
+  const above = async () => Math.abs(Number(findAll(await render(props), n => n.props.marginTop !== undefined)[0]?.props.marginTop ?? 0))
+  expect(await above()).toBeGreaterThan(0)
+  expect(fx.focused).toEqual([])
+  // Moved by the person, the window stays where he put it at the next draw.
+  await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', by: -100, offset: 0, bodyRows: 12 + BAR_ROWS, contentRows: 40, origin: { kind: 'person' } }, () => ({}))
+  expect(await above()).toBe(0)
+})
+
 test('a question without choices, its field drawn at once, keeps its key line above a short window, with no track', async () => {
   const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z', { choices: [], recommended: null, why: null })
   const { render } = await askedPane([first])
