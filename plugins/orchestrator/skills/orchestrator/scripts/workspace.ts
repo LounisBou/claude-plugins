@@ -12,7 +12,9 @@
 //                                                              resume window never ends it, and once its orchestrator and agent are gone only a `delete` does
 //   workspace.sh sweep [--deadline <seconds>] [--dry-run]      the leftovers, decided on facts: one line per item,
 //                                                              "deleted <path>" | "kept <path>: <reason>" (a dry run says "would delete"),
+//                                                              the dead sessions' scratchpads and the agents' docker images among them,
 //                                                              "pushed <branch> of <path>" before a checkout no one lives in goes
+//   workspace.sh told <path>                                   marks the checkout's work told to its orchestrator, once the line is delivered
 //   workspace.sh list [<repo>]                                 one line per checkout under the root (a pin reads HEAD … pinned);
 //                                                              given a repository (its name or `owner/name`), only its checkouts
 //   workspace.sh ledger                                        the ledger: one line per checkout, its owners alive or gone,
@@ -35,6 +37,18 @@
 // empty directories already at the top of the root (past their first hour). A clone is never removed
 // while a pin hangs from it (`git worktree list`); a pin whose clone is gone is ended by the sweep.
 //
+// What agents leave beside their use of a checkout (lib/leftovers.ts): a checkout still held but
+// untouched 48 h goes when clean, pushed, without a stash or a process, unless marked kept; holding
+// work it stays and its orchestrator is told (`tell` on stderr, then `told` once delivered). A
+// checkout of a source named '.claude' goes only once untouched 48 h. A scratchpad
+// (`<host tmp>/s/<name>`) no live session names, untouched 24 h, goes unless a process works in it or
+// it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
+// tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
+// it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER).
+//
+// Every removal a sweep makes is first written, one line, to `sweep.log` in the data root, so a sweep
+// killed at its deadline leaves its trace; a line that cannot be written removes nothing.
+//
 // Root: ORCHESTRATOR_WORKSPACES, else ~/dev/workspaces. A checkout lives at
 // <root>/<basename of the source>/<name>.
 //
@@ -45,7 +59,8 @@
 //
 // The one safety rule over every deletion here: never a dirty tree, unpushed commits (on a
 // branch or on a detached head) or a stash, a pin whose head is on no branch and is not shown to
-// be its pull request's head on the origin (hooks/unpushed.ts), or a directory a live process
+// be its pull request's head on the origin (hooks/unpushed.ts), a bare repository inside or a
+// repository inside holding any of these, or a directory a live process
 // has as its working directory (`lsof`, bounded; a process table that cannot be read is a
 // refusal, never a « nothing there »; so is a checkout git cannot read).
 // `--discard` overrides every guard on the checkout itself, a live process inside it included.
@@ -73,8 +88,8 @@
 // launches anything, and never touches the source. A pin writes nothing into the source
 // but its worktree metadata.
 import {
-  chmodSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, appendFileSync, unlinkSync, writeFileSync,
+  chmodSync, closeSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, appendFileSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { ENV } from '../../../core/env.ts'
@@ -84,13 +99,14 @@ import { readText, update } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
 import type { FactsRun } from '../../../hooks/relay.ts'
 import { PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
-import { isEntry, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
+import { AGENT_IMAGE, configDirs, IDLE_MS, liveScratch, SCRATCH_IDLE_MS, stores, untouched } from './lib/leftovers.ts'
+import { isEntry, openLog, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
   type LiveSession, type WorkspaceEntry,
 } from './lib/workspace-ledger.ts'
 
-export const USAGE = 'usage: workspace.sh {create|pin|delete|keep|sweep|list|ledger} ... (see header)'
+export const USAGE = 'usage: workspace.sh {create|pin|delete|keep|told|sweep|list|ledger} ... (see header)'
 
 /** How long the process table is given to answer. */
 export const LSOF_MS = 20_000
@@ -116,6 +132,11 @@ interface Context {
   readonly deps: Deps
   readonly root: string
   readonly hostTmp: string
+  /** Whether the sweep takes the session scratchpads, and the docker command when it takes images. */
+  readonly scratch: boolean
+  readonly docker: string | undefined
+  /** A sweep's journal, written before each removal; false when it cannot be, and nothing is then removed. */
+  readonly journal?: (what: string) => boolean
   /** Aborted at a sweep's deadline: every command a sweep runs is cancelled then. */
   readonly signal?: AbortSignal
   cwds?: readonly string[] | null
@@ -212,9 +233,10 @@ function subdirs(dir: string): string[] {
   return names.filter(n => !n.startsWith('.')).sort().map(n => join(dir, n)).filter(isDir)
 }
 
-/** The checkouts' directories, `<root>/*\/*`, joined as the shell joins them. */
+/** The checkouts' directories, `<root>/*\/*`, a source's dot-named settings directory included, joined as the shell joins them. */
 function checkoutDirs(root: string): string[] {
-  return subdirs(root).flatMap(project => subdirs(project).map(d => `${root}/${basename(project)}/${basename(d)}`))
+  const dotted = join(root, '.claude')
+  return [...(isDir(dotted) ? [dotted] : []), ...subdirs(root)].flatMap(project => subdirs(project).map(d => `${root}/${basename(project)}/${basename(d)}`))
 }
 
 function rmTree(path: string): void {
@@ -351,7 +373,31 @@ export async function refusal(ctx: Context, real: string, pushable = false): Pro
     if (typeof pin !== 'string') return pin.why
     if (pin !== '') return `a pin is open on it: ${pin}`
   }
+  const inner = await innerWork(ctx, real)
+  if (inner !== '') return inner
   return liveHold(ctx, real)
+}
+
+/**
+ * Why a repository inside the checkout at `real` holds it, or ''. One git never lists (ignored, or
+ * bare) goes with the tree: a bare one stays whatever it holds, another unless it is clean, pushed and
+ * without a stash. One whose own settings name a filter is not read: a status would run it.
+ */
+async function innerWork(ctx: Context, real: string): Promise<string> {
+  const repos = untouched(real, Number.POSITIVE_INFINITY)
+  if (repos === null) return 'the tree cannot be read'
+  for (const repo of repos) {
+    if (repo === real) continue
+    const held = `a repository inside holds work: ${repo}`
+    if (!present(join(repo, '.git'))) return held
+    const filters = await gitRead(ctx, repo, ['config', '--includes', '--show-scope', '--name-only', '--get-regexp', '^filter\\.'])
+    if ((filters.status !== 0 && filters.status !== 1) || /^(local|worktree)\t/m.test(filters.stdout)) return held
+    for (const args of [['status', '--porcelain', '--ignore-submodules=all'], ['log', '--no-show-signature', '--oneline', 'HEAD', '--branches', '--not', '--remotes'], ['for-each-ref', '--count=1', 'refs/stash']]) {
+      const r = await gitRead(ctx, repo, args)
+      if (r.status !== 0 || r.stdout !== '') return held
+    }
+  }
+  return ''
 }
 
 /** Why a live process holds the directory, or '' when none does. */
@@ -543,6 +589,7 @@ const rootTrash = (ctx: Context): string => join(realOf(ctx.root), '.trash')
 
 /** False when the move failed and nothing was touched; true once the directory has left its path. */
 export function trashRemove(ctx: Context, dir: string, trash: string): boolean {
+  if (ctx.journal !== undefined && !ctx.journal(dir)) return false
   let t: string
   try {
     mkdirSync(trash, { recursive: true })
@@ -1197,6 +1244,14 @@ export async function markKept(ctx: Context, argv: readonly string[]): Promise<v
   out(ctx, `kept ${real}`)
 }
 
+/** `told <path>`: the stop gate delivered the line telling the checkout's orchestrator; the next one is a day away. */
+export async function markTold(ctx: Context, argv: readonly string[]): Promise<void> {
+  const { pos } = parseLine(argv, 'told', [], [], 1)
+  const [path = ''] = pos
+  if (path === '') throw new Refused('told: usage: told <path>')
+  ledgerWrite(ctx, `the telling of ${path}`, () => changeEntry(ctx.root, path, e => ({ ...e, told: iso(ctx.deps.now()) })))
+}
+
 export async function list(ctx: Context, argv: readonly string[] = []): Promise<void> {
   if (argv.length > 1) throw new Refused('list: usage: list [<repo>]')
   // A repository reads as its directory's name: `owner/name` and `name` name the same checkouts.
@@ -1425,6 +1480,11 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
     if (namedLive(ctx, entry.agent)) return keep(ctx, real, `its clone is gone, kept while its worker ${entry.agent ?? ''} lives`)
     return sweepOrphanPin(s, d, real)
   }
+  // A checkout of a source named '.claude' goes only once left alone 48 h, whatever its line says.
+  const since = ctx.deps.now() - IDLE_MS
+  if (basename(dirname(real)) === '.claude' && !(born <= since && untouched(real, since) !== null)) {
+    return keep(ctx, real, 'a settings source: kept until untouched 48 h')
+  }
   const agentLives = namedLive(ctx, entry.agent)
   // The last turn of the agent that ran in it and is gone; undefined when none did, or its agent lives.
   const spoke = agentLives ? undefined : lastTurnIn(ctx.deps.env, encode(real), born)
@@ -1445,6 +1505,7 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   const orchestratorLives = namedLive(ctx, entry.orchestrator)
   // A live orchestrator holds a checkout no agent ran in yet (it may spawn into it) and one marked kept.
   if (young || agentLives || (orchestratorLives && (spoke === undefined || entry.kept !== undefined))) {
+    if (!young && !agentLives && entry.kept === undefined && await sweepIdle(s, real, entry)) return
     forget()
     return sweepOwned(s, real)
   }
@@ -1464,7 +1525,7 @@ async function sweepOrphanPin(s: Sweep, d: string, real: string): Promise<void> 
   const ctx = s.ctx
   // `delete` never leaves the root, and neither does this: a link to a directory outside it is no checkout of it.
   if (isSymlink(d) || !underRoot(real, realOf(ctx.root))) return keep(ctx, real, 'its clone is gone, but it is a link or lies outside the root: left alone')
-  const held = await liveHold(ctx, real)
+  const held = (await innerWork(ctx, real)) || (await liveHold(ctx, real))
   if (held !== '') return keep(ctx, real, held)
   if (s.dry) return out(ctx, `would delete ${real}: its clone is gone`)
   if (!trashRemove(ctx, real, rootTrash(ctx)) || present(real)) return keep(ctx, real, 'its clone is gone, and the removal did not complete')
@@ -1487,6 +1548,117 @@ async function sweepOwned(s: Sweep, real: string): Promise<void> {
   ctx.deps.io.out(removed.lines)
 }
 
+/** Whether the orchestrator was told of this checkout within the day. */
+const toldLately = (s: Sweep, entry: WorkspaceEntry): boolean => s.ctx.deps.now() - Date.parse(entry.told ?? '') < RESAY_MS
+
+/**
+ * Asks for the checkout's orchestrator to be told, while a live session carries that name: the stop
+ * gate delivers the line, then marks it (`told`). Said again at each sweep until it does.
+ */
+function tellOwner(s: Sweep, real: string, entry: WorkspaceEntry, reason: string): void {
+  if (s.dry || toldLately(s, entry)) return
+  const owner = (sessionsOf(s.ctx) ?? []).find(x => x.name === entry.orchestrator)
+  if (owner !== undefined && owner.session !== '') say(s.ctx, `tell ${owner.session}\t${real}\t${reason}`)
+}
+
+/** The refusals that say a checkout holds work: what its orchestrator is told of. */
+const HOLDS_WORK = /^(the tree is dirty|commits on no remote branch|a stash is held|the pin's head|a repository inside)/
+
+/**
+ * A held checkout untouched 48 h: clean, pushed, without a stash or a process, it goes, and the
+ * answer is true. Holding work, it stays and its orchestrator is told, once a day.
+ */
+async function sweepIdle(s: Sweep, real: string, entry: WorkspaceEntry): Promise<boolean> {
+  const ctx = s.ctx
+  const since = ctx.deps.now() - IDLE_MS
+  if (!(Date.parse(entry.created) <= since) || untouched(real, since) === null) return false
+  const reason = await refusal(ctx, real)
+  if (reason !== '') {
+    if (!HOLDS_WORK.test(reason)) return false
+    if (s.dry && !toldLately(s, entry)) out(ctx, `would tell ${entry.orchestrator ?? 'nobody'}: ${real}: ${reason}`)
+    tellOwner(s, real, entry, reason)
+    return false
+  }
+  if (s.dry) out(ctx, `would delete ${real}: untouched 48 h, clean and pushed`)
+  else {
+    const removed = await removeInSweep(s, real)
+    if (removed.done) ctx.deps.io.out(removed.lines)
+    else keep(ctx, real, refusedWhy(removed.err))
+  }
+  return true
+}
+
+/**
+ * The scratchpads of sessions that are gone. The name is the host's own spelling of a session id,
+ * read and not promised: unless a live session's scratchpad is found under it, none goes. False when
+ * the deadline cut it.
+ */
+async function sweepScratch(s: Sweep): Promise<boolean> {
+  const ctx = s.ctx
+  const base = `${ctx.hostTmp}/s`
+  if (!ctx.scratch || !isDir(base)) return true
+  const names = readdirSync(base).filter(n => /^[0-9]{12}$/.test(n)).sort()
+  if (names.length === 0) return true
+  const env = ctx.deps.env
+  const home = setting(env, 'HOME') ?? ''
+  const live = liveScratch(configDirs(home, configDir(env, home)), ctx.deps.alive ?? pidAlive)
+  if (live === null || !names.some(n => live.has(n))) {
+    say(ctx, `sweep: no live session's scratchpad is told apart under ${base}; none is deleted`)
+    return true
+  }
+  for (const name of names) {
+    const dir = `${base}/${name}`
+    if (live.has(name) || isSymlink(dir) || !isDir(dir)) continue
+    if (spent(s)) {
+      sayDeadline(s)
+      return false
+    }
+    const repos = untouched(dir, ctx.deps.now() - SCRATCH_IDLE_MS)
+    if (repos === null) continue
+    // No git runs here: what a scratchpad holds may be anyone's, and its settings would run its commands.
+    const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await liveHold(ctx, realOf(dir))
+    if (held !== '') keep(ctx, dir, held)
+    else if (s.dry) out(ctx, `would delete ${dir}: no live session, untouched 24 h`)
+    else {
+      trashRemove(ctx, dir, hostTrash(ctx))
+      if (present(dir)) keep(ctx, dir, 'it could not be removed')
+      else out(ctx, `deleted ${dir}`)
+    }
+  }
+  return true
+}
+
+/**
+ * The images agents built that no container uses, then the build cache. `rmi` is never forced, so
+ * docker itself refuses an image in use. A docker that is not there or does not answer says nothing.
+ */
+async function sweepDocker(s: Sweep): Promise<void> {
+  const ctx = s.ctx
+  const command = ctx.docker
+  if (command === undefined || spent(s)) return
+  const docker = (...args: string[]): Promise<Ran> => ctx.deps.run([command, ...args], { stderr: 'pipe', ...(ctx.signal === undefined ? {} : { signal: ctx.signal }) })
+  const listed = await docker('images', '--format', '{{.Repository}}:{{.Tag}}')
+  if (listed.status !== 0) return
+  for (const image of listed.stdout.split('\n').filter(l => AGENT_IMAGE.test(l))) {
+    if (spent(s)) return sayDeadline(s)
+    const used = await docker('ps', '-aq', '--filter', `ancestor=${image}`)
+    if (used.status !== 0 || used.stdout.trim() !== '') continue
+    const tagged = await docker('image', 'inspect', '--format', '{{json .Metadata.LastTagTime}}', image)
+    // A date docker does not know reads as year 1, or not at all: the image stays.
+    const at = Date.parse(tagged.stdout.trim().replace(/"/g, ''))
+    if (tagged.status !== 0 || !(at > 0 && ctx.deps.now() - at >= IDLE_MS)) continue
+    if (s.dry) out(ctx, `would delete docker image ${image}: no container, tagged over 48 h ago`)
+    else if (ctx.journal?.(`docker image ${image}`) !== false && (await docker('rmi', image)).status === 0) out(ctx, `deleted docker image ${image}`)
+    else keep(ctx, `docker image ${image}`, 'it could not be removed')
+  }
+  const filter = `until=${IDLE_MS / 3_600_000}h`
+  if (s.dry) return out(ctx, `would delete docker build cache: dangling, ${filter}`)
+  if (ctx.journal?.(`docker build cache, ${filter}`) === false) return
+  const pruned = await docker('builder', 'prune', '--force', '--filter', filter)
+  const total = pruned.stdout.trim().split('\n').at(-1) ?? ''
+  if (pruned.status === 0 && total !== '' && !/\b0 ?B$/.test(total)) out(ctx, `deleted docker build cache: ${total}`)
+}
+
 /**
  * A checkout whose use is over, `over` saying why. Its work goes to the origin, then the checkout
  * goes; the next session recreates it from git. What holds it — work that cannot be pushed,
@@ -1507,6 +1679,7 @@ async function sweepEnded(s: Sweep, real: string, entry: WorkspaceEntry, over: s
       ledgerWrite(ctx, `the reason of ${real}`, () => changeEntry(ctx.root, real, e => ({ ...e, said: at })))
       say(ctx, `ledger: ${real} still stays since ${entry.reason_at ?? 'an unknown date'}: ${reason} ${owners}`)
     }
+    tellOwner(s, real, entry, reason)
     keep(ctx, real, `${reason} (${over})`)
   }
   // Who lives is read in the registry: one that cannot be read ends nothing.
@@ -1582,7 +1755,7 @@ function sweepEmptyDirs(s: Sweep): boolean {
     }
     const at = `${realOf(ctx.root)}/${basename(d)}`
     if (s.dry) out(ctx, `would delete ${at}: empty`)
-    else if (removeEmptyDir(d)) out(ctx, `deleted ${at}`)
+    else if (ctx.journal?.(at) !== false && removeEmptyDir(d)) out(ctx, `deleted ${at}`)
     else keep(ctx, at, 'empty, and it could not be removed')
   }
   return true
@@ -1620,6 +1793,7 @@ async function sweepTrash(s: Sweep): Promise<boolean> {
         out(ctx, `would delete ${t}: left in the trash by a removal cut short`)
         continue
       }
+      if (ctx.journal?.(t) === false) continue
       ownerWritable(t)
       rmTree(t)
       if (present(t)) keep(ctx, t, 'it could not be removed')
@@ -1651,9 +1825,25 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
   // Every command the sweep runs is cancelled at its deadline; what it was reading then reads
   // as unknown, which keeps the item.
   const signal = deadline === undefined ? undefined : AbortSignal.timeout(Math.max(1, deadline * 1000))
-  const sctx: Context = { ...ctx, ...(signal === undefined ? {} : { signal }) }
   const env = ctx.deps.env
   const state = orchestratorRoots(env, setting(env, 'HOME')).dataRoot
+  const log = join(state, 'sweep.log')
+  const journal = (what: string): boolean => {
+    try {
+      mkdirSync(state, { recursive: true })
+      const fd = openLog(log, true)
+      try {
+        writeSync(fd, `${iso(ctx.deps.now())} removing ${what}\n`)
+      } finally {
+        closeSync(fd)
+      }
+      return true
+    } catch (error) {
+      say(ctx, `sweep: ${log} not written, ${what} is not removed: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+  const sctx: Context = { ...ctx, journal, ...(signal === undefined ? {} : { signal }) }
   const s: Sweep = { ctx: sctx, dry, deadline, t0, file: parsePrFile(readText(prFilePath(state)) ?? ''), wanted: new Set(), prs: new Map(), ledger: new Map(readLedger(ctx.root).map(e => [e.path, e])) }
   try {
     // The trashes, then the orphans — local and cheap — then the checkouts, which read the pull
@@ -1672,6 +1862,9 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
       if (spent(s)) return sayDeadline(s)
       await sweepOne(s, d)
     }
+    // The machine's other stores last: what they hold waits for no pull request, and a first pass may be long.
+    if (!(await sweepScratch(s))) return
+    await sweepDocker(s)
   } finally {
     if (s.wanted.size > 0) {
       try {
@@ -1689,7 +1882,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
   const ctx: Context = {
     deps,
     root: setting(env, 'ORCHESTRATOR_WORKSPACES') ?? `${setting(env, 'HOME') ?? ''}/dev/workspaces`,
-    hostTmp: setting(env, 'ORCHESTRATOR_HOST_TMP') ?? `/private/tmp/claude-${deps.uid}`,
+    ...stores(env, deps.uid),
   }
   try {
     if (cmd === '') throw new Refused(USAGE)
@@ -1697,6 +1890,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
     else if (cmd === 'pin') await pin(ctx, rest)
     else if (cmd === 'delete') await remove(ctx, rest)
     else if (cmd === 'keep') await markKept(ctx, rest)
+    else if (cmd === 'told') await markTold(ctx, rest)
     else if (cmd === 'sweep') await sweep(ctx, rest)
     else if (cmd === 'list') await list(ctx, rest)
     else if (cmd === 'ledger') await ledger(ctx, rest)

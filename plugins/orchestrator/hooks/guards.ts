@@ -809,6 +809,7 @@ async function armTickAtStart($: Ticking, tick: TickMemory): Promise<void> {
 // What the sweep leaves of the deadline for the stop's own answer (the python's
 // SWEEP_MARGIN).
 const SWEEP_MARGIN = 3.0
+const TOLD_TIMEOUT_MS = 2000
 
 const firstLine = (text: string): string => text.trim().split('\n')[0] ?? ''
 
@@ -862,11 +863,27 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     // reason is first written on its ledger line.
     for (const line of String(outcome.stderr ?? '').split('\n')) {
       if (line.startsWith('workspace: ledger: ')) await logLine($, 'guards', `stop gate: sweep ${line.slice('workspace: '.length)}`)
+      const [, owner, path, reason] = /^workspace: tell ([A-Za-z0-9-]+)\t([^\t]+)\t(.+)$/.exec(line) ?? []
+      if (owner !== undefined && path !== undefined) await tellOfWork($, root, owner, path, `[module] workspace sweep: ${path} stays, the sweep never removes it: ${reason}`)
     }
     if (outcome.exitCode !== 0) {
       await logLine($, 'guards', `stop gate: sweep error exit ${outcome.exitCode}: ${firstLine(String(outcome.stderr ?? ''))}`)
     }
   } catch { /* the sweep never refuses or delays a stop; its failures are said above */ }
+}
+
+// Work the sweep keeps, told to its orchestrator: the line is kept for that session's next prompt, and
+// only once it is there is the checkout marked told. A failure is logged, and the next sweep asks again.
+async function tellOfWork($: Held, root: string, owner: string, path: string, line: string): Promise<void> {
+  try {
+    const kept = await newsPath($, owner)
+    const held = String(await $.fs.read(kept).catch(() => '')).split('\n').filter(l => l !== '')
+    if (!held.includes(line)) await writeAtomic($, kept, [...held, line].join('\n'))
+    const marked = await $.process.run(['bash', `${root}/skills/orchestrator/scripts/workspace.sh`, 'told', path], { timeoutMs: TOLD_TIMEOUT_MS })
+    if (marked.exitCode !== 0) throw new Error(`told exit ${marked.exitCode}`)
+  } catch (err) {
+    await logLine($, 'guards', `stop gate: sweep could not tell of ${path}: ${reasonOf(err)}`)
+  }
 }
 
 // --- the turn end's reads -----------------------------------------------------------------
