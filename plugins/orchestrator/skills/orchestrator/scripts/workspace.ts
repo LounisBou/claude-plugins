@@ -40,7 +40,7 @@
 // What agents leave beside their use of a checkout (lib/leftovers.ts): a checkout still held but
 // untouched 48 h goes when clean, pushed, without a stash or a process, unless marked kept; holding
 // work it stays and its orchestrator is told (`tell` on stderr, then `told` once delivered). A
-// checkout of a source named '.claude' goes only once untouched 48 h. A scratchpad
+// checkout of a source named '.claude', or adopted by the sweep, goes only once untouched 48 h. A scratchpad
 // (`<host tmp>/s/<name>`) no live session names, untouched 24 h, goes unless a process works in it or
 // it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
@@ -123,6 +123,8 @@ export interface Deps {
   readonly uid: number
   /** Whether a process lives; the system's answer when not given. */
   readonly alive?: (pid: number) => boolean
+  /** The host's temporary area when the environment names none; the system's own when not given. */
+  readonly tmp?: string
 }
 
 /** A refusal: said on stderr as `workspace: <message>`, exit 1. */
@@ -380,8 +382,8 @@ export async function refusal(ctx: Context, real: string, pushable = false): Pro
 
 /**
  * Why a repository inside the checkout at `real` holds it, or ''. One git never lists (ignored, or
- * bare) goes with the tree: a bare one stays whatever it holds, another unless it is clean, pushed and
- * without a stash. One whose own settings name a filter is not read: a status would run it.
+ * bare) goes with the tree: a bare one stays whatever it holds, another unless it is clean, pushed, without
+ * a stash and without a worktree. One whose own settings name a filter is not read: a status would run it.
  */
 async function innerWork(ctx: Context, real: string): Promise<string> {
   const repos = untouched(real, Number.POSITIVE_INFINITY)
@@ -390,6 +392,8 @@ async function innerWork(ctx: Context, real: string): Promise<string> {
     if (repo === real) continue
     const held = `a repository inside holds work: ${repo}`
     if (!present(join(repo, '.git'))) return held
+    // A worktree of a clone inside, placed outside the checkout, loses its commits with that clone.
+    if (isDir(join(repo, '.git')) && (await openPin(ctx, repo)) !== '') return held
     const filters = await gitRead(ctx, repo, ['config', '--includes', '--show-scope', '--name-only', '--get-regexp', '^filter\\.'])
     if ((filters.status !== 0 && filters.status !== 1) || /^(local|worktree)\t/m.test(filters.stdout)) return held
     for (const args of [['status', '--porcelain', '--ignore-submodules=all'], ['log', '--no-show-signature', '--oneline', 'HEAD', '--branches', '--not', '--remotes'], ['for-each-ref', '--count=1', 'refs/stash']]) {
@@ -1471,6 +1475,13 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   // A date that does not read keeps the grace: the safe side.
   const born = Date.parse(entry.created)
   const young = Number.isNaN(born) || ctx.deps.now() - born < GRACE_MS
+  // A checkout of a source named '.claude', and one no `create` or `pin` wrote (adopted), goes only once
+  // left alone 48 h.
+  const since = ctx.deps.now() - IDLE_MS
+  const waits = basename(dirname(real)) === '.claude' ? 'a settings source' : entry.adopted === true ? 'adopted, made by no create or pin' : ''
+  if (waits !== '' && !(born <= since && untouched(real, since) !== null)) {
+    return keep(ctx, real, `${waits}: kept until untouched 48 h`)
+  }
   // A pin whose clone is gone reads as no checkout at all and has no purpose left, its orchestrator
   // alive or not. Only a clone shown removed counts as gone, and its first hour and its agent hold it.
   const orphan = orphanPin(ctx, real)
@@ -1479,11 +1490,6 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
     if (young) return keep(ctx, real, 'its clone is gone, kept within its first hour')
     if (namedLive(ctx, entry.agent)) return keep(ctx, real, `its clone is gone, kept while its worker ${entry.agent ?? ''} lives`)
     return sweepOrphanPin(s, d, real)
-  }
-  // A checkout of a source named '.claude' goes only once left alone 48 h, whatever its line says.
-  const since = ctx.deps.now() - IDLE_MS
-  if (basename(dirname(real)) === '.claude' && !(born <= since && untouched(real, since) !== null)) {
-    return keep(ctx, real, 'a settings source: kept until untouched 48 h')
   }
   const agentLives = namedLive(ctx, entry.agent)
   // The last turn of the agent that ran in it and is gone; undefined when none did, or its agent lives.
@@ -1981,7 +1987,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
   const ctx: Context = {
     deps,
     root: setting(env, 'ORCHESTRATOR_WORKSPACES') ?? `${setting(env, 'HOME') ?? ''}/dev/workspaces`,
-    ...stores(env, deps.uid),
+    ...stores(env, deps.uid, deps.tmp),
   }
   try {
     if (cmd === '') throw new Refused(USAGE)
