@@ -2067,7 +2067,9 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
   // as unknown, which keeps the item.
   const signal = deadline === undefined ? undefined : AbortSignal.timeout(Math.max(1, deadline * 1000))
   const env = ctx.deps.env
-  const state = orchestratorRoots(env, setting(env, 'HOME')).dataRoot
+  // The data root through the links that reach it (the account's install link to the shared
+  // directory): the journal refuses a link in the directory it writes, so it is given the real one.
+  const state = realOf(orchestratorRoots(env, setting(env, 'HOME')).dataRoot)
   const log = join(state, 'sweep.log')
   const journal = (what: string): boolean => {
     try {
