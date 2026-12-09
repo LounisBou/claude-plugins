@@ -8,14 +8,18 @@ import { setting, type Env } from '../../../../core/paths.ts'
 import { HOST_SESSIONS_DIR } from '../../../../core/session-orchestration.ts'
 import { readText } from '../../../../core/store.ts'
 
-/** How long a dead session's scratchpad stays untouched before it goes. */
-export const SCRATCH_IDLE_MS = 24 * 60 * 60 * 1000
+/**
+ * How long a dead session's scratchpad stays untouched before it goes: well past the hour in which
+ * the launcher still resumes a closed session (`resume-window.json`), and the point past which a
+ * longer wait frees nothing more of what the guards let go.
+ */
+export const SCRATCH_IDLE_MS = 6 * 60 * 60 * 1000
 
 /** How long a checkout, an agent's image or the build cache stays unused before it goes. */
 export const IDLE_MS = 48 * 60 * 60 * 1000
 
 /** How long a trial sandbox stays unwritten before it goes. */
-export const TRIAL_IDLE_MS = SCRATCH_IDLE_MS
+export const TRIAL_IDLE_MS = 24 * 60 * 60 * 1000
 
 /** The directory a trial script makes with `mktemp -d <area>/orchestrator-XXXXXX`: six letters or digits, nothing else. */
 export const TRIAL_SANDBOX = /^orchestrator-[A-Za-z0-9]{6}$/
