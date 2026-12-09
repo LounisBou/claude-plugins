@@ -678,6 +678,13 @@ export function ciUndraft(gate: Gate): boolean {
   return gate.labels.some((label) => label.toLowerCase() === NOT_READY) && ci.result !== 'SUCCESS' && ci.result !== NO_CI && passed <= 0
 }
 
+// An undraft for CI asked by a caller (`pr-ready --for-ci`, `gh pr ready`): also when checks of its head passed on another event
+// (a push to a long-lived branch at the same commit) and every failure is the draft state's own. The gate never does it by itself.
+export function askedCiUndraft(gate: Gate): boolean {
+  if (ciUndraft(gate)) return true
+  return gate.labels.some((label) => label.toLowerCase() === NOT_READY) && gate.ci.result === 'FAILURE' && gate.ci.draft_failed === true
+}
+
 // A draft the gate takes out of draft by itself, for the CI the draft state keeps from passing: a CI undraft, and either no check ran
 // (none, or all skipped) or every failed check failed because it is a draft (the engine read it in the workflow). A CI that runs and
 // passes, or fails for a reason of its own, leaves the draft as it is.
