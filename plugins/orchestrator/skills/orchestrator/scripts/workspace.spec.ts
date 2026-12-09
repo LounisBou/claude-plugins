@@ -2439,14 +2439,17 @@ test("sweep: an ended session's scratchpad goes once untouched past the resume w
     touched(at, w.clock - hoursAgo * HOUR)
     return at
   }
-  const [seven, five, one, live] = [scratch('seven', 7), scratch('five', 5), scratch('one', 1), scratch('s41', 30)]
+  const [seven, five, one, live, logged] = [scratch('seven', 7), scratch('five', 5), scratch('one', 1), scratch('s41', 30), scratch('logged', 7)]
+  // A server of an ended session still writes its log there: a file open, not a working directory.
+  w.cwds = `p1\nfcwd\nn/elsewhere\np2\nf1\nn${join(logged, 'scratchpad', 'f')}\n`
   const sandbox = join(dir, 'trials', 'orchestrator-Idle01')
   mkdirSync(sandbox, { recursive: true })
   touched(sandbox, w.clock - 7 * HOUR)
   const dry = await bare(w, 'sweep', '--dry-run')
   assert.ok(dry.out.includes(`would delete ${seven}: no live session, untouched 6 h\n`), dry.out + dry.err)
   const r = await bare(w, 'sweep')
-  assert.deepEqual([seven, five, one, live, sandbox].map(p => existsSync(p)), [false, true, true, true, true], r.out + r.err)
+  assert.deepEqual([seven, five, one, live, logged, sandbox].map(p => existsSync(p)), [false, true, true, true, true, true], r.out + r.err)
+  assert.ok(r.out.includes(`kept ${logged}: a live process has a file open inside\n`), r.out)
 })
 
 test('sweep: a checkout that left the disk while the sweep removed it is said gone, not stuck on a failed move into the trash', async () => {

@@ -41,8 +41,8 @@
 // untouched 48 h goes when clean, pushed, without a stash or a process, unless marked kept; holding
 // work it stays and its orchestrator is told (`tell` on stderr, then `told` once delivered). A
 // checkout of a source named '.claude', or adopted by the sweep, goes only once untouched 48 h. A scratchpad
-// (`<host tmp>/s/<name>`) no live session names, untouched 6 h, goes unless a process works in it or
-// it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
+// (`<host tmp>/s/<name>`) no live session names, untouched 6 h, goes unless a process works in it or has a file
+// open in it, or it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
 // it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER). A trial sandbox, `/private/tmp/orchestrator-XXXXXX` as
 // the trial scripts make them (ORCHESTRATOR_TRIAL_TMP names another area), goes once nothing in it was written
@@ -426,6 +426,13 @@ async function liveHold(ctx: Context, real: string): Promise<string> {
   const inside = await liveInside(ctx, real)
   if (inside === null) return 'the process table cannot be read'
   return inside ? 'a live process has its working directory inside' : ''
+}
+
+/** Why a live process holds `real` by a file it has open inside (its working directory included); '' when none does. */
+async function openHold(ctx: Context, real: string): Promise<string> {
+  const opens = await readOpen(ctx)
+  if (opens === null) return 'the process table cannot be read'
+  return opens.some(o => `${o}/`.startsWith(`${real}/`)) ? 'a live process has a file open inside' : ''
 }
 
 /** The first worktree still on disk that hangs from the clone at `real`, '' when none, or why git cannot say. */
@@ -1708,13 +1715,7 @@ async function sweepTrial(s: Sweep, dir: string): Promise<void> {
   const repos = untouched(dir, ctx.deps.now() - TRIAL_IDLE_MS)
   if (repos === null) return
   // A process with a file open in it, or its working directory, keeps it; a table that cannot be read keeps it too.
-  const real = realOf(dir)
-  const opens = await readOpen(ctx)
-  const held = repos.length > 0
-    ? `it holds a git repository: ${repos[0]}`
-    : opens === null
-      ? 'the process table cannot be read'
-      : opens.some(o => `${o}/`.startsWith(`${real}/`)) ? 'a live process has a file open inside' : ''
+  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await openHold(ctx, realOf(dir))
   if (held !== '') keep(ctx, dir, held)
   else if (s.dry) out(ctx, `would delete ${dir}: no live process, untouched 24 h`)
   else {
@@ -1730,7 +1731,7 @@ async function sweepScratch(s: Sweep, dir: string): Promise<void> {
   const repos = untouched(dir, ctx.deps.now() - SCRATCH_IDLE_MS)
   if (repos === null) return
   // No git runs here: what a scratchpad holds may be anyone's, and its settings would run its commands.
-  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await liveHold(ctx, realOf(dir))
+  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await openHold(ctx, realOf(dir))
   if (held !== '') keep(ctx, dir, held)
   else if (s.dry) out(ctx, `would delete ${dir}: no live session, untouched 6 h`)
   else {
