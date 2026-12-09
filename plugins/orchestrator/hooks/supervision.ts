@@ -3514,7 +3514,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         }
         closeLines()
         const pieces = section.flatMap(one => one.id === 'asked' ? asks : [one]).map(one => piece(one, one.id!))
-        const windowed = questionsWindow.draw(el, pieces, Math.max(1, scroll.bodyRows - pinnedRows.length), width, fieldDrawn)
+        const windowed = questionsWindow.draw(el, pieces, Math.max(1, scroll.bodyRows - pinnedRows.length), width, fieldDrawn, pane.ring?.startsWith('choices:') ? pane.ring : null)
         return framed(el.Box({ flexDirection: 'column', children: [...keys, windowed] }), true)
       }
       const flow = asking ? [el.Box({ flexDirection: 'column', children: section.map(one => one.node) })] : [heading, ...listed].map(one => one.node)
