@@ -14,7 +14,7 @@ roots (core's `orchestration.ts` and `roots.ts`):
   and a socket of a home server's shape (`orch-<8 hex>`), checked again at each read. Every item not named protected above is data, the table's and these: the briefs and
   dispatch records, `records/`, `todo/`, `words/`, `coordinator/` and `coordinator-check.json`, `round/`, `op-questions/`,
   `round-woken.json`, `round-listed.json`, `chains/`, `auditors/`, `ci-watch/`, `ci-gate/`,
-  `draft-guard/`, `stop-gate/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `deck.json`,
+  `draft-guard/`, `stop-gate/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `sweep.at`, `deck.json`,
   `pane.json`, `pane-open-*`, `close.log`, `home-ended/`, `audits/`, `builds/`,
   `records-build/`, `methods/`;
 - **module**: the hooks module's own files, `ORCHESTRATOR_MODULE_DIR`, else the data root of
@@ -71,6 +71,7 @@ Python launcher.
 | `home-release.log` | protected | the launch script of a home move | appends |
 | `sweep.stamp` | data | every session's stop gate | one rename, before the sweep runs |
 | `sweep.log` | data | `workspace.ts sweep` | appends, one line before each removal, refusing a link |
+| `sweep.at` | data | `workspace.ts sweep` | one rename before each pass and item: what this sweep is on (the stop gate logs it), then the cursor the next one takes up |
 | `draft-guard/<kind>-<hash>.json` | data | `draft-guard.ts` | a unique temporary name, one rename (core's `writeAtomic`); a cache that cannot be written is no cache |
 
 A link a session plants in the data root at the last name of a file a writer uses is never written

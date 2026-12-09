@@ -1827,6 +1827,20 @@ test('work a sweep keeps is added to its orchestrator’s next prompt, and the c
   expect(failing.written.some(l => l.includes('sweep could not tell of /tmp/h/work/repo/y'))).toBe(true)
 })
 
+test('a sweep’s log says where it stopped, one that overran or rejected too, never where an earlier one did', async () => {
+  const at = (began: number) => ({ [`${STATE}/sweep.at`]: `${began} scratchpads /tmp/s/000000000001\n1 scratchpads /tmp/s/000000000001\n` })
+  const own = at(Date.now() + 60_000)
+  const said = async (setup: Setup) => {
+    const fx = fakeDollar({ stampMtimeMs: OLD_STAMP, ...setup })
+    await stop(mounted().handlers['classic.Stop'], fx.dollar, stopEvent(PASSING))
+    return fx.written.some(l => l.includes('sweep stopped at scratchpads /tmp/s/000000000001'))
+  }
+  expect(await said({ files: own })).toBe(true)
+  expect(await said({ files: own, hangSweep: true, env: { ORCHESTRATOR_STOP_GATE_DEADLINE: '5' } })).toBe(true)
+  expect(await said({ files: own, sweepStartFail: true })).toBe(true)
+  expect(await said({ files: at(1) })).toBe(false)
+})
+
 test('a sweep that overruns lets the stop answer on time, said once, the stamp already written', async () => {
   const { handlers } = mounted()
   const fx = fakeDollar({
