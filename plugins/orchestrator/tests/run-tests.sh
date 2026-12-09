@@ -4629,7 +4629,7 @@ check "and says so, naming the flag" "1|1" \
   "$(printf '%s' "$out" | grep -c 'cannot be read')|$(printf '%s' "$out" | grep -c '^trust=unread$')"
 # The trust check runs BEFORE the prompt file is written: a refusal that already wrote one
 # is a refusal that leaves a stray file under the state directory's prompts/.
-D8STATE=$(mktemp -d "${TMPDIR:-/tmp}/orchestrator-XXXXXX")
+D8STATE=$(mktemp -d "$WORK/state-XXXXXX")
 D8TRUST="$WORK/trust-d8.json"; printf '{"projects":{}}' > "$D8TRUST"
 D8DIR="$WORK/untrusted-d8"; mkdir -p "$D8DIR"
 env ORCHESTRATOR_TRUST_FILE="$D8TRUST" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$D8STATE" \
@@ -4778,7 +4778,7 @@ check "the finding is printed" "2" "$(printf '%s\n' "$out" | grep -c 'unfilled p
 check "the finding is a warning on stderr, and the launch still built a prompt" "1|1" \
   "$(ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" bash "$AGENT" spawn --tier light --dir "$WORK" --title "Agent: brief" --brief "$B/placeholder.md" --orchestrator "$ORCHREF" 2>&1 1>/dev/null | grep -c 'unfilled placeholder')|$(printf '%s\n' "$out" | grep -c '^prompt=Read and execute')"
 
-D9STATE=$(mktemp -d "${TMPDIR:-/tmp}/orchestrator-XXXXXX")
+D9STATE=$(mktemp -d "$WORK/state-XXXXXX")
 ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$D9STATE" bash "$AGENT" spawn --tier light --dir "$WORK" --title "Agent: brief" --brief "$B/placeholder.md" --orchestrator "$ORCHREF" >/dev/null 2>&1
 check "a dry run still writes no prompt file, warning or not" "0" \
   "$(find "$D9STATE/prompts" -type f 2>/dev/null | wc -l | tr -d ' ')"
@@ -4786,7 +4786,7 @@ rm -rf "$D9STATE"
 
 # A dry run touches nothing: a passing `spawn --brief`, a `--prompt` and a spawn with
 # servers each name the files a real launch would write, and none is written.
-D11STATE=$(mktemp -d "${TMPDIR:-/tmp}/orchestrator-XXXXXX")
+D11STATE=$(mktemp -d "$WORK/state-XXXXXX")
 d11out=$(ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$D11STATE" bash "$AGENT" spawn --tier light --dir "$WORK" --title "Agent: brief" --brief "$B/good.md" --orchestrator "$ORCHREF" 2>&1)
 check "a passing brief dry run writes nothing under the state directory" "0|1" \
   "$(find "$D11STATE" -type f | wc -l | tr -d ' ')|$(printf '%s\n' "$d11out" | grep -c "^prompt_file=$D11STATE/prompts/prompt-")"
@@ -9012,6 +9012,14 @@ if command -v tmux >/dev/null 2>&1; then
   for vrpid in $vrpids; do wait "$vrpid" 2>/dev/null; done
   vrfield() { sed -n "s/^$2=//p" "$VRDIR/$1.out"; }
   vrleak() { [ "$(vrfield "$1" pane)" = "b''" ] && echo none || echo leaks; }
+  # Each probe makes a tmux directory of its own, short for the sockets, and removes it as it exits.
+  vrseen=0; vrleft=0
+  for vrmode in ontime twice keys paste theme late plain-late plain-twice plain-paste; do
+    vrdir=$(vrfield "$vrmode" tmuxdir)
+    [ -n "$vrdir" ] && vrseen=$((vrseen+1))
+    [ -n "$vrdir" ] && [ -e "$vrdir" ] && vrleft=$((vrleft+1))
+  done
+  check "a probe leaves no tmux directory behind it" "9|0" "$vrseen|$vrleft"
   check "a view's answers of the terminal on time reach tmux, which reads the terminal's name, and the pane is given nothing" "iTerm2 3.7.8|none" \
     "$(vrfield ontime termtype)|$(vrleak ontime)"
   check "answers that come 6 s after tmux's queries (its limit is 5 s) are not given to the pane" "none" "$(vrleak late)"
@@ -16460,6 +16468,12 @@ check "tmux-e2e.sh and pane-e2e.sh run from that copy, and tmux-e2e.sh's host lo
 # A run that stops before its tmux directory is made still removes its sandbox: the trap is set as the sandbox is.
 check "pane-e2e.sh removes its sandbox on every exit after the sandbox exists, a refused tmux directory included" "trap first" \
   "$(awk '/^trap cleanup EXIT$/ { t = NR } /^own_tmux_root / { o = NR } END { print (t > 0 && t < o) ? "trap first" : "trap late" }' "$ROOT/tests/pane-e2e.sh")"
+check "e2e.sh removes its sandbox on every exit after the sandbox exists, a refused tmux directory included" "trap first" \
+  "$(awk '/^trap cleanup EXIT$/ { t = NR } /^own_tmux_root / { o = NR } END { print (t > 0 && t < o) ? "trap first" : "trap late" }' "$ROOT/tests/e2e.sh")"
+# The suite's own state directories are made inside its work directory, which its trap removes: one made beside it
+# stays when the run is cut short before the line that removes it.
+check "no state directory of this suite is made outside its work directory" "3" \
+  "$(grep -c '^D[0-9]*STATE=\$(mktemp -d "\$WORK/' "$ROOT/tests/run-tests.sh")"
 # A real host keeps the real HOME for its login: its records and its gh credential are moved by two variables (2026-12-03, row 730).
 e2e_trial_env "$WORK/e2e-trial"
 check "a trial host's records go to its own directory and its GitHub token is no credential" "GH_TOKEN=trial-host-no-credential PR_RECORDS_DIR=$WORK/e2e-trial/pr-records|yes" \

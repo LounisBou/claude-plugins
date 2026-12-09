@@ -16,9 +16,9 @@ usage: view-relay-probe.py <plugin root> <work dir> <mode>
           -> tmux reads it (termtype and theme are printed), the pane is given nothing
   plain-<mode>  the same, with the attach alone as the view ran it before the relay (a witness)
 It prints `pane=<bytes the pane's program was given>`, `termtype=<what tmux read of the terminal>` and
-`theme=<the theme tmux read at the end>`.
+`theme=<the theme tmux read at the end>`, then `tmuxdir=<the tmux directory it made, removed when it exits>`.
 """
-import fcntl, os, pty, select, struct, subprocess, sys, tempfile, termios, time
+import atexit, fcntl, os, pty, select, shutil, struct, subprocess, sys, tempfile, termios, time
 
 root, work, mode = sys.argv[1:4]
 plain = mode.startswith('plain-')
@@ -26,6 +26,7 @@ mode = mode.removeprefix('plain-')
 sock = 'viewrelay-%d' % os.getpid()
 # tmux's socket path must stay under 100 characters: its directory is a short one of its own.
 tmuxdir = tempfile.mkdtemp(prefix='vr')
+atexit.register(shutil.rmtree, tmuxdir, True)  # removed on every exit, a failed assertion included
 env = dict(os.environ, TERM='xterm-256color', TMUX_TMPDIR=tmuxdir)
 for var in ('TMUX', 'TMUX_PANE'):
     env.pop(var, None)
@@ -132,3 +133,4 @@ subprocess.run(['tmux', '-L', sock, 'kill-server'], env=env, capture_output=True
 print('pane=%r' % open(LOG, 'rb').read())
 print('termtype=%s' % (termtype or ''))
 print('theme=%s' % (theme or ''))
+print('tmuxdir=%s' % tmuxdir)

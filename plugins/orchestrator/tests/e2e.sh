@@ -37,6 +37,18 @@ check() {
 # it has a directory.
 SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/orchestrator-XXXXXX")
 [ -d "${SANDBOX}" ] || { echo "cannot create a working directory under ${TMPDIR:-/tmp}" >&2; exit 1; }
+# Installed as soon as the sandbox exists: every exit after it, a refused tmux directory included, removes it.
+cleanup() {
+  # The tab first: a session left running is the one failure this script must not cause,
+  # and it outlives the shell that started it.
+  for t in "$TTY" "${OLD_TTY:-}" "${ONE:-}" "${TWO:-}" "${SUCC:-}" "${SIB:-}" "${AUD:-}"; do
+    [ -n "$t" ] && bash "$AGENT" close --tty "$t" >/dev/null 2>&1
+  done
+  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX" "${OWN_TMUX_ROOT:-}"
+  [ "$KEEP" = 1 ] && echo "sandbox kept: $SANDBOX"
+  return 0
+}
+trap cleanup EXIT
 # A stand-in of the launcher's, apart from own_tmux_root: should that call be lost, the launcher
 # still refuses the user's tmux directory.
 export ORCHESTRATOR_TEST_RUN=1
@@ -44,17 +56,6 @@ export ORCHESTRATOR_TEST_RUN=1
 # shellcheck source=e2e-host.sh
 . "$ROOT/tests/e2e-host.sh"
 own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
-cleanup() {
-  # The tab first: a session left running is the one failure this script must not cause,
-  # and it outlives the shell that started it.
-  for t in "$TTY" "${OLD_TTY:-}" "${ONE:-}" "${TWO:-}" "${SUCC:-}" "${SIB:-}" "${AUD:-}"; do
-    [ -n "$t" ] && bash "$AGENT" close --tty "$t" >/dev/null 2>&1
-  done
-  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX" "$OWN_TMUX_ROOT"
-  [ "$KEEP" = 1 ] && echo "sandbox kept: $SANDBOX"
-  return 0
-}
-trap cleanup EXIT
 
 # Every checkout the round makes lands under the sandbox, so cleanup's rm -rf takes them.
 export ORCHESTRATOR_WORKSPACES="$SANDBOX/ws"
