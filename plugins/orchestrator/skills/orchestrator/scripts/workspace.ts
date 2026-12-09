@@ -41,8 +41,8 @@
 // untouched 48 h goes when clean, pushed, without a stash or a process, unless marked kept; holding
 // work it stays and its orchestrator is told (`tell` on stderr, then `told` once delivered). A
 // checkout of a source named '.claude', or adopted by the sweep, goes only once untouched 48 h. A scratchpad
-// (`<host tmp>/s/<name>`) no live session names, untouched 24 h, goes unless a process works in it or
-// it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
+// (`<host tmp>/s/<name>`) no live session names, untouched 6 h, goes unless a process works in it or has a file
+// open in it, or it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
 // it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER). A trial sandbox, `/private/tmp/orchestrator-XXXXXX` as
 // the trial scripts make them (ORCHESTRATOR_TRIAL_TMP names another area), goes once nothing in it was written
@@ -426,6 +426,13 @@ async function liveHold(ctx: Context, real: string): Promise<string> {
   const inside = await liveInside(ctx, real)
   if (inside === null) return 'the process table cannot be read'
   return inside ? 'a live process has its working directory inside' : ''
+}
+
+/** Why a live process holds `real` by a file it has open inside (its working directory included); '' when none does. */
+async function openHold(ctx: Context, real: string): Promise<string> {
+  const opens = await readOpen(ctx)
+  if (opens === null) return 'the process table cannot be read'
+  return opens.some(o => `${o}/`.startsWith(`${real}/`)) ? 'a live process has a file open inside' : ''
 }
 
 /** The first worktree still on disk that hangs from the clone at `real`, '' when none, or why git cannot say. */
@@ -1447,7 +1454,7 @@ export async function decide(s: Sweep, real: string): Promise<Verdict> {
 }
 
 /** A removal run inside the sweep: its lines held, said once it is known whether it completed. */
-async function removeInSweep(s: Sweep, real: string, flags: readonly string[] = []): Promise<{ readonly done: boolean; readonly lines: string; readonly err: string }> {
+async function removeInSweep(s: Sweep, real: string, flags: readonly string[] = []): Promise<{ readonly done: boolean; readonly gone: boolean; readonly lines: string; readonly err: string }> {
   const ctx = s.ctx
   const lines: string[] = []
   const errs: string[] = []
@@ -1463,9 +1470,18 @@ async function removeInSweep(s: Sweep, real: string, flags: readonly string[] = 
   // What the delete learned of the process table is the sweep's too.
   if (inner.cwds !== undefined) ctx.cwds = inner.cwds
   if (inner.liveNames !== undefined) ctx.liveNames = inner.liveNames
+  // A refusal about a directory that is no longer there is no failure: something else took it first.
+  const gone = !done && !present(real)
   const err = errs.join('')
-  if (err !== '') ctx.deps.io.err(err)
-  return { done: done && !present(real), lines: lines.join(''), err }
+  if (err !== '' && !gone) ctx.deps.io.err(err)
+  return { done: done && !present(real), gone, lines: lines.join(''), err }
+}
+
+/** A checkout the removal found gone, taken by something else: said so, and its line closed. */
+function leftTheDisk(s: Sweep, real: string): void {
+  const ctx = s.ctx
+  if (!s.dry) ledgerWrite(ctx, `the close of ${real}`, () => closeEntry(ctx.root, real, 'gone', iso(ctx.deps.now()), 'sweep'))
+  say(ctx, `ledger: ${real} is gone: it left the disk during the sweep`)
 }
 
 /** The first line a refused removal said, without its prefixes and the --discard hint. */
@@ -1567,6 +1583,7 @@ async function sweepOwned(s: Sweep, real: string): Promise<void> {
   if (reason !== '') return keep(ctx, real, reason)
   if (s.dry) return out(ctx, `would delete ${real}: ${verdict.reason}`)
   const removed = await removeInSweep(s, real)
+  if (removed.gone) return leftTheDisk(s, real)
   if (!removed.done) return keep(ctx, real, `the delete did not complete (${(removed.err.split('\n')[0] ?? '').replace(/^workspace: /, '')})`)
   ctx.deps.io.out(removed.lines)
 }
@@ -1606,6 +1623,7 @@ async function sweepIdle(s: Sweep, real: string, entry: WorkspaceEntry): Promise
   else {
     const removed = await removeInSweep(s, real)
     if (removed.done) ctx.deps.io.out(removed.lines)
+    else if (removed.gone) leftTheDisk(s, real)
     else keep(ctx, real, refusedWhy(removed.err))
   }
   return true
@@ -1697,13 +1715,7 @@ async function sweepTrial(s: Sweep, dir: string): Promise<void> {
   const repos = untouched(dir, ctx.deps.now() - TRIAL_IDLE_MS)
   if (repos === null) return
   // A process with a file open in it, or its working directory, keeps it; a table that cannot be read keeps it too.
-  const real = realOf(dir)
-  const opens = await readOpen(ctx)
-  const held = repos.length > 0
-    ? `it holds a git repository: ${repos[0]}`
-    : opens === null
-      ? 'the process table cannot be read'
-      : opens.some(o => `${o}/`.startsWith(`${real}/`)) ? 'a live process has a file open inside' : ''
+  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await openHold(ctx, realOf(dir))
   if (held !== '') keep(ctx, dir, held)
   else if (s.dry) out(ctx, `would delete ${dir}: no live process, untouched 24 h`)
   else {
@@ -1719,9 +1731,9 @@ async function sweepScratch(s: Sweep, dir: string): Promise<void> {
   const repos = untouched(dir, ctx.deps.now() - SCRATCH_IDLE_MS)
   if (repos === null) return
   // No git runs here: what a scratchpad holds may be anyone's, and its settings would run its commands.
-  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await liveHold(ctx, realOf(dir))
+  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await openHold(ctx, realOf(dir))
   if (held !== '') keep(ctx, dir, held)
-  else if (s.dry) out(ctx, `would delete ${dir}: no live session, untouched 24 h`)
+  else if (s.dry) out(ctx, `would delete ${dir}: no live session, untouched 6 h`)
   else {
     trashRemove(ctx, dir, hostTrash(ctx))
     if (present(dir)) keep(ctx, dir, 'it could not be removed')
@@ -1804,6 +1816,7 @@ async function sweepEnded(s: Sweep, real: string, entry: WorkspaceEntry, over: s
   // `delete --push`: what it pushed is said whether the removal completes or not.
   const removed = await removeInSweep(s, real, ['--push'])
   ctx.deps.io.out(removed.lines)
+  if (removed.gone) return leftTheDisk(s, real)
   if (!removed.done) return stays(refusedWhy(removed.err))
 }
 

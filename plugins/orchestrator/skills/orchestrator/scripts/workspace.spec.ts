@@ -2424,3 +2424,55 @@ test('sweep: a checkout it adopts, made by no create, waits its 48 h like the ot
   const late = await bare(w, 'sweep')
   assert.ok(!existsSync(hand), late.out + late.err)
 })
+
+test("sweep: an ended session's scratchpad goes once untouched past the resume window and its margin, not before; the trial sandboxes keep their 24 h", async () => {
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: dir }], new Set([41]))
+  w.cwds = lsofOf('/elsewhere')
+  const scratch = (session: string, hoursAgo: number): string => {
+    const at = join(dir, 'host', 's', scratchName(session))
+    mkdirSync(join(at, 'scratchpad'), { recursive: true })
+    writeFileSync(join(at, 'scratchpad', 'f'), session)
+    touched(join(at, 'scratchpad', 'f'), w.clock - hoursAgo * HOUR)
+    touched(join(at, 'scratchpad'), w.clock - hoursAgo * HOUR)
+    touched(at, w.clock - hoursAgo * HOUR)
+    return at
+  }
+  const [seven, five, one, live, logged] = [scratch('seven', 7), scratch('five', 5), scratch('one', 1), scratch('s41', 30), scratch('logged', 7)]
+  // A server of an ended session still writes its log there: a file open, not a working directory.
+  w.cwds = `p1\nfcwd\nn/elsewhere\np2\nf1\nn${join(logged, 'scratchpad', 'f')}\n`
+  const sandbox = join(dir, 'trials', 'orchestrator-Idle01')
+  mkdirSync(sandbox, { recursive: true })
+  touched(sandbox, w.clock - 7 * HOUR)
+  const dry = await bare(w, 'sweep', '--dry-run')
+  assert.ok(dry.out.includes(`would delete ${seven}: no live session, untouched 6 h\n`), dry.out + dry.err)
+  const r = await bare(w, 'sweep')
+  assert.deepEqual([seven, five, one, live, logged, sandbox].map(p => existsSync(p)), [false, true, true, true, true, true], r.out + r.err)
+  assert.ok(r.out.includes(`kept ${logged}: a live process has a file open inside\n`), r.out)
+})
+
+test('sweep: a checkout that left the disk while the sweep removed it is said gone, not stuck on a failed move into the trash', async () => {
+  const src = pushed('proj')
+  const w = world({ CLAUDE_CODE_SESSION_ID: 's41' })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
+  const done = await clone(w, src, 'done', 'feat/done')
+  registry(w, [], new Set())
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 49 * HOUR
+  // Another process takes the directory after the sweep chose it, before its own move into the trash.
+  const real = w.deps.run
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] === 'lsof') rmSync(done, { recursive: true, force: true })
+      return real(argv, options)
+    },
+  }
+  const r = await bare(w, 'sweep')
+  assert.ok(!r.err.includes('cannot move into the trash'), r.err)
+  assert.ok(r.err.includes(`workspace: ledger: ${done} is gone: it left the disk during the sweep\n`), r.err)
+  assert.ok(!r.out.includes(`kept ${done}`), r.out)
+  assert.equal(lineOf(w, done), undefined, 'its line is closed')
+  assert.deepEqual(archived().filter(x => x['path'] === done).map(x => x['end']), ['gone'])
+})
