@@ -2062,6 +2062,18 @@ test('a push keeps its head on disk with the session that pushed it, for any lat
   expect(kept?.text).toMatch(/^guard-session-\d+\n$/)
 })
 
+test('a push inside a scratch repository, or to a remote that is no GitHub repository, keeps no head of the checkout', async ($, on) => {
+  const seen = await world($, on, { git: { ...CLEAN, 'remote get-url loc': { exitCode: 0, stdout: '/tmp/scratch/remote.git\n' } } })
+  await $.tool.call({
+    tool: 'Bash',
+    command: 'S=/tmp/scratch; mkdir -p $S && cd $S && export GIT_AUTHOR_NAME=x GIT_COMMITTER_NAME=x\n'
+      + 'git init -q -b main work && git -C work commit -q --allow-empty -m one\n'
+      + 'git push -q loc main',
+  })
+  await $.tool.call({ tool: 'Bash', command: 'git push -q loc main' })
+  expect(seen.writes.find((w) => w.path === '/cfg/pushed-heads/' + HEAD)).toBeUndefined()
+})
+
 test('a record.py that fails is an error to the caller, with its message', async ($, on) => {
   await world($, on, { git: CLEAN, recordFails: { exitCode: 2, stderr: 'error: --detail is past 500 characters\n' } })
   const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', result: 'pass', detail: 'x' })
