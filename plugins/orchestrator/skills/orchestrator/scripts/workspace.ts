@@ -40,7 +40,7 @@
 // What agents leave beside their use of a checkout (lib/leftovers.ts): a checkout still held but
 // untouched 48 h goes when clean, pushed, without a stash or a process, unless marked kept; holding
 // work it stays and its orchestrator is told (`tell` on stderr, then `told` once delivered). A
-// checkout of a source named '.claude' goes only once untouched 48 h. A scratchpad
+// checkout of a source named '.claude', or adopted by the sweep, goes only once untouched 48 h. A scratchpad
 // (`<host tmp>/s/<name>`) no live session names, untouched 24 h, goes unless a process works in it or
 // it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
@@ -1475,10 +1475,12 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   // A date that does not read keeps the grace: the safe side.
   const born = Date.parse(entry.created)
   const young = Number.isNaN(born) || ctx.deps.now() - born < GRACE_MS
-  // A checkout of a source named '.claude' goes only once left alone 48 h, whatever its line says.
+  // A checkout of a source named '.claude', and one no `create` or `pin` wrote (adopted), goes only once
+  // left alone 48 h.
   const since = ctx.deps.now() - IDLE_MS
-  if (basename(dirname(real)) === '.claude' && !(born <= since && untouched(real, since) !== null)) {
-    return keep(ctx, real, 'a settings source: kept until untouched 48 h')
+  const waits = basename(dirname(real)) === '.claude' ? 'a settings source' : entry.adopted === true ? 'adopted, made by no create or pin' : ''
+  if (waits !== '' && !(born <= since && untouched(real, since) !== null)) {
+    return keep(ctx, real, `${waits}: kept until untouched 48 h`)
   }
   // A pin whose clone is gone reads as no checkout at all and has no purpose left, its orchestrator
   // alive or not. Only a clone shown removed counts as gone, and its first hour and its agent hold it.
