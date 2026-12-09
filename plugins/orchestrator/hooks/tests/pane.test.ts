@@ -446,6 +446,17 @@ test('the bar frames every tab over the window wherever it scrolled, first in th
   const narrow = (await tabs('Supervision · Réponses', 50)).lines
   expect(narrow[1]).toContain('│ Sess. ││ Quest. ││ Réponses ││ Déc. ││ Dem. │')
   expect(narrow.map(line => line.length)).toEqual([50, 50, 50])
+  // The window the host keeps — a coordinator's « Questions », an orchestrator's « Workers »: the content under the bar, the bar at the window's offset.
+  const hostShape = async (fx: Fx, handlers: Handlers, title: string) => {
+    const tree = await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { title, bodyColumns: 76, scroll: { offset: 7, bodyRows: 20 } } }, passed) as unknown as El
+    const bar = kidsOf(tree)[1]!
+    return [tree.props['paddingTop'], tree.props['height'], bar.props['position'], bar.props['top']]
+  }
+  const orchestrator = fakeDollar({ launchName: 'Orch: belt' })
+  const asOrchestrator = mounted(registerSupervision).handlers
+  await asOrchestrator['command.run'](orchestrator.dollar, supervisionRun)
+  expect([await hostShape(fx, handlers, 'Supervision · Questions'), await hostShape(orchestrator, asOrchestrator, 'Supervision · Sessions')])
+    .toEqual([[BAR_ROWS, undefined, 'absolute', 7], [BAR_ROWS, undefined, 'absolute', 7]])
 })
 
 // The bar's tabs as drawn, each its button.
@@ -764,6 +775,89 @@ test('over « Sessions » the module answers the wheel and the ring itself, read
   await afterDraw(fx)
   const { above, fold } = await look()
   expect([above < end, fold, fx.scrolled.length]).toEqual([true, 1, asked])
+})
+
+// The quiet after a move is for the moves' own draws: what a press or a change of the data asks to show is drawn at once,
+// whatever came just before it. A first version served the reading to them too: the workers' fold stayed shut under the
+// press, up to the pane's clock (review of claude-plugins#949).
+test('over « Sessions » a press and a change of the round are drawn at once inside the quiet after a move, a ring or a measure alone are not', async () => {
+  const pane = fleet(Object.fromEntries('abcdef'.split('').map(key => [key, fleetRow(`Orch: ${key}`)])), { '901': 's-1' })
+  pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
+  await pane.open()
+  const { fx, handlers } = pane
+  let now = Date.parse('2026-12-09T05:00:00.000Z')
+  fx.dollar.clock.now = async () => now
+  let mtime = 1000
+  const stat = fx.dollar.fs.stat
+  fx.dollar.fs.stat = async (p: string) => p === ROUND ? { kind: 'dir', size: 0, mtimeMs: mtime } : stat(p)
+  const props = { ...SESSIONS_TAB, scroll: { offset: 0, bodyRows: 11 } }
+  const tree = async () => await handlers['ui.render'](fx.dollar, { ...renderEvent, props }, passed) as unknown as El
+  const said = async () => JSON.stringify(await tree())
+  const above = async () => Math.abs(Number(findAll(await tree(), n => n.props.marginTop !== undefined)[0]?.props.marginTop))
+  const label = async () => button(await tree(), 'workers:sessions/a').props.label
+  let beneath = 0
+  const below = async () => { beneath++; return {} }
+  const wheel = (by: number) => handlers['ui.scroll'](fx.dollar, { ...SITE, by, contentRows: 40 }, below)
+  const ring = (element: string) => handlers['ui.focus'](fx.dollar, { ...SITE, element }, below)
+  const session = (name: string) => fx.files.set(`${SESSIONS}/${name}`, JSON.stringify(row({ role: 'orchestrator', name: `Orch: ${name}`, context_percent: 30 })) + '\n')
+  expect(await label()).toBe('▸ workers')
+  // The workers' fold pressed right after the ring landed on its button, and right after a wheel: shown at once, then folded.
+  await ring('workers:sessions/a')
+  await afterDraw(fx)
+  await button(await tree(), 'workers:sessions/a').props.onPress!()
+  expect(await label()).toBe('▾ workers')
+  expect(await said()).toContain('Agent: s-1')
+  await wheel(1)
+  await button(await tree(), 'workers:sessions/a').props.onPress!()
+  expect(await label()).toBe('▸ workers')
+  // A press whose drawing was replaced runs the last drawing's closure: the fold opens, and is drawn at once.
+  await wheel(1)
+  await handlers['ui.press'](fx.dollar, { ...SITE, element: 'workers:sessions/a' }, async () => { throw new Error('no handler is held under handle 12') })
+  expect(await label()).toBe('▾ workers')
+  // Folded again, the fold being the module's (the other tests read it shut).
+  await button(await tree(), 'workers:sessions/a').props.onPress!()
+  expect(await label()).toBe('▸ workers')
+  // A write in the round, seen by the pane's clock right after a wheel, is drawn at once.
+  now += 5000
+  await tree()
+  session('late')
+  await wheel(1)
+  mtime = 2000
+  fx.timers[0]!.fn()
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+  expect(await said()).toContain('Orch: late')
+  // The ring landing alone, and a height measured alone, are moves: the draws after them read nothing, and read again once the quiet is over.
+  now += 5000
+  session('ringed')
+  await ring('workers:sessions/a')
+  expect(await said()).not.toContain('Orch: ringed')
+  now += 5000
+  session('measured')
+  await handlers['ui.message'](fx.dollar, { ...SITE, data: { id: 'sessions|a|1|98', rows: 5 } }, below)
+  expect(await said()).not.toContain('Orch: measured')
+  now += 5000
+  expect(await said()).toContain('Orch: measured')
+  // Another tab shown and « Sessions » again, or the pane closed and opened again: the window is at its top.
+  await wheel(3)
+  expect(await above()).toBeGreaterThan(0)
+  await pressTab(fx, await tabsDrawn(fx, handlers, props), 'tab:requests')
+  await afterDraw(fx)
+  await pressTab(fx, await tabsDrawn(fx, handlers, { title: 'Supervision · Demandes', bodyColumns: 100 }), 'tab:supervision')
+  expect(await above()).toBe(0)
+  await wheel(3)
+  expect(await above()).toBeGreaterThan(0)
+  await pane.open()
+  await pane.open()
+  expect(await above()).toBe(0)
+  // An orchestrator's « Workers » is the host's to scroll, whatever window the module holds: its wheel is passed on.
+  const asOrchestrator = fakeDollar({ launchName: 'Orch: belt' })
+  const orchestrator = mounted(registerSupervision).handlers
+  await orchestrator['command.run'](asOrchestrator.dollar, supervisionRun)
+  await orchestrator['ui.render'](asOrchestrator.dollar, { ...renderEvent, props }, passed)
+  await tree()
+  const passedOn = beneath
+  await orchestrator['ui.scroll'](asOrchestrator.dollar, { ...SITE, by: 3, contentRows: 40 }, below)
+  expect(beneath).toBe(passedOn + 1)
 })
 
 test('/supervision in a session whose name walk is too late takes the host record\'s name, and opens its pane', async () => {

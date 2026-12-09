@@ -1531,7 +1531,7 @@ export type PaneMemory = {
   // due after a move.
   window?: { shape: string; offset: number } | undefined
   // When the window of the module's own last moved, or a height was told: the draws shortly after change the layout alone.
-  movedAt?: number
+  movedAt?: number | undefined
   reading?: { at: number; read: SessionsRead } | undefined
   readDue?: number
   // The element the ring last landed on.
@@ -1609,8 +1609,15 @@ function paneTick($: Host<'env' | 'fs' | 'ui'>, pane: PaneMemory): void {
   roundMtime($).then(mtime => {
     if (mtime === pane.roundSeen) return
     pane.roundSeen = mtime
-    $.ui.invalidate('ui.render')
+    drawFresh($, pane)
   })
+}
+
+// A draw asked by a press or by a change of the data shows what changed: the quiet after a move of the module's own window
+// (OWN_MOVE_QUIET_MS) is for the move's draws alone, not for these.
+function drawFresh($: Host<'ui'>, pane: PaneMemory): void {
+  pane.movedAt = undefined
+  $.ui.invalidate('ui.render')
 }
 
 // The round directory's mtime, or null when it cannot be read (never written, or gone).
@@ -3265,7 +3272,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const unattendedWidth = width - 2 - UNATTENDED_LABEL_COLUMN
         const waits = still.get(row.key)
         const fold = folds.get(row.key)
-        const workers = fold ? foldDrawn(el, row.key, fold, () => $.ui.invalidate('ui.render')) : null
+        const workers = fold ? foldDrawn(el, row.key, fold, () => drawFresh($, pane)) : null
         return {
           // The workers' button is the first row of their fold, which ends the block.
           ...(workers && fold ? { isOpen: fold.open, stop: { keys: [`workers:${row.key}`], fromEnd: workers.rows, node: workers.head } } : {}),
