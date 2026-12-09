@@ -92,6 +92,34 @@ test('a delivery naming no pull request gets no PR comparison and no FALSE CLAIM
   expect(falseClaims({ ...unnamed, claimed: { pr: 647, head: 'abcdef0' } })).toEqual(['local head is not the pull request\'s'])
 })
 
+// Seen 2026-12-09 (row 853): a worker delivered #946 at fc148b4 from its checkout on the branch of #947,
+// stacked on it (head 4fcad0c, fc148b4 merged in, both pushed): the line said a FALSE CLAIM.
+test('a local head that carries the named pull request\'s head, a stacked branch, is no false claim', () => {
+  const stacked: DeliveryFacts = { dirty: 0, unpushed: 0, head: SHA, pr: { number: 12, head: OTHER, ci: 'green' }, claimed: { pr: 12, head: '9999999' }, carries: true }
+  expect(falseClaims(stacked)).toEqual([])
+  // A head named that is not the pull request's stays false, carried or not.
+  expect(falseClaims({ ...stacked, claimed: { pr: 12, head: '1111111' } })).toEqual(["local head is not the pull request's", 'named head 1111111 is not the local head'])
+  // Not carried: the comparison stands.
+  const { carries: _, ...apart } = stacked
+  expect(falseClaims(apart)).toEqual(["local head is not the pull request's", 'named head 9999999 is not the local head'])
+})
+
+test('the facts ask git whether the local head carries the pull request\'s, only when they differ', async () => {
+  const answers: Record<string, string> = {
+    'git status --porcelain': '',
+    'git rev-parse HEAD': `${SHA}\n`,
+    'git rev-list --count HEAD --not --remotes': '0\n',
+    'gh pr view 12 --json number,headRefOid,url': viewOf(OTHER),
+    [`git merge-base --is-ancestor ${OTHER} HEAD`]: '',
+  }
+  const run: FactsRun = async argv => {
+    const out = answers[argv.join(' ')]
+    return out === undefined ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: out }
+  }
+  const facts = await readDeliveryFacts(run, `owner/app#12 9999999 — gate green — blocking: none — report: /r.md\nstatus: done`, keptOf(gateOf(OTHER, 'SUCCESS')))
+  expect([facts.carries, falseClaims(facts)]).toEqual([true, []])
+})
+
 test('the facts are read from git in the checkout, gh on the pull request the verdict line names, and the gate reading ci-watch kept', async () => {
   const calls: string[] = []
   const answers: Record<string, string> = {

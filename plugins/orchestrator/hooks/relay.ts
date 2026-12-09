@@ -118,6 +118,8 @@ export type DeliveryFacts = {
   claimed: { pr: number; head: string } | null
   /** Set when the verdict line names a pull request of another repository than the checkout's: the checkout's head is not that pull request's to match. */
   elsewhere?: { checkout: string; named: string }
+  /** Set when the local head is not the pull request's but carries it: a checkout holding a pull request stacked on this one. */
+  carries?: true
 }
 
 // The gate's `ci.result` as a word of the facts line. The gate (github's `pr-gate`) is the one
@@ -206,11 +208,17 @@ export async function readDeliveryFacts(run: FactsRun, report: string, kept: Kep
     deliveryView(quiet, named),
   ])
   const porcelain = status && status.exitCode === 0 ? String(status.stdout ?? '') : null
+  const local = lineOf(head) || null
+  const read = await pullRequestOf(delivery.view, kept)
+  // A worker whose one checkout holds a stacked pull request delivers the lower one from the upper branch.
+  const carried = local && read.pr && local !== read.pr.head && !delivery.elsewhere
+    ? (await quiet(['git', 'merge-base', '--is-ancestor', read.pr.head, 'HEAD']))?.exitCode === 0 : false
   return {
     dirty: porcelain === null ? null : porcelain.split('\n').filter(line => line.trim() !== '').length,
     unpushed,
-    head: lineOf(head) || null,
-    ...await pullRequestOf(delivery.view, kept),
+    head: local,
+    ...read,
+    ...(carried ? { carries: true as const } : {}),
     claimed: named ? { pr: named.pr, head: named.head } : null,
     ...(delivery.elsewhere ? { elsewhere: delivery.elsewhere } : {}),
   }
@@ -241,7 +249,7 @@ export function falseClaims(f: DeliveryFacts): string[] {
   if (f.unpushed !== null && f.unpushed > 0) wrong.push('commits unpushed')
   if (f.elsewhere) {
     if (f.claimed && f.pr && !f.pr.head.startsWith(f.claimed.head)) wrong.push(`named head ${f.claimed.head} is not #${f.pr.number}'s head`)
-  } else if (f.claimed) {
+  } else if (f.claimed && !(f.carries && f.pr && f.pr.head.startsWith(f.claimed.head))) {
     if (f.head && f.pr && f.head !== f.pr.head) wrong.push('local head is not the pull request\'s')
     if (f.claimed && f.head && !f.head.startsWith(f.claimed.head)) wrong.push(`named head ${f.claimed.head} is not the local head`)
   }
