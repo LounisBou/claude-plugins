@@ -2226,3 +2226,76 @@ test('sweep: one cut by its deadline is taken up where it stopped, so the scratc
   await cut()
   assert.deepEqual([existsSync(dead), existsSync(mine), docker > 0], [false, true, true])
 })
+
+test('sweep: a repository inside keeps its checkout when it is dirty, holds a stash, a commit on a branch not checked out, or a worktree outside it', async () => {
+  const src = pushed('proj')
+  const w = world()
+  const holding = async (name: string): Promise<readonly [string, string]> => {
+    const checkout = await clone(w, src, name, `feat/${name}`)
+    appendFileSync(join(checkout, '.git', 'info', 'exclude'), 'inner/\n')
+    const inner = join(checkout, 'inner')
+    g(src, 'clone', '-q', '-b', 'main', join(dir, 'proj.git'), inner)
+    return [checkout, inner]
+  }
+  const [dirty, inDirty] = await holding('dirty')
+  writeFileSync(join(inDirty, 'README.md'), 'changed\n')
+  const [stashed, inStashed] = await holding('stashed')
+  writeFileSync(join(inStashed, 'README.md'), 'changed\n')
+  g(inStashed, 'stash', '-q')
+  const [branched, inBranched] = await holding('branched')
+  g(inBranched, 'checkout', '-q', '-b', 'side')
+  g(inBranched, 'commit', '-q', '--allow-empty', '-m', 'Side')
+  g(inBranched, 'checkout', '-q', 'main')
+  const [pinned, inPinned] = await holding('pinned')
+  const outside = join(dir, 'outside')
+  g(inPinned, 'worktree', 'add', '-q', '--detach', outside)
+  g(outside, 'commit', '-q', '--allow-empty', '-m', 'Outside')
+  const [control] = await holding('control')
+  registry(w, [], new Set())
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 49 * HOUR
+  const r = await bare(w, 'sweep')
+  assert.deepEqual([dirty, stashed, branched, pinned, control].map(p => existsSync(p)), [true, true, true, true, false], r.out + r.err)
+})
+
+test('sweep: given a workspaces root alone, it reads no scratchpad of the host and asks docker nothing', async () => {
+  const src = pushed('proj')
+  const w = world()
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
+  const machine = join(dir, 'machine')
+  for (const session of ['s41', 'dead']) mkdirSync(join(machine, 's', scratchName(session), 'scratchpad'), { recursive: true })
+  const asked: string[] = []
+  const real = w.deps.run
+  const { ORCHESTRATOR_HOST_TMP: _given, ...env } = w.deps.env
+  w.deps = {
+    ...w.deps,
+    env,
+    tmp: machine,
+    run: async (argv, options) => {
+      if (argv[0] === 'docker') asked.push(argv.join(' '))
+      return real(argv, options)
+    },
+  }
+  await clone(w, src, 'a', 'feat/a')
+  w.clock += 49 * HOUR
+  const r = await bare(w, 'sweep', '--dry-run')
+  assert.ok(!r.out.includes(machine), r.out)
+  assert.deepEqual(asked, [])
+})
+
+test('sweep: a pin whose clone is gone waits its 48 h too under a settings source', async () => {
+  const src = pushed('proj')
+  const w = world({ CLAUDE_CODE_SESSION_ID: 's41' })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
+  const source = await clone(w, src, '.claude', 'feat/settings')
+  assert.equal((await bare(w, 'pin', source, 'p', 'feat/settings')).code, 0)
+  assert.equal((await bare(w, 'delete', source, '--discard')).code, 0)
+  const pin = join(dir, 'root', '.claude', 'p')
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 2 * HOUR
+  const early = await bare(w, 'sweep')
+  assert.ok(existsSync(pin), early.out + early.err)
+  w.clock += 49 * HOUR
+  const late = await bare(w, 'sweep')
+  assert.ok(!existsSync(pin), late.out + late.err)
+})

@@ -21,11 +21,11 @@ export const AGENT_IMAGE = /^(gsb-toolchain:[0-9a-f]{7,}|review-[a-z0-9._-]+:[A-
  * The host's temporary area and the machine's other stores a sweep takes. A workspaces root of the
  * caller's own is a sandbox: the scratchpads and docker are then left alone unless given too.
  */
-export function stores(env: Env, uid: number): { readonly hostTmp: string; readonly scratch: boolean; readonly docker: string | undefined } {
+export function stores(env: Env, uid: number, tmp = `/private/tmp/claude-${uid}`): { readonly hostTmp: string; readonly scratch: boolean; readonly docker: string | undefined } {
   const own = setting(env, 'ORCHESTRATOR_WORKSPACES') !== undefined
   const hostTmp = setting(env, 'ORCHESTRATOR_HOST_TMP')
   return {
-    hostTmp: hostTmp ?? `/private/tmp/claude-${uid}`,
+    hostTmp: hostTmp ?? tmp,
     scratch: !own || hostTmp !== undefined,
     docker: setting(env, 'ORCHESTRATOR_DOCKER') ?? (own ? undefined : 'docker'),
   }
