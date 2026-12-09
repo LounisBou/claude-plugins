@@ -14,6 +14,12 @@ export const SCRATCH_IDLE_MS = 24 * 60 * 60 * 1000
 /** How long a checkout, an agent's image or the build cache stays unused before it goes. */
 export const IDLE_MS = 48 * 60 * 60 * 1000
 
+/** How long a trial sandbox stays unwritten before it goes. */
+export const TRIAL_IDLE_MS = SCRATCH_IDLE_MS
+
+/** The directory a trial script makes with `mktemp -d <area>/orchestrator-XXXXXX`: six letters or digits, nothing else. */
+export const TRIAL_SANDBOX = /^orchestrator-[A-Za-z0-9]{6}$/
+
 /** The images agents build here, by the local names they give them: never a name with a registry or an owner. */
 export const AGENT_IMAGE = /^(gsb-toolchain:[0-9a-f]{7,}|review-[a-z0-9._-]+:[A-Za-z0-9._-]+)$/
 
@@ -29,6 +35,14 @@ export function stores(env: Env, uid: number, tmp = `/private/tmp/claude-${uid}`
     scratch: !own || hostTmp !== undefined,
     docker: setting(env, 'ORCHESTRATOR_DOCKER') ?? (own ? undefined : 'docker'),
   }
+}
+
+/**
+ * The area the trial scripts make their sandboxes in, `/private/tmp`, when the sweep takes them: not
+ * under a workspaces root of the caller's own, unless ORCHESTRATOR_TRIAL_TMP gives it too.
+ */
+export function trialArea(env: Env): string | undefined {
+  return setting(env, 'ORCHESTRATOR_TRIAL_TMP') ?? (setting(env, 'ORCHESTRATOR_WORKSPACES') === undefined ? '/private/tmp' : undefined)
 }
 
 /**
