@@ -838,6 +838,7 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     // naming it, stop_gate.py:642); a run that overruns the bound is one line — it did
     // not finish.
     const ms = Math.round((left + 1.5) * 1000)
+    const launched = Date.now()
     let outcome: { exitCode: number; stdout?: string; stderr?: string } | DegradedPass
     try {
       outcome = await withDeadline(
@@ -849,11 +850,12 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
       )
     } catch (err) {
       await logLine($, 'guards', `stop gate: sweep error ${reasonOf(err)}`)
+      await logSweptTo($, stateRoot, launched)
       return
     }
     if (isDegradedPass(outcome)) {
       await logLine($, 'guards', `stop gate: sweep error did not finish within ${Math.floor(left + 1.5)}s`)
-      await logSweptTo($, stateRoot)
+      await logSweptTo($, stateRoot, launched)
       return
     }
     for (const line of String(outcome.stdout ?? '').split('\n')) {
@@ -870,14 +872,17 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     if (outcome.exitCode !== 0) {
       await logLine($, 'guards', `stop gate: sweep error exit ${outcome.exitCode}: ${firstLine(String(outcome.stderr ?? ''))}`)
     }
-    await logSweptTo($, stateRoot)
+    await logSweptTo($, stateRoot, launched)
   } catch { /* the sweep never refuses or delays a stop; its failures are said above */ }
 }
 
-// Where the sweep stopped, as its script left it (`sweep.at`): `finished`, or what the next one takes first.
-async function logSweptTo($: Held, stateRoot: string): Promise<void> {
-  const at = String(await $.fs.read(`${stateRoot}/sweep.at`).catch(() => '')).trim()
-  if (at !== '') await logLine($, 'guards', at === 'finished' ? 'stop gate: sweep finished' : `stop gate: sweep stopped at ${at}`)
+// Where the sweep stopped, the first line its script left (`sweep.at`): `finished`, or what it was on. A line
+// an earlier sweep wrote says nothing of this one.
+async function logSweptTo($: Held, stateRoot: string, launched: number): Promise<void> {
+  const [first = ''] = String(await $.fs.read(`${stateRoot}/sweep.at`).catch(() => '')).split('\n')
+  const [, began, at] = /^([0-9]+) (.+)$/.exec(first) ?? []
+  if (at === undefined || Number(began) < launched) return
+  await logLine($, 'guards', at === 'finished' ? 'stop gate: sweep finished' : `stop gate: sweep stopped at ${at}`)
 }
 
 // Work the sweep keeps, told to its orchestrator: the line is kept for that session's next prompt, and

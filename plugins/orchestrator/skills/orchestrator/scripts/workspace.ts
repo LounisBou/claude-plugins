@@ -1594,10 +1594,31 @@ interface Unit {
   readonly run: () => Promise<boolean>
 }
 
-/** The units from the place the last sweep stopped, round to just before it: from the top when it names none. */
-function resumed(units: readonly Unit[], last: string): readonly Unit[] {
-  const exact = units.findIndex(u => u.at === last)
-  const from = exact >= 0 ? exact : units.findIndex(u => u.at.split(' ')[0] === last.split(' ')[0])
+const PASSES = ['checkouts', 'scratchpads', 'docker']
+
+/** How many sweeps may begin an item without ending it before the round passes it over. */
+const MAX_TRIES = 2
+
+/** The item the next sweep takes first, and how many sweeps began it without ending it. */
+interface Cursor {
+  readonly tries: number
+  readonly at: string
+}
+
+/** Where an item stands in a whole round, as the lists are built: by pass, then segment by segment, a source's '.claude' first. */
+function rank(at: string): string {
+  const [pass = ''] = at.split(' ')
+  return `${PASSES.indexOf(pass)}${at.slice(pass.length).replace('/.claude/', '/\0/').replaceAll('/', '\0')}`
+}
+
+/**
+ * The units from the cursor, round to just before it: an item gone since gives its place to the next
+ * one, and one begun MAX_TRIES times without ending is passed over, so that none holds the round.
+ */
+function resumed(units: readonly Unit[], cursor: Cursor): readonly Unit[] {
+  if (cursor.at === '') return units
+  const here = rank(cursor.at)
+  const from = units.findIndex(u => (cursor.tries >= MAX_TRIES ? rank(u.at) > here : rank(u.at) >= here))
   return from <= 0 ? units : [...units.slice(from), ...units.slice(0, from)]
 }
 
@@ -1872,15 +1893,17 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
   }
   const sctx: Context = { ...ctx, journal, ...(signal === undefined ? {} : { signal }) }
   const s: Sweep = { ctx: sctx, dry, deadline, t0, file: parsePrFile(readText(prFilePath(state)) ?? ''), wanted: new Set(), prs: new Map(), ledger: new Map(readLedger(ctx.root).map(e => [e.path, e])) }
-  // Where the sweep is: `<pass> <item>` of what it takes, then `finished`. The next one takes the long
-  // passes up from there, so none of them waits for ever behind another; the module logs it.
+  // `sweep.at`, two lines: `<when this sweep began> <what it is on, or finished>`, which the module
+  // logs, then `<tries> <pass> <item>`, the cursor of the long passes, which the next sweep takes up.
   const atFile = join(state, 'sweep.at')
-  const last = (readText(atFile) ?? '').trim()
+  const [, tries = '0', item = ''] = /^([0-9]+) (.+)$/.exec((readText(atFile) ?? '').split('\n')[1] ?? '') ?? []
+  const last: Cursor = { tries: Number(tries), at: item }
+  let cursor = last
   const at = (where: string): void => {
     if (dry) return
     try {
       mkdirSync(state, { recursive: true })
-      writeAtomic(atFile, `${where}\n`)
+      writeAtomic(atFile, `${t0} ${where}\n${cursor.at === '' ? '' : `${cursor.tries} ${cursor.at}\n`}`)
     } catch (error) {
       say(ctx, `sweep: ${atFile} not written: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -1888,9 +1911,12 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
   try {
     // The trashes, then the orphans — local and cheap — then the long passes: a sweep cut by its
     // deadline has done the cheap part first.
-    if (!(await sweepTrash(s))) return at('trash')
-    if (!(await sweepOrphans(s, root))) return at('orphans')
-    if (!sweepEmptyDirs(s)) return at('empty directories')
+    at('trash')
+    if (!(await sweepTrash(s))) return
+    at('orphans')
+    if (!(await sweepOrphans(s, root))) return
+    at('empty directories')
+    if (!sweepEmptyDirs(s)) return
     // A line whose checkout is no longer there (removed by hand) is closed: the ledger names what exists.
     if (!dry) {
       for (const e of s.ledger.values()) {
@@ -1906,12 +1932,38 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
     }))
     const docker: Unit[] = sctx.docker === undefined ? [] : [{ at: 'docker', run: () => sweepDocker(s) }]
     // The machine's other stores after the checkouts: what they hold waits for no pull request.
+    let cut = false
+    let failed = ''
     for (const unit of resumed([...checkouts, ...scratchUnits(s), ...docker], last)) {
+      const begun = unit.at === last.at ? last.tries : 0
+      if (spent(s)) {
+        cursor = { tries: begun, at: unit.at }
+        at(unit.at)
+        sayDeadline(s)
+        cut = true
+        break
+      }
+      // Written before the item runs: one the module kills is counted, and in the end passed over.
+      cursor = { tries: begun + 1, at: unit.at }
       at(unit.at)
-      if (spent(s)) return sayDeadline(s)
-      if (!(await unit.run())) return
+      try {
+        // An item the deadline cut, or may have, is not done: the next sweep takes it again.
+        if (!(await unit.run())) cut = true
+        else if (spent(s)) {
+          sayDeadline(s)
+          cut = true
+        }
+      } catch (error) {
+        failed = `sweep: ${unit.at} failed: ${error instanceof Error ? error.message : String(error)}`
+        say(ctx, failed)
+      }
+      if (cut) break
     }
-    at('finished')
+    if (!cut) {
+      cursor = { tries: 0, at: '' }
+      at('finished')
+    }
+    if (failed !== '') throw new Refused(failed)
   } finally {
     if (s.wanted.size > 0) {
       try {

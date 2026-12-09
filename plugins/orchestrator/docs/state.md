@@ -71,7 +71,7 @@ Python launcher.
 | `home-release.log` | protected | the launch script of a home move | appends |
 | `sweep.stamp` | data | every session's stop gate | one rename, before the sweep runs |
 | `sweep.log` | data | `workspace.ts sweep` | appends, one line before each removal, refusing a link |
-| `sweep.at` | data | `workspace.ts sweep` | one rename before each item, `finished` at the end; the next sweep takes up from it, the stop gate logs it |
+| `sweep.at` | data | `workspace.ts sweep` | one rename before each pass and item: what this sweep is on (the stop gate logs it), then the cursor the next one takes up |
 | `draft-guard/<kind>-<hash>.json` | data | `draft-guard.ts` | a unique temporary name, one rename (core's `writeAtomic`); a cache that cannot be written is no cache |
 
 A link a session plants in the data root at the last name of a file a writer uses is never written
