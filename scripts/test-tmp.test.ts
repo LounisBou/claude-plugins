@@ -22,9 +22,9 @@ it('removes what the test files leave in the temporary area when the run ends', 
   const area = mkdtempSync(join(tmpdir(), 'area-'))
   const file = join(area, 'leaky.test.ts')
   writeFileSync(file, LEAKY)
-  // The outer run's marker makes a nested one report to it instead of printing.
-  const { NODE_TEST_CONTEXT: _outer, ...env } = process.env
-  const ran = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--test', `--test-global-setup=${SETUP}`, file], {
+  // The outer run's markers make a nested one report to it instead of printing, and take its directory for its own.
+  const { NODE_TEST_CONTEXT: _context, PLUGINS_TEST_TMP: _run, ...env } = process.env
+  const ran = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--test', `--import=${SETUP}`, file], {
     env: { ...env, TMPDIR: area },
     encoding: 'utf8',
   })
