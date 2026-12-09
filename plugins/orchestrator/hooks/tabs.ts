@@ -2,12 +2,14 @@
 // The one pane /supervision opens and the tab bar the module draws over its content: the tabs in their
 // one order, which one is shown, and the bar. The tab shown is in the pane's title, which the host draws
 // nowhere while the pane is alone and keeps through a reload. The bar is drawn over the first rows of the
-// window, wherever it scrolled to, the content under it starting BAR_ROWS lower.
+// host's window, wherever it scrolled to, the content under it starting BAR_ROWS lower; over a window the
+// module keeps (window.ts), it is the tree's first rows.
 //
 // The releases before opened a pane a tab, under the ids of TAB_ORDER: one of them is kept as the pane
 // (keepOnePane), none opened, since the host may not draw a pane opened unasked. Transitional: once no
 // session started before the one pane still runs, PANE_IDS is PANE_ID alone.
 import { type Events, type Host, type UiElements, type UiPane } from './host.ts'
+import { keptPresses } from './window.ts'
 
 export const PANE_ID = 'supervision'
 export const TAB_ORDER = [PANE_ID, 'questions', 'op-questions', 'for-you', 'requests'] as const
@@ -68,11 +70,12 @@ export function clearOfBar(el: UiElements, keyRows = () => 0): UiElements {
 
 export type Bar = { shown: TabId; first: string | null; counts: Partial<Record<TabId, number>>; press: (tab: TabId) => void }
 
-/** The content under its bar. `first` names the first tab, null in a session that has none; a count is
+/** The content under its bar; `isWindow` when the content is a window of the module's own. `first` names the first tab, null in a session that has none; a count is
  * what waits on him there. Frames too wide for the pane lose their gaps, then the other tabs' whole names,
  * then the spaces around the names.
  */
-export function withBar(el: UiElements, e: Events['ui.render'], bar: Bar, content: unknown): unknown {
+export function withBar(raw: UiElements, e: Events['ui.render'], bar: Bar, content: unknown, isWindow = false): unknown {
+  const el = keptPresses(raw)
   const columns = e.props?.bodyColumns ?? 0
   const tabs = TAB_ORDER.filter(tab => tab !== PANE_ID || bar.first !== null)
   const labelled = (short: boolean, pad: string) => tabs.map(tab => {
@@ -94,7 +97,8 @@ export function withBar(el: UiElements, e: Events['ui.render'], bar: Bar, conten
     }), text(rest.repeat(left), ACCENT)],
   })
   const bars = el.Box({
-    position: 'absolute', top: e.props?.scroll?.offset ?? 0, left: 0, width: columns, height: BAR_ROWS, overflow: 'hidden', flexDirection: 'column',
+    ...(isWindow ? { flexShrink: 0 } : { position: 'absolute', top: e.props?.scroll?.offset ?? 0, left: 0 }),
+    width: columns, height: BAR_ROWS, overflow: 'hidden', flexDirection: 'column',
     children: [
       row((label, _isShown, style) => [text(`╭${'─'.repeat(label.width)}╮`, style)], ' ', ' '),
       row((label, isShown, style) => [
@@ -108,5 +112,7 @@ export function withBar(el: UiElements, e: Events['ui.render'], bar: Bar, conten
       row((label, isShown) => [text(isShown ? `╯${' '.repeat(label.width)}╰` : `┴${'─'.repeat(label.width)}┴`, ACCENT)], '─', '─'),
     ],
   })
+  // Exactly as tall as the pane: the host has nothing to scroll, and the bar cannot move.
+  if (isWindow) return el.Box({ flexDirection: 'column', height: e.props?.scroll?.bodyRows, children: [bars, content] })
   return el.Box({ flexDirection: 'column', paddingTop: BAR_ROWS, children: [content, bars] })
 }

@@ -4,13 +4,13 @@
 // pull keeps those copies; a question left open past the delay is submitted back once to the
 // session that owes it.
 import { expect, test } from 'claude-code/testing'
-import { drawThread, listedTables, measureThread, shortAnswer } from '../op-question-pane.ts'
-import { BAR_ROWS, PANE_ID } from '../tabs.ts'
+import { drawThread, listedTables, shortAnswer, stopThread, threadWindow } from '../op-question-pane.ts'
+import { PANE_ID } from '../tabs.ts'
 import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, nudgeOverdue, register as registerOpQuestion, turnEnded, turnStarted } from '../op-question.ts'
 import { opQuestionsOf, parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
 import { logLineOf, lockRun } from './fakes.ts'
-import { coveredKeys, drawScreen } from './screen.ts'
+import { drawScreen } from './screen.ts'
 import { scrollTrack } from '../supervision.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
@@ -129,13 +129,62 @@ test('a cut answer has a button that unfolds it whole, then folds it back; a sho
   expect(await draw()).not.toContain('the end')
 })
 
-test('the button of a cut answer is brought into view clear of the bar', async () => {
-  const { dollar } = world(new Map([[MONTH, lines(question('oq-c-1', { status: 'answered', answer: { text: 'one\ntwo\nthree\n\nfour\nthe end', at: '2026-12-03T12:31:00.000Z', from: 'text' } }))]]))
+// The window of the module's own as drawn: its box of the rows shown, the content moved in it, and its track's thumb.
+type Tree = { type: string; props: Record<string, unknown> }
+const kids = (tree: Tree): Tree[] => [tree.props['children']].flat() as Tree[]
+const windowOf = (tree: Tree) => {
+  const [clip, track] = kids(tree)
+  const content = kids(clip!)[0]!
+  return {
+    clip: clip!, cards: kids(content), margin: Number(content.props['marginTop']),
+    thumb: track ? kids(track).map(cell => cell.props['children'] === '█') : null,
+  }
+}
+// A card's rows as the screen lays them out, 38 columns wide in a pane of 40.
+const rowsOf = (card: Tree): number => drawScreen(kids(card)[0] as Parameters<typeof drawScreen>[0], 38).length
+
+// The thread drawn in a window of `bodyRows` rows, over a host that draws every element the window uses.
+const windowed = (entries: OpQuestion[]) => {
+  stopThread(true)
+  const { dollar } = world(new Map([[MONTH, lines(...entries)]]))
   const element = (type: string) => (props: object) => ({ type, props })
-  dollar.ui.resolve = (() => ({ Box: element('Box'), Text: element('Text'), Button: element('Button') })) as never
-  const tree = await drawThread(dollar, { requestId: PANE_ID }) as Parameters<typeof coveredKeys>[0]
-  expect(JSON.stringify(tree)).toContain('Déplier')
-  expect(coveredKeys(tree, BAR_ROWS)).toEqual([])
+  dollar.ui.resolve = (() => ({ Box: element('Box'), Text: element('Text'), Button: element('Button'), Client: element('Client') })) as never
+  let moves = 0
+  dollar.ui.scroll = (async () => { moves++ }) as never
+  const render = async (bodyRows: number) => await drawThread(dollar, { requestId: PANE_ID, props: { bodyColumns: 40, scroll: { offset: 0, bodyRows } } }) as Tree
+  return { render, moves: () => moves }
+}
+const long = (id: string) => question(id, { status: 'answered', answer: { text: `answer\ntwo\nthree\nfour ${'and its many words '.repeat(20)}`, at: '2026-12-03T12:31:00.000Z', from: 'text' } })
+
+test('the ring on a fold button above the window of « Réponses » brings it in', async () => {
+  const { render } = windowed(Array.from({ length: 5 }, (_, n) => long(`oq-${n}`)))
+  const first = windowOf(await render(10)).cards[0]!
+  threadWindow.follow('fold-oq-0')
+  // The button is the card's last row but one: the window's first row now.
+  expect(windowOf(await render(10)).margin).toBe(-(rowsOf(first) - 2))
+})
+
+test('« Réponses » at its end in its own window has a track sized by the rows drawn, then by the heights measured, the card he reads kept in place and the far ones drawn as their height', async () => {
+  const { render, moves } = windowed([...Array.from({ length: 6 }, (_, n) => long(`oq-${n}`)), question('oq-open')])
+  expect(windowOf(await render(200)).thumb).toBe(null)
+  const end = windowOf(await render(10))
+  expect(end.clip.props).toMatchObject({ height: 10, overflow: 'hidden', justifyContent: 'flex-end' })
+  const heights = end.cards.map(rowsOf)
+  const total = heights.reduce((sum, rows) => sum + rows, 0)
+  expect(end.thumb).toEqual(scrollTrack(total - 10, 10, total))
+  threadWindow.move(-3)
+  const read = windowOf(await render(10))
+  expect(read.margin).toBe(-(total - 13))
+  // The host measures a card above taller than counted: the rows he reads stay where they are.
+  const measure = (card: Tree) => (kids(kids(card)[1]!)[0]!.props['props'] as { id: string }).id
+  expect(threadWindow.measured({ id: measure(read.cards[0]!), rows: heights[0]! + 5 })).toBe(true)
+  const taller = windowOf(await render(10))
+  expect([taller.margin, taller.thumb]).toEqual([-(total - 8), scrollTrack(total - 8, 10, total + 5)])
+  expect(threadWindow.measured({ id: 'another|window', rows: 3 })).toBe(false)
+  // Measured and more than a window away, a card is its height and its button.
+  const far = taller.cards[0]!
+  expect([far.props['height'], kids(far).map(kid => kid.type)]).toEqual([heights[0]! + 5, ['Button']])
+  expect(moves()).toBe(0)
 })
 
 test('a table is a list naming its columns, at any width; a code block and a lone bar are left as they are', () => {
@@ -270,35 +319,4 @@ test('the nudge is armed at session start, and a session of the asked one\'s nam
   await fire(asked + 2 * OPQ_NUDGE_AFTER_MS)
   expect(submitted).toHaveLength(1)
   expect(submitted[0]).toContain('oq-n-1')
-})
-
-test('« Réponses » taller than the pane has a scroll track, sized by the rows drawn, then by the host\'s own count, and is drawn again once brought to its end', async () => {
-  const files = new Map<string, string>([[MONTH, lines(
-    ...Array.from({ length: 4 }, (_, n) => question(`oq-${n}`, { status: 'answered', answer: { text: `answer ${'and its many words '.repeat(20)}`, at: '2026-12-03T12:31:00.000Z', from: 'text' } })),
-    question('oq-open'),
-  )]])
-  const { dollar } = world(files)
-  const element = (type: string) => (props: object) => ({ type, props })
-  dollar.ui.resolve = (() => ({ Box: element('Box'), Text: element('Text'), Button: element('Button') })) as never
-  const later: (() => void)[] = []
-  const invalidated: string[] = []
-  dollar.clock.after = ((_ms: number, run: () => void) => { later.push(run); return {} }) as never
-  dollar.ui.invalidate = ((what: string) => { invalidated.push(what) }) as never
-  // The thumb of the track drawn at the window's own rows, null with no track.
-  type Tree = { type: string; props: Record<string, unknown> }
-  const thumb = (tree: Tree): boolean[] | null => {
-    const track = [tree.props['children']].flat().find(kid => (kid as Tree).props['position'] === 'absolute') as Tree | undefined
-    return track ? (track.props['children'] as Tree[]).map(cell => cell.props['children'] === '█') : null
-  }
-  const render = async (bodyRows: number) => await drawThread(dollar, { requestId: PANE_ID, props: { bodyColumns: 40, scroll: { offset: 0, bodyRows } } }) as Tree
-  expect(thumb(await render(200))).toBe(null)
-  const tree = await render(10)
-  expect(tree.props['paddingRight']).toBe(2)
-  expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 40).length))
-  measureThread(400)
-  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
-  // The host draws nothing after a plugin's own move: the track would stay above the window.
-  for (const run of later) run()
-  for (let i = 0; i < 10; i++) await Promise.resolve()
-  expect(invalidated).toContain('ui.render')
 })

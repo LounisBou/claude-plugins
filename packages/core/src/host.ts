@@ -25,8 +25,11 @@ export type Timer = { cancel(): void }
 
 // A component of a surface, as `ui.resolve` hands it out: from its props to what the host draws.
 export type UiElement = (props: Readonly<Record<string, unknown>>) => unknown
-// `Select` and `Input` are drawn by a surface that has them (not mobile): a caller tests for them.
-export type UiElements = { Box: UiElement; Text: UiElement; Button: UiElement; Link: UiElement; Markdown?: UiElement; Select?: UiElement; Input?: UiElement }
+// `Select`, `Input` and `Client` are drawn by a surface that has them (not mobile): a caller tests for them.
+export type UiElements = { Box: UiElement; Text: UiElement; Button: UiElement; Link: UiElement; Markdown?: UiElement; Select?: UiElement; Input?: UiElement; Client?: UiElement }
+
+// What a `Client`'s module is handed: the rows its region is laid out on, and the way back to the hooks (`ui.message`).
+export type ClientSurface = { readonly rows: number; post(data: unknown): void; readonly elements: Pick<UiElements, 'Box'> }
 
 // A pane as `ui.panes` lists it, and what `ui.open` answers.
 export type UiPane = { id: string; title?: string; isShown?: boolean; isFocused?: boolean; isPlaced?: boolean }
@@ -60,7 +63,8 @@ type Nouns = {
   ui: {
     toast(text: string): void
     invalidate(event: 'ui.render'): void
-    log(text: string): void
+    // `to: 'debug'` keeps the line out of the transcript, in the host's debug log alone.
+    log(text: string, options?: { readonly to?: 'transcript' | 'debug' }): void
     ask(question: string, options?: readonly string[]): Promise<string>
     open(pane: { id: string; title?: string; focus?: boolean; closeOnEscape?: boolean }): Promise<UiOpenResult | undefined>
     close(pane: { id: string }): Promise<void>
@@ -155,8 +159,12 @@ export type Events = {
   'classic.StopFailure': { readonly agent_id?: string; readonly error?: string }
   // A git text the engine composed (`kind`: `commit`, `pr`, …), which the handler may rewrite.
   'attribution.text': { readonly kind: string; readonly text: string }
-  // The person moving a pane's window: the tree's height the host measured.
-  'ui.scroll': { readonly requestId?: string; readonly contentRows: number }
+  // The person moving a pane's window: the rows asked for, negative toward the top, and the tree's height the host measured.
+  'ui.scroll': { readonly requestId?: string; readonly contentRows: number; readonly by: number }
+  // A press of a `Button`, by its key, before its closure runs beneath `next`.
+  'ui.press': { readonly requestId?: string; readonly element: string }
+  // What a `Client`'s module posted: `data` came from code, read through a validator.
+  'ui.message': { readonly requestId?: string; readonly data?: unknown }
   // The ring moving in a pane: the element it reaches, by its key.
   'ui.focus': { readonly requestId?: string; readonly element?: string }
 }

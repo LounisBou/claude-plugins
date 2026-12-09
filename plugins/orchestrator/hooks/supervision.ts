@@ -31,7 +31,8 @@ import {
 } from './session-name.ts'
 import { withDeadline, isDegradedPass, chainEntries, chainOwner, watchNumberOf, hostTasks } from './stop-gate.ts'
 import { isTemporary, STORE_CONTRACT, staleTemporaries, removeArgv, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { drawThread, isThreadPlaced, measureThread, stopThread } from './op-question-pane.ts'
+import { drawThread, stopThread, threadWindow } from './op-question-pane.ts'
+import { fitsWindow, lostPress } from './window.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, drawCards, FOR_YOU_PANE, measureCards, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
 import { BAR_ROWS, clearOfBar, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
@@ -340,6 +341,9 @@ const CODE_COLOR = 'background'
 // How long after a question's first draw its picker is brought into view: the scroll names the
 // picker by its key, which the engine knows only once the draw has landed.
 const SCROLL_AFTER_DRAW_MS = 150
+
+// How long the heights measured are gathered before the pane is drawn with them.
+const MEASURED_DRAW_MS = 5
 
 // How long after the first of a run of the window's moves over « Sessions » the sessions are read again: meanwhile its
 // draws take the reading on screen.
@@ -1635,6 +1639,16 @@ function stopTabs(): void {
   stopCounts()
 }
 
+// The window the module keeps for the tab shown, once drawn in it (window.ts); the other tabs are the host's to scroll.
+const shownWindow = (tab: TabId | undefined) => tab === 'op-questions' && threadWindow.isOn() ? threadWindow : undefined
+
+// A line of the host's debug log, stamped, so that a press lost can be set beside the draws around it.
+function trace($: Host<'ui'>, at: number, said: string): void {
+  try {
+    $.ui.log(`orchestrator ${new Date(at).toISOString()} ${said}`, { to: 'debug' })
+  } catch { /* the trace never takes the press or the draw with it */ }
+}
+
 // The ring on the shown tab's name: a click leaves it on another's, which the host draws lit. Asked at the press and once
 // the tab is drawn, the host keeping the ring by its rank among elements that changed.
 async function ringTab($: Host<'ui'>, id: string, tab: TabId): Promise<void> {
@@ -2883,14 +2897,60 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     return next(e)
   })
 
-  // The body's window moving at the person's wheel or keys: the host's measure of the tree is
-  // kept for the track, with the content it measured. A plugin's own move never reaches here.
+  // The body's window moving at the person's wheel or keys. A window of the module's own takes the move, answered
+  // here, with no `next`. For the host's, its measure of the tree is kept for the track, with the content it
+  // measured. A plugin's own move never reaches here.
   on('ui.scroll', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
+    const own = shownWindow(pane.tab)
+    if (own) {
+      own.move(e.by)
+      $.ui.invalidate('ui.render')
+      return {}
+    }
     const rows = e.contentRows - BAR_ROWS
-    if (pane.tab === 'op-questions') measureThread(rows)
-    else if (pane.tab === 'requests') measureRequests(rows)
+    if (pane.tab === 'requests') measureRequests(rows)
     else if (pane.tab === FOR_YOU_PANE || (pane.tab === ASKED_PANE && pane.opened?.role !== 'coordinator')) measureCards(rows)
     else if (pane.drawn) pane.measure = { contentRows: rows, drawn: pane.drawn }
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+
+  // A press in the pane. One the host holds no closure for, its drawing replaced meanwhile, runs the last drawing's.
+  on('ui.press', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
+    const at = clockNow($)
+    const draws = pane.draws
+    // What an unfolding or a folding changes is read from where he is.
+    if (e.element.startsWith('fold-')) shownWindow(pane.tab)?.hold()
+    let lost = ''
+    try {
+      return await next(e)
+    } catch (err) {
+      const run = lostPress(e.element, messageOf(err))
+      if (!run) throw err
+      lost = `, no handler held: the last drawing's run`
+      run()
+      return { element: e.element }
+    } finally {
+      trace($, await at, `ui.press ${e.element} on draw ${draws ?? 0}${lost}`)
+    }
+  }).catch(async ($, e, next) => {
+    await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    // A closure already run is not run again.
+    return next.called ? { element: e.element } : next(e)
+  })
+
+  // The heights measure.ts tells: the pane is drawn once for those that come together.
+  let measureDue = false
+  on('ui.message', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
+    if (shownWindow(pane.tab)?.measured(e.data) && !measureDue) {
+      measureDue = true
+      $.clock.after(MEASURED_DRAW_MS, () => {
+        measureDue = false
+        $.ui.invalidate('ui.render')
+      })
+    }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -2904,6 +2964,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   // key line at the window's new top. The host counts the rows those two cover as seen: the window is moved, the
   // least and only where the element is under them, to bring it below (clearOfBar). A tab's name is in the bar.
   on('ui.focus', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
+    // A window of the module's own is moved before the ring, so that both are in the draw that follows.
+    const own = shownWindow(pane.tab)
+    own?.follow(e.element !== undefined && !e.element.startsWith('tab:') ? e.element : null)
     const result = await next(e)
     if (isRecord(result) && result['deny']) return result
     if (pane.writing !== null && e.element !== answerKey(pane.writing)) {
@@ -2911,7 +2974,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       $.ui.invalidate('ui.render')
     }
     const key = pane.ring = e.element
-    if (key !== undefined) $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
+    if (own) $.ui.invalidate('ui.render')
+    else if (key !== undefined) $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
       if (pane.ring === key && !key.startsWith('tab:')) void Promise.resolve().then(() => $.ui.scroll({ to: { key }, in: e.requestId ?? PANE_ID })).catch(() => undefined)
       $.ui.invalidate('ui.render')
     })
@@ -2937,6 +3001,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     if (pane.window && pane.window.shape !== window.shape) pane.reading = undefined
     pane.window = window
     const started = await clockNow($)
+    trace($, started, `ui.render ${tab} draw ${nth}`)
     try {
       // The store at draw time: the gauge's invalidate after every measure and
       // the pane's own clock re-raise this render. Display only.
@@ -2961,28 +3026,28 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       let folds = new Map<string, Fold>()
       const coordinator = pane.opened?.role === 'coordinator'
       const counts = await waitingCounts($)
-      const framed = (content: unknown) => {
+      const framed = (content: unknown, isWindow = false) => {
         // A draw of the tab before, still running at the press, is not the one waited for, nor its picker this tab's.
         // Nor is one with a later draw started: asked between the two, the ring lands on what is still on screen.
-        // The host moves the window, telling nothing, to what the ring lands on: the ring is asked with the window where the
-        // bar is drawn, the thread's end for « Réponses », the top for another tab, which the ring kept by its rank may have left.
-        if (pane.turned === tab && nth === pane.draws && (tab !== 'op-questions' || isThreadPlaced())) {
+        // The host moves the window, telling nothing, to what the ring lands on: the ring is asked with its window at the
+        // top, which the ring kept by its rank may have left. Over a window of the module's own it has nothing to move.
+        if (pane.turned === tab && nth === pane.draws) {
           pane.turned = null
           if (!(asking && pane.focusedFor)) $.clock.after(SCROLL_AFTER_DRAW_MS, async () => {
-            if (tab !== 'op-questions') await toTop($, here).catch(() => undefined)
+            if (!isWindow) await toTop($, here).catch(() => undefined)
             await ringTab($, here, tab)
           })
         }
         return withBar($.ui.resolve(whole), whole, {
           shown: tab, counts, first: pane.opened ? PANE_TITLES[pane.opened.role] : tab === PANE_ID ? PANE_TITLES.coordinator : null,
           press: to => void showTab($, pane, here, to).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`)),
-        }, content) as ReturnType<typeof next>
+        }, content, isWindow) as ReturnType<typeof next>
       }
       // A tab that fails says so under its bar, the others one press away.
       const other = (content: Promise<unknown>) => content.catch(async (err: unknown) => {
         await logLine($, 'supervision', `${tab} not drawn: ${messageOf(err)}`)
         return $.ui.resolve(whole).Text({ color: 'error', children: `Onglet non dessiné : ${messageOf(err)}` })
-      }).then(framed)
+      }).then(drawn => framed(drawn, tab === 'op-questions' && fitsWindow(whole)))
       if (tab === 'op-questions') return other(drawThread($, e))
       if (tab === 'requests') return other(drawRequests($, e))
       if (tab === FOR_YOU_PANE) return other(drawCards($, e, FOR_YOU_PANE, started))
