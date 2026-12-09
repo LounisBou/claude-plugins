@@ -1756,7 +1756,7 @@ const HARDENED = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT
 /**
  * Why a repository outside the dependencies holds its scratchpad, '' when it holds nothing: a
  * setting of its own that would make git run a command, no ssh or https remote, an uncommitted
- * or untracked file, a stash, a commit on none of those remotes. Read-only, one git at a time,
+ * or untracked file, a stash, a submodule, a commit reachable from any ref or worktree on none of those remotes. Read-only, one git at a time,
  * the cheap answers first; a repository git cannot read holds it too.
  */
 async function repoHold(ctx: Context, repo: string): Promise<string> {
@@ -1768,18 +1768,20 @@ async function repoHold(ctx: Context, repo: string): Promise<string> {
   // A status would run a filter driver, a monitor or a hook: that one is given to no other git.
   if (command !== undefined) return `its configuration names ${command}, which git would run or load`
   if (hosted.length === 0) return 'it has no ssh or https remote'
+  // A submodule's own configuration is read by no listing of this repository's, and its git directory lives here: a repository with one stays.
+  if (existsSync(join(repo, '.gitmodules')) || existsSync(join(repo, '.git', 'modules'))) return 'it has a submodule'
   // A bare repository has no tree to be dirty.
   if (existsSync(join(repo, '.git'))) {
-    const status = await read('status', '--porcelain=v2', '--branch', '--show-stash', '--untracked-files=normal', '--ignore-submodules=none')
+    // A nested repository is read as a repository of its own, with its own configuration: the status of this one never enters it.
+    const status = await read('status', '--porcelain=v2', '--branch', '--show-stash', '--untracked-files=normal', '--ignore-submodules=all')
     if (status.status !== 0) return `git cannot read it: ${status.stderr.split('\n')[0] ?? ''}`
     const lines = status.stdout.split('\n').filter(l => l !== '')
     if (lines.some(l => !l.startsWith('# '))) return 'it has uncommitted or untracked files'
     if (lines.some(l => /^# stash [1-9]/.test(l))) return 'it has a stash'
   }
   const not = hosted.map(name => `--remotes=${name}`)
-  // A repository with no commit yet has no HEAD to name.
-  let unpushed = await read('rev-list', '--max-count=1', '--branches', 'HEAD', '--not', ...not)
-  if (unpushed.status !== 0) unpushed = await read('rev-list', '--max-count=1', '--branches', '--not', ...not)
+  // Every ref and every worktree's HEAD, tags and detached commits included.
+  const unpushed = await read('rev-list', '--max-count=1', '--all', '--not', ...not)
   if (unpushed.status !== 0) return `git cannot read it: ${unpushed.stderr.split('\n')[0] ?? ''}`
   return unpushed.stdout.trim() === '' ? '' : 'it has a commit on no ssh or https remote'
 }
@@ -1787,7 +1789,7 @@ async function repoHold(ctx: Context, repo: string): Promise<string> {
 /**
  * A session's scratchpad goes when nothing was written in it for 6 h, no live process has a file
  * open in it, and every repository in it outside the dependencies is clean, without a stash, and
- * has every commit of its branches on an ssh or https remote. The repositories are read one at a
+ * has every commit of its refs and worktrees on an ssh or https remote. The repositories are read one at a
  * time; those found clean are written in `sweep.repos`, so that a scratchpad of hundreds goes on
  * at the next stop where the deadline cut it, as long as nothing in it was written since.
  */
