@@ -2265,6 +2265,8 @@ test('sweep: an item that fails is said and passed, and the ones after it are sw
   w.clock += 49 * HOUR
   const r = await bare(w, 'sweep')
   assert.deepEqual([r.code, existsSync(dead), sweptAt()[0]], [1, false, 'finished'], r.out + r.err)
+  // Dated by when the sweep began: the stop gate says no line older than its own run.
+  assert.equal(readFileSync(join(dir, 'state', 'sweep.at'), 'utf8').split('\n')[0], `${w.clock} finished`)
   assert.ok(r.err.includes(`sweep: checkouts ${a} failed: git broke`), r.err)
 })
 
@@ -2282,6 +2284,9 @@ test('sweep: docker cut by the deadline is not said done: the next sweep takes i
   }
   await ws(w, 'sweep', '--deadline', '10')
   assert.deepEqual(sweptAt(), ['docker', '1 docker'])
+  // The count adds up from one sweep to the next: it is what ends by passing the item over.
+  await ws(w, 'sweep', '--deadline', '10')
+  assert.deepEqual(sweptAt(), ['docker', '2 docker'])
 })
 
 test('sweep: a repository inside keeps its checkout when it is dirty, holds a stash, a commit on a branch not checked out, or a worktree outside it', async () => {
