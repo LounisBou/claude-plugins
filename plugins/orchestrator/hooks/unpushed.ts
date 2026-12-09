@@ -24,17 +24,26 @@ export async function unpushedOf(run: FactsRun, count: number): Promise<number |
   const pr = lineOf(read)
   // No marker: the checkout is no pin of a pull request.
   if (pr === null || !/^\d+$/.test(pr)) return count
+  const held = await inPullHead(run, pr)
+  return held === null ? null : held ? 0 : count
+}
+
+/**
+ * Whether HEAD is on the head the origin keeps for pull request `pr` (`refs/pull/<n>/head`, which a merge
+ * or a deleted branch leaves in place): that head, or one that holds it. Null when it cannot be read; the origin's
+ * head is fetched first, since no ref holds it here.
+ */
+export async function inPullHead(run: FactsRun, pr: string): Promise<boolean | null> {
   const head = lineOf(await run(['git', 'rev-parse', 'HEAD']))
   const remote = lineOf(await run(['git', 'ls-remote', 'origin', `refs/pull/${pr}/head`]))
   if (head === null || remote === null) return null
   const tip = remote.split(/\s/)[0] ?? ''
-  if (tip === head) return 0
-  if (tip === '') return count
-  // The head moved: it holds HEAD when HEAD is its ancestor. The origin's head is fetched first, since no ref holds it here.
+  if (tip === head) return true
+  if (tip === '') return false
   const fetched = await run(['git', 'fetch', '--quiet', 'origin', `refs/pull/${pr}/head`])
   if (fetched === null || fetched.exitCode !== 0) return null
   const held = await run(['git', 'merge-base', '--is-ancestor', 'HEAD', tip])
   if (held === null) return null
   // Exit 1 is « not an ancestor »; any other failure is a read that did not happen.
-  return held.exitCode === 0 ? 0 : held.exitCode === 1 ? count : null
+  return held.exitCode === 0 ? true : held.exitCode === 1 ? false : null
 }

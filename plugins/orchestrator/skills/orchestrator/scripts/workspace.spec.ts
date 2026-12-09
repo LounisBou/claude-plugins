@@ -2866,3 +2866,177 @@ test('sweep: a git the deadline killed says nothing of its repository: the repos
   const [, tries = ''] = readFileSync(join(dir, 'state', 'sweep.at'), 'utf8').split('\n')
   assert.equal(tries, `0 scratchpads ${many}`, 'a stop that kept its progress is no try lost')
 })
+
+// --- the worktrees git registers, wherever they stand --------------------------------------------
+
+/** A repository at `<dir>/src/<name>` whose origin reads as a GitHub address the bare repository stands for. */
+function githubSource(name: string): string {
+  const src = pushed(name)
+  g(src, 'remote', 'set-url', 'origin', `https://github.com/acme/${name}`)
+  g(src, 'config', `url.${join(dir, `${name}.git`)}.insteadOf`, `https://github.com/acme/${name}`)
+  g(src, 'remote', 'set-head', 'origin', 'main')
+  return src
+}
+
+/** A worktree of `src` at `at`, on a new branch holding one commit, pushed unless told. */
+function worktreeAt(src: string, at: string, branch: string, how: 'pushed' | 'unpushed' = 'pushed'): string {
+  g(src, 'worktree', 'add', '-q', '-b', branch, at)
+  writeFileSync(join(at, 'work.txt'), `${branch}\n`)
+  g(at, 'add', '-A')
+  g(at, 'commit', '-q', '-m', `Work on ${branch}`)
+  if (how === 'pushed') g(at, 'push', '-q', 'origin', branch)
+  return at
+}
+
+const prOf = (number: number, state: string, branch: string, sha: string): object => ({ number, state, headRefName: branch, headRefOid: sha })
+
+/** A sweep of worktrees: the dev directory is the world's own, seven hours on, no process anywhere and no session. */
+function worktreeWorld(src: string, prs: object[]): World {
+  const w = world({ ORCHESTRATOR_DEV_ROOT: dir })
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  registry(w, [], new Set())
+  w.prs[join(dir, `${src.replace(/^.*\//, '')}.git`)] = ok(JSON.stringify(prs))
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 7 * HOUR
+  return w
+}
+
+test('sweep: a worktree registered outside the root goes once its pull request is merged, clean and idle 6 h, journaled before git removes it; a dry run only says so', async () => {
+  const src = githubSource('proj')
+  const merged = worktreeAt(src, join(dir, 'wt', 'merged'), 'feat/merged')
+  const w = worktreeWorld(src, [prOf(1, 'MERGED', 'feat/merged', g(merged, 'rev-parse', 'HEAD'))])
+  const dry = await ws(w, 'sweep', '--dry-run')
+  assert.ok(dry.out.includes(`would delete ${merged}: pull request #1 of branch feat/merged is merged, clean, untouched 6 h\n`), dry.out + dry.err)
+  assert.ok(existsSync(merged) && !existsSync(join(dir, 'state', 'sweep.log')), 'a dry run removes and journals nothing')
+  const r = await ws(w, 'sweep')
+  assert.equal(r.code, 0, r.err)
+  assert.ok(r.out.includes(`deleted ${merged}\n`), r.out + r.err)
+  assert.ok(!existsSync(merged))
+  assert.ok(readFileSync(join(dir, 'state', 'sweep.log'), 'utf8').includes(` removing ${merged}\n`), 'written before the removal')
+  assert.ok(!g(src, 'worktree', 'list').includes(merged), 'git no longer registers it')
+})
+
+test('sweep: a worktree outside the root stays while anything holds it: its pull request, a commit past it, a change, a write, a process, a stash of its branch, a lock, a session', async () => {
+  const src = githubSource('proj')
+  const at = (n: string): string => join(dir, 'wt', n)
+  const names = ['open', 'closed', 'past', 'dirty', 'recent', 'busy', 'stash', 'locked', 'agent', 'live', 'nobranch', 'long']
+  for (const n of names.filter(x => x !== 'past' && x !== 'long')) worktreeAt(src, at(n), `feat/${n}`)
+  worktreeAt(src, at('past'), 'feat/past', 'unpushed')
+  worktreeAt(src, at('long'), 'develop')
+  const heads = Object.fromEntries(names.map(n => [n, g(at(n), 'rev-parse', 'HEAD')]))
+  const free = worktreeAt(src, at('free'), 'feat/free')
+  const other = worktreeAt(src, at('other'), 'feat/other')
+  // A stash holds the worktree of its own branch, not the others: `free` goes though the repository holds it.
+  writeFileSync(join(other, 'work.txt'), 'changed\n')
+  g(other, 'stash', '-q')
+  writeFileSync(join(at('stash'), 'work.txt'), 'changed\n')
+  g(at('stash'), 'stash', '-q')
+  writeFileSync(join(at('dirty'), 'work.txt'), 'changed\n')
+  g(at('locked'), 'worktree', 'lock', at('locked'))
+  g(at('nobranch'), 'checkout', '-q', '--detach')
+  const scratch = join(dir, 'host', 's', scratchName('s41'), 'scratchpad', 'wt')
+  mkdirSync(dirname(scratch), { recursive: true })
+  worktreeAt(src, scratch, 'feat/scratch')
+  const dead = join(dir, 'host', 's', scratchName('dead'), 'scratchpad', 'wt')
+  mkdirSync(dirname(dead), { recursive: true })
+  worktreeAt(src, dead, 'feat/dead')
+  const w = worktreeWorld(src, [
+    prOf(1, 'OPEN', 'feat/open', heads['open'] ?? ''), prOf(2, 'CLOSED', 'feat/closed', heads['closed'] ?? ''),
+    prOf(3, 'MERGED', 'feat/past', g(at('past'), 'rev-parse', 'HEAD~1')), prOf(4, 'MERGED', 'feat/dirty', heads['dirty'] ?? ''),
+    prOf(5, 'MERGED', 'feat/recent', heads['recent'] ?? ''), prOf(6, 'MERGED', 'feat/busy', heads['busy'] ?? ''),
+    prOf(7, 'MERGED', 'feat/stash', heads['stash'] ?? ''), prOf(8, 'MERGED', 'feat/locked', heads['locked'] ?? ''),
+    prOf(9, 'MERGED', 'feat/agent', heads['agent'] ?? ''), prOf(10, 'MERGED', 'feat/live', heads['live'] ?? ''),
+    prOf(11, 'MERGED', 'feat/free', g(free, 'rev-parse', 'HEAD')), prOf(12, 'MERGED', 'feat/other', g(other, 'rev-parse', 'HEAD')),
+    prOf(13, 'MERGED', 'feat/scratch', g(scratch, 'rev-parse', 'HEAD')), prOf(14, 'MERGED', 'feat/dead', g(dead, 'rev-parse', 'HEAD')),
+    prOf(15, 'MERGED', 'develop', heads['long'] ?? ''),
+  ])
+  registry(w, [{ pid: 41, name: 'Orch: Live', cwd: dir }, { pid: 42, name: 'Agent: inside', cwd: at('agent') }], new Set([41, 42]))
+  touched(join(at('recent'), 'work.txt'), w.clock - HOUR)
+  w.cwds = lsofOf(at('busy'), at('live'))
+  const r = await ws(w, 'sweep')
+  assert.equal(r.code, 0, r.err)
+  const line = (p: string): string => r.out.split('\n').find(l => l.startsWith(`kept ${p}: `) || l === `deleted ${p}`) ?? `nothing for ${p}`
+  assert.deepEqual([free, dead].map(line), [free, dead].map(p => `deleted ${p}`), r.out)
+  assert.deepEqual(['other', 'open', 'closed', 'past', 'dirty', 'recent', 'busy', 'stash', 'locked', 'agent', 'long'].map(n => line(at(n))), [
+    `kept ${at('other')}: a stash names its branch`,
+    `kept ${at('open')}: pull request #1 for branch feat/open is open`,
+    `kept ${at('closed')}: pull request #2 for branch feat/closed is CLOSED, not merged`,
+    `kept ${at('past')}: commits past merged pull request #3`,
+    `kept ${at('dirty')}: the tree is dirty`,
+    `kept ${at('recent')}: something was written in it within 6 h`,
+    `kept ${at('busy')}: a live process has a file open inside`,
+    `kept ${at('stash')}: a stash names its branch`,
+    `kept ${at('locked')}: locked`,
+    `kept ${at('agent')}: agent Agent: inside works in it`,
+    `kept ${at('long')}: on develop, a long-lived branch`,
+  ])
+  assert.equal(line(at('nobranch')), `kept ${at('nobranch')}: no branch checked out, and its commit is not on the default branch`)
+  assert.equal(line(scratch), `kept ${scratch}: it stands in the scratchpad of a live session`)
+  assert.ok(existsSync(src) && [free, dead].every(p => !existsSync(p)))
+})
+
+test('sweep: a worktree whose commits are all on the default branch goes with no pull request, a detached head included; one with a commit of its own stays', async () => {
+  const src = githubSource('proj')
+  g(src, 'worktree', 'add', '-q', '--detach', join(dir, 'wt', 'detached'), 'main')
+  g(src, 'worktree', 'add', '-q', '-b', 'feat/nopr', join(dir, 'wt', 'nopr'), 'main')
+  g(src, 'worktree', 'add', '-q', '--detach', join(dir, 'wt', 'own'), 'main')
+  writeFileSync(join(dir, 'wt', 'own', 'own.txt'), 'own\n')
+  g(join(dir, 'wt', 'own'), 'add', '-A')
+  g(join(dir, 'wt', 'own'), 'commit', '-q', '-m', 'Own')
+  const w = worktreeWorld(src, [])
+  const r = await ws(w, 'sweep')
+  assert.equal(r.code, 0, r.err)
+  assert.ok(r.out.includes(`deleted ${join(dir, 'wt', 'detached')}\n`) && r.out.includes(`deleted ${join(dir, 'wt', 'nopr')}\n`), r.out + r.err)
+  assert.ok(r.out.includes(`kept ${join(dir, 'wt', 'own')}: no branch checked out, and its commit is not on the default branch\n`), r.out)
+  assert.ok(existsSync(join(dir, 'wt', 'own')) && existsSync(src), 'the main checkout is no worktree to take')
+})
+
+test('sweep: a merged pull request whose branch is gone from the origin keeps its worktree only until refs/pull/<n>/head is shown to hold the head', async () => {
+  const src = githubSource('proj')
+  const squashed = worktreeAt(src, join(dir, 'wt', 'squashed'), 'feat/squashed')
+  const lost = worktreeAt(src, join(dir, 'wt', 'lost'), 'feat/lost')
+  g(squashed, 'push', '-q', 'origin', 'HEAD:refs/pull/3/head')
+  for (const b of ['feat/squashed', 'feat/lost']) g(src, 'push', '-q', 'origin', '--delete', b)
+  const w = worktreeWorld(src, [prOf(3, 'MERGED', 'feat/squashed', '1'.repeat(40)), prOf(4, 'MERGED', 'feat/lost', '2'.repeat(40))])
+  const r = await ws(w, 'sweep')
+  assert.equal(r.code, 0, r.err)
+  assert.ok(r.out.includes(`deleted ${squashed}\n`), r.out + r.err)
+  assert.ok(r.out.includes(`kept ${lost}: commits past merged pull request #4\n`) && existsSync(lost), r.out)
+})
+
+test('sweep: a record whose directory is gone is pruned, journaled first; one whose parent is gone too keeps its repository\'s records', async () => {
+  const src = githubSource('proj')
+  const src3 = githubSource('three')
+  const gone = worktreeAt(src, join(dir, 'wt', 'gone'), 'feat/gone')
+  const moved = worktreeAt(src3, join(dir, 'gone-volume', 'moved'), 'feat/moved')
+  for (const p of [gone, moved]) rmSync(p, { recursive: true, force: true })
+  rmSync(join(dir, 'gone-volume'), { recursive: true, force: true })
+  const w = worktreeWorld(src, [])
+  const dry = await ws(w, 'sweep', '--dry-run')
+  assert.ok(dry.out.includes(`would prune ${gone}: no directory, a dead record of ${src}\n`), dry.out)
+  assert.ok(g(src, 'worktree', 'list').includes(gone))
+  const r = await ws(w, 'sweep')
+  assert.ok(r.out.includes(`pruned ${gone}\n`) && !g(src, 'worktree', 'list').includes(gone), r.out + r.err)
+  assert.ok(readFileSync(join(dir, 'state', 'sweep.log'), 'utf8').includes(` removing worktree record ${gone} of ${src}\n`))
+  assert.ok(r.out.includes(`kept ${moved}: a dead record whose parent directory is not there either: a volume out of reach?\n`) && g(src3, 'worktree', 'list').includes(moved), r.out)
+})
+
+test('sweep: a checkout the sweep adopted whose pull request is merged goes after 6 h, not 48', async () => {
+  const src = githubSource('proj')
+  const w = world()
+  const hand = join(dir, 'root', 'proj', 'hand')
+  g(src, 'clone', '-q', '-b', 'main', join(dir, 'proj.git'), hand)
+  g(hand, 'checkout', '-q', '-b', 'feat/hand')
+  writeFileSync(join(hand, 'hand.txt'), 'hand\n')
+  g(hand, 'add', '-A')
+  g(hand, 'commit', '-q', '-m', 'Hand')
+  g(hand, 'push', '-q', 'origin', 'feat/hand')
+  w.prs[join(dir, 'proj.git')] = ok(JSON.stringify([prOf(1, 'MERGED', 'feat/hand', g(hand, 'rev-parse', 'HEAD'))]))
+  registry(w, [], new Set())
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 2 * HOUR
+  assert.ok(existsSync(hand), (await ws(w, 'sweep')).out)
+  w.clock += 5 * HOUR
+  const late = await ws(w, 'sweep')
+  assert.ok(!existsSync(hand), late.out + late.err)
+})
