@@ -2610,10 +2610,24 @@ function stdoutOf(result: unknown): string {
 // A push moves the head of the branches it names: a pull request of theirs, the account's own,
 // that carries Ready goes back to Not Ready. A branch or a repository read
 // with any doubt is left alone, with one line saying so.
-// After a push this session ran, its checkout's head is one it pushed.
+// After a push this session ran, its checkout's head is one it pushed: not when the line changes directory
+// first (the push is of another repository than the checkout), nor when its remote is no GitHub repository
+// (a scratch repository's local remote).
 async function notePushedHead($: Mod, line: string): Promise<void> {
   try {
-    if (bashPushes(line).pushes.length === 0) return
+    const { pushes, moves } = bashPushes(line)
+    if (moves || pushes.length === 0) return
+    let github = false
+    for (const push of pushes) {
+      // A push read with doubt is no proof it is not GitHub's: it still counts.
+      if (push.unsure) { github = true; continue }
+      const named = push.remote ?? ''
+      if (named === '' || GITHUB_ORIGIN.test(named)) { github = true; continue }
+      const r = await $.process.run(['git', 'remote', 'get-url', named], { timeoutMs: 10_000 })
+      // A remote that cannot be read is no proof it is not GitHub's: the push still counts.
+      if (r.exitCode !== 0 || GITHUB_ORIGIN.test(String(r.stdout).trim())) github = true
+    }
+    if (!github) return
     const head = await $.process.run(['git', 'rev-parse', 'HEAD'], { timeoutMs: 10_000 })
     const sha = head.exitCode === 0 ? String(head.stdout).trim().toLowerCase() : ''
     const dir = await configDir($)
