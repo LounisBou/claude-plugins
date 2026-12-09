@@ -2607,28 +2607,42 @@ function stdoutOf(result: unknown): string {
   return String((isRecord(out) ? out['stdout'] : undefined) ?? '')
 }
 
+// A line that starts with `cd <absolute or ~ path> &&` (or `;`), the path with no variable, quote or substitution:
+// the push after it is of that directory.
+const CD_LEADING = /^\s*cd\s+(\/[^\s;&|$`"'()<>\\*?[\]{}!#~]*|~(?:\/[^\s;&|$`"'()<>\\*?[\]{}!#~]*)?)\s*(?:&&|;)\s*/
+
 // A push moves the head of the branches it names: a pull request of theirs, the account's own,
 // that carries Ready goes back to Not Ready. A branch or a repository read
 // with any doubt is left alone, with one line saying so.
 // After a push this session ran, its checkout's head is one it pushed: not when the line changes directory
-// first (the push is of another repository than the checkout), nor when its remote is no GitHub repository
-// (a scratch repository's local remote).
+// (the push is of another repository than the checkout) other than by a literal leading `cd <path> &&`, whose
+// directory is then the checkout read, nor when its remote is no GitHub repository (a scratch repository's
+// local remote).
 async function notePushedHead($: Mod, line: string): Promise<void> {
   try {
-    const { pushes, moves } = bashPushes(line)
+    const lead = CD_LEADING.exec(line)
+    const { pushes, moves } = bashPushes(lead ? line.slice(lead[0].length) : line)
     if (moves || pushes.length === 0) return
+    let at: string | undefined
+    if (lead) {
+      const path = String(lead[1])
+      const home = path.startsWith('~') ? await $.env.get('HOME') : undefined
+      if (path.startsWith('~') && !home) return
+      at = path.startsWith('~') ? home + path.slice(1) : path
+    }
+    const inDir = at ? { cwd: at } : {}
     let github = false
     for (const push of pushes) {
       // A push read with doubt is no proof it is not GitHub's: it still counts.
       if (push.unsure) { github = true; continue }
       const named = push.remote ?? ''
       if (named === '' || GITHUB_ORIGIN.test(named)) { github = true; continue }
-      const r = await $.process.run(['git', 'remote', 'get-url', named], { timeoutMs: 10_000 })
+      const r = await $.process.run(['git', 'remote', 'get-url', named], { timeoutMs: 10_000, ...inDir })
       // A remote that cannot be read is no proof it is not GitHub's: the push still counts.
       if (r.exitCode !== 0 || GITHUB_ORIGIN.test(String(r.stdout).trim())) github = true
     }
     if (!github) return
-    const head = await $.process.run(['git', 'rev-parse', 'HEAD'], { timeoutMs: 10_000 })
+    const head = await $.process.run(['git', 'rev-parse', 'HEAD'], { timeoutMs: 10_000, ...inDir })
     const sha = head.exitCode === 0 ? String(head.stdout).trim().toLowerCase() : ''
     const dir = await configDir($)
     const session = String(await $.session.id() ?? '')

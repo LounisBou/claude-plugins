@@ -2074,6 +2074,14 @@ test('a push inside a scratch repository, or to a remote that is no GitHub repos
   expect(seen.writes.find((w) => w.path === '/cfg/pushed-heads/' + HEAD)).toBeUndefined()
 })
 
+test('a push after a literal leading cd keeps the head of that directory, not the session\'s', async ($, on) => {
+  const OTHER = '/other/checkout'
+  const seen = await world($, on, { git: CLEAN, gitIn: { [OTHER]: { ...CLEAN, 'rev-parse HEAD': { exitCode: 0, stdout: MOVED + '\n' } } } })
+  await $.tool.call({ tool: 'Bash', command: 'cd ' + OTHER + ' && git push -u origin feat' })
+  expect(seen.writes.find((w) => w.path === '/cfg/pushed-heads/' + MOVED)?.text).toMatch(/^guard-session-\d+\n$/)
+  expect(seen.writes.find((w) => w.path === '/cfg/pushed-heads/' + HEAD)).toBeUndefined()
+})
+
 test('a record.py that fails is an error to the caller, with its message', async ($, on) => {
   await world($, on, { git: CLEAN, recordFails: { exitCode: 2, stderr: 'error: --detail is past 500 characters\n' } })
   const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', result: 'pass', detail: 'x' })
