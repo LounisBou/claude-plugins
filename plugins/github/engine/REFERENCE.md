@@ -285,7 +285,7 @@ puts `Ready` when nothing is missing, `Not Ready` back otherwise. A head in conf
 unknown mergeability, read again by the next gate. It never redrafts a PR.
 
 A PR carrying `Not Ready` with no passed check at its head leaves draft for its CI, still `Not Ready`: by the gate at its read when only CI is
-missing and no check ran or every failure is the draft's own (`ci.draft_failed`), else unasked by `pr-ready --for-ci` or `gh pr ready`. Asked, it also leaves draft when checks passed at its head on another event (a push to a long-lived branch at the same commit) and every failure is the draft's own. Back to draft (`pr-draft`, `gh pr ready
+missing and no check ran or every failure is the draft's own (`ci.draft_failed`), else unasked by `pr-ready --for-ci` or `gh pr ready`. Back to draft (`pr-draft`, `gh pr ready
 --undo`) always passes and leaves `Ready` or `Not Ready` as the records at the head make them. A `git push` puts a `Ready`
 PR of the pushed branch back to `Not Ready`.
 
