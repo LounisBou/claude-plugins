@@ -2619,7 +2619,8 @@ async function notePushedHead($: Mod, line: string): Promise<void> {
     if (moves || pushes.length === 0) return
     let github = false
     for (const push of pushes) {
-      if (push.unsure) continue
+      // A push read with doubt is no proof it is not GitHub's: it still counts.
+      if (push.unsure) { github = true; continue }
       const named = push.remote ?? ''
       if (named === '' || GITHUB_ORIGIN.test(named)) { github = true; continue }
       const r = await $.process.run(['git', 'remote', 'get-url', named], { timeoutMs: 10_000 })
