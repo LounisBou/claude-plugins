@@ -42,7 +42,9 @@
 // work it stays and its orchestrator is told (`tell` on stderr, then `told` once delivered). A
 // checkout of a source named '.claude', or adopted by the sweep, goes only once untouched 48 h. A scratchpad
 // (`<host tmp>/s/<name>`) no live session names, untouched 6 h, goes unless a process works in it or has a file
-// open in it, or it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
+// open in it, or it holds a repository outside the dependencies (yarn-cache/v6/.tmp, vendor, node_modules) that is
+// dirty, stashed or has a commit on no ssh or https remote (a local path is none): each is read by git, hardened,
+// one repository at a time, and a scratchpad of many keeps its progress in `sweep.repos`. An agent's docker image no container uses,
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
 // it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER). A trial sandbox, `/private/tmp/orchestrator-XXXXXX` as
 // the trial scripts make them (ORCHESTRATOR_TRIAL_TMP names another area), goes once nothing in it was written
@@ -93,7 +95,7 @@ import {
   chmodSync, closeSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, appendFileSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { ENV } from '../../../core/env.ts'
 import { configDir, setting, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
@@ -101,7 +103,7 @@ import { readText, update, writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
 import type { FactsRun } from '../../../hooks/relay.ts'
 import { PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
-import { AGENT_IMAGE, configDirs, IDLE_MS, liveScratch, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched } from './lib/leftovers.ts'
+import { AGENT_IMAGE, configDirs, IDLE_MS, isDependency, liveScratch, readRepoConfig, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched } from './lib/leftovers.ts'
 import { isEntry, openLog, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
@@ -1347,6 +1349,8 @@ export function branchFacts(prs: readonly FilePr[], branch: string): BranchFacts
 
 interface Sweep {
   readonly ctx: Context
+  /** The data root: where the sweep keeps its log and its cursor. */
+  readonly state: string
   readonly dry: boolean
   readonly deadline: number | undefined
   readonly t0: number
@@ -1629,10 +1633,11 @@ async function sweepIdle(s: Sweep, real: string, entry: WorkspaceEntry): Promise
   return true
 }
 
-/** One item of the long passes: its place, `<pass> <item>`, and its work, false once the deadline cut it. */
+/** One item of the long passes: its place, `<pass> <item>`, and its work. */
 interface Unit {
   readonly at: string
-  readonly run: () => Promise<boolean>
+  /** False once the deadline cut it; 'progress' when it cut it after keeping what it had done, so that it is not a try lost. */
+  readonly run: () => Promise<boolean | 'progress'>
 }
 
 const PASSES = ['checkouts', 'scratchpads', 'trials', 'docker']
@@ -1687,8 +1692,7 @@ function scratchUnits(s: Sweep): Unit[] {
     at: `scratchpads ${base}/${name}`,
     run: async () => {
       const live = liveNames()
-      if (live !== null && !live.has(name)) await sweepScratch(s, `${base}/${name}`)
-      return true
+      return live !== null && !live.has(name) ? sweepScratch(s, `${base}/${name}`) : true
     },
   }))
 }
@@ -1725,20 +1729,128 @@ async function sweepTrial(s: Sweep, dir: string): Promise<void> {
   }
 }
 
-async function sweepScratch(s: Sweep, dir: string): Promise<void> {
+/** The scratchpad whose repositories are being read across stops: its path and when the reading began, then the repositories found clean, one per line. */
+const REPOS_FILE = 'sweep.repos'
+
+/** The repositories of `dir` an earlier stop found clean, with the time that stop began; none when the file names another scratchpad. */
+function readProgress(s: Sweep, dir: string): { readonly began: number; readonly done: ReadonlySet<string> } | undefined {
+  const lines = (readText(join(s.state, REPOS_FILE)) ?? '').split('\n')
+  const [path = '', began = ''] = (lines[0] ?? '').split('\t')
+  if (path !== dir || !/^[0-9]+$/.test(began)) return undefined
+  // The last line counts once it ends its line: a torn one could be the start of another path.
+  return { began: Number(began), done: new Set(lines.slice(1, -1)) }
+}
+
+/** The file removed once its scratchpad is decided; a file that cannot be removed is overwritten at the next one. */
+function dropProgress(s: Sweep): void {
+  try {
+    rmSync(join(s.state, REPOS_FILE), { force: true })
+  } catch {
+    // Overwritten by the next scratchpad's reading.
+  }
+}
+
+/** What the repository's reading is kept to: no filter, alias or diff driver, no hook, no global config, no lock taken. */
+const HARDENED = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' } as const
+
+/**
+ * Why a repository outside the dependencies holds its scratchpad, '' when it holds nothing: a
+ * setting of its own that would make git run a command, no ssh or https remote, an uncommitted
+ * or untracked file, a stash, a commit on none of those remotes. Read-only, one git at a time,
+ * the cheap answers first; a repository git cannot read holds it too.
+ */
+async function repoHold(ctx: Context, repo: string): Promise<string> {
+  const read = (...args: string[]): Promise<Ran> => gitRead(ctx, repo, ['--no-optional-locks', ...args], undefined, HARDENED)
+  const listed = await read('config', '--list', '-z')
+  if (listed.status !== 0) return `git cannot read it: ${listed.stderr.split('\n')[0] ?? ''}`
+  const { command, hosted } = readRepoConfig(listed.stdout)
+  // A status would run a filter driver: that one stays unread.
+  if (command !== undefined) return `its configuration names ${command}, which git would run`
+  if (hosted.length === 0) return 'it has no ssh or https remote'
+  // A bare repository has no tree to be dirty.
+  if (existsSync(join(repo, '.git'))) {
+    const status = await read('status', '--porcelain=v2', '--branch', '--show-stash', '--untracked-files=normal', '--ignore-submodules=none')
+    if (status.status !== 0) return `git cannot read it: ${status.stderr.split('\n')[0] ?? ''}`
+    const lines = status.stdout.split('\n').filter(l => l !== '')
+    if (lines.some(l => !l.startsWith('# '))) return 'it has uncommitted or untracked files'
+    if (lines.some(l => /^# stash [1-9]/.test(l))) return 'it has a stash'
+  }
+  const not = hosted.map(name => `--remotes=${name}`)
+  // A repository with no commit yet has no HEAD to name.
+  let unpushed = await read('rev-list', '--max-count=1', '--branches', 'HEAD', '--not', ...not)
+  if (unpushed.status !== 0) unpushed = await read('rev-list', '--max-count=1', '--branches', '--not', ...not)
+  if (unpushed.status !== 0) return `git cannot read it: ${unpushed.stderr.split('\n')[0] ?? ''}`
+  return unpushed.stdout.trim() === '' ? '' : 'it has a commit on no ssh or https remote'
+}
+
+/**
+ * A session's scratchpad goes when nothing was written in it for 6 h, no live process has a file
+ * open in it, and every repository in it outside the dependencies is clean, without a stash, and
+ * has every commit of its branches on an ssh or https remote. The repositories are read one at a
+ * time; those found clean are written in `sweep.repos`, so that a scratchpad of hundreds goes on
+ * at the next stop where the deadline cut it, as long as nothing in it was written since.
+ */
+async function sweepScratch(s: Sweep, dir: string): Promise<boolean | 'progress'> {
   const ctx = s.ctx
-  if (isSymlink(dir) || !isDir(dir)) return
-  const repos = untouched(dir, ctx.deps.now() - SCRATCH_IDLE_MS)
-  if (repos === null) return
-  // No git runs here: what a scratchpad holds may be anyone's, and its settings would run its commands.
-  const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await openHold(ctx, realOf(dir))
-  if (held !== '') keep(ctx, dir, held)
-  else if (s.dry) out(ctx, `would delete ${dir}: no live session, untouched 6 h`)
-  else {
+  if (isSymlink(dir) || !isDir(dir)) return true
+  const idle = ctx.deps.now() - SCRATCH_IDLE_MS
+  const earlier = s.dry ? undefined : readProgress(s, dir)
+  // What an earlier stop found clean holds while nothing was written since that stop began.
+  const repos = untouched(dir, earlier === undefined ? idle : Math.min(idle, earlier.began))
+  if (repos === null) {
+    if (earlier !== undefined) dropProgress(s)
+    return true
+  }
+  const held = await openHold(ctx, realOf(dir))
+  const own = repos.filter(r => !isDependency(relative(dir, r))).sort()
+  const clean = new Set(earlier?.done ?? [])
+  let reason = held
+  if (reason === '' && own.length > 0) {
+    const file = join(s.state, REPOS_FILE)
+    let marked = 0
+    if (!s.dry && earlier === undefined) {
+      try {
+        mkdirSync(s.state, { recursive: true })
+        writeAtomic(file, `${dir}\t${ctx.deps.now()}\n`)
+      } catch {
+        // No progress kept: a scratchpad of many is read again from its start.
+      }
+    }
+    for (const repo of own) {
+      if (clean.has(repo)) continue
+      if (spent(s)) {
+        sayDeadline(s)
+        return marked > 0 ? 'progress' : false
+      }
+      const why = await repoHold(ctx, repo)
+      // A git the deadline killed says nothing of the repository.
+      if (ctx.signal?.aborted === true) return marked > 0 ? 'progress' : false
+      if (why !== '') {
+        reason = `${repo}: ${why}`
+        break
+      }
+      clean.add(repo)
+      marked += 1
+      if (!s.dry) {
+        try {
+          appendFileSync(file, `${repo}\n`)
+        } catch {
+          // Read again at the next stop.
+        }
+      }
+    }
+  }
+  if (!s.dry && (earlier !== undefined || own.length > 0)) dropProgress(s)
+  if (reason !== '') {
+    keep(ctx, dir, own.length > 0 && held === '' ? `it holds a git repository: ${reason}` : reason)
+  } else if (s.dry) {
+    out(ctx, `would delete ${dir}: no live session, untouched 6 h${own.length > 0 ? `, its ${own.length} repositories clean and on an ssh or https remote` : ''}`)
+  } else {
     trashRemove(ctx, dir, hostTrash(ctx))
     if (present(dir)) keep(ctx, dir, 'it could not be removed')
     else out(ctx, `deleted ${dir}`)
   }
+  return true
 }
 
 /**
@@ -1966,7 +2078,7 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
     }
   }
   const sctx: Context = { ...ctx, journal, ...(signal === undefined ? {} : { signal }) }
-  const s: Sweep = { ctx: sctx, dry, deadline, t0, file: parsePrFile(readText(prFilePath(state)) ?? ''), wanted: new Set(), prs: new Map(), ledger: new Map(readLedger(ctx.root).map(e => [e.path, e])) }
+  const s: Sweep = { ctx: sctx, state, dry, deadline, t0, file: parsePrFile(readText(prFilePath(state)) ?? ''), wanted: new Set(), prs: new Map(), ledger: new Map(readLedger(ctx.root).map(e => [e.path, e])) }
   // `sweep.at`, two lines: `<when this sweep began> <what it is on, or finished>`, which the module
   // logs, then `<tries> <pass> <item>`, the cursor of the long passes, which the next sweep takes up.
   const atFile = join(state, 'sweep.at')
@@ -2022,7 +2134,13 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
       at(unit.at)
       try {
         // An item the deadline cut, or may have, is not done: the next sweep takes it again.
-        if (!(await unit.run())) cut = true
+        const ran = await unit.run()
+        if (ran === 'progress') {
+          // It kept what it had done: that stop is no try lost.
+          cursor = { tries: begun, at: unit.at }
+          at(unit.at)
+          cut = true
+        } else if (!ran) cut = true
         else if (spent(s)) {
           sayDeadline(s)
           cut = true

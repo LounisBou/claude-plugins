@@ -81,6 +81,40 @@ export function untouched(top: string, since: number): string[] | null {
   return repos
 }
 
+/**
+ * Whether a repository at `rel`, its path below a scratchpad, belongs to a dependency tree (a yarn
+ * cache's clones, a vendor directory, node_modules): fetched code, no work of anyone, never read.
+ */
+export function isDependency(rel: string): boolean {
+  const parts = rel.split('/')
+  return parts.includes('node_modules') || parts.includes('vendor') || parts.some((p, i) => p === 'yarn-cache' && parts[i + 1] === 'v6' && parts[i + 2] === '.tmp')
+}
+
+/** An ssh or https address, or the `user@host:path` form of ssh: a local path, a `file://` or a `git://` address is none. */
+const HOSTED_URL = /^(?:https:\/\/|ssh:\/\/)\S|^[\w.-]+@[\w.-]+:(?!\/\/)\S/
+
+/** The settings of a repository that make git run a command a reading would then run (a driver, an alias). */
+const COMMAND_KEY = /^(?:filter|alias|diff)\./
+
+/**
+ * What `git config --list -z` says of a repository: the first setting that names a filter, an
+ * alias or a diff driver (a status would run it), and the remotes every address of which, push
+ * addresses included, is ssh or https. A remote whose name is a glob is not told apart: it counts for none.
+ */
+export function readRepoConfig(listed: string): { readonly command: string | undefined; readonly hosted: readonly string[] } {
+  const urls = new Map<string, string[]>()
+  let command: string | undefined
+  for (const entry of listed.split('\0')) {
+    const cut = entry.indexOf('\n')
+    const key = cut < 0 ? entry : entry.slice(0, cut)
+    if (command === undefined && COMMAND_KEY.test(key)) command = key
+    const remote = /^remote\.(.+)\.(?:url|pushurl)$/.exec(key)?.[1]
+    if (remote !== undefined) urls.set(remote, [...(urls.get(remote) ?? []), cut < 0 ? '' : entry.slice(cut + 1)])
+  }
+  const hosted = [...urls].filter(([name, all]) => !/[*?[\\]/.test(name) && all.every(u => HOSTED_URL.test(u))).map(([name]) => name)
+  return { command, hosted }
+}
+
 /** The name the host gives a session's scratch directory, `<host tmp>/s/<name>`. */
 export function scratchName(session: string): string {
   const head = createHash('sha256').update(session).digest('hex').slice(0, 16)
