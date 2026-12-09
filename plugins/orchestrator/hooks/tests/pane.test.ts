@@ -2011,6 +2011,34 @@ test('over « Questions » the module answers the wheel and the ring itself, bri
   expect(fx.scrolled).toEqual([])
 })
 
+// On host 2.1.340 a page key or a wheel that takes the picker out of the window left it every key: the host gives keys to an
+// element in view only. The window still goes where the person puts it, and the picker holding the ring stays drawn at its edge.
+test('over « Questions » the picker holding the ring is drawn beside the window once the window has left it, its place in the card empty', async () => {
+  const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z', { context: 'Two pull requests touch one file. '.repeat(20).trim() })
+  const { fx, render, ring, handlers } = await askedPane([first])
+  const props = { scroll: { offset: 0, bodyRows: 12 }, bodyColumns: 50 }
+  const above = async () => Math.abs(Number(findAll(await render(props), n => n.props.marginTop !== undefined)[0]?.props.marginTop ?? 0))
+  const scroll = (by: number) => handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', by, offset: 0, bodyRows: 12 + BAR_ROWS, contentRows: 40, origin: { kind: 'person' } }, () => ({}))
+  // Whether the picker is drawn in the window's content, which the margin moves, or beside it, where the window leaves it.
+  const shown = async (): Promise<number> => Number(findAll(await render(props), n => n.props['overflow'] === 'hidden')[0]?.props['height'])
+  const inWindow = async (): Promise<boolean> => pathTo(await render(props), n => n.type === 'Select')!.some(n => n.props.marginTop !== undefined)
+  await ring(`choices:${first.id}`)
+  expect(await above()).toBeGreaterThan(0)
+  expect(await inWindow()).toBe(true)
+  const inView = await shown()
+  // The window goes up, as the person asked: the picker is drawn once, beside it, with the rows it takes.
+  await scroll(-100)
+  expect(await above()).toBe(0)
+  expect(await inWindow()).toBe(false)
+  expect(findAll(await render(props), n => n.type === 'Select').length).toBe(1)
+  expect(await shown()).toBeLessThan(inView)
+  // It answers from there.
+  await pick(await render(props), 'other')
+  // The ring asked back on it brings the window to it: it is in the window again.
+  await ring(`choices:${first.id}`)
+  expect(await inWindow()).toBe(true)
+})
+
 // The host tells the module nothing of a ring the module asked; with the ring off the content the host has a row to scroll
 // and takes the arrows for the window, with it on the content they are the picker's.
 test('over « Questions » the ring the module asked on the picker is noted, the arrows then the picker\'s, and the clearing button is brought into view by its key', async () => {

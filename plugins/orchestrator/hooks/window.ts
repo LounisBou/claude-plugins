@@ -102,8 +102,13 @@ export function ownWindow(name: string, from: 'top' | 'end') {
       heights.set(id, rows)
       return true
     },
-    /** The window of `body` rows over the pieces, `width` columns wide, the track beside it once they pass it, unless `hasNoTrack`. */
-    draw(el: UiElements, pieces: readonly Piece[], body: number, width: number, hasNoTrack = false): unknown {
+    /**
+     * The window of `body` rows over the pieces, `width` columns wide, the track beside it once they pass it, unless `hasNoTrack`.
+     * `held` is the key of the element that holds the ring: the host gives keys to an element in view only (2.1.340), so once
+     * the window has left its card the element is drawn beside the window, nearest its place, which is left empty, and
+     * the window is as many rows shorter.
+     */
+    draw(el: UiElements, pieces: readonly Piece[], body: number, width: number, hasNoTrack = false, held: string | null = null): unknown {
       drawn = { pieces, body, width }
       if (followed !== null) reveal(followed)
       const row = offset()
@@ -112,9 +117,18 @@ export function ownWindow(name: string, from: 'top' | 'end') {
       const isLong = total() > body
       const isPinned = !isTop && place === null && isLong
       const { Client } = el
+      const heldAt = held === null ? -1 : pieces.findIndex(piece => piece.stop?.keys.includes(held))
+      const heldFrom = heldAt < 0 ? 0 : topOf(heldAt)
+      const heldRows = heldAt < 0 ? 0 : high(pieces[heldAt]!)
+      const edge = heldAt < 0 || heldRows >= body ? null : heldFrom + heldRows > row + body ? 'bottom' : heldFrom < row ? 'top' : null
+      const shown = edge === null ? body : body - heldRows
       let top = 0
-      const children = pieces.map(piece => {
+      const children = pieces.map((piece, index) => {
         const rows = high(piece)
+        if (edge !== null && index === heldAt) {
+          top += rows
+          return el.Box({ flexShrink: 0, height: rows })
+        }
         const isFar = Client !== undefined && heights.has(keyOf(piece, width)) && (top + rows < row - body || top > row + 2 * body)
         top += rows
         // A card more than a window away is its height and its element: one drawing holds 100000 characters.
@@ -129,13 +143,17 @@ export function ownWindow(name: string, from: 'top' | 'end') {
         })
       })
       const track = scrollTrack(row, body, total())
+      const clipped = el.Box({
+        flexDirection: 'column', flexShrink: 0, height: shown, overflow: 'hidden', ...(isPinned ? { justifyContent: 'flex-end' } : {}),
+        children: [el.Box({ flexDirection: 'column', flexShrink: 0, width, ...(isPinned ? {} : { marginTop: -row }), children })],
+      })
+      const beside = edge === null ? [] : [el.Box({ flexDirection: 'column', flexShrink: 0, width, children: [pieces[heldAt]!.node] })]
       return el.Box({
         flexDirection: 'column', height: body,
         children: [
-          el.Box({
-            flexDirection: 'column', flexShrink: 0, height: body, overflow: 'hidden', ...(isPinned ? { justifyContent: 'flex-end' } : {}),
-            children: [el.Box({ flexDirection: 'column', flexShrink: 0, width, ...(isPinned ? {} : { marginTop: -row }), children })],
-          }),
+          ...(edge === 'top' ? beside : []),
+          clipped,
+          ...(edge === 'bottom' ? beside : []),
           ...(track && !hasNoTrack ? [trackBox(el, 0, track)] : []),
         ],
       })
