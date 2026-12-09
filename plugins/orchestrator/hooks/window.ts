@@ -107,6 +107,8 @@ export function ownWindow(name: string, from: 'top' | 'end') {
       drawn = { pieces, body, width }
       if (followed !== null) reveal(followed)
       const row = offset()
+      // The row it is on, for the card gone later: cards may have come or left above since the last move.
+      if (place) place = { ...place, row }
       const isLong = total() > body
       const isPinned = !isTop && place === null && isLong
       const { Client } = el
@@ -145,12 +147,12 @@ export function ownWindow(name: string, from: 'top' | 'end') {
 // under handle »), and the press would be lost. The last drawing's closure of that key is kept for it.
 const presses = new Map<string, () => void>()
 
-/** The elements whose presses are kept by their key. */
+/** The elements whose presses are kept by their key; a button's `onLost` is kept instead of its press, where a press lost must do less. */
 export function keptPresses(el: UiElements): UiElements {
   return {
     ...el,
-    Button: props => {
-      const run = props['onPress']
+    Button: ({ onLost, ...props }) => {
+      const run = onLost ?? props['onPress']
       if (typeof run === 'function') presses.set(String(props['key']), () => { run() })
       return el.Button(props)
     },

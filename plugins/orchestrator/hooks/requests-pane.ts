@@ -159,7 +159,8 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
     const button = (action: Action) => {
       const confirms = isAsked(request.key, action, now)
       const label = confirms ? `Confirmer : ${ACTIONS[action].toLowerCase()}` : ACTIONS[action]
-      return el.Button({ key: `${action}:${request.key}`, label, ...(confirms ? { variant: 'primary' } : {}), onPress: () => press($, request, action, confirms) })
+      // A press lost may be a second click on the drawing before, which asked for no confirmation: it never gives one.
+      return el.Button({ key: `${action}:${request.key}`, label, ...(confirms ? { variant: 'primary' } : {}), onPress: () => press($, request, action, confirms), onLost: () => press($, request, action, false) })
     }
     let rows = request.isClosed ? 2 : 3
     for (const line of [...waited, request.words, ...facts, ...refused]) rows += count(line, width - CARD_COLUMNS)

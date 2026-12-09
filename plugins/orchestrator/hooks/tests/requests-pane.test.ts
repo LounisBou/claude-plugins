@@ -9,6 +9,7 @@ import { todoItems } from '../todo-format.ts'
 import { drawScreen } from './screen.ts'
 import { reposToRead } from '../pr-file.ts'
 import { scrollTrack } from '../supervision.ts'
+import { lostPress } from '../window.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
@@ -132,6 +133,8 @@ test('every button of « Demandes », its cards unfolded, is brought into view b
   const all = buttons(await drawRequests(dollar, { requestId: PANE_ID }))
   expect(all.map(one => one.props['label'])).toContain('Abandonner')
   for (const one of all) {
+    // From the top each time: two buttons share a row, and the second would be in view already.
+    requestsWindow.reset()
     requestsWindow.follow(String(one.props['key']))
     const content = ((await render()).props['children'] as Tree[])[0]!.props['children'] as Tree[]
     const { marginTop, ...props } = content[0]!.props
@@ -202,6 +205,8 @@ test('a list taller than the pane has a scroll track on its right edge, sized by
   for (const button of buttons(await render(200))) if (button.props['label'] === '▸') (button.props['onPress'] as () => void)()
   expect(thumb(await render(200))).toBe(null)
   const tree = await render(10)
+  // The content leaves the track its two columns.
+  expect(((tree.props['children'] as Tree[])[0]!.props['children'] as Tree[])[0]!.props['width']).toBe(48)
   const rows = drawScreen(tree as Parameters<typeof drawScreen>[0], 50).length
   expect(thumb(tree)).toEqual(scrollTrack(0, 10, rows))
   expect(requestsWindow.measured({ id: 'requests|head|1|48', rows: 400 })).toBe(true)
@@ -292,6 +297,24 @@ test('nothing delivered, or « Abandonner »: the second press closes, the first
   await press('works', words)
   // Its row is not delivered: no proof on it.
   expect([item(words).state, ran, sent]).toEqual(['closed', [], []])
+})
+
+// A second click made on a drawing replaced since reaches no closure: what the last drawing kept under the key is run
+// instead (supervision.ts), and that drawing reads « Confirmer », which he did not click.
+test('a press the host held no closure for asks for the confirmation, never gives it', async () => {
+  const words = 'export in CSV'
+  for (const kind of ['drop', 'works'] as const) {
+    stopRequests(true)
+    const { press, unfold, button, item } = pressed(files())
+    await unfold(words)
+    await press(kind, words)
+    const key = String((await button(kind, words))!.props['key'])
+    lostPress(key, 'no handler is held under handle 12')!()
+    await new Promise(done => setTimeout(done, 20))
+    expect(item(words).state).toBe('open')
+    expect(String((await button(kind, words))!.props['label'])).toContain('Confirmer')
+  }
+  stopRequests(true)
 })
 
 test('« Abandonner » on work in progress wakes its holder once, every copy closed; not reached, the holder reads it at its next prompt', async () => {

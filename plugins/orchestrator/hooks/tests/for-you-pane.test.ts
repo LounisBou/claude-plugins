@@ -179,6 +179,8 @@ test('« Décisions » taller than the pane has a scroll track on its right edge
   const render = async (bodyRows: number) => await drawCards(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 30, scroll: { offset: 0, bodyRows } } }, FOR_YOU_PANE, Date.now()) as Tree
   expect(thumb(await render(200))).toBe(null)
   const tree = await render(10)
+  // The content leaves the track its two columns.
+  expect(((tree.props['children'] as Tree[])[0]!.props['children'] as Tree[])[0]!.props['width']).toBe(28)
   const rows = drawScreen(tree as Parameters<typeof drawScreen>[0], 30).length
   expect(thumb(tree)).toEqual(scrollTrack(0, 10, rows))
   expect(cardsWindow.measured({ id: 'cards|head:dialog|1|28', rows: 400 })).toBe(true)
