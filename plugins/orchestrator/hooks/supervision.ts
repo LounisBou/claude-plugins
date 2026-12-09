@@ -328,8 +328,8 @@ const OTHER_LABEL = WORDS.other
 // within it. The host's terminal field wraps its text, and places its caret, at the pane's whole
 // width less its label and its hint, whatever padding the boxes around it take: indented, its
 // lines were wider than its room, cut with « … », the caret rows below them. It is drawn at the
-// pane's left edge, and no scroll track (its right margin) is drawn while it is, the key line
-// still pinned: across the pane's whole width, the width it wraps at is the one it has.
+// pane's left edge, and over the module's window no scroll track is drawn while it is, the box
+// holding it the pane's whole width: the width it wraps at is the one it has.
 const ANSWER_ROWS = 4
 
 // The mark of the recommended choice and of the recommendation's line.
