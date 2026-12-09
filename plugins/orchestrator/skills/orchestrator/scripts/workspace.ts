@@ -1825,7 +1825,10 @@ async function sweepScratch(s: Sweep, dir: string): Promise<boolean | 'progress'
       }
       const why = await repoHold(ctx, repo)
       // A git the deadline killed says nothing of the repository.
-      if (ctx.signal?.aborted === true) return marked > 0 ? 'progress' : false
+      if (ctx.signal?.aborted === true) {
+        sayDeadline(s)
+        return marked > 0 ? 'progress' : false
+      }
       if (why !== '') {
         reason = `${repo}: ${why}`
         break
