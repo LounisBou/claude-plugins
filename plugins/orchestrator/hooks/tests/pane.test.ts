@@ -633,6 +633,20 @@ test('over « Réponses » the module answers the wheel and the ring itself, and
   expect(fx.later.filter(one => one.ms === 5).length).toBe(1)
 })
 
+// With nothing to scroll the host kept its arrows for the ring, and told End and Home as a page. With a row to scroll
+// and the ring on the content, it brought that element into view at each draw, moving the bar (host 2.1.340).
+test('over « Réponses » the host has one row to scroll while the ring is off the content, and Home and End go the whole way', async () => {
+  const { render, isAtEnd, above, folds, wheel, press } = await threadShown(8)
+  expect((await render()).props['marginBottom']).toBe(1)
+  // Home and End are the tree's rows, one more than the pane's, which a page is.
+  await wheel(-(THREAD.scroll.bodyRows + 1))
+  expect(await above()).toBe(0)
+  await wheel(THREAD.scroll.bodyRows + 1)
+  expect(isAtEnd(await render())).toBe(true)
+  await press(folds(await render()).at(-1)!)
+  expect((await render()).props['marginBottom']).toBeUndefined()
+})
+
 test('over « Réponses » a fold keeps the place he reads, a card folded around him is shown from its head, and a new answer brings the end', async () => {
   const { fx, render, isAtEnd, above, folds, wheel, press } = await threadShown(8)
   // The rows above the window at its end: one up from it, and back.

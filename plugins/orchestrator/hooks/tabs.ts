@@ -74,7 +74,7 @@ export type Bar = { shown: TabId; first: string | null; counts: Partial<Record<T
  * what waits on him there. Frames too wide for the pane lose their gaps, then the other tabs' whole names,
  * then the spaces around the names.
  */
-export function withBar(raw: UiElements, e: Events['ui.render'], bar: Bar, content: unknown, isWindow = false): unknown {
+export function withBar(raw: UiElements, e: Events['ui.render'], bar: Bar, content: unknown, isWindow = false, hasSpareRow = false): unknown {
   const el = keptPresses(raw)
   const columns = e.props?.bodyColumns ?? 0
   const tabs = TAB_ORDER.filter(tab => tab !== PANE_ID || bar.first !== null)
@@ -112,7 +112,8 @@ export function withBar(raw: UiElements, e: Events['ui.render'], bar: Bar, conte
       row((label, isShown) => [text(isShown ? `╯${' '.repeat(label.width)}╰` : `┴${'─'.repeat(label.width)}┴`, ACCENT)], '─', '─'),
     ],
   })
-  // Exactly as tall as the pane: the host has nothing to scroll, and the bar cannot move.
-  if (isWindow) return el.Box({ flexDirection: 'column', height: e.props?.scroll?.bodyRows, children: [bars, content] })
+  // As tall as the pane: the bar cannot move. With a spare row under it the host has something to scroll, so that its
+  // arrows come as moves, not as the ring's, and its Home and End are told from a page; the module answers them.
+  if (isWindow) return el.Box({ flexDirection: 'column', height: e.props?.scroll?.bodyRows, ...(hasSpareRow ? { marginBottom: 1 } : {}), children: [bars, content] })
   return el.Box({ flexDirection: 'column', paddingTop: BAR_ROWS, children: [content, bars] })
 }

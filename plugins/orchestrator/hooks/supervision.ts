@@ -2923,6 +2923,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const draws = pane.draws
     // What an unfolding or a folding changes is read from where he is.
     if (e.element.startsWith('fold-')) shownWindow(pane.tab)?.hold()
+    // A click leaves the ring on what it pressed, and the host says nothing of it.
+    pane.ring = e.element
     let lost = ''
     try {
       return await next(e)
@@ -3041,7 +3043,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         return withBar($.ui.resolve(whole), whole, {
           shown: tab, counts, first: pane.opened ? PANE_TITLES[pane.opened.role] : tab === PANE_ID ? PANE_TITLES.coordinator : null,
           press: to => void showTab($, pane, here, to).catch((err: unknown) => logLine($, 'supervision', `pane: ${messageOf(err)}`)),
-        }, content, isWindow) as ReturnType<typeof next>
+        // Not with the ring on the content: at each draw the host brings that element into what it can scroll.
+        }, content, isWindow, pane.ring?.startsWith('tab:') ?? true) as ReturnType<typeof next>
       }
       // A tab that fails says so under its bar, the others one press away.
       const other = (content: Promise<unknown>) => content.catch(async (err: unknown) => {
