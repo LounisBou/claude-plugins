@@ -606,6 +606,7 @@ test('over « Réponses » the module answers the wheel and the ring itself, and
   expect(await above()).toBe(up - 17)
   expect(beneath).toBe(0)
   await wheel(20, below)
+  expect([isAtEnd(await render()), await above()]).toEqual([false, up])
   await wheel(20, below)
   expect(isAtEnd(await render())).toBe(true)
   // The ring on the first card's button, far above: the window goes to it, no move asked of the host.
