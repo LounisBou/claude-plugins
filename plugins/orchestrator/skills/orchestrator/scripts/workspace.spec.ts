@@ -2779,6 +2779,8 @@ test("sweep: a submodule's own filter is never run by the read of its parent: th
   filterIn(inner)
   g(outer, 'add', 'inner')
   g(outer, 'commit', '-q', '-m', 'Gitlink')
+  // Active as a submodule by the configuration alone: a status that enters submodules would enter it.
+  g(outer, 'config', 'submodule.active', '.')
   g(outer, 'remote', 'add', 'origin', 'https://example.invalid/acme/work.git')
   g(outer, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
   const r = await bare(w, 'sweep')
@@ -2810,17 +2812,19 @@ test('sweep: a stop that reached a scratchpad with no time to read any repositor
   assert.equal(tries, `1 scratchpads ${many}`, 'a stop that read nothing is a try')
 })
 
-test('sweep: a git the deadline killed says nothing of its repository: the repositories read before it are kept as progress, the scratchpad stays', async () => {
-  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
-  const { many, read } = manyRepos(w)
+test('sweep: a git the deadline killed says nothing of its repository: the repository read before it is kept as progress, the scratchpad stays', async () => {
+  const w = sweepWorld()
+  const many = padOf('many')
+  for (const n of ['a', 'b', 'c']) hosted(join(many, 'scratchpad', n))
   const real = w.deps.run
+  let listings = 0
   w.deps = {
     ...w.deps,
     run: async (argv, options) => {
-      const ran = await real(argv, options)
-      // The second repository's listing is the one the 1 s deadline kills.
-      if (argv[0] === 'git' && argv.includes('--list') && read.length === 2) await new Promise(resolve => setTimeout(resolve, 1_300))
-      return ran
+      if (argv[0] === 'git' && argv.includes('--list')) listings += 1
+      // The second repository's listing outlasts the deadline of 1 s, which kills the git after it.
+      if (listings === 2 && argv.includes('--list')) await new Promise(resolve => setTimeout(resolve, 1_300))
+      return real(argv, options)
     },
   }
   const r = await bare(w, 'sweep', '--deadline', '1')
@@ -2829,5 +2833,5 @@ test('sweep: a git the deadline killed says nothing of its repository: the repos
   assert.ok(!r.out.includes('git cannot read it'), r.out)
   assert.equal(readFileSync(join(dir, 'state', 'sweep.repos'), 'utf8').split('\n').slice(1, -1).join(','), join(many, 'scratchpad', 'a'))
   const [, tries = ''] = readFileSync(join(dir, 'state', 'sweep.at'), 'utf8').split('\n')
-  assert.equal(tries, `0 scratchpads ${many}`)
+  assert.equal(tries, `0 scratchpads ${many}`, 'a stop that kept its progress is no try lost')
 })
