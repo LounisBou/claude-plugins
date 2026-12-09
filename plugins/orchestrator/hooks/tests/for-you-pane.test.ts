@@ -2,7 +2,7 @@
 // The « Décisions » and « Questions » tabs over a faked $: it lists what waits on the operator alone, with since when and the
 // tab to act in, and nothing that waits on nobody.
 import { expect, test } from 'claude-code/testing'
-import { ASKED_PANE, FOR_YOU_PANE, drawCards, measureCards, waitingCounts } from '../for-you-pane.ts'
+import { ASKED_PANE, FOR_YOU_PANE, cardsWindow, drawCards, waitingCounts } from '../for-you-pane.ts'
 import { PANE_ID } from '../tabs.ts'
 import { cutWords, dialogLine, dialogTarget, TARGET_ROOM } from '../permission-wait.ts'
 import { addTodo, deferTodo, parseWait, waitTodo, type TodoWait } from '../todo-format.ts'
@@ -163,7 +163,8 @@ test('a question dialog is titled « question posée dans l’onglet », with th
   expect(screen).not.toContain('AskUserQuestion')
 })
 
-test('« Décisions » taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the host\'s own count', async () => {
+test('« Décisions » taller than the pane has a scroll track on its right edge, sized by the rows drawn, then by the heights measured', async () => {
+  cardsWindow.reset()
   const files = new Map<string, string>(Array.from({ length: 6 }, (_, n) => [
     [`${ROOT}/store/sessions/s-${n}`, row(`Agent: ${n}`, 'worker')],
     [`${ROOT}/store/waits/s-${n}`, JSON.stringify({ name: `Agent: ${n}`, pid: null, waiting: 'operator', blocks: `permission dialog: Bash echo ${n}`, waiting_since: iso(3) })],
@@ -178,8 +179,9 @@ test('« Décisions » taller than the pane has a scroll track on its right edge
   const render = async (bodyRows: number) => await drawCards(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 30, scroll: { offset: 0, bodyRows } } }, FOR_YOU_PANE, Date.now()) as Tree
   expect(thumb(await render(200))).toBe(null)
   const tree = await render(10)
-  expect(tree.props['paddingRight']).toBe(2)
-  expect(thumb(tree)).toEqual(scrollTrack(0, 10, drawScreen(tree as Parameters<typeof drawScreen>[0], 30).length))
-  measureCards(400)
-  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, 400))
+  const rows = drawScreen(tree as Parameters<typeof drawScreen>[0], 30).length
+  expect(thumb(tree)).toEqual(scrollTrack(0, 10, rows))
+  expect(cardsWindow.measured({ id: 'cards|head:dialog|1|28', rows: 400 })).toBe(true)
+  expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, rows + 399))
+  cardsWindow.reset()
 })

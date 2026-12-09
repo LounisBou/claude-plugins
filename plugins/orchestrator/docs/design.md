@@ -215,7 +215,7 @@ hooks/for-you-pane.ts                the « Décisions » and « Questions » ta
 hooks/requests.ts                    his requests and the state computed for each, from the to-do lists, the dispatch records and the pull request file
 hooks/requests-pane.ts               the « Demandes » tab of `/supervision`: those requests, one line each, unfolded by its button, and closed there by his press
 hooks/tabs.ts                        the one pane of `/supervision` and the tab bar drawn over its content, and the panes of the releases before
-hooks/window.ts                      the window the module keeps itself over a tab's content (« Réponses »), the bar above it never moving, and the presses kept by their key
+hooks/window.ts                      the window the module keeps itself over a tab's content (« Réponses », « Décisions », « Demandes », « Questions » read as cards), the bar above it never moving, and the presses kept by their key
 hooks/measure.ts                     the surface module beside each card of that window: the rows the host lays the card out on
 hooks/review.ts                      the orchestrator's tool for its review verdict, written through github's record tool
 hooks/review-rounds.ts               the round a review verdict counts, raised on the dispatch-record row; never a refusal

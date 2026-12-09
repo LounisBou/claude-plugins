@@ -6,8 +6,9 @@
 // the sessions' rows (a permission dialog, a question written in prose, the pull requests waiting on
 // his merge), the round's questions asked with `ask`, and the to-dos whose wait is marked `him`.
 // The merges and to-dos of other machines do not travel here: a line names those machines. Nothing is
-// answered or written from here. A list taller than the pane has the scroll track of « Sessions » (supervision.ts).
-import { DIALOG_BLOCKS, hostsOf, readRemoteRows, readSessions, scrollTrack, sessionKey, storeOf, trackBox, TRACK_COLUMNS, wrapWords } from './supervision.ts'
+// answered or written from here. Drawn in a window the module keeps itself (window.ts), from its top.
+import { DIALOG_BLOCKS, hostsOf, readRemoteRows, readSessions, sessionKey, storeOf, TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { fitsWindow, ownWindow, type Piece } from './window.ts'
 import { askedAsEntry, askedGroups, readAsked } from './question.ts'
 import { waitingOnMerge } from './unattended.ts'
 import { namesPr } from './wait.ts'
@@ -22,7 +23,7 @@ import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { prKey, WAITS_HEAD } from '../core/pr-ledger.ts'
 import { ROUND_DIR } from '../core/orchestration.ts'
 import { ownPane, type TabId } from './tabs.ts'
-import { messageOf, type Host } from './host.ts'
+import { messageOf, type Events, type Host } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'clock' | 'prompt'>
 
@@ -68,10 +69,11 @@ export type Waiting = {
 }
 export type ForYou = { entries: readonly Waiting[]; machines: readonly string[]; unread: readonly string[] }
 
-// `generation` ends the clock of before: a shot still pending runs nothing. `drawn` names the content last drawn;
-// `measure` is the host's own count of its rows, told at the person's move.
-type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number; drawn: string; measure: { rows: number; drawn: string } | null }
-const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0, drawn: '', measure: null }
+// `generation` ends the clock of before: a shot still pending runs nothing.
+type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number }
+const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0 }
+// One for the two tabs: only one is shown, and a tab shown again starts at its top.
+export const cardsWindow = ownWindow('cards', 'top')
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
@@ -165,32 +167,33 @@ function age(since: string, now: number): string {
   return `${Math.floor(minutes / (24 * 60))} j`
 }
 
-function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], id: Tab, found: ForYou, now: number): unknown {
+function draw($: Held, e: Events['ui.render'], id: Tab, found: ForYou, now: number): unknown {
   const el = $.ui.resolve(e)
   const tab = TABS[id]
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
   const cut = (children: string, style: object = {}) => text(oneLine(children) || ' ', { ...style, wrap: 'truncate-end' })
   const columns: number = e.props?.bodyColumns ?? 0
   const width = columns - TRACK_COLUMNS
-  // The rows the tree takes, counted as drawn, for the track: the host tells them only at the person's own move.
-  let counted = 0
-  const count = (line: string, at: number = width): void => {
-    if (width > 0) counted += wrapWords(line, Math.max(1, at)).length
+  // The rows a line takes: the window's first guess of a piece's height.
+  const count = (line: string, at: number = width): number => (width > 0 ? wrapWords(line, Math.max(1, at)).length : 0)
+  const pieces: Piece[] = []
+  // Two entries alike keep an id each.
+  const alike = new Map<string, number>()
+  const piece = (id: string, rows: number, node: unknown): void => {
+    const nth = alike.get(id) ?? 0
+    alike.set(id, nth + 1)
+    pieces.push({ id: nth === 0 ? id : `${id}#${nth}`, form: String(rows), rows, isOpen: false, node })
   }
-  const said = (line: string, style: object = {}) => {
-    count(line)
-    return text(line, style)
-  }
-  const card = (entry: Waiting, color: string) => {
+  const said = (id: string, line: string, style: object = {}) => piece(id, count(line), text(line, style))
+  const card = (entry: Waiting, color: string, isLast: boolean) => {
     const since = entry.since && Number.isFinite(Date.parse(entry.since)) ? `depuis ${when(entry.since, now)} (${age(entry.since, now)})` : 'depuis ?'
     const what = entry.link && typeof el.Link === 'function'
       ? text([el.Link({ href: entry.link.href, children: entry.link.text }), oneLine(entry.what.slice(entry.link.text.length)) ? ` ${oneLine(entry.what.slice(entry.link.text.length))}` : ''], { bold: true, wrap: 'truncate-end' })
       : cut(entry.what, { bold: true })
     const from = `${since} · onglet ${entry.tab}${entry.machine ? ` · ${entry.machine}` : ''}`
-    // The border and the title, then the lines cut to one row each.
-    counted += 3 + (entry.detail ? 1 : 0) + (entry.blocks ? 1 : 0)
-    count(from, width - CARD_COLUMNS)
-    return el.Box({
+    // The border and the title, then the lines cut to one row each; the blank row under the group's last.
+    const rows = 3 + (entry.detail ? 1 : 0) + (entry.blocks ? 1 : 0) + count(from, width - CARD_COLUMNS) + (isLast ? 1 : 0)
+    const node = el.Box({
       flexDirection: 'column',
       borderStyle: 'round',
       borderColor: color,
@@ -202,29 +205,21 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], id: Tab, found: 
         text(from, { dimColor: true }),
       ],
     })
+    piece(`${entry.kind}|${entry.tab}|${entry.machine}|${entry.since}|${entry.what.slice(0, 80)}`, rows, isLast ? el.Box({ flexDirection: 'column', marginBottom: 1, children: [node] }) : node)
   }
-  const groups = KINDS.flatMap(({ kind, head, color }) => {
+  for (const { kind, head, color } of KINDS) {
     const own = found.entries.filter(entry => entry.kind === kind && tab.lists(entry))
-    if (own.length === 0) return []
-    // The blank row under the group.
-    counted += 1
-    return [el.Box({ flexDirection: 'column', marginBottom: 1, children: [said(`${head} (${own.length})`, { bold: true, color }), ...own.map(entry => card(entry, color))] })]
-  })
-  const children = [
-    // With a source not read, an empty list says nothing about what waits.
-    ...(groups.length === 0 && found.unread.length === 0 ? [said(tab.empty)] : groups),
-    ...found.unread.map(line => said(line, { color: 'error' })),
-    ...(found.machines.length === 0 || id === ASKED_PANE ? [] : [said(`Fusions et essais non portés jusqu’ici : ${found.machines.join(', ')}.`, { dimColor: true })]),
-  ]
-  const scroll: { offset: number; bodyRows: number } | undefined = e.props?.scroll
-  memory.drawn = JSON.stringify([id, found, columns, scroll?.bodyRows ?? null])
-  const measured = memory.measure?.drawn === memory.drawn ? memory.measure.rows : null
-  const track = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
-  return el.Box({
-    flexDirection: 'column',
-    ...(track ? { paddingRight: TRACK_COLUMNS } : {}),
-    children: [...children, ...(scroll && track ? [trackBox(el, scroll.offset, track)] : [])],
-  })
+    if (own.length === 0) continue
+    said(`head:${kind}`, `${head} (${own.length})`, { bold: true, color })
+    own.forEach((entry, n) => card(entry, color, n === own.length - 1))
+  }
+  // With a source not read, an empty list says nothing about what waits.
+  if (pieces.length === 0 && found.unread.length === 0) said('empty', tab.empty)
+  for (const line of found.unread) said('unread', line, { color: 'error' })
+  if (found.machines.length > 0 && id !== ASKED_PANE) said('machines', `Fusions et essais non portés jusqu’ici : ${found.machines.join(', ')}.`, { dimColor: true })
+  const scroll = e.props?.scroll
+  if (!scroll || !fitsWindow(e)) return el.Box({ flexDirection: 'column', children: pieces.map(one => one.node) })
+  return cardsWindow.draw(el, pieces, scroll.bodyRows, width)
 }
 
 // What waits in each of the two tabs, as the bar counts it.
@@ -284,13 +279,8 @@ export async function waitingCounts($: Held): Promise<Partial<Record<TabId, numb
   return memory.counts ?? {}
 }
 
-/** The host's own count of the content's rows, told at the person's move, kept for the track. */
-export function measureCards(rows: number): void {
-  memory.measure = { rows, drawn: memory.drawn }
-}
-
 /** One of the two tabs as cards. */
-export async function drawCards($: Held, e: Parameters<Held['ui']['resolve']>[0], id: Tab, now: number): Promise<unknown> {
+export async function drawCards($: Held, e: Events['ui.render'], id: Tab, now: number): Promise<unknown> {
   const found = await readWaiting($)
   countIn(found.entries)
   return draw($, e, id, found, now)

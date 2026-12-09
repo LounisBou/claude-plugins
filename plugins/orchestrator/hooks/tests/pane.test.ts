@@ -670,6 +670,44 @@ test('over « Réponses » a fold keeps the place he reads, a card folded around
   expect(isAtEnd(await render())).toBe(true)
 })
 
+// As « Réponses » above, but read from the top: its two lists lose cards as well as gain them.
+test('over « Demandes » and « Décisions » the module answers the wheel and the ring itself, from the top, and keeps the place when the card there goes', async () => {
+  const { fx, handlers } = await waitingPane()
+  const root = `${HOME}/.claude/claude-orchestrator`
+  const at = (n: number) => `2026-12-08T10:${String(n).padStart(2, '0')}:00.000Z`
+  fx.dollar.clock.now = async () => Date.parse(THREAD_AT)
+  fx.files.set(`${root}/todo/Orch: billing.jsonl`, Array.from({ length: 30 }, (_, n) => `${JSON.stringify({ v: 1, id: n + 1, opened: at(n), label: `request ${n}`, state: 'open', verdict: '', words: `request ${n}`, said_at: at(n), from: 'Audit: billing' })}\n`).join(''))
+  for (let n = 0; n < 8; n++) {
+    fx.files.set(`${SESSIONS}/w${n}`, JSON.stringify(row({ role: 'worker', name: `Agent: ${n}` })) + '\n')
+    fx.files.set(`${root}/store/waits/w${n}`, JSON.stringify({ name: `Agent: ${n}`, pid: null, waiting: 'operator', blocks: `permission dialog: Bash echo ${n}`, waiting_since: at(n) }))
+  }
+  let beneath = 0
+  const below = async () => { beneath++; return {} }
+  const shown = async (name: string, key: string) => {
+    await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), `tab:${key}`)
+    const render = async () => await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { ...THREAD, title: `Supervision · ${name}` } }, passed) as unknown as El
+    const above = async () => Math.abs(Number(findAll(await render(), n => n.props.marginTop !== undefined)[0]?.props.marginTop))
+    const wheel = async (by: number) => { await handlers['ui.scroll'](fx.dollar, { ...SITE, by, contentRows: 20 }, below); return above() }
+    const tree = await render()
+    expect([tree.props['height'], await above()]).toEqual([20, 0])
+    return { render, above, wheel }
+  }
+  const requests = await shown('Demandes', 'requests')
+  await afterDraw(fx)
+  const asked = fx.scrolled.length
+  expect([await requests.wheel(5), await requests.wheel(-10), beneath]).toEqual([5, 0, 0])
+  // The ring on the last request's button, far below: the window goes to it, no move asked of the host.
+  const last = findAll(await requests.render(), n => String(n.props.key).startsWith('request:')).at(-1)!
+  await handlers['ui.focus'](fx.dollar, { ...SITE, element: String(last.props.key) }, below)
+  await afterDraw(fx)
+  expect([await requests.above() > 0, fx.scrolled.length]).toEqual([true, asked])
+  const decisions = await shown('Décisions', 'for-you')
+  // The head's row, then four rows a card: the third card is at the window's top.
+  expect(await decisions.wheel(9)).toBe(9)
+  fx.files.delete(`${root}/store/waits/w2`)
+  expect(await decisions.above()).toBe(9)
+})
+
 // Left at the thread's end, the window was not at the top when the ring landed on the next tab's name: the host brought
 // the name alone into view, the frames' top above the window (hosts 2.1.336 and 2.1.339, 2026-12-08).
 test('another tab\'s window is brought back to its top right before the ring is asked on its name', async () => {
