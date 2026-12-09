@@ -16,7 +16,7 @@ import {
   ancestors, branchFacts, carryStore, copyable, copyFiles, copyList, encode, leavesRepository, main, manifestPath, neverCopied, parseCwds,
   settingsRules, underRoot, USAGE, type Deps,
 } from './workspace.ts'
-import { scratchName, stores } from './lib/leftovers.ts'
+import { scratchName, stores, trialArea } from './lib/leftovers.ts'
 
 // The children git runs read the identity and the global config from the process's own environment.
 process.env['GIT_CONFIG_GLOBAL'] = '/nonexistent/gitconfig'
@@ -2343,6 +2343,53 @@ test('sweep: given a workspaces root alone, it reads no scratchpad of the host a
   const r = await bare(w, 'sweep', '--dry-run')
   assert.ok(!r.out.includes(machine), r.out)
   assert.deepEqual(asked, [])
+})
+
+test('sweep: a trial sandbox no process holds and nothing wrote in for 24 h goes, with one lsof for them all; the others stay', async () => {
+  const area = join(dir, 'trials')
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  const sandbox = (name: string): string => {
+    const at = join(area, name)
+    mkdirSync(join(at, 'work'), { recursive: true })
+    writeFileSync(join(at, 'work', 'f'), name)
+    return at
+  }
+  const [old, other, busy, inside, repoed, fresh] = ['orchestrator-Old001', 'orchestrator-sweep-Old001', 'orchestrator-Busy01', 'orchestrator-Cwd001', 'orchestrator-Repo01', 'orchestrator-Fresh1'].map(sandbox) as [string, string, string, string, string, string]
+  repo(join(repoed, 'work', 'clone'))
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: area })
+  registry(w, [], new Set())
+  const asked: string[] = []
+  const real = w.deps.run
+  w.deps = { ...w.deps, run: async (argv, options) => { if (argv[0] === 'lsof') asked.push(argv.slice(1).join(' ')); return real(argv, options) } }
+  w.cwds = `p1\nfcwd\nn/elsewhere\np2\nf9\nn${join(busy, 'work', 'f')}\np3\nfcwd\nn${join(inside, 'work')}\n`
+  w.clock += 25 * HOUR
+  touched(join(fresh, 'work', 'f'), w.clock)
+  touched(join(fresh, 'work'), w.clock)
+  touched(fresh, w.clock)
+  const dry = await bare(w, 'sweep', '--dry-run')
+  assert.ok(dry.out.includes(`would delete ${old}: no live process, untouched 24 h\n`), dry.out + dry.err)
+  assert.ok(existsSync(old), 'a dry run removes nothing')
+  assert.ok(!existsSync(join(dir, 'state', 'sweep.log')), 'a dry run journals nothing')
+  assert.ok(dry.out.includes(`kept ${busy}: a live process has a file open inside\n`), dry.out)
+  assert.ok(dry.out.includes(`kept ${inside}: a live process has a file open inside\n`), dry.out)
+  assert.ok(dry.out.includes(`kept ${repoed}: it holds a git repository: `), dry.out)
+  asked.length = 0
+  const r = await bare(w, 'sweep')
+  assert.ok(!existsSync(old), r.out + r.err)
+  assert.ok(r.out.includes(`deleted ${old}\n`), r.out)
+  for (const stays of [other, busy, inside, repoed, fresh]) assert.ok(existsSync(stays), `${stays}\n${r.out}${r.err}`)
+  assert.deepEqual(asked.filter(a => a === '-Fn'), ['-Fn'], 'one table of open files for the whole sweep')
+  assert.ok(readFileSync(join(dir, 'state', 'sweep.log'), 'utf8').includes(`removing ${old}\n`))
+  // A table that cannot be read keeps every sandbox.
+  w.cwds = { status: 1, stdout: '', stderr: '' }
+  const blind = await bare(w, 'sweep')
+  assert.ok(existsSync(join(area, 'orchestrator-Busy01')) && blind.out.includes('the process table cannot be read'), blind.out)
+})
+
+test('sweep: given a workspaces root alone, no trial sandbox is taken; the area is the machine’s otherwise', () => {
+  assert.equal(trialArea({}), '/private/tmp')
+  assert.equal(trialArea({ ORCHESTRATOR_WORKSPACES: '/sandbox' }), undefined)
+  assert.equal(trialArea({ ORCHESTRATOR_WORKSPACES: '/sandbox', ORCHESTRATOR_TRIAL_TMP: '/t' }), '/t')
 })
 
 test('sweep: a pin whose clone is gone waits its 48 h too under a settings source', async () => {

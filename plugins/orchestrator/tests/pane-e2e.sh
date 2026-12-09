@@ -105,13 +105,7 @@ BASE=${ORCHESTRATOR_E2E_DIR:-/tmp}
 # Resolved to its real path: the host keys its projects on the real path.
 SANDBOX=$(mktemp -d "$BASE/orchestrator-XXXXXX") && SANDBOX=$(cd "$SANDBOX" && pwd -P)
 [ -d "${SANDBOX}" ] || { echo "cannot create a working directory under $BASE" >&2; exit 1; }
-# A stand-in of the launcher's, apart from own_tmux_root: should that call be lost, the launcher
-# still refuses the user's tmux directory.
-export ORCHESTRATOR_TEST_RUN=1
-# The run's server, and any its hosts' modules look for, live in a tmux directory of its own.
-# shellcheck source=e2e-host.sh
-. "$ROOT/tests/e2e-host.sh"
-own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
+# Installed as soon as the sandbox exists: every exit after it, a refused tmux directory included, removes it.
 tm() { tmux -L "$SESSION" "$@"; }
 cleanup() {
   tm kill-server 2>/dev/null
@@ -123,7 +117,7 @@ cleanup() {
   local transcripts
   transcripts=$(printf '%s' "$SANDBOX/work" | sed 's/[^A-Za-z0-9]/-/g')
   case "$transcripts" in *-orchestrator-*-work) rm -rf "${HOSTDIR:?}/projects/$transcripts" ;; esac
-  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX" "$OWN_TMUX_ROOT"
+  [ "$KEEP" = 1 ] || rm -rf "$SANDBOX" "${OWN_TMUX_ROOT:-}"
   [ "$KEEP" = 1 ] && echo "sandbox kept: $SANDBOX"
   local named
   named=$(grep -cF -- "$SANDBOX" "$HISTORY" 2>/dev/null)
@@ -131,6 +125,13 @@ cleanup() {
   return 0
 }
 trap cleanup EXIT
+# A stand-in of the launcher's, apart from own_tmux_root: should that call be lost, the launcher
+# still refuses the user's tmux directory.
+export ORCHESTRATOR_TEST_RUN=1
+# The run's server, and any its hosts' modules look for, live in a tmux directory of its own.
+# shellcheck source=e2e-host.sh
+. "$ROOT/tests/e2e-host.sh"
+own_tmux_root || { echo "cannot create a tmux directory under /tmp" >&2; exit 1; }
 # The module and its dependencies, copied under the sandbox (tests/e2e-host.sh); from here on ROOT
 # is the module's copy, which the run's scripts run from.
 e2e_plugin_args "$ROOT" "$SANDBOX/plugins" || exit 1

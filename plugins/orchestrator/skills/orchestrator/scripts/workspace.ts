@@ -44,7 +44,9 @@
 // (`<host tmp>/s/<name>`) no live session names, untouched 24 h, goes unless a process works in it or
 // it holds a git repository, which no sweep reads there. An agent's docker image no container uses,
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
-// it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER).
+// it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER). A trial sandbox, `/private/tmp/orchestrator-XXXXXX` as
+// the trial scripts make them (ORCHESTRATOR_TRIAL_TMP names another area), goes once nothing in it was written
+// for 24 h and no live process has a file open in it, its working directory included; one `lsof` serves them all.
 //
 // Every removal a sweep makes is first written, one line, to `sweep.log` in the data root, so a sweep
 // killed at its deadline leaves its trace; a line that cannot be written removes nothing.
@@ -99,7 +101,7 @@ import { readText, update, writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
 import type { FactsRun } from '../../../hooks/relay.ts'
 import { PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
-import { AGENT_IMAGE, configDirs, IDLE_MS, liveScratch, SCRATCH_IDLE_MS, stores, untouched } from './lib/leftovers.ts'
+import { AGENT_IMAGE, configDirs, IDLE_MS, liveScratch, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched } from './lib/leftovers.ts'
 import { isEntry, openLog, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
@@ -137,11 +139,14 @@ interface Context {
   /** Whether the sweep takes the session scratchpads, and the docker command when it takes images. */
   readonly scratch: boolean
   readonly docker: string | undefined
+  /** The area whose trial sandboxes the sweep takes, when it takes them. */
+  readonly trials?: string | undefined
   /** A sweep's journal, written before each removal; false when it cannot be, and nothing is then removed. */
   readonly journal?: (what: string) => boolean
   /** Aborted at a sweep's deadline: every command a sweep runs is cancelled then. */
   readonly signal?: AbortSignal
   cwds?: readonly string[] | null
+  opens?: readonly string[] | null
   liveNames?: ReadonlySet<string> | null
   sessions?: readonly LiveSession[] | null
 }
@@ -287,6 +292,18 @@ async function readCwds(ctx: Context): Promise<readonly string[] | null> {
   const cwds = parseCwds(await ctx.deps.run(['lsof', '-a', '-d', 'cwd', '-Fn'], { signal: AbortSignal.any(signals) }))
   ctx.cwds = cwds
   return cwds
+}
+
+/**
+ * Every file a live process has open, its working directory and its executables among them, read
+ * once per run with one `lsof`; null when the table cannot be read.
+ */
+async function readOpen(ctx: Context): Promise<readonly string[] | null> {
+  if (ctx.opens !== undefined) return ctx.opens
+  const signals = [AbortSignal.timeout(LSOF_MS), ...(ctx.signal === undefined ? [] : [ctx.signal])]
+  const opens = parseCwds(await ctx.deps.run(['lsof', '-Fn'], { signal: AbortSignal.any(signals) }))
+  ctx.opens = opens
+  return opens
 }
 
 type Live = { readonly live: true; readonly why: string } | { readonly live: false } | { readonly unreadable: true }
@@ -1600,7 +1617,7 @@ interface Unit {
   readonly run: () => Promise<boolean>
 }
 
-const PASSES = ['checkouts', 'scratchpads', 'docker']
+const PASSES = ['checkouts', 'scratchpads', 'trials', 'docker']
 
 /** How many sweeps may begin an item without ending it before the round passes it over. */
 const MAX_TRIES = 2
@@ -1656,6 +1673,44 @@ function scratchUnits(s: Sweep): Unit[] {
       return true
     },
   }))
+}
+
+/**
+ * The sandboxes the trial scripts left: `<area>/orchestrator-XXXXXX`, each a unit of its own. The
+ * process table is read once, at the first one old enough to be taken.
+ */
+function trialUnits(s: Sweep): Unit[] {
+  const area = s.ctx.trials
+  if (area === undefined || !isDir(area)) return []
+  return readdirSync(area).filter(n => TRIAL_SANDBOX.test(n)).sort().map(name => ({
+    at: `trials ${area}/${name}`,
+    run: async () => {
+      await sweepTrial(s, `${area}/${name}`)
+      return true
+    },
+  }))
+}
+
+async function sweepTrial(s: Sweep, dir: string): Promise<void> {
+  const ctx = s.ctx
+  if (isSymlink(dir) || !isDir(dir)) return
+  const repos = untouched(dir, ctx.deps.now() - TRIAL_IDLE_MS)
+  if (repos === null) return
+  // A process with a file open in it, or its working directory, keeps it; a table that cannot be read keeps it too.
+  const real = realOf(dir)
+  const opens = await readOpen(ctx)
+  const held = repos.length > 0
+    ? `it holds a git repository: ${repos[0]}`
+    : opens === null
+      ? 'the process table cannot be read'
+      : opens.some(o => `${o}/`.startsWith(`${real}/`)) ? 'a live process has a file open inside' : ''
+  if (held !== '') keep(ctx, dir, held)
+  else if (s.dry) out(ctx, `would delete ${dir}: no live process, untouched 24 h`)
+  else {
+    trashRemove(ctx, dir, hostTrash(ctx))
+    if (present(dir)) keep(ctx, dir, 'it could not be removed')
+    else out(ctx, `deleted ${dir}`)
+  }
 }
 
 async function sweepScratch(s: Sweep, dir: string): Promise<void> {
@@ -1940,7 +1995,7 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
     // The machine's other stores after the checkouts: what they hold waits for no pull request.
     let cut = false
     let failed = ''
-    for (const unit of resumed([...checkouts, ...scratchUnits(s), ...docker], last)) {
+    for (const unit of resumed([...checkouts, ...scratchUnits(s), ...trialUnits(s), ...docker], last)) {
       const begun = unit.at === last.at ? last.tries : 0
       if (spent(s)) {
         cursor = { tries: begun, at: unit.at }
@@ -1988,6 +2043,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
     deps,
     root: setting(env, 'ORCHESTRATOR_WORKSPACES') ?? `${setting(env, 'HOME') ?? ''}/dev/workspaces`,
     ...stores(env, deps.uid, deps.tmp),
+    trials: trialArea(env),
   }
   try {
     if (cmd === '') throw new Refused(USAGE)
