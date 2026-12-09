@@ -2183,18 +2183,28 @@ test('sweep: a checkout whose worker is gone and that holds work is told to its 
 })
 
 
-test('sweep: one cut by its deadline is taken up where it stopped, so the scratchpads and docker are reached, and where it stopped is written', async () => {
+/** What `sweep.at` says: what the last sweep was on, without its date, and its cursor. */
+const sweptAt = (): readonly [string, string] => {
+  const [first = '', cursor = ''] = readFileSync(join(dir, 'state', 'sweep.at'), 'utf8').split('\n')
+  return [first.replace(/^[0-9]+ /, ''), cursor]
+}
+const leftAt = (cursor: string): void => {
+  mkdirSync(join(dir, 'state'), { recursive: true })
+  writeFileSync(join(dir, 'state', 'sweep.at'), `0 finished\n${cursor}\n`)
+}
+const scratchOf = (session: string): string => {
+  const at = join(dir, 'host', 's', scratchName(session))
+  mkdirSync(join(at, 'scratchpad'), { recursive: true })
+  return at
+}
+
+test('sweep: one cut by its deadline is taken up where it stopped, so the scratchpads and docker are reached', async () => {
   const src = pushed('proj')
   const w = world({ ORCHESTRATOR_DOCKER: 'fake-docker' })
   registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
-  const a = await clone(w, src, 'a', 'feat/a')
-  const b = await clone(w, src, 'b', 'feat/b')
-  const [mine, dead] = ['s41', 'dead'].map(session => {
-    const at = join(dir, 'host', 's', scratchName(session))
-    mkdirSync(join(at, 'scratchpad'), { recursive: true })
-    return at
-  }) as [string, string]
-  // Each checkout costs more than the whole deadline, as one holding thousands of files does.
+  const [a, b] = [await clone(w, src, 'a', 'feat/a', 'dirty'), await clone(w, src, 'b', 'feat/b', 'dirty')]
+  const [mine, dead] = [scratchOf('s41'), scratchOf('dead')]
+  // Two held checkouts that together cost more than the deadline, as ones holding thousands of files do.
   const paid = new Set<string>()
   let docker = 0
   const real = w.deps.run
@@ -2208,23 +2218,70 @@ test('sweep: one cut by its deadline is taken up where it stopped, so the scratc
       const at = argv[2] ?? ''
       if (argv[0] === 'git' && (at === a || at === b) && !paid.has(at)) {
         paid.add(at)
-        w.clock += 20_000
+        w.clock += 6_000
       }
       return real(argv, options)
     },
   }
   w.clock += 49 * HOUR
-  const stoppedAt = (): string => readFileSync(join(dir, 'state', 'sweep.at'), 'utf8')
   const cut = async (): Promise<void> => {
     paid.clear()
     await ws(w, 'sweep', '--deadline', '10')
   }
   await cut()
-  assert.equal(stoppedAt(), `checkouts ${b}\n`)
+  assert.deepEqual([sweptAt(), existsSync(dead), docker], [[`checkouts ${b}`, `1 checkouts ${b}`], true, 0])
   await cut()
-  assert.equal(stoppedAt(), `scratchpads ${[mine, dead].sort()[0]}\n`)
-  await cut()
-  assert.deepEqual([existsSync(dead), existsSync(mine), docker > 0], [false, true, true])
+  assert.deepEqual([existsSync(a), existsSync(b), existsSync(dead), existsSync(mine), docker > 0], [true, true, false, true, true])
+})
+
+test('sweep: the cursor passes an item gone since or begun twice without ending, and a cut in a short pass keeps it', async () => {
+  const src = pushed('proj')
+  const w = world()
+  const [a, b, c] = [await clone(w, src, 'a', 'feat/a'), await clone(w, src, 'b', 'feat/b'), await clone(w, src, 'c', 'feat/c')]
+  const begins = async (cursor: string): Promise<string> => {
+    leftAt(cursor)
+    await ws(w, 'sweep', '--deadline', '0')
+    return sweptAt()[0]
+  }
+  assert.equal(await begins(`1 checkouts ${b}`), `checkouts ${b}`)
+  assert.equal(await begins(`2 checkouts ${a}`), `checkouts ${b}`)
+  assert.equal((await ws(w, 'delete', b)).code, 0)
+  assert.equal(await begins(`1 checkouts ${b}`), `checkouts ${c}`)
+  mkdirSync(join(dir, 'root', '.trash', 'left'), { recursive: true })
+  leftAt(`1 checkouts ${c}`)
+  await ws(w, 'sweep', '--deadline', '0')
+  assert.deepEqual(sweptAt(), ['trash', `1 checkouts ${c}`])
+})
+
+test('sweep: an item that fails is said and passed, and the ones after it are swept', async () => {
+  const src = pushed('proj')
+  const w = world()
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
+  const a = await clone(w, src, 'a', 'feat/a')
+  const dead = scratchOf('dead')
+  scratchOf('s41')
+  const real = w.deps.run
+  w.deps = { ...w.deps, run: async (argv, options) => (argv[0] === 'git' && argv[2] === a ? Promise.reject(new Error('git broke')) : real(argv, options)) }
+  w.clock += 49 * HOUR
+  const r = await bare(w, 'sweep')
+  assert.deepEqual([r.code, existsSync(dead), sweptAt()[0]], [1, false, 'finished'], r.out + r.err)
+  assert.ok(r.err.includes(`sweep: checkouts ${a} failed: git broke`), r.err)
+})
+
+test('sweep: docker cut by the deadline is not said done: the next sweep takes it again', async () => {
+  const w = world({ ORCHESTRATOR_DOCKER: 'fake-docker' })
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  const real = w.deps.run
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] !== 'fake-docker') return real(argv, options)
+      w.clock += 20_000
+      return { status: null, stdout: '', stderr: '' }
+    },
+  }
+  await ws(w, 'sweep', '--deadline', '10')
+  assert.deepEqual(sweptAt(), ['docker', '1 docker'])
 })
 
 test('sweep: a repository inside keeps its checkout when it is dirty, holds a stash, a commit on a branch not checked out, or a worktree outside it', async () => {
