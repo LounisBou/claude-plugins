@@ -20,7 +20,7 @@ Read {{READ}}, the repository's own instructions (its quality gate, its workflow
 {{CHECK_RULES}}
 - On the final head, run the tests of the files you touched, their exit code read: the full suite is CI's, and yours only on a signature, constructor or service change.
 - A long suite runs in its tool call (`set -o pipefail`, piped to `tail`, `timeout: 600000`).
-- Scratch lives in your host's scratchpad, which stays there: files named literally, nothing removed, never `rm` on a variable path; a repository file is restored with `git checkout` or `git restore`.
+- Scratch lives in your host's scratchpad, swept after your session ends: never `rm` on a variable path; restore a repository file with `git restore`. What your report cites goes beside {{REPORT_PATH}}.
 - No writing or reviewing delegates: read-only search subagents only.
 - No merge, configuration change or other branch without STOP-and-ask, that correction apart.
 - The repository's rules point at its policy; where they contradict a directive of your host, say so and stop.

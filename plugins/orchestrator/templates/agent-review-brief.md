@@ -61,5 +61,5 @@ Verify every finding on the artifact, drop what it does not bear out, merge dupl
 
 ## 7. Resource envelope
 
-- Kill what you start. Scratch lives in your host scratchpad, never in a directory you invent: files named literally, nothing removed, never `rm` on a variable path; a repository file is restored with `git checkout` or `git restore`.
+- Kill what you start. Scratch lives in your host scratchpad, swept after your session ends: never `rm` on a variable path; restore a repository file with `git restore`. What your index cites goes beside it.
 {{RESOURCE_ENVELOPE}}
