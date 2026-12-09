@@ -24,7 +24,7 @@ import { DECLARATIONS } from '../wait.ts'
 import { register as registerWaitDeadline } from '../wait-deadline.ts'
 import { proseQuestions, register as registerProse } from '../prose.ts'
 import { logLineOf, blockOf, lockRun } from './fakes.ts'
-import { coveredKeys, drawScreen, textOf } from './screen.ts'
+import { drawScreen, textOf } from './screen.ts'
 import { monthFile } from '../op-question-format.ts'
 import { BAR_ROWS, PANE_IDS } from '../tabs.ts'
 import { GLUED_BLOCKS } from './fixtures.ts'
@@ -446,7 +446,7 @@ test('the bar frames every tab over the window wherever it scrolled, first in th
   const narrow = (await tabs('Supervision · Réponses', 50)).lines
   expect(narrow[1]).toContain('│ Sess. ││ Quest. ││ Réponses ││ Déc. ││ Dem. │')
   expect(narrow.map(line => line.length)).toEqual([50, 50, 50])
-  // The window the host keeps — a coordinator's « Questions », an orchestrator's « Workers »: the content under the bar, the bar at the window's offset.
+  // The window the host keeps — an orchestrator's « Workers »: the content under the bar, the bar at the window's offset. A coordinator's « Questions » is the module's: the bar the tree's first rows, the tree as tall as the window.
   const hostShape = async (fx: Fx, handlers: Handlers, title: string) => {
     const tree = await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { title, bodyColumns: 76, scroll: { offset: 7, bodyRows: 20 } } }, passed) as unknown as El
     const bar = kidsOf(tree)[1]!
@@ -456,7 +456,7 @@ test('the bar frames every tab over the window wherever it scrolled, first in th
   const asOrchestrator = mounted(registerSupervision).handlers
   await asOrchestrator['command.run'](orchestrator.dollar, supervisionRun)
   expect([await hostShape(fx, handlers, 'Supervision · Questions'), await hostShape(orchestrator, asOrchestrator, 'Supervision · Sessions')])
-    .toEqual([[BAR_ROWS, undefined, 'absolute', 7], [BAR_ROWS, undefined, 'absolute', 7]])
+    .toEqual([[undefined, 20, undefined, undefined], [BAR_ROWS, undefined, 'absolute', 7]])
 })
 
 // The bar's tabs as drawn, each its button.
@@ -1941,20 +1941,21 @@ test('the Other answer field is drawn across the pane\'s whole width, the width 
   await pick(await render(), 'other')
   const path = pathTo(await render(), n => n.type === 'Input')!
   expect([sideOf(path, 'Left'), sideOf(path, 'Right')]).toEqual([0, 0])
-  // A window shorter than the tree draws its track in a right margin of its own: not beside the
-  // field, which would lose those columns, nor over its hint. The key line stays pinned.
+  // Over the module's window, shorter than the tree, the track is not drawn beside the field, which would lose those
+  // columns, nor over its hint.
   await shortWindowKeepsTheKeyLine(render)
 })
 
 async function shortWindowKeepsTheKeyLine(render: (props?: object) => Promise<El>): Promise<void> {
   const short = await render({ scroll: { offset: 0, bodyRows: 6 }, bodyColumns: 80 })
-  const shortPath = pathTo(short, n => n.type === 'Input')!
-  expect([sideOf(shortPath, 'Left'), sideOf(shortPath, 'Right')]).toEqual([0, 0])
-  const overlays = kidsOf(short).filter(k => isEl(k) && k.props.position === 'absolute')
-  expect(overlays.filter(k => k.props.right === 0)).toEqual([])
-  const pinned = overlays.filter(k => k.props['left'] === 0)
-  expect(pinned.length).toBe(1)
-  expect(texts(pinned[0]).join(' ')).toContain('Enter')
+  // The field is as wide as the pane, which is the width the host wraps it at: it takes the track's columns, and none is drawn.
+  const fields = findAll(short, n => n.type === 'Box' && n.props['width'] === 80 && findAll(n, field => field.type === 'Input').length === 1)
+  expect(fields.length).toBe(1)
+  expect(findAll(short, n => n.props?.position === 'absolute' && n.props.right === 0)).toEqual([])
+  // The key line is above the window, which is the rows it leaves.
+  const [keys, windowed] = kidsOf(short)
+  expect(texts(keys!).join(' ')).toContain('Enter')
+  expect(windowed!.props['height']).toBe(6 - kidsOf(keys!).length)
 }
 
 // The host brings a field that takes the ring into view by moving the window itself, and tells
@@ -1982,27 +1983,54 @@ test('the field or the picker taking the ring draws the pane again once the host
   expect([fx.focused.length, fx.invalidated.length]).toEqual([rings, 2])
 })
 
-// The host counts the rows the bar and the key line cover as seen, and leaves there an element that takes the ring.
-test('the element the ring lands on is brought into view clear of the bar and the key line, a tab\'s name and one already left are not', async () => {
-  const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z')
-  const { fx, render, ring } = await askedPane([first])
-  const short = { scroll: { offset: 4, bodyRows: 6 }, bodyColumns: 80, isFocused: true }
-  expect(coveredKeys(await render(short), BAR_ROWS + 1)).toEqual([])
-  await pick(await render(short), 'other')
-  const field = await render(short)
-  expect(input(field).props.key).toBe(`answer:${first.id}`)
-  expect(coveredKeys(field, BAR_ROWS + 1)).toEqual([])
-  fx.later.length = fx.scrolled.length = 0
-  await ring('tab:questions')
+// The window is the module's own: the host has nothing to scroll, so the wheel and the ring are answered here, and the
+// picker or the field the ring lands on is brought into view by the module.
+test('over « Questions » the module answers the wheel and the ring itself, brings the picker and the field into view, and asks the host to move nothing', async () => {
+  const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z', { context: 'Two pull requests touch one file. '.repeat(20).trim() })
+  const { fx, render, ring, handlers } = await askedPane([first])
+  const props = { scroll: { offset: 0, bodyRows: 12 }, bodyColumns: 50 }
+  // The rows above the window's content, as the margin hides them.
+  const above = async () => Math.abs(Number(findAll(await render(props), n => n.props.marginTop !== undefined)[0]?.props.marginTop ?? 0))
+  // The picker is below the first rows of a long question: the first draw shows it.
+  expect(await above()).toBeGreaterThan(0)
+  const wheel = async (by: number) => {
+    let passed = false
+    await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', by, offset: 0, bodyRows: 12 + BAR_ROWS, contentRows: 40, origin: { kind: 'person' } }, () => { passed = true; return {} })
+    return passed
+  }
+  expect(await wheel(-100)).toBe(false)
+  expect(await above()).toBe(0)
+  // The ring landing on the picker below brings it back.
+  await ring(`choices:${first.id}`)
+  expect(await above()).toBeGreaterThan(0)
+  await wheel(-100)
+  await pick(await render(props), 'other')
+  expect(await above()).toBeGreaterThan(0)
+  expect(input(await render(props)).props.key).toBe(`answer:${first.id}`)
   await afterDraw(fx)
   expect(fx.scrolled).toEqual([])
-  await ring(`answer:${first.id}`)
-  await ring(`choices:${first.id}`)
-  await afterDraw(fx)
-  expect(fx.scrolled).toEqual([{ to: { key: `choices:${first.id}` }, in: 'questions' }])
 })
 
-test('a question without choices, its field drawn at once, keeps its key line pinned in a short window, with no track', async () => {
+// The host tells the module nothing of a ring the module asked; with the ring off the content the host has a row to scroll
+// and takes the arrows for the window, with it on the content they are the picker's.
+test('over « Questions » the ring the module asked on the picker is noted, the arrows then the picker\'s, and the clearing button is brought into view by its key', async () => {
+  const open = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z', { context: 'Two pull requests touch one file. '.repeat(20).trim() })
+  const { fx, render, ring, handlers } = await askedPane([open, failedReplica()])
+  remoteRow(fx, 'Orch: belt', 'far')
+  const props = { scroll: { offset: 0, bodyRows: 12 }, bodyColumns: 50 }
+  const whole = async () => await handlers['ui.render'](fx.dollar, { ...askedEvent, props: underTabs(props) }, passed) as unknown as El
+  await whole()
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+  expect((await whole()).props['marginBottom']).toBeUndefined()
+  const above = async () => Math.abs(Number(findAll(await render(props), n => n.props.marginTop !== undefined)[0]?.props.marginTop ?? 0))
+  await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', by: -100, offset: 0, bodyRows: 12 + BAR_ROWS, contentRows: 40, origin: { kind: 'person' } }, () => ({}))
+  expect(await above()).toBe(0)
+  await ring('clear-failed')
+  expect(await above()).toBeGreaterThan(0)
+  expect(button(await render(props), 'clear-failed')).toBeDefined()
+})
+
+test('a question without choices, its field drawn at once, keeps its key line above a short window, with no track', async () => {
   const first = askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z', { choices: [], recommended: null, why: null })
   const { render } = await askedPane([first])
   await shortWindowKeepsTheKeyLine(render)
@@ -2088,15 +2116,15 @@ test('a pick on a question the pane\'s own session asked submits the answer to t
 
 const input = (tree: unknown) => firstOf(tree, n => n.type === 'Input')
 
-test('the first draw of a question requests the focus on its picker and brings it into view once drawn, a redraw nothing more', async () => {
+test('the first draw of a question requests the focus on its picker, the host asked to move nothing, a redraw nothing more', async () => {
   const asked = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
   const { fx, render } = await askedPane([asked])
   const tree = await render()
   expect(fx.focused).toEqual([{ requestId: 'questions', key: `choices:${asked.id}` }])
-  // The scroll names the picker by its key, which the engine knows once the draw has landed.
+  // The window is the module's, which brings the picker into view itself.
   expect(fx.scrolled).toEqual([])
   for (const timer of fx.later) timer.fn()
-  expect(fx.scrolled).toEqual([{ to: { key: `choices:${asked.id}` }, in: 'questions' }])
+  expect(fx.scrolled).toEqual([])
   // The « À vous » tab's shot, fired above with the others, has armed its next one.
   await new Promise(done => setTimeout(done, 0))
   const armed = fx.later.length
@@ -2104,7 +2132,7 @@ test('the first draw of a question requests the focus on its picker and brings i
   expect(fx.later.length).toBe(armed)
   for (const timer of fx.later) timer.fn()
   expect(fx.focused.length).toBe(1)
-  expect(fx.later.filter(t => t.ms === 150).length).toBe(1)
+  expect(fx.later.filter(t => t.ms === 150).length).toBe(0)
   // For a pane that does not hold the keys yet, the ring starts on the same picker.
   expect(picker(tree).props.autoFocus).toBe(true)
 })
@@ -2149,18 +2177,6 @@ test('without a recommendation the picker starts on the first choice, and a new 
   expect(fx.focused).toEqual([{ requestId: 'questions', key: `choices:${first.id}` }, { requestId: 'questions', key: `choices:${second.id}` }])
 })
 
-test('the window the module moves itself is drawn again, so the track and the key line follow it', async () => {
-  const asked = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
-  const { fx, render } = await askedPane([asked])
-  await render({ scroll: { offset: 0, bodyRows: 8 }, bodyColumns: 50 })
-  fx.invalidated.length = 0
-  // The host tells no `ui.scroll` for a plugin's own move: only a draw after it reads the new offset.
-  for (const timer of fx.later) timer.fn()
-  for (let i = 0; i < 10; i++) await Promise.resolve()
-  expect(fx.scrolled.length).toBe(1)
-  expect(fx.invalidated).toEqual(['ui.render'])
-})
-
 test('a refused or failing focus or scroll request never blocks the draw', async () => {
   const asked = askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')
   const { fx, render } = await askedPane([asked])
@@ -2175,7 +2191,7 @@ test('a refused or failing focus or scroll request never blocks the draw', async
 async function countedRows(render: (props?: object) => Promise<El>, bodyColumns = 200): Promise<number> {
   for (let bodyRows = 1; bodyRows < 400; bodyRows++) {
     const tree = await render({ scroll: { offset: 0, bodyRows }, bodyColumns })
-    if (kidsOf(tree).every(k => k.props?.position !== 'absolute')) return bodyRows
+    if (findAll(tree, k => k.props?.position === 'absolute' && k.props.right === 0).length === 0) return bodyRows
   }
   throw new Error('the pane never fits')
 }
@@ -3066,50 +3082,22 @@ test('a line is cut into rows at its spaces, a word longer than a row cut where 
   expect(wrapWords('abcdefghij kl', 4)).toEqual(['abcd', 'efgh', 'ij', 'kl'])
 })
 
-test('the person\'s move gives the tree\'s height for the content it measured, and goes on; until then the module counts the rows', async () => {
-  const { render, handlers, fx } = await askedPane([askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')])
-  const props = { scroll: { offset: 0, bodyRows: 8 }, bodyColumns: 50 }
-  const counted = kidsOf(await render(props)).find(k => k.props?.position === 'absolute' && k.props.right === 0)!
-  expect(kidsOf(counted).length).toBe(8)
-  let moved = false
-  await handlers['ui.scroll'](fx.dollar, { component: 'Pane', requestId: 'questions', offset: 1, by: 1, bodyRows: 8 + BAR_ROWS, contentRows: 80 + BAR_ROWS, origin: { kind: 'person' } }, () => { moved = true; return {} })
-  expect(moved).toBe(true)
-  const thumb = (tree: El) => kidsOf(kidsOf(tree).find(k => k.props?.position === 'absolute' && k.props.right === 0)!).filter(t => t.props.children === '█').length
-  expect(thumb(await render(props))).toBe(1)
-  // Other content drawn: the measure was of the old one, and the module counts again.
-  expect(thumb(await render({ ...props, isFocused: true }))).toBeGreaterThan(1)
-  // A tree that fits draws no track.
-  const fits = await render({ scroll: { offset: 0, bodyRows: 200 }, bodyColumns: 50 })
-  expect(kidsOf(fits).filter(k => k.props?.position === 'absolute')).toEqual([])
-  expect(fits.props.paddingRight).toBeUndefined()
-})
-
-test('over a tree taller than its window, the track and the key line are drawn at the window\'s rows and follow it, the content kept clear of both', async () => {
+test('over a tree taller than its window, the track is drawn beside the content and the key line above the window, which is the rows it leaves', async () => {
   const { render } = await askedPane([askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z', { context: 'Two pull requests touch one file. '.repeat(20).trim() })])
-  const at = async (offset: number) => {
-    const tree = await render({ scroll: { offset, bodyRows: 12 }, bodyColumns: 50 })
-    const absolute = kidsOf(tree).filter(k => k.props?.position === 'absolute')
-    return { tree, track: absolute[0]!, keys: absolute[1]! }
-  }
-  const top = await at(0)
-  expect(top.tree.props.paddingRight).toBe(2)
-  expect(top.track.props).toMatchObject({ top: 0, right: 0, width: 1 })
-  expect(kidsOf(top.track).length).toBe(12)
-  expect(elAt(top.track, 0).props.children).toBe('█')
-  expect(elAt(top.track, 11).props.children).toBe('│')
-  const rows = kidsOf(top.keys).length
-  expect(rows).toBe(wrapWords('ctrl+x tab or a click: give the pane the keys · arrows: move · Enter: choose · Esc: back to the prompt', 48).length)
-  expect(top.tree.props.paddingTop).toBe(rows)
-  expect(top.keys.props).toMatchObject({ top: 0, left: 0, width: 48 })
-  expect(kidsOf(top.keys).every(t => saidBy(t).length === 48 && t.props.dimColor === true)).toBe(true)
-  expect(kidsOf(top.keys).map(t => saidBy(t).trimEnd()).join(' ')).toContain('Enter: choose')
-  // The key line is pinned: not drawn a second time in the flow.
-  expect(texts(top.tree).filter(t => t.includes('Enter: choose')).length).toBe(1)
-  const down = await at(28)
-  expect(down.track.props.top).toBe(28)
-  expect(down.keys.props.top).toBe(28)
-  expect(elAt(down.track, 11).props.children).toBe('█')
-  expect(elAt(down.track, 0).props.children).toBe('│')
+  const tree = await render({ scroll: { offset: 0, bodyRows: 12 }, bodyColumns: 50 })
+  const [keys, windowed] = kidsOf(tree)
+  const rows = wrapWords('ctrl+x tab or a click: give the pane the keys · arrows: move · Enter: choose · Esc: back to the prompt', 48).length
+  expect(kidsOf(keys!).length).toBe(rows)
+  expect(kidsOf(keys!).every(t => t.props.dimColor === true)).toBe(true)
+  expect(kidsOf(keys!).map(t => saidBy(t)).join(' ')).toContain('Enter: choose')
+  // The key line is above the window: not drawn a second time in the flow.
+  expect(texts(tree).filter(t => t.includes('Enter: choose')).length).toBe(1)
+  expect(windowed!.props['height']).toBe(12 - rows)
+  const track = findAll(tree, k => k.props?.position === 'absolute' && k.props.right === 0)[0]!
+  expect(kidsOf(track).length).toBe(12 - rows)
+  // The window shows the picker, which ends the question: the thumb is at the bottom.
+  expect(elAt(track, 0).props.children).toBe('│')
+  expect(elAt(track, 12 - rows - 1).props.children).toBe('█')
 })
 
 test('the pane opens asking the keys, so its picker answers at once over an empty prompt', async () => {
@@ -3123,10 +3111,9 @@ test('the rows the module counts are the rows the tree draws: a track exactly wh
   // At 200 columns nothing wraps: the window that holds every drawn row needs no track, one row less does.
   const { render } = await askedPane([askedObject('low', 'Orch: low', '2026-10-18T10:03:00.000Z')])
   const rows = drawScreen(await render({ bodyColumns: 200 }), 198).length
-  const track = async (bodyRows: number) => kidsOf(await render({ scroll: { offset: 0, bodyRows }, bodyColumns: 200 }))
-    .filter(k => k.props?.position === 'absolute').length
+  const track = async (bodyRows: number) => findAll(await render({ scroll: { offset: 0, bodyRows }, bodyColumns: 200 }), k => k.props?.position === 'absolute' && k.props.right === 0).length
   expect(await track(rows)).toBe(0)
-  expect(await track(rows - 1)).toBe(2)
+  expect(await track(rows - 1)).toBe(1)
 })
 
 // --- one question at a time -----------------------------------------------------------------

@@ -28,16 +28,6 @@ export function textOf(node: Node): string {
   return kidsOf(node).map(textOf).join('')
 }
 
-// The keys of the elements that take the ring a scroll would leave under the window's first `rows` rows: the host
-// takes the first element drawn under a key, which must span those rows above the element.
-export function coveredKeys(tree: Node, rows: number): string[] {
-  const all = (node: Node): Element[] => (node && typeof node === 'object' ? [node, ...kidsOf(node).flatMap(all)] : [])
-  const nodes = all(tree)
-  const ringed = nodes.filter(node => ['Button', 'Input', 'Select'].includes(node.type))
-  const isClear = ({ props }: Element) => props['position'] === 'absolute' && props['top'] === -rows && props['bottom'] === 0 && props['width'] === 0
-  return ringed.map(node => str(node.props['key'])).filter(key => !isClear(nodes.find(node => node.props['key'] === key)!))
-}
-
 const wrapped = (text: string, width: number) => text.split('\n').flatMap(line => wrapWords(line, Math.max(1, width)))
 
 function margins(node: Node, rows: string[]): string[] {

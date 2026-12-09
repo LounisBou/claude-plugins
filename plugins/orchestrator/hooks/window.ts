@@ -102,8 +102,8 @@ export function ownWindow(name: string, from: 'top' | 'end') {
       heights.set(id, rows)
       return true
     },
-    /** The window of `body` rows over the pieces, `width` columns wide, the track beside it once they pass it. */
-    draw(el: UiElements, pieces: readonly Piece[], body: number, width: number): unknown {
+    /** The window of `body` rows over the pieces, `width` columns wide, the track beside it once they pass it, unless `hasNoTrack`. */
+    draw(el: UiElements, pieces: readonly Piece[], body: number, width: number, hasNoTrack = false): unknown {
       drawn = { pieces, body, width }
       if (followed !== null) reveal(followed)
       const row = offset()
@@ -136,7 +136,7 @@ export function ownWindow(name: string, from: 'top' | 'end') {
             flexDirection: 'column', flexShrink: 0, height: body, overflow: 'hidden', ...(isPinned ? { justifyContent: 'flex-end' } : {}),
             children: [el.Box({ flexDirection: 'column', flexShrink: 0, width, ...(isPinned ? {} : { marginTop: -row }), children })],
           }),
-          ...(track ? [trackBox(el, 0, track)] : []),
+          ...(track && !hasNoTrack ? [trackBox(el, 0, track)] : []),
         ],
       })
     },

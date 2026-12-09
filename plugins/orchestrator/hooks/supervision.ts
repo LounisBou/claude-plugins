@@ -35,7 +35,7 @@ import { drawThread, stopThread, threadWindow } from './op-question-pane.ts'
 import { fitsWindow, keptPresses, lostPress, ownWindow, type Piece } from './window.ts'
 import { foldDrawn, foldOf, type Fold, type FoldAgent } from './agents-fold.ts'
 import { ASKED_PANE, cardsWindow, drawCards, FOR_YOU_PANE, readWaiting, stopCounts, waitingCounts } from './for-you-pane.ts'
-import { BAR_ROWS, clearOfBar, keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
+import { keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
 import { drawRequests, requestsWindow, stopRequests } from './requests-pane.ts'
 import {
   declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
@@ -338,16 +338,13 @@ const STAR = '★'
 // The colour of inline code in a question's text, its backticks dropped.
 const CODE_COLOR = 'background'
 
-// How long after a question's first draw its picker is brought into view: the scroll names the
-// picker by its key, which the engine knows only once the draw has landed.
+// How long after a draw the ring is asked again where the host refused it from inside the draw, an element not drawn yet,
+// and how long after a ring lands on a tab's name the pane is drawn again, its bar at the host's new offset.
 const SCROLL_AFTER_DRAW_MS = 150
 
 // How long the heights measured are gathered before the pane is drawn with them.
 const MEASURED_DRAW_MS = 5
 
-// How long after the first of a run of the window's moves over « Sessions » the sessions are read again: meanwhile its
-// draws take the reading on screen.
-const READ_AFTER_MOVE_MS = 400
 // How long after a move of the module's own window the draws read nothing.
 const OWN_MOVE_QUIET_MS = 2000
 
@@ -1516,9 +1513,6 @@ export type PaneMemory = {
   other: Set<string>
   writing: string | null
   answering: Set<string>
-  // The content last drawn, as the module counts its rows, and the tree's height as the
-  // person's last move measured it, with the content it measured.
-  drawn?: string
   // The tab last drawn.
   tab?: TabId
   // The entry whose recommended choice was last asked the focus: once per entry and per showing of its tab, never at a redraw.
@@ -1527,20 +1521,17 @@ export type PaneMemory = {
   turned?: TabId | null
   // The draws started: a tab whose reading is slow has several at once.
   draws?: number
-  // The tab and window last drawn, the window's place apart; the last reading of « Sessions » in them; when the next is
-  // due after a move.
-  window?: { shape: string; offset: number } | undefined
+  // The tab and window last drawn, the window's place apart; the last reading of « Sessions » in them.
+  window?: { shape: string } | undefined
   // When the window of the module's own last moved, or a height was told: the draws shortly after change the layout alone.
   movedAt?: number | undefined
   reading?: { at: number; read: SessionsRead } | undefined
-  readDue?: number
   // The element the ring last landed on.
   ring?: string | undefined
   // The clock's ticks since the pane was last drawn, and the round directory's mtime that draw
   // read: the clock redraws when the first reaches PANE_REFRESH_MS or the second moves.
   ticksSinceDraw?: number
   roundSeen?: number | null
-  measure?: { contentRows: number; drawn: string }
   // The role's pane put as it was left, once per module life (restorePane).
   restored?: boolean
   // The fleet gaps logged in this pane's life, each once (fleetOf).
@@ -1650,18 +1641,21 @@ function stopTabs(): void {
   stopCounts()
   cardsWindow.reset()
   sessionsWindow.reset()
+  questionsWindow.reset()
 }
 
-// The coordinator's « Sessions », read from its top.
+// The coordinator's « Sessions » and « Questions », read from their top.
 const sessionsWindow = ownWindow('sessions', 'top')
+const questionsWindow = ownWindow('questions', 'top')
 
-// The window the module keeps over a tab (window.ts); the others are the host's to scroll, a coordinator's questions among them.
+// The window the module keeps over a tab (window.ts); an orchestrator's « Workers » is the host's to scroll.
 const keptWindow = (tab: TabId | undefined, isCoordinator: boolean) =>
   tab === 'op-questions' ? threadWindow
     : tab === 'requests' ? requestsWindow
-      : tab === FOR_YOU_PANE || (tab === ASKED_PANE && !isCoordinator) ? cardsWindow
-        : tab === PANE_ID && isCoordinator ? sessionsWindow
-          : undefined
+      : tab === FOR_YOU_PANE ? cardsWindow
+        : tab === ASKED_PANE ? (isCoordinator ? questionsWindow : cardsWindow)
+          : tab === PANE_ID && isCoordinator ? sessionsWindow
+            : undefined
 
 // That of the tab shown, once drawn in it.
 function shownWindow(pane: PaneMemory) {
@@ -1696,7 +1690,9 @@ async function showTab($: Host<'ui'>, pane: PaneMemory, id: string, tab: TabId):
   stopRequests(false)
   cardsWindow.reset()
   sessionsWindow.reset()
+  questionsWindow.reset()
   pane.focusedFor = null
+  pane.ring = `tab:${tab}`
   await ringTab($, id, tab)
   await $.ui.open({ id, title: paneTitle(tab) })
   await toTop($, id)
@@ -2927,8 +2923,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   })
 
   // The body's window moving at the person's wheel or keys. A window of the module's own takes the move, answered
-  // here, with no `next`. For the host's, its measure of the tree is kept for the track, with the content it
-  // measured. A plugin's own move never reaches here.
+  // here, with no `next`; the host's goes on. A plugin's own move never reaches here.
   on('ui.scroll', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
     const own = shownWindow(pane)
     if (own) {
@@ -2937,7 +2932,6 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       $.ui.invalidate('ui.render')
       return {}
     }
-    if (pane.drawn) pane.measure = { contentRows: e.contentRows - BAR_ROWS, drawn: pane.drawn }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -2989,10 +2983,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
 
   // The pane's ring leaving the text field, for the picker or off the pane: the field goes
   // with it, so that Tab from a choice never reaches it, until « Other answer » is picked again.
-  // The ring landing on an element: the host moves the window to bring it into view and tells the
-  // module nothing of that move, so the pane is drawn again once it has, its bar and its
-  // key line at the window's new top. The host counts the rows those two cover as seen: the window is moved, the
-  // least and only where the element is under them, to bring it below (clearOfBar). A tab's name is in the bar.
+  // The ring landing on an element: over a window of the module's own it is brought into view by the module. With the
+  // host's window (« Workers »), the host moves it to a tab's name and tells the module nothing of that move, so the
+  // pane is drawn again once it has, its bar at the window's new top.
   on('ui.focus', { component: 'Pane', requestId: [...PANE_IDS] }, async ($, e, next) => {
     // A window of the module's own is moved before the ring, so that both are in the draw that follows.
     const own = shownWindow(pane)
@@ -3007,10 +3000,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     if (own) {
       pane.movedAt = await clockNow($)
       $.ui.invalidate('ui.render')
-    } else if (key !== undefined) $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
-      if (pane.ring === key && !key.startsWith('tab:')) void Promise.resolve().then(() => $.ui.scroll({ to: { key }, in: e.requestId ?? PANE_ID })).catch(() => undefined)
-      $.ui.invalidate('ui.render')
-    })
+    } else if (key !== undefined) $.clock.after(SCROLL_AFTER_DRAW_MS, () => $.ui.invalidate('ui.render'))
     return result
   }).catch(async ($, e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -3027,13 +3017,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const nth = pane.draws = (pane.draws ?? 0) + 1
     const asking = tab === ASKED_PANE
     const e = underBar(whole)
-    const window = { shape: JSON.stringify({ ...whole.props, scroll: whole.props?.scroll?.bodyRows }), offset: whole.props?.scroll?.offset ?? 0 }
+    const window = { shape: JSON.stringify({ ...whole.props, scroll: whole.props?.scroll?.bodyRows }) }
     const started = await clockNow($)
-    // The host's window moved, or the module's own, or a height told: the sessions are not read for it. The host draws
-    // again more than once for one move, its extra draws coming after the move's own.
-    const isOwnMove = !asking && pane.movedAt !== undefined && started - pane.movedAt < OWN_MOVE_QUIET_MS
-    const isMove = isOwnMove || (!asking && pane.window?.shape === window.shape && pane.window.offset !== window.offset)
-    // `undefined` is a reading due in the same window (below): the one on screen still serves the moves meanwhile.
+    // The module's window moved, or a height told: the sessions are not read for it. The host draws again more than once
+    // for one move, its extra draws coming after the move's own.
+    const isMove = !asking && pane.movedAt !== undefined && started - pane.movedAt < OWN_MOVE_QUIET_MS
     if (pane.window && pane.window.shape !== window.shape) pane.reading = undefined
     pane.window = window
     trace($, started, `ui.render ${tab} draw ${nth}`)
@@ -3090,19 +3078,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // Only a coordinator's questions are answered from here: elsewhere they are read, as cards.
       if (asking && !coordinator) return other(drawCards($, e, ASKED_PANE, started))
       // « Sessions » drawn again for the window's move alone, at each tick of the wheel, reads nothing: readings of every
-      // session at once slow each other until the bar is seconds behind the window. With the host's window the sessions are
-      // read again soon after, with whatever else asked for one of these draws. A reading older than the pane's clock leaves
-      // is no screen's. With the module's own, none is: a draw that reads holds the host with no closure to run for its
-      // clicks until it ends, and the click that follows a wheel would be lost (host 2.1.336, 2026-12-09); its clock reads.
+      // session at once slow each other until the bar is seconds behind the window, and a draw that reads holds the host
+      // with no closure to run for its clicks until it ends, so the click that follows a wheel would be lost (host 2.1.336,
+      // 2026-12-09); the pane's clock reads. A reading older than the clock leaves is no screen's.
       if (coordinator && isMove && pane.reading && started - pane.reading.at < 2 * PANE_REFRESH_MS) {
         ({ blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds } = pane.reading.read)
-        if (!isOwnMove && (pane.readDue ?? 0) <= started) {
-          pane.readDue = started + READ_AFTER_MOVE_MS
-          $.clock.after(READ_AFTER_MOVE_MS, () => {
-            pane.window = undefined
-            $.ui.invalidate('ui.render')
-          })
-        }
       } else if (coordinator) {
         const store = await readStore($)
         const local = store.rows
@@ -3170,11 +3150,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const lines = isDegradedPass(views) ? null : standstillLines(waited, agents)
         if (lines !== null) still.set(sessionId, lines)
       }
-      let keyRows = 0
       const scroll: { offset: number; bodyRows: number } | undefined = e.props?.scroll
-      // « Sessions » in a window the module keeps (window.ts): it needs no clearing of the bar, the bar being above it.
-      const isOwn = !asking && keptWindow(tab, coordinator) !== undefined && fitsWindow(whole) && scroll !== undefined
-      const el = isOwn ? keptPresses($.ui.resolve(e)) : clearOfBar($.ui.resolve(e), () => keyRows)
+      // « Sessions » and « Questions » in a window the module keeps (window.ts), the bar being above it. Where the surface
+      // has no window to give (no scroll, a pane narrower than its track) they are drawn whole, as the other tabs are.
+      const isOwn = keptWindow(tab, coordinator) !== undefined && fitsWindow(whole) && scroll !== undefined
+      const el = isOwn ? keptPresses($.ui.resolve(e)) : $.ui.resolve(e)
       const columns: number = e.props?.bodyColumns ?? 0
       // One line of the unattended reading: its label in a column of its own, its words beside it, a
       // group wrapping under its first character and one pull request cut to the line, never wrapped.
@@ -3223,7 +3203,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // sum — the card's border, padding, indents and blank lines counted as drawn.
       const width = columns - TRACK_COLUMNS
       const rowsOf = (text: string, at: number) => width > 0 ? text.split('\n').reduce((sum, line) => sum + wrapWords(line, Math.max(1, at)).length, 0) : 0
-      type Drawn = { node: unknown; rows: number; stop?: Piece['stop']; isOpen?: boolean }
+      type Drawn = { node: unknown; rows: number; stop?: Piece['stop']; isOpen?: boolean; id?: string }
       // A text drawn with the marks it carried — inline code in its colour, bold, italic — and each
       // pull request it names a link of its own, `style` the whole text's, `outer` the props of the line itself.
       const rich = (text: string, style: object = {}, outer: object = {}) => el.Text({ ...outer, children: textSpans(text).flatMap(span => linked(span.text).map(piece => el.Text({
@@ -3318,47 +3298,33 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const answeringPick = answering === null ? null : (answering.choices.find(c => c.letter === answering.recommended) ?? answering.choices[0])?.letter ?? null
       const focus = answering === null || answeringPick === null ? null : picker ? `choices:${answering.id}` : `choice:${answeringPick}`
       const focusFor = answering?.id ?? null
-      // The key line, dim, at the foot: once the pane holds the keys, how to give them is no
+      // The key line, dim, above the window: once the pane holds the keys, how to give them is no
       // longer said.
       const keyLine = answering === null ? null : picker
         ? `${e.props?.isFocused ? '' : 'ctrl+x tab or a click: give the pane the keys · '}arrows: move · Enter: choose · Esc: back to the prompt`
         : 'ctrl+x tab: give the pane the keys · arrows or Tab: move · Enter: choose · a letter: pick it · Esc: back to the prompt'
       const pinnedRows = keyLine !== null && width > 0 ? wrapWords(keyLine, width) : []
-      keyRows = pinnedRows.length
       if (focusFor !== null && focus !== null && pane.focusedFor !== focusFor) {
-        // Once per question: the ring to its first choice for a pane already holding the keys,
-        // and the window to it, so a question drawn below the rows shows its choice. Never
-        // awaited, so the draw never waits on itself, and a refusal (the pane holds no keys yet)
-        // is not an error.
+        // Once per question: the ring to its first choice for a pane already holding the keys, and the window to it, so a
+        // question drawn below the rows shows its choice. Never awaited, so the draw never waits on itself, and a refusal
+        // (the pane holds no keys yet) is not an error.
         pane.focusedFor = focusFor
+        if (isOwn) questionsWindow.follow(focus)
         // From inside the draw the host refuses an element not drawn yet, and a pane that kept the keys through a
-        // reload takes no autoFocus: refused, it is asked once more after the draw. Landed then, it opens the picker and
-        // the host moves the window to it, telling the module neither: the pane is drawn again, its bar at the new top.
+        // reload takes no autoFocus: refused, it is asked once more after the draw. The host tells the module nothing of
+        // a ring the module asked: it is noted here, and the pane drawn again with it, the arrows now the picker's.
         const ring = () => $.ui.focus({ requestId: here, key: focus })
-        const redraw = () => $.clock.after(SCROLL_AFTER_DRAW_MS, () => $.ui.invalidate('ui.render'))
+        const landed = () => {
+          pane.ring = focus
+          $.ui.invalidate('ui.render')
+        }
         try {
           Promise.resolve(ring()).then(done => {
-            if (fieldsOf(done)?.['deny']) $.clock.after(SCROLL_AFTER_DRAW_MS, () => void Promise.resolve().then(ring).then(again => fieldsOf(again)?.['deny'] ? undefined : redraw()).catch(() => undefined))
+            if (!fieldsOf(done)?.['deny']) landed()
+            else $.clock.after(SCROLL_AFTER_DRAW_MS, () => void Promise.resolve().then(ring).then(again => fieldsOf(again)?.['deny'] ? undefined : landed()).catch(() => undefined))
           }).catch(() => undefined)
         } catch {
           // A host without the call: the autoFocus mark still starts the ring.
-        }
-        // The window is moved once the picker is drawn: before, the key names nothing. The host
-        // tells no `ui.scroll` for a plugin's own move and draws nothing after it, so the pane is
-        // drawn again once the move lands: the track and the key line sit at the window's offset
-        // read at draw time, and are left above the window until then.
-        try {
-          $.clock.after(SCROLL_AFTER_DRAW_MS, () => {
-            try {
-              Promise.resolve($.ui.scroll({ to: { key: focus }, in: here }))
-                .then(() => $.ui.invalidate('ui.render'))
-                .catch(() => undefined)
-            } catch {
-              // A host without the call: the window stays where it is.
-            }
-          })
-        } catch {
-          // A host without a clock: the window stays where it is.
         }
       }
       // An answer not delivered is one line at the section's foot, every one of them in it, so a
@@ -3377,24 +3343,23 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // The action clearing the lines not delivered the operator no longer wants, all those drawn at once.
       const clearAction = (): Drawn => {
         const ids = failed.map(notice => notice.entry.id)
-        return {
-          node: el.Button({
-            key: CLEAR_KEY, label: WORDS.clearNotDelivered, hotkey: CLEAR_HOTKEY,
-            onPress: () => clearFailed($, ids)
-              .catch(err => logLine($, 'supervision', `round: ${messageOf(err)}`))
-              .finally(() => $.ui.invalidate('ui.render')),
-          }),
-          rows: rowsOf(WORDS.clearNotDelivered, width),
-        }
+        const button = el.Button({
+          key: CLEAR_KEY, label: WORDS.clearNotDelivered, hotkey: CLEAR_HOTKEY,
+          onPress: () => clearFailed($, ids)
+            .catch(err => logLine($, 'supervision', `round: ${messageOf(err)}`))
+            .finally(() => $.ui.invalidate('ui.render')),
+        })
+        const rows = rowsOf(WORDS.clearNotDelivered, width)
+        return { id: 'clear', node: button, rows, stop: { keys: [CLEAR_KEY], fromEnd: 1, node: button } }
       }
       const notices: Drawn[] = [
-        ...(delivering.length === 0 ? [] : [{ node: el.Text({ dimColor: true, children: deliveringText }), rows: rowsOf(deliveringText, width) }]),
-        ...(failed.length === 0 ? [] : [clearAction(), { node: el.Text({ color: 'error', children: noticeText }), rows: rowsOf(noticeText, width) }]),
+        ...(delivering.length === 0 ? [] : [{ id: 'delivering', node: el.Text({ dimColor: true, children: deliveringText }), rows: rowsOf(deliveringText, width) }]),
+        ...(failed.length === 0 ? [] : [clearAction(), { id: 'failed', node: el.Text({ color: 'error', children: noticeText }), rows: rowsOf(noticeText, width) }]),
       ]
       const title = pending === 0 ? WORDS.questions : `${WORDS.questions} — ${pending} ${WORDS.pending}`
       // The first question asked with `ask`, the only one drawn, each line from a field of the object.
       const askedDrawn = askedLines(asked)
-      const askedPieces = askedDrawn.map(line => ({
+      const askedPieces: Drawn[] = askedDrawn.map(line => ({
         node: el.Box({ paddingLeft: line.indent, children: [rich(line.text, askedLook(line.look))] }),
         rows: rowsOf(takesRows(line.text), width - line.indent),
       }))
@@ -3420,7 +3385,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           })
       }
       // Whether this draw holds the « Other answer » field: the field takes the pane's whole width,
-      // so no scroll track is drawn beside it, the key line still pinned (see ANSWER_ROWS).
+      // so no scroll track is drawn beside it (see ANSWER_ROWS).
       let fieldDrawn = false
       // The controls under that question's lines, as the card draws its own: a picker of its letters
       // and « Other answer » where the surface has one, a Button per choice elsewhere, then the field.
@@ -3430,7 +3395,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const pick = (letter: string) => answerAsked(entry.id, `${letter} : ${entry.choices.find(c => c.letter === letter)!.text}`)
         const choosingAsked = entry.choices.length > 0
         // A control drawn at the pane's edge (`edge`) rather than under the question's indent.
-        const controls: (Drawn & { edge?: true })[] = []
+        const controls: (Drawn & { keys: string[]; edge?: true })[] = []
         if (choosingAsked && Select) {
           controls.push({
             node: Select({
@@ -3445,11 +3410,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
               onSelect: (value: string) => {
                 if (value !== OTHER_VALUE) return pick(value)
                 pane.writing = entry.id
+                // The host tells the module nothing of a ring the module asks: the field is brought into view here.
+                questionsWindow.follow(answerKey(entry.id))
                 $.ui.invalidate('ui.render')
                 return Promise.resolve($.ui.focus({ requestId: here, key: answerKey(entry.id) })).catch(() => undefined)
               },
             }),
             rows: 1 + (e.props?.isFocused ? entry.choices.length + 1 : 0),
+            keys: [`choices:${entry.id}`],
           })
         } else if (choosingAsked) {
           for (const c of entry.choices) {
@@ -3458,6 +3426,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
             controls.push({
               node: el.Button({ key, label, hotkey: c.letter.toLowerCase(), ...(key === focus ? { autoFocus: true } : {}), onPress: () => pick(c.letter) }),
               rows: rowsOf(label, at),
+              keys: [key],
             })
           }
         }
@@ -3474,6 +3443,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
                 onSubmit: (value: string) => (value.trim() === '' ? undefined : answerAsked(entry.id, value)),
               }),
               rows: ANSWER_ROWS,
+              keys: [answerKey(entry.id)],
               edge: true,
             })
           }
@@ -3489,59 +3459,63 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
               ],
             }),
             rows: 1 + (noted ? rowsOf(note, at) : 0),
+            keys: [OTHER_KEY],
           })
         }
-        return controls.map(control => ({ node: el.Box({ paddingLeft: control.edge ? 0 : indent, children: [control.node] }), rows: control.rows }))
+        // Over the module's window the field is the pane's whole width, which is where the host wraps its text, the
+        // content being narrower by the track's columns.
+        return controls.map(control => {
+          const node = el.Box({ paddingLeft: control.edge ? 0 : indent, ...(control.edge && isOwn ? { width: columns, flexShrink: 0 } : {}), children: [control.node] })
+          return { node, rows: control.rows, stop: { keys: control.keys, fromEnd: 1, node } }
+        })
       }
       // The controls go right under the lines of the question they answer: its Blocks line, the first.
       const answeredEnd = answering === null ? -1 : askedDrawn.findIndex(line => line.look === 'label')
       if (answering !== null && answeredEnd >= 0) askedPieces.splice(answeredEnd + 1, 0, ...askedControls(answering))
       const section: Drawn[] = [
-        { node: el.Text({ bold: true, color: 'suggestion', children: title }), rows: rowsOf(title, width) },
+        { id: 'title', node: el.Text({ bold: true, color: 'suggestion', children: title }), rows: rowsOf(title, width) },
         // Beside the questions asked with `ask`, the line still counts the orchestrators waiting with none drawn.
-        ...((askedPieces.length === 0 && prose.length === 0) || waiting > 0 ? [{ node: el.Text({ children: says }), rows: rowsOf(says, width) }] : []),
+        ...((askedPieces.length === 0 && prose.length === 0) || waiting > 0 ? [{ id: 'says', node: el.Text({ children: says }), rows: rowsOf(says, width) }] : []),
         ...(askedPieces.length === 0 ? [] : [{
+          id: 'asked',
           node: el.Box({ flexDirection: 'column', children: askedPieces.map(piece => piece.node) }),
           rows: askedPieces.reduce((sum, piece) => sum + piece.rows, 0),
         }]),
-        ...prose.map(one => ({ node: proseBox(one, rich), rows: rowsOf(one.head, width) + rowsOf(takesRows(one.text), width - 2) })),
+        ...prose.map((one, n) => ({ id: `prose:${n}`, node: proseBox(one, rich), rows: rowsOf(one.head, width) + rowsOf(takesRows(one.text), width - 2) })),
         ...notices,
       ]
-      const heading: Drawn = { node: el.Text({ bold: true, children: WORDS.sessions }), rows: rowsOf(WORDS.sessions, width) }
-      if (isOwn) {
+      const heading: Drawn = { id: 'heading', node: el.Text({ bold: true, children: WORDS.sessions }), rows: rowsOf(WORDS.sessions, width) }
+      const piece = (one: Drawn, id: string): Piece => ({ id, form: String(one.rows), rows: one.rows, isOpen: one.isOpen ?? false, node: one.node, ...(one.stop ? { stop: one.stop } : {}) })
+      if (isOwn && !asking) {
         const ids = ['heading', ...(blocks.length === 0 ? ['none'] : blocks.map(row => row.key))]
-        const pieces: Piece[] = [heading, ...listed].map((one, n) => ({ id: ids[n]!, form: String(one.rows), rows: one.rows, isOpen: one.isOpen ?? false, node: one.node, ...(one.stop ? { stop: one.stop } : {}) }))
-        return framed(sessionsWindow.draw(el, pieces, scroll.bodyRows, width), true)
+        return framed(sessionsWindow.draw(el, [heading, ...listed].map((one, n) => piece(one, ids[n]!)), scroll.bodyRows, width), true)
       }
-      const flow: Drawn[] = [
-        ...(asking ? [{ node: el.Box({ flexDirection: 'column', children: section.map(piece => piece.node) }), rows: section.reduce((sum, piece) => sum + piece.rows, 0) }] : []),
-        ...(asking ? [] : [heading, ...listed]),
-      ]
-      // The body's window and the tree's height: a track on the right edge and the key line
-      // pinned to the window's top once the tree is taller, each drawn at the window's own rows
-      // (the offset), so both stay in view wherever it is. At the top, not the bottom: the host
-      // keeps the held picker in view by bringing it to the window's bottom edge, where a pinned
-      // line would cover it. While the « Other answer » field is drawn the track alone is left
-      // out: its right margin would take columns the field counts as its own (see ANSWER_ROWS).
-      const drawnKey = JSON.stringify([asking, answering?.id ?? null, pending, asked.map(entry => entry.id), blocks, [...fleet], prose, [...still], [...folds], failed.map(notice => notice.reason), delivering.map(entry => entry.delivery), pane.writing, [...pane.other], e.props?.isFocused ?? false, columns, scroll?.bodyRows ?? null, keyLine])
-      pane.drawn = drawnKey
-      const measured = pane.measure && pane.measure.drawn === drawnKey ? pane.measure.contentRows : null
-      const counted = width > 0 ? flow.reduce((sum, piece) => sum + piece.rows, 0) + pinnedRows.length : 0
-      const taller = scroll && width > 0 ? scrollTrack(scroll.offset, scroll.bodyRows, measured ?? counted) : null
-      const track = fieldDrawn ? null : taller
-      const pinned = taller !== null && pinnedRows.length > 0 ? pinnedRows : null
-      const overlays = taller === null || !scroll ? [] : [
-        ...(track === null ? [] : [trackBox(el, scroll.offset, track)]),
-        ...(pinned === null ? [] : [el.Box({
-          position: 'absolute', top: scroll.offset, left: 0, width, flexDirection: 'column',
-          children: pinned.map(row => el.Text({ dimColor: true, children: row.padEnd(width) })),
-        })]),
-      ]
+      // The key line, above the window, which is the rows it leaves.
+      const keys = keyLine === null ? [] : [el.Box({ flexDirection: 'column', flexShrink: 0, children: pinnedRows.map(row => el.Text({ dimColor: true, children: row })) })]
+      if (isOwn) {
+        // The question's lines are one piece, each control of its own, the ring brought to it by its key.
+        const asks: Drawn[] = []
+        let lines: Drawn[] = []
+        const closeLines = () => {
+          if (lines.length > 0) asks.push({ id: `asked:${asks.length}`, node: el.Box({ flexDirection: 'column', children: lines.map(line => line.node) }), rows: lines.reduce((sum, line) => sum + line.rows, 0) })
+          lines = []
+        }
+        for (const one of askedPieces) {
+          if (!one.stop) lines.push(one)
+          else {
+            closeLines()
+            asks.push({ ...one, id: `control:${one.stop.keys[0]}` })
+          }
+        }
+        closeLines()
+        const pieces = section.flatMap(one => one.id === 'asked' ? asks : [one]).map(one => piece(one, one.id!))
+        const windowed = questionsWindow.draw(el, pieces, Math.max(1, scroll.bodyRows - pinnedRows.length), width, fieldDrawn)
+        return framed(el.Box({ flexDirection: 'column', children: [...keys, windowed] }), true)
+      }
+      const flow = asking ? [el.Box({ flexDirection: 'column', children: section.map(one => one.node) })] : [heading, ...listed].map(one => one.node)
       return framed(el.Box({
         flexDirection: 'column',
-        ...(track !== null ? { paddingRight: TRACK_COLUMNS } : {}),
-        ...(pinned !== null ? { paddingTop: pinned.length } : {}),
-        children: [...flow.map(piece => piece.node), ...(pinned === null && keyLine !== null ? [el.Text({ dimColor: true, children: keyLine })] : []), ...overlays],
+        children: [...flow, ...(keyLine !== null ? [el.Text({ dimColor: true, children: keyLine })] : [])],
       }))
     } catch (err) {
       // A pane that fails to draw never blocks the render: the engine draws its own.
