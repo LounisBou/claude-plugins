@@ -3040,3 +3040,129 @@ test('sweep: a checkout the sweep adopted whose pull request is merged goes afte
   const late = await ws(w, 'sweep')
   assert.ok(!existsSync(hand), late.out + late.err)
 })
+
+/** A checkout the sweep adopts, on a branch whose pull request is merged, the clock 7 h on, and its place in the world. */
+function adoptedMerged(): { readonly w: World; readonly hand: string } {
+  const src = githubSource('proj')
+  const w = world()
+  const hand = join(dir, 'root', 'proj', 'hand')
+  g(src, 'clone', '-q', '-b', 'main', join(dir, 'proj.git'), hand)
+  g(hand, 'checkout', '-q', '-b', 'feat/hand')
+  writeFileSync(join(hand, 'hand.txt'), 'hand\n')
+  g(hand, 'add', '-A')
+  g(hand, 'commit', '-q', '-m', 'Hand')
+  g(hand, 'push', '-q', 'origin', 'feat/hand')
+  w.prs[join(dir, 'proj.git')] = ok(JSON.stringify([prOf(1, 'MERGED', 'feat/hand', g(hand, 'rev-parse', 'HEAD'))]))
+  registry(w, [], new Set())
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 7 * HOUR
+  return { w, hand }
+}
+
+test('sweep: the 6 h of a merged adopted checkout never override a keep', async () => {
+  const { w, hand } = adoptedMerged()
+  assert.equal((await ws(w, 'keep', hand)).code, 0)
+  const r = await ws(w, 'sweep')
+  assert.ok(existsSync(hand), r.out + r.err)
+  assert.ok(r.out.includes(`kept ${hand}: `), r.out)
+})
+
+test('sweep: the 6 h of a merged adopted checkout never override a worker within the resume window', async () => {
+  const { w, hand } = adoptedMerged()
+  spoke(hand, w.clock - 10 * 60_000)
+  const r = await ws(w, 'sweep')
+  assert.ok(existsSync(hand), r.out + r.err)
+  w.clock += 2 * HOUR
+  const later = await ws(w, 'sweep')
+  assert.ok(!existsSync(hand), later.out + later.err)
+})
+
+test('sweep: a worktree whose merged head the origin holds a commit past goes, and one whose head the origin does not hold stays', async () => {
+  const src = githubSource('proj')
+  const behind = worktreeAt(src, join(dir, 'wt', 'behind'), 'feat/behind', 'unpushed')
+  const apart = worktreeAt(src, join(dir, 'wt', 'apart'), 'feat/apart', 'unpushed')
+  // The origin's head of pull request 5 stands one commit past this worktree's; pull request 6's is another commit.
+  g(behind, 'commit', '-q', '--allow-empty', '-m', 'Past')
+  g(behind, 'push', '-q', 'origin', 'HEAD:refs/pull/5/head')
+  g(behind, 'reset', '-q', '--hard', 'HEAD~1')
+  g(src, 'worktree', 'add', '-q', '--detach', join(dir, 'wt', 'other'), 'main')
+  g(join(dir, 'wt', 'other'), 'commit', '-q', '--allow-empty', '-m', 'Other')
+  g(join(dir, 'wt', 'other'), 'push', '-q', 'origin', 'HEAD:refs/pull/6/head')
+  const w = worktreeWorld(src, [prOf(5, 'MERGED', 'feat/behind', '1'.repeat(40)), prOf(6, 'MERGED', 'feat/apart', '2'.repeat(40))])
+  const r = await ws(w, 'sweep')
+  assert.equal(r.code, 0, r.err)
+  assert.ok(r.out.includes(`deleted ${behind}\n`), r.out + r.err)
+  assert.ok(r.out.includes(`kept ${apart}: commits past merged pull request #6\n`) && existsSync(apart), r.out)
+})
+
+test('sweep: a worktree registered under the root is the checkouts\' own: the worktrees pass does not take it', async () => {
+  const src = githubSource('proj')
+  const w = worktreeWorld(src, [])
+  const pinned = await ws(w, 'pin', src, 'p', 'main')
+  assert.equal(pinned.code, 0, pinned.err)
+  const at = pinned.out.trim()
+  assert.ok(g(src, 'worktree', 'list').includes(at))
+  const r = await ws(w, 'sweep')
+  assert.equal(r.code, 0, r.err)
+  assert.ok(existsSync(at), r.out + r.err)
+  assert.ok(r.out.includes(`kept ${at}: no recorded pull request for this pin\n`), r.out)
+})
+
+/** The sweep's run of a worktree removal or prune, `before` called with the log as it stands just before git runs. */
+function beforeGit(w: World, verb: 'remove' | 'prune', before: (log: string) => void): void {
+  const inner = w.deps.run
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] === 'git' && argv[3] === 'worktree' && argv[4] === verb) {
+        const log = join(dir, 'state', 'sweep.log')
+        before(existsSync(log) ? readFileSync(log, 'utf8') : '')
+      }
+      return inner(argv, options)
+    },
+  }
+}
+
+test('sweep: the journal is written before git removes a worktree or prunes a record, and a journal that cannot be written removes neither', async () => {
+  const src = githubSource('proj')
+  const merged = worktreeAt(src, join(dir, 'wt', 'merged'), 'feat/merged')
+  const gone = worktreeAt(src, join(dir, 'wt', 'gone'), 'feat/gone')
+  rmSync(gone, { recursive: true, force: true })
+  const w = worktreeWorld(src, [prOf(1, 'MERGED', 'feat/merged', g(merged, 'rev-parse', 'HEAD'))])
+  mkdirSync(join(dir, 'state'), { recursive: true })
+  const target = join(dir, 'elsewhere.log')
+  writeFileSync(target, 'kept\n')
+  symlinkSync(target, join(dir, 'state', 'sweep.log'))
+  const refused = await ws(w, 'sweep')
+  assert.ok(existsSync(merged) && g(src, 'worktree', 'list').includes(gone), refused.out + refused.err)
+  assert.ok(refused.err.includes('sweep.log not written'), refused.err)
+  assert.equal(readFileSync(target, 'utf8'), 'kept\n')
+  rmSync(join(dir, 'state', 'sweep.log'))
+  const seen: string[] = []
+  beforeGit(w, 'remove', log => seen.push(log))
+  beforeGit(w, 'prune', log => seen.push(log))
+  const r = await ws(w, 'sweep')
+  assert.ok(!existsSync(merged) && !g(src, 'worktree', 'list').includes(gone), r.out + r.err)
+  assert.equal(seen.length, 2)
+  assert.ok(seen.some(l => l.includes(` removing ${merged}\n`)) && seen.some(l => l.includes(` removing worktree record ${gone} of ${src}\n`)), seen.join('|'))
+})
+
+test('sweep: git removes a worktree without force: a file written after the checks keeps it, said', async () => {
+  const src = githubSource('proj')
+  const merged = worktreeAt(src, join(dir, 'wt', 'merged'), 'feat/merged')
+  const w = worktreeWorld(src, [prOf(1, 'MERGED', 'feat/merged', g(merged, 'rev-parse', 'HEAD'))])
+  beforeGit(w, 'remove', () => writeFileSync(join(merged, 'late.txt'), 'late\n'))
+  const r = await ws(w, 'sweep')
+  assert.equal(r.code, 0, r.err)
+  assert.ok(existsSync(join(merged, 'late.txt')), r.out + r.err)
+  assert.ok(r.out.includes(`kept ${merged}: git worktree remove refused: `), r.out)
+})
+
+test('sweep: a worktree on staging, a long-lived branch of the GeoNative repositories, is never taken for a merge or for being on the default branch', async () => {
+  const src = githubSource('proj')
+  g(src, 'worktree', 'add', '-q', '-b', 'staging', join(dir, 'wt', 'staging'), 'main')
+  const w = worktreeWorld(src, [])
+  const r = await ws(w, 'sweep')
+  assert.ok(existsSync(join(dir, 'wt', 'staging')), r.out + r.err)
+  assert.ok(r.out.includes(`kept ${join(dir, 'wt', 'staging')}: on staging, a long-lived branch\n`), r.out)
+})

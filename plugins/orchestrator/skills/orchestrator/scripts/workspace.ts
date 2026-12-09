@@ -52,12 +52,14 @@
 //
 // Worktrees (`worktrees <repository>` units, first): for each repository one to three levels under ~/dev (ORCHESTRATOR_DEV_ROOT
 // gives another; none under a root of the caller's own), each worktree git registers outside the root, wherever it stands
-// (.claude/worktrees, a scratchpad, /private/tmp), goes by `git worktree remove`, never forced, once its branch's pull request is
+// (an agent's isolation directory, a scratchpad, /private/tmp), goes by `git worktree remove`, never forced, once its branch's pull request is
 // merged and the head is that pull request's, or the origin's refs/pull/<n>/head holds it, or its commits are all on the default
 // branch (a detached head, a branch with no pull request); and it is clean, untouched 6 h, with no process or session in it, not
 // locked, not under a live session's scratchpad, and no stash names its branch (the stash is the repository's: another branch's
-// holds the main checkout only). The main checkout never goes. A record whose directory is gone is pruned. A checkout the sweep adopted
-// goes after those 6 h, not 48, once its pull request is merged.
+// holds the main checkout only). The main checkout never goes. A record whose directory is gone is pruned. A checkout the sweep adopted, or
+// of a source named '.claude', goes after those 6 h, not 48, once its pull request is merged, unless it is marked kept, has a live
+// agent or its worker spoke within the resume window. A worktree leaves with its ignored files (a local environment file,
+// node_modules): git does not count them.
 //
 // Every removal a sweep makes is first written, one line, to `sweep.log` in the data root, so a sweep
 // killed at its deadline leaves its trace; a line that cannot be written removes nothing.
@@ -124,7 +126,7 @@ export const USAGE = 'usage: workspace.sh {create|pin|delete|keep|told|sweep|lis
 /** How long the process table is given to answer. */
 export const LSOF_MS = 20_000
 /** Branches a pull request of another fork shares by name: never swept on a name. */
-export const LONG_LIVED = ['main', 'master', 'develop', 'trunk'] as const
+export const LONG_LIVED = ['main', 'master', 'develop', 'trunk', 'staging'] as const
 
 export interface Deps {
   readonly io: Io
@@ -1528,8 +1530,7 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   const since = ctx.deps.now() - IDLE_MS
   const waits = basename(dirname(real)) === '.claude' ? 'a settings source' : entry.adopted === true ? 'adopted, made by no create or pin' : ''
   if (waits !== '' && !(born <= since && untouched(real, since) !== null)) {
-    // Not even 48 h for a pull request that is merged: the worktrees' 6 h.
-    if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS) !== null && (await decide(s, real)).reason.endsWith('MERGED')) return sweepOwned(s, real)
+    if (await mergedIdle(s, real, entry, born)) return sweepOwned(s, real)
     return keep(ctx, real, `${waits}: kept until untouched 48 h`)
   }
   // A pin whose clone is gone reads as no checkout at all and has no purpose left, its orchestrator
@@ -1570,6 +1571,20 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   // pull request's end take the checkout (the path above).
   if (entry.kept !== undefined) return keep(ctx, real, `kept since ${entry.kept} by close --keep-checkout: only delete ends it`)
   return sweepEnded(s, real, entry, orchestratorLives ? 'its worker gone past the resume window' : 'no live orchestrator or worker')
+}
+
+/**
+ * A checkout that waits 48 h goes after the worktrees' 6 h once its pull request is merged, unless it is marked kept,
+ * has a live agent, or its worker spoke within the resume window: the keep and the window hold it as they hold any other.
+ */
+async function mergedIdle(s: Sweep, real: string, entry: WorkspaceEntry, born: number): Promise<boolean> {
+  const ctx = s.ctx
+  if (entry.kept !== undefined || namedLive(ctx, entry.agent)) return false
+  const spoke = lastTurnIn(ctx.deps.env, encode(real), born)
+  if (spoke !== undefined && ctx.deps.now() - spoke < resumeWindowMs(ctx.deps.env)) return false
+  if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS) === null) return false
+  const verdict = await decide(s, real)
+  return verdict.delete && verdict.reason.endsWith('MERGED')
 }
 
 /**
