@@ -92,8 +92,8 @@ test('a delivery naming no pull request gets no PR comparison and no FALSE CLAIM
   expect(falseClaims({ ...unnamed, claimed: { pr: 647, head: 'abcdef0' } })).toEqual(['local head is not the pull request\'s'])
 })
 
-// Seen 2026-12-09 (row 853): Work: sweep real delivered claude-plugins#946 at fc148b4 from its checkout on the branch of
-// claude-plugins#947, stacked on it (head 4fcad0c, fc148b4 merged in, both pushed): the line said a FALSE CLAIM.
+// Seen 2026-12-09 (row 853): a worker delivered #946 at fc148b4 from its checkout on the branch of #947,
+// stacked on it (head 4fcad0c, fc148b4 merged in, both pushed): the line said a FALSE CLAIM.
 test('a local head that carries the named pull request\'s head, a stacked branch, is no false claim', () => {
   const stacked: DeliveryFacts = { dirty: 0, unpushed: 0, head: SHA, pr: { number: 12, head: OTHER, ci: 'green' }, claimed: { pr: 12, head: '9999999' }, carries: true }
   expect(falseClaims(stacked)).toEqual([])
