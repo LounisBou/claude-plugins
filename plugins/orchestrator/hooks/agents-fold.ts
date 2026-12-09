@@ -98,7 +98,7 @@ export async function foldOf($: Host<'env' | 'fs'>, key: string, name: string | 
 }
 
 /** The fold as drawn under its block, and the rows it takes: none of its lines wraps. */
-export function foldDrawn(el: UiElements, key: string, fold: Fold, redraw: () => void): { node: unknown; rows: number } {
+export function foldDrawn(el: UiElements, key: string, fold: Fold, redraw: () => void): { node: unknown; rows: number; head: unknown } {
   const cut = (children: unknown, style: object = {}) => el.Text({ ...style, wrap: 'truncate-end', children })
   const indented = (child: unknown) => el.Box({ paddingLeft: 2, children: [child] })
   const turn = () => {
@@ -127,6 +127,7 @@ export function foldDrawn(el: UiElements, key: string, fold: Fold, redraw: () =>
   ]
   return {
     node: el.Box({ paddingLeft: 2, flexDirection: 'column', children: [head, ...body] }),
+    head: el.Box({ paddingLeft: 2, children: [head] }),
     rows: 1 + (fold.open ? fold.lines.reduce((sum, line) => sum + (line.detail === null ? 1 : 2), 0) + (fold.more === null ? 0 : 1) : 0),
   }
 }
