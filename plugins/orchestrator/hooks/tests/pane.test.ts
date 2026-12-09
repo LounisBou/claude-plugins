@@ -779,7 +779,7 @@ test('over « Sessions » the module answers the wheel and the ring itself, read
 
 // The quiet after a move is for the moves' own draws: what a press or a change of the data asks to show is drawn at once,
 // whatever came just before it. A first version served the reading to them too: the workers' fold stayed shut under the
-// press, up to the pane's clock (review of claude-plugins#949).
+// press, up to the pane's clock.
 test('over « Sessions » a press and a change of the round are drawn at once inside the quiet after a move, a ring or a measure alone are not', async () => {
   const pane = fleet(Object.fromEntries('abcdef'.split('').map(key => [key, fleetRow(`Orch: ${key}`)])), { '901': 's-1' })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
