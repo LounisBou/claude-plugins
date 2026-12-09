@@ -2476,3 +2476,362 @@ test('sweep: a checkout that left the disk while the sweep removed it is said go
   assert.equal(lineOf(w, done), undefined, 'its line is closed')
   assert.deepEqual(archived().filter(x => x['path'] === done).map(x => x['end']), ['gone'])
 })
+
+/** A repository of a scratchpad whose origin is an https address and whose commit the remote is shown to hold. */
+function hosted(path: string, url = 'https://example.invalid/acme/work.git'): string {
+  repo(path)
+  g(path, 'remote', 'add', 'origin', url)
+  g(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  return path
+}
+
+test("sweep: a scratchpad that holds repositories goes when each one outside the dependencies is clean, stashless and on a hosted remote; else it stays, saying which repository holds what", async () => {
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: dir }], new Set([41]))
+  w.cwds = lsofOf('/elsewhere')
+  const names = ['s41', 'clean', 'deps', 'dirty', 'untracked', 'stash', 'unpushed', 'local', 'bare', 'filter', 'detached']
+  const at = (name: string): string => {
+    const dirOf = join(dir, 'host', 's', scratchName(name))
+    mkdirSync(join(dirOf, 'scratchpad'), { recursive: true })
+    return dirOf
+  }
+  const [mine, clean, deps, dirty, untracked, stash, unpushed, local, bareOne, filter, detached] = names.map(at) as [string, string, string, string, string, string, string, string, string, string, string]
+  hosted(join(clean, 'scratchpad', 'a'))
+  hosted(join(clean, 'scratchpad', 'b'), 'git@github.com:acme/work.git')
+  // Dependencies are no work: a dirty clone with no remote under node_modules, vendor and a yarn cache's .tmp is not read.
+  for (const sub of ['node_modules/x', 'vendor/acme/y', 'yarn-cache/v6/.tmp/z']) {
+    writeFileSync(join(repo(join(deps, 'scratchpad', sub)), 'README.md'), 'changed\n')
+  }
+  writeFileSync(join(hosted(join(dirty, 'scratchpad', 'r')), 'README.md'), 'changed\n')
+  writeFileSync(join(hosted(join(untracked, 'scratchpad', 'r')), 'new.txt'), 'new\n')
+  const stashed = hosted(join(stash, 'scratchpad', 'r'))
+  writeFileSync(join(stashed, 'README.md'), 'changed\n')
+  g(stashed, 'stash', 'push', '-q')
+  g(hosted(join(unpushed, 'scratchpad', 'r')), 'commit', '-q', '--allow-empty', '-m', 'Two')
+  // A remote that is a path, even a bare repository holding the commit, is no hosted remote.
+  const origin = pushed('mirror')
+  g(origin, 'clone', '-q', join(dir, 'mirror.git'), join(local, 'scratchpad', 'r'))
+  execFileSync('git', ['init', '-q', '--bare', join(bareOne, 'scratchpad', 'w.git')])
+  g(join(bareOne, 'scratchpad', 'w.git'), 'remote', 'add', 'origin', 'https://example.invalid/acme/w.git')
+  g(origin, 'push', '-q', join(bareOne, 'scratchpad', 'w.git'), 'main')
+  const trap = hosted(join(filter, 'scratchpad', 'r'))
+  const marker = join(dir, 'filter-ran')
+  g(trap, 'config', 'filter.probe.clean', `touch ${marker}; cat`)
+  writeFileSync(join(trap, '.gitattributes'), '*.md filter=probe\n')
+  const head = hosted(join(detached, 'scratchpad', 'r'))
+  g(head, 'checkout', '-q', '--detach')
+  g(head, 'commit', '-q', '--allow-empty', '-m', 'Loose')
+  // Clean, pushed repositories whose configuration still names a command or a file for git to take: none is read further.
+  const named = [['alias.st', 'status'], ['core.fsmonitor', 'true'], ['core.hooksPath', '/hooks'], ['include.path', '/elsewhere.cfg']].map(([key = '', value = ''], k) => {
+    const dirOf = at(`named${k}`)
+    g(hosted(join(dirOf, 'scratchpad', 'r')), 'config', key, value)
+    return [dirOf, key.toLowerCase()] as const
+  })
+  w.clock += 7 * HOUR
+  const dry = await bare(w, 'sweep', '--dry-run')
+  assert.ok(dry.out.includes(`would delete ${clean}: no live session, untouched 6 h, its 2 repositories clean and on an ssh or https remote\n`), dry.out + dry.err)
+  assert.ok(dry.out.includes(`would delete ${deps}: `), dry.out)
+  const r = await bare(w, 'sweep')
+  const said = (dirOf: string, why: string): void => assert.ok(r.out.includes(`kept ${dirOf}: it holds a git repository: ${join(dirOf, 'scratchpad')}`) && r.out.includes(`: ${why}\n`), `${dirOf}: ${why}\n${r.out}${r.err}`)
+  assert.deepEqual([clean, deps, mine].map(p => existsSync(p)), [false, false, true], r.out + r.err)
+  assert.deepEqual([dirty, untracked, stash, unpushed, local, bareOne, filter, detached].map(p => existsSync(p)), [true, true, true, true, true, true, true, true], r.out)
+  said(dirty, 'it has uncommitted or untracked files')
+  said(untracked, 'it has uncommitted or untracked files')
+  said(stash, 'it has a stash')
+  said(unpushed, 'it has a commit on no ssh or https remote')
+  said(local, 'it has no ssh or https remote')
+  said(bareOne, 'it has a commit on no ssh or https remote')
+  said(filter, 'its configuration names filter.probe.clean, which git would run or load')
+  said(detached, 'it has a commit on no ssh or https remote')
+  for (const [dirOf, key] of named) {
+    assert.ok(existsSync(dirOf), r.out)
+    said(dirOf, `its configuration names ${key}, which git would run or load`)
+  }
+  assert.ok(!existsSync(marker), 'a repository that names a filter is not given to git status')
+  assert.ok(!existsSync(join(dir, 'state', 'sweep.repos')), 'the progress is dropped once the scratchpad is decided')
+})
+
+/** Three repositories of a scratchpad, each read costing 6 s of the sweep's clock: more than a deadline of 10 s allows in a stop. */
+function manyRepos(w: World): { readonly many: string; readonly read: string[] } {
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: dir }], new Set([41]))
+  w.cwds = lsofOf('/elsewhere')
+  const live = join(dir, 'host', 's', scratchName('s41'))
+  mkdirSync(join(live, 'scratchpad'), { recursive: true })
+  const many = join(dir, 'host', 's', scratchName('many'))
+  for (const n of ['a', 'b', 'c']) hosted(join(many, 'scratchpad', n))
+  const read: string[] = []
+  const real = w.deps.run
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] === 'git' && argv.includes('config') && argv.includes('--list')) {
+        read.push(argv[2] ?? '')
+        w.clock += 6_000
+      }
+      return real(argv, options)
+    },
+  }
+  w.clock += 7 * HOUR
+  return { many, read }
+}
+
+test('sweep: a scratchpad of many repositories is read across stops, each repository once, and goes at the stop that ends the reading', async () => {
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
+  const { many, read } = manyRepos(w)
+  const progress = join(dir, 'state', 'sweep.repos')
+  await bare(w, 'sweep', '--deadline', '10')
+  assert.deepEqual(read, [join(many, 'scratchpad', 'a'), join(many, 'scratchpad', 'b')], 'the third waits for the next stop')
+  assert.ok(existsSync(many))
+  assert.equal(readFileSync(progress, 'utf8'), `${many}\t${readFileSync(progress, 'utf8').split('\t')[1]?.split('\n')[0] ?? ''}\n${join(many, 'scratchpad', 'a')}\n${join(many, 'scratchpad', 'b')}\n`)
+  const [, tries = ''] = readFileSync(join(dir, 'state', 'sweep.at'), 'utf8').split('\n')
+  assert.equal(tries, `0 scratchpads ${many}`, 'a stop that kept its progress is no try lost')
+  const r = await bare(w, 'sweep', '--deadline', '10')
+  assert.deepEqual(read.slice(2), [join(many, 'scratchpad', 'c')], r.out + r.err)
+  assert.ok(!existsSync(many) && !existsSync(progress), r.out + r.err)
+})
+
+test('sweep: what an earlier stop found clean is read again once something was written in the scratchpad since', async () => {
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
+  const { many, read } = manyRepos(w)
+  await bare(w, 'sweep', '--deadline', '10')
+  assert.equal(read.length, 2)
+  // A file written in one of the repositories after the first stop began.
+  const edited = join(many, 'scratchpad', 'a', 'README.md')
+  writeFileSync(edited, 'changed\n')
+  for (const p of [edited, join(many, 'scratchpad', 'a')]) touched(p, w.clock)
+  const r = await bare(w, 'sweep', '--deadline', '10')
+  assert.ok(existsSync(many) && read.length === 2, `no repository is read while the scratchpad is touched\n${r.out}${r.err}`)
+  assert.ok(!existsSync(join(dir, 'state', 'sweep.repos')), 'the progress of a touched scratchpad is dropped')
+})
+
+/** The scratch directory of the session `name`, with its `scratchpad` made. */
+function padOf(name: string): string {
+  const dirOf = join(dir, 'host', 's', scratchName(name))
+  mkdirSync(join(dirOf, 'scratchpad'), { recursive: true })
+  return dirOf
+}
+
+/** A world with a live session `s41` and a sweep six hours on: what any scratchpad made before holds as old. */
+function sweepWorld(): World {
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
+  registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: dir }], new Set([41]))
+  w.cwds = lsofOf('/elsewhere')
+  padOf('s41')
+  w.clock += 7 * HOUR
+  return w
+}
+
+/** The line a sweep says of a scratchpad it kept for one of its repositories. */
+const keptFor = (out: string, dirOf: string, why: string): boolean => {
+  const line = out.split('\n').find(l => l.startsWith(`kept ${dirOf}: it holds a git repository: ${join(dirOf, 'scratchpad')}`)) ?? ''
+  return line.endsWith(`: ${why}`) || line.includes(`: ${why}: `)
+}
+
+test('sweep: a repository whose commits or remote are not all on an ssh or https remote keeps its scratchpad; one that is goes', async () => {
+  const w = sweepWorld()
+  const NO_REMOTE = 'it has no ssh or https remote'
+  const UNPUSHED = 'it has a commit on no ssh or https remote'
+  const loose = (r: string): void => {
+    g(r, 'checkout', '-q', '--detach')
+    g(r, 'commit', '-q', '--allow-empty', '-m', 'Loose')
+  }
+  const cases: readonly (readonly [string, (r: string, name: string) => void, string])[] = [
+    // A commit reachable from no branch: a tag, a ref of another namespace, a linked worktree's detached HEAD.
+    ['tag', r => { loose(r); g(r, 'tag', 'keep'); g(r, 'checkout', '-q', 'main') }, UNPUSHED],
+    ['custom ref', r => { loose(r); g(r, 'update-ref', 'refs/keep/x', 'HEAD'); g(r, 'checkout', '-q', 'main') }, UNPUSHED],
+    ['worktree', (r, name) => {
+      const wt = join(dir, `wt-${name}`)
+      g(r, 'worktree', 'add', '-q', '--detach', wt)
+      g(wt, 'commit', '-q', '--allow-empty', '-m', 'Loose')
+    }, UNPUSHED],
+    // A remote that is no ssh or https address of a host, in any way it can be written.
+    ['file url', r => g(r, 'remote', 'set-url', 'origin', 'file:///acme/work.git'), NO_REMOTE],
+    ['git url', r => g(r, 'remote', 'set-url', 'origin', 'git://example.invalid/acme/work.git'), NO_REMOTE],
+    ['two urls, one a path', r => g(r, 'config', '--add', 'remote.origin.url', '/acme/work.git'), NO_REMOTE],
+    ['pushurl a path', r => g(r, 'config', 'remote.origin.pushurl', '/acme/work.git'), NO_REMOTE],
+    ['glob remote name', r => { g(r, 'remote', 'rename', 'origin', 'x'); g(r, 'config', '--rename-section', 'remote.x', 'remote.or*') }, NO_REMOTE],
+    // A repository git cannot read: the configuration, the status, the commits.
+    ['unreadable', r => { rmSync(join(r, '.git'), { recursive: true }); writeFileSync(join(r, '.git'), 'junk\n') }, 'git cannot read it'],
+    ['index corrupt', r => writeFileSync(join(r, '.git', 'index'), 'junk\n'), 'git cannot read it'],
+    ['ghost ref', r => writeFileSync(join(r, '.git', 'refs', 'heads', 'ghost'), `${'1'.repeat(40)}\n`), 'git cannot read it'],
+  ]
+  const kept = cases.map(([name, set, why]) => {
+    const dirOf = padOf(`case ${name}`)
+    set(hosted(join(dirOf, 'scratchpad', 'r')), name)
+    return [name, dirOf, why] as const
+  })
+  // Goes: ssh, ssh:// and https remotes together, and a repository with no commit yet.
+  const multi = padOf('multi')
+  g(hosted(join(multi, 'scratchpad', 'r'), 'ssh://git@example.invalid/acme/work.git'), 'config', '--add', 'remote.origin.url', 'https://example.invalid/acme/work.git')
+  const unborn = padOf('unborn')
+  mkdirSync(join(unborn, 'scratchpad', 'r'))
+  g(join(unborn, 'scratchpad', 'r'), 'init', '-q', '-b', 'main')
+  g(join(unborn, 'scratchpad', 'r'), 'remote', 'add', 'origin', 'https://example.invalid/acme/work.git')
+  const r = await bare(w, 'sweep')
+  assert.deepEqual([multi, unborn].map(p => existsSync(p)), [false, false], r.out + r.err)
+  for (const [name, dirOf, why] of kept) {
+    assert.ok(existsSync(dirOf), `${name} stays\n${r.out}`)
+    assert.ok(keptFor(r.out, dirOf, why), `${name}: ${why}\n${r.out}`)
+  }
+})
+
+/** A clean repository whose HEAD is on a hosted remote, with `.gitattributes` committed to send `*.md` to the filter `probe`, and its tracked README's stat changed, so that a status has to run the filter to know it unchanged. */
+function filtered(path: string): string {
+  repo(path)
+  writeFileSync(join(path, '.gitattributes'), '*.md filter=probe\n')
+  g(path, 'add', '-A')
+  g(path, 'commit', '-q', '-m', 'Attributes')
+  g(path, 'remote', 'add', 'origin', 'https://example.invalid/acme/work.git')
+  g(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const old = new Date(Date.now() - 3 * HOUR)
+  utimesSync(join(path, 'README.md'), old, old)
+  return path
+}
+
+test('sweep: no setting of a repository that names a command lets git run it, whatever the setting: a marker file stays absent', async () => {
+  const w = sweepWorld()
+  const marks: string[] = []
+  const script = (name: string): string => {
+    const mark = join(dir, `ran-${name}`)
+    marks.push(mark)
+    const path = join(dir, `${name}.sh`)
+    writeFileSync(path, `#!/bin/sh\ntouch ${mark}\n`)
+    chmodSync(path, 0o755)
+    return path
+  }
+  const hooks = join(dir, 'hooks')
+  mkdirSync(hooks)
+  const included = join(dir, 'included.cfg')
+  writeFileSync(included, `[filter "probe"]\n\tclean = ${script('include')}\n`)
+  const cases: readonly (readonly [string, string, string])[] = [
+    ['filter.probe.clean', `${script('filter')}`, 'filter.probe.clean'],
+    ['filter.probe.smudge', `${script('smudge')}`, 'filter.probe.smudge'],
+    ['alias.status', `!${script('alias')}`, 'alias.status'],
+    ['diff.probe.textconv', script('diff'), 'diff.probe.textconv'],
+    ['core.fsmonitor', script('monitor'), 'core.fsmonitor'],
+    ['core.hookspath', hooks, 'core.hookspath'],
+    ['include.path', included, 'include.path'],
+    ['includeif.gitdir:/.path', included, 'includeif.gitdir:/.path'],
+  ]
+  writeFileSync(join(hooks, 'post-index-change'), `#!/bin/sh\ntouch ${join(dir, 'ran-hook')}\n`)
+  chmodSync(join(hooks, 'post-index-change'), 0o755)
+  marks.push(join(dir, 'ran-hook'))
+  const named = cases.map(([key, value, shown], k) => {
+    const dirOf = padOf(`named ${k}`)
+    g(filtered(join(dirOf, 'scratchpad', 'r')), 'config', key, value)
+    return [dirOf, shown] as const
+  })
+  const r = await bare(w, 'sweep')
+  assert.deepEqual(marks.filter(m => existsSync(m)), [], 'no command of a repository ran')
+  for (const [dirOf, key] of named) {
+    assert.ok(existsSync(dirOf), r.out)
+    assert.ok(keptFor(r.out, dirOf, `its configuration names ${key}, which git would run or load`), `${key}\n${r.out}`)
+  }
+})
+
+test("sweep: the sweep's git reads no global configuration: a filter named there is not run, and does not keep a clean repository", async () => {
+  const w = sweepWorld()
+  const mark = join(dir, 'ran-global')
+  const global = join(dir, 'global.cfg')
+  writeFileSync(global, `[filter "probe"]\n\tclean = touch ${mark}; cat\n`)
+  const clean = padOf('global')
+  filtered(join(clean, 'scratchpad', 'r'))
+  const before = process.env['GIT_CONFIG_GLOBAL']
+  process.env['GIT_CONFIG_GLOBAL'] = global
+  try {
+    const r = await bare(w, 'sweep')
+    assert.ok(!existsSync(clean), r.out + r.err)
+    assert.ok(!existsSync(mark), 'the global filter did not run')
+  } finally {
+    if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL']
+    else process.env['GIT_CONFIG_GLOBAL'] = before
+  }
+})
+
+test("sweep: a submodule's own filter is never run by the read of its parent: the parent stays, and the marker is absent", async () => {
+  const w = sweepWorld()
+  const mark = join(dir, 'ran-submodule')
+  const filterIn = (r: string): void => {
+    g(r, 'config', 'filter.probe.clean', `touch ${mark}; cat`)
+  }
+  // A registered submodule: its configuration lives in the parent's `.git/modules`.
+  const source = repo(join(dir, 'sub-source'))
+  writeFileSync(join(source, '.gitattributes'), '*.md filter=probe\n')
+  g(source, 'add', '-A')
+  g(source, 'commit', '-q', '-m', 'Attributes')
+  const registered = padOf('registered')
+  const parent = repo(join(registered, 'scratchpad', 'r'))
+  execFileSync('git', ['-C', parent, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'sub'])
+  g(parent, 'commit', '-q', '-m', 'Sub')
+  filterIn(join(parent, 'sub'))
+  g(parent, 'remote', 'add', 'origin', 'https://example.invalid/acme/work.git')
+  g(parent, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const old = new Date(Date.now() - 3 * HOUR)
+  utimesSync(join(parent, 'sub', 'README.md'), old, old)
+  // A repository nested in another and added to it as a gitlink, with no `.gitmodules`.
+  const nested = padOf('nested')
+  const outer = join(nested, 'scratchpad', 'r')
+  repo(outer)
+  const inner = filtered(join(outer, 'inner'))
+  filterIn(inner)
+  g(outer, 'add', 'inner')
+  g(outer, 'commit', '-q', '-m', 'Gitlink')
+  // Active as a submodule by the configuration alone: a status that enters submodules would enter it.
+  g(outer, 'config', 'submodule.active', '.')
+  g(outer, 'remote', 'add', 'origin', 'https://example.invalid/acme/work.git')
+  g(outer, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const r = await bare(w, 'sweep')
+  assert.ok(existsSync(registered) && existsSync(nested), r.out + r.err)
+  assert.ok(keptFor(r.out, registered, 'it has a submodule'), r.out)
+  assert.ok(keptFor(r.out, nested, 'its configuration names filter.probe.clean, which git would run or load'), r.out)
+  assert.ok(!existsSync(mark), 'the submodule filter did not run')
+})
+
+test('sweep: a dry run keeps no progress of its reading', async () => {
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
+  const { many, read } = manyRepos(w)
+  const r = await bare(w, 'sweep', '--dry-run', '--deadline', '10')
+  assert.equal(read.length, 2, r.out + r.err)
+  assert.ok(existsSync(many))
+  assert.ok(!existsSync(join(dir, 'state', 'sweep.repos')), 'a dry run writes no progress')
+})
+
+test('sweep: a stop that reached a scratchpad with no time to read any repository of it counts as a try, and keeps nothing', async () => {
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: join(dir, 'trials') })
+  const { many, read } = manyRepos(w)
+  const real = w.deps.run
+  // The table of open files costs the stop 20 s of the clock, before the first repository.
+  w.deps = { ...w.deps, run: (argv, options) => { if (argv[0] === 'lsof' && !argv.includes('-d')) w.clock += 20_000; return real(argv, options) } }
+  const r = await bare(w, 'sweep', '--deadline', '10')
+  assert.deepEqual(read, [], r.out + r.err)
+  assert.ok(existsSync(many))
+  const [, tries = ''] = readFileSync(join(dir, 'state', 'sweep.at'), 'utf8').split('\n')
+  assert.equal(tries, `1 scratchpads ${many}`, 'a stop that read nothing is a try')
+})
+
+test('sweep: a git the deadline killed says nothing of its repository: the repository read before it is kept as progress, the scratchpad stays', async () => {
+  const w = sweepWorld()
+  const many = padOf('many')
+  for (const n of ['a', 'b', 'c']) hosted(join(many, 'scratchpad', n))
+  const real = w.deps.run
+  let listings = 0
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      if (argv[0] === 'git' && argv.includes('--list')) listings += 1
+      // The second repository's listing outlasts the deadline of 1 s, which kills the git after it.
+      if (listings === 2 && argv.includes('--list')) await new Promise(resolve => setTimeout(resolve, 1_300))
+      return real(argv, options)
+    },
+  }
+  const r = await bare(w, 'sweep', '--deadline', '1')
+  assert.ok(existsSync(many), r.out + r.err)
+  assert.ok(r.err.includes('deadline of 1s spent'), r.err)
+  assert.ok(!r.out.includes('git cannot read it'), r.out)
+  assert.equal(readFileSync(join(dir, 'state', 'sweep.repos'), 'utf8').split('\n').slice(1, -1).join(','), join(many, 'scratchpad', 'a'))
+  const [, tries = ''] = readFileSync(join(dir, 'state', 'sweep.at'), 'utf8').split('\n')
+  assert.equal(tries, `0 scratchpads ${many}`, 'a stop that kept its progress is no try lost')
+})
