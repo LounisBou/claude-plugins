@@ -2386,6 +2386,37 @@ test('sweep: a trial sandbox no process holds and nothing wrote in for 24 h goes
   assert.ok(existsSync(join(area, 'orchestrator-Busy01')) && blind.out.includes('the process table cannot be read'), blind.out)
 })
 
+test('sweep: a data root reached through a link journals and removes; a link on sweep.log itself still refuses', async () => {
+  const area = join(dir, 'trials')
+  const sandbox = (name: string): string => {
+    const at = join(area, name)
+    mkdirSync(join(at, 'work'), { recursive: true })
+    writeFileSync(join(at, 'work', 'f'), name)
+    return at
+  }
+  const [first, second] = ['orchestrator-Link01', 'orchestrator-Link02'].map(sandbox) as [string, string]
+  mkdirSync(join(dir, 'root'), { recursive: true })
+  mkdirSync(join(dir, 'real-state'), { recursive: true })
+  symlinkSync(join(dir, 'real-state'), join(dir, 'linked-state'))
+  const w = world({ ORCHESTRATOR_TRIAL_TMP: area, ORCHESTRATOR_STATE_DIR: join(dir, 'linked-state') })
+  registry(w, [], new Set())
+  w.clock += 49 * HOUR
+  const r = await bare(w, 'sweep')
+  assert.ok(!existsSync(first) && !existsSync(second), r.out + r.err)
+  assert.ok(readFileSync(join(dir, 'real-state', 'sweep.log'), 'utf8').includes(`removing ${first}\n`))
+  // A link on the log file itself is refused, said, and nothing is removed.
+  const [third] = ['orchestrator-Link03'].map(sandbox) as [string]
+  const target = join(dir, 'elsewhere.log')
+  writeFileSync(target, 'kept\n')
+  rmSync(join(dir, 'real-state', 'sweep.log'))
+  symlinkSync(target, join(dir, 'real-state', 'sweep.log'))
+  w.clock += 49 * HOUR
+  const refused = await bare(w, 'sweep')
+  assert.ok(existsSync(third), refused.out + refused.err)
+  assert.ok(refused.err.includes('sweep.log not written'), refused.err)
+  assert.equal(readFileSync(target, 'utf8'), 'kept\n')
+})
+
 test('sweep: given a workspaces root alone, no trial sandbox is taken; the area is the machine’s otherwise', () => {
   assert.equal(trialArea({}), '/private/tmp')
   assert.equal(trialArea({ ORCHESTRATOR_WORKSPACES: '/sandbox' }), undefined)

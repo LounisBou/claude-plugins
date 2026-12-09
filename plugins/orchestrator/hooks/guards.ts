@@ -864,8 +864,14 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     }
     // A checkout whose orchestrator and agent are gone and that cannot go: said once, when its
     // reason is first written on its ledger line.
+    let journalSaid = false
     for (const line of String(outcome.stderr ?? '').split('\n')) {
       if (line.startsWith('workspace: ledger: ')) await logLine($, 'guards', `stop gate: sweep ${line.slice('workspace: '.length)}`)
+      // The journal's refusal, the reason a sweep removes nothing: said once, not once per removal it stopped.
+      if (line.startsWith('workspace: sweep: ') && line.includes(' not written') && !journalSaid) {
+        journalSaid = true
+        await logLine($, 'guards', `stop gate: ${line.slice('workspace: '.length)}`)
+      }
       const [, owner, path, reason] = /^workspace: tell ([A-Za-z0-9-]+)\t([^\t]+)\t(.+)$/.exec(line) ?? []
       if (owner !== undefined && path !== undefined) await tellOfWork($, root, owner, path, `[module] workspace sweep: ${path} stays, the sweep never removes it: ${reason}`)
     }

@@ -1807,6 +1807,15 @@ test('a due sweep logs what it pushed and the reason a checkout stays when first
   expect(fx.written.some(l => l.includes('kept') || l.includes('other'))).toBe(false)
 })
 
+test('a sweep whose journal cannot be written says why in the log, once, whatever the removals it stopped', async () => {
+  const { handlers } = mounted()
+  const refusal = (what: string): string => `workspace: sweep: /d/sweep.log not written, ${what} is not removed: /d is a link: refused\n`
+  const fx = fakeDollar({ stampMtimeMs: OLD_STAMP, sweep: { exitCode: 0, stdout: '', stderr: refusal('/w/a') + refusal('/w/b') } })
+  await stop(handlers['classic.Stop'], fx.dollar, stopEvent(PASSING))
+  expect(fx.written.filter(l => l.includes('sweep: /d/sweep.log not written, /w/a is not removed: /d is a link: refused'))).toHaveLength(1)
+  expect(fx.written.some(l => l.includes('/w/b'))).toBe(false)
+})
+
 test('work a sweep keeps is added to its orchestrator’s next prompt, and the checkout marked told only once the line is there', async () => {
   const news = `${HOME}/.claude/claude-orchestrator/store/news/sessions/sid-7`
   const told = `bash ${WORKSPACE} told /tmp/h/work/repo/y`
