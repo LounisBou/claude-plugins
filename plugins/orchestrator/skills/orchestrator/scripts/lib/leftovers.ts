@@ -15,6 +15,9 @@ import { readText } from '../../../../core/store.ts'
  */
 export const SCRATCH_IDLE_MS = 6 * 60 * 60 * 1000
 
+/** How long a worktree stays unwritten before the sweep takes it, its pull request merged: the scratchpad's own wait. */
+export const WORKTREE_IDLE_MS = SCRATCH_IDLE_MS
+
 /** How long a checkout, an agent's image or the build cache stays unused before it goes. */
 export const IDLE_MS = 48 * 60 * 60 * 1000
 
@@ -47,6 +50,15 @@ export function stores(env: Env, uid: number, tmp = `/private/tmp/claude-${uid}`
  */
 export function trialArea(env: Env): string | undefined {
   return setting(env, 'ORCHESTRATOR_TRIAL_TMP') ?? (setting(env, 'ORCHESTRATOR_WORKSPACES') === undefined ? '/private/tmp' : undefined)
+}
+
+/**
+ * The directory whose repositories' worktrees the sweep reads, `~/dev`: not under a workspaces root of
+ * the caller's own, unless ORCHESTRATOR_DEV_ROOT gives it too.
+ */
+export function devArea(env: Env): string | undefined {
+  const home = setting(env, 'HOME')
+  return setting(env, 'ORCHESTRATOR_DEV_ROOT') ?? (setting(env, 'ORCHESTRATOR_WORKSPACES') === undefined && home !== undefined && home !== '' ? `${home}/dev` : undefined)
 }
 
 /**

@@ -50,6 +50,17 @@
 // the trial scripts make them (ORCHESTRATOR_TRIAL_TMP names another area), goes once nothing in it was written
 // for 24 h and no live process has a file open in it, its working directory included; one `lsof` serves them all.
 //
+// Worktrees (`worktrees <repository>` units, first): for each repository one to three levels under ~/dev (ORCHESTRATOR_DEV_ROOT
+// gives another; none under a root of the caller's own), each worktree git registers outside the root, wherever it stands
+// (an agent's isolation directory, a scratchpad, /private/tmp), goes by `git worktree remove`, never forced, once its branch's pull request is
+// merged and the head is that pull request's, or the origin's refs/pull/<n>/head holds it, or its commits are all on the default
+// branch (a detached head, a branch with no pull request); and it is clean, untouched 6 h, with no process or session in it, not
+// locked, not under a live session's scratchpad, and no stash names its branch (the stash is the repository's: another branch's
+// holds the main checkout only). The main checkout never goes. A record whose directory is gone is pruned. A checkout the sweep adopted, or
+// of a source named '.claude', goes after those 6 h, not 48, once its pull request is merged, unless it is marked kept, has a live
+// agent or its worker spoke within the resume window. A worktree leaves with its ignored files (a local environment file,
+// node_modules): git does not count them.
+//
 // Every removal a sweep makes is first written, one line, to `sweep.log` in the data root, so a sweep
 // killed at its deadline leaves its trace; a line that cannot be written removes nothing.
 //
@@ -102,8 +113,8 @@ import { orchestratorRoots } from '../../../core/roots.ts'
 import { readText, update, writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
 import type { FactsRun } from '../../../hooks/relay.ts'
-import { PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
-import { AGENT_IMAGE, configDirs, IDLE_MS, isDependency, liveScratch, readRepoConfig, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched } from './lib/leftovers.ts'
+import { inPullHead, PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
+import { AGENT_IMAGE, configDirs, devArea, IDLE_MS, isDependency, liveScratch, readRepoConfig, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched, WORKTREE_IDLE_MS } from './lib/leftovers.ts'
 import { isEntry, openLog, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
@@ -115,7 +126,7 @@ export const USAGE = 'usage: workspace.sh {create|pin|delete|keep|told|sweep|lis
 /** How long the process table is given to answer. */
 export const LSOF_MS = 20_000
 /** Branches a pull request of another fork shares by name: never swept on a name. */
-export const LONG_LIVED = ['main', 'master', 'develop', 'trunk'] as const
+export const LONG_LIVED = ['main', 'master', 'develop', 'trunk', 'staging'] as const
 
 export interface Deps {
   readonly io: Io
@@ -143,6 +154,8 @@ interface Context {
   readonly docker: string | undefined
   /** The area whose trial sandboxes the sweep takes, when it takes them. */
   readonly trials?: string | undefined
+  /** The directory whose repositories' worktrees the sweep reads, when it does. */
+  readonly dev?: string | undefined
   /** A sweep's journal, written before each removal; false when it cannot be, and nothing is then removed. */
   readonly journal?: (what: string) => boolean
   /** Aborted at a sweep's deadline: every command a sweep runs is cancelled then. */
@@ -1517,6 +1530,7 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   const since = ctx.deps.now() - IDLE_MS
   const waits = basename(dirname(real)) === '.claude' ? 'a settings source' : entry.adopted === true ? 'adopted, made by no create or pin' : ''
   if (waits !== '' && !(born <= since && untouched(real, since) !== null)) {
+    if (await mergedIdle(s, real, entry, born)) return sweepOwned(s, real)
     return keep(ctx, real, `${waits}: kept until untouched 48 h`)
   }
   // A pin whose clone is gone reads as no checkout at all and has no purpose left, its orchestrator
@@ -1557,6 +1571,20 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   // pull request's end take the checkout (the path above).
   if (entry.kept !== undefined) return keep(ctx, real, `kept since ${entry.kept} by close --keep-checkout: only delete ends it`)
   return sweepEnded(s, real, entry, orchestratorLives ? 'its worker gone past the resume window' : 'no live orchestrator or worker')
+}
+
+/**
+ * A checkout that waits 48 h goes after the worktrees' 6 h once its pull request is merged, unless it is marked kept,
+ * has a live agent, or its worker spoke within the resume window: the keep and the window hold it as they hold any other.
+ */
+async function mergedIdle(s: Sweep, real: string, entry: WorkspaceEntry, born: number): Promise<boolean> {
+  const ctx = s.ctx
+  if (entry.kept !== undefined || namedLive(ctx, entry.agent)) return false
+  const spoke = lastTurnIn(ctx.deps.env, encode(real), born)
+  if (spoke !== undefined && ctx.deps.now() - spoke < resumeWindowMs(ctx.deps.env)) return false
+  if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS) === null) return false
+  const verdict = await decide(s, real)
+  return verdict.delete && verdict.reason.endsWith('MERGED')
 }
 
 /**
@@ -1633,6 +1661,162 @@ async function sweepIdle(s: Sweep, real: string, entry: WorkspaceEntry): Promise
   return true
 }
 
+// --- worktrees: those git registers for a repository, wherever they stand -----------------------
+
+/** One worktree of a repository, as `git worktree list --porcelain` says it. */
+interface Registered {
+  readonly path: string
+  /** The branch checked out; undefined on a detached head. */
+  readonly branch: string | undefined
+  readonly prunable: boolean
+  readonly locked: boolean
+}
+
+/** The repositories whose worktrees are read: a `.git` directory one to three levels under the dev directory, never through a link. */
+function repoDirs(top: string): string[] {
+  const found: string[] = []
+  let level = [realOf(top)]
+  for (let depth = 1; depth <= 3; depth++) {
+    level = level.flatMap(d => subdirs(d).filter(c => !isSymlink(c) && basename(c) !== 'node_modules'))
+    found.push(...level.filter(c => isDir(join(c, '.git'))))
+  }
+  return found.sort()
+}
+
+/** A repository's worktrees but its own; undefined when git cannot say. */
+async function registered(ctx: Context, repo: string): Promise<readonly Registered[] | undefined> {
+  const r = await gitRead(ctx, repo, ['worktree', 'list', '--porcelain'])
+  if (r.status !== 0) return undefined
+  return r.stdout.split('\n\n').slice(1).flatMap(b => {
+    const path = /^worktree (.+)$/m.exec(b)?.[1]
+    return path === undefined ? [] : [{ path, branch: /^branch refs\/heads\/(.+)$/m.exec(b)?.[1], prunable: /^prunable/m.test(b), locked: /^locked/m.test(b) }]
+  })
+}
+
+/** One unit per repository: its dead records pruned, its merged worktrees removed. */
+function worktreeUnits(s: Sweep): Unit[] {
+  const top = s.ctx.dev
+  if (top === undefined || !isDir(top)) return []
+  return repoDirs(top).map(repo => ({ at: `worktrees ${repo}`, run: () => sweepWorktrees(s, repo) }))
+}
+
+/** Whether HEAD is on the repository's default branch, as `origin/HEAD` names it; the name of that branch when it is, else ''. */
+async function onDefault(ctx: Context, real: string): Promise<string> {
+  const def = (await gitOut(ctx, real, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'])) ?? ''
+  return def !== '' && (await gitRead(ctx, real, ['merge-base', '--is-ancestor', 'HEAD', def])).status === 0 ? def : ''
+}
+
+/** Whether a stash of the repository names this branch (a detached head: none of a branch): the stash is the repository's, not the worktree's. */
+async function stashNames(ctx: Context, real: string, branch: string | undefined): Promise<boolean | undefined> {
+  const r = await gitRead(ctx, real, ['stash', 'list'])
+  if (r.status !== 0) return undefined
+  const name = branch ?? '(no branch)'
+  return r.stdout.split('\n').map(l => l.replace(/^stash@\{[0-9]+\}: /, '')).some(l => l.startsWith(`On ${name}:`) || l.startsWith(`WIP on ${name}:`))
+}
+
+/** The name of the live session whose scratchpad holds `real`, or why none can be told apart; '' when the path is under no scratchpad of the host. */
+function scratchHold(ctx: Context, real: string): string {
+  const host = realOf(ctx.hostTmp)
+  if (real !== host && !real.startsWith(`${host}/`)) return ''
+  const base = `${host}/s/`
+  const name = real.startsWith(base) ? (real.slice(base.length).split('/')[0] ?? '') : ''
+  if (!/^[0-9]{12}$/.test(name)) return 'it stands in the host directory of a session'
+  const home = setting(ctx.deps.env, 'HOME') ?? ''
+  const live = liveScratch(configDirs(home, configDir(ctx.deps.env, home)), ctx.deps.alive ?? pidAlive)
+  if (live === null || !readdirSync(`${host}/s`).some(n => live.has(n))) return "no live session's scratchpad is told apart"
+  return live.has(name) ? 'it stands in the scratchpad of a live session' : ''
+}
+
+/**
+ * Whether the worktree's commits are over: its pull request is merged and the head is the pull request's, or the origin's
+ * `refs/pull/<n>/head` holds it, or it is on the default branch (a branch with no pull request, a detached head). An open
+ * or closed pull request, or commits past what is merged, keep it. Never a commit only this worktree holds.
+ */
+async function mergedVerdict(s: Sweep, real: string, branch: string | undefined): Promise<Verdict> {
+  const ctx = s.ctx
+  const keepIt = (reason: string): Verdict => ({ delete: false, reason })
+  const def = await onDefault(ctx, real)
+  if (branch === undefined) return def !== '' ? { delete: true, reason: `its commit is on ${def}` } : keepIt('no branch checked out, and its commit is not on the default branch')
+  const defaultRef = (await gitOut(ctx, real, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'])) ?? ''
+  if ((LONG_LIVED as readonly string[]).includes(branch) || `origin/${branch}` === defaultRef) return keepIt(`on ${branch}, a long-lived branch`)
+  // The address as configured: an `insteadOf` rewrite (https to ssh) is no other repository.
+  const prs = loadPrs(s, await gitOut(ctx, real, ['config', '--get', 'remote.origin.url']))
+  if ('why' in prs) return keepIt(`pull requests unreadable: ${prs.why}`)
+  const facts = branchFacts(prs, branch)
+  if (facts.kind === 'open') return keepIt(`pull request #${facts.number} for branch ${branch} is open`)
+  if (facts.kind === 'none') return def !== '' ? { delete: true, reason: `no pull request for branch ${branch}, its commits are on ${def}` } : keepIt(`no pull request for branch ${branch}, and its commits are not on the default branch`)
+  if (facts.state !== 'MERGED') return keepIt(`pull request #${facts.number} for branch ${branch} is ${facts.state}, not merged`)
+  const merged = `pull request #${facts.number} of branch ${branch} is merged`
+  if (def !== '' || (await about(ctx, real, facts.heads))) return { delete: true, reason: merged }
+  const held = await inPullHead(factsIn(ctx, real), String(facts.number))
+  if (held === true) return { delete: true, reason: `${merged}, and refs/pull/${facts.number}/head holds the head` }
+  return keepIt(held === null ? `the head of merged pull request #${facts.number} cannot be read on the origin` : `commits past merged pull request #${facts.number}`)
+}
+
+/** The dead records of one repository pruned, then each worktree git registers outside the root decided. False when the deadline cut it. */
+async function sweepWorktrees(s: Sweep, repo: string): Promise<boolean> {
+  const ctx = s.ctx
+  const list = await registered(ctx, repo)
+  if (list === undefined) return true
+  const dead = list.filter(w => w.prunable)
+  if (dead.length > 0) await pruneRecords(s, repo, dead)
+  const root = realOf(ctx.root)
+  for (const w of list) {
+    if (w.prunable) continue
+    if (spent(s)) {
+      sayDeadline(s)
+      return false
+    }
+    // A checkout or pin under the root is the checkouts' own, with a ledger line.
+    const real = realOf(w.path)
+    if (!underRoot(real, root)) await sweepWorktree(s, repo, real, w)
+  }
+  return true
+}
+
+/**
+ * Records whose directory is gone (git never lists a locked one so), one git prune for them all. Kept when the
+ * parent directory of one is missing too (a volume out of reach), since the prune takes every record of the repository.
+ */
+async function pruneRecords(s: Sweep, repo: string, dead: readonly Registered[]): Promise<void> {
+  const ctx = s.ctx
+  const blocked = dead.find(w => !isDir(dirname(w.path)))
+  if (blocked !== undefined) return keep(ctx, blocked.path, 'a dead record whose parent directory is not there either: a volume out of reach?')
+  if (s.dry) return dead.forEach(w => out(ctx, `would prune ${w.path}: no directory, a dead record of ${repo}`))
+  if (dead.some(w => ctx.journal?.(`worktree record ${w.path} of ${repo}`) === false)) return
+  const done = await git(ctx, repo, ['worktree', 'prune'])
+  if (done.status !== 0) return keep(ctx, repo, `git worktree prune failed: ${done.stderr.split('\n')[0] ?? ''}`)
+  for (const w of dead) out(ctx, `pruned ${w.path}`)
+}
+
+/** One worktree outside the root: removed, by git and never forced, once merged, clean, idle 6 h, with no process, work or stash of its own. */
+async function sweepWorktree(s: Sweep, repo: string, real: string, w: Registered): Promise<void> {
+  const ctx = s.ctx
+  if (!isDir(real) || !isFile(join(real, '.git'))) return
+  if (w.locked) return keep(ctx, real, 'locked')
+  if (sessionsOf(ctx) === null) return keep(ctx, real, 'the session registry cannot be read')
+  const agent = agentIn(ctx, real)
+  if (agent !== undefined) return keep(ctx, real, `agent ${agent.name} works in it`)
+  const scratch = scratchHold(ctx, real)
+  if (scratch !== '') return keep(ctx, real, scratch)
+  const verdict = await mergedVerdict(s, real, w.branch)
+  if (!verdict.delete) return keep(ctx, real, verdict.reason)
+  const status = await gitRead(ctx, real, ['status', '--porcelain'])
+  if (status.status !== 0) return keep(ctx, real, `git cannot read the worktree: ${status.stderr.split('\n')[0] ?? ''}`)
+  if (status.stdout !== '') return keep(ctx, real, 'the tree is dirty')
+  if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS) === null) return keep(ctx, real, 'something was written in it within 6 h')
+  const stash = await stashNames(ctx, real, w.branch)
+  if (stash !== false) return keep(ctx, real, stash === undefined ? 'git cannot read the stash' : 'a stash names its branch')
+  const held = (await innerWork(ctx, real)) || (await openHold(ctx, real))
+  if (held !== '') return keep(ctx, real, held)
+  if (s.dry) return out(ctx, `would delete ${real}: ${verdict.reason}, clean, untouched 6 h`)
+  if (ctx.journal?.(real) === false) return
+  const done = await git(ctx, repo, ['worktree', 'remove', real])
+  if (done.status !== 0 || present(real)) return keep(ctx, real, `git worktree remove refused: ${done.stderr.split('\n')[0] ?? ''}`)
+  out(ctx, `deleted ${real}`)
+  await removeHostTmp(ctx, [real])
+}
+
 /** One item of the long passes: its place, `<pass> <item>`, and its work. */
 interface Unit {
   readonly at: string
@@ -1640,7 +1824,7 @@ interface Unit {
   readonly run: () => Promise<boolean | 'progress'>
 }
 
-const PASSES = ['checkouts', 'scratchpads', 'trials', 'docker']
+const PASSES = ['worktrees', 'checkouts', 'scratchpads', 'trials', 'docker']
 
 /** How many sweeps may begin an item without ending it before the round passes it over. */
 const MAX_TRIES = 2
@@ -2129,7 +2313,7 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
     // The machine's other stores after the checkouts: what they hold waits for no pull request.
     let cut = false
     let failed = ''
-    for (const unit of resumed([...checkouts, ...scratchUnits(s), ...trialUnits(s), ...docker], last)) {
+    for (const unit of resumed([...worktreeUnits(s), ...checkouts, ...scratchUnits(s), ...trialUnits(s), ...docker], last)) {
       const begun = unit.at === last.at ? last.tries : 0
       if (spent(s)) {
         cursor = { tries: begun, at: unit.at }
@@ -2184,6 +2368,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
     root: setting(env, 'ORCHESTRATOR_WORKSPACES') ?? `${setting(env, 'HOME') ?? ''}/dev/workspaces`,
     ...stores(env, deps.uid, deps.tmp),
     trials: trialArea(env),
+    dev: devArea(env),
   }
   try {
     if (cmd === '') throw new Refused(USAGE)
