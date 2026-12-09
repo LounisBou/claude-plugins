@@ -93,12 +93,12 @@ export function isDependency(rel: string): boolean {
 /** An ssh or https address, or the `user@host:path` form of ssh: a local path, a `file://` or a `git://` address is none. */
 const HOSTED_URL = /^(?:https:\/\/|ssh:\/\/)\S|^[\w.-]+@[\w.-]+:(?!\/\/)\S/
 
-/** The settings of a repository that make git run a command a reading would then run (a driver, an alias). */
-const COMMAND_KEY = /^(?:filter|alias|diff)\./
+/** The settings of a repository that make git run a command or load a file of its choosing: a driver, an alias, a monitor, a hooks directory, an include. */
+const COMMAND_KEY = /^(?:(?:filter|alias|diff)\.|core\.(?:fsmonitor|hookspath)$|include(?:if\..+)?\.path$)/
 
 /**
  * What `git config --list -z` says of a repository: the first setting that names a filter, an
- * alias or a diff driver (a status would run it), and the remotes every address of which, push
+ * alias, a diff driver, a file monitor, a hooks directory or an include, and the remotes every address of which, push
  * addresses included, is ssh or https. A remote whose name is a glob is not told apart: it counts for none.
  */
 export function readRepoConfig(listed: string): { readonly command: string | undefined; readonly hosted: readonly string[] } {

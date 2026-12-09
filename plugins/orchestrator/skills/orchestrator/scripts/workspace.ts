@@ -1761,11 +1761,12 @@ const HARDENED = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT
  */
 async function repoHold(ctx: Context, repo: string): Promise<string> {
   const read = (...args: string[]): Promise<Ran> => gitRead(ctx, repo, ['--no-optional-locks', ...args], undefined, HARDENED)
-  const listed = await read('config', '--list', '-z')
+  // Listed without the `-c` of a read, which would show as the repository's own.
+  const listed = await git(ctx, repo, ['--no-optional-locks', 'config', '--list', '-z'], undefined, HARDENED)
   if (listed.status !== 0) return `git cannot read it: ${listed.stderr.split('\n')[0] ?? ''}`
   const { command, hosted } = readRepoConfig(listed.stdout)
-  // A status would run a filter driver: that one stays unread.
-  if (command !== undefined) return `its configuration names ${command}, which git would run`
+  // A status would run a filter driver, a monitor or a hook: that one is given to no other git.
+  if (command !== undefined) return `its configuration names ${command}, which git would run or load`
   if (hosted.length === 0) return 'it has no ssh or https remote'
   // A bare repository has no tree to be dirty.
   if (existsSync(join(repo, '.git'))) {

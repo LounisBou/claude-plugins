@@ -2522,6 +2522,12 @@ test("sweep: a scratchpad that holds repositories goes when each one outside the
   const head = hosted(join(detached, 'scratchpad', 'r'))
   g(head, 'checkout', '-q', '--detach')
   g(head, 'commit', '-q', '--allow-empty', '-m', 'Loose')
+  // Clean, pushed repositories whose configuration still names a command or a file for git to take: none is read further.
+  const named = [['alias.st', 'status'], ['core.fsmonitor', 'true'], ['core.hooksPath', '/hooks'], ['include.path', '/elsewhere.cfg']].map(([key = '', value = ''], k) => {
+    const dirOf = at(`named${k}`)
+    g(hosted(join(dirOf, 'scratchpad', 'r')), 'config', key, value)
+    return [dirOf, key.toLowerCase()] as const
+  })
   w.clock += 7 * HOUR
   const dry = await bare(w, 'sweep', '--dry-run')
   assert.ok(dry.out.includes(`would delete ${clean}: no live session, untouched 6 h, its 2 repositories clean and on an ssh or https remote\n`), dry.out + dry.err)
@@ -2536,8 +2542,12 @@ test("sweep: a scratchpad that holds repositories goes when each one outside the
   said(unpushed, 'it has a commit on no ssh or https remote')
   said(local, 'it has no ssh or https remote')
   said(bareOne, 'it has a commit on no ssh or https remote')
-  said(filter, 'its configuration names filter.probe.clean, which git would run')
+  said(filter, 'its configuration names filter.probe.clean, which git would run or load')
   said(detached, 'it has a commit on no ssh or https remote')
+  for (const [dirOf, key] of named) {
+    assert.ok(existsSync(dirOf), r.out)
+    said(dirOf, `its configuration names ${key}, which git would run or load`)
+  }
   assert.ok(!existsSync(marker), 'a repository that names a filter is not given to git status')
   assert.ok(!existsSync(join(dir, 'state', 'sweep.repos')), 'the progress is dropped once the scratchpad is decided')
 })
