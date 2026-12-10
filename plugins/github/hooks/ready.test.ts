@@ -2,7 +2,7 @@
 // which branch, and what a pull request misses at its head.
 import { expect, test } from 'claude-code/testing'
 import {
-  bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
+  askedCiUndraft, bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
   recordKindFor, producerSlug, kindRefusal, autoMergeRefusal, notReadyRefusal, labelMove, stackedCi, supersedes,
   type Gate, type RecordFile,
 } from './ready.ts'
@@ -259,6 +259,15 @@ test('a CI undraft is a Not Ready pull request none of whose checks has passed y
   // A check of the head already passed: its CI ran, and a red one is no reason to leave draft.
   expect(ciUndraft(gate({}, { result: 'FAILURE', failed: ['test'], total: 2 }))).toBe(false)
   expect(ciUndraft(gate({}, { result: 'PENDING', running: 1, total: 2 }))).toBe(false)
+})
+
+test('an undraft for CI asked by a caller passes when checks passed on another event and every failure is the draft state\'s own', () => {
+  // geonative-api#1984: its head is staging's, whose push runs passed; only wip-check fails, on the draft.
+  expect(askedCiUndraft(gate({}, { result: 'FAILURE', failed: ['wip-check'], total: 4, draft_failed: true }))).toBe(true)
+  expect(gateUndraft(gate({}, { result: 'FAILURE', failed: ['wip-check'], total: 4, draft_failed: true }))).toBe(false)
+  expect(askedCiUndraft(gate({}, { result: 'FAILURE', failed: ['wip-check', 'test'], total: 4, draft_failed: false }))).toBe(false)
+  expect(askedCiUndraft(gate({ labels: ['Ready'] }, { result: 'FAILURE', failed: ['wip-check'], total: 4, draft_failed: true }))).toBe(false)
+  expect(askedCiUndraft(gate({}, { result: 'PENDING', running: 1 }))).toBe(true)
 })
 
 test('the gate undrafts by itself a draft none of whose checks ran, or whose failures are the draft state\'s own', () => {

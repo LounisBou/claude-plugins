@@ -34,7 +34,7 @@ import { auditEvent, journalDir } from '../core/learning.ts'
 import { isCatchable, observe, OBSERVED, REFUSED, type Refused } from './observe.ts'
 import {
   acceptanceOriginRefusal, latestReview, unpinnedMergeRefusal, passOverFailRefusal, reviewAccepted, NOT_READY, PRUNE_DAYS, PRUNE_EVERY_MS, READY, STDIN_REFUSAL, autoMergeRefusal, bashActs, bashPushes,
-  carriesReady, ciOnlyMissing, ciUndraft, gateUndraft, ciUndraftLine, createdPr, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
+  carriesReady, ciOnlyMissing, askedCiUndraft, gateUndraft, ciUndraftLine, createdPr, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
   gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, lightExcuses, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
   kindRefusal, recordKindFor, toolAct, unnamedRepoRefusal, unreadablePrRefusal, unverifiedRefusal,
@@ -2394,7 +2394,7 @@ function toolReady($: Mod, e: GhCall, act: Act, walked = false) {
     }
     try {
       read = read ?? await readiness($, repo, pr, act.sha)
-      if (act.kind === 'undraft' && read.gate && ciUndraft(read.gate)) {
+      if (act.kind === 'undraft' && read.gate && askedCiUndraft(read.gate)) {
         forCi = true
         e.args = { ...e.args, 'for-ci': true }
         return undefined
@@ -2588,7 +2588,7 @@ async function bashReady($: Mod, act: Act, after: Array<(result: unknown) => Pro
   const r: Readiness = pr === undefined ? { missing: [], error: lookup } : await readiness($, repo, pr, act.sha)
   if (act.kind === 'undraft') {
     // The engine leaves draft for CI only when told to (--for-ci): without it, it puts Ready on.
-    if (r.gate && ciUndraft(r.gate) && pr !== undefined && act.forCi !== false) {
+    if (r.gate && askedCiUndraft(r.gate) && pr !== undefined && act.forCi !== false) {
       const n = pr
       after.push(async () => note($, ciUndraftLine(repo, n)))
       return undefined
