@@ -306,20 +306,22 @@ function quoted(word: string): string {
 // the terminal.
 export function launchScript(dest: string, socket: string, title: string, voice?: Voice): string {
   const shown = title.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
-  // The relay is left out where it says this view cannot dictate, or does not start: the view is then the ssh alone.
+  // The relay is left out where its check refuses its configuration, or it does not start: the view is then the ssh alone.
   const relay = voice === undefined ? ''
     : `relay=\n${PYTHON} ${quoted(voice.program)} check ${quoted(voice.config)} 2>/dev/null && relay=${quoted(`${PYTHON} ${voice.program} run ${voice.config}`)}\n`
   return `#!/bin/sh\nprintf '\\033]0;%s\\007' ${quoted(shown)}\n${relay}while ${voice === undefined ? '' : '$relay '}${viewArgv(dest, socket).map(quoted).join(' ')}; [ $? -eq 255 ]; do sleep ${VIEW_RECONNECT_SECONDS}; done\n`
 }
 
-// Dictation in a view (voice_view.py): this Mac's own relay runs the view's ssh, its program and its
-// configuration written beside the launch files, where a deploy never moves them from under an open view.
-// The file `voice-off` there turns it off. A launch file's path holds no space (PATH_SHAPE), so the
-// relay's words are split as written.
+// This Mac's own relay runs the view's ssh (voice_view.py): it copies to the remote the images a paste
+// names (a file dropped on the tab), and dictates where tmux and the host's CLI are here and voice is on.
+// Its program and its configuration are written beside the launch files, where a deploy never moves them
+// from under an open view. The file `voice-off` there turns dictation off. A launch file's path holds no
+// space (PATH_SHAPE), so the relay's words are split as written.
 const PYTHON = '/usr/bin/python3'
 type Voice = { program: string; config: string }
 
-// What a view's relay needs, written, or nothing where this Mac lacks it: its view is then the ssh alone.
+// What a view's relay needs, written, or nothing where this Mac lacks its program: its view is then the ssh
+// alone. Without tmux or the host's CLI here, the relay runs with no dictation.
 async function voiceFiles($: ViewHost, root: string): Promise<Voice | undefined> {
   try {
     const source = await $.fs.read(`${$.plugin.root}/hooks/voice_view.py`).then(String, () => undefined)
@@ -327,18 +329,18 @@ async function voiceFiles($: ViewHost, root: string): Promise<Voice | undefined>
     const host = (await $.env.get('ORCHESTRATOR_HOST_CLI')) || 'claude' // ORCHESTRATOR_HOST_CLI's default
     const found = await $.process.run(['/bin/sh', '-c', 'command -v tmux && command -v "$1"', 'sh', host], { timeoutMs: PS_TIMEOUT_MS })
     const [tmux, cli] = String(found.stdout ?? '').trim().split('\n')
-    if (found.exitCode !== 0 || !tmux?.startsWith('/') || !cli?.startsWith('/')) return undefined
+    const tools = found.exitCode === 0 && tmux?.startsWith('/') && cli?.startsWith('/')
     const voice = { program: `${root}/views/voice_view.py`, config: `${root}/views/voice.json` }
     if (!PATH_SHAPE.test(voice.program) || !PATH_SHAPE.test(voice.config)) return undefined
     await $.process.run(['mkdir', '-p', `${root}/views`], { timeoutMs: PS_TIMEOUT_MS })
     await writeAtomic($, voice.program, source)
     await writeAtomic($, voice.config, JSON.stringify({
-      version: 1, tmux, cli, dir: `${root}/voice`, off: `${root}/views/voice-off`, socket: 'voice-relay',
+      version: 1, tmux: tools ? tmux : null, cli: tools ? cli : null, dir: `${root}/voice`, off: `${root}/views/voice-off`, socket: 'voice-relay',
       configDir: (await $.env.get('CLAUDE_CONFIG_DIR')) || null,
     }) + '\n')
     return voice
   } catch (err) {
-    await logLine($, 'views', `no dictation in the views: ${messageOf(err)}`)
+    await logLine($, 'views', `no relay in the views: ${messageOf(err)}`)
     return undefined
   }
 }

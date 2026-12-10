@@ -388,7 +388,7 @@ TEMPORARY = []
 class Home:
     """A directory of its own: the operator's settings, the relay's configuration, the stand-ins."""
 
-    def __init__(self, voice=True):
+    def __init__(self, voice=True, tools=True, said=SAID):
         self.dir = tempfile.mkdtemp(prefix="vv")  # short: it holds tmux sockets
         self.argv = os.path.join(self.dir, "argv.json")
         self.off = os.path.join(self.dir, "voice-off")
@@ -396,7 +396,7 @@ class Home:
             json.dump({"voice": {"enabled": voice, "mode": "tap"}, "language": "french"}, handle)
         engine = os.path.join(self.dir, "cli")
         with open(engine, "w", encoding="utf-8") as handle:
-            handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": SAID})
+            handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": said.format(dir=self.dir)})
         os.chmod(engine, 0o755)
         TEMPORARY.append(self.dir)
         # Stands in for this Mac's clipboard, which no test touches.
@@ -408,7 +408,8 @@ class Home:
         self.socket = "vvengine-%d" % os.getpid()
         self.config = os.path.join(self.dir, "voice.json")
         with open(self.config, "w") as handle:
-            json.dump({"version": 1, "tmux": shutil.which("tmux"), "cli": engine, "dir": self.dir + "/voice",
+            json.dump({"version": 1, "tmux": shutil.which("tmux") if tools else None, "cli": engine if tools else None,
+                       "dir": self.dir + "/voice",
                        "off": self.off, "socket": self.socket, "configDir": self.dir, "copy": copy}, handle)
         self.env = dict(os.environ, TERM="xterm-256color", TMUX_TMPDIR=self.dir)
         for name in ("TMUX", "TMUX_PANE"):
@@ -427,15 +428,26 @@ class Program(unittest.TestCase):
         return subprocess.run([sys.executable, os.path.join(ROOT, "hooks", "voice_view.py"), *args],
                               env=home.env, capture_output=True, check=False)
 
-    def test_a_view_dictates_only_where_voice_is_on_and_not_switched_off(self):
+    def test_the_relay_runs_for_every_view_whose_configuration_it_reads_dictating_or_not(self):
         home = Home()
         self.assertEqual(self.run_relay(home, "check", home.config).returncode, 0)
         open(home.off, "w").close()
-        self.assertEqual(self.run_relay(home, "check", home.config).returncode, 1)
+        self.assertEqual(self.run_relay(home, "check", home.config).returncode, 0, "dictation off, the relay runs")
         self.assertEqual(self.run_relay(home, "check", home.config + ".none").returncode, 1)
         silent = Home(voice=False)
-        self.assertEqual(self.run_relay(silent, "check", silent.config).returncode, 1)
+        self.assertEqual(self.run_relay(silent, "check", silent.config).returncode, 0, "voice off, the relay runs")
+        bare = Home(tools=False)
+        self.assertEqual(self.run_relay(bare, "check", bare.config).returncode, 0, "no tmux or CLI, the relay runs")
         self.assertEqual(self.run_relay(home, "nothing").returncode, 2)
+
+    def test_a_configuration_whose_tool_is_neither_a_path_nor_null_is_refused(self):
+        home = Home()
+        with open(home.config) as handle:
+            config = json.load(handle)
+        config["cli"] = ""
+        with open(home.config, "w") as handle:
+            json.dump(config, handle)
+        self.assertEqual(self.run_relay(home, "check", home.config).returncode, 1)
 
     def test_with_no_terminal_or_no_configuration_the_command_runs_alone(self):
         home = Home()
@@ -524,8 +536,13 @@ class Failures(unittest.TestCase):
 class Viewed(unittest.TestCase):
     """A view on a terminal this test types on, its remote a tmux server of its own."""
 
+    options = {}  # the Home this view's relay is given
+    switched_off = False  # whether the `off` file is there as the view opens
+
     def setUp(self):
-        self.home = Home()
+        self.home = Home(**self.options)
+        if self.switched_off:
+            open(self.home.off, "w").close()
         self.remote = "vvhome-%d" % os.getpid()
         self.log = os.path.join(self.home.dir, "pane.log")
         self.pane = os.path.join(self.home.dir, "pane.py")
@@ -931,6 +948,379 @@ class Unanswered(Silent):
         self.type(b"z", 0.5)
         self.assertEqual(self.given(), b"z")
         self.assertFalse(os.path.exists(self.home.copied))
+
+
+class NoDictation(Viewed):
+    """A view behind the relay where dictation is not usable: a Space after a pause is a Space."""
+
+    def spaced(self):
+        self.given()
+        self.pause(vv.PAUSE + 0.3)
+        self.type(b" ", 1.5)
+        self.assertEqual(self.given(), b" ")
+        self.assertFalse(self.engine_runs())
+        self.assertNotIn(b"voice:", self.seen)
+
+
+class VoiceOff(NoDictation):
+    options = {"voice": False}
+
+    def test_voice_off_in_the_settings_starts_no_dictation(self):
+        self.spaced()
+
+
+class SwitchedOff(NoDictation):
+    switched_off = True
+
+    def test_the_off_file_there_as_the_view_opens_starts_no_dictation(self):
+        self.spaced()
+
+
+class SwitchedOffLater(NoDictation):
+    def test_the_off_file_put_while_the_view_runs_starts_no_dictation(self):
+        open(self.home.off, "w").close()
+        self.spaced()
+
+
+class NoTools(NoDictation):
+    options = {"tools": False}
+
+    def test_no_tmux_or_no_cli_here_starts_no_dictation(self):
+        self.spaced()
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+CAPTURE = "Capture d’écran 2026-12-10 à 11.00.00 PM.png"  # as macOS names it: NFD, U+202F
+
+
+def escaped(path):
+    """A path as iTerm2 pastes a file dropped on it, by default."""
+    return "".join("\\" + char if char in "\\ ()\"&'!$<>;|*?[]#`\t{}^+=@~" else char for char in path)
+
+
+class DropRules(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="vvdrop")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def file(self, name, data=PNG):
+        path = os.path.join(self.dir, name)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        return path
+
+    def test_a_word_is_read_in_each_of_iterm2_s_three_escapes_and_a_narrow_space_is_part_of_it(self):
+        path = "/x/" + CAPTURE
+        for typed in (escaped(path), "'" + path + "'", '"' + path + '"'):
+            text = "see " + typed + " now"
+            self.assertEqual(vv.words(text), [(0, 3, "see"), (4, 4 + len(typed), path), (5 + len(typed), 8 + len(typed), "now")])
+        self.assertEqual(vv.words("'it'\\''s' \"a\\\"b\\c\""), [(0, 9, "it's"), (10, 18, 'a"b\\c')])
+
+    def test_each_word_naming_an_image_here_is_found_with_its_bytes_and_any_other_left(self):
+        image, other = self.file(CAPTURE), self.file("notes.txt", b"text")
+        fake = self.file("fake.png", b"not a png")
+        text = "a %s %s %s /nowhere/x.png " % (escaped(image), escaped(other), escaped(fake))
+        found = vv.dropped(text)
+        self.assertEqual([(start, end, path, data) for start, end, path, data in found],
+                         [(2, 2 + len(escaped(image)), image, PNG)])
+
+    def test_every_format_is_known_by_its_signature(self):
+        for name, data in (("a.jpg", b"\xff\xd8\xff\xe0" + b"\x00" * 8), ("a.JPEG", b"\xff\xd8\xff\xdb"),
+                           ("a.gif", b"GIF89a\x01\x00"), ("a.webp", b"RIFF\x00\x00\x00\x00WEBPVP8 ")):
+            self.assertEqual(vv.image_bytes(self.file(name, data)), (data, None))
+        self.assertEqual(vv.image_bytes(self.file("a.gif.txt", b"GIF89a")), (None, "not an image"))
+        self.assertEqual(vv.image_bytes(self.dir + "/none.png"), (None, "no such file here"))
+
+    def test_an_image_bigger_than_the_bound_is_left_as_typed(self):
+        path = self.file("big.png", PNG + b"\x00" * 100)
+        with mock.patch.object(vv, "DROP_MAX", 64):
+            self.assertEqual(vv.image_bytes(path), (None, "bigger than 0 MB"))
+            self.assertEqual(vv.dropped(path), [])
+
+    def test_no_more_than_the_bound_of_images_is_taken_from_one_paste(self):
+        paths = [self.file("%d.png" % k) for k in range(vv.DROP_FILES + 2)]
+        found = vv.dropped(" ".join(paths))
+        self.assertEqual([path for _, _, path, _ in found], paths[: vv.DROP_FILES])
+
+    def test_a_path_pasted_as_plain_text_spaces_unescaped_is_taken_whole(self):
+        path = self.file(CAPTURE)
+        found = vv.dropped("\n" + path + " ")
+        self.assertEqual([(start, end, found_path) for start, end, found_path, _ in found], [(1, 1 + len(path), path)])
+        self.assertEqual(vv.dropped("look at " + path), [], "a sentence around it is no path")
+
+    def test_the_copy_s_name_is_plain_and_its_own(self):
+        name = vv.copy_name("/x/" + CAPTURE, now=0, tag="abc123")
+        self.assertEqual(name, "19700101-000000-abc123-Capture-d-ecran-2026-12-10-a-11.00.00-PM.png")
+        long = vv.copy_name("/x/" + "é" * 200 + ".png", now=0, tag="abc123")
+        self.assertTrue(long.endswith("e.png") and len(long) == len("19700101-000000-abc123-") + vv.DROP_NAME)
+        self.assertNotEqual(vv.copy_name("/x/a.png"), vv.copy_name("/x/a.png"))
+        self.assertEqual(vv.copy_name("/x/%%%.png", now=0, tag="t"), "19700101-000000-t-png")
+
+    def test_the_copy_runs_the_view_s_ssh_with_no_terminal_and_no_attach(self):
+        view = ["/usr/bin/ssh", "-t", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "izno", 'zsh -lc "tmux attach"']
+        self.assertEqual(vv.copy_argv(view), ["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes",
+                                              "-o", "ConnectTimeout=5", "izno"])
+        self.assertIsNone(vv.copy_argv(["sh", "-c", "tmux attach"]))
+        self.assertIsNone(vv.copy_argv(["/usr/bin/ssh", "-t", "cmd"]))
+
+    def ssh(self, body):
+        """A stand-in for the copy's ssh: runs its last word with `body` first, the remote's temp dir here."""
+        path = os.path.join(self.dir, "bin", "ssh")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write('#!/bin/sh\nfor last; do :; done\n%s\nTMPDIR=%s/remote exec /bin/sh -c "$last"\n'
+                         % (body, shlex.quote(self.dir)))
+        os.chmod(path, 0o755)
+        os.makedirs(self.dir + "/remote", exist_ok=True)
+        return [path, "-o", "BatchMode=yes", "far"]
+
+    def test_a_copy_lands_private_in_the_remote_s_drop_directory_which_loses_its_day_old_files(self):
+        argv = self.ssh("")
+        drops = os.path.join(self.dir, "remote", vv.DROP_DIR)
+        os.makedirs(drops)
+        old = os.path.join(drops, "old.png")
+        open(old, "w").close()
+        os.utime(old, (time.time() - 25 * 3600,) * 2)
+        kept = os.path.join(drops, "recent.png")
+        open(kept, "w").close()
+        image = self.file(CAPTURE)
+        [(remote, reason)] = vv.copy_images(argv, vv.dropped(image + " "))
+        self.assertIsNone(reason)
+        self.assertEqual(os.path.dirname(remote), drops)
+        self.assertTrue(remote.endswith("-Capture-d-ecran-2026-12-10-a-11.00.00-PM.png"))
+        with open(remote, "rb") as handle:
+            self.assertEqual(handle.read(), PNG)
+        self.assertEqual(os.stat(remote).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(drops).st_mode & 0o777, 0o700)
+        self.assertEqual(sorted(os.listdir(drops)), sorted(["recent.png", os.path.basename(remote)]))
+
+    def test_a_copy_that_fails_answers_wrong_or_is_slow_says_why(self):
+        image = self.file("a.png")
+        found = vv.dropped(image)
+        self.assertEqual(vv.copy_images(self.ssh("exit 255"), found), [(None, "ssh exit 255")])
+        self.assertEqual(vv.copy_images(self.ssh("echo 'not a path'; exit 0"), found), [(None, "ssh exit 0")])
+        self.assertEqual(vv.copy_images(self.ssh("sleep 5"), found + found, timeout=0.5), [(None, "too slow")] * 2)
+        self.assertEqual(vv.copy_images([self.dir + "/none"], found)[0][0], None)
+
+    def test_a_paste_with_no_image_passes_at_once_and_whole_whatever_its_chunks(self):
+        started = []
+        drops = vv.Drops(lambda job, found: started.append(found))
+        self.assertEqual(drops.feed(b"ab\x1b[200~/x/no.png", True), b"ab")
+        self.assertEqual(drops.feed(b" \x1b[20", True), b"")
+        self.assertEqual(drops.feed(b"1~cd", True), b"\x1b[200~/x/no.png \x1b[201~cd")
+        self.assertEqual(started, [])
+
+    def test_a_paste_naming_images_holds_what_follows_until_its_copies_end(self):
+        image, other = self.file(CAPTURE), self.file("b.png")
+        typed = ("before %s and %s " % (escaped(image), "'" + other + "'")).encode()
+        started = []
+        drops = vv.Drops(lambda job, found: started.append(found))
+        self.assertEqual(drops.feed(b"x\x1b[200~" + typed + b"\x1b[201~y", True), b"x")
+        self.assertEqual([path for _, _, path, _ in started[0]], [image, other])
+        self.assertEqual(drops.feed(b"z", True), b"")
+        self.assertEqual(drops.feed(b"\x1b]7771;check\x07", False), b"", "the relay's own words wait in their turn")
+        self.assertEqual(drops.finish(drops.job, [("/r/1.png", None), (None, "ssh exit 255")]),
+                         b"\x1b[200~before /r/1.png and '" + other.encode() + b"' \x1b[201~yz\x1b]7771;check\x07")
+        self.assertEqual(drops.feed(b"w", True), b"w")
+
+    def test_a_paste_behind_another_is_read_in_its_turn(self):
+        image = self.file("a.png")
+        started = []
+        drops = vv.Drops(lambda job, found: started.append(found))
+        paste = b"\x1b[200~" + image.encode() + b"\x1b[201~"
+        self.assertEqual(drops.feed(paste + b"k" + paste + b"m", True), b"")
+        self.assertEqual(drops.finish(drops.job, [("/r/1.png", None)]), b"\x1b[200~/r/1.png\x1b[201~k")
+        self.assertEqual(len(started), 2)
+        self.assertEqual(drops.finish(drops.job, [("/r/2.png", None)]), b"\x1b[200~/r/2.png\x1b[201~m")
+
+    def test_bytes_not_typed_are_never_read_and_keep_their_place(self):
+        image = self.file("a.png")
+        started = []
+        drops = vv.Drops(lambda job, found: started.append(found))
+        dictated = b"\x1b[200~" + image.encode() + b"\x1b[201~"
+        self.assertEqual(drops.feed(dictated, False), dictated)
+        self.assertEqual(drops.feed(b"\x1b[200~ab", True), b"")
+        self.assertEqual(drops.feed(b"Q", False), b"", "inside a paste being held, it waits")
+        self.assertEqual(drops.feed(b"c\x1b[201~d", True), b"\x1b[200~abc\x1b[201~Qd")
+        self.assertEqual(started, [])
+
+    def test_a_paste_longer_than_the_bound_passes_unread(self):
+        drops = vv.Drops(lambda job, found: self.fail("nothing is copied"))
+        with mock.patch.object(vv, "DROP_HOLD", 8):
+            self.assertEqual(drops.feed(b"\x1b[200~0123", True), b"")
+            self.assertEqual(drops.feed(b"456789", True), b"\x1b[200~0123456789")
+            self.assertEqual(drops.feed(b"\x1b[201~e", True), b"\x1b[201~e")
+
+    def test_a_copy_is_written_only_into_a_directory_made_private_and_its_own(self):
+        image = self.file("a.png")
+        failing = os.path.join(self.dir, "stub")
+        os.makedirs(failing)
+        with open(os.path.join(failing, "chmod"), "w") as handle:
+            handle.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(failing, "chmod"), 0o755)
+        argv = self.ssh('PATH=%s:$PATH; export PATH' % shlex.quote(failing))
+        self.assertEqual(vv.copy_images(argv, vv.dropped(image)), [(None, "ssh exit 1")])
+        drops = os.path.join(self.dir, "remote", vv.DROP_DIR)
+        self.assertEqual(os.listdir(drops), [], "a directory not made private holds no copy")
+        shutil.rmtree(drops)
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, drops)
+        self.assertEqual(vv.copy_images(self.ssh(""), vv.dropped(image)), [(None, "ssh exit 1")])
+        self.assertEqual(os.listdir(elsewhere), [], "a link is no drop directory")
+
+    def test_a_copy_cut_short_never_shows_under_its_name(self):
+        image = self.file("a.png")
+        stub = os.path.join(self.dir, "stub")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "cat"), "w") as handle:
+            handle.write("#!/bin/sh\nhead -c 4\nexit 1\n")  # the link drops after four bytes
+        os.chmod(os.path.join(stub, "cat"), 0o755)
+        argv = self.ssh('PATH=%s:$PATH; export PATH' % shlex.quote(stub))
+        self.assertEqual(vv.copy_images(argv, vv.dropped(image)), [(None, "ssh exit 1")])
+        drops = os.path.join(self.dir, "remote", vv.DROP_DIR)
+        self.assertEqual([name for name in os.listdir(drops) if not name.endswith(".part")], [])
+
+    def test_the_copies_of_one_paste_share_one_bound_and_one_past_it_is_never_run(self):
+        paths = [self.file("%d.png" % k) for k in range(3)]
+        calls = os.path.join(self.dir, "calls")
+        argv = self.ssh("echo x >> %s; sleep 0.6" % shlex.quote(calls))
+        began = time.monotonic()
+        results = vv.copy_images(argv, vv.dropped(" ".join(paths)), timeout=1.0)
+        self.assertLess(time.monotonic() - began, 1.5)
+        self.assertIsNotNone(results[0][0])
+        self.assertEqual(results[1:], [(None, "too slow")] * 2)
+        with open(calls) as handle:
+            self.assertEqual(len(handle.read().split()), 2, "the third copy is not run")
+
+    def test_two_images_of_one_paste_are_both_given_their_copy_s_path(self):
+        first, second = self.file(CAPTURE), self.file("b.png")
+        typed = ("see %s and '%s' " % (escaped(first), second)).encode()
+        drops = vv.Drops(lambda job, found: None)
+        self.assertEqual(drops.feed(b"\x1b[200~" + typed + b"\x1b[201~", True), b"")
+        self.assertEqual(drops.finish(drops.job, [("/r/one.png", None), ("/remote/two-longer.png", None)]),
+                         b"\x1b[200~see /r/one.png and /remote/two-longer.png \x1b[201~")
+
+    def test_a_paste_whose_end_never_comes_passes_as_it_came_at_its_deadline(self):
+        now = [100.0]
+        drops = vv.Drops(lambda job, found: self.fail("nothing is copied"), clock=lambda: now[0])
+        self.assertEqual(drops.feed(b"\x1b[200~abc", True), b"")
+        self.assertEqual(drops.feed(b"typed\x03", True), b"")
+        self.assertEqual(drops.deadline(), 100.0 + vv.DROP_PASTE_WAIT)
+        self.assertEqual(drops.expire(), (b"", None))
+        now[0] += vv.DROP_PASTE_WAIT
+        self.assertEqual(drops.expire(), (b"\x1b[200~abctyped\x03", None))
+        self.assertIsNone(drops.deadline())
+        self.assertEqual(drops.feed(b"k", True), b"k")
+
+    def test_a_paste_whose_copies_never_answer_passes_as_typed_at_its_deadline(self):
+        image = self.file("a.png")
+        now = [100.0]
+        drops = vv.Drops(lambda job, found: None, clock=lambda: now[0])
+        paste = b"\x1b[200~" + image.encode() + b"\x1b[201~"
+        self.assertEqual(drops.feed(paste + b"k", True), b"")
+        self.assertEqual(drops.deadline(), 100.0 + vv.DROP_WAIT + vv.DROP_MARGIN)
+        now[0] += vv.DROP_WAIT + vv.DROP_MARGIN
+        self.assertEqual(drops.expire(), (paste + b"k", [(None, "no answer")]))
+        self.assertEqual(drops.feed(b"m", True), b"m")
+        self.assertEqual(drops.feed(paste, True), b"", "a second paste waits on its own copy")
+        self.assertEqual(drops.finish(1, [("/r/late.png", None)]), b"", "the first copy's late answer gives nothing")
+        self.assertEqual(drops.finish(2, [("/r/two.png", None)]), b"\x1b[200~/r/two.png\x1b[201~")
+
+    def test_a_copy_that_raises_is_answered_all_the_same(self):
+        answered = []
+        with mock.patch.object(vv, "copy_images", side_effect=ValueError("broken")):
+            vv.copy_thread(["ssh"], [(0, 1, "/a.png", PNG)] * 2, answered.append)
+        self.assertEqual(answered, [[(None, "broken")] * 2])
+        vv.copy_thread(None, [(0, 1, "/a.png", PNG)], answered.append)
+        self.assertEqual(answered[-1], [(None, "no ssh")])
+
+    def test_the_title_says_what_was_copied_and_what_was_not(self):
+        self.assertEqual(vv.drop_notice([("/r", None)]), "1 image copied to the remote")
+        self.assertEqual(vv.drop_notice([("/r", None)] * 2), "2 images copied to the remote")
+        self.assertEqual(vv.drop_notice([("/r", None), (None, "too slow")]), "1 image not copied (too slow), left as typed")
+
+
+SSH = r'''#!/bin/sh
+# Stands in for ssh: the view's (with -t) runs its command here, a copy runs its command with the remote's
+# temporary directory this test's. Each call's words are logged.
+for last; do :; done
+printf '%%s\n' "$*" >> %(calls)s
+case " $* " in *" -t "*) exec /bin/sh -c "$last";; esac
+TMPDIR=%(tmp)s exec /bin/sh -c "$last"
+'''
+
+
+class Dropped(Viewed):
+    """A file dropped on a view: its path pasted, the image copied through the view's ssh, its copy's path given."""
+
+    options = {"voice": False}
+
+    def command(self, inner):
+        bin_dir = os.path.join(self.home.dir, "bin")
+        os.makedirs(bin_dir)
+        self.calls, self.tmp = os.path.join(self.home.dir, "calls"), os.path.join(self.home.dir, "far")
+        os.makedirs(self.tmp)
+        with open(os.path.join(bin_dir, "ssh"), "w") as handle:
+            handle.write(SSH % {"calls": shlex.quote(self.calls), "tmp": shlex.quote(self.tmp)})
+        os.chmod(os.path.join(bin_dir, "ssh"), 0o755)
+        return self.relayed(os.path.join(bin_dir, "ssh"), "-t", "-o", "BatchMode=yes", "far", inner)
+
+    def test_a_dropped_capture_reaches_the_remote_as_its_copy_and_keys_typed_after_follow(self):
+        image = os.path.join(self.home.dir, CAPTURE)
+        with open(image, "wb") as handle:
+            handle.write(PNG)
+        self.given()
+        self.seen = b""
+        self.type(b"\x1b[200~" + escaped(image).encode() + b" \x1b[201~", 0)
+        self.type(b"ok", 0)
+        self.until(lambda: b"ok" in self.logged())
+        given = self.given()
+        copy = os.path.join(self.tmp, vv.DROP_DIR)
+        [name] = os.listdir(copy)
+        self.assertEqual(given, b"\x1b[200~" + os.path.join(copy, name).encode() + b" \x1b[201~ok")
+        with open(os.path.join(copy, name), "rb") as handle:
+            self.assertEqual(handle.read(), PNG)
+        self.until(lambda: b"view: 1 image copied to the remote" in self.seen)
+        with open(self.calls) as handle:
+            self.assertEqual(handle.read().split("\n")[1].split(" far ")[0], "-o BatchMode=yes -o ConnectTimeout=5")
+
+    def test_a_paste_whose_end_never_comes_reaches_the_view_with_the_keys_after_it(self):
+        self.given()
+        self.seen = b""
+        self.type(b"\x1b[200~abc", 0.1)
+        self.type(b"x", 0.5)
+        self.assertNotIn(b"abc", self.logged(), "held while its end may still come")
+        self.until(lambda: b"abcx" in self.logged(), vv.DROP_PASTE_WAIT + 3)
+        self.until(lambda: b"view: a paste with no end, passed as it came" in self.seen)
+
+    def test_a_path_that_is_no_image_here_reaches_the_remote_as_typed(self):
+        self.given()
+        paste = b"\x1b[200~/var/folders/none/Capture\\ x.png \x1b[201~"
+        self.type(paste, 1.0)
+        self.assertEqual(self.given(), paste)
+        with open(self.calls) as handle:
+            self.assertEqual(len(handle.read().strip().split("\n")), 1, "the view's ssh alone ran")
+
+
+class DictatedPath(Dropped):
+    """A dictation whose text names an image of this Mac: it is the user's words, never read for a path."""
+
+    options = {"said": "{dir}/dictated.png"}
+
+    def test_a_dictated_path_reaches_the_view_as_said_and_nothing_is_copied(self):
+        path = os.path.join(self.home.dir, "dictated.png")
+        with open(path, "wb") as handle:
+            handle.write(PNG)
+        self.dictate()
+        self.given()
+        self.type(b" ", 0.25)
+        self.until(lambda: path.encode() in self.logged())
+        self.pause()
+        self.assertEqual(self.given(), b"\x1b[200~" + path.encode() + b"\x1b[201~")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, vv.DROP_DIR)))
+        with open(self.calls) as handle:
+            self.assertEqual(len(handle.read().strip().split("\n")), 1, "the view's ssh alone ran")
 
 
 if __name__ == "__main__":

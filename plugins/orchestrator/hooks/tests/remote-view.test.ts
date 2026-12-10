@@ -723,7 +723,7 @@ test("a view whose ssh runs on another terminal is its tab's by descent: one vie
   expect(fx.runs.find(argv => argv[0] === 'ps')).toContain('pid=,tty=,ppid=,command=')
 })
 
-test("a view is opened behind this Mac's voice relay where it has the relay's program, tmux and the host's CLI, else alone", async () => {
+test("a view is opened behind this Mac's relay where it has the relay's program, dictating where tmux and the host's CLI are here", async () => {
   const program = '/plugins/orch-root/hooks/voice_view.py'
   const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
   const env = { CLAUDE_CONFIG_DIR: `${HOME}/.claude` }
@@ -739,9 +739,17 @@ test("a view is opened behind this Mac's voice relay where it has the relay's pr
   expect(JSON.parse(fx.files.get(`${STATE}/views/voice.json`)!)).toEqual({
     version: 1, tmux: '/opt/bin/tmux', cli: '/opt/bin/hostcli', dir: `${STATE}/voice`, off: `${STATE}/views/voice-off`, socket: 'voice-relay', configDir: env.CLAUDE_CONFIG_DIR,
   })
+  // Without the host's CLI the relay runs all the same, to copy the images a paste names, and dictates nothing.
   const lacking = fake({ tools: '/opt/bin/tmux\n' }, machines(), {}, new Map([[program, '# relay']]))
   await syncViews(lacking.dollar, [row()], newViewsMemory(), { now: NOW })
-  expect(lacking.files.get(path)).toBe(launchScript('izno', SOCKET, 'Orch: far'))
+  expect(lacking.files.get(path)).toBe(fx.files.get(path))
+  expect(JSON.parse(lacking.files.get(`${STATE}/views/voice.json`)!)).toMatchObject({ tmux: null, cli: null })
+})
+
+test("a view is opened alone where this Mac lacks the relay's program", async () => {
+  const fx = fake({ tools: '/opt/bin/tmux\n/opt/bin/hostcli\n' }, machines())
+  await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
+  expect(fx.files.get(`${STATE}/views/IznoServer-${SOCKET}.sh`)).toBe(launchScript('izno', SOCKET, 'Orch: far'))
 })
 
 test('a machine out of reach opens nothing, and is tried again after its bound', async () => {
