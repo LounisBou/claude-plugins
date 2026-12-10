@@ -116,6 +116,38 @@ describe('machine-add', () => {
   })
 })
 
+describe('view-reopen', () => {
+  const SOCKET = 'orch-0a0b0c0d'
+  const closedFile = (f: Fixture) => join(f.state, 'remote-views-closed.json')
+  const closed = (f: Fixture, map: Record<string, string>) => {
+    mkdirSync(f.state, { recursive: true })
+    writeFileSync(closedFile(f), JSON.stringify({ version: 1, closed: map }))
+  }
+
+  it('forgets the close of that view alone, under the file\'s lock, whatever case its machine is named in', () => {
+    const f = machineFixture(ok())
+    closed(f, { [`iznoserver|${SOCKET}`]: '1000', 'mini-tech2|orch-1b2c3d4e': '2000' })
+    assert.equal(main(f.ctx, ['--reopen', 'IznoServer', SOCKET]), 0)
+    assert.match(f.out.join('\n'), new RegExp(`^reopened iznoserver ${SOCKET}: `))
+    assert.deepEqual(JSON.parse(readFileSync(closedFile(f), 'utf8')), { version: 1, closed: { 'mini-tech2|orch-1b2c3d4e': '2000' } })
+    assert.deepEqual(f.locks, [`${closedFile(f)}.lock`])
+    assert.equal(existsSync(`${closedFile(f)}.lock`), false)
+  })
+
+  it('refuses a view not kept closed, naming those that are, and what is no machine or no home server', () => {
+    const f = machineFixture(ok())
+    closed(f, { 'mini-tech2|orch-1b2c3d4e': '2000' })
+    assert.equal(main(f.ctx, ['--reopen', 'iznoserver', SOCKET]), 1)
+    assert.match(f.err.join('\n'), /^view-reopen: no closed view of orch-0a0b0c0d on iznoserver; closed: mini-tech2\|orch-1b2c3d4e$/)
+    const none = machineFixture(ok())
+    assert.equal(main(none.ctx, ['--reopen', 'iznoserver', SOCKET]), 1)
+    assert.match(none.err.join('\n'), /closed: none$/)
+    assert.equal(existsSync(closedFile(none)), false)
+    for (const args of [['iznoserver'], ['a/b', SOCKET], ['iznoserver', 'other'], ['iznoserver', SOCKET, 'extra']]) assert.equal(main(none.ctx, ['--reopen', ...args]), 1)
+    assert.match(none.err.at(-1)!, /usage: view-reopen.sh <machine> <socket>/)
+  })
+})
+
 // The listing of a machine's home servers as the remote runs it: ssh hands its last word to the
 // user's shell, which hands the line to a login zsh. A stand-in tmux answers has-session for the
 // one server that holds `home`. The line is POSIX sh: it runs through bash standing in for zsh, so

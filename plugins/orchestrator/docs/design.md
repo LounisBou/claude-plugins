@@ -117,7 +117,8 @@ skills/coordinator/scripts/coordinator.sh  the coordinator's record and facts, t
 skills/coordinator/scripts/coordinator.ts  the coordinator's commands, run by coordinator.sh
 skills/coordinator/scripts/box.ts, skills/coordinator/scripts/box.spec.ts  the round's questions as the host's question box takes them, and their node tests
 skills/coordinator/scripts/machine-add.sh  a remote machine's ssh destination given at run time, checked by its host name, written in the machine file
-skills/coordinator/scripts/machines.ts, skills/coordinator/scripts/machines.spec.ts  machine-add.sh's command and its node tests
+skills/coordinator/scripts/view-reopen.sh  a remote view the operator closed, forgotten from the closed views file so that the coordinator opens it again
+skills/coordinator/scripts/machines.ts, skills/coordinator/scripts/machines.spec.ts  machine-add.sh's and view-reopen.sh's command and its node tests
 skills/coordinator/scripts/context.ts, skills/coordinator/scripts/facts.ts, skills/coordinator/scripts/liveness.ts, skills/coordinator/scripts/lock.ts, skills/coordinator/scripts/module-lost.ts, skills/coordinator/scripts/record.ts, skills/coordinator/scripts/round.ts, skills/coordinator/scripts/sleeping.ts  what those commands read from their process, one file per concern
 skills/coordinator/scripts/fixture.ts, skills/coordinator/scripts/decide.spec.ts, skills/coordinator/scripts/facts.spec.ts, skills/coordinator/scripts/lock.spec.ts, skills/coordinator/scripts/module-lost.spec.ts, skills/coordinator/scripts/record.spec.ts, skills/coordinator/scripts/round.spec.ts, skills/coordinator/scripts/sleeping.spec.ts  their node tests, on a context of their own
 skills/model-routing/SKILL.md        which model/effort pair a dispatch gets

@@ -1,13 +1,14 @@
 // machine-add: a remote machine's ssh destination, given at run time, written in the machine file
 // (remote-view.ts MACHINES_FILE) once ssh to it answers with that machine's host name, under the
 // file's lock (core/store-io.ts, `<path>.lock`), over what the file holds then. The address lives in
-// that local file only.
+// that local file only. view-reopen (`--reopen`): a view the operator closed, forgotten from the
+// closed views file (remote-view.ts CLOSED_FILE) the same way, so that the coordinator opens it again.
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lockOf, removeArgv, renameArgv, takeLockArgv, temporaryOf, STALE_MS } from '../../../core/store-io.ts'
-import { machineLabel } from '../../../hooks/remote-row.ts'
-import { MACHINES_FILE, destShaped, parseMachines, probeArgv, withMachine } from '../../../hooks/remote-view.ts'
+import { HOME_SHAPE, machineLabel } from '../../../hooks/remote-row.ts'
+import { CLOSED_FILE, MACHINES_FILE, destShaped, homeKey, parseClosed, parseMachines, probeArgv, withClosed, withMachine } from '../../../hooks/remote-view.ts'
 import { Refusal, die, stateOf, type Context } from './context.ts'
 import { processContext } from './coordinator.ts'
 
@@ -75,12 +76,31 @@ export function machineAdd(ctx: Context, args: readonly string[]): number {
   return 0
 }
 
+/** view-reopen.sh <machine> <socket>: prints « reopened <machine> <socket> ». */
+export function viewReopen(ctx: Context, args: readonly string[]): number {
+  const [label = '', socket = '', ...rest] = args
+  if (rest.length > 0 || !/^[A-Za-z0-9_-]{1,64}$/.test(label) || !HOME_SHAPE.test(socket)) die('usage: view-reopen.sh <machine> <socket>')
+  const path = join(stateOf(ctx.env), CLOSED_FILE)
+  withFileLock(ctx, path, () => {
+    const current = readOrNone(path)
+    const next = withClosed(current, homeKey(label, socket), undefined)
+    if (next === undefined) die(`no closed view of ${socket} on ${label.toLowerCase()}; closed: ${[...parseClosed(current).keys()].join(', ') || 'none'}`)
+    const temporary = temporaryOf(path, String(ctx.pid))
+    writeFileSync(temporary, next)
+    const [mv = 'mv', ...mvArgs] = renameArgv(temporary, path)
+    if (ctx.run(mv, mvArgs).status !== 0) die(`${path} could not be renamed into place: nothing written`)
+  })
+  ctx.out(`reopened ${label.toLowerCase()} ${socket}: the coordinator opens it at its next check of that server, within a minute or two`)
+  return 0
+}
+
 /** The entry point: a refusal is said on the error stream and exits 1. */
 export function main(ctx: Context, args: readonly string[]): number {
+  const reopen = args[0] === '--reopen'
   try {
-    return machineAdd(ctx, args)
+    return reopen ? viewReopen(ctx, args.slice(1)) : machineAdd(ctx, args)
   } catch (error) {
-    ctx.err(`machine-add: ${error instanceof Refusal || error instanceof Error ? error.message : String(error)}`)
+    ctx.err(`${reopen ? 'view-reopen' : 'machine-add'}: ${error instanceof Refusal || error instanceof Error ? error.message : String(error)}`)
     return 1
   }
 }

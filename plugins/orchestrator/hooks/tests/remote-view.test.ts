@@ -12,6 +12,7 @@ import {
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
   syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
   attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS, PROOF_WINDOW_MS, unproven, forProof,
+  CLOSED_FILE, parseClosed, startRead, withClosed,
 } from '../remote-view.ts'
 import { HOME_SHAPE, homeOf, parseRemoteRow, remoteRowOf, rowText, type RemoteRow } from '../remote-row.ts'
 import { lockRun, logLineOf } from './fakes.ts'
@@ -596,6 +597,94 @@ test('a view whose link is lost keeps its tab, which connects again: its waiting
   fx.world.live = [shell, `700 ttys051 /bin/sh ${path}`, psLine(701, 'izno', SOCKET).replace('ttys050', 'ttys051')]
   await syncViews(fx.dollar, [row()], memory, { now: NOW + 60000 })
   expect(kills(fx.runs)).toEqual([['kill', '-TERM', '700', '701']])
+})
+
+// The operator, 2026-12-10: « je peux pas fermer les fenêtres local des orchestrateurs distants elle se ré-ouvre
+// systématiquement même quand la fermeture était volontaire ».
+const CLOSED = `${STATE}/${CLOSED_FILE}`
+const TAB = `${STATE}/views/IznoServer-${SOCKET}.sh`
+// A view's tab, its shell and its ssh, and a local home tab that stays when the view's tab is closed.
+const viewTab = (shell: number) => [`${shell} ttys050 /bin/sh ${TAB}`, psLine(shell + 1, 'izno', SOCKET)]
+const localTab = homeLine(300, 'ttys001', 'orch-0000aaaa')
+const started = (start: number) => ({ [SOCKET]: `name=Orch: far\nproof=1 ${start} view=yes\nnow=${start + 600}\n` })
+
+test('a view whose tab he closes is not opened again while its server runs, said once, across a reload too', async () => {
+  const fx = fake({ live: [...viewTab(600), localTab], versions: started(1000) })
+  const memory = newViewsMemory()
+  await syncViews(fx.dollar, [row()], memory, { now: NOW })
+  fx.world.live = [localTab]
+  let now = NOW + 30000
+  for (let tick = 0; tick < 4; tick++, now += LIST_EVERY_MS) await syncViews(fx.dollar, [row()], memory, { now })
+  expect(opens(fx.runs)).toEqual([])
+  expect(parseClosed(fx.files.get(CLOSED))).toEqual(new Map([[`iznoserver|${SOCKET}`, '1000']]))
+  expect(fx.logged.filter(line => line.includes(', ended: ')).map(line => line.split('views | ')[1])).toEqual([
+    `the view of ${SOCKET} (Orch: far) on izno, pid 600, ended: its tab was closed while its server runs: it is opened again when that server ends and another starts, or by view-reopen.sh iznoserver ${SOCKET}`,
+  ])
+  expect(fx.logged.filter(line => line.includes('is not opened again')).length).toBe(1)
+  // Its server is checked once a minute, never more: a closed view costs one ssh per minute.
+  const before = checks(fx.runs).length
+  await syncViews(fx.dollar, [row()], memory, { now: now - LIST_EVERY_MS + 1000 })
+  expect(checks(fx.runs).length).toBe(before)
+  // A module loaded afresh reads the close from its file.
+  await syncViews(fx.dollar, [row()], newViewsMemory(), { now })
+  expect(opens(fx.runs)).toEqual([])
+  // Reopened by view-reopen.sh, which removes the close: opened at its next check.
+  fx.files.set(CLOSED, withClosed(fx.files.get(CLOSED), `iznoserver|${SOCKET}`, undefined)!)
+  await syncViews(fx.dollar, [row()], memory, { now: now + LIST_EVERY_MS })
+  expect(opens(fx.runs).length).toBe(1)
+})
+
+test('a lost link, or iTerm2 gone with every tab, is no close: the view connects again, or is opened again', async () => {
+  // The link lost: the shell stays and its ssh comes back, nothing is kept closed.
+  const lost = fake({ live: [...viewTab(600), localTab], versions: started(1000) })
+  const memory = newViewsMemory()
+  await syncViews(lost.dollar, [row()], memory, { now: NOW })
+  lost.world.live = [viewTab(600)[0]!, localTab]
+  await syncViews(lost.dollar, [row()], memory, { now: NOW + 30000 })
+  lost.world.live = [viewTab(600)[0]!, psLine(610, 'izno', SOCKET), localTab]
+  await syncViews(lost.dollar, [row()], memory, { now: NOW + 60000 })
+  expect([opens(lost.runs), lost.files.has(CLOSED)]).toEqual([[], false])
+  // Every tab of this Mac gone at once (iTerm2 quit): the view is opened again.
+  const quit = fake({ live: [...viewTab(600), localTab], versions: started(1000) })
+  const fresh = newViewsMemory()
+  await syncViews(quit.dollar, [row()], fresh, { now: NOW })
+  quit.world.live = []
+  await syncViews(quit.dollar, [row()], fresh, { now: NOW + 30000 })
+  expect([opens(quit.runs).length, quit.files.has(CLOSED)]).toEqual([1, false])
+})
+
+test('a closed view is opened again once its server ends and a new one starts, and the close is forgotten', async () => {
+  const fx = fake({ live: [...viewTab(600), localTab], versions: started(1000) })
+  const memory = newViewsMemory()
+  await syncViews(fx.dollar, [row()], memory, { now: NOW })
+  fx.world.live = [localTab]
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 })
+  expect(opens(fx.runs)).toEqual([])
+  // A new server under the same socket (the orchestrator resumed there): its start differs.
+  fx.world.versions = started(5000)
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 + LIST_EVERY_MS })
+  expect(opens(fx.runs).length).toBe(1)
+  expect(parseClosed(fx.files.get(CLOSED))).toEqual(new Map())
+  // A server that ends forgets the close too.
+  const gone = fake({ live: [...viewTab(600), localTab], versions: started(1000) })
+  const kept = newViewsMemory()
+  await syncViews(gone.dollar, [row()], kept, { now: NOW })
+  gone.world.live = [localTab]
+  await syncViews(gone.dollar, [row()], kept, { now: NOW + 30000 })
+  gone.world.servers.clear()
+  await syncViews(gone.dollar, [row()], kept, { now: NOW + 30000 + LIST_EVERY_MS })
+  expect(parseClosed(gone.files.get(CLOSED))).toEqual(new Map())
+})
+
+test('the closed file keeps each close with its start, and refuses what is not one', () => {
+  const one = withClosed(undefined, 'izno|orch-1', '1000')!
+  expect(parseClosed(one)).toEqual(new Map([['izno|orch-1', '1000']]))
+  expect(withClosed(one, 'izno|orch-1', '1000')).toBeUndefined()
+  expect(withClosed(one, 'izno|orch-2', undefined)).toBeUndefined()
+  expect(parseClosed(withClosed(one, 'izno|orch-1', undefined))).toEqual(new Map())
+  for (const text of [undefined, '', 'nope', '{"version":2,"closed":{}}', '{"version":1,"closed":[]}']) expect(parseClosed(text)).toEqual(new Map())
+  expect(parseClosed('{"version":1,"closed":{"a|b":"12","c|d":3,"e|f":"x"}}')).toEqual(new Map([['a|b', '12']]))
+  expect([startRead('proof=1 1700 view=yes\n'), startRead('')]).toEqual(['1700', ''])
 })
 
 // A relay between a tab's shell and its ssh runs the ssh on a terminal of its own.
