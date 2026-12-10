@@ -5,20 +5,20 @@
 // real docker untouched. A `docker build` stays here: the image it makes is this machine's.
 //
 // A run that can go: inside a git checkout, every host path it names (a bind mount, an env file) under
-// the checkout's top level and among the files git lists (a path git ignores, `.env` or
-// `node_modules`, is never sent: the run stays here), no port, device, host network, tty, stdin, detach,
-// volume of the daemon's or container of its; its image here, and the same image (same id) on the
-// remote. Any other runs here, the reason said on stderr in one line. What a bind mount of a listed
-// directory holds that git ignores is not sent either: the container there sees the listed files only.
-// `ORCHESTRATOR_CONTAINERS=local`, DOCKER_HOST and DOCKER_CONTEXT keep it here too.
+// the checkout's top level and present, no port, device, host network, tty, stdin, detach, volume of
+// the daemon's or container of its; its image here, and the same image (same id) on the remote. Any
+// other runs here, the reason said on stderr in one line. `ORCHESTRATOR_CONTAINERS=local`, DOCKER_HOST
+// and DOCKER_CONTEXT keep it here too.
 //
 // The least loaded: the kernel's reading of each machine (mem-watch.ts), one `sysctl` here and over
 // ssh, cached 60 s. A host not calm, or silent for 6 s, is out; then the lower swap share of memory
 // wins, then the lower load per core, this machine included.
 //
 // Remotely, under `~/remote-docker/<owner>-<name>/`: `base/`, the last run's copy, is cloned to
-// `run-<id>/` under a lock held by one remote command at a time (copy-on-write), the checkout's files
-// (`git ls-files -co --exclude-standard`) rsynced into that clone, the clone made the next `base/`,
+// `run-<id>/` under a lock held by one remote command at a time (copy-on-write), the files git lists
+// (`git ls-files -co --exclude-standard`) rsynced into that clone by their content, then the files git
+// ignores under each path the run names (`.env`, `node_modules/`, a build directory) by their size and
+// date, so that only what changed since the last run goes; the clone made the next `base/`,
 // the command run there by ssh with its paths rewritten and the labels `remote-docker.run=<machine>/<pid>`
 // and `remote-docker.dir=<key>/run-<id>`; the files it wrote come back into the checkout, then the
 // run's containers and directory are removed, on a signal too. A labelled container of a shim of this
@@ -155,10 +155,15 @@ export function planOf(args: readonly string[], cwd: string, top: string, real: 
   return { where: 'remote', image, words, paths }
 }
 
-/** The first of `paths` that git does not list, as a file or as a directory holding one: null when each is listed. */
-export function unlisted(paths: readonly string[], files: readonly string[]): string | null {
-  const listed = new Set(files)
-  return paths.find(p => p !== '' && !listed.has(p) && !files.some(f => f.startsWith(`${p}/`))) ?? null
+/**
+ * The first of `paths` that is neither among `files` nor among the `ignored` entries git prints (a
+ * directory it ignores whole ends in `/`), as a file, a directory holding one, or a path inside an
+ * ignored directory: null when each is there.
+ */
+export function unlisted(paths: readonly string[], files: readonly string[], ignored: readonly string[] = []): string | null {
+  const present = new Set([...files, ...ignored])
+  const there = (p: string): boolean => present.has(p) || [...present].some(f => f.startsWith(`${p}/`) || (f.endsWith('/') && p.startsWith(f)))
+  return paths.find(p => p !== '' && !there(p)) ?? null
 }
 
 /** The words of a plan, its checkout paths under `root`, its run label `label` and its directory label `dir`. */
@@ -209,16 +214,30 @@ export function hostsOf(text: string | undefined, say: (line: string) => void): 
   return lines.filter(l => HOST.test(l))
 }
 
-/** The rsync rules that keep exactly `files` (checkout-relative) and their directories, and nothing else. */
+/** The rsync rules that keep exactly `files` (checkout-relative; one ending in `/`, that directory whole) and their directories, and nothing else. */
 export function rulesOf(files: readonly string[]): string {
   const escape = (p: string): string => /[*?[]/.test(p) ? p.replace(/[\\*?[]/g, '\\$&') : p
   const rules = new Set<string>()
-  for (const file of files) {
+  for (const entry of files) {
+    const whole = entry.endsWith('/')
+    const file = whole ? entry.slice(0, -1) : entry
     const parts = file.split('/')
     for (let k = 1; k < parts.length; k++) rules.add(`/${escape(parts.slice(0, k).join('/'))}/`)
-    rules.add(`/${escape(file)}`)
+    rules.add(whole ? `/${escape(file)}/***` : `/${escape(file)}`)
   }
   return [...rules].map(r => `${r}\n`).join('')
+}
+
+/**
+ * The rsyncs that bring a clone there to the checkout: the files git lists, by content, everything else
+ * removed but the ignored entries, kept from `base/`; then, when there are any, these ignored entries by
+ * size and date, a file of theirs gone here gone there.
+ */
+export function syncsOf(top: string, dest: string, files: readonly string[], ignored: readonly string[]): { argv: [string, ...string[]]; input: string }[] {
+  const lines = (prefix: string, text: string): string => text.split('\n').filter(l => l !== '').map(l => `${prefix} ${l}\n`).join('')
+  const listed = { argv: ['rsync', '-a', '-c', '--delete', '--delete-excluded', '-e', RSH, '--filter=. -', `${top}/`, dest] as [string, ...string[]], input: `${lines('+', rulesOf(files))}${lines('P', rulesOf(ignored))}- *\n` }
+  if (ignored.length === 0) return [listed]
+  return [listed, { argv: ['rsync', '-a', '--delete', '-e', RSH, '--filter=. -', `${top}/`, dest], input: `${lines('+', rulesOf(ignored))}- *\n` }]
 }
 
 /** The directory name of a checkout on the remote: its origin's `owner-name`, else its own name. */
@@ -294,13 +313,17 @@ export async function main(args: readonly string[], deps: Deps): Promise<number>
   const listed = await deps.run(['git', 'ls-files', '-co', '--exclude-standard', '-z'], { cwd: root })
   if (listed.status !== 0) return here('git could not list the checkout\'s files')
   const files = listed.stdout.split('\0').filter(f => f !== '' && !f.includes('\n'))
-  const missing = unlisted(plan.paths, files)
-  if (missing !== null) return here(`it reads ${missing}, which git does not list (ignored, or absent): it would not be sent`)
+  const named = plan.paths.map(p => p === '' ? '.' : p)
+  const others = named.length === 0 ? { status: 0, stdout: '' } : await deps.run(['git', '--literal-pathspecs', 'ls-files', '-oi', '--exclude-standard', '--directory', '-z', '--', ...named], { cwd: root })
+  if (others.status !== 0) return here('git could not list the checkout\'s ignored files')
+  const ignored = others.stdout.split('\0').filter(f => f !== '' && !f.includes('\n'))
+  const missing = unlisted(plan.paths, files, ignored)
+  if (missing !== null) return here(`it reads ${missing}, which is not there`)
   const image = await deps.run([real, 'image', 'inspect', '--format', '{{.Id}}', plan.image])
   if (image.status !== 0 || image.stdout.trim() === '') return here(`the image ${plan.image} is not on this machine`)
   const host = await hostFor(hosts, state, deps)
   if (host === null) return here('this machine is the least loaded, or no host answered calm')
-  return remote(host, root, { ...plan, id: image.stdout.trim(), files }, deps, say, here)
+  return remote(host, root, { ...plan, id: image.stdout.trim(), files, ignored }, deps, say, here)
 }
 
 /** A lock on the current directory, `.lock`, held by one remote command at a time: one broken after 5 minutes is that command's, dead. */
@@ -349,7 +372,7 @@ export function cleanScript(place: Place, labels: readonly string[], keep: boole
 }
 
 /** The plan run on `host`; what fails before the command starts runs it here instead. */
-async function remote(host: string, top: string, plan: Plan & { where: 'remote'; id: string; files: readonly string[] }, deps: Deps, say: (line: string) => void, here: (why: string) => Promise<number>): Promise<number> {
+async function remote(host: string, top: string, plan: Plan & { where: 'remote'; id: string; files: readonly string[]; ignored: readonly string[] }, deps: Deps, say: (line: string) => void, here: (why: string) => Promise<number>): Promise<number> {
   const ssh = (script: string, input?: string): Promise<{ status: number | null; stdout: string }> =>
     deps.run([...SSH, host, `sh -c ${quoted(script)}`], { stderr: 'ignore', ...(input === undefined ? {} : { input }) })
   const origin = await deps.run(['git', 'config', '--get', 'remote.origin.url'], { cwd: top })
@@ -365,9 +388,11 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
       : home === 'differs' ? `the image ${plan.image} on ${host} is not this machine's (another id): docker save ${plan.image} | docker -H ssh://${host} load`
       : `${host} could not be prepared`)
   }
-  const synced = await deps.run(['rsync', '-a', '-c', '--delete', '--delete-excluded', '-e', RSH, '--include-from=-', '--exclude=*', `${top}/`, `${host}:${dir}/${place.run}/`], {
-    stderr: 'pipe', input: rulesOf(plan.files),
-  })
+  let synced: { status: number | null } = { status: 0 }
+  for (const { argv, input } of syncsOf(top, `${host}:${dir}/${place.run}/`, plan.files, plan.ignored)) {
+    synced = await deps.run(argv, { stderr: 'pipe', input })
+    if (synced.status !== 0) break
+  }
   if (synced.status !== 0) {
     await ssh(cleanScript(place, [], false))
     return here(`the checkout could not be copied to ${host}`)

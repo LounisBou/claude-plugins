@@ -239,8 +239,10 @@ next read. A new `at` alone is no reason to write the file again.
 A spawned session's `docker run` runs on the least loaded machine of `container-hosts`, under the
 protected root (one `user@host` a line, reached by ssh with your key; no file, everything runs here).
 A `docker build` stays here, and so does a run whose image is not here or has another id there, or
-that names a path git does not list (`.env`, `node_modules`): only the files git lists are sent, and
-a mounted directory there holds those alone. In the shells of a session the launcher spawned, the shell file puts
+that names a path that is not there. The files git lists are sent by content, then the files git
+ignores under each path the run names (`.env`, `node_modules`, a build directory) by size and date,
+against the copy the host keeps per repository: the first run sends them all, the next ones what
+changed. In the shells of a session the launcher spawned, the shell file puts
 `docker-shim` of the protected root first on PATH: a link to the plugin's `shell/docker-shim`, which
 the install and the session start's sync keep pointed at the plugin. Any other docker subcommand is
 the real docker's, and so is a run when no node can run the script. `skills/orchestrator/scripts/remote-docker.ts` says what stays here and why, how

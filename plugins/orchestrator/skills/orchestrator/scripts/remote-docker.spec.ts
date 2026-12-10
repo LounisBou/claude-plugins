@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { CACHE_FILE, choiceOf, cleanScript, HOSTS_FILE, hostsOf, keyOf, machineOf, main, NOT_BACK, planOf, prepareScript, quoted, rulesOf, settleScript, unlisted, wordsUnder, type Deps, type Machine, type Plan } from './remote-docker.ts'
+import { CACHE_FILE, choiceOf, cleanScript, HOSTS_FILE, syncsOf, hostsOf, keyOf, machineOf, main, NOT_BACK, planOf, prepareScript, quoted, rulesOf, settleScript, unlisted, wordsUnder, type Deps, type Machine, type Plan } from './remote-docker.ts'
 import type { RunOptions } from './lib/process.ts'
 import { shimOf, syncShim } from './shell-profile.ts'
 
@@ -65,6 +65,7 @@ test('a remote plan names the host paths it reads; one git does not list, as a f
   assert.equal(unlisted(['', 'node_modules'], ['a.c', 'src/b.c']), 'node_modules')
   assert.equal(unlisted(['.env'], ['a.c', '.envrc']), '.env')
   assert.equal(unlisted(['sr'], ['src/b.c']), 'sr', 'a prefix of a name is no directory')
+  assert.equal(unlisted(['node_modules/a', '.env', 'tb'], ['a.c'], ['node_modules/', '.env', 'tb/x.o']), null, 'an ignored path is there')
 })
 
 test("a run's host paths under the checkout are rewritten under the run's directory, its label added, its command kept", () => {
@@ -123,6 +124,7 @@ test("the operator's host file: user@host lines, comments and blanks skipped, an
 
 test('the rsync rules keep exactly the listed files and their directories, wildcards escaped', () => {
   assert.equal(rulesOf(['a.c', 'src/x/y.c', 'src/z.h', 'odd[1]*.c']), '/a.c\n/src/\n/src/x/\n/src/x/y.c\n/src/z.h\n/odd\\[1]\\*.c\n')
+  assert.equal(rulesOf(['build/out/', 'nm/']), '/build/\n/build/out/***\n/nm/***\n', 'a directory ignored whole is kept whole')
 })
 
 test("a checkout's directory there is its origin's owner-name, else its own name", () => {
@@ -136,7 +138,7 @@ test('a word is quoted for a POSIX shell', () => {
 })
 
 type Call = { argv: string[]; options?: RunOptions | undefined }
-function world(over: { env?: Record<string, string>; hosts?: string | undefined; replies?: (argv: string[]) => { status: number | null; stdout: string } | undefined; attach?: (argv: string[]) => number | null; cache?: string; signal?: NodeJS.Signals; cwd?: string } = {}) {
+function world(over: { ignored?: string; env?: Record<string, string>; hosts?: string | undefined; replies?: (argv: string[]) => { status: number | null; stdout: string } | undefined; attach?: (argv: string[]) => number | null; cache?: string; signal?: NodeJS.Signals; cwd?: string } = {}) {
   const calls: Call[] = []
   const attached: string[][] = []
   const said: string[] = []
@@ -154,6 +156,7 @@ function world(over: { env?: Record<string, string>; hosts?: string | undefined;
       const last = argv[argv.length - 1] ?? ''
       if (argv[0] === 'git' && argv[1] === 'rev-parse') return { status: 0, stdout: `${TOP}\n`, stderr: '' }
       if (argv[0] === 'git' && argv[1] === 'config') return { status: 0, stdout: 'git@github.com:o/r.git\n', stderr: '' }
+      if (argv[0] === 'git' && argv[1] === '--literal-pathspecs') return { status: 0, stdout: over.ignored ?? '', stderr: '' }
       if (argv[0] === 'git' && argv[1] === 'ls-files') return { status: 0, stdout: 'a.c\0src/b.c\0', stderr: '' }
       if (argv[0] === '/usr/local/bin/docker' && argv[1] === 'image') return { status: 0, stdout: 'sha256:abc\n', stderr: '' }
       if (argv[0] === 'sysctl') return { status: 0, stdout: figures(1, 10.4, 5.1, 14, 24), stderr: '' }
@@ -220,9 +223,9 @@ test('remotely: the image checked, the clone under the lock, the sync into it, t
   assert.deepEqual(w.said, ['docker: running on g@mini\n'])
   const [prepare, wrote, clean] = w.scripts()
   assert.equal(prepare, prepareScript({ key: 'o-r', run: 'run-7-lfls' }, 'img:1', 'sha256:abc'))
-  const sync = w.calls.find(c => c.argv[0] === 'rsync' && c.argv.includes('--include-from=-'))
-  assert.deepEqual([sync?.argv.slice(-2), sync?.options?.input], [[`${TOP}/`, 'g@mini:remote-docker/o-r/run-7-lfls/'], '/a.c\n/src/\n/src/b.c\n'])
-  assert.ok(sync?.argv.includes('--delete-excluded') && sync.argv.includes('--exclude=*'), 'a file gone from the checkout is gone there')
+  const syncs = w.calls.filter(c => c.argv[0] === 'rsync' && c.argv.includes('--filter=. -'))
+  assert.deepEqual(syncs.map(c => [c.argv.slice(-2), c.options?.input]), [[[`${TOP}/`, 'g@mini:remote-docker/o-r/run-7-lfls/'], '+ /a.c\n+ /src/\n+ /src/b.c\n- *\n']], 'nothing ignored: one sync')
+  assert.ok(syncs[0]?.argv.includes('--delete-excluded') && syncs[0].argv.includes('-c'), 'a file gone from the checkout is gone there, the listed files compared by content')
   const command = w.attached[0] ?? []
   assert.deepEqual(command.slice(-3, -1), ['-n', 'g@mini'])
   assert.equal(w.unquoted(command.at(-1) ?? ''), `${settleScript({ key: 'o-r', run: 'run-7-lfls' })}cd '/home/g/remote-docker/o-r/run-7-lfls' && exec docker 'run' '--rm' '-v' '/home/g/remote-docker/o-r/run-7-lfls:/workspace' '-w' '/workspace' '--label' 'remote-docker.run=mac/7' '--label' 'remote-docker.dir=o-r/run-7-lfls' 'img:1' 'ceedling' 'test:all'`)
@@ -232,21 +235,55 @@ test('remotely: the image checked, the clone under the lock, the sync into it, t
   assert.equal(clean, cleanScript({ key: 'o-r', run: 'run-7-lfls' }, ['mac/7', 'mac/99'], false), "a live shim's container and another machine's are left")
 })
 
-test('a mount, env or label file git does not list stays here, said, before anything is sent', async () => {
-  for (const [args, path] of [
-    [['run', '-v', `${TOP}/node_modules:/w/node_modules`, 'img:1'], 'node_modules'],
-    [['run', '--env-file', '.env', 'img:1'], '.env'],
+test('the files git ignores under the paths a run names are sent after the listed ones; a path absent stays here', async () => {
+  const w = world({ hosts: 'g@mini\n', ignored: 'node_modules/\0.env\0build/x.o\0' })
+  const args = ['run', '-v', `${TOP}:/w`, '--env-file', '.env', 'img:1']
+  await main(args, w.deps)
+  assert.deepEqual(w.said, ['docker: running on g@mini\n'])
+  const asked = w.calls.find(c => c.argv[1] === '--literal-pathspecs')
+  assert.deepEqual(asked?.argv.slice(2), ['ls-files', '-oi', '--exclude-standard', '--directory', '-z', '--', '.', '.env'])
+  const syncs = w.calls.filter(c => c.argv[0] === 'rsync' && c.argv.includes('--filter=. -'))
+  assert.deepEqual(syncs.map(c => c.options?.input), [
+    '+ /a.c\n+ /src/\n+ /src/b.c\nP /node_modules/***\nP /.env\nP /build/\nP /build/x.o\n- *\n',
+    '+ /node_modules/***\n+ /.env\n+ /build/\n+ /build/x.o\n- *\n',
+  ])
+  assert.deepEqual([syncs[1]?.argv.includes('-c'), syncs[1]?.argv.includes('--delete-excluded'), syncs[1]?.argv.includes('--delete')], [false, false, true], 'ignored files compared by size and date')
+  for (const [run, path] of [
+    [['run', '-v', `${TOP}/gone:/g`, 'img:1'], 'gone'],
     [['run', '--label-file', `${TOP}/labels`, 'img:1'], 'labels'],
-    [['run', '--mount', `type=bind,src=${TOP}/gone,dst=/g`, 'img:1'], 'gone'],
   ] as const) {
-    const w = world({ hosts: 'g@mini\n' })
-    await main([...args], w.deps)
-    assert.deepEqual([w.said, w.attached], [[`docker: running here: it reads ${path}, which git does not list (ignored, or absent): it would not be sent\n`], [['/usr/local/bin/docker', ...args]]], args.join(' '))
-    assert.deepEqual(w.scripts(), [], 'nothing reached the host')
+    const absent = world({ hosts: 'g@mini\n' })
+    await main([...run], absent.deps)
+    assert.deepEqual([absent.said, absent.attached, absent.scripts()], [[`docker: running here: it reads ${path}, which is not there\n`], [['/usr/local/bin/docker', ...run]], []], path)
   }
-  const listed = world({ hosts: 'g@mini\n' })
-  await main(['run', '-v', `${TOP}/src:/s`, '--env-file', 'a.c', 'img:1'], listed.deps)
-  assert.deepEqual(listed.said, ['docker: running on g@mini\n'])
+  const inside = world({ hosts: 'g@mini\n', ignored: 'node_modules/\0' })
+  await main(['run', '-v', `${TOP}/node_modules/pkg:/p`, 'img:1'], inside.deps)
+  assert.deepEqual(inside.said, ['docker: running on g@mini\n'], 'a path inside a directory git ignores whole is there')
+})
+
+test('the two syncs, run for real: listed files by content, ignored ones kept from base then sent by size and date, a gone one removed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sync-'))
+  const [top, dest] = [join(root, 'top'), join(root, 'dest')]
+  const put = (path: string, text: string, at = 1_700_000_000): void => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+    utimesSync(path, at, at)
+  }
+  put(join(top, 'a.c'), 'new')
+  put(join(dest, 'a.c'), 'old')
+  put(join(top, 'tb', 'x.o'), 'here')
+  put(join(dest, 'tb', 'x.o'), 'HERE')
+  put(join(dest, 'tb', 'stale.o'), 'gone here')
+  put(join(dest, 'gone.c'), 'gone here')
+  const [listed, ignored] = syncsOf(top, `${dest}/`, ['a.c'], ['tb/'])
+  const rsync = (step: { argv: string[]; input: string } | undefined): void => void execFileSync(step?.argv[0] ?? 'rsync', step?.argv.slice(1) ?? [], { input: step?.input })
+  rsync(listed)
+  assert.deepEqual([readFileSync(join(dest, 'a.c'), 'utf8'), existsSync(join(dest, 'gone.c')), readdirSync(join(dest, 'tb')).sort()], ['new', false, ['stale.o', 'x.o']], 'the ignored entries are kept by the first')
+  rsync(ignored)
+  assert.deepEqual([readFileSync(join(dest, 'tb', 'x.o'), 'utf8'), readdirSync(join(dest, 'tb'))], ['HERE', ['x.o']], 'same size and date: not sent again; gone here: gone there')
+  put(join(top, 'tb', 'x.o'), 'here', 1_700_000_100)
+  rsync(ignored)
+  assert.equal(readFileSync(join(dest, 'tb', 'x.o'), 'utf8'), 'here', 'a new date: sent')
 })
 
 test("an image not here, or there under another id, runs it here", async () => {
