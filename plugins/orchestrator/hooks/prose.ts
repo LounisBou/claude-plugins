@@ -2,8 +2,8 @@
 // A question written to the operator in a turn's answer instead of asked with `ask`: it waits in a tab nobody
 // reads (seen 2026-12-02: an auditor wrote three in four hours, none in the pane). The turn's end raises it on the
 // session's shown file, which the « Questions » tab draws; nothing is refused. It stays until the operator types in
-// that tab, or a turn of the session asks with `ask`.
-import { askedThisTurn, readAsked } from './question.ts'
+// that tab, or a turn of the session asks with `ask`. A question of the session's restated is none (seen 2026-12-10).
+import { askedThisTurn, readAsked, type Asked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
@@ -40,14 +40,39 @@ function questionsOf(text: string): string[] {
 // it does not ask the operator.
 const lastParagraph = (text: string): string => text.split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '').at(-1) ?? ''
 
+// A question the session asked with `ask`, restated in its own words (« Ma question précédente reste ouverte :
+// puis-je … ? », seen 2026-12-10): it holds half the significant words of that question, two at least. Measured
+// over two days of turn ends on three machines: the four restatements held 0.80 to 1.00 of them, the sixteen
+// questions never asked with `ask` less than half.
+const SIGNIFICANT_LETTERS = 4
+const RESTATED_SHARE = 0.5
+const RESTATED_FLOOR = 2
+const significant = (text: string): Set<string> => new Set(text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+  .split(/[^\p{L}\p{N}]+/u).filter(word => word.length >= SIGNIFICANT_LETTERS))
+
+/** Whether `sentence` restates the question `ask`. */
+function restates(sentence: string, ask: string): boolean {
+  const said = significant(sentence)
+  const asked = [...significant(ask)]
+  const shared = asked.filter(word => said.has(word)).length
+  return shared >= RESTATED_FLOOR && shared >= asked.length * RESTATED_SHARE
+}
+
 /**
  * The questions the last paragraph of `answer` puts in its own words, but those that are whole questions of the
- * fields of one stored with `ask` (`asked`), whose block the answer rightly shows.
+ * fields of one stored with `ask` (`asked`), whose block the answer rightly shows, and those that restate one of
+ * the session's own questions (`own`), which its wait already carries.
  */
-export function proseQuestions(answer: string, asked: readonly string[] = []): string[] {
+export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  return questionsOf(lastParagraph(answer)).filter(sentence => !stored.has(letters(sentence)))
+  return questionsOf(lastParagraph(answer)).filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)))
 }
+
+// The questions the session asked with `ask`, whatever their state: a restatement after the answer is no new one.
+const ownAsks = (entries: readonly Asked[], sessionId: string): string[] => entries.filter(entry => entry.sender.session === sessionId).map(entry => entry.ask)
+
+// The notices kept but those that restate a question of the session's.
+const unrestated = (prose: readonly ProseQuestion[], own: readonly string[]): ProseQuestion[] => prose.filter(one => !own.some(ask => restates(one.text, ask)))
 
 // The turn's end: its questions, those of its refused stops too, added to those kept, a turn that asked with `ask`
 // replacing the earlier ones. A worker's answer, with or without a status line, goes to the session that launched it,
@@ -56,12 +81,14 @@ async function note($: Held, answer: string, carried: readonly string[], askedBy
   const sessionId = await $.session.id()
   const role = roleOf((await selfOf($, sessionId)).name)
   if (role === null || role === 'worker') return
-  const asked = (await readAsked($)).flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
+  const entries = await readAsked($)
+  const asked = entries.flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
+  const own = ownAsks(entries, sessionId)
   const at = new Date().toISOString()
-  const found: ProseQuestion[] = [...new Set(proseQuestions([...carried, answer].join('\n'), asked))].map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
+  const found: ProseQuestion[] = [...new Set(proseQuestions([...carried, answer].join('\n'), asked, own))].map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
   const replaces = askedByIt()
   await publishShown($, sessionId, shown => {
-    const held = replaces ? [] : shown.prose ?? []
+    const held = replaces ? [] : unrestated(shown.prose ?? [], own)
     if (found.length === 0 && held.length === (shown.prose ?? []).length) return null
     return { prose: [...held.filter(one => !found.some(other => other.text === one.text)), ...found].slice(-KEPT) }
   })
@@ -110,10 +137,19 @@ export function register(on: On<Held>): void {
     return next(e)
   })
 
-  // He typed in this tab: he has read what it wrote.
+  // He typed in this tab: he has read what it wrote. Any other prompt, the answer to a question of the session's
+  // given in the pane or through another session among them: a notice restating one of its questions leaves.
   on('prompt.submit', {}, async ($, e, next) => {
     try {
-      if (typedByOperator(String(e.origin?.kind ?? ''))) await publishShown($, await $.session.id(), shown => ((shown.prose?.length ?? 0) > 0 ? { prose: [] } : null))
+      const sessionId = await $.session.id()
+      if (typedByOperator(String(e.origin?.kind ?? ''))) await publishShown($, sessionId, shown => ((shown.prose?.length ?? 0) > 0 ? { prose: [] } : null))
+      else {
+        const own = ownAsks(await readAsked($), sessionId)
+        await publishShown($, sessionId, shown => {
+          const kept = unrestated(shown.prose ?? [], own)
+          return kept.length === (shown.prose ?? []).length ? null : { prose: kept }
+        })
+      }
     } catch (err) {
       await logLine($, 'prose', messageOf(err))
     }
