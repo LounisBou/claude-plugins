@@ -166,6 +166,14 @@ def _reset_message(headers):
     return "retry at " + text
 
 
+def _read(method, body):
+    """A request that writes nothing: a GET, or a GraphQL query (no mutation)."""
+    if method == "GET":
+        return True
+    query = body.get("query") if isinstance(body, dict) else None
+    return isinstance(query, str) and not query.lstrip().startswith("mutation")
+
+
 def _request(method, url, body, headers, seen=None):
     """(status, body) of a request. A spent primary quota (x-ratelimit-remaining: 0) is asked
     once more after a reset closer than RESET_WAIT, else raises with the reset's time: asking
@@ -177,7 +185,7 @@ def _request(method, url, body, headers, seen=None):
         status, data, received = _send(method, url, body, headers)
         if seen:
             seen(received)
-        if method == "GET" and status in _SERVER_ERRORS and attempt < _MAX_RETRIES - 1:
+        if _read(method, body) and status in _SERVER_ERRORS and attempt < _MAX_RETRIES - 1:
             # A read GitHub failed on its side writes nothing: asked again after 1 s, then 2 s.
             time.sleep(2 ** attempt)
             continue

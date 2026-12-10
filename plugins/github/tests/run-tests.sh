@@ -329,6 +329,14 @@ elif case == "server-error":
     print(result[0], calls, sleeps)
     result, calls, sleeps = run([refusal(500, "Server Error"), Ok(b"{}")], "graphql")
     print(calls, sleeps)
+    calls, sleeps = [], []
+    with patch("urllib.request.urlopen", lambda req, **_: calls.append(1) or (_ for _ in ()).throw(refusal(500, "x"))), \
+            patch("time.sleep", sleeps.append), patch.dict("os.environ", {"GH_TOKEN": "x", "GH_FIXTURES": ""}):
+        try:
+            http.graphql("mutation { x }", {})
+        except errors.GhError:
+            pass
+    print(len(calls), sleeps)
 elif case == "permission":
     headers = {"x-ratelimit-remaining": "4000"}
     result, calls, sleeps = run([refusal(403, "Resource not accessible by integration", **headers), Ok(b"{}")])
@@ -346,8 +354,8 @@ check "a secondary limit waits Retry-After, then asks again" "{'ok': 1} 2 [7]" "
 check "a Retry-After beyond a minute waits a minute" "{'ok': 1} 2 [60]" "$(rl secondary-capped)"
 check "a limit with no Retry-After backs off 1 s, 2 s, then fails" "5 3 [1, 2]" "$(rl backoff)"
 check "a permission 403 is asked once" "2 1 []" "$(rl permission)"
-check "a read GitHub fails on its side (5xx) is asked again after 1 s then 2 s; a POST is asked once" \
-  "$(printf "{'ok': 1} 2 [1]\n3 3 [1, 2]\n1 []")" "$(rl server-error)"
+check "a read GitHub fails on its side (5xx) is asked again after 1 s then 2 s, a GraphQL query too; a mutation is asked once" \
+  "$(printf "{'ok': 1} 2 [1]\n3 3 [1, 2]\n2 [1]\n1 []")" "$(rl server-error)"
 
 echo "== api-get: the cached REST reads D3vDeck calls =="
 
