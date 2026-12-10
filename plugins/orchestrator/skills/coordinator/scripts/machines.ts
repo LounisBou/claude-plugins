@@ -7,7 +7,7 @@ import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lockOf, removeArgv, renameArgv, takeLockArgv, temporaryOf, STALE_MS } from '../../../core/store-io.ts'
-import { HOME_SHAPE, machineLabel } from '../../../hooks/remote-row.ts'
+import { machineLabel } from '../../../hooks/remote-row.ts'
 import { CLOSED_FILE, MACHINES_FILE, destShaped, homeKey, parseClosed, parseMachines, probeArgv, withClosed, withMachine } from '../../../hooks/remote-view.ts'
 import { Refusal, die, stateOf, type Context } from './context.ts'
 import { processContext } from './coordinator.ts'
@@ -79,7 +79,7 @@ export function machineAdd(ctx: Context, args: readonly string[]): number {
 /** view-reopen.sh <machine> <socket>: prints « reopened <machine> <socket> ». */
 export function viewReopen(ctx: Context, args: readonly string[]): number {
   const [label = '', socket = '', ...rest] = args
-  if (rest.length > 0 || !/^[A-Za-z0-9_-]{1,64}$/.test(label) || !HOME_SHAPE.test(socket)) die('usage: view-reopen.sh <machine> <socket>')
+  if (rest.length > 0 || ![label, socket].every(word => /^[A-Za-z0-9_-]{1,64}$/.test(word))) die('usage: view-reopen.sh <machine> <socket>')
   const path = join(stateOf(ctx.env), CLOSED_FILE)
   withFileLock(ctx, path, () => {
     const current = readOrNone(path)

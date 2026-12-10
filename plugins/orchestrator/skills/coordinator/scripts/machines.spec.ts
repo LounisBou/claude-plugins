@@ -143,7 +143,7 @@ describe('view-reopen', () => {
     assert.equal(main(none.ctx, ['--reopen', 'iznoserver', SOCKET]), 1)
     assert.match(none.err.join('\n'), /closed: none$/)
     assert.equal(existsSync(closedFile(none)), false)
-    for (const args of [['iznoserver'], ['a/b', SOCKET], ['iznoserver', 'other'], ['iznoserver', SOCKET, 'extra']]) assert.equal(main(none.ctx, ['--reopen', ...args]), 1)
+    for (const args of [['iznoserver'], ['a/b', SOCKET], ['iznoserver', 'a/b'], ['iznoserver', SOCKET, 'extra']]) assert.equal(main(none.ctx, ['--reopen', ...args]), 1)
     assert.match(none.err.at(-1)!, /usage: view-reopen.sh <machine> <socket>/)
   })
 })
