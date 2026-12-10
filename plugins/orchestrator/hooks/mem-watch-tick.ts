@@ -6,12 +6,16 @@
 // push goes first, by whichever session of the machine reads first, and is given back when the host did not send it;
 // the line, the coordinator's alone, is submitted without waiting on the session to be idle; but a refusal, it is kept
 // for its next prompt when the session has been at rest past its cache.
-// At each reading over a limit, said or not, the growing orphans of a session's working directory are ended
-// (`endOrphans`): one line in the module's log each, and a clause in the line and the push that reading sends.
+// At each reading over a limit, said or not, the growing orphans of a session's working directory and its steady ones
+// past their age are ended (`endOrphans`): one line in the module's log each, and a clause in the line and the push
+// that reading sends.
 import { roleOf } from '../core/names.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
-import { culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, targetsText, type Probe, type State } from './mem-watch.ts'
+import {
+  culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, steadyOf, targetsText,
+  type Ended, type Probe, type State, type Target,
+} from './mem-watch.ts'
 import { configDir, logLine, moduleDir, storeIo, writeAtomic } from './module-io.ts'
 import { atRestPastCache, sessionKey, sessionNameOf } from './supervision.ts'
 
@@ -23,6 +27,8 @@ export const MEM_REPEAT_MS = 30 * 60_000
 export const MEM_HOLD_READINGS = 3
 const STATE_FILE = 'mem-watch.json'
 const RANK: Record<State, number> = { calm: 0, alert: 1, refuse: 2 }
+/** What the log and the line call an orphan the watch designates. */
+const kindOf = (one: Target): string => (one.steady ? 'steady' : 'growing')
 
 /*
  * What was said: the state, when, the lower state readings fall to and how many in a row (`pending`, `below`), the
@@ -160,10 +166,14 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   memory.told = own.told
   // Named at every reading over a limit, not only one that is said: what is ended does not wait on a line being due.
   const culprits = state === 'calm' ? null : await culpritsOf(procs, before, probe)
-  const { ended, unsent } = culprits === null ? { ended: [], unsent: [] } : await endOrphans(culprits.growing, procs, (await $.env.get('HOME')) ?? '', ms => $.clock.sleep(ms), probe)
-  for (const one of ended) await logLine($, 'mem-watch', `growing orphan of a session directory: ${endedText([one])}`)
+  const steady = culprits === null ? [] : await steadyOf(procs, culprits.growing, probe)
+  const { ended, unsent } = culprits === null ? { ended: [], unsent: [] } : await endOrphans(culprits.growing, procs, (await $.env.get('HOME')) ?? '', ms => $.clock.sleep(ms), probe, steady)
+  for (const one of ended) await logLine($, 'mem-watch', `${kindOf(one)} orphan of a session directory: ${endedText([one])}`)
   // In the log only: nothing was ended, so the line and the push say nothing of them.
-  if (unsent.length > 0) await logLine($, 'mem-watch', `growing orphan of a session directory, not signalled: the module's own process could not be read: ${targetsText(unsent)}`)
+  for (const kind of ['growing', 'steady']) {
+    const these = unsent.filter(one => kindOf(one) === kind)
+    if (these.length > 0) await logLine($, 'mem-watch', `${kind} orphan of a session directory, not signalled: the module's own process could not be read: ${targetsText(these)}`)
+  }
   if (!own.say && !machine.push) return
   const head = state === 'calm' ? 'memory calm again' : state === 'alert' ? 'memory alert' : 'memory critical, spawns, resumes and rotations refused'
   if (machine.push) {
@@ -192,7 +202,9 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   const id = await $.session.id()
   const session = await sessionNameOf($, id) ?? id
   if (!memory.coordinator) return logLine($, 'mem-watch', `${state} not said to ${session}: not the coordinator`)
-  const line = `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}${ended.length === 0 ? '' : ` Growing orphans of a session directory: ${endedText(ended)}.`}`
+  const orphans = (kind: string, these: readonly Ended[]): string => (these.length === 0 ? '' : ` ${kind} orphans of a session directory: ${endedText(these)}.`)
+  const line = `[module] ${probe.machine}: ${head}: ${figuresOf(reading, limits)}.${culprits === null ? '' : ` ${culpritsText(culprits)}.`}`
+    + `${orphans('Growing', ended.filter(one => !one.steady))}${orphans('Steady', ended.filter(one => one.steady))}`
   // A later state replaces the one kept: the state it names no longer holds.
   // A refusal wakes a coordinator at rest too: no orchestrator is told, and a test a live worker runs is stopped by nobody else.
   const rested = state !== 'refuse' ? await atRestPastCache($, id, now) : 0
