@@ -88,7 +88,7 @@ makes it take effect.
 
 ## The shell file
 
-`shell/profile.sh` holds the plugin's own shell configuration, today one guard: an
+`shell/profile.sh` holds the plugin's own shell configuration, a guard and the docker shim's place: an
 interactive login shell on a terminal drops the nine variables of a session's identity and nesting
 (a host command typed in a tab opened by hand, from an app a session started, would otherwise
 take itself for that session's child and keep no transcript); any other shell keeps them. The install
@@ -233,6 +233,18 @@ next read. A new `at` alone is no reason to write the file again.
 3. Review on evidence: diff it yourself, re-run the one command that decides the verdict, treat every claim — cleanup claims included — as a claim. Heavy reading goes to a review session spawned for the round (its readers sized by you, from its own reading to several lenses, and it reports once); the verdict stays with you, a fail apart, which the session records itself before its report, and the module closes the session once a verdict is recorded.
 4. Context is a gate: never dispatch a phase to a worker past it; a worker crossing it mid-work goes on until its work is delivered. Rotation, a resume brief for a fresh session, is for an agent the host stopped or one that no longer advances.
 5. Succession is the orchestrator's to trigger, at a quiet moment, with a standing pointer-based brief; the successor verifies the state on the artifacts, confirms the takeover (the module tells the workers who their orchestrator is now), then closes the predecessor's tab (in a home session, takes its window 0, and the workers stay in their windows).
+
+## Where containers run
+
+A spawned session's `docker run` and `docker build` run on the least loaded machine of
+`container-hosts`, under the protected root (one `user@host` a line, reached by ssh with your key;
+no file, everything runs here). In the shells of a session the launcher spawned, the shell file puts
+`docker-shim` of the protected root first on PATH: a link to the plugin's `shell/docker-shim`, which
+the install and the session start's sync keep pointed at the plugin. Any other docker subcommand is
+the real docker's. `skills/orchestrator/scripts/remote-docker.ts` says what stays here and why, how
+the checkout is copied there under `~/remote-docker/` and cleaned after, and how the machine is chosen
+(the memory watch's reading, cached a minute). Each run that stays says why on stderr in one line.
+`ORCHESTRATOR_CONTAINERS=local` keeps a command, or a session, here.
 
 ## Where agents run
 

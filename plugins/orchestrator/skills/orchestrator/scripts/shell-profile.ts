@@ -5,7 +5,7 @@
 // the profile of the user's shell that sources the copy; the session start's sync rewrites the copy
 // after an update, so the profile never changes again. Only the installer writes the profile, and
 // only that line: every other line of it is the user's.
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { setting, type Env } from '../../../core/paths.ts'
 import { writeAtomic } from '../../../core/store.ts'
@@ -89,5 +89,31 @@ export function writeCopy(root: string, state: string): void {
 export function syncCopy(root: string, state: string, dry: boolean): boolean {
   if (!existsSync(copyOf(state)) || !existsSync(sourceOf(root)) || !copyDiffers(root, state)) return false
   if (!dry) writeCopy(root, state)
+  return true
+}
+
+/** The link beside the copy to the plugin's docker shim, which the shell file puts first on a spawned session's PATH. */
+export const SHIM_LINK = 'docker-shim'
+export const shimOf = (root: string): string => join(root, 'shell', SHIM_LINK)
+
+/**
+ * Points `<state>/docker-shim` at the plugin's shim, when it points elsewhere or is missing: a deploy
+ * moves the plugin. A file or directory of that name that is no link is the user's, left. Whether it did.
+ */
+export function syncShim(root: string, state: string, dry: boolean): boolean {
+  const link = join(state, SHIM_LINK)
+  let current: string | undefined
+  try {
+    if (!lstatSync(link).isSymbolicLink()) return false
+    current = readlinkSync(link)
+  } catch {
+    current = undefined
+  }
+  if (current === shimOf(root) || !existsSync(state) || !existsSync(shimOf(root))) return false
+  if (!dry) {
+    const temporary = `${link}.${process.pid}.tmp`
+    symlinkSync(shimOf(root), temporary)
+    renameSync(temporary, link)
+  }
   return true
 }

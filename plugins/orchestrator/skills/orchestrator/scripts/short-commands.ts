@@ -22,7 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { isOwnCopy, SHORT_MARKER } from '../../../hooks/short-names.ts'
 import { configDir, setting, type Env } from '../../../core/paths.ts'
 import { writeAtomic } from '../../../core/store.ts'
-import { copyOf, syncCopy } from './shell-profile.ts'
+import { copyOf, SHIM_LINK, syncCopy, syncShim } from './shell-profile.ts'
 import { isEntry, processIo, resolvedPath, type Io } from './lib/process.ts'
 
 export const USAGE = 'usage: short-commands.sh install|uninstall|sync [--dry-run] [--dir <path>]'
@@ -112,6 +112,7 @@ export function main(argv: readonly string[], deps: Deps): number {
     if (mode === 'sync') {
       const state = join(configDir(deps.env, setting(deps.env, 'HOME')), 'claude-orchestrator')
       if (syncCopy(deps.root, state, dry)) deps.io.out(`  shell file rewritten: ${copyOf(state)}\n`)
+      if (syncShim(deps.root, state, dry)) deps.io.out(`  docker shim linked: ${join(state, SHIM_LINK)}\n`)
     }
   } catch (error) {
     deps.io.err(`short-commands: ${error instanceof Error ? error.message : String(error)}\n`)

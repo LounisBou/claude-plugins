@@ -1,0 +1,23 @@
+#!/bin/bash
+# docker — first on PATH in a spawned session's shells, through the link the shell file names.
+# `run` and `build` go to remote-docker.ts, which runs them here or on the least loaded machine of
+# the operator's `container-hosts`; any other subcommand is the real docker's, untouched.
+# The real docker is the next `docker` on PATH after this directory.
+self=$(dirname "$0")
+here=$(cd "$self" && pwd -P)
+real=''
+IFS=:
+for dir in $PATH; do
+  [ -n "$dir" ] && [ "$dir" != "$here" ] && [ "$dir" != "$self" ] || continue
+  if [ -f "$dir/docker" ] && [ -x "$dir/docker" ]; then real="$dir/docker"; break; fi
+done
+unset IFS
+[ -n "$real" ] || { echo "docker: no docker on PATH after $here" >&2; exit 127; }
+case "${1-}" in
+  run | build) ;;
+  *) exec "$real" "$@" ;;
+esac
+scripts="$here/../../skills/orchestrator/scripts"
+export ORCHESTRATOR_REAL_DOCKER="$real"
+. "$scripts/node-ts.sh"
+node_ts_exec docker "$scripts/remote-docker.ts" "$@"
