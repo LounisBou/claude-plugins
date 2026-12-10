@@ -1,7 +1,17 @@
-"""Dictation in a remote view, recorded on this Mac (python3, standard library only, with tmux).
+"""This Mac's relay in front of a remote view's ssh (python3, standard library only): dictation recorded
+on this Mac, with tmux, and the images a paste names copied to the remote.
 
   voice_view.py check <config>             exit 0 when a view may run behind the relay
   voice_view.py run <config> <command>...  the command (a view's ssh) in a terminal of its own
+
+A bracketed paste typed in the view (a file dropped on the tab is one: iTerm2 pastes its path, escaped)
+is held whole. Each word of it that names an image file of this Mac (png, jpg, gif, webp, its signature
+read, DROP_MAX at most, DROP_FILES per paste) is copied to the remote by a second connection of the view's
+own ssh (its options and destination, no terminal, no attach), into `${TMPDIR:-/tmp}/orchestrator-view-drops`
+there, private, where each copy first removes the files older than a day; the word is then replaced by the
+copy's path, the rest of the paste kept byte for byte. Keys typed meanwhile wait behind the paste. A word
+not copied (no such file here, no image, too big, a copy that fails or takes longer than DROP_WAIT) stays as
+typed, and the tab's title says so. The relay runs for every view; dictation only where it is usable.
 
 Every byte passes both ways, with two questions to the view's remote relay (view-relay.ts). A Space
 typed after a pause is sent as the first: where the remote prompt is empty it keeps the Space and
@@ -11,10 +21,12 @@ with the text in hand, whether the same pane still shows an empty prompt: on « 
 pasted into the view; on « busy », or no answer, it is copied to this Mac's clipboard instead and the
 title says so. Keys set aside during a dictation go to the view only on that « empty », else they are
 dropped; a paste begun during one is dropped. The remote receives text, never audio, and a « start » that
-no typed Space asked for is ignored. With no remote relay, or with the `off` file there, every byte passes.
+no typed Space asked for is ignored. With no remote relay, with voice off in the operator's settings, with
+no tmux or no host CLI here, or with the `off` file there, no Space is asked about and the keys pass.
 
-<config> is JSON: version 1, tmux, cli (the host's), dir (this relay's own), off, socket (the engine's tmux
-server), configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null) and, if not pbcopy, copy.
+<config> is JSON: version 1, tmux and cli (the host's), each a path or null, dir (this relay's own), off,
+socket (the engine's tmux server), configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null)
+and, if not pbcopy, copy.
 """
 import errno
 import fcntl
@@ -23,6 +35,7 @@ import os
 import pty
 import queue
 import re
+import secrets
 import select
 import shlex
 import signal
@@ -32,6 +45,7 @@ import termios
 import threading
 import time
 import tty
+import unicodedata
 
 ASK = b"\x1b]7771;space\x07"
 CHECK = b"\x1b]7771;check\x07"
@@ -81,8 +95,11 @@ def load_config(path):
         raw = json.load(handle)
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise ValueError("not a version 1 configuration")
-    for key in ("tmux", "cli", "dir", "off", "socket"):
+    for key in ("dir", "off", "socket"):
         if not isinstance(raw.get(key), str) or not raw[key]:
+            raise ValueError("no " + key)
+    for key in ("tmux", "cli"):  # without either, no dictation: the relay still runs
+        if raw.get(key) is not None and (not isinstance(raw[key], str) or not raw[key]):
             raise ValueError("no " + key)
     return raw
 
@@ -105,8 +122,8 @@ def voice_settings(config):
 
 
 def usable(config):
-    tools = all(os.access(config[key], os.X_OK) for key in ("tmux", "cli"))
-    return tools and voice_settings(config)["enabled"] and not os.path.exists(config["off"])
+    tools = all(config.get(key) and os.access(config[key], os.X_OK) for key in ("tmux", "cli"))
+    return tools and voice_settings(config)["enabled"]  # the `off` file is read at each Space (may_ask)
 
 
 def submits(text, mode, auto):
@@ -374,6 +391,8 @@ class Engine:
         return False
 
     def kill(self):
+        if not self.config.get("tmux"):  # no tmux here: there is no engine to end
+            return
         try:
             self.tmux("kill-server")
         except (OSError, subprocess.SubprocessError):  # a view never ends for its engine
@@ -490,6 +509,232 @@ class Dictation:
         self.stop.set()
 
 
+# -------------------------------------------------------------------- images dropped
+
+DROP_MAX = 20 * 1024 * 1024  # an image bigger than this is left as typed
+DROP_FILES = 10  # the images copied from one paste, at most
+DROP_WAIT = 10.0  # the copies of one paste, all together: past it, what is left stays as typed
+DROP_HOLD = 64 * 1024  # a paste longer than this passes as it comes, unread
+DROP_DIR = "orchestrator-view-drops"
+DROP_NAME = 80  # the characters of the original name kept in the copy's
+# Each format a session reads as an image, by its extension, and the bytes its file starts with.
+SIGNATURES = {
+    "png": lambda head: head.startswith(b"\x89PNG\r\n\x1a\n"),
+    "jpg": lambda head: head.startswith(b"\xff\xd8\xff"),
+    "jpeg": lambda head: head.startswith(b"\xff\xd8\xff"),
+    "gif": lambda head: head[:6] in (b"GIF87a", b"GIF89a"),
+    "webp": lambda head: head[:4] == b"RIFF" and head[8:12] == b"WEBP",
+}
+# What separates two words: the ASCII blanks alone. The narrow no-break space of a macOS capture's name
+# (« 11.00.00 PM ») is part of its word, and iTerm2 does not escape it.
+BLANKS = " \t\r\n"
+COPIED = re.compile(r"/[A-Za-z0-9._/-]+")
+
+
+def words(text):
+    """Each word of a paste as a shell reads it, as (start, end, value): a backslash takes the next
+    character as it is, '…' everything up to the next ', "…" all but a backslash before one of $`"\\."""
+    out, at, n = [], 0, len(text)
+    while at < n:
+        while at < n and text[at] in BLANKS:
+            at += 1
+        if at == n:
+            break
+        start, value = at, []
+        while at < n and text[at] not in BLANKS:
+            char = text[at]
+            if char == "\\" and at + 1 < n:
+                value.append(text[at + 1])
+                at += 2
+            elif char == "'":
+                end = text.find("'", at + 1)
+                end = n if end < 0 else end
+                value.append(text[at + 1:end])
+                at = end + 1
+            elif char == '"':
+                at += 1
+                while at < n and text[at] != '"':
+                    if text[at] == "\\" and at + 1 < n and text[at + 1] in '$`"\\':
+                        at += 1
+                    value.append(text[at])
+                    at += 1
+                at += 1
+            else:
+                value.append(char)
+                at += 1
+        out.append((start, min(at, n), "".join(value)))
+    return out
+
+
+def image_bytes(path):
+    """The bytes of an image file of this Mac that may be copied, or the reason it is not."""
+    extension = path.rsplit(".", 1)[-1].lower() if "." in os.path.basename(path) else ""
+    if extension not in SIGNATURES:
+        return None, "not an image"
+    try:
+        if not os.path.isfile(path):
+            return None, "no such file here"
+        with open(path, "rb") as handle:
+            data = handle.read(DROP_MAX + 1)
+    except OSError as err:
+        return None, err.strerror or "unreadable"
+    if len(data) > DROP_MAX:
+        return None, "bigger than %d MB" % (DROP_MAX // (1024 * 1024))
+    if not SIGNATURES[extension](data[:16]):
+        return None, "not an image"
+    return data, None
+
+
+def dropped(text):
+    """The images a paste names: (start, end, path, bytes) for each word that is the path of an image of
+    this Mac, DROP_FILES at most; with none, the whole paste, its blanks apart, where it is the path of one
+    (a path pasted as plain text, its spaces unescaped). Read at once: a capture's file may go soon after."""
+    found = []
+    for start, end, value in words(text):
+        if value.startswith("/") and len(found) < DROP_FILES:
+            data, _ = image_bytes(value)
+            if data is not None:
+                found.append((start, end, value, data))
+    whole = text.strip(BLANKS)
+    if not found and whole.startswith("/") and any(blank in whole for blank in BLANKS):
+        data, _ = image_bytes(whole)
+        if data is not None:
+            start = text.index(whole)
+            found.append((start, start + len(whole), whole, data))
+    return found
+
+
+def copy_name(path, now=None, tag=None):
+    """The copy's name: its UTC time, six random hex digits, and the original name in plain letters,
+    digits, dots and dashes, its extension kept."""
+    plain = "".join(char for char in unicodedata.normalize("NFD", os.path.basename(path)) if not unicodedata.combining(char))
+    plain = re.sub(r"[^A-Za-z0-9._-]+", "-", plain).strip("-.") or "image"
+    stem, dot, extension = plain.rpartition(".")
+    if dot and len(plain) > DROP_NAME:
+        plain = stem[: DROP_NAME - len(extension) - 1].rstrip("-.") + "." + extension
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
+    return "%s-%s-%s" % (stamp, tag or secrets.token_hex(3), plain[:DROP_NAME])
+
+
+def copy_command(name):
+    """The remote's command that keeps a copy: its private directory made, what it holds since more than a
+    day removed, the bytes written under a name of their own then renamed, and the copy's path said."""
+    return ('umask 077; d="${TMPDIR:-/tmp}"; d="${d%%/}/%s"; mkdir -p "$d" && chmod 700 "$d" && '
+            'find "$d" -type f -mmin +1440 -delete; f="$d/%s"; cat > "$f.part" && mv "$f.part" "$f" && '
+            "printf '%%s\\n' \"$f\"" % (DROP_DIR, name))
+
+
+def copy_argv(view):
+    """The view's own ssh, its options and its destination, without a terminal or the view's command;
+    none when the view's command is no ssh."""
+    if len(view) < 3 or os.path.basename(view[0]) != "ssh":
+        return None
+    words_ = [word for word in view[1:-1] if word not in ("-t", "-tt")]
+    if not words_ or words_[-1].startswith("-"):
+        return None
+    return [view[0], *words_[:-1], "-o", "ConnectTimeout=5", words_[-1]]
+
+
+def copy_images(argv, found, timeout=DROP_WAIT):
+    """Each image copied to the remote, in order, within `timeout` in all: (its remote path or None, the
+    reason it was not copied)."""
+    end, results = time.monotonic() + timeout, []
+    for _, _, path, data in found:
+        left = end - time.monotonic()
+        if left <= 0:
+            results.append((None, "too slow"))
+            continue
+        try:
+            ran = subprocess.run(argv + [copy_command(copy_name(path))], input=data, capture_output=True, timeout=left,
+                                 check=False)
+        except subprocess.TimeoutExpired:
+            results.append((None, "too slow"))
+            continue
+        except OSError as err:
+            results.append((None, err.strerror or "ssh did not run"))
+            continue
+        said = ran.stdout.decode("utf-8", "replace").strip().split("\n")[-1]
+        if ran.returncode == 0 and COPIED.fullmatch(said):
+            results.append((said, None))
+        else:
+            results.append((None, "ssh exit %d" % ran.returncode))
+    return results
+
+
+class Drops:
+    """The keys on their way to the view: a bracketed paste typed is held whole and read; where it names
+    images, `start` is given them and everything after it waits for `finish`. Bytes that are not typed
+    (a dictation's own paste, the relay's questions) are never read, only kept in order."""
+
+    def __init__(self, start):
+        self.start = start
+        self.pasting = None  # the paste held, its start marker included
+        self.waiting = None  # (the paste's text, the images found), while their copies run
+        self.held = []  # (bytes, typed), behind a paste being held or copied
+
+    def feed(self, data, typed):
+        if self.waiting is not None or (self.pasting is not None and not typed):
+            self.held.append((data, typed))
+            return b""
+        if not typed:
+            return data
+        out = bytearray()
+        while data:
+            if self.pasting is None:
+                at = data.find(PASTE_START)
+                if at < 0:
+                    out += data
+                    break
+                out += data[:at]
+                self.pasting, data = bytearray(), data[at + len(PASTE_START):]
+                continue
+            seen = len(self.pasting)
+            self.pasting += data
+            at = self.pasting.find(PASTE_END, max(0, seen - len(PASTE_END) + 1))
+            if at < 0:
+                if len(self.pasting) > DROP_HOLD:  # passes unread; its end marker follows as it comes
+                    out += PASTE_START + self.pasting
+                    self.pasting = None
+                    out += self.drain()
+                break
+            text, rest = bytes(self.pasting[:at]), bytes(self.pasting[at + len(PASTE_END):])
+            self.pasting = None
+            if rest:
+                self.held.append((rest, True))  # after what came while the paste was held
+            found = dropped(text.decode("utf-8", "surrogateescape"))
+            if found:
+                self.waiting = (text.decode("utf-8", "surrogateescape"), found)
+                self.start(found)
+            else:
+                out += PASTE_START + text + PASTE_END + self.drain()
+            break
+        return bytes(out)
+
+    def drain(self):
+        """What waited, fed again in order: a paste among it may be held in turn."""
+        held, self.held, out = self.held, [], bytearray()
+        for data, typed in held:
+            out += self.feed(data, typed)
+        return bytes(out)
+
+    def finish(self, results):
+        """The paste, each image copied replaced by its copy's path, then what waited behind it."""
+        (text, found), self.waiting = self.waiting, None
+        for (start, end, _, _), (remote, _) in sorted(zip(found, results), key=lambda pair: -pair[0][0]):
+            if remote is not None:
+                text = text[:start] + remote + text[end:]
+        return PASTE_START + text.encode("utf-8", "surrogateescape") + PASTE_END + self.drain()
+
+
+def drop_notice(results):
+    """What the title says of a paste's copies."""
+    copied = sum(1 for remote, _ in results if remote is not None)
+    failed = [reason for remote, reason in results if remote is None]
+    if not failed:
+        return "%d image%s copied to the remote" % (copied, "" if copied == 1 else "s")
+    return "%d image%s not copied (%s), left as typed" % (len(failed), "" if len(failed) == 1 else "s", failed[0])
+
+
 # -------------------------------------------------------------------- the relay
 
 def copy_size(master):
@@ -536,11 +781,26 @@ def run(config, argv):
     settings = voice_settings(config)
     output = Output()
     to_term, to_child = bytearray(), bytearray()
+    voice = usable(config)  # read once, as the view opens: dictation or none, for its whole life
+    copier = copy_argv(argv)
+
+    def copy(found):
+        """The images of a paste, copied on a thread of their own; with no ssh to copy by, none is."""
+        def work():
+            post("copied", None, copy_images(copier, found) if copier else [(None, "no ssh")] * len(found))
+        threading.Thread(target=work, daemon=True).start()
+
+    drops = Drops(copy)
+
+    def send(data, typed=False):
+        to_child.extend(drops.feed(data, typed))
     remote_relay = False
     off_seen = False
 
     def may_ask():
         nonlocal off_seen
+        if not voice:
+            return False
         off = os.path.exists(config["off"])
         if off and not off_seen:
             engine.kill()
@@ -571,9 +831,9 @@ def run(config, argv):
             to_term.extend(b"\x1b[23;0t" + (output.title or b""))
             titled = False
 
-    def notice(label, seconds=NOTICE):
+    def notice(label, seconds=NOTICE, kind="voice"):
         nonlocal notice_until
-        title("voice: " + label)
+        title(kind + ": " + label)
         notice_until = time.monotonic() + seconds
 
     def keep(text):
@@ -600,7 +860,7 @@ def run(config, argv):
             return
         keys.stop()  # keys go on being set aside until the answer
         pending = (text, time.monotonic() + CHECK_MAX)
-        to_child.extend(CHECK)
+        send(CHECK)
 
     def give(empty):
         """Into the view where its prompt is still the empty one it started on. Else the text is kept on
@@ -611,7 +871,7 @@ def run(config, argv):
             untitle()
             if empty:
                 enter = b"\r" if submits(text, settings["mode"], settings["auto"]) else b""
-                to_child.extend(PASTE_START + text.encode() + PASTE_END + enter)
+                send(PASTE_START + text.encode() + PASTE_END + enter)
             else:
                 notice(keep(text), KEPT_NOTICE)
         kept = keys.done(time.monotonic())
@@ -622,9 +882,9 @@ def run(config, argv):
         nonlocal current, number, notice_until, pending
         for at, action in enumerate(actions):
             if action[0] == "remote":
-                to_child.extend(action[1])
+                send(action[1], typed=True)
             elif action[0] == "ask":
-                to_child.extend(ASK)
+                send(ASK)
             elif action[0] == "start":
                 number += 1
                 notice_until = None
@@ -698,6 +958,10 @@ def run(config, argv):
                     elif kind == "hangup":
                         reading = False
                         os.kill(pid, signal.SIGHUP)
+                    elif kind == "copied":
+                        to_child.extend(drops.finish(value))
+                        if current is None:  # a dictation's title is never covered
+                            notice(drop_notice(value), KEPT_NOTICE, "view")
                     elif current is None or which != current.number:
                         continue
                     elif kind == "listening":
@@ -763,7 +1027,8 @@ def run(config, argv):
 def main(args):
     if len(args) >= 2 and args[0] == "check":
         try:
-            return 0 if usable(load_config(args[1])) else 1
+            load_config(args[1])
+            return 0
         except (OSError, ValueError):
             return 1
     if len(args) < 3 or args[0] != "run":
@@ -772,7 +1037,8 @@ def main(args):
     command = args[2:]
     try:
         config = load_config(args[1])
-        passing = os.isatty(0) and usable(config)
+        load_config(args[1])
+        passing = os.isatty(0)
     except (OSError, ValueError):
         passing = False
     if not passing:
