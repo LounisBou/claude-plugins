@@ -20,6 +20,7 @@ from . import cache, errors
 
 API = "https://api.github.com"
 _MAX_RETRIES = 3
+_SERVER_ERRORS = (500, 502, 503, 504)
 _MAX_WAIT = 60
 # A spent quota resetting closer than this is waited out and asked once more; a caller bounded shorter sets 0.
 RESET_WAIT = _MAX_WAIT
@@ -165,6 +166,14 @@ def _reset_message(headers):
     return "retry at " + text
 
 
+def _read(method, body):
+    """A request that writes nothing: a GET, or a GraphQL query (no mutation)."""
+    if method == "GET":
+        return True
+    query = body.get("query") if isinstance(body, dict) else None
+    return isinstance(query, str) and not query.lstrip().startswith("mutation")
+
+
 def _request(method, url, body, headers, seen=None):
     """(status, body) of a request. A spent primary quota (x-ratelimit-remaining: 0) is asked
     once more after a reset closer than RESET_WAIT, else raises with the reset's time: asking
@@ -176,6 +185,10 @@ def _request(method, url, body, headers, seen=None):
         status, data, received = _send(method, url, body, headers)
         if seen:
             seen(received)
+        if _read(method, body) and status in _SERVER_ERRORS and attempt < _MAX_RETRIES - 1:
+            # A read GitHub failed on its side writes nothing: asked again after 1 s, then 2 s.
+            time.sleep(2 ** attempt)
+            continue
         if not _rate_limited(status, data):
             return status, data
         if received.get("x-ratelimit-remaining") == "0":
