@@ -51,9 +51,11 @@ export const READ_ARGV: [string, ...string[]] = ['sysctl', '-n', 'kern.memorysta
 export const PS_ARGV: [string, ...string[]] = ['ps', '-axo', 'pid=,ppid=,rss=,etime=,ucomm=']
 /*
  * The biggest by footprint: the resident size misses what the compressor holds, and the compressor full is what kills
- * (a 1 GiB orphan read 1.7 MiB resident, 1 GiB here). About 0.6 s of one core, read only while not calm.
+ * (a 1 GiB orphan read 1.7 MiB resident, 1 GiB here). About 0.6 s of one core, read only while not calm. A hundred,
+ * so a steady orphan paged out is read by its footprint: 40 processes held 256 MiB or more on 2026-12-10, and an
+ * orphan of 294 MiB outside the 30 biggest read 31 MiB resident.
  */
-export const TOP_ARGV: [string, ...string[]] = ['top', '-l', '1', '-o', 'mem', '-n', '30', '-stats', 'pid,mem']
+export const TOP_ARGV: [string, ...string[]] = ['top', '-l', '1', '-o', 'mem', '-n', '100', '-stats', 'pid,mem']
 
 // « 1,25G » or « 512.00M », as the locale writes it.
 function sizeOf(text: string): number {
