@@ -9,7 +9,8 @@ is held whole. Each word of it that names an image file of this Mac (png, jpg, g
 read, DROP_MAX at most, DROP_FILES per paste) is copied to the remote by a second connection of the view's
 own ssh (its options and destination, no terminal, no attach), into `${TMPDIR:-/tmp}/orchestrator-view-drops`
 there, private, where each copy first removes the files older than a day; the word is then replaced by the
-copy's path, the rest of the paste kept byte for byte. Keys typed meanwhile wait behind the paste. A word
+copy's path, the rest of the paste kept byte for byte. Keys typed meanwhile wait behind the paste, never
+past its deadline (DROP_PASTE_WAIT for its end to come, DROP_WAIT and DROP_MARGIN for its copies). A word
 not copied (no such file here, no image, too big, a copy that fails or takes longer than DROP_WAIT) stays as
 typed, and the tab's title says so. The relay runs for every view; dictation only where it is usable.
 
@@ -515,6 +516,8 @@ DROP_MAX = 20 * 1024 * 1024  # an image bigger than this is left as typed
 DROP_FILES = 10  # the images copied from one paste, at most
 DROP_WAIT = 10.0  # the copies of one paste, all together: past it, what is left stays as typed
 DROP_HOLD = 64 * 1024  # a paste longer than this passes as it comes, unread
+DROP_PASTE_WAIT = 2.0  # a paste whose end has not come this long after its start passes as it came
+DROP_MARGIN = 2.0  # past DROP_WAIT and this, a paste whose copies have not answered passes as typed
 DROP_DIR = "orchestrator-view-drops"
 DROP_NAME = 80  # the characters of the original name kept in the copy's
 # Each format a session reads as an image, by its extension, and the bytes its file starts with.
@@ -617,10 +620,12 @@ def copy_name(path, now=None, tag=None):
 
 
 def copy_command(name):
-    """The remote's command that keeps a copy: its private directory made, what it holds since more than a
-    day removed, the bytes written under a name of their own then renamed, and the copy's path said."""
-    return ('umask 077; d="${TMPDIR:-/tmp}"; d="${d%%/}/%s"; mkdir -p "$d" && chmod 700 "$d" && '
-            'find "$d" -type f -mmin +1440 -delete; f="$d/%s"; cat > "$f.part" && mv "$f.part" "$f" && '
+    """The remote's command that keeps a copy, each step only once the one before it held: its directory
+    made, proven no link, made private (which fails on a directory of another user's), what it holds since
+    more than a day removed, the bytes written under a name of their own then renamed, the copy's path said."""
+    return ('umask 077; d="${TMPDIR:-/tmp}"; d="${d%%/}/%s"; mkdir -p "$d" && [ ! -L "$d" ] && chmod 700 "$d" && '
+            '{ find "$d" -type f -mmin +1440 -delete; :; } && f="$d/%s" && '
+            'cat > "$f.part" && mv "$f.part" "$f" && '
             "printf '%%s\\n' \"$f\"" % (DROP_DIR, name))
 
 
@@ -663,14 +668,18 @@ def copy_images(argv, found, timeout=DROP_WAIT):
 
 class Drops:
     """The keys on their way to the view: a bracketed paste typed is held whole and read; where it names
-    images, `start` is given them and everything after it waits for `finish`. Bytes that are not typed
-    (a dictation's own paste, the relay's questions) are never read, only kept in order."""
+    images, `start` is given them with the copy's number and everything after it waits for `finish`. Bytes
+    that are not typed (a dictation's own paste, the relay's questions) are never read, only kept in order.
+    Nothing is held past `deadline`: `expire` then gives the paste as it came, and what waited behind it."""
 
-    def __init__(self, start):
+    def __init__(self, start, clock=time.monotonic):
         self.start = start
+        self.clock = clock
         self.pasting = None  # the paste held, its start marker included
         self.waiting = None  # (the paste's text, the images found), while their copies run
         self.held = []  # (bytes, typed), behind a paste being held or copied
+        self.until = None  # when what is held passes all the same
+        self.job = 0  # the number of the last copy started: an answer of another is too late
 
     def feed(self, data, typed):
         if self.waiting is not None or (self.pasting is not None and not typed):
@@ -687,6 +696,7 @@ class Drops:
                     break
                 out += data[:at]
                 self.pasting, data = bytearray(), data[at + len(PASTE_START):]
+                self.until = self.clock() + DROP_PASTE_WAIT
                 continue
             seen = len(self.pasting)
             self.pasting += data
@@ -694,17 +704,19 @@ class Drops:
             if at < 0:
                 if len(self.pasting) > DROP_HOLD:  # passes unread; its end marker follows as it comes
                     out += PASTE_START + self.pasting
-                    self.pasting = None
+                    self.pasting = self.until = None
                     out += self.drain()
                 break
             text, rest = bytes(self.pasting[:at]), bytes(self.pasting[at + len(PASTE_END):])
-            self.pasting = None
+            self.pasting = self.until = None
             if rest:
                 self.held.append((rest, True))  # after what came while the paste was held
             found = dropped(text.decode("utf-8", "surrogateescape"))
             if found:
                 self.waiting = (text.decode("utf-8", "surrogateescape"), found)
-                self.start(found)
+                self.job += 1
+                self.until = self.clock() + DROP_WAIT + DROP_MARGIN
+                self.start(self.job, found)
             else:
                 out += PASTE_START + text + PASTE_END + self.drain()
             break
@@ -717,13 +729,42 @@ class Drops:
             out += self.feed(data, typed)
         return bytes(out)
 
-    def finish(self, results):
-        """The paste, each image copied replaced by its copy's path, then what waited behind it."""
-        (text, found), self.waiting = self.waiting, None
+    def deadline(self):
+        return self.until
+
+    def expire(self):
+        """Past the deadline, what is held, as it came: (its bytes, the copies' results where a paste waited
+        on them, else None). Before it, nothing."""
+        if self.until is None or self.clock() < self.until:
+            return b"", None
+        if self.waiting is not None:
+            results = [(None, "no answer")] * len(self.waiting[1])
+            return self.finish(self.job, results), results
+        held, self.pasting, self.until = PASTE_START + bytes(self.pasting), None, None
+        return held + self.drain(), None
+
+    def finish(self, job, results):
+        """The paste, each image copied replaced by its copy's path, then what waited behind it. The answer
+        of a copy no longer waited on gives nothing."""
+        if self.waiting is None or job != self.job:
+            return b""
+        (text, found), self.waiting, self.until = self.waiting, None, None
         for (start, end, _, _), (remote, _) in sorted(zip(found, results), key=lambda pair: -pair[0][0]):
             if remote is not None:
                 text = text[:start] + remote + text[end:]
         return PASTE_START + text.encode("utf-8", "surrogateescape") + PASTE_END + self.drain()
+
+
+def copy_thread(copier, found, done):
+    """The copies of a paste, then `done` given their results, whatever happens: a copy that raises is one
+    not made, and so is every copy with no ssh to copy by."""
+    results = [(None, "copy failed")] * len(found)
+    try:
+        results = copy_images(copier, found) if copier else [(None, "no ssh")] * len(found)
+    except Exception as err:  # the paste is given as typed, never held
+        results = [(None, str(err) or type(err).__name__)] * len(found)
+    finally:
+        done(results)
 
 
 def drop_notice(results):
@@ -784,11 +825,14 @@ def run(config, argv):
     voice = usable(config)  # read once, as the view opens: dictation or none, for its whole life
     copier = copy_argv(argv)
 
-    def copy(found):
-        """The images of a paste, copied on a thread of their own; with no ssh to copy by, none is."""
-        def work():
-            post("copied", None, copy_images(copier, found) if copier else [(None, "no ssh")] * len(found))
-        threading.Thread(target=work, daemon=True).start()
+    def copy(job, found):
+        """The images of a paste, copied on a thread of their own (copy_thread); with no ssh to copy by,
+        none is. A thread that cannot start leaves the paste to its deadline."""
+        try:
+            threading.Thread(target=copy_thread, args=(copier, found, lambda results: post("copied", job, results)),
+                             daemon=True).start()
+        except RuntimeError:
+            pass
 
     drops = Drops(copy)
 
@@ -912,7 +956,8 @@ def run(config, argv):
     try:
         while child_open or to_term:
             now = time.monotonic()
-            waits = [at for at in (keys.stop_at, notice_until, cut_until, pending[1] if pending else None) if at is not None]
+            waits = [at for at in (keys.stop_at, notice_until, cut_until, pending[1] if pending else None,
+                                   drops.deadline()) if at is not None]
             readable = ([master] if child_open else []) + ([0] if reading else []) + [wake_read]
             writable = ([1] if to_term else []) + ([master] if to_child else [])
             ready, writing, _ = select.select(readable, writable, [], max(0.0, min(waits) - now) if waits else None)
@@ -959,8 +1004,9 @@ def run(config, argv):
                         reading = False
                         os.kill(pid, signal.SIGHUP)
                     elif kind == "copied":
-                        to_child.extend(drops.finish(value))
-                        if current is None:  # a dictation's title is never covered
+                        given = drops.finish(which, value)
+                        to_child.extend(given)
+                        if given and current is None:  # a dictation's title is never covered
                             notice(drop_notice(value), KEPT_NOTICE, "view")
                     elif current is None or which != current.number:
                         continue
@@ -982,6 +1028,11 @@ def run(config, argv):
                             notice("nothing heard")
                         end("")
             apply(keys.tick(now))
+            released, results = drops.expire()
+            if released:
+                to_child.extend(released)
+                if current is None:
+                    notice(drop_notice(results) if results else "a paste with no end, passed as it came", KEPT_NOTICE, "view")
             if pending is not None and now >= pending[1]:
                 give(False)
             if notice_until is not None and now >= notice_until:

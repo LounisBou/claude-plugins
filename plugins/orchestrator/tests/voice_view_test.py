@@ -388,7 +388,7 @@ TEMPORARY = []
 class Home:
     """A directory of its own: the operator's settings, the relay's configuration, the stand-ins."""
 
-    def __init__(self, voice=True, tools=True):
+    def __init__(self, voice=True, tools=True, said=SAID):
         self.dir = tempfile.mkdtemp(prefix="vv")  # short: it holds tmux sockets
         self.argv = os.path.join(self.dir, "argv.json")
         self.off = os.path.join(self.dir, "voice-off")
@@ -396,7 +396,7 @@ class Home:
             json.dump({"voice": {"enabled": voice, "mode": "tap"}, "language": "french"}, handle)
         engine = os.path.join(self.dir, "cli")
         with open(engine, "w", encoding="utf-8") as handle:
-            handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": SAID})
+            handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": said.format(dir=self.dir)})
         os.chmod(engine, 0o755)
         TEMPORARY.append(self.dir)
         # Stands in for this Mac's clipboard, which no test touches.
@@ -1104,7 +1104,7 @@ class DropRules(unittest.TestCase):
 
     def test_a_paste_with_no_image_passes_at_once_and_whole_whatever_its_chunks(self):
         started = []
-        drops = vv.Drops(started.append)
+        drops = vv.Drops(lambda job, found: started.append(found))
         self.assertEqual(drops.feed(b"ab\x1b[200~/x/no.png", True), b"ab")
         self.assertEqual(drops.feed(b" \x1b[20", True), b"")
         self.assertEqual(drops.feed(b"1~cd", True), b"\x1b[200~/x/no.png \x1b[201~cd")
@@ -1114,29 +1114,29 @@ class DropRules(unittest.TestCase):
         image, other = self.file(CAPTURE), self.file("b.png")
         typed = ("before %s and %s " % (escaped(image), "'" + other + "'")).encode()
         started = []
-        drops = vv.Drops(started.append)
+        drops = vv.Drops(lambda job, found: started.append(found))
         self.assertEqual(drops.feed(b"x\x1b[200~" + typed + b"\x1b[201~y", True), b"x")
         self.assertEqual([path for _, _, path, _ in started[0]], [image, other])
         self.assertEqual(drops.feed(b"z", True), b"")
         self.assertEqual(drops.feed(b"\x1b]7771;check\x07", False), b"", "the relay's own words wait in their turn")
-        self.assertEqual(drops.finish([("/r/1.png", None), (None, "ssh exit 255")]),
+        self.assertEqual(drops.finish(drops.job, [("/r/1.png", None), (None, "ssh exit 255")]),
                          b"\x1b[200~before /r/1.png and '" + other.encode() + b"' \x1b[201~yz\x1b]7771;check\x07")
         self.assertEqual(drops.feed(b"w", True), b"w")
 
     def test_a_paste_behind_another_is_read_in_its_turn(self):
         image = self.file("a.png")
         started = []
-        drops = vv.Drops(started.append)
+        drops = vv.Drops(lambda job, found: started.append(found))
         paste = b"\x1b[200~" + image.encode() + b"\x1b[201~"
         self.assertEqual(drops.feed(paste + b"k" + paste + b"m", True), b"")
-        self.assertEqual(drops.finish([("/r/1.png", None)]), b"\x1b[200~/r/1.png\x1b[201~k")
+        self.assertEqual(drops.finish(drops.job, [("/r/1.png", None)]), b"\x1b[200~/r/1.png\x1b[201~k")
         self.assertEqual(len(started), 2)
-        self.assertEqual(drops.finish([("/r/2.png", None)]), b"\x1b[200~/r/2.png\x1b[201~m")
+        self.assertEqual(drops.finish(drops.job, [("/r/2.png", None)]), b"\x1b[200~/r/2.png\x1b[201~m")
 
     def test_bytes_not_typed_are_never_read_and_keep_their_place(self):
         image = self.file("a.png")
         started = []
-        drops = vv.Drops(started.append)
+        drops = vv.Drops(lambda job, found: started.append(found))
         dictated = b"\x1b[200~" + image.encode() + b"\x1b[201~"
         self.assertEqual(drops.feed(dictated, False), dictated)
         self.assertEqual(drops.feed(b"\x1b[200~ab", True), b"")
@@ -1145,11 +1145,95 @@ class DropRules(unittest.TestCase):
         self.assertEqual(started, [])
 
     def test_a_paste_longer_than_the_bound_passes_unread(self):
-        drops = vv.Drops(lambda found: self.fail("nothing is copied"))
+        drops = vv.Drops(lambda job, found: self.fail("nothing is copied"))
         with mock.patch.object(vv, "DROP_HOLD", 8):
             self.assertEqual(drops.feed(b"\x1b[200~0123", True), b"")
             self.assertEqual(drops.feed(b"456789", True), b"\x1b[200~0123456789")
             self.assertEqual(drops.feed(b"\x1b[201~e", True), b"\x1b[201~e")
+
+    def test_a_copy_is_written_only_into_a_directory_made_private_and_its_own(self):
+        image = self.file("a.png")
+        failing = os.path.join(self.dir, "stub")
+        os.makedirs(failing)
+        with open(os.path.join(failing, "chmod"), "w") as handle:
+            handle.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(failing, "chmod"), 0o755)
+        argv = self.ssh('PATH=%s:$PATH; export PATH' % shlex.quote(failing))
+        self.assertEqual(vv.copy_images(argv, vv.dropped(image)), [(None, "ssh exit 1")])
+        drops = os.path.join(self.dir, "remote", vv.DROP_DIR)
+        self.assertEqual(os.listdir(drops), [], "a directory not made private holds no copy")
+        shutil.rmtree(drops)
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, drops)
+        self.assertEqual(vv.copy_images(self.ssh(""), vv.dropped(image)), [(None, "ssh exit 1")])
+        self.assertEqual(os.listdir(elsewhere), [], "a link is no drop directory")
+
+    def test_a_copy_cut_short_never_shows_under_its_name(self):
+        image = self.file("a.png")
+        stub = os.path.join(self.dir, "stub")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "cat"), "w") as handle:
+            handle.write("#!/bin/sh\nhead -c 4\nexit 1\n")  # the link drops after four bytes
+        os.chmod(os.path.join(stub, "cat"), 0o755)
+        argv = self.ssh('PATH=%s:$PATH; export PATH' % shlex.quote(stub))
+        self.assertEqual(vv.copy_images(argv, vv.dropped(image)), [(None, "ssh exit 1")])
+        drops = os.path.join(self.dir, "remote", vv.DROP_DIR)
+        self.assertEqual([name for name in os.listdir(drops) if not name.endswith(".part")], [])
+
+    def test_the_copies_of_one_paste_share_one_bound_and_one_past_it_is_never_run(self):
+        paths = [self.file("%d.png" % k) for k in range(3)]
+        calls = os.path.join(self.dir, "calls")
+        argv = self.ssh("echo x >> %s; sleep 0.6" % shlex.quote(calls))
+        began = time.monotonic()
+        results = vv.copy_images(argv, vv.dropped(" ".join(paths)), timeout=1.0)
+        self.assertLess(time.monotonic() - began, 1.5)
+        self.assertIsNotNone(results[0][0])
+        self.assertEqual(results[1:], [(None, "too slow")] * 2)
+        with open(calls) as handle:
+            self.assertEqual(len(handle.read().split()), 2, "the third copy is not run")
+
+    def test_two_images_of_one_paste_are_both_given_their_copy_s_path(self):
+        first, second = self.file(CAPTURE), self.file("b.png")
+        typed = ("see %s and '%s' " % (escaped(first), second)).encode()
+        drops = vv.Drops(lambda job, found: None)
+        self.assertEqual(drops.feed(b"\x1b[200~" + typed + b"\x1b[201~", True), b"")
+        self.assertEqual(drops.finish(drops.job, [("/r/one.png", None), ("/remote/two-longer.png", None)]),
+                         b"\x1b[200~see /r/one.png and /remote/two-longer.png \x1b[201~")
+
+    def test_a_paste_whose_end_never_comes_passes_as_it_came_at_its_deadline(self):
+        now = [100.0]
+        drops = vv.Drops(lambda job, found: self.fail("nothing is copied"), clock=lambda: now[0])
+        self.assertEqual(drops.feed(b"\x1b[200~abc", True), b"")
+        self.assertEqual(drops.feed(b"typed\x03", True), b"")
+        self.assertEqual(drops.deadline(), 100.0 + vv.DROP_PASTE_WAIT)
+        self.assertEqual(drops.expire(), (b"", None))
+        now[0] += vv.DROP_PASTE_WAIT
+        self.assertEqual(drops.expire(), (b"\x1b[200~abctyped\x03", None))
+        self.assertIsNone(drops.deadline())
+        self.assertEqual(drops.feed(b"k", True), b"k")
+
+    def test_a_paste_whose_copies_never_answer_passes_as_typed_at_its_deadline(self):
+        image = self.file("a.png")
+        now = [100.0]
+        drops = vv.Drops(lambda job, found: None, clock=lambda: now[0])
+        paste = b"\x1b[200~" + image.encode() + b"\x1b[201~"
+        self.assertEqual(drops.feed(paste + b"k", True), b"")
+        self.assertEqual(drops.deadline(), 100.0 + vv.DROP_WAIT + vv.DROP_MARGIN)
+        now[0] += vv.DROP_WAIT + vv.DROP_MARGIN
+        self.assertEqual(drops.expire(), (paste + b"k", [(None, "no answer")]))
+        self.assertEqual(drops.feed(b"m", True), b"m")
+        self.assertEqual(drops.feed(paste, True), b"", "a second paste waits on its own copy")
+        self.assertEqual(drops.finish(1, [("/r/late.png", None)]), b"", "the first copy's late answer gives nothing")
+        self.assertEqual(drops.finish(2, [("/r/two.png", None)]), b"\x1b[200~/r/two.png\x1b[201~")
+
+    def test_a_copy_that_raises_is_answered_all_the_same(self):
+        answered = []
+        with mock.patch.object(vv, "copy_images", side_effect=ValueError("broken")):
+            vv.copy_thread(["ssh"], [(0, 1, "/a.png", PNG)] * 2, answered.append)
+        self.assertEqual(answered, [[(None, "broken")] * 2])
+        vv.copy_thread(None, [(0, 1, "/a.png", PNG)], answered.append)
+        self.assertEqual(answered[-1], [(None, "no ssh")])
 
     def test_the_title_says_what_was_copied_and_what_was_not(self):
         self.assertEqual(vv.drop_notice([("/r", None)]), "1 image copied to the remote")
@@ -1201,11 +1285,40 @@ class Dropped(Viewed):
         with open(self.calls) as handle:
             self.assertEqual(handle.read().split("\n")[1].split(" far ")[0], "-o BatchMode=yes -o ConnectTimeout=5")
 
+    def test_a_paste_whose_end_never_comes_reaches_the_view_with_the_keys_after_it(self):
+        self.given()
+        self.seen = b""
+        self.type(b"\x1b[200~abc", 0.1)
+        self.type(b"x", 0.5)
+        self.assertNotIn(b"abc", self.logged(), "held while its end may still come")
+        self.until(lambda: b"abcx" in self.logged(), vv.DROP_PASTE_WAIT + 3)
+        self.until(lambda: b"view: a paste with no end, passed as it came" in self.seen)
+
     def test_a_path_that_is_no_image_here_reaches_the_remote_as_typed(self):
         self.given()
         paste = b"\x1b[200~/var/folders/none/Capture\\ x.png \x1b[201~"
         self.type(paste, 1.0)
         self.assertEqual(self.given(), paste)
+        with open(self.calls) as handle:
+            self.assertEqual(len(handle.read().strip().split("\n")), 1, "the view's ssh alone ran")
+
+
+class DictatedPath(Dropped):
+    """A dictation whose text names an image of this Mac: it is the user's words, never read for a path."""
+
+    options = {"said": "{dir}/dictated.png"}
+
+    def test_a_dictated_path_reaches_the_view_as_said_and_nothing_is_copied(self):
+        path = os.path.join(self.home.dir, "dictated.png")
+        with open(path, "wb") as handle:
+            handle.write(PNG)
+        self.dictate()
+        self.given()
+        self.type(b" ", 0.25)
+        self.until(lambda: path.encode() in self.logged())
+        self.pause()
+        self.assertEqual(self.given(), b"\x1b[200~" + path.encode() + b"\x1b[201~")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, vv.DROP_DIR)))
         with open(self.calls) as handle:
             self.assertEqual(len(handle.read().strip().split("\n")), 1, "the view's ssh alone ran")
 
