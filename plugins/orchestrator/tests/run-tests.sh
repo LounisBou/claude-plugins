@@ -14734,18 +14734,21 @@ done
 # differs is rewritten, a current one untouched, a foreign one untouched, a missing one left
 # missing (the operator removed it), and the directory the override names is the one written.
 SNS="$WORK/short-sync"; mkdir -p "$SNS"
+# A sync also rewrites the shell file's copy under the configuration directory: the suite's own
+# (SNCFG), never the operator's.
+SNCFG="$WORK/short-sync-config"
 ORCHESTRATOR_COMMANDS_DIR="$SNS" bash "$ROOT/short-commands.sh" install >/dev/null 2>&1
 sed -i.bak "s#$ROOT#/old/plugin/root#g" "$SNS/orchestrator-audit.md"; rm -f "$SNS"/*.bak
 printf -- '---\ndescription: my own uninstall\n---\nmine\n' > "$SNS/orchestrator-uninstall.md"
 rm -f "$SNS/orchestrator-install.md"
 touch -t 202001010000 "$SNS/coordinator.md"
-snout=$(bash "$ROOT/short-commands.sh" sync --dir "$SNS" 2>&1)
+snout=$(CLAUDE_CONFIG_DIR="$SNCFG" bash "$ROOT/short-commands.sh" sync --dir "$SNS" 2>&1)
 check "sync rewrites a copy whose root differs and says it" "0|  short command rewritten: $SNS/orchestrator-audit.md" \
   "$(grep -c '/old/plugin/root' "$SNS/orchestrator-audit.md")|$snout"
 check "sync leaves a current copy, a foreign file and a removed one as they are" "202001010000|mine|absent" \
   "$(date -r "$SNS/coordinator.md" +%Y%m%d%H%M)|$(tail -1 "$SNS/orchestrator-uninstall.md")|$([ -f "$SNS/orchestrator-install.md" ] && echo present || echo absent)"
 check "sync on a directory that does not exist writes nothing and succeeds" "0|none" \
-  "$(bash "$ROOT/short-commands.sh" sync --dir "$WORK/no-such-dir" >/dev/null 2>&1; echo $?)|$([ -d "$WORK/no-such-dir" ] && echo created || echo none)"
+  "$(CLAUDE_CONFIG_DIR="$SNCFG" bash "$ROOT/short-commands.sh" sync --dir "$WORK/no-such-dir" >/dev/null 2>&1; echo $?)|$([ -d "$WORK/no-such-dir" ] && echo created || echo none)"
 # A row dropped from the table leaves its copy behind on every machine that installed it, and
 # the hook no longer answers that name: install, sync and uninstall remove a marked file that
 # matches no row, and leave an unmarked file of the same name, the operator's, as it is.
@@ -14753,8 +14756,8 @@ for snmode in install sync uninstall; do
   SNP="$WORK/short-prune-$snmode"; mkdir -p "$SNP/marked" "$SNP/unmarked"
   printf -- '---\n%s\ndescription: a dropped command\n---\nstale\n' "$SNMARK" > "$SNP/marked/coordinator-supervision.md"
   printf -- '---\ndescription: my own command\n---\nmine\n' > "$SNP/unmarked/coordinator-supervision.md"
-  snout=$(bash "$ROOT/short-commands.sh" "$snmode" --dir "$SNP/marked" 2>&1)
-  bash "$ROOT/short-commands.sh" "$snmode" --dir "$SNP/unmarked" >/dev/null 2>&1
+  snout=$(CLAUDE_CONFIG_DIR="$SNCFG" bash "$ROOT/short-commands.sh" "$snmode" --dir "$SNP/marked" 2>&1)
+  CLAUDE_CONFIG_DIR="$SNCFG" bash "$ROOT/short-commands.sh" "$snmode" --dir "$SNP/unmarked" >/dev/null 2>&1
   check "$snmode removes a marked copy no row names, says it, and keeps an unmarked one" "absent|1|mine" \
     "$(present "$SNP/marked/coordinator-supervision.md")|$(printf '%s\n' "$snout" | grep -c "stale short command removed: $SNP/marked/coordinator-supervision.md")|$(tail -1 "$SNP/unmarked/coordinator-supervision.md")"
 done
@@ -14774,7 +14777,7 @@ SNL="$WORK/short-link"; mkdir -p "$SNL"; ln -s "$WORK/no-such-target" "$SNL/coor
 snout=$(bash "$ROOT/short-commands.sh" install --dir "$SNL" 2>&1)
 check "a dangling symlink of the same name is kept as it is, and the installer says so" "link|$WORK/no-such-target|1" \
   "$([ -L "$SNL/coordinator.md" ] && echo link || echo replaced)|$(readlink "$SNL/coordinator.md")|$(printf '%s\n' "$snout" | grep -c "kept: $SNL/coordinator.md is not this plugin's")"
-bash "$ROOT/short-commands.sh" sync --dir "$SNL" >/dev/null 2>&1
+CLAUDE_CONFIG_DIR="$SNCFG" bash "$ROOT/short-commands.sh" sync --dir "$SNL" >/dev/null 2>&1
 bash "$ROOT/short-commands.sh" uninstall --dir "$SNL" >/dev/null 2>&1
 check "sync and uninstall leave a dangling symlink of the same name" "link" "$([ -L "$SNL/coordinator.md" ] && echo link || echo replaced)"
 # A commands directory the writer cannot write to: the run fails and leaves nothing behind.
