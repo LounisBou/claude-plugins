@@ -188,22 +188,52 @@ const TERM_WAIT_MS = 5_000
 const KILL_WAIT_MS = 1_000
 
 /*
+ * The working directories of the live sessions: each record under `<config>/sessions` whose `pid` (else its file's
+ * name) is among the processes now, with its `cwd` strictly below the home, as `sessionDirOf` takes them (the
+ * coordinator works in the home itself, and would spare every orphan). A record unread or without them is skipped;
+ * null when the records cannot be listed, which spares every steady orphan.
+ */
+async function liveDirsOf(byPid: ReadonlyMap<number, Proc>, home: string, probe: Probe): Promise<string[] | null> {
+  const listed = await probe.run(['ls', `${probe.config}/sessions`]).catch(() => null)
+  if (listed?.code !== 0) return null
+  const dirs: string[] = []
+  for (const name of listed.stdout.split('\n').filter(name => /^\d+\.json$/.test(name.trim()))) {
+    let record: unknown = null
+    try {
+      record = JSON.parse((await probe.read(`${probe.config}/sessions/${name.trim()}`)) ?? '')
+    } catch {
+      continue
+    }
+    const fields = record !== null && typeof record === 'object' ? record as { pid?: unknown; cwd?: unknown } : {}
+    const pid = typeof fields.pid === 'number' ? fields.pid : Number.parseInt(name, 10)
+    if (typeof fields.cwd === 'string' && home !== '' && fields.cwd.startsWith(`${home}/`) && byPid.has(pid)) dirs.push(fields.cwd)
+  }
+  return dirs
+}
+
+/*
  * Ends the orphans among `growing` and `steady` that run in a session's working directory or below one: TERM, then
  * KILL for one that still lives `TERM_WAIT_MS` later. Never a process with a session's record on it or above it (`orphan`), one
- * whose directory was not read, nor this module's own process or an ancestor of it; none at all when its own process
+ * whose directory was not read, a steady one a live session works over (`liveDirsOf`), nor this module's own process
+ * or an ancestor of it; none at all when its own process
  * cannot be read, each designated one then given back in `unsent`, for the log to say the watch ended nothing. One
  * that TERM does not reach is already gone, ended by another session's watch: it is left unsaid.
  */
 export async function endOrphans(
   growing: readonly Culprit[], procs: readonly Proc[], home: string, wait: (ms: number) => Promise<void>, probe: Probe, steady: readonly Culprit[] = [],
 ): Promise<{ ended: Ended[]; unsent: Target[] }> {
+  const byPid = new Map(procs.map(proc => [proc.pid, proc]))
   const targets: Target[] = []
   for (const [one, still] of [...growing.map(one => [one, false] as const), ...steady.map(one => [one, true] as const)]) {
     const under = one.orphan && one.pid > 1 && one.dir !== null ? await sessionDirOf(one.dir, home, probe) : null
     if (under !== null) targets.push({ one, under, steady: still })
   }
+  // A steady one is spared while a live session works in its session directory or above its own: a server it detached.
+  const live = targets.some(target => target.steady) ? await liveDirsOf(byPid, home, probe) : []
+  const working = (target: Target): boolean =>
+    live === null || live.some(cwd => cwd === target.under || target.one.dir === cwd || (target.one.dir ?? '').startsWith(`${cwd}/`))
+  targets.splice(0, targets.length, ...targets.filter(target => !target.steady || !working(target)))
   if (targets.length === 0) return { ended: [], unsent: [] }
-  const byPid = new Map(procs.map(proc => [proc.pid, proc]))
   const self = Number((await probe.run(['sh', '-c', 'echo $PPID']).catch(() => null))?.stdout.trim() || NaN)
   if (!Number.isInteger(self)) return { ended: [], unsent: targets }
   const own = new Set([self])
