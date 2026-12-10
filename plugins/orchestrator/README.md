@@ -236,12 +236,14 @@ next read. A new `at` alone is no reason to write the file again.
 
 ## Where containers run
 
-A spawned session's `docker run` and `docker build` run on the least loaded machine of
-`container-hosts`, under the protected root (one `user@host` a line, reached by ssh with your key;
-no file, everything runs here). In the shells of a session the launcher spawned, the shell file puts
+A spawned session's `docker run` runs on the least loaded machine of `container-hosts`, under the
+protected root (one `user@host` a line, reached by ssh with your key; no file, everything runs here).
+A `docker build` stays here, and so does a run whose image is not here or has another id there, or
+that names a path git does not list (`.env`, `node_modules`): only the files git lists are sent, and
+a mounted directory there holds those alone. In the shells of a session the launcher spawned, the shell file puts
 `docker-shim` of the protected root first on PATH: a link to the plugin's `shell/docker-shim`, which
 the install and the session start's sync keep pointed at the plugin. Any other docker subcommand is
-the real docker's. `skills/orchestrator/scripts/remote-docker.ts` says what stays here and why, how
+the real docker's, and so is a run when no node can run the script. `skills/orchestrator/scripts/remote-docker.ts` says what stays here and why, how
 the checkout is copied there under `~/remote-docker/` and cleaned after, and how the machine is chosen
 (the memory watch's reading, cached a minute). Each run that stays says why on stderr in one line.
 `ORCHESTRATOR_CONTAINERS=local` keeps a command, or a session, here.

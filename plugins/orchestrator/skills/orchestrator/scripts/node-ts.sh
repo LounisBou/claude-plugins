@@ -4,7 +4,8 @@
 # TypeScript without a flag (22.18, 23.6 or 24 and later). The `node` first on PATH may be older
 # (a version manager's pinned 22.13 runs none of it), so each node of PATH is asked its version in
 # turn, then the places in NODE_TS_FALLBACKS (default: Homebrew's and /usr/local's). None able:
-# one line on stderr naming the versions found and what is needed, exit 1.
+# one line on stderr naming the versions found and what is needed, exit 1. `node_ts_pick` finds
+# that node without running it, for a launcher that has somewhere else to go.
 
 # The node executables to ask, one per line, in order: each PATH entry's, then the fallback places.
 node_ts_candidates() {
@@ -18,9 +19,9 @@ node_ts_candidates() {
   done
 }
 
-node_ts_exec() {
-  local label=$1 script=$2 candidate version major minor tried=""
-  shift 2
+# `node_ts_pick <label>` prints the first node able to run TypeScript; none able: the stderr line, status 1.
+node_ts_pick() {
+  local label=$1 candidate version major minor tried=""
   while IFS= read -r candidate <&3; do
     case "$tried" in *"($candidate)"*) continue ;; esac
     version=$("$candidate" -p 'process.versions.node' 2>/dev/null) || version=unknown
@@ -29,7 +30,8 @@ node_ts_exec() {
       *[!0-9.]* | . | *.) ;;
       *)
         if [ "$major" -ge 24 ] || { [ "$major" -eq 23 ] && [ "$minor" -ge 6 ]; } || { [ "$major" -eq 22 ] && [ "$minor" -ge 18 ]; }; then
-          exec "$candidate" --no-warnings "$script" "$@"
+          echo "$candidate"
+          return 0
         fi ;;
     esac
     tried="${tried:+$tried, }$version ($candidate)"
@@ -39,5 +41,12 @@ node_ts_exec() {
   else
     echo "$label: node not found: needs node 22.18, 23.6 or later" >&2
   fi
-  exit 1
+  return 1
+}
+
+node_ts_exec() {
+  local label=$1 script=$2 node
+  shift 2
+  node=$(node_ts_pick "$label") || exit 1
+  exec "$node" --no-warnings "$script" "$@"
 }

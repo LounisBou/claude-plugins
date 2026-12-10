@@ -1,25 +1,30 @@
-// remote-docker — where a session's `docker run` or `docker build` runs: here, or over ssh on the least
-// loaded machine of the operator's list, `container-hosts` under the protected root (one `user@host` a
-// line; no file, everything runs here). The shell file puts the `docker` shim of `shell/docker-shim` first
-// on PATH in a spawned session's shells; the shim hands this script `run` and `build` alone, every
-// other subcommand going to the real docker untouched.
+// remote-docker — where a session's `docker run` runs: here, or over ssh on the least loaded machine of
+// the operator's list, `container-hosts` under the protected root (one `user@host` a line; no file,
+// everything runs here). The shell file puts the `docker` shim of `shell/docker-shim` first on PATH in a
+// spawned session's shells; the shim hands this script `run` alone, every other subcommand going to the
+// real docker untouched. A `docker build` stays here: the image it makes is this machine's.
 //
-// A run that can go: inside a git checkout, every host path it names (a bind mount, an env file, a build
-// context, a Dockerfile) under the checkout's top level, no port, device, host network, tty, stdin,
-// detach, volume of the daemon's or container of its; a run's image already on the remote. Any other
-// runs here, the reason said on stderr in one line. `ORCHESTRATOR_CONTAINERS=local`, DOCKER_HOST and
-// DOCKER_CONTEXT keep it here too.
+// A run that can go: inside a git checkout, every host path it names (a bind mount, an env file) under
+// the checkout's top level and among the files git lists (a path git ignores, `.env` or
+// `node_modules`, is never sent: the run stays here), no port, device, host network, tty, stdin, detach,
+// volume of the daemon's or container of its; its image here, and the same image (same id) on the
+// remote. Any other runs here, the reason said on stderr in one line. What a bind mount of a listed
+// directory holds that git ignores is not sent either: the container there sees the listed files only.
+// `ORCHESTRATOR_CONTAINERS=local`, DOCKER_HOST and DOCKER_CONTEXT keep it here too.
 //
 // The least loaded: the kernel's reading of each machine (mem-watch.ts), one `sysctl` here and over
 // ssh, cached 60 s. A host not calm, or silent for 6 s, is out; then the lower swap share of memory
 // wins, then the lower load per core, this machine included.
 //
-// Remotely, under `~/remote-docker/<owner>-<name>/`: the checkout's files (`git ls-files -co
-// --exclude-standard`) are rsynced to `base/` under a lock, `base/` cloned to `run-<id>/`
-// (copy-on-write), the command run there by ssh with its paths rewritten and the label
-// `remote-docker.run=<machine>/<pid>`; the files it wrote come back into the checkout, then the run's
-// containers and directory are removed, on a signal too. A labelled container of a shim of this
-// machine that died is removed by the next run. Its exit code is the command's.
+// Remotely, under `~/remote-docker/<owner>-<name>/`: `base/`, the last run's copy, is cloned to
+// `run-<id>/` under a lock held by one remote command at a time (copy-on-write), the checkout's files
+// (`git ls-files -co --exclude-standard`) rsynced into that clone, the clone made the next `base/`,
+// the command run there by ssh with its paths rewritten and the labels `remote-docker.run=<machine>/<pid>`
+// and `remote-docker.dir=<key>/run-<id>`; the files it wrote come back into the checkout, then the
+// run's containers and directory are removed, on a signal too. A labelled container of a shim of this
+// machine that died is removed by the next run; a run directory over 2 h old with no container running
+// under its label, and a `base/` unused for a week, by the next run's sweep. Its exit code is the
+// command's; files it wrote that could not be brought back give 70, the run's directory kept there.
 import { spawn } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
@@ -35,6 +40,9 @@ export const CACHE_FILE = 'container-host.json'
 export const CACHE_MS = 60_000
 export const READ_MS = 6_000
 export const LABEL = 'remote-docker.run'
+export const DIR_LABEL = 'remote-docker.dir'
+/** The exit code of a run whose written files could not all be brought back. */
+export const NOT_BACK = 70
 const HOST = /^[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*$/
 const sshWith = (timeout: number): [string, ...string[]] => ['ssh', '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${timeout}`, '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4']
 const SSH = sshWith(5)
@@ -42,16 +50,16 @@ const RSH = SSH.join(' ')
 
 /** One word of the command: as it is, or a host path under the checkout, rewritten under the run's directory there. */
 export type Word = { readonly text: string } | { readonly pre: string; readonly rel: string; readonly post: string }
+/** A remote plan names its image and the checkout-relative host paths it reads, each one git must list. */
 export type Plan =
   | { readonly where: 'local'; readonly why: string }
-  | { readonly where: 'remote'; readonly sub: 'run' | 'build'; readonly image: string | null; readonly words: readonly Word[] }
+  | { readonly where: 'remote'; readonly image: string; readonly words: readonly Word[]; readonly paths: readonly string[] }
 
 const local = (why: string): Plan => ({ where: 'local', why })
 const SIGNAL_NUMBER: Partial<Record<NodeJS.Signals, number>> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 }
 
 /** A run's options that take no value; the first word after the options is the image. */
 const RUN_FLAGS = new Set(['--rm', '--init', '--privileged', '--read-only', '--no-healthcheck', '--oom-kill-disable', '-q', '--quiet', '--disable-content-trust', '--sig-proxy'])
-const BUILD_FLAGS = new Set(['-q', '--quiet', '--no-cache', '--pull', '--load', '--rm', '--force-rm', '--squash', '--compress', '--disable-content-trust'])
 /** Options that keep a run here, with or without a value: what they reach is this machine's. */
 const RUN_LOCAL: Readonly<Record<string, string>> = {
   '-p': 'it publishes a port', '--publish': 'it publishes a port', '-P': 'it publishes a port', '--publish-all': 'it publishes a port',
@@ -59,10 +67,6 @@ const RUN_LOCAL: Readonly<Record<string, string>> = {
   '-i': 'it reads stdin', '--interactive': 'it reads stdin', '-t': 'it needs a tty', '--tty': 'it needs a tty',
   '-d': 'it is detached, a container that outlives the command', '--detach': 'it is detached, a container that outlives the command',
   '--volumes-from': "it uses a container of this machine's", '--link': "it uses a container of this machine's", '--cidfile': 'it writes a file here',
-}
-const BUILD_LOCAL: Readonly<Record<string, string>> = {
-  '--push': 'it pushes with this machine\'s credentials', '--secret': 'it reads a secret here', '--ssh': 'it uses this machine\'s ssh agent',
-  '-o': 'it writes its output here', '--output': 'it writes its output here', '--iidfile': 'it writes a file here', '--metadata-file': 'it writes a file here',
 }
 
 /** The checkout-relative path of a host path, or null when it lies outside the checkout. */
@@ -77,7 +81,8 @@ const RUN_BOOL_LOCAL = new Set(['-i', '-t', '-d', '-P'])
 /** One option split into its name and its value, `--name=value`, `-vVALUE`, or the next word's; `taken` tells whether it took the next. */
 function optionOf(word: string, next: string | undefined, flags: ReadonlySet<string>, bare: ReadonlySet<string>): { name: string; value: string | null; taken: boolean } {
   const eq = word.indexOf('=')
-  if (word.startsWith('--') && eq > 0) return { name: word.slice(0, eq), value: word.slice(eq + 1), taken: false }
+  // A flag given its value after `=` (`--rm=false`) stays one word: it takes no value of its own.
+  if (word.startsWith('--') && eq > 0) return { name: word.slice(0, eq), value: flags.has(word.slice(0, eq)) ? null : word.slice(eq + 1), taken: false }
   const name = word.startsWith('--') ? word : word.slice(0, 2)
   if (flags.has(name) || bare.has(name)) return { name, value: null, taken: false }
   return name !== word ? { name, value: word.slice(2), taken: false } : { name, value: next ?? '', taken: true }
@@ -109,64 +114,57 @@ function mountOf(name: string, value: string, cwd: string, top: string, real: (p
 /** Where `docker <args>` runs, for a command started in `cwd` of the checkout whose top level is `top`. */
 export function planOf(args: readonly string[], cwd: string, top: string, real: (p: string) => string): Plan {
   const sub = args[0]
-  if (sub !== 'run' && sub !== 'build') return local(`docker ${sub ?? ''} is not a run or a build`)
-  const flags = sub === 'run' ? RUN_FLAGS : BUILD_FLAGS
-  const away = sub === 'run' ? RUN_LOCAL : BUILD_LOCAL
-  const bare = sub === 'run' ? RUN_BOOL_LOCAL : new Set<string>()
+  if (sub !== 'run') return local(`docker ${sub ?? ''} is not a run`)
   const words: Word[] = [{ text: sub }]
+  const paths: string[] = []
   let i = 1
   for (; i < args.length; i++) {
     const word = args[i] ?? ''
     if (word === '--' || !word.startsWith('-') || word === '-') break
-    if (/^-[a-zA-Z]{2,}$/.test(word) && [...word.slice(1)].every(c => flags.has(`-${c}`) || bare.has(`-${c}`))) {
-      const why = [...word.slice(1)].map(c => away[`-${c}`]).find(w => w !== undefined)
+    if (/^-[a-zA-Z]{2,}$/.test(word) && [...word.slice(1)].every(c => RUN_FLAGS.has(`-${c}`) || RUN_BOOL_LOCAL.has(`-${c}`))) {
+      const why = [...word.slice(1)].map(c => RUN_LOCAL[`-${c}`]).find(w => w !== undefined)
       if (why !== undefined) return local(why)
       words.push({ text: word })
       continue
     }
-    const { name, value, taken } = optionOf(word, args[i + 1], flags, bare)
+    const { name, value, taken } = optionOf(word, args[i + 1], RUN_FLAGS, RUN_BOOL_LOCAL)
     if (taken) i++
-    const why = away[name]
+    const why = RUN_LOCAL[name]
     if (why !== undefined) return local(why)
     if (value === null) {
       words.push({ text: word })
       continue
     }
     if ((name === '--network' || name === '--net') && value === 'host') return local('it uses the host network')
-    if (sub === 'run' && (name === '-e' || name === '--env') && !value.includes('=')) return local(`it passes ${value} from this machine's environment`)
-    if (sub === 'build' && /^--cache-(from|to)$/.test(name) && value.includes('type=local')) return local('its cache is a directory here')
+    if ((name === '-e' || name === '--env') && !value.includes('=')) return local(`it passes ${value} from this machine's environment`)
     let made: Word | string = { text: value }
-    if (sub === 'run' && (name === '-v' || name === '--volume' || name === '--mount')) made = mountOf(name, value, cwd, top, real)
-    else if (name === '--env-file' || name === '--label-file' || name === '-f' || name === '--file') {
+    if (name === '-v' || name === '--volume' || name === '--mount') made = mountOf(name, value, cwd, top, real)
+    else if (name === '--env-file' || name === '--label-file') {
       if (value === '-') return local('it reads a file from stdin')
       const rel = under(value, cwd, top, real)
       made = rel === null ? `it reads ${value}, outside the checkout` : isAbsolute(value) ? { pre: '', rel, post: '' } : { text: value }
-    } else if (name === '--build-context' && /^[^=]+=[./]/.test(value)) {
-      const [key = '', path = ''] = [value.slice(0, value.indexOf('=')), value.slice(value.indexOf('=') + 1)]
-      const rel = under(path, cwd, top, real)
-      made = rel === null ? `it reads ${path}, outside the checkout` : isAbsolute(path) ? { pre: `${key}=`, rel, post: '' } : { text: value }
+      if (rel !== null) paths.push(rel)
     }
     if (typeof made === 'string') return local(made)
+    if ('rel' in made && !paths.includes(made.rel)) paths.push(made.rel)
     words.push({ text: name }, made)
   }
-  if (sub === 'run') {
-    const image = args[i] === '--' ? args[i + 1] : args[i]
-    if (image === undefined) return local('no image named')
-    words.push({ text: '--label' }, { text: `${LABEL}=` }, ...args.slice(i).map(text => ({ text })))
-    return { where: 'remote', sub, image, words }
-  }
-  const context = args[i]
-  if (context === undefined || i !== args.length - 1) return local('no single build context named')
-  if (context === '-' || /^[a-z]+:\/\//.test(context) || context.startsWith('git@')) return local('its context is not a directory')
-  const rel = under(context, cwd, top, real)
-  if (rel === null) return local(`its context ${context} lies outside the checkout`)
-  words.push(isAbsolute(context) ? { pre: '', rel, post: '' } : { text: context })
-  return { where: 'remote', sub, image: null, words }
+  const image = args[i] === '--' ? args[i + 1] : args[i]
+  if (image === undefined) return local('no image named')
+  words.push({ text: '--label' }, { text: `${LABEL}=` }, { text: '--label' }, { text: `${DIR_LABEL}=` }, ...args.slice(i).map(text => ({ text })))
+  return { where: 'remote', image, words, paths }
 }
 
-/** The words of a plan, its checkout paths under `root` and its label `label`. */
-export function wordsUnder(words: readonly Word[], root: string, label: string): string[] {
-  return words.map(w => 'text' in w ? (w.text === `${LABEL}=` ? `${LABEL}=${label}` : w.text) : `${w.pre}${w.rel === '' ? root : `${root}/${w.rel}`}${w.post}`)
+/** The first of `paths` that git does not list, as a file or as a directory holding one: null when each is listed. */
+export function unlisted(paths: readonly string[], files: readonly string[]): string | null {
+  const listed = new Set(files)
+  return paths.find(p => p !== '' && !listed.has(p) && !files.some(f => f.startsWith(`${p}/`))) ?? null
+}
+
+/** The words of a plan, its checkout paths under `root`, its run label `label` and its directory label `dir`. */
+export function wordsUnder(words: readonly Word[], root: string, label: string, dir: string): string[] {
+  const filled: Readonly<Record<string, string>> = { [`${LABEL}=`]: `${LABEL}=${label}`, [`${DIR_LABEL}=`]: `${DIR_LABEL}=${dir}` }
+  return words.map(w => 'text' in w ? filled[w.text] ?? w.text : `${w.pre}${w.rel === '' ? root : `${root}/${w.rel}`}${w.post}`)
 }
 
 /** A word quoted for a POSIX shell. */
@@ -293,51 +291,94 @@ export async function main(args: readonly string[], deps: Deps): Promise<number>
   const root = deps.real(top.stdout.trim())
   const plan = planOf(args, deps.cwd, root, deps.real)
   if (plan.where === 'local') return here(plan.why)
+  const listed = await deps.run(['git', 'ls-files', '-co', '--exclude-standard', '-z'], { cwd: root })
+  if (listed.status !== 0) return here('git could not list the checkout\'s files')
+  const files = listed.stdout.split('\0').filter(f => f !== '' && !f.includes('\n'))
+  const missing = unlisted(plan.paths, files)
+  if (missing !== null) return here(`it reads ${missing}, which git does not list (ignored, or absent): it would not be sent`)
+  const image = await deps.run([real, 'image', 'inspect', '--format', '{{.Id}}', plan.image])
+  if (image.status !== 0 || image.stdout.trim() === '') return here(`the image ${plan.image} is not on this machine`)
   const host = await hostFor(hosts, state, deps)
   if (host === null) return here('this machine is the least loaded, or no host answered calm')
-  return remote(host, root, plan, deps, say, here)
+  return remote(host, root, { ...plan, id: image.stdout.trim(), files }, deps, say, here)
+}
+
+/** A lock on the current directory, `.lock`, held by one remote command at a time: one broken after 5 minutes is that command's, dead. */
+const LOCK = `i=0; while ! mkdir .lock 2>/dev/null; do if [ -n "$(find .lock -maxdepth 0 -mmin +5)" ]; then rmdir .lock; continue; fi; i=$((i+1)); [ $i -lt 120 ] || exit 75; sleep 1; done; `
+
+/** The remote shell names of a run: its checkout's directory under the remote's home, and the run's own. */
+export type Place = { readonly key: string; readonly run: string }
+const cdTo = (place: Place): string => `cd "$HOME/remote-docker/${place.key}" || exit 1; `
+
+/**
+ * Before the run: the image checked by its id, then under the lock the run's clone of `base/` (or an
+ * empty directory) with its marker, and the sweep; prints the remote's home, then the run labels of
+ * its containers. `absent` or `differs` alone: the image there is not this one.
+ */
+export function prepareScript(place: Place, image: string, id: string): string {
+  const { key, run } = place
+  return `got=$(docker image inspect --format '{{.Id}}' ${quoted(image)} 2>/dev/null) || { echo absent; exit 0; }; [ "$got" = ${quoted(id)} ] || { echo differs; exit 0; }; `
+    + `mkdir -p "$HOME/remote-docker/${key}" && ${cdTo(place)}${LOCK}`
+    + `touch ${run}.start && if [ -d base ]; then cp -cR base ${run} 2>/dev/null || { rm -rf ${run}; cp -R base ${run}; }; else mkdir ${run}; fi; s=$?; `
+    + `[ $s -eq 0 ] && { ${sweepScript(key)}}; rmdir .lock; [ $s -eq 0 ] || exit $s; `
+    + `echo "$HOME"; docker ps -a --filter label=${LABEL} --format '{{.Label "${LABEL}"}}'`
+}
+
+/**
+ * The sweep, run under the lock inside the checkout's directory: a run's directory whose marker is over
+ * 2 h old and under whose label no container runs, then any checkout's `base/` unused for a week whose
+ * directory holds no lock. It never reaches outside `~/remote-docker`.
+ */
+export function sweepScript(key: string): string {
+  return `for m in run-*.start; do [ -f "$m" ] || continue; r=\${m%.start}; [ -n "$(find "$m" -mmin +120)" ] || continue; `
+    + `[ -z "$(docker ps -q --filter "label=${DIR_LABEL}=${key}/$r")" ] || continue; rm -rf "$r" "$m"; done; `
+    + `for b in "$HOME"/remote-docker/*/base; do [ -d "$b" ] && [ ! -d "\${b%/base}/.lock" ] && [ -n "$(find "$b" -maxdepth 0 -mtime +7)" ] && rm -rf "$b"; done; `
+}
+
+/** After the sync, before the command: the run's copy made the next `base/` under the lock, its errors silent, its failure no failure of the run. */
+export function settleScript(place: Place): string {
+  const { run } = place
+  return `( ${cdTo(place)}${LOCK}rm -rf base.new base.old; { cp -cR ${run} base.new 2>/dev/null || { rm -rf base.new; cp -R ${run} base.new; }; } `
+    + `&& { [ ! -d base ] || mv base base.old; } && mv base.new base; rmdir .lock; rm -rf base.old base.new ) >/dev/null 2>&1; `
+}
+
+/** The run's containers removed, these of `dead` shims too, then its directory unless `keep`. */
+export function cleanScript(place: Place, labels: readonly string[], keep: boolean): string {
+  const remove = labels.map(l => `ids=$(docker ps -aq --filter ${quoted(`label=${LABEL}=${l}`)}); [ -z "$ids" ] || docker rm -f $ids >/dev/null; `).join('')
+  return `${remove}${keep ? '' : `${cdTo(place)}rm -rf ${place.run} ${place.run}.start`}`
 }
 
 /** The plan run on `host`; what fails before the command starts runs it here instead. */
-async function remote(host: string, top: string, plan: Plan & { where: 'remote' }, deps: Deps, say: (line: string) => void, here: (why: string) => Promise<number>): Promise<number> {
+async function remote(host: string, top: string, plan: Plan & { where: 'remote'; id: string; files: readonly string[] }, deps: Deps, say: (line: string) => void, here: (why: string) => Promise<number>): Promise<number> {
   const ssh = (script: string, input?: string): Promise<{ status: number | null; stdout: string }> =>
     deps.run([...SSH, host, `sh -c ${quoted(script)}`], { stderr: 'ignore', ...(input === undefined ? {} : { input }) })
   const origin = await deps.run(['git', 'config', '--get', 'remote.origin.url'], { cwd: top })
-  const key = keyOf(origin.status === 0 ? origin.stdout : '', top)
-  const id = `${deps.pid}-${deps.now().toString(36)}`
+  const place: Place = { key: keyOf(origin.status === 0 ? origin.stdout : '', top), run: `run-${deps.pid}-${deps.now().toString(36)}` }
   const label = `${deps.machine}/${deps.pid}`
-  const dir = `remote-docker/${key}`
-  const image = plan.image === null ? '' : `docker image inspect ${quoted(plan.image)} >/dev/null 2>&1 || { echo absent; exit 0; }; `
-  const lock = `${image}mkdir -p ${dir} && i=0; while ! mkdir ${dir}/.lock 2>/dev/null; do `
-    + `if [ -n "$(find ${dir}/.lock -maxdepth 0 -mmin +5)" ]; then rmdir ${dir}/.lock; continue; fi; i=$((i+1)); [ $i -lt 120 ] || exit 75; sleep 1; done; echo "$HOME"`
-  const locked = await ssh(lock)
-  const home = locked.stdout.trim()
-  if (locked.status !== 0 || home === '' || home === 'absent') {
-    return here(home === 'absent' ? `the image ${plan.image ?? ''} is not on ${host}: docker save ${plan.image ?? ''} | docker -H ssh://${host} load` : `${host} could not be prepared`)
+  const dir = `remote-docker/${place.key}`
+  const prepared = await ssh(prepareScript(place, plan.image, plan.id))
+  const [home = '', ...labels] = prepared.stdout.trim().split('\n')
+  if (prepared.status !== 0 || home === '' || home === 'absent' || home === 'differs') {
+    // A host out of reach (255) has nothing of this run to clean.
+    if (prepared.status !== 0 && prepared.status !== 255) await ssh(cleanScript(place, [], false))
+    return here(home === 'absent' ? `the image ${plan.image} is not on ${host}: docker save ${plan.image} | docker -H ssh://${host} load`
+      : home === 'differs' ? `the image ${plan.image} on ${host} is not this machine's (another id): docker save ${plan.image} | docker -H ssh://${host} load`
+      : `${host} could not be prepared`)
   }
-  const listed = await deps.run(['git', 'ls-files', '-co', '--exclude-standard', '-z'], { cwd: top })
-  const synced = listed.status !== 0 ? listed : await deps.run(['rsync', '-a', '-c', '--delete', '--delete-excluded', '-e', RSH, '--include-from=-', '--exclude=*', `${top}/`, `${host}:${dir}/base/`], {
-    stderr: 'pipe', input: rulesOf(listed.stdout.split('\0').filter(f => f !== '' && !f.includes('\n'))),
+  const synced = await deps.run(['rsync', '-a', '-c', '--delete', '--delete-excluded', '-e', RSH, '--include-from=-', '--exclude=*', `${top}/`, `${host}:${dir}/${place.run}/`], {
+    stderr: 'pipe', input: rulesOf(plan.files),
   })
-  const runDir = `run-${id}`
-  const cloned = synced.status !== 0 ? synced : await ssh(`cd ${dir} && touch base && { cp -cR base ${runDir} 2>/dev/null || cp -R base ${runDir}; } && touch ${runDir}.start; s=$?; rmdir .lock; `
-    + `find . -maxdepth 1 -name 'run-*' -mmin +120 -exec rm -rf {} +; find .. -mindepth 2 -maxdepth 2 -name base -type d -mtime +7 -exec rm -rf {} +; `
-    + `docker ps -a --filter label=${LABEL} --format '{{.Label "${LABEL}"}}'; exit $s`)
-  if (cloned.status !== 0) {
-    await ssh(`rmdir ${dir}/.lock 2>/dev/null; rm -rf ${dir}/${runDir} ${dir}/${runDir}.start`)
+  if (synced.status !== 0) {
+    await ssh(cleanScript(place, [], false))
     return here(`the checkout could not be copied to ${host}`)
   }
-  const dead = [...new Set(cloned.stdout.split('\n').map(l => l.trim()).filter(l => {
+  const dead = [...new Set(labels.map(l => l.trim()).filter(l => {
     const [machine, pid] = l.split('/')
     return machine === deps.machine && Number(pid) !== deps.pid && Number(pid) > 0 && !deps.alive(Number(pid))
   }))]
-  const at = `${home}/${dir}/${runDir}`
+  const at = `${home}/${dir}/${place.run}`
   const cwd = relative(top, deps.real(deps.cwd))
-  const command = `cd ${quoted(cwd === '' ? at : `${at}/${cwd}`)} && exec docker ${wordsUnder(plan.words, at, label).map(quoted).join(' ')}`
-  const clean = async (): Promise<void> => {
-    const remove = [label, ...dead].map(l => `ids=$(docker ps -aq --filter ${quoted(`label=${LABEL}=${l}`)}); [ -z "$ids" ] || docker rm -f $ids >/dev/null; `).join('')
-    await ssh(`${remove}rm -rf ${dir}/${runDir} ${dir}/${runDir}.start`)
-  }
+  const command = `${settleScript(place)}cd ${quoted(cwd === '' ? at : `${at}/${cwd}`)} && exec docker ${wordsUnder(plan.words, at, label, `${place.key}/${place.run}`).map(quoted).join(' ')}`
   const stop = new AbortController()
   const caught: { signal?: NodeJS.Signals } = {}
   const off = deps.onSignal(signal => {
@@ -345,21 +386,20 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote' 
     stop.abort()
   })
   say(`running on ${host}`)
-  const status = await deps.attach([...SSH, '-n', host, command], stop.signal)
+  const status = await deps.attach([...SSH, '-n', host, `sh -c ${quoted(command)}`], stop.signal)
   off()
   if (caught.signal !== undefined) {
-    await clean()
+    await ssh(cleanScript(place, [label, ...dead], false))
     return 128 + (SIGNAL_NUMBER[caught.signal] ?? 1)
   }
   if (status === 255) say(`ssh to ${host} failed during the run (255): not run again`)
-  const wrote = await ssh(`cd ${dir}/${runDir} && find . -type f -newer ../${runDir}.start -print0`)
+  const wrote = await ssh(`${cdTo(place)}cd ${place.run} && find . -type f -newer ../${place.run}.start -print0`)
   const back = wrote.stdout.split('\0').map(f => f.replace(/^\.\//, '')).filter(f => f !== '')
-  if (back.length > 0) {
-    const fetched = await deps.run(['rsync', '-a', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${runDir}/`, `${top}/`], { stderr: 'pipe', input: `${back.join('\0')}\0` })
-    if (fetched.status !== 0) say(`the files the run wrote could not all be brought back from ${host}`)
-  }
-  await clean()
-  return status ?? 1
+  const fetched = wrote.status !== 0 || back.length === 0 ? wrote : await deps.run(['rsync', '-a', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${back.join('\0')}\0` })
+  const lost = fetched.status !== 0
+  if (lost) say(`the files the run wrote could not all be brought back from ${host}: they are kept there, in ~/${dir}/${place.run}`)
+  await ssh(cleanScript(place, [label, ...dead], lost))
+  return lost && status === 0 ? NOT_BACK : status ?? 1
 }
 
 /** The real dependencies: this process's environment, streams and signals. */

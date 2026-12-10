@@ -1,11 +1,11 @@
 import { strict as assert } from 'node:assert'
-import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { CACHE_FILE, choiceOf, HOSTS_FILE, hostsOf, keyOf, machineOf, main, planOf, quoted, rulesOf, wordsUnder, type Deps, type Machine, type Plan } from './remote-docker.ts'
+import { CACHE_FILE, choiceOf, cleanScript, HOSTS_FILE, hostsOf, keyOf, machineOf, main, NOT_BACK, planOf, prepareScript, quoted, rulesOf, settleScript, unlisted, wordsUnder, type Deps, type Machine, type Plan } from './remote-docker.ts'
 import type { RunOptions } from './lib/process.ts'
 import { shimOf, syncShim } from './shell-profile.ts'
 
@@ -19,7 +19,7 @@ const why = (args: string[], cwd = TOP): string => {
 const words = (args: string[], cwd = TOP): string[] => {
   const p = plan(args, cwd)
   assert.equal(p.where, 'remote', p.where === 'local' ? p.why : '')
-  return p.where === 'remote' ? wordsUnder(p.words, '/r/run', 'mac/7') : []
+  return p.where === 'remote' ? wordsUnder(p.words, '/r/run', 'mac/7', 'k/r') : []
 }
 
 test('a run that publishes, reaches a device, the host network, a tty, stdin or detaches stays here', () => {
@@ -47,48 +47,46 @@ test('a run that publishes, reaches a device, the host network, a tty, stdin or 
   ] as const) assert.equal(why([...args]), said, args.join(' '))
 })
 
-test('a build that pushes, reads a secret, writes here or builds from outside the checkout stays here', () => {
-  for (const [args, said] of [
-    [['build', '--push', '-t', 'x', '.'], "it pushes with this machine's credentials"],
-    [['build', '--secret', 'id=npm', '.'], 'it reads a secret here'],
-    [['build', '-o', 'out', '.'], 'it writes its output here'],
-    [['build', '--cache-to', 'type=local,dest=/c', '.'], 'its cache is a directory here'],
-    [['build', '-f', '-', '.'], 'it reads a file from stdin'],
-    [['build', '-f', '/elsewhere/Dockerfile', '.'], 'it reads /elsewhere/Dockerfile, outside the checkout'],
-    [['build', 'https://github.com/o/r.git'], 'its context is not a directory'],
-    [['build', '-'], 'its context is not a directory'],
-    [['build', '/elsewhere'], 'its context /elsewhere lies outside the checkout'],
-    [['build', '-t', 'x'], 'no single build context named'],
-    [['build', '--build-context', 'b=/elsewhere', '.'], 'it reads /elsewhere, outside the checkout'],
-  ] as const) assert.equal(why([...args]), said, args.join(' '))
+test('a build stays here, whatever it names: the image it makes is this machine\'s', () => {
+  assert.equal(why(['build', '-t', 'x', '.']), 'docker build is not a run')
+})
+
+test('a flag given its value after = stays one word, and the image after it is the image', () => {
+  assert.deepEqual(words(['run', '--rm=false', '--init=true', '--sig-proxy=false', 'img', 'ls']), [
+    'run', '--rm=false', '--init=true', '--sig-proxy=false', '--label', 'remote-docker.run=mac/7', '--label', 'remote-docker.dir=k/r', 'img', 'ls'])
+  const p = plan(['run', '--read-only=true', 'img:3'])
+  assert.equal(p.where === 'remote' ? p.image : null, 'img:3')
+})
+
+test('a remote plan names the host paths it reads; one git does not list, as a file or a directory holding one, is found', () => {
+  const p = plan(['run', '-v', `${TOP}:/w`, '-v', './node_modules:/w/node_modules', '--env-file', '.env', '--mount', `type=bind,src=${TOP}/src,dst=/s`, 'img'])
+  assert.deepEqual(p.where === 'remote' ? p.paths : p.why, ['', 'node_modules', '.env', 'src'])
+  assert.equal(unlisted(['', 'src', 'a.c'], ['a.c', 'src/b.c']), null)
+  assert.equal(unlisted(['', 'node_modules'], ['a.c', 'src/b.c']), 'node_modules')
+  assert.equal(unlisted(['.env'], ['a.c', '.envrc']), '.env')
+  assert.equal(unlisted(['sr'], ['src/b.c']), 'sr', 'a prefix of a name is no directory')
 })
 
 test("a run's host paths under the checkout are rewritten under the run's directory, its label added, its command kept", () => {
   assert.deepEqual(words(['run', '--rm', '--platform', 'linux/amd64', '-v', `${TOP}:/workspace`, '-w', '/workspace', 'img:1', 'sh', '-c', 'make test -v']), [
-    'run', '--rm', '--platform', 'linux/amd64', '-v', '/r/run:/workspace', '-w', '/workspace', '--label', 'remote-docker.run=mac/7', 'img:1', 'sh', '-c', 'make test -v'])
+    'run', '--rm', '--platform', 'linux/amd64', '-v', '/r/run:/workspace', '-w', '/workspace', '--label', 'remote-docker.run=mac/7', '--label', 'remote-docker.dir=k/r', 'img:1', 'sh', '-c', 'make test -v'])
   assert.deepEqual(words(['run', `--volume=${TOP}/src:/s:ro`, '--mount', `type=bind,src=${TOP}/out,dst=/o,readonly`, '--env-file', `${TOP}/.env`, '-e', 'A=1', '-v', '/cache', 'img']), [
-    'run', '--volume', '/r/run/src:/s:ro', '--mount', 'type=bind,src=/r/run/out,dst=/o,readonly', '--env-file', '/r/run/.env', '-e', 'A=1', '-v', '/cache', '--label', 'remote-docker.run=mac/7', 'img'])
+    'run', '--volume', '/r/run/src:/s:ro', '--mount', 'type=bind,src=/r/run/out,dst=/o,readonly', '--env-file', '/r/run/.env', '-e', 'A=1', '-v', '/cache', '--label', 'remote-docker.run=mac/7', '--label', 'remote-docker.dir=k/r', 'img'])
   assert.deepEqual(words(['run', '--mount', `source=${TOP}/sub,type=bind,target=/t`, '-v', `./data:/d`, 'img'], `${TOP}/sub`), [
-    'run', '--mount', 'source=/r/run/sub,type=bind,target=/t', '-v', '/r/run/sub/data:/d', '--label', 'remote-docker.run=mac/7', 'img'])
-  assert.deepEqual(words(['run', '--rm', '--', 'img', 'x']), ['run', '--rm', '--label', 'remote-docker.run=mac/7', '--', 'img', 'x'])
+    'run', '--mount', 'source=/r/run/sub,type=bind,target=/t', '-v', '/r/run/sub/data:/d', '--label', 'remote-docker.run=mac/7', '--label', 'remote-docker.dir=k/r', 'img'])
+  assert.deepEqual(words(['run', '--rm', '--', 'img', 'x']), ['run', '--rm', '--label', 'remote-docker.run=mac/7', '--label', 'remote-docker.dir=k/r', '--', 'img', 'x'])
   const p = plan(['run', '-q', '--rm', 'img:2'])
   assert.equal(p.where === 'remote' ? p.image : null, 'img:2')
 })
 
-test("a build's context and Dockerfile under the checkout stay relative, or are rewritten when absolute", () => {
-  assert.deepEqual(words(['build', '-q', '--platform', 'linux/amd64', '-t', 'img:1', '-f', 'Dockerfile_Ceedling', '.']), ['build', '-q', '--platform', 'linux/amd64', '-t', 'img:1', '-f', 'Dockerfile_Ceedling', '.'])
-  assert.deepEqual(words(['build', `--file=${TOP}/d/Dockerfile`, '--build-context', `b=${TOP}/lib`, '--build-context', 'c=docker-image://alpine', TOP]), [
-    'build', '--file', '/r/run/d/Dockerfile', '--build-context', 'b=/r/run/lib', '--build-context', 'c=docker-image://alpine', '/r/run'])
-})
-
 test('another subcommand is no run or build', () => {
-  assert.equal(why(['ps']), 'docker ps is not a run or a build')
+  assert.equal(why(['ps']), 'docker ps is not a run')
 })
 
 test('links are resolved before a path is judged under the checkout', () => {
   const real = (p: string): string => p.replace('/link', TOP)
   const p = planOf(['run', '-v', '/link/x:/x', 'img'], TOP, TOP, real)
-  assert.deepEqual(p.where === 'remote' ? wordsUnder(p.words, '/r', 'l') : p.why, ['run', '-v', '/r/x:/x', '--label', 'remote-docker.run=l', 'img'])
+  assert.deepEqual(p.where === 'remote' ? wordsUnder(p.words, '/r', 'l', 'k/r') : p.why, ['run', '-v', '/r/x:/x', '--label', 'remote-docker.run=l', '--label', 'remote-docker.dir=k/r', 'img'])
 })
 
 const figures = (level: number, swapGib: number, load: number, cpus = 8, memGib = 16): string =>
@@ -157,10 +155,10 @@ function world(over: { env?: Record<string, string>; hosts?: string | undefined;
       if (argv[0] === 'git' && argv[1] === 'rev-parse') return { status: 0, stdout: `${TOP}\n`, stderr: '' }
       if (argv[0] === 'git' && argv[1] === 'config') return { status: 0, stdout: 'git@github.com:o/r.git\n', stderr: '' }
       if (argv[0] === 'git' && argv[1] === 'ls-files') return { status: 0, stdout: 'a.c\0src/b.c\0', stderr: '' }
+      if (argv[0] === '/usr/local/bin/docker' && argv[1] === 'image') return { status: 0, stdout: 'sha256:abc\n', stderr: '' }
       if (argv[0] === 'sysctl') return { status: 0, stdout: figures(1, 10.4, 5.1, 14, 24), stderr: '' }
       if (argv.includes('sysctl')) return { status: 0, stdout: figures(1, 0.7, 1.9), stderr: '' }
-      if (last.includes('mkdir -p remote-docker')) return { status: 0, stdout: '/home/g\n', stderr: '' }
-      if (last.includes('cp -cR')) return { status: 0, stdout: 'mac/7\nmac/99\nother/5\nmac/12\n', stderr: '' }
+      if (last.includes('mkdir -p "$HOME/remote-docker')) return { status: 0, stdout: '/home/g\nmac/7\nmac/99\nother/5\nmac/12\n', stderr: '' }
       if (last.includes('-newer')) return { status: 0, stdout: './build/out.txt\0./x.hex\0', stderr: '' }
       return { status: 0, stdout: '', stderr: '' }
     },
@@ -179,7 +177,8 @@ function world(over: { env?: Record<string, string>; hosts?: string | undefined;
     },
     io: { out: () => {}, err: text => void said.push(text) },
   }
-  return { deps, calls, attached, said, files, scripts: (): string[] => calls.filter(c => c.argv[0] === 'ssh' && !c.argv.includes('sysctl')).map(c => (c.argv.at(-1) ?? '').replace(/^sh -c '/, '').replace(/'$/, '').replaceAll(`'\\''`, `'`)) }
+  const unquoted = (text: string): string => text.replace(/^sh -c '/, '').replace(/'$/, '').replaceAll(`'\\''`, `'`)
+  return { deps, calls, attached, said, files, unquoted, scripts: (): string[] => calls.filter(c => c.argv[0] === 'ssh' && !c.argv.includes('sysctl')).map(c => unquoted(c.argv.at(-1) ?? '')) }
 }
 
 const RUN = ['run', '--rm', '-v', `${TOP}:/workspace`, '-w', '/workspace', 'img:1', 'ceedling', 'test:all']
@@ -215,49 +214,89 @@ test('this machine the least loaded: here, said, and the choice cached for a min
   assert.equal(stale.calls.filter(c => c.argv.includes('sysctl')).length, 2, 'a stale cache reads both machines')
 })
 
-test('remotely: lock, sync of the listed files, clone, the command in the clone with its label, files back, then the cleanup', async () => {
+test('remotely: the image checked, the clone under the lock, the sync into it, the command in it with its labels, files back, then the cleanup', async () => {
   const w = world({ hosts: 'g@mini\n', attach: a => a[0] === 'ssh' ? 3 : 0 })
   assert.equal(await main(RUN, w.deps), 3, "the command's exit code")
   assert.deepEqual(w.said, ['docker: running on g@mini\n'])
-  const [lock, clone, wrote, clean] = w.scripts()
-  assert.match(lock ?? '', /^docker image inspect 'img:1' >\/dev\/null 2>&1 \|\| \{ echo absent; exit 0; \}; mkdir -p remote-docker\/o-r && .*mkdir remote-docker\/o-r\/\.lock/)
+  const [prepare, wrote, clean] = w.scripts()
+  assert.equal(prepare, prepareScript({ key: 'o-r', run: 'run-7-lfls' }, 'img:1', 'sha256:abc'))
   const sync = w.calls.find(c => c.argv[0] === 'rsync' && c.argv.includes('--include-from=-'))
-  assert.deepEqual([sync?.argv.slice(-2), sync?.options?.input], [[`${TOP}/`, 'g@mini:remote-docker/o-r/base/'], '/a.c\n/src/\n/src/b.c\n'])
+  assert.deepEqual([sync?.argv.slice(-2), sync?.options?.input], [[`${TOP}/`, 'g@mini:remote-docker/o-r/run-7-lfls/'], '/a.c\n/src/\n/src/b.c\n'])
   assert.ok(sync?.argv.includes('--delete-excluded') && sync.argv.includes('--exclude=*'), 'a file gone from the checkout is gone there')
-  assert.match(clone ?? '', /\{ cp -cR base run-7-lfls 2>\/dev\/null \|\| cp -R base run-7-lfls; \} && touch run-7-lfls\.start; s=\$\?; rmdir \.lock;/)
   const command = w.attached[0] ?? []
-  assert.deepEqual(command.slice(-3), ['-n', 'g@mini', `cd '/home/g/remote-docker/o-r/run-7-lfls' && exec docker 'run' '--rm' '-v' '/home/g/remote-docker/o-r/run-7-lfls:/workspace' '-w' '/workspace' '--label' 'remote-docker.run=mac/7' 'img:1' 'ceedling' 'test:all'`])
-  assert.match(wrote ?? '', /find \. -type f -newer \.\.\/run-7-lfls\.start -print0/)
+  assert.deepEqual(command.slice(-3, -1), ['-n', 'g@mini'])
+  assert.equal(w.unquoted(command.at(-1) ?? ''), `${settleScript({ key: 'o-r', run: 'run-7-lfls' })}cd '/home/g/remote-docker/o-r/run-7-lfls' && exec docker 'run' '--rm' '-v' '/home/g/remote-docker/o-r/run-7-lfls:/workspace' '-w' '/workspace' '--label' 'remote-docker.run=mac/7' '--label' 'remote-docker.dir=o-r/run-7-lfls' 'img:1' 'ceedling' 'test:all'`)
+  assert.match(wrote ?? '', /cd run-7-lfls && find \. -type f -newer \.\.\/run-7-lfls\.start -print0/)
   const back = w.calls.find(c => c.argv[0] === 'rsync' && c.argv.includes('--from0'))
   assert.deepEqual([back?.argv.slice(-2), back?.options?.input], [['g@mini:remote-docker/o-r/run-7-lfls/', `${TOP}/`], 'build/out.txt\0x.hex\0'])
-  assert.match(clean ?? '', /label=remote-docker.run=mac\/7'.*label=remote-docker.run=mac\/99'.*rm -rf remote-docker\/o-r\/run-7-lfls remote-docker\/o-r\/run-7-lfls\.start$/)
-  assert.doesNotMatch(clean ?? '', /mac\/12|other\/5/, 'a live shim\'s container and another machine\'s are left')
+  assert.equal(clean, cleanScript({ key: 'o-r', run: 'run-7-lfls' }, ['mac/7', 'mac/99'], false), "a live shim's container and another machine's are left")
 })
 
-test('a build in a subdirectory runs in the same subdirectory of the clone, and checks no image', async () => {
+test('a mount, env or label file git does not list stays here, said, before anything is sent', async () => {
+  for (const [args, path] of [
+    [['run', '-v', `${TOP}/node_modules:/w/node_modules`, 'img:1'], 'node_modules'],
+    [['run', '--env-file', '.env', 'img:1'], '.env'],
+    [['run', '--label-file', `${TOP}/labels`, 'img:1'], 'labels'],
+    [['run', '--mount', `type=bind,src=${TOP}/gone,dst=/g`, 'img:1'], 'gone'],
+  ] as const) {
+    const w = world({ hosts: 'g@mini\n' })
+    await main([...args], w.deps)
+    assert.deepEqual([w.said, w.attached], [[`docker: running here: it reads ${path}, which git does not list (ignored, or absent): it would not be sent\n`], [['/usr/local/bin/docker', ...args]]], args.join(' '))
+    assert.deepEqual(w.scripts(), [], 'nothing reached the host')
+  }
+  const listed = world({ hosts: 'g@mini\n' })
+  await main(['run', '-v', `${TOP}/src:/s`, '--env-file', 'a.c', 'img:1'], listed.deps)
+  assert.deepEqual(listed.said, ['docker: running on g@mini\n'])
+})
+
+test("an image not here, or there under another id, runs it here", async () => {
+  const none = world({ hosts: 'g@mini\n', replies: a => a[0] === '/usr/local/bin/docker' ? { status: 1, stdout: '' } : undefined })
+  await main(RUN, none.deps)
+  assert.deepEqual([none.said, none.scripts()], [['docker: running here: the image img:1 is not on this machine\n'], []])
+  const other = world({ hosts: 'g@mini\n', replies: a => (a.at(-1) ?? '').includes('mkdir -p "$HOME/remote-docker') ? { status: 0, stdout: 'differs\n' } : undefined })
+  await main(RUN, other.deps)
+  assert.deepEqual([other.said, other.attached], [["docker: running here: the image img:1 on g@mini is not this machine's (another id): docker save img:1 | docker -H ssh://g@mini load\n"], [['/usr/local/bin/docker', ...RUN]]])
+})
+
+test('files the run wrote that cannot be listed or brought back: said, 70, the run dir kept there', async () => {
+  for (const fails of ['-newer', '--from0']) {
+    const w = world({ hosts: 'g@mini\n', replies: a => a.some(x => x.includes(fails)) ? { status: 1, stdout: '' } : undefined })
+    assert.equal(await main(RUN, w.deps), NOT_BACK, fails)
+    assert.deepEqual(w.said.at(-1), 'docker: the files the run wrote could not all be brought back from g@mini: they are kept there, in ~/remote-docker/o-r/run-7-lfls\n')
+    assert.equal(w.scripts().at(-1), cleanScript({ key: 'o-r', run: 'run-7-lfls' }, ['mac/7', 'mac/99'], true))
+    assert.doesNotMatch(w.scripts().at(-1) ?? '', /rm -rf/)
+  }
+  const failed = world({ hosts: 'g@mini\n', attach: () => 2, replies: a => a.includes('--from0') ? { status: 23, stdout: '' } : undefined })
+  assert.equal(await main(RUN, failed.deps), 2, "a command that failed keeps its own code")
+})
+
+test('a run in a subdirectory runs in the same subdirectory of the clone', async () => {
   const w = world({ hosts: 'g@mini\n', cwd: `${TOP}/sub` })
-  await main(['build', '-t', 'x', '.'], w.deps)
-  assert.equal(w.attached[0]?.at(-1), `cd '/home/g/remote-docker/o-r/run-7-lfls/sub' && exec docker 'build' '-t' 'x' '.'`)
-  assert.doesNotMatch(w.scripts()[0] ?? '', /image inspect/)
+  await main(['run', 'img:1'], w.deps)
+  assert.match(w.unquoted(w.attached[0]?.at(-1) ?? ''), /cd '\/home\/g\/remote-docker\/o-r\/run-7-lfls\/sub' && exec docker 'run' /)
 })
 
 test('an image absent there, or a step before the command that fails, runs it here; nothing is left there', async () => {
-  const absent = world({ hosts: 'g@mini\n', replies: a => (a.at(-1) ?? '').includes('mkdir -p remote-docker') ? { status: 0, stdout: 'absent\n' } : undefined })
+  const PREPARE = 'mkdir -p "$HOME/remote-docker'
+  const absent = world({ hosts: 'g@mini\n', replies: a => (a.at(-1) ?? '').includes(PREPARE) ? { status: 0, stdout: 'absent\n' } : undefined })
   await main(RUN, absent.deps)
   assert.deepEqual([absent.attached, absent.said], [[['/usr/local/bin/docker', ...RUN]], ['docker: running here: the image img:1 is not on g@mini: docker save img:1 | docker -H ssh://g@mini load\n']])
   const unsynced = world({ hosts: 'g@mini\n', replies: a => a[0] === 'rsync' ? { status: 23, stdout: '' } : undefined })
   await main(RUN, unsynced.deps)
   assert.deepEqual(unsynced.said, ['docker: running here: the checkout could not be copied to g@mini\n'])
-  assert.match(unsynced.scripts().at(-1) ?? '', /^rmdir remote-docker\/o-r\/\.lock 2>\/dev\/null; rm -rf /)
-  const unreached = world({ hosts: 'g@mini\n', replies: a => (a.at(-1) ?? '').includes('mkdir -p remote-docker') ? { status: 255, stdout: '' } : undefined })
+  assert.equal(unsynced.scripts().at(-1), cleanScript({ key: 'o-r', run: 'run-7-lfls' }, [], false))
+  const locked = world({ hosts: 'g@mini\n', replies: a => (a.at(-1) ?? '').includes(PREPARE) ? { status: 75, stdout: '' } : undefined })
+  await main(RUN, locked.deps)
+  assert.deepEqual([locked.said, locked.scripts().length], [['docker: running here: g@mini could not be prepared\n'], 2])
+  const unreached = world({ hosts: 'g@mini\n', replies: a => (a.at(-1) ?? '').includes(PREPARE) ? { status: 255, stdout: '' } : undefined })
   await main(RUN, unreached.deps)
-  assert.deepEqual(unreached.said, ['docker: running here: g@mini could not be prepared\n'])
+  assert.deepEqual([unreached.said, unreached.scripts().length], [['docker: running here: g@mini could not be prepared\n'], 1])
 })
 
 test('a signal during the run removes its containers and its directory there, and exits 128 + its number', async () => {
   const w = world({ hosts: 'g@mini\n', signal: 'SIGTERM', attach: () => null })
   assert.equal(await main(RUN, w.deps), 143)
-  assert.match(w.scripts().at(-1) ?? '', /label=remote-docker.run=mac\/7'.*rm -rf remote-docker\/o-r\/run-7-lfls /)
+  assert.equal(w.scripts().at(-1), cleanScript({ key: 'o-r', run: 'run-7-lfls' }, ['mac/7', 'mac/99'], false))
   assert.ok(!w.calls.some(c => c.argv.includes('--from0')), 'nothing brought back from a stopped run')
 })
 
@@ -268,15 +307,139 @@ test('ssh lost during the run: said, not run again, still cleaned', async () => 
   assert.equal(w.attached.length, 1)
 })
 
-test('the shim hands run and build to the script and any other subcommand to the next docker on PATH', () => {
-  const shim = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'shell', 'docker-shim')
-  const bin = mkdtempSync(join(tmpdir(), 'docker-shim-'))
-  mkdirSync(join(bin, 'real'))
-  writeFileSync(join(bin, 'real', 'docker'), '#!/bin/sh\necho "real $*"\n')
-  chmodSync(join(bin, 'real', 'docker'), 0o755)
-  const env = { ...process.env, PATH: `${shim}:${join(bin, 'real')}:${process.env['PATH'] ?? ''}`, ORCHESTRATOR_CONTAINERS: 'local' }
-  assert.equal(execFileSync(join(shim, 'docker'), ['ps', '-a'], { env, encoding: 'utf8' }), 'real ps -a\n')
-  assert.equal(execFileSync(join(shim, 'docker'), ['run', '--rm', 'img'], { env, encoding: 'utf8' }), 'real run --rm img\n')
+/*
+ * The remote scripts, run for real by sh in a home of their own, docker stubbed: `image inspect` prints
+ * STUB_ID, `ps -q` prints a container for a label holding STUB_LIVE, `ps -a` a run label, `rm` is logged.
+ */
+function remoteHome() {
+  const home = mkdtempSync(join(tmpdir(), 'remote-home-'))
+  const bin = join(home, '.bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'docker'), [
+    '#!/bin/sh',
+    'case "$1 $2" in',
+    '  "image inspect") [ -n "$STUB_ID" ] || exit 1; echo "$STUB_ID" ;;',
+    '  "ps -q" | "ps -aq") case "$*" in *"${STUB_LIVE:-none}"*) echo c1 ;; esac ;;',
+    '  "ps -a") echo mac/99 ;;',
+    '  "rm -f") echo "$*" >> "$HOME/.rm" ;;',
+    'esac',
+    '',
+  ].join('\n'))
+  chmodSync(join(bin, 'docker'), 0o755)
+  const sh = (script: string, env: Record<string, string> = {}, timeout?: number) => spawnSync('sh', ['-c', script], {
+    cwd: home, encoding: 'utf8', env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STUB_ID: 'sha256:abc', ...env }, ...(timeout === undefined ? {} : { timeout }),
+  })
+  const at = (...parts: string[]): string => join(home, 'remote-docker', ...parts)
+  const aged = (path: string, minutes: number): void => {
+    const t = (Date.now() - minutes * 60_000) / 1000
+    utimesSync(path, t, t)
+  }
+  return { home, sh, at, aged }
+}
+const PLACE = { key: 'o-r', run: 'run-7-a' }
+
+test('prepare: the image checked by id, the clone of base made under the lock, its marker, the lock let go, the home and labels printed', () => {
+  const r = remoteHome()
+  const first = r.sh(prepareScript(PLACE, 'img:1', 'sha256:abc'))
+  assert.deepEqual([first.status, first.stdout], [0, `${r.home}\nmac/99\n`])
+  assert.deepEqual(readdirSync(r.at('o-r')).sort(), ['run-7-a', 'run-7-a.start'], 'an empty run dir with no base, no lock left')
+  mkdirSync(r.at('o-r', 'base', 'src'), { recursive: true })
+  writeFileSync(r.at('o-r', 'base', 'src', 'a.c'), 'x')
+  assert.equal(r.sh(prepareScript({ key: 'o-r', run: 'run-8-b' }, 'img:1', 'sha256:abc')).status, 0)
+  assert.equal(readFileSync(r.at('o-r', 'run-8-b', 'src', 'a.c'), 'utf8'), 'x', 'the clone holds base, not base inside it')
+  assert.equal(existsSync(r.at('o-r', 'run-8-b', 'base')), false)
+  for (const [id, said] of [['sha256:other', 'differs'], ['', 'absent']] as const) {
+    const off = r.sh(prepareScript({ key: 'o-r', run: 'run-9-c' }, 'img:1', 'sha256:abc'), { STUB_ID: id })
+    assert.deepEqual([off.status, off.stdout, existsSync(r.at('o-r', 'run-9-c'))], [0, `${said}\n`, false], said)
+  }
+})
+
+test('prepare: a lock held waits, one over 5 minutes old is broken', () => {
+  const r = remoteHome()
+  mkdirSync(r.at('o-r', '.lock'), { recursive: true })
+  const held = r.sh(prepareScript(PLACE, 'img:1', 'sha256:abc'), {}, 2500)
+  assert.deepEqual([held.status, existsSync(r.at('o-r', 'run-7-a'))], [null, false], 'still waiting when killed')
+  r.aged(r.at('o-r', '.lock'), 6)
+  assert.equal(r.sh(prepareScript(PLACE, 'img:1', 'sha256:abc')).status, 0)
+  assert.deepEqual([existsSync(r.at('o-r', 'run-7-a')), existsSync(r.at('o-r', '.lock'))], [true, false])
+})
+
+test("the sweep removes a dead run over 2 h old and a base unused a week, keeps a live or recent run and a locked base, and never leaves ~/remote-docker", () => {
+  const r = remoteHome()
+  for (const run of ['run-1-old', 'run-2-live', 'run-3-new']) {
+    mkdirSync(r.at('o-r', run), { recursive: true })
+    writeFileSync(r.at('o-r', `${run}.start`), '')
+    if (run !== 'run-3-new') r.aged(r.at('o-r', `${run}.start`), 180)
+  }
+  for (const key of ['idle', 'busy']) {
+    mkdirSync(r.at(key, 'base'), { recursive: true })
+    r.aged(r.at(key, 'base'), 8 * 24 * 60)
+  }
+  mkdirSync(r.at('busy', '.lock'))
+  mkdirSync(join(r.home, 'run-0-mine'))
+  writeFileSync(join(r.home, 'run-0-mine.start'), '')
+  r.aged(join(r.home, 'run-0-mine.start'), 180)
+  mkdirSync(join(r.home, 'base'))
+  r.aged(join(r.home, 'base'), 8 * 24 * 60)
+  assert.equal(r.sh(prepareScript(PLACE, 'img:1', 'sha256:abc'), { STUB_LIVE: 'remote-docker.dir=o-r/run-2-live' }).status, 0)
+  assert.deepEqual(readdirSync(r.at('o-r')).sort(), ['run-2-live', 'run-2-live.start', 'run-3-new', 'run-3-new.start', 'run-7-a', 'run-7-a.start'])
+  assert.deepEqual([existsSync(r.at('idle', 'base')), existsSync(r.at('busy', 'base'))], [false, true])
+  assert.deepEqual([existsSync(join(r.home, 'run-0-mine')), existsSync(join(r.home, 'base'))], [true, true], "the home's own files are left")
+  rmSync(r.at(), { recursive: true })
+  writeFileSync(r.at(), 'a file where the directory should be')
+  assert.notEqual(r.sh(prepareScript(PLACE, 'img:1', 'sha256:abc')).status, 0, 'no directory to enter: the script stops')
+  assert.deepEqual([existsSync(join(r.home, 'run-0-mine')), existsSync(join(r.home, 'base'))], [true, true])
+})
+
+test("settle makes the run's copy the next base under the lock; clean removes the run's containers, then its directory unless kept", () => {
+  const r = remoteHome()
+  mkdirSync(r.at('o-r', 'base'), { recursive: true })
+  writeFileSync(r.at('o-r', 'base', 'gone.c'), '')
+  mkdirSync(r.at('o-r', 'run-7-a'))
+  writeFileSync(r.at('o-r', 'run-7-a', 'a.c'), 'new')
+  writeFileSync(r.at('o-r', 'run-7-a.start'), '')
+  assert.equal(r.sh(`${settleScript(PLACE)}echo went on`).stdout, 'went on\n')
+  assert.deepEqual([readdirSync(r.at('o-r', 'base')), readdirSync(r.at('o-r')).sort()], [['a.c'], ['base', 'run-7-a', 'run-7-a.start']])
+  assert.equal(r.sh(cleanScript(PLACE, ['mac/7'], true), { STUB_LIVE: 'mac/7' }).status, 0)
+  assert.deepEqual([readFileSync(join(r.home, '.rm'), 'utf8'), existsSync(r.at('o-r', 'run-7-a'))], ['rm -f c1\n', true])
+  assert.equal(r.sh(cleanScript(PLACE, ['mac/7'], false)).status, 0)
+  assert.deepEqual(readdirSync(r.at('o-r')), ['base'])
+})
+
+const SHIM = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'shell', 'docker-shim')
+/** A directory holding a stub of the real docker that names the docker the script was given, and exits STUB_EXIT. */
+function realDocker(): string {
+  const bin = mkdtempSync(join(tmpdir(), 'docker-real-'))
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\necho "real $* via=${ORCHESTRATOR_REAL_DOCKER:-none}"\nexit ${STUB_EXIT:-0}\n')
+  chmodSync(join(bin, 'docker'), 0o755)
+  return bin
+}
+const shimEnv = (path: string, more: Record<string, string> = {}): NodeJS.ProcessEnv => {
+  const { ORCHESTRATOR_REAL_DOCKER: _, ...env } = process.env
+  return { ...env, PATH: path, ORCHESTRATOR_CONTAINERS: 'local', ...more }
+}
+
+test('the shim hands run alone to the script and any other subcommand, build too, straight to the next docker on PATH, its code kept', () => {
+  const real = realDocker()
+  const env = shimEnv(`${SHIM}:${real}:${process.env['PATH'] ?? ''}`)
+  const shim = (args: string[], more: Record<string, string> = {}) => spawnSync(join(SHIM, 'docker'), args, { env: { ...env, ...more }, encoding: 'utf8' })
+  assert.equal(shim(['ps', '-a']).stdout, 'real ps -a via=none\n')
+  assert.equal(shim(['build', '-t', 'x', '.']).stdout, 'real build -t x . via=none\n')
+  assert.equal(shim(['run', '--rm', 'img']).stdout, `real run --rm img via=${join(real, 'docker')}\n`, 'the run went through the script')
+  assert.deepEqual([shim(['run', 'img'], { STUB_EXIT: '3' }).status, shim(['ps'], { STUB_EXIT: '4' }).status], [3, 4])
+})
+
+test('the shim with no docker after it exits 127; with no node able to run the script, a run goes to the real docker, said', () => {
+  const tools = mkdtempSync(join(tmpdir(), 'docker-tools-'))
+  symlinkSync(execFileSync('sh', ['-c', 'command -v dirname'], { encoding: 'utf8' }).trim(), join(tools, 'dirname'))
+  const none = spawnSync(join(SHIM, 'docker'), ['ps'], { env: shimEnv(`${SHIM}:${tools}`), encoding: 'utf8' })
+  assert.deepEqual([none.status, none.stderr], [127, `docker: no docker on PATH after ${SHIM}\n`])
+  writeFileSync(join(tools, 'node'), '#!/bin/sh\necho 20.0.0\n')
+  chmodSync(join(tools, 'node'), 0o755)
+  const real = realDocker()
+  const old = spawnSync(join(SHIM, 'docker'), ['run', 'img'], { env: shimEnv(`${SHIM}:${real}:${tools}`, { NODE_TS_FALLBACKS: '', STUB_EXIT: '5' }), encoding: 'utf8' })
+  assert.deepEqual([old.status, old.stdout], [5, 'real run img via=none\n'])
+  assert.match(old.stderr, /docker: no node able to run TypeScript: found 20\.0\.0 .*\ndocker: running here: no node runs remote-docker\.ts\n$/)
 })
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
