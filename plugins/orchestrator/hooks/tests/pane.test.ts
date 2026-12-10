@@ -4541,6 +4541,42 @@ test('a short question is one, though a stored question holds its words', () => 
   expect(proseQuestions('_Question_ : On merge ?', ['Le build est vert. On merge ?'])).toEqual([])
 })
 
+// Row 881: Orch: TorrentMate asked with `ask`, then closed a later turn on its question reworded, raised as not asked.
+const TM_ASK = 'Puis-je allumer le client qBittorrent sur tm-design, sachant qu\'il téléchargera réellement ce qui est suivi en dev ?'
+const TM_RESTATED = 'Ma question précédente reste ouverte : puis-je allumer qBittorrent sur tm-design, sachant qu\'il téléchargera réellement ce qui est suivi en dev ?'
+
+test('a question of the session restated in other words is not raised; a new one of the same session still is', () => {
+  const answer = `Je surveille la CI.\n\n${TM_RESTATED} Je recommande B.`
+  expect(proseQuestions(answer, [TM_ASK])).toEqual([TM_RESTATED])
+  expect(proseQuestions(answer, [TM_ASK], [TM_ASK])).toEqual([])
+  // Seen 2026-12-10 on mini-tech2: a question never asked, beside the session's earlier one.
+  const fresh = 'Je l\'ouvre en PR en brouillon sur `geonative-api` ?'
+  expect(proseQuestions(`Le correctif tient en 2 lignes.\n\n${fresh}`, [], ['Comment j\'améliore ggf pour faire descendre ce patch ?'])).toEqual(['Je l\'ouvre en PR en brouillon sur … ?'])
+  // One word in common is no restatement, though it is all a short question holds.
+  expect(proseQuestions('Le build est vert. On merge infra#196 ?', [], ['On merge ?'])).toEqual(['On merge infra#196 ?'])
+})
+
+test('a notice restating a question of the session leaves at its turn end, and when its answer reaches the session', async () => {
+  const restating = async (event: 'turn.complete' | 'prompt.submit', status: string): Promise<string[]> => {
+    const chains = composedChains()
+    const fx = fakeDollar({ launchName: 'Orch: TorrentMate' })
+    const file = SESSIONS.replace('/sessions', '/shown/s-one')
+    const asked = askedObject('s-one', 'Orch: TorrentMate', '2026-12-10T13:31:35.632Z', { ask: TM_ASK, status, ...(status === 'answered' ? { answer: { text: 'A', by: 'pane', at: '2026-12-10T14:05:39.098Z', settler: 'Coord: general' } } : {}) })
+    fx.files.set(`${ROUND}/${asked.id}.json`, JSON.stringify(asked) + '\n')
+    fx.files.set(file, JSON.stringify({ prose: [{ at: '2026-12-10T13:37:17.845Z', text: TM_RESTATED }, { at: '2026-12-10T13:38:00.000Z', text: 'Puis-je arrêter le serveur oublié ?' }] }) + '\n')
+    if (event === 'turn.complete') {
+      await drive(chains, 'turn.start', fx.dollar, { turnId: 't', text: '' })
+      await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, answer: 'Fait.' })
+    } else {
+      // The module's message telling the session his answer given in the pane: a prompt he did not type.
+      await drive(chains, 'prompt.submit', fx.dollar, { text: '[module] The operator answered your question', origin: { kind: 'plugin' } })
+    }
+    return JSON.parse(String(fx.files.get(file))).prose.map((one: { text: string }) => one.text)
+  }
+  expect(await restating('turn.complete', 'open')).toEqual(['Puis-je arrêter le serveur oublié ?'])
+  expect(await restating('prompt.submit', 'answered')).toEqual(['Puis-je arrêter le serveur oublié ?'])
+})
+
 test('only the last paragraph of an answer asks the operator: a question of an earlier one reports', () => {
   expect(proseQuestions('Voulez-vous continuer ? Je lance sinon.')).toEqual(['Voulez-vous continuer ?'])
   expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Il attend.\n\nJe tranche.')).toEqual([])
