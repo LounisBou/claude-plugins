@@ -9,14 +9,21 @@ import { hostOf } from '../../core/capture.ts'
 const GIB = 1024 ** 3
 const NOW = Date.parse('2026-12-03T15:00:00Z')
 
-// A listed process: its size, its directory (unread when absent), and what it does of a signal: `gone` is listed but
-// ended before any signal reaches it, `deaf` outlives TERM, or KILL too.
-type Listed = { pid: number; ppid: number; mib: number; cwd?: string; gone?: boolean; deaf?: 'TERM' | 'KILL' }
+// A listed process: its size, its age in seconds (ten minutes when absent), its directory (unread when absent), and
+// what it does of a signal: `gone` is listed but ended before any signal reaches it, `deaf` outlives TERM, or KILL too.
+type Listed = { pid: number; ppid: number; mib: number; secs?: number; cwd?: string; gone?: boolean; deaf?: 'TERM' | 'KILL' }
+
+// An age as `etime` writes it: « [[dd-]hh:]mm:ss ».
+const etimeOf = (secs: number): string => {
+  const two = (n: number) => String(n).padStart(2, '0')
+  const [d, h, m, s] = [Math.floor(secs / 86_400), Math.floor(secs / 3_600) % 24, Math.floor(secs / 60) % 60, secs % 60]
+  return `${d > 0 ? `${d}-` : ''}${d > 0 || h > 0 ? `${two(h)}:` : ''}${two(m)}:${two(s)}`
+}
 
 function world() {
   // The processes a case lists (the three below when it lists none), the transcripts directories the host keeps, the
   // signals sent, and the pid a child of the module reads as its parent's.
-  const table = { procs: null as Listed[] | null, kept: new Set<string>(['/cfg/projects/-h-dev-app']), signals: [] as string[], self: '70' }
+  const table = { procs: null as Listed[] | null, kept: new Set<string>(['/cfg/projects/-h-dev-app']), signals: [] as string[], self: '70', listed: true }
   const files = new Map<string, string>([['/cfg/sessions/70.json', JSON.stringify({ name: 'Orch: Acme' })]])
   // What the machine reads now, and what the host does with a push and a prompt.
   const machine = { level: 1, swapGib: 0 }
@@ -58,6 +65,10 @@ function world() {
         if (argv[0] === 'sysctl') return ok(`${machine.level}\ntotal = 20480,00M  used = ${(machine.swapGib * 1024).toFixed(2)}M  free = 0,00M\n${24 * GIB}\n`)
         // The kernel's name under `ucomm`; under any other column, the title a process gave itself, its arguments in it.
         if (argv[0] === 'sh' && argv[2] === 'echo $PPID') return ok(`${table.self}\n`)
+        if (argv[0] === 'ls') {
+          const under = `${String(argv[1])}/`
+          return table.listed ? ok([...files.keys()].filter(p => p.startsWith(under)).map(p => `${p.slice(under.length)}\n`).join('')) : { exitCode: 1, stdout: '', stderr: 'denied' }
+        }
         if (argv[0] === 'test') return { exitCode: table.kept.has(String(argv[2])) ? 0 : 1, stdout: '', stderr: '' }
         if (argv[0] === 'kill') {
           const [signal, pid] = [String(argv[1]).slice(1), Number(argv[2])]
@@ -68,13 +79,13 @@ function world() {
           return ok()
         }
         if (table.procs !== null) {
-          if (argv[0] === 'ps') return ok(table.procs.map(one => `${one.pid} ${one.ppid} ${one.mib * 1024} node\n`).join(''))
+          if (argv[0] === 'ps') return ok(table.procs.map(one => `${one.pid} ${one.ppid} ${one.mib * 1024} ${etimeOf(one.secs ?? 600)} node\n`).join(''))
           if (argv[0] === 'top') return ok(`PID    MEM\n${table.procs.map(one => `${one.pid}  ${one.mib}M\n`).join('')}`)
           const cwd = argv[0] === 'lsof' ? table.procs.find(one => String(one.pid) === argv[3])?.cwd : undefined
           if (argv[0] === 'lsof') return cwd === undefined ? { exitCode: 1, stdout: '', stderr: '' } : ok(`p${argv[3]}\nn${cwd}\n`)
         }
         if (argv[0] === 'ps') {
-          return ok(String(argv[2]).endsWith('ucomm=') ? '  90     1 1048576 node\n  80    70 2097152 node\n  70     1  204800 hostcli\n'
+          return ok(String(argv[2]).endsWith('ucomm=') ? '  90     1 1048576 10:00 node\n  80    70 2097152 10:00 node\n  70     1  204800 10:00 hostcli\n'
             : '  90     1 1048576 npm exec --token=FAKESECRET tool\n  80    70 2097152 /usr/local/bin/node\n  70     1  204800 /opt/bin/hostcli\n')
         }
         if (argv[0] === 'top') return ok('PID    MEM\n90     3072M\n')
@@ -417,4 +428,103 @@ test('a line not said to an orchestrator, and one kept for a resting coordinator
   expect([...orch.logs, ...coord.logs].filter(line => /not said to|kept for/.test(line)).map(line => line.split(' | ').slice(1).join(' | '))).toEqual([
     'mem-watch | refuse not said to s-me: not the coordinator', "mem-watch | alert kept for Coord: x's next prompt (at rest 120 min)",
   ])
+})
+
+const STEADY = 'steady orphan of a session directory'
+const HOURS = 3_600
+// One reading over the alert, the listed processes as given: a steady orphan needs no reading before it.
+const steadyAt = async (procs: Listed[], at = { level: 1, swapGib: 9 }) => {
+  const one = world()
+  one.table.procs = procs
+  await one.readings(1, NOW, () => at)
+  return one
+}
+
+test('a steady orphan of a session directory alive 30 minutes or more is ended at the alert, and the log, the line and the push say it', async () => {
+  const { table, logs, pushes, prompts } = await steadyAt([HOST, { pid: 90, ppid: 1, mib: 760, secs: 2 * 86_400 + 2 * HOURS, cwd: '/h/dev/app/poc' }])
+  expect(table.signals).toEqual(['TERM 90', '0 90'])
+  expect(logs.filter(line => line.includes(STEADY)).map(line => line.split(' | ').pop())).toEqual([
+    `${STEADY}: 90 node 0.7 GiB (steady, 50 h old), in /h/dev/app/poc, below the session directory /h/dev/app, ended by TERM`,
+  ])
+  expect(pushes.at(-1)).toContain('. Ended: node 0.7 GiB in …/poc.')
+  expect(prompts.at(-1)).toContain('Steady orphans of a session directory: 90 node 0.7 GiB (steady, 50 h old), in /h/dev/app/poc')
+  expect(prompts.at(-1)).not.toContain('Growing orphans')
+})
+
+test('a steady orphan under 30 minutes, or under 256 MiB, is never signalled', async () => {
+  const { table } = await steadyAt([HOST, { pid: 90, ppid: 1, mib: 760, secs: 29 * 60 + 59, cwd: '/h/dev/app' }, { pid: 91, ppid: 1, mib: 255, secs: 9 * HOURS, cwd: '/h/dev/app' }])
+  expect(table.signals).toEqual([])
+  // From 30 minutes on, at the refusal as at the alert.
+  const later = await steadyAt([HOST, { pid: 90, ppid: 1, mib: 256, secs: 30 * 60, cwd: '/h/dev/app' }], { level: 4, swapGib: 9 })
+  expect(later.table.signals).toEqual(['TERM 90', '0 90'])
+  expect(later.logs.find(line => line.includes(STEADY))).toContain('(steady, 30 min old)')
+})
+
+test('a steady orphan outside every session directory, in the home itself or in an unread directory is never signalled', async () => {
+  const one = world()
+  for (const kept of ['/cfg/projects/-h', '/cfg/projects/-work-app']) one.table.kept.add(kept)
+  one.table.procs = [
+    HOST, { pid: 90, ppid: 1, mib: 900, secs: 9 * HOURS, cwd: '/h/dev/other/app' }, { pid: 91, ppid: 1, mib: 900, secs: 9 * HOURS, cwd: '/h' },
+    { pid: 92, ppid: 1, mib: 900, secs: 9 * HOURS, cwd: '/work/app' }, { pid: 93, ppid: 1, mib: 900, secs: 9 * HOURS },
+  ]
+  await one.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  expect(one.table.signals).toEqual([])
+})
+
+test('a steady process a live session started, or that is a session, is never signalled', async () => {
+  const one = world()
+  one.files.set('/cfg/sessions/91.json', JSON.stringify({ sessionId: 's-unnamed', status: 'busy' }))
+  one.table.procs = [HOST, { pid: 80, ppid: 70, mib: 900, secs: 9 * HOURS, cwd: '/h/dev/app' }, { pid: 91, ppid: 1, mib: 900, secs: 9 * HOURS, cwd: '/h/dev/app' }]
+  await one.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  expect(one.table.signals).toEqual([])
+})
+
+test('no steady orphan is signalled while memory is calm', async () => {
+  const { table } = await steadyAt([HOST, { pid: 90, ppid: 1, mib: 900, secs: 9 * HOURS, cwd: '/h/dev/app' }], { level: 1, swapGib: 2 })
+  expect(table.signals).toEqual([])
+})
+
+test('an old orphan that grew is ended once, as growing; one unsent is in the log under its own kind', async () => {
+  const { table, logs, grown } = world()
+  // Under the size at the first reading, so nothing ends it before it grows.
+  await grown(mib => [HOST, { pid: 90, ppid: 1, mib: mib - 100, secs: 9 * HOURS, cwd: '/h/dev/app' }])
+  expect(table.signals).toEqual(['TERM 90', '0 90'])
+  expect(logs.filter(line => line.includes('orphan of a session directory')).map(line => line.split(' | ').pop())).toEqual([
+    `${ENDED}: 90 node 0.6 GiB (+0.4 GiB in a minute), in /h/dev/app, ended by TERM`,
+  ])
+  const unread = world()
+  unread.table.self = ''
+  unread.table.procs = [HOST, { pid: 90, ppid: 1, mib: 900, secs: 9 * HOURS, cwd: '/h/dev/app' }]
+  await unread.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+  expect(unread.table.signals).toEqual([])
+  expect(unread.logs.filter(line => line.includes('orphan of a session directory')).map(line => line.split(' | ').pop())).toEqual([
+    `${STEADY}, not signalled: the module's own process could not be read: 90 node 0.9 GiB (steady, 9 h old), in /h/dev/app`,
+  ])
+})
+
+test('a steady orphan a live session works over is never signalled: a server it detached; one whose session ended is', async () => {
+  const STEADY_ONE = { pid: 90, ppid: 1, mib: 700, secs: 50 * HOURS, cwd: '/h/dev/app/poc' }
+  // The live session's own directory is the session directory, or one the orphan's lies below.
+  for (const cwd of ['/h/dev/app', '/h/dev/app/poc']) {
+    const one = world()
+    one.files.set('/cfg/sessions/75.json', JSON.stringify({ pid: 75, sessionId: 's-live', cwd }))
+    one.table.procs = [HOST, { pid: 75, ppid: 60, mib: 200 }, STEADY_ONE]
+    await one.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+    expect(one.table.signals).toEqual([])
+  }
+  // Its session ended (no process 75), it works elsewhere, or in the home itself (the coordinator): the orphan is ended.
+  for (const [cwd, alive] of [['/h/dev/app', false], ['/h/dev/other', true], ['/h', true]] as const) {
+    const one = world()
+    one.files.set('/cfg/sessions/75.json', JSON.stringify({ pid: 75, sessionId: 's-live', cwd }))
+    one.table.procs = [HOST, ...(alive ? [{ pid: 75, ppid: 60, mib: 200 }] : []), STEADY_ONE]
+    await one.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+    expect(one.table.signals).toEqual(['TERM 90', '0 90'])
+  }
+})
+
+test('no steady orphan is signalled when the session records cannot be listed; a growing one still is', async () => {
+  const one = world()
+  one.table.listed = false
+  await one.grown(mib => [HOST, { pid: 90, ppid: 1, mib: mib - 100, secs: 9 * HOURS, cwd: '/h/dev/app' }, { pid: 91, ppid: 1, mib: 900, secs: 50 * HOURS, cwd: '/h/dev/app' }])
+  expect(one.table.signals).toEqual(['TERM 90', '0 90'])
 })

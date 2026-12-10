@@ -12,6 +12,8 @@
 // ppid 1 by their script's timeout, grown from 345 MB to 4.58 GB in five minutes): a process that grew by 256 MiB or
 // more in the minute, whose parent is 1, with no session's record on it, and whose working directory is a session's
 // or below one, is sent TERM, then KILL when it still lives five seconds later. The log, the line and the push say it.
+// So is a steady one (seen 2026-12-10: three vite servers left by their sessions held 2.5 GiB of a 7.4 GiB swap floor
+// for days): an orphan of a session directory of 256 MiB or more, alive for 30 minutes or more, however little it grew.
 // The reading, the refusal and the ending, pure but for the probe they are given; the module's tick is mem-watch-tick.ts.
 import { hostRecordOf } from './session-name.ts'
 
@@ -22,15 +24,18 @@ export const REFUSED_FILE = 'mem-watch-refused'
 export type Reading = { level: number; swapBytes: number; memBytes: number }
 export type Limits = { alertLevel: number; refuseLevel: number; alertSwap: number; refuseSwap: number }
 export type State = 'calm' | 'alert' | 'refuse'
-/** A process, its size the memory it holds compressed or swapped included (top's MEM), else its resident size, in KiB. */
-export type Proc = { pid: number; ppid: number; kb: number; exe: string }
+/*
+ * A process, its size the memory it holds compressed or swapped included (top's MEM), else its resident size, in KiB,
+ * and how long it has been alive, in seconds (NaN when unread).
+ */
+export type Proc = { pid: number; ppid: number; kb: number; secs: number; exe: string }
 /*
  * One process named: its executable, its size, what it grew by, and who started it (a session) or where it runs.
  * `orphan`: its parent is 1 and no session's record, named or not, is on it.
  */
-export type Culprit = { pid: number; exe: string; kb: number; grew: number; session: string | null; dir: string | null; orphan: boolean }
-/** A growing orphan the rule designates, and the session directory it runs in or below. */
-export type Target = { one: Culprit; under: string }
+export type Culprit = { pid: number; exe: string; kb: number; grew: number; secs: number; session: string | null; dir: string | null; orphan: boolean }
+/** An orphan the rule designates, growing or steady, and the session directory it runs in or below. */
+export type Target = { one: Culprit; under: string; steady: boolean }
 /** An orphan the watch signalled: the signal that ended it, null when it outlived both. */
 export type Ended = Target & { by: 'TERM' | 'KILL' | null }
 /** What a reading needs of its process: a command's status and output, a file's text or null, and the machine's name. */
@@ -43,12 +48,14 @@ export const READ_ARGV: [string, ...string[]] = ['sysctl', '-n', 'kern.memorysta
  * `ucomm`: the kernel's name of the executable (16 characters at most), which a process cannot rewrite; `comm` is its
  * argv[0], which a process that sets its title fills with its arguments (npm does), a secret among them.
  */
-export const PS_ARGV: [string, ...string[]] = ['ps', '-axo', 'pid=,ppid=,rss=,ucomm=']
+export const PS_ARGV: [string, ...string[]] = ['ps', '-axo', 'pid=,ppid=,rss=,etime=,ucomm=']
 /*
  * The biggest by footprint: the resident size misses what the compressor holds, and the compressor full is what kills
- * (a 1 GiB orphan read 1.7 MiB resident, 1 GiB here). About 0.6 s of one core, read only while not calm.
+ * (a 1 GiB orphan read 1.7 MiB resident, 1 GiB here). About 0.6 s of one core, read only while not calm. A hundred,
+ * so a steady orphan paged out is read by its footprint: 40 processes held 256 MiB or more on 2026-12-10, and an
+ * orphan of 294 MiB outside the 30 biggest read 31 MiB resident.
  */
-export const TOP_ARGV: [string, ...string[]] = ['top', '-l', '1', '-o', 'mem', '-n', '30', '-stats', 'pid,mem']
+export const TOP_ARGV: [string, ...string[]] = ['top', '-l', '1', '-o', 'mem', '-n', '100', '-stats', 'pid,mem']
 
 // « 1,25G » or « 512.00M », as the locale writes it.
 function sizeOf(text: string): number {
@@ -95,6 +102,12 @@ export function figuresOf(reading: Reading, limits: Limits): string {
     + ` (alert at ${gib(limits.alertSwap)}, refused at ${gib(limits.refuseSwap)}, provisional) of ${gib(reading.memBytes)} memory`
 }
 
+// « [[dd-]hh:]mm:ss », the time `etime` says a process has been alive, in seconds; NaN for any other text.
+function secsOf(text: string): number {
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text)
+  return match ? Number(match[1] ?? 0) * 86_400 + Number(match[2] ?? 0) * 3_600 + Number(match[3]) * 60 + Number(match[4]) : NaN
+}
+
 /** The processes `PS_ARGV` lists, each sized by `TOP_ARGV`'s reading where it names it. */
 export function procsOf(ps: string, top: string): Proc[] {
   const footprint = new Map(top.split('\n').flatMap(line => {
@@ -102,10 +115,10 @@ export function procsOf(ps: string, top: string): Proc[] {
     return match ? [[Number(match[1]), Number(match[2]) * { K: 1, M: 1024, G: 1024 ** 2 }[match[3] as 'K' | 'M' | 'G']] as const] : []
   }))
   return ps.split('\n').flatMap(line => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)
     if (!match) return []
     const pid = Number(match[1])
-    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? Number(match[3]), exe: (match[4] ?? '').trim() }]
+    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? Number(match[3]), secs: secsOf(match[4] ?? ''), exe: (match[5] ?? '').trim() }]
   })
 }
 
@@ -128,14 +141,32 @@ async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Prob
   return { session: null, dir: cwd ?? null, orphan: proc.ppid === 1 && !hosted }
 }
 
+const namedOf = (proc: Proc, grew: number, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<Culprit> =>
+  ownerOf(proc, byPid, probe).then(owner => ({ pid: proc.pid, exe: proc.exe, kb: proc.kb, grew, secs: proc.secs, ...owner }))
+
 /** The five biggest processes, and the three grown most since `before` (pid to KiB, 256 MiB or more), each named. */
 export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<number, number> | null, probe: Probe): Promise<{ biggest: Culprit[]; growing: Culprit[] }> {
   const byPid = new Map(procs.map(proc => [proc.pid, proc]))
-  const named = (proc: Proc, grew = 0): Promise<Culprit> => ownerOf(proc, byPid, probe).then(owner => ({ pid: proc.pid, exe: proc.exe, kb: proc.kb, grew, ...owner }))
+  const named = (proc: Proc, grew = 0): Promise<Culprit> => namedOf(proc, grew, byPid, probe)
   const biggest = [...procs].sort((a, b) => b.kb - a.kb).slice(0, 5)
   const grown = before === null ? [] : procs.map(proc => ({ proc, grew: proc.kb - (before.get(proc.pid) ?? proc.kb) }))
     .filter(one => one.grew >= 256 * 1024).sort((a, b) => b.grew - a.grew).slice(0, 3)
   return { biggest: await Promise.all(biggest.map(proc => named(proc))), growing: await Promise.all(grown.map(one => named(one.proc, one.grew))) }
+}
+
+/** The age from which an orphan that does not grow is ended, and the size under which it is left (a small helper). */
+export const STEADY_SECS = 30 * 60
+export const STEADY_KIB = 256 * 1024
+
+/*
+ * The orphans that hold memory without growing: a parent of 1, `STEADY_KIB` or more, alive `STEADY_SECS` or more, and
+ * not among `growing`, each named. The size is the footprint where top names it, a server paged out holding its memory
+ * in the compressor and the swap, not resident (a vite server read 755 MiB there and 6 MiB resident).
+ */
+export async function steadyOf(procs: readonly Proc[], growing: readonly Culprit[], probe: Probe): Promise<Culprit[]> {
+  const byPid = new Map(procs.map(proc => [proc.pid, proc]))
+  const steady = procs.filter(proc => proc.ppid === 1 && proc.pid > 1 && proc.kb >= STEADY_KIB && proc.secs >= STEADY_SECS && !growing.some(one => one.pid === proc.pid))
+  return Promise.all(steady.map(proc => namedOf(proc, 0, byPid, probe)))
 }
 
 /*
@@ -157,20 +188,52 @@ const TERM_WAIT_MS = 5_000
 const KILL_WAIT_MS = 1_000
 
 /*
- * Ends the orphans among `growing` that run in a session's working directory or below one: TERM, then KILL for one
- * that still lives `TERM_WAIT_MS` later. Never a process with a session's record on it or above it (`orphan`), one
- * whose directory was not read, nor this module's own process or an ancestor of it; none at all when its own process
+ * The working directories of the live sessions: each record under `<config>/sessions` whose `pid` (else its file's
+ * name) is among the processes now, with its `cwd` strictly below the home, as `sessionDirOf` takes them (the
+ * coordinator works in the home itself, and would spare every orphan). A record unread or without them is skipped;
+ * null when the records cannot be listed, which spares every steady orphan.
+ */
+async function liveDirsOf(byPid: ReadonlyMap<number, Proc>, home: string, probe: Probe): Promise<string[] | null> {
+  const listed = await probe.run(['ls', `${probe.config}/sessions`]).catch(() => null)
+  if (listed?.code !== 0) return null
+  const dirs: string[] = []
+  for (const name of listed.stdout.split('\n').filter(name => /^\d+\.json$/.test(name.trim()))) {
+    let record: unknown = null
+    try {
+      record = JSON.parse((await probe.read(`${probe.config}/sessions/${name.trim()}`)) ?? '')
+    } catch {
+      continue
+    }
+    const fields = record !== null && typeof record === 'object' ? record as { pid?: unknown; cwd?: unknown } : {}
+    const pid = typeof fields.pid === 'number' ? fields.pid : Number.parseInt(name, 10)
+    if (typeof fields.cwd === 'string' && home !== '' && fields.cwd.startsWith(`${home}/`) && byPid.has(pid)) dirs.push(fields.cwd)
+  }
+  return dirs
+}
+
+/*
+ * Ends the orphans among `growing` and `steady` that run in a session's working directory or below one: TERM, then
+ * KILL for one that still lives `TERM_WAIT_MS` later. Never a process with a session's record on it or above it (`orphan`), one
+ * whose directory was not read, a steady one a live session works over (`liveDirsOf`), nor this module's own process
+ * or an ancestor of it; none at all when its own process
  * cannot be read, each designated one then given back in `unsent`, for the log to say the watch ended nothing. One
  * that TERM does not reach is already gone, ended by another session's watch: it is left unsaid.
  */
-export async function endOrphans(growing: readonly Culprit[], procs: readonly Proc[], home: string, wait: (ms: number) => Promise<void>, probe: Probe): Promise<{ ended: Ended[]; unsent: Target[] }> {
-  const targets: Target[] = []
-  for (const one of growing) {
-    const under = one.orphan && one.pid > 1 && one.dir !== null ? await sessionDirOf(one.dir, home, probe) : null
-    if (under !== null) targets.push({ one, under })
-  }
-  if (targets.length === 0) return { ended: [], unsent: [] }
+export async function endOrphans(
+  growing: readonly Culprit[], procs: readonly Proc[], home: string, wait: (ms: number) => Promise<void>, probe: Probe, steady: readonly Culprit[] = [],
+): Promise<{ ended: Ended[]; unsent: Target[] }> {
   const byPid = new Map(procs.map(proc => [proc.pid, proc]))
+  const targets: Target[] = []
+  for (const [one, still] of [...growing.map(one => [one, false] as const), ...steady.map(one => [one, true] as const)]) {
+    const under = one.orphan && one.pid > 1 && one.dir !== null ? await sessionDirOf(one.dir, home, probe) : null
+    if (under !== null) targets.push({ one, under, steady: still })
+  }
+  // A steady one is spared while a live session works in its session directory or above its own: a server it detached.
+  const live = targets.some(target => target.steady) ? await liveDirsOf(byPid, home, probe) : []
+  const working = (target: Target): boolean =>
+    live === null || live.some(cwd => cwd === target.under || target.one.dir === cwd || (target.one.dir ?? '').startsWith(`${cwd}/`))
+  targets.splice(0, targets.length, ...targets.filter(target => !target.steady || !working(target)))
+  if (targets.length === 0) return { ended: [], unsent: [] }
   const self = Number((await probe.run(['sh', '-c', 'echo $PPID']).catch(() => null))?.stdout.trim() || NaN)
   if (!Number.isInteger(self)) return { ended: [], unsent: targets }
   const own = new Set([self])
@@ -187,9 +250,11 @@ export async function endOrphans(growing: readonly Culprit[], procs: readonly Pr
   return { ended: ended.filter(one => one !== null), unsent: [] }
 }
 
-/** The orphans designated, in the module's log: pid, executable, size, growth and directory, no argument. */
+const ageText = (secs: number): string => (secs >= 3_600 ? `${Math.floor(secs / 3_600)} h` : `${Math.floor(secs / 60)} min`)
+
+/** The orphans designated, in the module's log: pid, executable, size, growth (or steady, and its age) and directory, no argument. */
 export function targetsText(targets: readonly Target[]): string {
-  return targets.map(({ one, under }) => `${one.pid} ${one.exe} ${gib(one.kb * 1024)} (+${gib(one.grew * 1024)} in a minute), in ${one.dir}`
+  return targets.map(({ one, under, steady }) => `${one.pid} ${one.exe} ${gib(one.kb * 1024)} (${steady ? `steady, ${ageText(one.secs)} old` : `+${gib(one.grew * 1024)} in a minute`}), in ${one.dir}`
     + `${under === one.dir ? '' : `, below the session directory ${under}`}`).join('; ')
 }
 
