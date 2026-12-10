@@ -8117,6 +8117,9 @@ check "a successor's close of its predecessor waits the three minutes, shows the
 res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
 check "and keeps the tab whose last message of his has no answer, his message shown" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his last message in the session on /dev/ttys966 has no answer: .*His message: «une question»$')|$(printf '%s\n' "$res" | tail -1)"
+# The host keeps only the text that ends a turn: a quote written before a tool call is lost, so the refusal says where it goes.
+check "and says the quote goes in the reply that ends the turn, the close run again in the next" "1" \
+  "$(printf '%s\n' "$res" | grep -c 'in the reply that ends your turn .*then run it again in your next turn')"
 TAKEN="$WORK/taken-up.jsonl"
 printf '%s\n' '{"type":"assistant","timestamp":"2099-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"Je reprends : « une question »"}]}}' > "$TAKEN"
 res=$(CLAUDE_CODE_SESSION_ID=s-succ GATE_OWN="$TAKEN" GATE_CLOSE=1 GATE_SIM=1 GATE_NOREPLY=1 GATE_SAY='-500@human@une question' unsent_takeover "$PEMPTY")
