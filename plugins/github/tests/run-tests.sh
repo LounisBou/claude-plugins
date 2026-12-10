@@ -414,7 +414,8 @@ def run(argv, answers=(), stdin=""):
         return answer
 
     out = io.StringIO()
-    with patch("urllib.request.urlopen", urlopen), patch("sys.stdin", io.StringIO(stdin)), contextlib.redirect_stdout(out):
+    with patch("urllib.request.urlopen", urlopen), patch("time.sleep", lambda _: None), patch("sys.stdin", io.StringIO(stdin)), \
+            contextlib.redirect_stdout(out):
         try:
             code = gh.main(["api-get"] + argv)
         except SystemExit as exc:
@@ -444,7 +445,7 @@ elif case == "max-age":
     print(*young, len(asked))
 elif case == "errors":
     for path, answers in (("/repos/a/gone", [refusal(404, b'{"message": "Not Found"}')]),
-                          ("/repos/a/broken", [refusal(500, b'{"message": "boom"}')]),
+                          ("/repos/a/broken", [refusal(500, b'{"message": "boom"}') for _ in range(3)]),
                           ("@elsewhere/x", []), ("https://elsewhere/x", []), ("//elsewhere/x", []), ("", [])):
         code, lines = run(["--path", path], answers)
         print(code, lines[0]["status"], lines[0]["error"].split(" (")[0], len(asked))
@@ -527,7 +528,7 @@ check "api-get writes one JSON line {path,status,body}, exits 0, caches under th
 check "a second read sends If-None-Match and a 304 serves the cached body" "None \"e1\" 0 {'n': 1}" "$(ag etag)"
 check "--max-age serves a younger entry with no call" "0 {'n': 1} 0 1" "$(ag max-age)"
 check "--path exits with the line's status: 4 not found, 3 API error, 1 a path off the API, never asked" \
-  "$(off="1 1 a path starts with one / and holds no space 0"; printf '4 4 Not Found 1\n3 3 boom 1\n%s\n%s\n%s\n%s' "$off" "$off" "$off" "$off")" "$(ag errors)"
+  "$(off="1 1 a path starts with one / and holds no space 0"; printf '4 4 Not Found 1\n3 3 boom 3\n%s\n%s\n%s\n%s' "$off" "$off" "$off" "$off")" "$(ag errors)"
 check "paths on stdin give one line each in order and exit 0" \
   "0 [('/one', 0), ('/two', 4), ('/three', 0)]" "$(ag batch)"
 check "--paginate caches each page by its URL, and refuses an answer that is no list" \
