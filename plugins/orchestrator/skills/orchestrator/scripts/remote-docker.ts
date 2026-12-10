@@ -15,13 +15,14 @@
 // wins, then the lower load per core, this machine included.
 //
 // Remotely, under `~/remote-docker/<owner>-<name>/`: `base/`, the last run's copy, is cloned to
-// `run-<id>/` under a lock held by one remote command at a time (copy-on-write), the files git lists
-// (`git ls-files -co --exclude-standard`) rsynced into that clone by their content, then the files git
-// ignores under each path the run names (`.env`, `node_modules/`, a build directory) by their size and
-// date, so that only what changed since the last run goes; the clone made the next `base/`,
-// the command run there by ssh with its paths rewritten and the labels `remote-docker.run=<machine>/<pid>`
-// and `remote-docker.dir=<key>/run-<id>`; the files it wrote come back into the checkout, then the
-// run's containers and directory are removed, on a signal too. A labelled container of a shim of this
+// `run-<id>/` under a lock held by one remote command at a time (copy-on-write, dates kept); the files
+// git lists (`git ls-files -co --exclude-standard`) are rsynced into that clone by their content, then
+// the files git ignores under each path the run names (`.env`, `node_modules/`, a build directory) by
+// their size and date, so that only what changed since the last run goes. The command runs there by
+// ssh with its paths rewritten and the labels `remote-docker.run=<machine>/<pid>` and
+// `remote-docker.dir=<key>/run-<id>`. Then the run's copy, the files it wrote included, becomes the
+// next `base/`, those files come back into the checkout, and the run's containers and directory are
+// removed; on a signal, the containers and directory alone. A labelled container of a shim of this
 // machine that died is removed by the next run; a run directory over 2 h old with no container running
 // under its label, and a `base/` unused for a week, by the next run's sweep. Its exit code is the
 // command's; files it wrote that could not be brought back give 70, the run's directory kept there.
@@ -342,7 +343,7 @@ export function prepareScript(place: Place, image: string, id: string): string {
   const { key, run } = place
   return `got=$(docker image inspect --format '{{.Id}}' ${quoted(image)} 2>/dev/null) || { echo absent; exit 0; }; [ "$got" = ${quoted(id)} ] || { echo differs; exit 0; }; `
     + `mkdir -p "$HOME/remote-docker/${key}" && ${cdTo(place)}${LOCK}`
-    + `touch ${run}.start && if [ -d base ]; then cp -cR base ${run} 2>/dev/null || { rm -rf ${run}; cp -R base ${run}; }; else mkdir ${run}; fi; s=$?; `
+    + `touch ${run}.start && if [ -d base ]; then cp -cpR base ${run} 2>/dev/null || { rm -rf ${run}; cp -pR base ${run}; }; else mkdir ${run}; fi; s=$?; `
     + `[ $s -eq 0 ] && { ${sweepScript(key)}}; rmdir .lock; [ $s -eq 0 ] || exit $s; `
     + `echo "$HOME"; docker ps -a --filter label=${LABEL} --format '{{.Label "${LABEL}"}}'`
 }
@@ -358,10 +359,13 @@ export function sweepScript(key: string): string {
     + `for b in "$HOME"/remote-docker/*/base; do [ -d "$b" ] && [ ! -d "\${b%/base}/.lock" ] && [ -n "$(find "$b" -maxdepth 0 -mtime +7)" ] && rm -rf "$b"; done; `
 }
 
-/** After the sync, before the command: the run's copy made the next `base/` under the lock, its errors silent, its failure no failure of the run. */
+/**
+ * After the command: the run's copy, the files it wrote included, made the next `base/` under the lock, dates kept, so that the next
+ * run sends only what changed since; its errors silent, its failure no failure of the run.
+ */
 export function settleScript(place: Place): string {
   const { run } = place
-  return `( ${cdTo(place)}${LOCK}rm -rf base.new base.old; { cp -cR ${run} base.new 2>/dev/null || { rm -rf base.new; cp -R ${run} base.new; }; } `
+  return `( ${cdTo(place)}${LOCK}rm -rf base.new base.old; { cp -cpR ${run} base.new 2>/dev/null || { rm -rf base.new; cp -pR ${run} base.new; }; } `
     + `&& { [ ! -d base ] || mv base base.old; } && mv base.new base; rmdir .lock; rm -rf base.old base.new ) >/dev/null 2>&1; `
 }
 
@@ -403,7 +407,7 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
   }))]
   const at = `${home}/${dir}/${place.run}`
   const cwd = relative(top, deps.real(deps.cwd))
-  const command = `${settleScript(place)}cd ${quoted(cwd === '' ? at : `${at}/${cwd}`)} && exec docker ${wordsUnder(plan.words, at, label, `${place.key}/${place.run}`).map(quoted).join(' ')}`
+  const command = `cd ${quoted(cwd === '' ? at : `${at}/${cwd}`)} && exec docker ${wordsUnder(plan.words, at, label, `${place.key}/${place.run}`).map(quoted).join(' ')}`
   const stop = new AbortController()
   const caught: { signal?: NodeJS.Signals } = {}
   const off = deps.onSignal(signal => {
@@ -418,7 +422,7 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
     return 128 + (SIGNAL_NUMBER[caught.signal] ?? 1)
   }
   if (status === 255) say(`ssh to ${host} failed during the run (255): not run again`)
-  const wrote = await ssh(`${cdTo(place)}cd ${place.run} && find . -type f -newer ../${place.run}.start -print0`)
+  const wrote = await ssh(`${settleScript(place)}${cdTo(place)}cd ${place.run} && find . -type f -newer ../${place.run}.start -print0`)
   const back = wrote.stdout.split('\0').map(f => f.replace(/^\.\//, '')).filter(f => f !== '')
   const fetched = wrote.status !== 0 || back.length === 0 ? wrote : await deps.run(['rsync', '-a', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${back.join('\0')}\0` })
   const lost = fetched.status !== 0
