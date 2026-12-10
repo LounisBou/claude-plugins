@@ -15,3 +15,10 @@ if [ -n "${__orchestrator_tab-}" ]; then
   unset CLAUDECODE CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ATTENDED
 fi
 unset __orchestrator_tab
+# In a session the launcher spawned, the docker shim goes first on PATH: a `docker run` or
+# `docker build` runs on the least loaded machine. The link to it, beside this copy, is the sync's.
+__orchestrator_shim="${ORCHESTRATOR_STATE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/claude-orchestrator}/docker-shim"
+if [ -n "${ORCHESTRATOR_SPAWNED-}" ] && [ -x "$__orchestrator_shim/docker" ]; then
+  PATH="$__orchestrator_shim:$PATH"
+fi
+unset __orchestrator_shim

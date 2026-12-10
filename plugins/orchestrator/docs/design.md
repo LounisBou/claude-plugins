@@ -97,6 +97,8 @@ skills/orchestrator/scripts/rhythm.sh       an audit's net balance, from git alo
 skills/orchestrator/scripts/ci-watch.ts, skills/orchestrator/scripts/dispatch-record.ts, skills/orchestrator/scripts/rhythm.ts, skills/orchestrator/scripts/workspace.ts, skills/orchestrator/scripts/install.ts, skills/orchestrator/scripts/brief-lint.ts  what the shell launchers above run, each command documented in its launcher's header
 skills/orchestrator/scripts/shell-profile.ts  the shell file's copy and the one line of the profile that sources it, written by install.ts
 shell/profile.sh      the plugin's shell configuration, sourced from the user's profile: an interactive login shell on a terminal drops a session's nesting marks
+shell/docker-shim/docker   first on PATH in a spawned session's shells: `docker run` handed to remote-docker.ts, any other subcommand to the real docker
+skills/orchestrator/scripts/remote-docker.ts, skills/orchestrator/scripts/remote-docker.spec.ts  where a session's `docker run` runs: here, or over ssh on the least loaded machine of `container-hosts`
 shell/terminal-zsh/.zshenv  the setup of a zsh in a /terminal pane: the user's own files read, then the arrows taken back from zsh-autocomplete
 skills/orchestrator/scripts/node-ts.sh         sourced by every launcher of a .ts command: runs the first node able to run TypeScript, else says so
 skills/orchestrator/scripts/lib/process.ts  what the scripts reach outside themselves, passed in so a test stands in for it

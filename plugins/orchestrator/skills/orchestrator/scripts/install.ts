@@ -18,7 +18,7 @@ import { configDir, setting, type Env } from '../../../core/paths.ts'
 import { orchestratorRoots } from '../../../core/roots.ts'
 import { writeAtomic } from '../../../core/store.ts'
 import { isEntry, processIo, resolvedPath, type Io } from './lib/process.ts'
-import { copyDiffers, copyOf, earlierBlock, guarded, lineOf, MARKER, profileOf, sourceOf, withLine, withoutLine, writeCopy, writeProfile } from './shell-profile.ts'
+import { copyDiffers, copyOf, earlierBlock, guarded, lineOf, MARKER, profileOf, SHIM_LINK, sourceOf, syncShim, withLine, withoutLine, writeCopy, writeProfile } from './shell-profile.ts'
 import { main as shortCommands } from './short-commands.ts'
 
 export const HOST_FLOOR = '2.1.287'
@@ -197,6 +197,7 @@ export function main(argv: readonly string[], deps: Deps): number {
       if (!dry) writeCopy(deps.root, state)
       say(`${dry ? '[dry-run] ' : ''}shell file ${present ? 'rewritten' : 'written'}: ${shellCopy}`)
     }
+    if (syncShim(deps.root, state, dry)) say(`${dry ? '[dry-run] ' : ''}docker shim linked: ${join(state, SHIM_LINK)}`)
     if (profile === undefined) {
       say(`SHELL is ${setting(env, 'SHELL')}: only zsh and bash profiles are written, add this line to yours:`)
       say(guarded(shellCopy, home))
