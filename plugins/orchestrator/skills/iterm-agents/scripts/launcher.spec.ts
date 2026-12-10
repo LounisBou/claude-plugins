@@ -116,7 +116,7 @@ describe('the launcher entry', () => {
       run: async (argv: readonly string[]) => ({
         code: 0,
         stdout: argv[0] === 'sysctl' ? '4\ntotal = 2048,00M  used = 1536,00M  free = 512,00M  (encrypted)\n25769803776\n'
-          : argv[0] === 'ps' ? '  90     1    1744 node\n  80    70 1048576 node\n  70     1  204800 hostcli\n'
+          : argv[0] === 'ps' ? '  90     1    1744 10:00 node\n  80    70 1048576 10:00 node\n  70     1  204800 10:00 hostcli\n'
             : argv[0] === 'top' ? 'Processes: 3 total\n\nPID    MEM\n90     9216M+\n' : 'p90\nn/work/checkout-a\n',
       }),
       read: async (path: string) => (path === '/config/sessions/70.json' ? JSON.stringify({ name: 'Orch: Acme' }) : null),
