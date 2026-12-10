@@ -8354,8 +8354,9 @@ def refuse_unanswered(what, tty, ordered=None, scheduled=False, noticed=None):
     if noticed is not None and pending[0] > noticed and GO_WORD.match(pending[1]):
         return
     print("ERROR: %s: refused: his last message in the session on %s has no answer: %s. Run this "
-          "%s again once that session has answered it, or take it up: quote it between « » in a "
-          "reply in your own tab, saying you hold it, then run it again; never ask the session to "
+          "%s again once that session has answered it, or take it up: quote it between « » in the "
+          "reply that ends your turn in your own tab (text before a tool call is not kept), saying "
+          "you hold it, then run it again in your next turn; never ask the session to "
           "call end_session. His message: «%s»" % (what, tty, UNSENT_KEPT, what, " ⏎ ".join(
               UNPRINTABLE.sub("?", part) for part in pending[1].split("\n"))), file=sys.stderr)
     sys.exit(UNSENT_EXIT)
