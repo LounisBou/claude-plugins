@@ -65,7 +65,7 @@ moved to `abandoned/` beside it, the pull requests, branches and checkouts left 
 
 ## Opening an orchestrator
 
-**On his order only**, a new orchestration on a subject he names, you open it, never he. Its brief comes first, a file on the machine it runs on.
+**On his order only**, on a subject he names, you open it, never he. Its brief comes first, a file on the machine it runs on.
 
 On this machine, open it yourself, right of your tab:
 
@@ -78,7 +78,7 @@ Run it alone, by the installed path. `--plan 1|2|auto` routes it (`auto`: more r
 opens without the tools no session has called; `--keep-tool <name>` and `--drop-tool <name>`
 change that set (`iterm-agent.sh tools` lists them). On the spawn's success line, announce yourself to it.
 
-**Remote views are the module's**, opened within a minute: `hooks-module.log` (`views |`) says why one is not. Asked to reopen one, read him that line, never open one by hand.
+**Remote views are the module's**: `hooks-module.log` (`views |`) says why one is shut; `${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/view-reopen.sh` reopens one he closed, never by hand.
 
 On another machine, `todo add` to that machine's orchestrator (the one he named, else one
 there): his order verbatim and dated, the brief's path and that same command. It

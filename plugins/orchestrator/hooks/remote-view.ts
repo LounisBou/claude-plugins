@@ -10,7 +10,9 @@
 // lost link leaves holds nothing back: a home window takes the size of the latest client (home.conf).
 // The coordinator's reading (supervision.ts wakeTick) syncs the views on each tick: a row with no live
 // view opens one, a live view is reused, a view that dropped is opened again while its server runs,
-// with a fresh row or none, a second view of one server is closed. A view is live when this Mac's
+// with a fresh row or none, a second view of one server is closed. A view whose tab the operator
+// closed (its shell gone with its ssh, while its server runs and this Mac's other tabs stay) is kept
+// closed (CLOSED_FILE) until that server ends and another starts, or view-reopen.sh. A view is live when this Mac's
 // process table holds its ssh or its tab's shell; that same table is what keeps one view per home
 // server. The machines are
 // mapped to an ssh destination by one file of the protected root (stateDir), beside the launch
@@ -35,6 +37,11 @@ export const MACHINES_FILE = 'remote-machines.json'
 // is copied there. A machine the machine file lacks, or a machine file gone, is written back from it,
 // each destination proven again first.
 export const PROVEN_FILE = 'remote-machines-proven.json'
+
+// The views the operator closed: `{ "version": 1, "closed": { "<machine>|<socket>": "<start>" } }`, each
+// home server's key (homeKey) with the start its server had then (`#{start_time}`, empty where unread),
+// beside the machine file, written by the module and view-reopen.sh (machines.ts) under its lock.
+export const CLOSED_FILE = 'remote-views-closed.json'
 
 // The home session every home server holds (iterm_agent.py HOME_SESSION).
 export const VIEW_SESSION = 'home'
@@ -159,6 +166,31 @@ export function unproven(stdout: string): boolean {
   if (!proof || !now) return false
   // A format reads the flag as 1 (tmux 3.8, measured), show-options as « on »: either is armed.
   return proof[1] !== '1' && proof[1] !== 'on' && (Number(now[1]) - Number(proof[2])) * 1000 < PROOF_WINDOW_MS
+}
+
+/** The start of the server a check's answer reads, empty where it carries none. */
+export function startRead(stdout: string): string {
+  return /^proof=\S* (\d+)/m.exec(stdout)?.[1] ?? ''
+}
+
+/** The closes a closed file holds, by home server: none where it is absent or refused. */
+export function parseClosed(text: string | undefined): Map<string, string> {
+  try {
+    const o = JSON.parse(text ?? '') as { version?: unknown; closed?: unknown } | null
+    if (o?.version !== 1 || !o.closed || typeof o.closed !== 'object' || Array.isArray(o.closed)) return new Map()
+    return new Map(Object.entries(o.closed as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && /^\d*$/.test(entry[1])))
+  } catch {
+    return new Map()
+  }
+}
+
+/** The closed file's next text with `key` closed on `start`, or opened again when `start` is undefined: none when it holds that already. */
+export function withClosed(current: string | undefined, key: string, start: string | undefined): string | undefined {
+  const closed = parseClosed(current)
+  if (start === undefined ? !closed.has(key) : closed.get(key) === start) return undefined
+  if (start === undefined) closed.delete(key)
+  else closed.set(key, start)
+  return JSON.stringify({ version: 1, closed: Object.fromEntries([...closed].sort(([a], [b]) => a.localeCompare(b))) }, null, 2) + '\n'
 }
 
 /** Whether a check's answer says its server was launched for a proof: no view of it is opened. */
@@ -387,8 +419,9 @@ export function localHomeTtys(stdout: string): string[] {
 }
 
 // A view: `pid` the process that is its tab, the shell running its launch file, or its ssh where there
-// is none (a view opened before the shell stayed); `ssh` that shell's ssh while it has one.
-export type LiveView = { pid: string; dest: string; socket: string; ssh?: string }
+// is none (a view opened before the shell stayed); `ssh` that shell's ssh while it has one; `tab` where
+// `pid` is that shell, which outlives a lost link and goes with its tab alone.
+export type LiveView = { pid: string; dest: string; socket: string; ssh?: string; tab?: true }
 
 // Where the launch files are, and what their machines map to: a tab's shell is read from its file's name.
 export type Tabs = { dir: string; machines: Machines }
@@ -435,8 +468,8 @@ export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE, tabs
   }
   for (const { pid, tty, dest, socket } of shells.values()) {
     const held = views.find(view => viewKey(view) === viewKey({ dest, socket }) && (ttys.get(view) === tty || descends(view.pid, pid, parents)))
-    if (held) Object.assign(held, { pid, ssh: held.pid })
-    else views.push({ pid, dest, socket })
+    if (held) Object.assign(held, { pid, ssh: held.pid, tab: true })
+    else views.push({ pid, dest, socket, tab: true })
   }
   return views
 }
@@ -450,7 +483,7 @@ export function viewKey(view: { dest: string; socket: string }): string {
 // What a view needs of a row.
 export type ViewHome = Pick<RemoteRow, 'name' | 'machine' | 'home'>
 
-function homeKey(machine: string, socket: string): string {
+export function homeKey(machine: string, socket: string): string {
   return `${machine.toLowerCase()}|${socket}`
 }
 
@@ -536,17 +569,34 @@ export function newViewsMemory(): ViewsMemory {
 // Each view the last table showed and this one does not, said with its cause, read by one check of its
 // server: gone, still running (its ssh ended: its tab closed, its ssh ended or its link lost), or its
 // machine out of reach. A view the module closes says so where it closes it, and is not seen ended here.
-async function sayEnded($: ViewHost, memory: ViewsMemory, live: readonly LiveView[], names: ReadonlyMap<string, string>): Promise<void> {
+// A view whose tab's shell went while its server runs and this Mac still shows a tab (`tabsLeft`: a
+// quit or crashed iTerm2 takes them all) was closed by the operator: kept in `closed`, opened no more.
+async function sayEnded($: ViewHost, memory: ViewsMemory, live: readonly LiveView[], names: ReadonlyMap<string, string>, kept: Kept): Promise<void> {
   const now = new Map(live.map(view => [view.pid, view]))
   for (const [pid, view] of memory.seen ?? []) {
     if (now.has(pid)) continue
     const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
+    const label = view.tab && checked?.exitCode === 0 && kept.tabsLeft ? [...kept.machines].find(([, dest]) => dest === view.dest)?.[0] : undefined
+    if (label !== undefined) await keepClosed($, kept, homeKey(label, view.socket), startRead(String(checked?.stdout ?? '')))
     const cause = checked?.exitCode === 1 ? 'its home server ended'
+      : label !== undefined ? `its tab was closed while its server runs: it is opened again when that server ends and another starts, or by view-reopen.sh ${label} ${view.socket}`
       : checked?.exitCode === 0 ? 'its ssh ended while its server runs: its tab was closed, its ssh was ended or its link was lost'
         : `its machine could not be reached (${causeOf(checked)}): its link was lost or the machine is down`
     await logLine($, 'views', `the view of ${view.socket} (${names.get(viewKey(view)) ?? view.socket}) on ${view.dest}, pid ${pid}, ended: ${cause}`)
   }
   memory.seen = now
+}
+
+// The views the operator closed, as the closed file held them at the tick's start, where it is, the
+// machine file, and whether this Mac's table shows a tab still.
+type Kept = { closed: Map<string, string>; file: string; machines: Machines; tabsLeft: boolean }
+
+// A close kept (`start`) or forgotten (undefined), in the closed file under its lock and in `kept`.
+async function keepClosed($: ViewHost, kept: Kept, key: string, start: string | undefined): Promise<void> {
+  if (start === undefined) kept.closed.delete(key)
+  else kept.closed.set(key, start)
+  await updateOver(storeIo($), kept.file, current => withClosed(current, key, start), { tries: 5 })
+    .catch((err: unknown) => logLine($, 'views', `the closed views file ${kept.file} could not be written: ${messageOf(err)}`))
 }
 
 // How much of a refusal's first line the log keeps.
@@ -616,8 +666,14 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     return
   }
   const tabs = { dir: `${root}/views`, machines }
-  const live = liveViews(String(ps.stdout ?? ''), shape, tabs)
-  await sayEnded($, memory, live, new Map(wanted.map(view => [viewKey(view), view.name])))
+  const table = String(ps.stdout ?? '')
+  const live = liveViews(table, shape, tabs)
+  const closedFile = `${root}/${CLOSED_FILE}`
+  const kept: Kept = {
+    closed: parseClosed(await $.fs.read(closedFile).then(String, () => undefined)), file: closedFile, machines,
+    tabsLeft: localHomeTtys(table).length > 0 || live.some(view => view.tab),
+  }
+  await sayEnded($, memory, live, new Map(wanted.map(view => [viewKey(view), view.name])), kept)
   const plan = planViews(wanted, live, memory.backoff, now)
   for (const view of plan.reuse) memory.backoff.delete(viewKey(view))
   for (const view of wanted) {
@@ -643,7 +699,7 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   const voice = plan.check.length === 0 ? undefined : await voiceFiles($, root)
   for (const view of plan.check) {
     try {
-      await checkAndOpen($, root, view, memory, shape, tabs, voice)
+      await checkAndOpen($, view, memory, shape, tabs, voice, kept, now)
     } catch (err) {
       await logLine($, 'views', `the view of ${view.socket} on ${view.dest}: ${messageOf(err)}`)
     }
@@ -740,7 +796,7 @@ async function listHomes($: ViewHost, machines: Machines, memory: ViewsMemory, n
 // reach is said, and tried again after its bound. Under the view's lock, so that another session's
 // module opens none at the same time, the process table is read again first: a view another one
 // opened meanwhile is kept, not doubled.
-async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: ViewsMemory, shape: RegExp, tabs: Tabs, voice: Voice | undefined): Promise<void> {
+async function checkAndOpen($: ViewHost, view: Wanted, memory: ViewsMemory, shape: RegExp, tabs: Tabs, voice: Voice | undefined, kept: Kept, now: number): Promise<void> {
   const dir = tabs.dir
   const path = `${dir}/${view.machine}-${view.socket}.sh`
   if (!PATH_SHAPE.test(path)) throw new Error(`the launch file's path ${path} cannot be handed to iTerm2`)
@@ -753,19 +809,24 @@ async function checkAndOpen($: ViewHost, root: string, view: Wanted, memory: Vie
     if (!ps || ps.exitCode !== 0) throw new Error('the process table could not be read again')
     const table = String(ps.stdout ?? '')
     if (liveViews(table, shape, tabs).some(live => viewKey(live) === viewKey(view))) return
-    await openChecked($, path, view, localHomeTtys(table), memory, voice)
+    await openChecked($, path, view, localHomeTtys(table), memory, voice, kept, now)
   }, { tries: 0, staleMs: LOCK_STALE_MS }).catch((err: unknown) => {
     if (taken) throw err
   })
   if (!taken) await logLine($, 'views', `the view of ${view.socket} on ${view.dest} is being opened by another session`)
 }
 
-async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: readonly string[], memory: ViewsMemory, voice: Voice | undefined): Promise<void> {
+// A server whose view the operator closed is checked once per LIST_EVERY_MS and opens none while it is
+// the server he closed it on; one that ended, or another started under its socket, forgets his close.
+async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: readonly string[], memory: ViewsMemory, voice: Voice | undefined, kept: Kept, now: number): Promise<void> {
   let view = wanted
+  const key = homeKey(view.machine, view.socket)
   const ended = `the home server ${view.socket} of ${view.name} runs no more on ${view.dest}: no view is opened`
+  const closedLine = `the view of ${view.socket} (${view.name}) on ${view.dest} is not opened again: its tab was closed while this server runs (view-reopen.sh ${view.machine} ${view.socket} reopens it)`
   const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
   if (checked?.exitCode === 1) {
-    memory.homes.delete(homeKey(view.machine, view.socket))
+    memory.homes.delete(key)
+    if (kept.closed.has(key)) await keepClosed($, kept, key, undefined)
     await sayOnce($, memory, ended)
     return
   }
@@ -774,6 +835,14 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
     return
   }
   memory.said.delete(ended)
+  const closedOn = kept.closed.get(key)
+  if (closedOn !== undefined && closedOn === startRead(String(checked.stdout ?? ''))) {
+    memory.backoff.set(viewKey(view), { tries: 0, nextAt: now + LIST_EVERY_MS })
+    await sayOnce($, memory, closedLine)
+    return
+  }
+  memory.said.delete(closedLine)
+  if (closedOn !== undefined) await keepClosed($, kept, key, undefined)
   if (forProof(String(checked.stdout ?? ''))) {
     await sayOnce($, memory, `the home server ${view.socket} of ${view.name} on ${view.dest} was launched for a proof: no view of it is opened`)
     return
