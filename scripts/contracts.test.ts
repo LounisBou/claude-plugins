@@ -476,7 +476,7 @@ describe('learning events: the orchestrator\'s scripts write, core reads', () =>
     assert.ok(events.every(event => event !== undefined))
     // Each of the eight writes is published as a dispatch event beside its step, link or escape.
     assert.deepEqual(events.map(event => event?.kind).sort(), [...Array(8).fill('dispatch'), 'escape', 'link', 'link', 'step', 'step', 'step', 'step'])
-    rmSync(config, { recursive: true, force: true })
+    rmSync(config, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
 })
 
