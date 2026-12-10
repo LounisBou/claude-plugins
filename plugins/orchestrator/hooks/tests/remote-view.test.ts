@@ -653,6 +653,29 @@ test('a lost link, or iTerm2 gone with every tab, is no close: the view connects
   expect([opens(quit.runs).length, quit.files.has(CLOSED)]).toEqual([1, false])
 })
 
+test('a view with no tab of its own (its ssh alone) that ends is no close, whatever tabs stay: it is opened again', async () => {
+  const fx = fake({ live: [psLine(40, 'izno', SOCKET), localTab], versions: started(1000) })
+  const memory = newViewsMemory()
+  await syncViews(fx.dollar, [row()], memory, { now: NOW })
+  fx.world.live = [localTab]
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 })
+  expect([opens(fx.runs).length, fx.files.has(CLOSED)]).toEqual([1, false])
+})
+
+test('his close is kept when the only tabs left are the views of other servers, no local home tab', async () => {
+  const near = `${STATE}/views/Minitech-${OTHER}.sh`
+  const otherTab = [`700 ttys051 /bin/sh ${near}`, `701 ttys051 ${viewArgv('me@minitech', OTHER).join(' ')}`]
+  const versions = { ...started(1000), [OTHER]: 'name=Orch: near\nproof=1 2000 view=yes\nnow=2600\n' }
+  const rows = [row(), row({ name: 'Orch: near', machine: 'Minitech', home: OTHER })]
+  const fx = fake({ live: [...viewTab(600), ...otherTab], versions })
+  const memory = newViewsMemory()
+  await syncViews(fx.dollar, rows, memory, { now: NOW })
+  fx.world.live = [...otherTab]
+  await syncViews(fx.dollar, rows, memory, { now: NOW + 30000 })
+  expect(opens(fx.runs)).toEqual([])
+  expect(parseClosed(fx.files.get(CLOSED))).toEqual(new Map([[`iznoserver|${SOCKET}`, '1000']]))
+})
+
 test('a closed view is opened again once its server ends and a new one starts, and the close is forgotten', async () => {
   const fx = fake({ live: [...viewTab(600), localTab], versions: started(1000) })
   const memory = newViewsMemory()
