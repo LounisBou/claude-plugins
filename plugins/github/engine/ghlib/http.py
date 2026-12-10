@@ -20,6 +20,7 @@ from . import cache, errors
 
 API = "https://api.github.com"
 _MAX_RETRIES = 3
+_SERVER_ERRORS = (500, 502, 503, 504)
 _MAX_WAIT = 60
 # A spent quota resetting closer than this is waited out and asked once more; a caller bounded shorter sets 0.
 RESET_WAIT = _MAX_WAIT
@@ -176,6 +177,10 @@ def _request(method, url, body, headers, seen=None):
         status, data, received = _send(method, url, body, headers)
         if seen:
             seen(received)
+        if method == "GET" and status in _SERVER_ERRORS and attempt < _MAX_RETRIES - 1:
+            # A read GitHub failed on its side writes nothing: asked again after 1 s, then 2 s.
+            time.sleep(2 ** attempt)
+            continue
         if not _rate_limited(status, data):
             return status, data
         if received.get("x-ratelimit-remaining") == "0":

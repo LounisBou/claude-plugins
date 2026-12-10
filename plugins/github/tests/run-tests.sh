@@ -323,6 +323,12 @@ elif case == "secondary-capped":
 elif case == "backoff":
     result, calls, sleeps = run([refusal(429, "wait") for _ in range(3)])
     print(result[0], calls, sleeps)
+elif case == "server-error":
+    print(*run([refusal(500, "Server Error"), Ok(b'{"ok": 1}')]))
+    result, calls, sleeps = run([refusal(502, "Bad Gateway") for _ in range(3)])
+    print(result[0], calls, sleeps)
+    result, calls, sleeps = run([refusal(500, "Server Error"), Ok(b"{}")], "graphql")
+    print(calls, sleeps)
 elif case == "permission":
     headers = {"x-ratelimit-remaining": "4000"}
     result, calls, sleeps = run([refusal(403, "Resource not accessible by integration", **headers), Ok(b"{}")])
@@ -340,6 +346,8 @@ check "a secondary limit waits Retry-After, then asks again" "{'ok': 1} 2 [7]" "
 check "a Retry-After beyond a minute waits a minute" "{'ok': 1} 2 [60]" "$(rl secondary-capped)"
 check "a limit with no Retry-After backs off 1 s, 2 s, then fails" "5 3 [1, 2]" "$(rl backoff)"
 check "a permission 403 is asked once" "2 1 []" "$(rl permission)"
+check "a read GitHub fails on its side (5xx) is asked again after 1 s then 2 s; a POST is asked once" \
+  "$(printf "{'ok': 1} 2 [1]\n3 3 [1, 2]\n1 []")" "$(rl server-error)"
 
 echo "== api-get: the cached REST reads D3vDeck calls =="
 
