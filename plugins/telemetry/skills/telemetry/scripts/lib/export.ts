@@ -2,7 +2,7 @@
 // clone of the logs repository and pushed, each day file and every transcript passed through the
 // redaction first. The repository is named only by the environment; its
 // address never reaches an output, git's own messages included.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { readText, update, withLock, writeAtomic } from '../../../../core/store.ts'
 import { lockOf } from '../../../../core/store-io.ts'
@@ -192,25 +192,26 @@ export function remask(text: string, secrets: EnvSecrets): { text: string; remas
  */
 function indexFiles(options: ExportOptions, text: (day: string) => string, days: readonly string[], has: (session: string) => boolean): { files: IndexFile[]; sessions: Set<string> } {
   const sessions = new Set<string>()
-  const projects = projectsOfSessions(days.map(text))
-  const files = [
-    ...schemaFiles(options.kinds ?? EVENT_SCHEMA),
-    ...days.map((name): IndexFile => {
-      const day = name.slice(0, 10)
-      const manifest = buildManifest({
-        day,
-        machine: options.machine,
-        text: text(name),
-        transcript: session => {
-          sessions.add(session)
-          return has(session) ? transcriptPath(options.machine, session) : undefined
-        },
-      })
-      return { path: `${INDEX_DIR}/${options.machine}/${day}.json`, text: `${JSON.stringify(manifest, null, 2)}\n` }
-    }),
-    ...days.flatMap(name => projectViews(options, name.slice(0, 10), text(name), projects, has)),
-  ]
-  return { files, sessions }
+  const projects = projectsOfSessions(days, text)
+  const manifests: IndexFile[] = []
+  const views: IndexFile[] = []
+  // One day's text in memory at a time: each is read once for its manifest and its project views.
+  for (const name of days) {
+    const day = name.slice(0, 10)
+    const dayText = text(name)
+    const manifest = buildManifest({
+      day,
+      machine: options.machine,
+      text: dayText,
+      transcript: session => {
+        sessions.add(session)
+        return has(session) ? transcriptPath(options.machine, session) : undefined
+      },
+    })
+    manifests.push({ path: `${INDEX_DIR}/${options.machine}/${day}.json`, text: `${JSON.stringify(manifest, null, 2)}\n` })
+    views.push(...projectViews(options, day, dayText, projects, has))
+  }
+  return { files: [...schemaFiles(options.kinds ?? EVENT_SCHEMA), ...manifests, ...views], sessions }
 }
 
 /** A project's name as a directory name: `owner/name` becomes `owner-name`, in lower case (one repository written in two cases is one directory), and nothing else escapes the directory. */
@@ -219,15 +220,17 @@ export function projectDir(project: string): string {
   return /^\.+$/.test(name) ? '_' : name
 }
 
-/** The project each session names, over every day file: only its `session_start` carries it, and a session outlives a UTC day. */
-function projectsOfSessions(texts: readonly string[]): Map<string, string> {
+/** The project each session names, over every day file, read one at a time: only its `session_start` carries it, and a session outlives a UTC day. */
+function projectsOfSessions(days: readonly string[], text: (day: string) => string): Map<string, string> {
   const projects = new Map<string, string>()
-  for (const line of texts.flatMap(text => text.split('\n'))) {
-    try {
-      const e = JSON.parse(line) as { session?: unknown; project?: unknown }
-      if (typeof e.session === 'string' && typeof e.project === 'string') projects.set(e.session, e.project)
-    } catch {
-      // A line that is no JSON names no project.
+  for (const day of days) {
+    for (const line of text(day).split('\n')) {
+      try {
+        const e = JSON.parse(line) as { session?: unknown; project?: unknown }
+        if (typeof e.session === 'string' && typeof e.project === 'string') projects.set(e.session, e.project)
+      } catch {
+        // A line that is no JSON names no project.
+      }
     }
   }
   return projects
@@ -253,7 +256,9 @@ function projectViews(options: ExportOptions, day: string, text: string, project
     const project = session === undefined ? undefined : projects.get(session)
     if (project === undefined) return
     const directory = projectDir(project)
-    byDirectory.set(directory, [...(byDirectory.get(directory) ?? []), lines[i] ?? ''])
+    const own = byDirectory.get(directory)
+    if (own === undefined) byDirectory.set(directory, [lines[i] ?? ''])
+    else own.push(lines[i] ?? '')
   })
   return [...byDirectory].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([directory, own]): IndexFile => ({
     path: `${PROJECTS_DIR}/${directory}/${options.machine}/${day}.json`,
@@ -631,8 +636,26 @@ function notStaged(git: Git, clone: string, written: readonly string[]): readonl
   return written.filter((path, i) => (staged.get(path) ?? staged.get(path.normalize())) !== ids[i])
 }
 
+/**
+ * The directory beside the clone where each day file's exported copy waits, so one export holds a
+ * single day's text in memory (the store held 423 MB of day files on one machine): made anew by
+ * each export, removed when it ends.
+ */
+export const STAGING_DIR = 'export-staging'
+
 /** Exports the store; answers the lines to print and the exit code. */
 export function exportStore(options: ExportOptions): ExportResult {
+  const staging = join(options.stateDir, STAGING_DIR)
+  rmSync(staging, { recursive: true, force: true })
+  try {
+    return exportStaged(options, staging)
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+}
+
+/** The export, each day file's exported copy written to `staging` and read back from it a day at a time. */
+function exportStaged(options: ExportOptions, staging: string): ExportResult {
   const { stateDir, secrets, repo, machine } = options
   const git: Git = (args, cwd) => {
     options.heartbeat?.()
@@ -642,17 +665,17 @@ export function exportStore(options: ExportOptions): ExportResult {
   if (repo === undefined) return { lines: [`export: ${REPO_VARIABLE} is not set; the events stay local in ${events}, nothing pushed`], code: 0 }
   const days = dayFiles(events)
   // What leaves is each day file through today's redaction: the index is made from it, and it is what is copied.
-  const texts = new Map<string, string>()
   let remasked = 0
   let left = 0
+  if (days.length > 0) mkdirSync(staging, { recursive: true, mode: 0o700 })
   for (const day of days) {
     options.heartbeat?.()
     const out = remask(readFileSync(join(events, day), 'utf8'), secrets)
-    texts.set(day, out.text)
+    writeFileSync(join(staging, day), out.text, { mode: 0o600 })
     remasked += out.remasked
     left += out.left
   }
-  const text = (day: string): string => texts.get(day) ?? ''
+  const text = (day: string): string => readFileSync(join(staging, day), 'utf8')
   const masked = remasked + left > 0 ? [`export: ${remasked} stored line(s) redacted again in the exported copy, ${left} left out of it`] : []
   let scanned = scanArchive(planOf(options, machine), secrets)
   if (days.length === 0 && scanned.items.length === 0) return { lines: ['export: no event recorded yet, nothing pushed', ...archiveLines(scanned, { removed: 0, copied: 0, stays: [] })], code: 0 }
@@ -687,7 +710,7 @@ export function exportStore(options: ExportOptions): ExportResult {
   }
   const target = join(clone, MACHINES_DIR, machine)
   mkdirSync(target, { recursive: true })
-  for (const day of days) writeFileSync(join(target, day), text(day))
+  for (const day of days) copyFileSync(join(staging, day), join(target, day))
   // The copies the repository holds now: a transcript is left alone only when its copy is there and its file is as pushed.
   const listed = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', `${MACHINES_DIR}/${machine}/transcripts`], clone)
   const held = new Set(listed.status === 0 ? listed.stdout.split('\n') : [])
