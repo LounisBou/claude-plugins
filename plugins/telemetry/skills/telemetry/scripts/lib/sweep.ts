@@ -22,7 +22,7 @@ import { readText, update } from '../../../../core/store.ts'
 import { HEAD_MAX, makeEvent, roleOf, type Event } from '../../../../hooks/collect.ts'
 import type { EnvSecrets } from './redact.ts'
 import { append, dayFiles, eventsDir } from './store.ts'
-import { summarizeFile, transcriptOf } from './transcript.ts'
+import { summarizeFile, transcriptsUnder } from './transcript.ts'
 
 /** The day files read: today's and the days before it. */
 export const SWEEP_DAYS = 7
@@ -119,9 +119,9 @@ export function readWindow(dir: string, firstDay: string): { sessions: Map<strin
 }
 
 /** The summary of a session the window shows idle and never ended, or undefined when it ended, is still fresh or has no transcript. */
-export function unendedSummary(config: string, session: string, seen: Seen, now: number): Event | undefined {
+export function unendedSummary(transcript: (session: string) => string | undefined, session: string, seen: Seen, now: number): Event | undefined {
   if (!Number.isFinite(seen.last) || seen.closed >= seen.last || now - seen.last < IDLE_MS) return undefined
-  const path = transcriptOf(config, session)
+  const path = transcript(session)
   if (path === undefined) return undefined
   let summary: ReturnType<typeof summarizeFile>
   try {
@@ -246,6 +246,8 @@ export interface SweepOptions {
   readonly journalDir?: string | undefined
   /** github's journal, where a test puts it. */
   readonly githubJournalDir?: string | undefined
+  /** The file of a session's transcript: one listing of the projects directory for the run unless a caller passes another. */
+  readonly transcript?: (session: string) => string | undefined
   readonly now: number
 }
 
@@ -264,7 +266,8 @@ export function sweep(options: SweepOptions): SweepResult {
   const firstDay = dayOf(now - (SWEEP_DAYS - 1) * DAY_MS)
   const dir = eventsDir(stateDir)
   const window = readWindow(dir, firstDay)
-  const summaries = [...window.sessions].flatMap(([session, seen]) => unendedSummary(config, session, seen, now) ?? [])
+  const transcript = options.transcript ?? transcriptsUnder(config)
+  const summaries = [...window.sessions].flatMap(([session, seen]) => unendedSummary(transcript, session, seen, now) ?? [])
   const questions = settledQuestions(moduleDirUnder(config, options.moduleDir))
     .filter(question => question.answer !== null && question.answer.at.slice(0, 10) >= firstDay && !window.questions.has(question.id))
     .flatMap(question => questionEvent(question) ?? [])

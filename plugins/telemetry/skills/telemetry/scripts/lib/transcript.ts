@@ -113,6 +113,51 @@ export function transcriptOf(config: string, session: string): string | undefine
   return undefined
 }
 
+/**
+ * `transcriptOf` for many sessions: the projects directory is listed once, at the first question,
+ * and each answer read from that listing. An export asks for every session of every manifest, and
+ * each `transcriptOf` reads the whole directory (4,487 projects on one machine, 18 ms an answer).
+ */
+export function transcriptsUnder(config: string): (session: string) => string | undefined {
+  let listed: Map<string, string[]> | undefined
+  const list = (): Map<string, string[]> => {
+    const found = new Map<string, string[]>()
+    const projects = join(config, 'projects')
+    let dirs: string[]
+    try {
+      dirs = readdirSync(projects)
+    } catch {
+      return found
+    }
+    for (const dir of dirs) {
+      let names: string[]
+      try {
+        names = readdirSync(join(projects, dir))
+      } catch {
+        continue
+      }
+      for (const name of names) {
+        if (!name.endsWith('.jsonl')) continue
+        const session = name.slice(0, -'.jsonl'.length)
+        const paths = found.get(session)
+        if (paths === undefined) found.set(session, [join(projects, dir, name)])
+        else paths.push(join(projects, dir, name))
+      }
+    }
+    return found
+  }
+  return session => {
+    listed ??= list()
+    return listed.get(session)?.find(path => {
+      try {
+        return statSync(path).isFile()
+      } catch {
+        return false
+      }
+    })
+  }
+}
+
 /** The summary of the transcript at `path`. */
 export function summarizeFile(path: string, spawned = false): Summary {
   return summarize(readFileSync(path, 'utf8'), spawned)

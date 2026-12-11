@@ -52,6 +52,20 @@ test('a session whose events stopped a day ago with no end is summarized from it
   })
 })
 
+test('the sweep finds the transcripts through the one lookup of its run, never a listing of the projects directory per session', () => {
+  scratch(r => {
+    r.day('2026-11-13', [event('2026-11-13T20:00:00.000Z', 'turn_end', S), event('2026-11-13T20:00:00.000Z', 'turn_end', OTHER)])
+    const asked: string[] = []
+    // OTHER has no transcript under the projects directory: only the run's lookup knows of one.
+    const transcript = (session: string): string => {
+      asked.push(session)
+      return FIXTURE
+    }
+    assert.deepEqual(sweep({ config: r.config, stateDir: r.stateDir, secrets: new Map(), now: NOW, transcript }), { sessions: 2, questions: 0, dispatches: 0, refused: [] })
+    assert.deepEqual(asked.sort(), [OTHER, S].sort())
+  })
+})
+
 test('a session that ended, one still fresh, one without a transcript and one out of the window are left alone', () => {
   scratch(r => {
     r.day('2026-11-01', [event('2026-11-01T10:00:00.000Z', 'turn_end', S)])
