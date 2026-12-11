@@ -62,6 +62,8 @@ type World = {
   refuses?: Record<string, string>
   // What this Mac answers when asked where its tmux and its host's CLI are.
   tools?: string
+  // The real path of each path reached through a link: any other is its own.
+  real?: Record<string, string>
 }
 
 function fake(world: Partial<World> = {}, file: string | null = machines(), env: Record<string, string> = {}, shared?: Map<string, string>) {
@@ -106,6 +108,7 @@ function fake(world: Partial<World> = {}, file: string | null = machines(), env:
         runs.push([...argv])
         const ok = { exitCode: 0, stdout: '', stderr: '' }
         if (argv[0] === '/bin/sh') return { ...ok, stdout: w.tools ?? '' }
+        if (argv[0] === 'realpath') return { ...ok, stdout: `${w.real?.[argv[1]!] ?? argv[1]}\n` }
         if (argv[0] === 'rm') {
           for (const p of argv.slice(2)) files.delete(p)
           return ok
@@ -642,6 +645,29 @@ test('a view whose tab he closes is not opened again while its server runs, said
   fx.files.set(CLOSED, withClosed(fx.files.get(CLOSED), `iznoserver|${SOCKET}`, undefined)!)
   await syncViews(fx.dollar, [row()], memory, { now: now + LIST_EVERY_MS })
   expect(opens(fx.runs).length).toBe(1)
+})
+
+// Seen 2026-12-11: ~/.claude-bis/claude-orchestrator is a link to ~/.claude/claude-orchestrator; a tab opened by the
+// module under one name was no tab for the module under the other, and its close by him read as a lost link.
+test('a view whose tab he closes is kept closed, whatever name of its views dir the tab was opened under', async () => {
+  const BIS = `${HOME}/.claude-bis/claude-orchestrator`
+  const real = { [`${BIS}/views`]: `${STATE}/views` }
+  for (const [root, opened] of [[BIS, STATE], [STATE, BIS]] as const) {
+    const tab = [`600 ttys050 /bin/sh ${opened}/views/IznoServer-${SOCKET}.sh`, psLine(601, 'izno', SOCKET)]
+    const fx = fake({ live: [...tab, localTab], versions: started(1000), real }, machines(), { ORCHESTRATOR_STATE_DIR: root })
+    const memory = newViewsMemory()
+    await syncViews(fx.dollar, [row()], memory, { now: NOW })
+    fx.world.live = [localTab]
+    await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 })
+    expect([opens(fx.runs), parseClosed(fx.files.get(`${root}/${CLOSED_FILE}`))]).toEqual([[], new Map([[`iznoserver|${SOCKET}`, '1000']])])
+  }
+  // A launch file of another dir, one no link ties to it (a trial's own), is no tab of this module: its end is a lost link.
+  const other = fake({ live: [`600 ttys050 /bin/sh /elsewhere/views/IznoServer-${SOCKET}.sh`, psLine(601, 'izno', SOCKET), localTab], versions: started(1000), real })
+  const memory = newViewsMemory()
+  await syncViews(other.dollar, [row()], memory, { now: NOW })
+  other.world.live = [localTab]
+  await syncViews(other.dollar, [row()], memory, { now: NOW + 30000 })
+  expect([opens(other.runs).length, other.files.has(CLOSED)]).toEqual([1, false])
 })
 
 test('a lost link, or iTerm2 gone with every tab, is no close: the view connects again, or is opened again', async () => {

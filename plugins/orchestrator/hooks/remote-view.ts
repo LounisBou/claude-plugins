@@ -408,6 +408,28 @@ function descends(pid: string, ancestor: string, parents: ReadonlyMap<string, st
   return false
 }
 
+/*
+ * The launch files' dir and the other names it is reached by: a tab shows the path of the account whose module
+ * opened it, and ~/.claude-bis/claude-orchestrator is a link to ~/.claude/claude-orchestrator. Seen 2026-12-11: a
+ * tab opened under one name was no tab for the module under the other, its close read as a lost link and reopened.
+ * A dir a tab's shell runs a file of is one of those names where both resolve to the same real path.
+ */
+export async function tabsOf($: Host<'process'>, dir: string, machines: Machines, table: string): Promise<Tabs> {
+  const others = new Set<string>()
+  for (const line of table.split('\n')) {
+    const m = PS_LINE.exec(line)
+    const at = m && /^ttys\d+$/.test(m[2]!) ? /^\/bin\/sh (\S+\/views)\/[^/\s]+\.sh$/.exec(m[4]!.trimEnd()) : null
+    if (at && at[1] !== dir) others.add(at[1]!)
+  }
+  if (others.size === 0) return { dir, machines }
+  const real = (path: string) => $.process.run(['realpath', path], { timeoutMs: PS_TIMEOUT_MS }).then(
+    run => run.exitCode === 0 ? String(run.stdout ?? '').trim() : undefined, () => undefined)
+  const own = await real(dir)
+  const aliases: string[] = []
+  for (const other of others) if (own !== undefined && await real(other) === own) aliases.push(other)
+  return { dir, machines, aliases }
+}
+
 // The terminals of this Mac's home tabs: each tmux client of a home server's home session
 // (iterm_agent.py attach_program) that has one.
 export function localHomeTtys(stdout: string): string[] {
@@ -427,12 +449,13 @@ export function localHomeTtys(stdout: string): string[] {
 export type LiveView = { pid: string; dest: string; socket: string; ssh?: string; tab?: true; loop?: string }
 
 // Where the launch files are, and what their machines map to: a tab's shell is read from its file's name.
-export type Tabs = { dir: string; machines: Machines }
+// `aliases`: the other names that dir is reached by, those a tab's command shows.
+export type Tabs = { dir: string; machines: Machines; aliases?: readonly string[] }
 
 // The view a `/bin/sh <dir>/<machine>-<socket>.sh` command is the tab of, or none.
 function launched(command: string, socketShape: RegExp, tabs: Tabs): { dest: string; socket: string } | undefined {
-  const head = `/bin/sh ${tabs.dir}/`
-  if (!command.startsWith(head) || !command.endsWith('.sh')) return undefined
+  const head = [tabs.dir, ...tabs.aliases ?? []].map(dir => `/bin/sh ${dir}/`).find(head => command.startsWith(head))
+  if (head === undefined || !command.endsWith('.sh')) return undefined
   const file = command.slice(head.length, -'.sh'.length)
   for (const [label, dest] of tabs.machines) {
     const socket = file.slice(label.length + 1)
@@ -677,8 +700,8 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     await logLine($, 'views', 'the process table could not be read: no view is opened or closed')
     return
   }
-  const tabs = { dir: `${root}/views`, machines }
   const table = String(ps.stdout ?? '')
+  const tabs = await tabsOf($, `${root}/views`, machines, table)
   const live = liveViews(table, shape, tabs)
   const closedFile = `${root}/${CLOSED_FILE}`
   const kept: Kept = {
