@@ -59,11 +59,17 @@ export async function moduleDir($: Host<'env'> & Partial<Host<'fs'>>): Promise<s
   return override ? override : dataRootUnder($, moduleDirOf(await configDir($)))
 }
 
+/*
+ * Where the log's and the store's children start: their paths are absolute, and the session's directory, the host's
+ * default, may be removed under it, which no child then starts in.
+ */
+const CHILD_CWD = '/'
+
 /** One line appended to the module's log, under moduleDir, stamped with `half`. Never throws, never blocks its caller. */
 export async function logLine($: Host<'plugin' | 'env' | 'process'> & Partial<Host<'fs'>>, half: string, message: string): Promise<void> {
   try {
     const argv = logArgv($.plugin.root, await configDir($), half, message, undefined, await moduleDir($))
-    await $.process.run(argv, { timeoutMs: LOG_TIMEOUT_MS })
+    await $.process.run(argv, { timeoutMs: LOG_TIMEOUT_MS, cwd: CHILD_CWD })
   } catch { /* the log itself never blocks the handler that failed */ }
 }
 
@@ -78,7 +84,7 @@ export function storeIo($: Host<'fs' | 'process' | 'clock'>): StoreIo {
       if (/ENOENT|no such/i.test(messageOf(err))) return undefined
       throw err
     }),
-    run: argv => $.process.run(argv, { timeoutMs: 5000 }),
+    run: argv => $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }),
     mtimeMs: path => $.fs.stat(path).then(stat => stat.mtimeMs, () => undefined),
     sleep: ms => $.clock.sleep(ms),
     now: Date.now,

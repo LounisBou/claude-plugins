@@ -598,6 +598,21 @@ test('lines left in the store are told by a module reloaded, kept when the promp
   expect(timers).toHaveLength(1)
 })
 
+test('lines told while the session\'s working directory is removed are taken out of the store, told once', async () => {
+  const { dollar, files, prompts } = world()
+  // A child started in the session's directory, the host's default, does not start once that directory is removed.
+  const run = dollar.process.run
+  dollar.process.run = async (argv, init) => {
+    if (init?.cwd === undefined) throw new Error('spawn sh ENOENT')
+    return run(argv, init)
+  }
+  files.set(HELD, JSON.stringify([LINE]))
+  await deliveredPass(dollar, NOW)
+  await deliveredPass(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  expect(JSON.parse(files.get(HELD)!)).toEqual([])
+})
+
 test('the lines a predecessor left are told by the session that holds the orchestration after it', async () => {
   const { dollar, files, prompts } = world()
   files.set(HELD, JSON.stringify([LINE]))

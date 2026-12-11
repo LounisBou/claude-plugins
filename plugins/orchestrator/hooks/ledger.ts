@@ -14,7 +14,7 @@ import { agentsOf, everyAgentOf, HOLD_LABEL, isLedgerMarked, ledgerLineOf, ledge
 import { simpleCommands, unwrapPath } from '../core/shell.ts'
 import { updateOver } from '../core/store-io.ts'
 import { answerText, PULL_URL } from './audit-events.ts'
-import { chainOwner, isDegradedPass, orchestrationOf, ownerOf, withDeadline } from './stop-gate.ts'
+import { chainOwner, isDegradedPass, listing, orchestrationOf, ownerOf, tabsOf, withDeadline } from './stop-gate.ts'
 import { orchestratorOn, parseSessionRow, recordedName, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
 import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
@@ -26,10 +26,10 @@ import { hasOwed, OWED_MS, owedOf, reviewersOf, settleOwed, type Owed } from './
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { draftGuardArgv, parseGate, type GateCi } from '../core/ci-gate.ts'
 import { parseReconcile, reconcilePath } from '../core/pr-reconcile.ts'
-import { ciGatePath, measureFilePath } from '../core/orchestration.ts'
+import { ciGatePath, launcherOf, measureFilePath } from '../core/orchestration.ts'
 import { keptBrief, keptBriefPath } from './gauge-core.ts'
 import { GATE_CI } from './relay.ts'
-import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, wholeRecords } from './unattended.ts'
+import { archive, autoMergeOf, boundedReading, readOr, realOf, registered, republish, UNATTENDED_BOUND_MS, wholeRecords } from './unattended.ts'
 import { repoOfOrigin, type FilePr } from './pr-file-format.ts'
 import { costRowOf as reviewCostRowOf } from './review-reading.ts'
 import { ownHeldKey, ownMissing, ownMissingKey, ownMissingLine } from './own-readiness.ts'
@@ -645,6 +645,13 @@ async function closeOf($: Held, agent: string, records: readonly RecordText[], t
   return facts.kind === 'close' ? { kind: 'close', session, target } : { ...facts, session }
 }
 
+// Whether the launcher's listing, read, no longer shows the agent on its tab: closed already, by hand or otherwise. Unread, it is not.
+async function goneFromListing($: Held, target: ToClose): Promise<boolean> {
+  const launched = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: UNATTENDED_BOUND_MS }).catch(() => null)
+  if (launched === null || launched.exitCode !== 0) return false
+  return !(tabsOf(listing(String(launched.stdout ?? ''))).get(target.agent) ?? []).some(tab => tab.tty === target.tty)
+}
+
 // The session id of the agent a line names, from its row in the module's store: the newest row of that name, on that tty when one is given.
 async function sessionOf($: Held, agent: string, tty?: string): Promise<string | undefined> {
   const store = await storeOf($)
@@ -1138,6 +1145,11 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       // The facts read again: a message the agent took since the wake leaves it open, its pull requests acted on again later.
       const now = await closeFacts($, close.target).catch((err: unknown): CloseNow => ({ kind: 'later', why: `its facts unread: ${messageOf(err)}` }))
       if (now.kind !== 'close') {
+        if (await goneFromListing($, close.target)) {
+          await logLine($, 'ledger', `the close of ${close.agent} (${close.key}): its session is gone already, counted closed`)
+          for (const one of close.reviews) settleOwed(one)
+          continue
+        }
         // A review session still busy is closed at the end of its turn: tried again at the next tick, said by nothing.
         if (close.reviews.length === 0 || now.kind !== 'later') told.add(`owed ${closeFailedLine(close.agent, close.key, `left open: ${now.why}`)}`)
         if (now.kind === 'later') {
