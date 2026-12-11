@@ -95,13 +95,18 @@ test('a background session is the one the host marks with its kind or its job di
 
 type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string; findFails?: boolean }
 
-function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; toasts: string[] } {
+function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; toasts: string[]; written: string[] } {
   const runs: string[][] = []
+  const written: string[] = []
   const logs: string[] = []
   const toasts: string[] = []
   const dollar = hostOf({
     env: { get: async (name: string) => ({ CLAUDE_CONFIG_DIR: '/u/cfg', ORCHESTRATOR_HOST_CLI: 'hostcli', ...fake.env })[name] },
-    fs: { exists: async (path: string) => (fake.records ?? []).includes(path), read: async (path: string) => fake.texts?.[path] ?? '{}' },
+    fs: {
+      exists: async (path: string) => (fake.records ?? []).includes(path) || written.includes(path),
+      read: async (path: string) => fake.texts?.[path] ?? '{}',
+      write: async (path: string) => { written.push(path) },
+    },
     session: { id: async () => 'S1' },
     process: {
       run: async (argv: readonly string[]): Promise<ProcessRunResult> => {
@@ -120,7 +125,7 @@ function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; t
     },
     ui: { toast: (text: string) => { toasts.push(text) } },
   } as Parameters<typeof hostOf>[0])
-  return { dollar, runs, logs, toasts }
+  return { dollar, runs, logs, toasts, written }
 }
 
 const hooks = () => capture<World>(on => register(on))
@@ -199,6 +204,23 @@ test('a background session that continues a conversation moved out of its termin
   expect(logs.some(line => line.endsWith(`| background | ${BACKGROUND_KEPT}`))).toBe(true)
   expect(toasts).toEqual([BACKGROUND_KEPT])
   expect(passedThrough).toBe(e)
+})
+
+test('a session once found moved stays kept at its later starts, its source transcript past the search: the mark answers, no search runs', async () => {
+  const w = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg', ORCHESTRATOR_MODULE_DIR: '/u/mod' }, ppid: '4242', records: ['/u/cfg/sessions/4242.json'], moved: '/u/cfg/projects/-w/405827ac.jsonl\n' })
+  await start(w.dollar)
+  expect(w.written).toEqual(['/u/mod/background-kept-S1'])
+  const finds = w.runs.filter(argv => argv[0] === 'find').length
+  await start(w.dollar)
+  expect(w.runs.filter(argv => argv[0] === 'find').length).toBe(finds)
+  expect(w.runs.filter(argv => argv[0] === 'kill')).toEqual([])
+  expect(w.logs.filter(line => line.endsWith(`| background | ${BACKGROUND_KEPT}`))).toHaveLength(2)
+})
+
+test('a session kept on a doubt alone is not marked: its next start searches again', async () => {
+  const { dollar, written } = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg', ORCHESTRATOR_MODULE_DIR: '/u/mod' }, ppid: '4242', records: ['/u/cfg/sessions/4242.json'], findFails: true })
+  await start(dollar)
+  expect(written).toEqual([])
 })
 
 test('a search for the moved conversation that fails or runs out of time keeps the session: a doubt never ends it', async () => {

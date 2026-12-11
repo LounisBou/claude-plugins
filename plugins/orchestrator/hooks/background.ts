@@ -10,7 +10,7 @@
 // themselves; the CLI goes by the basenames ORCHESTRATOR_HOST_CLI spells, as the launcher's.
 import { innerLine, readCommands, stdinLines, unwrapPath, type ShellCommand } from '../core/shell.ts'
 import type { Host, On } from './host.ts'
-import { configDir, logLine } from './module-io.ts'
+import { configDir, logLine, moduleDir } from './module-io.ts'
 import { hostBasenames, hostRecordOf } from './session-name.ts'
 
 // The nouns the guards hold.
@@ -130,12 +130,21 @@ const GREP_EACH = 'p=$1; shift; for f in "$@"; do grep -qF -- "$p" "$f" && print
 // configuration's projects, written within two hours, names it as `continuedInSessionId`. `projects` is a
 // link on every machine, followed (-H). A search that fails or runs out of time keeps the session: a doubt
 // never ends it.
+// A session found moved is marked by its id under the module's directory: the host starts it again on a
+// resume and after each compaction, maybe hours after the move, when its source transcript is past the
+// search's two hours; the mark keeps it kept for good.
+async function keptMark($: Held, id: string): Promise<string> {
+  return `${await moduleDir($)}/background-kept-${id}`
+}
+
 async function movedFromTerminal($: Held): Promise<boolean> {
   const id = await $.session.id()
   if (!id) return false
   try {
+    if (await $.fs.exists(await keptMark($, id))) return true
     const found = await $.process.run(['find', '-H', `${await configDir($)}/projects`, '-name', '*.jsonl', '-mmin', `-${MOVED_WITHIN_MIN}`,
       '-exec', 'sh', '-c', GREP_EACH, 'sh', `"continuedInSessionId":"${id}"`, '{}', '+'], { timeoutMs: 10_000 })
+    if (found.exitCode === 0 && found.stdout.trim() !== '') await $.fs.write(await keptMark($, id), `${found.stdout.trim().split('\n')[0]}\n`).catch(() => undefined)
     return found.exitCode !== 0 || found.stdout.trim() !== ''
   } catch {
     return true
