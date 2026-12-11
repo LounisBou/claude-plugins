@@ -7,7 +7,7 @@ import { expect, test } from 'claude-code/testing'
 import { answerAskedFromPane, askTurnStarted, callAsk, settle, registerSettle } from '../question.ts'
 import { parseSettle, planAsked, planClaimed, planPane, planWithdrawal, type SettleRequest } from '../settle.ts'
 import { todoPath } from '../todo-format.ts'
-import { waitKey } from '../supervision.ts'
+import { waitKey, writeDeck } from '../supervision.ts'
 import { entryFingerprint, type RoundEntry } from '../round.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { parseRoundQuestion } from '../../core/round-question.ts'
@@ -394,6 +394,17 @@ test('the pane\'s answer to a question asked here sends its asker the answer and
   await answerAskedFromPane(m.coordinator, id, 'B : acme/app#2 first', AT)
   expect(entryOf(m, id)).toMatchObject({ status: 'answered', answer: { by: 'pane' } })
   expect(m.sent.map(s => s.text)).toEqual([expect.stringMatching(/^\[module\] The operator answered your question/)])
+})
+
+// The coordinator's status line counts the open questions from deck.json: a pane answer makes no turn
+// there, so the close itself writes the deck, or the count waits for some session's turn end.
+test('the pane\'s answer writes the deck with the question no longer open', async () => {
+  const m = machine()
+  const id = await asked(m)
+  await writeDeck(m.coordinator)
+  expect(JSON.parse(m.files.get(`${MODULE}/deck.json`)!).round.open).toBe(1)
+  await answerAskedFromPane(m.coordinator, id, 'B : acme/app#2 first', AT)
+  expect(JSON.parse(m.files.get(`${MODULE}/deck.json`)!).round.open).toBe(0)
 })
 
 // The pane is its own session's: a question that session asked itself cannot be reached by a
