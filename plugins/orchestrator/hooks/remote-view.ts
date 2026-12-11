@@ -514,14 +514,16 @@ export type Backoff = Map<string, { tries: number; nextAt: number; opened?: numb
 export type ViewPlan = { reuse: Wanted[]; check: Wanted[]; close: LiveView[] }
 
 // The decision of one tick. Each home server keeps one live view, the first one: any other view
-// of it is closed, so there is never two. A live view is kept while its ssh lives, whether a row
+// of it is closed, so there is never two. A view that is a tab comes first, then the smallest pid: a pid
+// wraps, and a view with its ssh alone kept over a tab is one whose close cannot be told from a lost link
+// (seen 2026-12-11 08:01:26Z: the module's own tab closed, an ssh of a stray loop kept). A live view is kept while its ssh lives, whether a row
 // still wants it or not: a server that ends ends its view itself, and a row past its stale bound
 // says nothing of an orchestrator idle that long. A wanted server without a live view, its retry
 // bound passed, is checked and opened, unless its view ended as soon as it opened VIEW_OPENINGS times.
 export function planViews(wanted: readonly Wanted[], live: readonly LiveView[], backoff: Backoff, now: number): ViewPlan {
   const plan: ViewPlan = { reuse: [], check: [], close: [] }
   const kept = new Set<string>()
-  for (const view of [...live].sort((a, b) => Number(a.pid) - Number(b.pid))) {
+  for (const view of [...live].sort((a, b) => Number(!a.tab) - Number(!b.tab) || Number(a.pid) - Number(b.pid))) {
     const key = viewKey(view)
     if (kept.has(key)) plan.close.push(view)
     else kept.add(key)

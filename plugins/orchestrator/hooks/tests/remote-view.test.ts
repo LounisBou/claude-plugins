@@ -215,6 +215,16 @@ test('one view per home server: two rows of one server want one view, and a seco
   expect(plan.close).toEqual([{ pid: '30', dest: 'izno', socket: SOCKET }])
 })
 
+// Seen 2026-12-11 08:01:26Z: pids had wrapped, the ssh of a stray loop showed 4488, the module's tab 94230.
+test('a second view of one server keeps the tab, even where a view with its ssh alone shows a smaller pid', () => {
+  const wanted = wantedViews([row()], parseMachines(machines()) as Map<string, string>).wanted
+  const tab: LiveView = { pid: '94230', dest: 'izno', socket: SOCKET, ssh: '96133', tab: true }
+  const stray: LiveView = { pid: '4488', dest: 'izno', socket: SOCKET }
+  const plan = planViews(wanted, [stray, tab], new Map(), NOW)
+  expect(plan.reuse.length).toBe(1)
+  expect(plan.close).toEqual([stray])
+})
+
 test('a row without a home, or with a home of another shape, wants no view', () => {
   const machinesMap = parseMachines(machines()) as Map<string, string>
   const bare = row()
