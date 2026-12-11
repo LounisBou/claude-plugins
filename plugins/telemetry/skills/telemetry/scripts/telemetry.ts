@@ -39,7 +39,7 @@ import { parseOptions, report, type Check, type Gh } from './lib/report.ts'
 import { parseEnvFile, type EnvSecrets } from './lib/redact.ts'
 import { append, check, eventsDir, parseEvent } from './lib/store.ts'
 import { claimSweep, sweep, sweepDue } from './lib/sweep.ts'
-import { summarize, summarizeFile, transcriptOf } from './lib/transcript.ts'
+import { summarize, summarizeFile, transcriptOf, transcriptsUnder } from './lib/transcript.ts'
 
 export const USAGE = 'usage: telemetry.ts {append|check|export [--auto [--foreground]]|backfill [--calls]|sweep [--auto]|errors [--since <ISO>] [--orchestration <name> [--plugins]]|report [--week <YYYY-MM-DD>] [--tool <owner/name>]...} --config <dir> [<transcript>...]'
 
@@ -291,7 +291,7 @@ export function run(args: readonly string[], deps: Deps): number {
     repo: logsRepo(deps.env, secrets),
     machine: machineName(deps.env['TELEMETRY_MACHINE'] || hostname()),
     git: deps.git,
-    transcript: (session: string) => transcriptOf(config, session),
+    transcript: transcriptsUnder(config),
     archive: (machine: string, now: number) => planArchive({ moduleDir: moduleDirUnder(config, deps.env['ORCHESTRATOR_MODULE_DIR']), machine, now }),
   })
   switch (sub) {

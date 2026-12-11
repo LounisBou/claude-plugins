@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { summarize, summarizeFile, transcriptOf } from './transcript.ts'
+import { summarize, summarizeFile, transcriptOf, transcriptsUnder } from './transcript.ts'
 
 const S = '60ed5626-9879-4041-892a-5db0ff0bad69'
 const FIXTURE = fileURLToPath(new URL(`../../../../tests/fixtures/${S}.jsonl`, import.meta.url))
@@ -35,6 +35,27 @@ test('transcriptOf: found under any project, absent elsewhere', () => {
     cpSync(FIXTURE, join(config, 'projects', '-b', `${S}.jsonl`))
     assert.equal(transcriptOf(config, S), join(config, 'projects', '-b', `${S}.jsonl`))
     assert.equal(transcriptOf(config, '00000000-0000-0000-0000-000000000000'), undefined)
+  } finally {
+    rmSync(config, { recursive: true, force: true })
+  }
+})
+
+test('transcriptsUnder: the answers of transcriptOf, from one listing of the projects directory made at the first question', () => {
+  const config = mkdtempSync(join(tmpdir(), 'telemetry-'))
+  const T = '11111111-2222-3333-4444-555555555555'
+  try {
+    mkdirSync(join(config, 'projects', '-a'), { recursive: true })
+    mkdirSync(join(config, 'projects', '-b', `${T}.jsonl`), { recursive: true })
+    cpSync(FIXTURE, join(config, 'projects', '-b', `${S}.jsonl`))
+    const transcript = transcriptsUnder(config)
+    assert.equal(transcript(S), join(config, 'projects', '-b', `${S}.jsonl`))
+    // A directory of the transcript's name is no transcript.
+    assert.equal(transcript(T), undefined)
+    // Written after the listing: transcriptOf, which lists at each question, finds it; the export's lookup does not.
+    cpSync(FIXTURE, join(config, 'projects', '-a', `${T}.jsonl`))
+    assert.equal(transcriptOf(config, T), join(config, 'projects', '-a', `${T}.jsonl`))
+    assert.equal(transcript(T), undefined)
+    assert.equal(transcriptsUnder(join(config, 'none'))(S), undefined)
   } finally {
     rmSync(config, { recursive: true, force: true })
   }
