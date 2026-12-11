@@ -553,6 +553,14 @@ test('a remote run whose copy cannot be walked after the command: nothing applie
   assert.equal(existsSync(join(w.there, 'run-7-lfls')), true)
 })
 
+test('a remote run that leaves a directory listable but not searchable: nothing applied here, 70, its copy kept there', async () => {
+  const w = await wholeRun('rm tracked.c && mkdir ro && echo x > ro/f && chmod 444 ro')
+  assert.equal(w.status, NOT_BACK)
+  assert.deepEqual([w.at('tracked.c'), w.at('ro/f')], ['tracked\n', null], 'no removal from a manifest whose entries could not be read')
+  assert.match(w.said.at(-1) ?? '', /^docker: the files the run wrote could not all be brought back from g@mini: they are kept there/)
+  assert.equal(existsSync(join(w.there, 'run-7-lfls')), true)
+})
+
 test('a remote run that makes a directory a file and a file a directory: the same here, nothing said kept', async () => {
   const w = await wholeRun('rm -rf dist && echo x > dist && rm keep.c && mkdir keep.c && echo y > keep.c/inner')
   assert.deepEqual([w.status, w.said], [0, ['docker: running on g@mini\n']])
