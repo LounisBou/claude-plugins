@@ -825,6 +825,18 @@ test('an agent that took a message between its wake and the close is left open, 
   expect(closes(world.runs)).toHaveLength(1)
 })
 
+test('an agent closed by hand between its wake and the close is gone: nothing is told of it at the next tick', async () => {
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${P17_LINE}\n`, ...P17_DONE }, forge: { 'acme/app': READY_PR }, launcher: running('Agent: p17') })
+  const told = new Set<string>()
+  const woke = await prWake(world.dollar, told)
+  expect(woke.lines).toEqual([closedLine('acme/app#17', 'is Ready')])
+  // Closed by the close command before the wake is delivered: its tab, its wait and its host record gone with it.
+  await world.dollar.process.run(['bash', '/plugins/orch/skills/iterm-agents/scripts/iterm-agent.sh', 'close', '--tty', '/dev/ttys000', '--expect-title', 'Agent: p17'])
+  for (const path of Object.keys(P17_DONE)) if (!path.includes('/store/sessions/')) world.files.delete(path)
+  await woke.settle()
+  expect((await prWake(world.dollar, told)).lines).toEqual([])
+})
+
 test('a merge whose agent turned busy before the close keeps its line until the agent is closed', async () => {
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${mergedLine}\n`, ...P17_DONE }, forge: { 'acme/app': '[]' }, launcher: running('Agent: p17') })
   const told = new Set<string>()
