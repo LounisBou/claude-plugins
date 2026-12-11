@@ -2298,6 +2298,14 @@ test('the orchestrator\'s pass is written where no review failed, and refused ov
   expect(recordRun(seen)).toBeUndefined()
 })
 
+// Row 899: at a head the orchestrator pushed, its acceptance is refused; the review session that failed it must lift its own fail.
+test('a review session\'s pass over its own fail at the head is written', reviewing('orchestrator'), async ($, on) => {
+  const own = record('review', 'fail', '2026-11-01T11:00:00Z', { producer: 'orchestrator', detail: 'captures', session: 'guard-session-' + (sessions + 1) })
+  const seen = await world($, on, { records: Object.fromEntries([own, record('norms', 'pass'), record('e2e', 'pass')]), git: CLEAN })
+  expect((await verdict($, { result: 'pass', detail: 'captures retaken' })).deny).toBeUndefined()
+  expect(recordRun(seen)).toContain('pass')
+})
+
 test('the orchestrator\'s pass with no failed review at the head is written', reviewing('orchestrator'), async ($, on) => {
   const seen = await world($, on, { records: OTHERS_PASSED, git: CLEAN })
   expect((await verdict($, { result: 'pass', detail: 'clean' })).deny).toBeUndefined()
