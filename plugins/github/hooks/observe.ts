@@ -30,6 +30,8 @@ export const REFUSED = {
   autoDeploySet: 'github.auto-deploy.unproven',
   deploy: 'github.deploy.unlisted',
   net: 'github.net.blocked',
+  // A pull request opened or merged into main of a git-flow repository from a head that is no release or hotfix.
+  mainHead: 'github.main-head.refused',
   // The record tool's refusals.
   recordKind: 'github.record.kind',
   recordPlan: 'github.record.plan-writer',

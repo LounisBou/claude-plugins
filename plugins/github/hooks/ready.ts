@@ -39,6 +39,9 @@ export type Act = {
   opaque?: boolean
   // The engine fed its request on stdin (`gh.py --stdin-json`): the line shows no act.
   stdin?: boolean
+  // A pull request opened: the base and the head the command names, when it names them.
+  base?: string
+  head?: string
 }
 
 // What pr-gate answers.
@@ -188,7 +191,8 @@ function prAct(argv: string[]): Act | undefined {
     return target({ ...base, kind: flagSet(parsed, '--undo') ? 'redraft' : 'undraft' }, parsed.positionals[0])
   }
   if (verb === 'create') {
-    return { ...base, kind: flagSet(parsed, '-d', '--draft') ? 'create-draft' : 'create' }
+    const [into, from] = [values(parsed, '-B', '--base')[0], values(parsed, '-H', '--head')[0]]
+    return { ...base, kind: flagSet(parsed, '-d', '--draft') ? 'create-draft' : 'create', ...(into ? { base: into } : {}), ...(from ? { head: from } : {}) }
   }
   return undefined
 }
@@ -272,7 +276,11 @@ function engineAct(call: EngineCall): Act | undefined {
   const sha = engineOption(call, '--sha')
   if (call.command === 'pr-merge') return at('merge', sha ? { sha } : {})
   if (call.command === 'pr-ready') return at('undraft', { forCi: engineFlag(call, '--for-ci') })
-  if (call.command === 'pr-create' && !engineFlag(call, '--draft')) return { kind: 'create', name: 'gh.py pr-create', ...(repo ? { repo } : {}) }
+  if (call.command === 'pr-create') {
+    // The engine opens into main unless told otherwise.
+    const head = engineOption(call, '--head')
+    return { kind: engineFlag(call, '--draft') ? 'create-draft' : 'create', name: 'gh.py pr-create', ...(repo ? { repo } : {}), base: engineOption(call, '--base') ?? 'main', ...(head ? { head } : {}) }
+  }
   return undefined
 }
 

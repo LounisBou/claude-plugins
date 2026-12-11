@@ -339,6 +339,13 @@ github: gh pr merge refused on <owner/name>: this repository is not in auto-merg
 
 A CI undraft, as above, is the exception, through the shell and the tool alike.
 
+**Git-flow into main.** Into `main` of `geonativefr/front-office`, `back-office`, `geonative-api` and `infra`, a
+pull request is opened or merged from `release/X.Y.Z` or `hotfix/*` only (`MAIN_HEAD_RULE` in `hooks/main-head.ts`):
+any other head, or one that cannot be read, is refused before the engine runs, through the tool (`pr-create`,
+`pr-merge`, each member of a stack merged) and the shell (`gh pr create`, `gh pr merge`, `gh api` on a merge, the
+engine's `pr-create` and `pr-merge`). A merge reads the pull request's base and head; an opening reads the base it
+names, else the engine's `main` or gh's default branch, and the head it names, else the checkout's branch.
+
 **Records.** No guard reads the records' path: a Write, an Edit, a MultiEdit, a NotebookEdit or a
 shell command under the records root goes through.
 `mcp__github__record` writes at the head the
@@ -364,7 +371,7 @@ written is one line in the transcript, and the call still goes through.
 
 A refusal that protects something writes one refusal event too, under its own code (`REFUSED` in
 `hooks/observe.ts`): `github.ready.held` (the Ready gate), `github.auto-merge.*` and `github.auto-deploy.*`
-(the lists and their tools), `github.deploy.unlisted`, `github.net.blocked`, and `github.record.*` for each
+(the lists and their tools), `github.deploy.unlisted`, `github.net.blocked`, `github.main-head.refused` (git-flow into main), and `github.record.*` for each
 refusal of `mcp__github__record`. A refusal that only
 asks for a missing or malformed argument writes none.
 

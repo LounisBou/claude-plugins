@@ -122,6 +122,8 @@ type World = {
   lightCi?: { exitCode: number; stdout: string; stderr: string; result?: string }
   // What engine/forge_status.py answers on stderr when it fails; omitted, it posts.
   forgeFails?: string
+  // The default branch api-get reads of a repository; omitted, api-get answers as any other call.
+  defaultBranch?: string
 }
 
 // A command the session ran: its argv, and for the engine the request it read on stdin.
@@ -381,6 +383,9 @@ async function world($: Engine, on: TestOn, w: World = {}): Promise<Seen> {
     if (stdin.command === 'pr-draft') pull.draft = true
     if (stdin.command === 'pr-get' && w.branch !== undefined && (stdin.args?.['branch'] ?? '') === w.branch) {
       return { value: { exitCode: 0, stdout: JSON.stringify([{ number: 12, labels: pull.labels.map((name) => ({ name })) }]), stderr: '' } }
+    }
+    if (stdin.command === 'api-get' && w.defaultBranch !== undefined) {
+      return { value: { exitCode: 0, stdout: JSON.stringify({ path: stdin.args?.['path'], status: 0, body: { default_branch: w.defaultBranch } }) + '\n', stderr: '' } }
     }
     if (stdin.command === 'pr-get') {
       return { value: { exitCode: 0, stdout: JSON.stringify(w.pulls?.[String(stdin.args?.['branch'] ?? '')] ?? []), stderr: '' } }
@@ -4823,4 +4828,94 @@ test('a record refused before its repository is checked carries the one the call
   const seen = await world($, on, { git: SESSION_ORIGIN, gitIn: { [REVIEW_DIR]: REVIEW_ORIGIN }, tree: CHECKOUTS })
   await $.tool.call(planCall({ e2e: 'none: docs only' }, { repo: 'Acme/Named', dir: REVIEW_DIR }))
   expect(subjects(seen)).toEqual([['refusal', 'github.record.plan-writer', 'acme/named', 12]])
+})
+
+// ---- the git-flow rule: into main of the operator's git-flow repositories, a release or a hotfix only ----
+
+const FLOW = 'geonativefr/front-office'
+const FLOW_ORIGIN = { 'remote get-url origin': { exitCode: 0, stdout: 'git@github.com:' + FLOW + '.git\n' } }
+const onBranch = (branch: string) => ({ ...FLOW_ORIGIN, 'rev-parse --abbrev-ref HEAD': { exitCode: 0, stdout: branch + '\n' } })
+const pullOf = (base: string, head: string) => ({ '': [{ number: 12, base: { ref: base }, head: { ref: head } }] })
+const FLOW_REFUSED = 'github.main-head.refused'
+
+test('a pr-create into main of a git-flow repository from a head that is no release or hotfix is refused before the engine', async ($, on) => {
+  const seen = await world($, on, { git: onBranch('feat/login') })
+  for (const args of [{ head: 'feat/x' }, {}, { head: 'release/1.2' }, { head: 'release/v1.2.3' }, { head: 'hotfix/' }, { head: 'develop', base: 'main' }]) {
+    const out = await $.tool.call(gh('pr-create', { title: 'fix: x', ...args }, FLOW))
+    expect(out.deny, JSON.stringify(args)).toContain('github: pr-create into main of ' + FLOW + ' from ')
+    expect(out.deny, JSON.stringify(args)).toContain('comes from release/X.Y.Z or hotfix/* only')
+  }
+  expect(commands(seen)).not.toContain('pr-create')
+  expect(seen.journal).toEqual(Array(6).fill(FLOW_REFUSED))
+})
+
+test('a pr-create into main of a git-flow repository from a release or a hotfix, into another base, or of another repository goes through', async ($, on) => {
+  const seen = await world($, on, { git: onBranch('release/4.10.0') })
+  for (const [args, repo] of [
+    [{ head: 'release/1.2.3' }, FLOW], [{ head: 'hotfix/login' }, 'GeonativeFR/infra'], [{}, FLOW],
+    [{ head: 'feat/x', base: 'develop' }, FLOW], [{ head: 'feat/x' }, 'acme/thing'],
+  ] as const) {
+    const out = await $.tool.call(gh('pr-create', { title: 'fix: x', ...args }, repo))
+    expect(out.deny, JSON.stringify(args)).toBeUndefined()
+  }
+  expect(commands(seen).filter((command) => command === 'pr-create').length).toBe(5)
+  // The head pr-create opens from when the call names none: the checkout's branch, read.
+  expect(commands(seen)).toContain('git rev-parse --abbrev-ref HEAD')
+  expect(seen.journal).toEqual([])
+})
+
+test('a pr-merge into main of a git-flow repository is refused for a feature head, before any merge', async ($, on) => {
+  const refused = await world($, on, { pulls: pullOf('main', 'feat/x'), autoMerge: [FLOW] })
+  const out = await $.tool.call(gh('pr-merge', { pr: 12 }, FLOW))
+  expect(out.deny).toContain('github: pr-merge into main of ' + FLOW + ' from feat/x refused')
+  expect(commands(refused)).toEqual(['pr-get'])
+  expect(refused.journal).toEqual([FLOW_REFUSED])
+})
+
+for (const [base, head] of [['main', 'release/2.0.0'], ['main', 'hotfix/x'], ['develop', 'feat/x']]) {
+  test('a pr-merge of ' + head + ' into ' + base + ' of a git-flow repository passes the rule, to the ready gate', async ($, on) => {
+    const seen = await world($, on, { pulls: pullOf(String(base), String(head)), autoMerge: [FLOW] })
+    const out = await $.tool.call(gh('pr-merge', { pr: 12 }, FLOW))
+    expect(String(out.deny ?? '')).not.toContain('git-flow')
+    expect(commands(seen).slice(0, 2)).toEqual(['pr-get', 'pr-gate'])
+    expect(seen.journal).not.toContain(FLOW_REFUSED)
+  })
+}
+
+test('a pr-merge of a git-flow repository whose pull request cannot be read is refused', async ($, on) => {
+  const seen = await world($, on, { autoMerge: [FLOW] })
+  const out = await $.tool.call(gh('pr-merge', { pr: 12 }, FLOW))
+  expect(out.deny).toContain('from a head that cannot be read refused')
+  expect(seen.journal).toEqual([FLOW_REFUSED])
+})
+
+test('a Bash gh pr create, gh.py pr-create, gh pr merge or gh api merge into main of a git-flow repository from a feature is refused', async ($, on) => {
+  const seen = await world($, on, { git: onBranch('feat/login'), pulls: pullOf('main', 'feat/x'), autoMerge: [FLOW], defaultBranch: 'main' })
+  for (const line of [
+    'gh pr create -R ' + FLOW + ' -B main -H feat/x -t "fix: x" -b ' + BODY_OK,
+    'gh pr create --draft -t "fix: x" -b ' + BODY_OK,
+    ENGINE + ' pr-create --repo ' + FLOW + ' --title "fix: x" --draft',
+    'gh pr merge 12 -R ' + FLOW + ' --merge --match-head-commit ' + HEAD,
+    'gh api -X PUT repos/' + FLOW + '/pulls/12/merge -f sha=' + HEAD,
+  ]) {
+    const out = await $.tool.call(bash(line))
+    expect(out.deny, line).toContain(' into main of ' + FLOW + ' from ')
+  }
+  expect(seen.bash).toEqual([])
+  expect(seen.journal).toEqual(Array(5).fill(FLOW_REFUSED))
+})
+
+test('a Bash gh pr create into a git-flow repository from a release, a hotfix, or into its default branch develop goes through', async ($, on) => {
+  const seen = await world($, on, { git: onBranch('feat/login'), defaultBranch: 'develop' })
+  const lines = [
+    'gh pr create -R ' + FLOW + ' -B main -H release/1.2.3 -t "fix: x" -b ' + BODY_OK,
+    'gh pr create -R ' + FLOW + ' --base main --head hotfix/login -t "fix: x" -b ' + BODY_OK,
+    'gh pr create -t "fix: x" -b ' + BODY_OK,
+    ENGINE + ' pr-create --repo ' + FLOW + ' --title "fix: x" --base develop',
+  ]
+  for (const line of lines) expect((await $.tool.call(bash(line))).deny, line).toBeUndefined()
+  expect(seen.bash).toEqual(lines)
+  // gh pr create with no base opens into the default branch, read.
+  expect(commands(seen)).toContain('api-get')
+  expect(seen.journal).toEqual([])
 })
