@@ -1244,7 +1244,7 @@ test('a --stdin-json request from Bash is refused in auto-merge too', async ($, 
 test('a Bash draft opened gets Not Ready from the URL gh printed', async ($, on) => {
   const seen = await world($, on, { bashResult: { result: { stdout: 'https://github.com/acme/thing/pull/31\n', stderr: '', interrupted: false } } })
   await $.tool.call(bash('gh pr create --draft -t "fix: x" -b "Adds the reset.\n\n**TODO Staging:** none\n**TODO Prod:** none\n**PRs Dependency:** none\n**Related PRs:** none"'))
-  expect(seen.runs.map((r) => [r.command, r.repo, r.args])).toEqual([['pr-readiness', 'acme/thing', { pr: 31, state: 'not-ready' }]])
+  expect(seen.runs.filter((r) => r.command).map((r) => [r.command, r.repo, r.args])).toEqual([['pr-readiness', 'acme/thing', { pr: 31, state: 'not-ready' }]])
 })
 
 test('a Bash pull request opened out of draft gets Not Ready from the URL gh printed', async ($, on) => {
@@ -1252,7 +1252,7 @@ test('a Bash pull request opened out of draft gets Not Ready from the URL gh pri
   const out = await $.tool.call(bash('gh pr create -t "fix: x" -b "Adds the reset.\n\n**TODO Staging:** none\n**TODO Prod:** none\n**PRs Dependency:** none\n**Related PRs:** none"'))
   expect(out.deny).toBeUndefined()
   expect(seen.journal).toEqual([])
-  expect(seen.runs.map((r) => [r.command, r.repo, r.args])).toEqual([['pr-readiness', 'acme/thing', { pr: 31, state: 'not-ready' }]])
+  expect(seen.runs.filter((r) => r.command).map((r) => [r.command, r.repo, r.args])).toEqual([['pr-readiness', 'acme/thing', { pr: 31, state: 'not-ready' }]])
 })
 
 test('commands that only look like an act pass with nothing read', async ($, on) => {
@@ -2166,6 +2166,9 @@ test('a checkout named that is a file, or whose stat fails for another reason, i
   const file = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', result: 'pass', dir: '/work/file.txt' })
   expect(file.deny).toContain('/work/file.txt is not a directory')
   expect(seen.runs.filter((r) => r.argv[0] === 'git')).toEqual([])
+  // A merge naming no repository reads no origin for the rule: the one git run is its refusal's journal subject, as before.
+  await $.tool.call(bash('gh pr merge 12 --merge'))
+  expect(seen.runs.filter((r) => r.argv[0] === 'git').length).toBe(1)
 })
 
 test('a stat that fails but for a missing path is reported as it failed', async ($, on) => {
@@ -4918,4 +4921,15 @@ test('a Bash gh pr create into a git-flow repository from a release, a hotfix, o
   // gh pr create with no base opens into the default branch, read.
   expect(commands(seen)).toContain('api-get')
   expect(seen.journal).toEqual([])
+})
+
+test('the rule reads the origin only for an opening that names no repository: no other Bash line pays a git run', async ($, on) => {
+  const seen = await world($, on, { git: onBranch('feat/login') })
+  for (const line of ['git status', 'npm test', 'gh pr view 12', 'gh pr merge 12 -R acme/thing --merge', 'gh pr create -R acme/thing -t "fix: x" -b ' + BODY_OK, ENGINE + ' pr-create --repo acme/thing --title "fix: x"']) {
+    await $.tool.call(bash(line))
+  }
+  expect(seen.runs.filter((r) => r.argv[0] === 'git')).toEqual([])
+  // A merge naming no repository reads no origin for the rule: the one git run is its refusal's journal subject, as before.
+  await $.tool.call(bash('gh pr merge 12 --merge'))
+  expect(seen.runs.filter((r) => r.argv[0] === 'git').length).toBe(1)
 })

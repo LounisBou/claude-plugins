@@ -720,7 +720,7 @@ test('a pr-create out of draft and a pr-ready outside auto-merge go through unde
   expect(ready).toEqual({ result: 'ok' })
   expect(journaled).toEqual([])
   expect(asked.length).toBe(0)
-  expect(acts(runs).map((r) => r.command)).toEqual(['pr-create', 'pr-ready'])
+  expect(acts(runs).filter((r) => r.command !== '').map((r) => r.command)).toEqual(['pr-create', 'pr-ready'])
 })
 
 test('a pr-merge is asked even when a rule allows, and Deny runs nothing', async ($, on) => {
