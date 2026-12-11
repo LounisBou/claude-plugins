@@ -5,6 +5,8 @@
 // The rule, in one place: the repositories it holds, the base it guards, and the heads allowed into it.
 export const MAIN_HEAD_RULE = {
   base: 'main',
+  // The base a working branch opens into.
+  work: 'develop',
   repos: ['geonativefr/front-office', 'geonativefr/back-office', 'geonativefr/geonative-api', 'geonativefr/infra'],
   heads: [
     { shape: 'release/X.Y.Z', pattern: /^release\/\d+\.\d+\.\d+$/ },
@@ -27,5 +29,6 @@ export function mainHeadRefusal(act: string, repo: string, base: string, head: s
   const from = branch === undefined ? 'a head that cannot be read' : branch
   return 'github: ' + act + ' into ' + MAIN_HEAD_RULE.base + ' of ' + repo + ' from ' + from + ' refused: a pull request into '
     + MAIN_HEAD_RULE.base + ' of ' + MAIN_HEAD_RULE.repos.join(', ') + ' comes from '
-    + MAIN_HEAD_RULE.heads.map(({ shape }) => shape).join(' or ') + ' only (git-flow).'
+    + MAIN_HEAD_RULE.heads.map(({ shape }) => shape).join(' or ') + ' only (git-flow). A working branch opens into '
+    + MAIN_HEAD_RULE.work + ': give base ' + MAIN_HEAD_RULE.work + ' (pr-create base: ' + MAIN_HEAD_RULE.work + ', gh pr create -B ' + MAIN_HEAD_RULE.work + ').'
 }

@@ -14,7 +14,8 @@ test('into main of each repository the rule holds, only release/X.Y.Z and hotfix
   }
   expect(mainHeadRefusal('gh pr create', 'geonativefr/infra', 'main', 'feat/x')).toBe(
     'github: gh pr create into main of geonativefr/infra from feat/x refused: a pull request into main of geonativefr/front-office, '
-    + 'geonativefr/back-office, geonativefr/geonative-api, geonativefr/infra comes from release/X.Y.Z or hotfix/* only (git-flow).',
+    + 'geonativefr/back-office, geonativefr/geonative-api, geonativefr/infra comes from release/X.Y.Z or hotfix/* only (git-flow). '
+    + 'A working branch opens into develop: give base develop (pr-create base: develop, gh pr create -B develop).',
   )
 })
 
