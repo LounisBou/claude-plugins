@@ -93,7 +93,7 @@ test('a background session is the one the host marks with its kind or its job di
   expect(isBackgroundSession('interactive', undefined)).toBe(false)
 })
 
-type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string }
+type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string; findFails?: boolean }
 
 function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; toasts: string[] } {
   const runs: string[][] = []
@@ -110,7 +110,10 @@ function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; t
         if (fake.failRun) throw new Error('no process')
         runs.push([...argv])
         if (argv[0] === 'sh' && argv[2] === 'echo $PPID') return { exitCode: 0, stdout: `${fake.ppid ?? ''}\n`, stderr: '' }
-        if (argv[0] === 'find') return { exitCode: 0, stdout: fake.moved ?? '', stderr: '' }
+        if (argv[0] === 'find') {
+          if (fake.findFails) return { exitCode: 1, stdout: '', stderr: 'timed out' }
+          return { exitCode: 0, stdout: fake.moved ?? '', stderr: '' }
+        }
         if (argv[0] === 'ps') return { exitCode: 0, stdout: `${fake.parents?.[String(argv[4])] ?? ''}\n`, stderr: '' }
         return { exitCode: 0, stdout: '', stderr: '' }
       },
@@ -191,11 +194,18 @@ test('a background session ends at start: its own process, proved by its host re
 test('a background session that continues a conversation moved out of its terminal is kept: nothing signalled, the log and a toast say so', async () => {
   const { dollar, runs, logs, toasts } = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg' }, ppid: '4242', records: ['/u/cfg/sessions/4242.json'], moved: '/u/cfg/projects/-w/405827ac.jsonl\n' })
   const { passedThrough, e } = await start(dollar)
-  expect(runs).toContainEqual(['find', '/u/cfg/projects', '-name', '*.jsonl', '-mmin', '-1440', '-exec', 'grep', '-lF', '-m1', '"continuedInSessionId":"S1"', '{}', '+'])
+  expect(runs).toContainEqual(['find', '-H', '/u/cfg/projects', '-name', '*.jsonl', '-mmin', '-120', '-exec', 'sh', '-c', expect.stringContaining('grep -qF'), 'sh', '"continuedInSessionId":"S1"', '{}', '+'])
   expect(runs.filter(argv => argv[0] === 'kill')).toEqual([])
   expect(logs.some(line => line.endsWith(`| background | ${BACKGROUND_KEPT}`))).toBe(true)
   expect(toasts).toEqual([BACKGROUND_KEPT])
   expect(passedThrough).toBe(e)
+})
+
+test('a search for the moved conversation that fails or runs out of time keeps the session: a doubt never ends it', async () => {
+  const { dollar, runs, logs } = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg' }, ppid: '4242', records: ['/u/cfg/sessions/4242.json'], findFails: true })
+  await start(dollar)
+  expect(runs.filter(argv => argv[0] === 'kill')).toEqual([])
+  expect(logs.some(line => line.endsWith(`| background | ${BACKGROUND_KEPT}`))).toBe(true)
 })
 
 test('the walk climbs from the shell to the first recorded ancestor, and its record must name this session or none', async () => {
@@ -226,12 +236,13 @@ test('an interactive session starts untouched: nothing run, nothing signalled', 
 
 test('a start the guard could not read goes on, and the log says why', async () => {
   const { dollar, logs } = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg' }, failRun: true })
-  const { passedThrough, e } = await start(dollar).catch(() => ({ passedThrough: 'threw', e: null }))
-  expect(passedThrough).toBe('threw')
+  // No process runs: the search for a moved conversation is a doubt, and a doubt keeps the session.
+  const { passedThrough, e } = await start(dollar)
+  expect(passedThrough).toBe(e)
+  expect(logs.some(line => line.endsWith(`| background | ${BACKGROUND_KEPT}`))).toBe(true)
   const net = hookOf(capture<World>(on => registerModule(on)), 'session.start').net!
   const failed = Object.assign(async (x: unknown) => x, { error: { message: 'no process' }, called: false })
   const again = { cwd: '/w' }
   expect(await net(dollar, again, failed)).toBe(again)
   expect(logs.some(line => line.endsWith('| register | unhandled (failure): no process'))).toBe(true)
-  expect(e).toBeNull()
 })

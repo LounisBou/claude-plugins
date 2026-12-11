@@ -118,17 +118,28 @@ async function hostNames($: Held): Promise<string[]> {
 // from his view and, Remote Control starting it again, ended it in a loop (2026-12-11, mini-tech2): it is kept,
 // and Esc in its terminal brings it back.
 export const BACKGROUND_KEPT = 'background session kept: it continues a conversation moved out of its terminal; Esc there brings it back.'
-// How recent a transcript that names its continuation may be, in minutes: a day.
-const MOVED_WITHIN_MIN = 1440
+// How recent a transcript that names its continuation may be, in minutes: the move writes that line, and
+// Remote Control starts the moved session again within minutes. Reading only recent transcripts keeps the
+// search short (measured 2026-12-11: 2.3 s on a 1.7 GB store, 0.3 s on mini-tech2).
+const MOVED_WITHIN_MIN = 120
+// Prints each transcript the find hands it that holds the pattern ($1), and answers 0 whether one does or
+// not: grep's 1 for no match is no failure.
+const GREP_EACH = 'p=$1; shift; for f in "$@"; do grep -qF -- "$p" "$f" && printf \'%s\\n\' "$f"; done; exit 0'
 
 // Whether this session continues a conversation moved out of its terminal: a transcript of the
-// configuration's projects, written within a day, names it as `continuedInSessionId`.
+// configuration's projects, written within two hours, names it as `continuedInSessionId`. `projects` is a
+// link on every machine, followed (-H). A search that fails or runs out of time keeps the session: a doubt
+// never ends it.
 async function movedFromTerminal($: Held): Promise<boolean> {
   const id = await $.session.id()
   if (!id) return false
-  const found = await $.process.run(['find', `${await configDir($)}/projects`, '-name', '*.jsonl', '-mmin', `-${MOVED_WITHIN_MIN}`,
-    '-exec', 'grep', '-lF', '-m1', `"continuedInSessionId":"${id}"`, '{}', '+'], { timeoutMs: 10_000 })
-  return found.stdout.trim() !== ''
+  try {
+    const found = await $.process.run(['find', '-H', `${await configDir($)}/projects`, '-name', '*.jsonl', '-mmin', `-${MOVED_WITHIN_MIN}`,
+      '-exec', 'sh', '-c', GREP_EACH, 'sh', `"continuedInSessionId":"${id}"`, '{}', '+'], { timeoutMs: 10_000 })
+    return found.exitCode !== 0 || found.stdout.trim() !== ''
+  } catch {
+    return true
+  }
 }
 
 // How many parents the walk climbs from a shell of this session to the session's own process.
