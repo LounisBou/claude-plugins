@@ -3,7 +3,7 @@
 // tool never asked, and a session the host started as a background one ends at start, its own
 // process signalled once proved by its host record.
 import { expect, test } from 'claude-code/testing'
-import { BACKGROUND_DENY, BACKGROUND_END, backgroundLaunches, isBackgroundSession, register } from '../background.ts'
+import { BACKGROUND_DENY, BACKGROUND_END, BACKGROUND_KEPT, backgroundLaunches, isBackgroundSession, register } from '../background.ts'
 import { register as registerModule } from '../register.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
@@ -93,7 +93,7 @@ test('a background session is the one the host marks with its kind or its job di
   expect(isBackgroundSession('interactive', undefined)).toBe(false)
 })
 
-type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean }
+type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string }
 
 function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; toasts: string[] } {
   const runs: string[][] = []
@@ -110,6 +110,7 @@ function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; t
         if (fake.failRun) throw new Error('no process')
         runs.push([...argv])
         if (argv[0] === 'sh' && argv[2] === 'echo $PPID') return { exitCode: 0, stdout: `${fake.ppid ?? ''}\n`, stderr: '' }
+        if (argv[0] === 'find') return { exitCode: 0, stdout: fake.moved ?? '', stderr: '' }
         if (argv[0] === 'ps') return { exitCode: 0, stdout: `${fake.parents?.[String(argv[4])] ?? ''}\n`, stderr: '' }
         return { exitCode: 0, stdout: '', stderr: '' }
       },
@@ -185,6 +186,16 @@ test('a background session ends at start: its own process, proved by its host re
     expect(toasts).toEqual([BACKGROUND_END])
     expect(passedThrough).toBe(e)
   }
+})
+
+test('a background session that continues a conversation moved out of its terminal is kept: nothing signalled, the log and a toast say so', async () => {
+  const { dollar, runs, logs, toasts } = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg' }, ppid: '4242', records: ['/u/cfg/sessions/4242.json'], moved: '/u/cfg/projects/-w/405827ac.jsonl\n' })
+  const { passedThrough, e } = await start(dollar)
+  expect(runs).toContainEqual(['find', '/u/cfg/projects', '-name', '*.jsonl', '-mmin', '-1440', '-exec', 'grep', '-lF', '-m1', '"continuedInSessionId":"S1"', '{}', '+'])
+  expect(runs.filter(argv => argv[0] === 'kill')).toEqual([])
+  expect(logs.some(line => line.endsWith(`| background | ${BACKGROUND_KEPT}`))).toBe(true)
+  expect(toasts).toEqual([BACKGROUND_KEPT])
+  expect(passedThrough).toBe(e)
 })
 
 test('the walk climbs from the shell to the first recorded ancestor, and its record must name this session or none', async () => {

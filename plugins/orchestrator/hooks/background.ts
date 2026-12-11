@@ -113,6 +113,24 @@ async function hostNames($: Held): Promise<string[]> {
   return [...new Set([...hostBasenames((await $.env.get('ORCHESTRATOR_HOST_CLI')) || 'claude', null), 'claude'])] // ORCHESTRATOR_HOST_CLI's default
 }
 
+// A conversation the operator moved out of its terminal (← on an empty prompt) goes on in a background
+// session: the transcript it left names that session as its continuation. Ending it lost his conversation
+// from his view and, Remote Control starting it again, ended it in a loop (2026-12-11, mini-tech2): it is kept,
+// and Esc in its terminal brings it back.
+export const BACKGROUND_KEPT = 'background session kept: it continues a conversation moved out of its terminal; Esc there brings it back.'
+// How recent a transcript that names its continuation may be, in minutes: a day.
+const MOVED_WITHIN_MIN = 1440
+
+// Whether this session continues a conversation moved out of its terminal: a transcript of the
+// configuration's projects, written within a day, names it as `continuedInSessionId`.
+async function movedFromTerminal($: Held): Promise<boolean> {
+  const id = await $.session.id()
+  if (!id) return false
+  const found = await $.process.run(['find', `${await configDir($)}/projects`, '-name', '*.jsonl', '-mmin', `-${MOVED_WITHIN_MIN}`,
+    '-exec', 'grep', '-lF', '-m1', `"continuedInSessionId":"${id}"`, '{}', '+'], { timeoutMs: 10_000 })
+  return found.stdout.trim() !== ''
+}
+
 // How many parents the walk climbs from a shell of this session to the session's own process.
 const ANCESTORS = 6
 
@@ -158,6 +176,11 @@ export function register(on: On<Held>): void {
 // on: ending a session is never guessed.
 export async function endIfBackground($: Held): Promise<void> {
   if (!isBackgroundSession(await $.env.get('CLAUDE_CODE_SESSION_KIND'), await $.env.get('CLAUDE_JOB_DIR'))) return
+  if (await movedFromTerminal($)) {
+    await logLine($, 'background', BACKGROUND_KEPT)
+    $.ui.toast(BACKGROUND_KEPT)
+    return
+  }
   await logLine($, 'background', BACKGROUND_END)
   $.ui.toast(BACKGROUND_END)
   const pid = await ownPid($)
