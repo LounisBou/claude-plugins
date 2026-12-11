@@ -415,7 +415,7 @@ test('a number or a repository the forge says does not exist is not asked again 
   expect(held(file(), 'acme/gone')).toEqual([[1, 'CLOSED']])
 })
 
-test('a repository still not found when asked again at a later hour is never asked again, its pull requests held closed', async () => {
+test('a repository still not found a day after its first « not found » is never asked again, its pull requests held closed', async () => {
   const { dollar, files, calls, file } = world()
   asks(files, 'acme/gone#1')
   const run = dollar.process.run
@@ -424,8 +424,8 @@ test('a repository still not found when asked again at a later hour is never ask
     if (answer !== null) calls.push([...argv])
     return answer ?? run(argv, init)
   }
-  for (const later of [0, HOUR, 2 * HOUR, 3 * HOUR]) await refreshPrFile(dollar, NOW + later)
-  expect(calls.map(argv => argv.at(-1)?.includes('name:"gone"'))).toEqual([true, true, false, false])
+  for (const later of [0, HOUR, 24 * HOUR + HOUR, 24 * HOUR + 2 * HOUR]) await refreshPrFile(dollar, NOW + later)
+  expect(calls.map(argv => argv.at(-1)?.includes('name:"gone"'))).toEqual([true, true, true, false])
   expect(held(file(), 'acme/gone')).toEqual([[1, 'CLOSED']])
 })
 

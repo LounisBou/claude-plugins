@@ -30,6 +30,12 @@ export const OPEN_PAGE = 100
 export const ENDED_PAGE = 50
 const LABELS_PAGE = 10
 const HOUR_MS = 60 * 60 * 1000
+/*
+ * A repository still not found this long after its first « not found » is taken for deleted and never asked again. A day,
+ * not an hour: the module archives the ledger line of a pull request read closed, so one the token stops seeing for a
+ * while must get the chance to come back first.
+ */
+const GONE_AFTER_MS = 24 * HOUR_MS
 /** The change log's last lines kept. */
 export const LOG_KEPT = 500
 
@@ -223,13 +229,14 @@ export async function askedPrs($: Held, state: string): Promise<Map<string, { re
  * file (`before`) does not hold settled, and those the sweep wants. Only a merged one is final: read once, then kept.
  * A closed one may be reopened, or have been answered NOT_FOUND for a moment (a repository the token does not see):
  * it is asked again at the first refresh whose UTC hour differs from the one the file was last read in. One held
- * closed for want of an answer (no head) since an hour before that reading was asked again then, still not found: final.
+ * closed for want of an answer (no head) for GONE_AFTER_MS at that reading is final: a repository that comes back later
+ * keeps its pull requests closed in the file.
  */
 export async function reposToRead($: Held, state: string, now: number, before?: PrFile, asked?: ReadonlyMap<string, { repo: string; pr: number }>): Promise<Map<string, number[]>> {
   const tracked = await trackedPrs($, state)
   const hourOf = (at: string | null | undefined) => Math.floor(Date.parse(at ?? '') / HOUR_MS)
   const isSameHour = Math.floor(now / HOUR_MS) === hourOf(before?.at)
-  const isGone = (pr: FilePr) => pr.head === '' && hourOf(pr.ended) < hourOf(before?.at)
+  const isGone = (pr: FilePr) => pr.head === '' && Date.parse(before?.at ?? '') - Date.parse(pr.ended ?? '') >= GONE_AFTER_MS
   const settled = new Set((before?.prs ?? []).filter(pr => pr.state === 'MERGED' || (pr.state === 'CLOSED' && (isSameHour || isGone(pr)))).map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
   for (const [key, { repo, pr }] of asked ?? await askedPrs($, state)) {
     if (settled.has(key)) continue
