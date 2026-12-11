@@ -89,22 +89,35 @@ export function isDue(state: AutoState, now: number): boolean {
 /** The foreground work: holds the export lock without waiting, re-reads the state under it, exports, records. */
 export function exportDue(options: AutoOptions): ExportResult {
   const { stateDir, now } = options
-  const result = exportExclusive(options, {
-    waitMs: 0,
-    when: () => {
-      if (!isDue(readAuto(stateDir), now())) return false
-      // Counted as it starts: a run that is killed, or throws, is a failed attempt all the same.
-      change(stateDir, state => ({ ...state, attempted_at: now(), failing: { ...state.failing, since: state.failing?.since ?? now(), attempts: (state.failing?.attempts ?? 0) + 1, reason: 'the run did not finish' } }))
-      return true
-    },
-  })
+  let started: number | undefined
+  const due = (): boolean => {
+    if (!isDue(readAuto(stateDir), now())) return false
+    started = now()
+    // Counted as it starts: a run that is killed, or throws, is a failed attempt all the same.
+    change(stateDir, state => ({ ...state, attempted_at: now(), failing: { ...state.failing, since: state.failing?.since ?? now(), attempts: (state.failing?.attempts ?? 0) + 1, reason: 'the run did not finish' } }))
+    return true
+  }
+  let result: ReturnType<typeof exportExclusive>
+  try {
+    result = exportExclusive(options, { waitMs: 0, when: due })
+  } catch (error) {
+    // A run that throws still leaves its dated end in the log.
+    if (started !== undefined) writeAtomic(join(stateDir, 'export.log'), `${endLine(started, now(), 'threw')}\n`)
+    throw error
+  }
   // Another export running, or the day already done by it: nothing to say.
   if (result.busy || result.skipped === true) return { lines: [], code: 0 }
   change(stateDir, ({ failing, ...state }) => (result.code === 0
     ? { ...state, exported_day: dayOf(now()) }
     : { ...state, failing: { since: now(), attempts: 1, ...failing, reason: (result.lines[0] ?? '').slice(0, 120) } }))
-  writeAtomic(join(stateDir, 'export.log'), `${result.lines.join('\n')}\n`)
+  writeAtomic(join(stateDir, 'export.log'), `${[...result.lines, endLine(started ?? now(), now(), `exit ${result.code}`)].join('\n')}\n`)
   return { lines: result.lines, code: result.code }
+}
+
+/** The dated last line of export.log: how the run ended, its duration and the process's peak resident memory. */
+export function endLine(started: number, ended: number, how: string): string {
+  const peak = Math.round(process.resourceUsage().maxRSS / 1024)
+  return `export: ended ${new Date(ended).toISOString()}, ${how}, ${((ended - started) / 1000).toFixed(1)} s, maxRSS ${peak} MiB`
 }
 
 /**
