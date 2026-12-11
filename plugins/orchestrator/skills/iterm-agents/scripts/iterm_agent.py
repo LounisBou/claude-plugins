@@ -344,6 +344,12 @@ AGENT_GATE_TOKENS = 240000
 # settings would move the synced directory to the trash.
 SYNCED_SKILLS_PREFIX = "anthropic-skills:"
 SYNCED_SKILLS_SETTING = "syncClaudeAiSkills"
+# The coordinator's bar counts the round's open questions, and the host re-runs a bar at rest
+# only every `refreshInterval` seconds (the statusbar sets 30). The coordinator alone re-runs it
+# every 2 s, about 5 % of one core (row 898). A `statusLine` in a launch's --settings replaces the
+# user's whole object (probed on the host: a partial one leaves no bar), so the launch carries a
+# copy of the one the session would run, read at launch, and none when there is none.
+COORD_BAR_SECONDS = 2
 # Tokens per character of a tool schema, measured on this host: 19,429 tokens for the 87,706
 # characters the first probe removed (the P0/P1 pair of the token analysis, 2026-10-18).
 TOKENS_PER_CHAR = 0.2215
@@ -6354,6 +6360,25 @@ def host_cuts(role):
     return cuts
 
 
+def status_line_of(dir_):
+    """The `statusLine` a session in `dir_` runs under: the last of the user's settings, the
+    project's and the project's local ones that sets it, or None. A file that cannot be read is
+    skipped: a spawn is never refused for it."""
+    line = None
+    project = os.path.join(dir_, '.claude')
+    for path in (os.path.join(host_config_dir(), "settings.json"),
+                 os.path.join(project, "settings.json"),
+                 os.path.join(project, "settings.local.json")):
+        try:
+            with open(path) as fh:
+                value = json.load(fh).get("statusLine")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(value, dict):
+            line = value
+    return line
+
+
 def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_file="",
                   account_connectors=False, gate_tokens=0, effort="", keep_tools=(),
                   drop_tools=(), keep_synced_skills=False, session=(), plugin_dirs=(),
@@ -6468,6 +6493,9 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     if plugins:
         settings["enabledPlugins"] = dict(plugins, **settings.get("enabledPlugins", {}))
     settings.update(host_cuts(title_role(title)))
+    line = status_line_of(dir_) if title_role(title) == COORD else None
+    if line:
+        settings["statusLine"] = dict(line, refreshInterval=COORD_BAR_SECONDS)
     if compact_window:
         # The launch's own compaction window, for one trial (--compact-window; the operator's answer of
         # 2026-12-08T20:33:53Z). It rides in the launch's --settings env: a shell export loses to the

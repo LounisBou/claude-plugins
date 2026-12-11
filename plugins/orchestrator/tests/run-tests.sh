@@ -16196,6 +16196,12 @@ check "an orchestrator's settings cut the synced skills, the plugins it never us
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leansettings)"
 check "a successor, an auditor and the coordinator's successor carry the cuts and no setting for remote control" '{"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | leansettings)|$(audl --auditor --title 'Audit: tm' | leansettings)|$(crdl --coordinator-successor --title 'Coord: ops' | leansettings)"
+# The coordinator's bar every 2 s: the user's whole statusLine copied, its interval alone changed,
+# and no other role's launch carries it.
+printf '{"model":"m","statusLine":{"type":"command","command":"/x/bar.sh","padding":0,"refreshInterval":30}}\n' > "$CRDCFG/settings.json"
+check "the coordinator's launch carries the user's statusLine at 2 s, another role's none" '{"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"},"statusLine":{"type":"command","command":"/x/bar.sh","padding":0,"refreshInterval":2}}|0' \
+  "$(crdl --coordinator-successor --title 'Coord: ops' | leansettings)|$(crdl --wake --title 'Orch: alpha' --model a-model --effort high | grep -c statusLine)"
+rm -f "$CRDCFG/settings.json"
 check "--keep-tool mcp__pr-review keeps the pr-review plugins too; a coordinator and an auditor turn no plugin off" "0|0|0|0" \
   "$(leanl --title 'Agent: x' --keep-tool mcp__pr-review | grep -c enabledPlugins)|$(orchv leanl --title 'Orch: x' --successor --no-remote-control --keep-tool mcp__pr-review | grep -c 'pr-review@m')|$(audl --auditor --title 'Audit: tm' | grep -c enabledPlugins)|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c enabledPlugins)"
 check "a missing install record turns no plugin off, and the spawn goes on" "0|1" \
