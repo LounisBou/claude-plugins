@@ -1,12 +1,12 @@
 import { strict as assert } from 'node:assert'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { CACHE_FILE, choiceOf, cleanScript, HOSTS_FILE, syncsOf, hostsOf, keyOf, machineOf, main, NOT_BACK, planOf, prepareScript, quoted, rulesOf, settleScript, unlisted, wordsUnder, type Deps, type Machine, type Plan } from './remote-docker.ts'
-import type { RunOptions } from './lib/process.ts'
+import { CACHE_FILE, changesScript, choiceOf, cleanScript, HOSTS_FILE, manifestScript, syncsOf, hostsOf, keyOf, machineOf, main, NOT_BACK, planOf, prepareScript, processDeps, quoted, rulesOf, settleScript, unlisted, wordsUnder, type Deps, type Machine, type Plan } from './remote-docker.ts'
+import { run, type RunOptions } from './lib/process.ts'
 import { shimOf, syncShim } from './shell-profile.ts'
 
 const TOP = '/w/repo'
@@ -162,7 +162,7 @@ function world(over: { ignored?: string; env?: Record<string, string>; hosts?: s
       if (argv[0] === 'sysctl') return { status: 0, stdout: figures(1, 10.4, 5.1, 14, 24), stderr: '' }
       if (argv.includes('sysctl')) return { status: 0, stdout: figures(1, 0.7, 1.9), stderr: '' }
       if (last.includes('mkdir -p "$HOME/remote-docker')) return { status: 0, stdout: '/home/g\nmac/7\nmac/99\nother/5\nmac/12\n', stderr: '' }
-      if (last.includes('-newer')) return { status: 0, stdout: './build/out.txt\0./x.hex\0', stderr: '' }
+      if (last.includes('awk')) return { status: 0, stdout: '+ f - - build/out.txt\n+ f - - x.hex\n', stderr: '' }
       return { status: 0, stdout: '', stderr: '' }
     },
     attach: async argv => {
@@ -173,6 +173,8 @@ function world(over: { ignored?: string; env?: Record<string, string>; hosts?: s
     read: path => files.get(path),
     write: (path, text) => void files.set(path, text),
     real: same,
+    stat: () => null,
+    remove: () => true,
     alive: pid => pid === 12,
     onSignal: h => {
       handler = h
@@ -221,7 +223,7 @@ test('remotely: the image checked, the clone under the lock, the sync into it, t
   const w = world({ hosts: 'g@mini\n', attach: a => a[0] === 'ssh' ? 3 : 0 })
   assert.equal(await main(RUN, w.deps), 3, "the command's exit code")
   assert.deepEqual(w.said, ['docker: running on g@mini\n'])
-  const [prepare, wrote, clean] = w.scripts()
+  const [prepare, manifest, wrote, clean] = w.scripts()
   assert.equal(prepare, prepareScript({ key: 'o-r', run: 'run-7-lfls' }, 'img:1', 'sha256:abc'))
   const syncs = w.calls.filter(c => c.argv[0] === 'rsync' && c.argv.includes('--filter=. -'))
   assert.deepEqual(syncs.map(c => [c.argv.slice(-2), c.options?.input]), [[[`${TOP}/`, 'g@mini:remote-docker/o-r/run-7-lfls/'], '+ /a.c\n+ /src/\n+ /src/b.c\n- *\n']], 'nothing ignored: one sync')
@@ -229,8 +231,8 @@ test('remotely: the image checked, the clone under the lock, the sync into it, t
   const command = w.attached[0] ?? []
   assert.deepEqual(command.slice(-3, -1), ['-n', 'g@mini'])
   assert.equal(w.unquoted(command.at(-1) ?? ''), `cd '/home/g/remote-docker/o-r/run-7-lfls' && exec docker 'run' '--rm' '-v' '/home/g/remote-docker/o-r/run-7-lfls:/workspace' '-w' '/workspace' '--label' 'remote-docker.run=mac/7' '--label' 'remote-docker.dir=o-r/run-7-lfls' 'img:1' 'ceedling' 'test:all'`)
-  assert.ok(wrote?.startsWith(settleScript({ key: 'o-r', run: 'run-7-lfls' })), 'the run, outputs included, made the next base')
-  assert.match(wrote ?? '', /cd run-7-lfls && find \. -type f -newer \.\.\/run-7-lfls\.start -print0/)
+  assert.equal(manifest, manifestScript({ key: 'o-r', run: 'run-7-lfls' }), "the copy's manifest, after the sync")
+  assert.equal(wrote, `${settleScript({ key: 'o-r', run: 'run-7-lfls' })}${changesScript({ key: 'o-r', run: 'run-7-lfls' })}`, 'the run, outputs included, made the next base, then its changes')
   const back = w.calls.find(c => c.argv[0] === 'rsync' && c.argv.includes('--from0'))
   assert.deepEqual([back?.argv.slice(-2), back?.options?.input], [['g@mini:remote-docker/o-r/run-7-lfls/', `${TOP}/`], 'build/out.txt\0x.hex\0'])
   assert.equal(clean, cleanScript({ key: 'o-r', run: 'run-7-lfls' }, ['mac/7', 'mac/99'], false), "a live shim's container and another machine's are left")
@@ -297,7 +299,7 @@ test("an image not here, or there under another id, runs it here", async () => {
 })
 
 test('files the run wrote that cannot be listed or brought back: said, 70, the run dir kept there', async () => {
-  for (const fails of ['-newer', '--from0']) {
+  for (const fails of ['awk', '--from0']) {
     const w = world({ hosts: 'g@mini\n', replies: a => a.some(x => x.includes(fails)) ? { status: 1, stdout: '' } : undefined })
     assert.equal(await main(RUN, w.deps), NOT_BACK, fails)
     assert.deepEqual(w.said.at(-1), 'docker: the files the run wrote could not all be brought back from g@mini: they are kept there, in ~/remote-docker/o-r/run-7-lfls\n')
@@ -360,6 +362,7 @@ function remoteHome() {
     '  "ps -q" | "ps -aq") case "$*" in *"${STUB_LIVE:-none}"*) echo c1 ;; esac ;;',
     '  "ps -a") echo mac/99 ;;',
     '  "rm -f") echo "$*" >> "$HOME/.rm" ;;',
+    '  "run "*) for a; do last=$a; done; exec sh -c "$last" ;;',
     'esac',
     '',
   ].join('\n'))
@@ -444,6 +447,88 @@ test("settle makes the run's copy the next base under the lock; clean removes th
   assert.deepEqual([readFileSync(join(r.home, '.rm'), 'utf8'), existsSync(r.at('o-r', 'run-7-a'))], ['rm -f c1\n', true])
   assert.equal(r.sh(cleanScript(PLACE, ['mac/7'], false)).status, 0)
   assert.deepEqual(readdirSync(r.at('o-r')), ['base'])
+})
+
+/*
+ * A whole remote run, for real: the checkout a git repository of its own, the host a home of its own
+ * (remoteHome), each ssh run there by sh and each rsync between the two directories; the docker stub
+ * runs the container's command in the run's copy. The checkout: `tracked.c`, `keep.c` and `Makefile`
+ * tracked, `untracked.txt` not, `dist/` ignored, all dated in 2023.
+ */
+async function wholeRun(command: string, signal = false) {
+  const r = remoteHome()
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-')))
+  const state = mkdtempSync(join(tmpdir(), 'state-'))
+  writeFileSync(join(state, HOSTS_FILE), 'g@mini\n')
+  const files: Record<string, string> = { '.gitignore': 'dist/\n', 'tracked.c': 'tracked\n', 'keep.c': 'kept\n', 'Makefile': 'all:\n', 'untracked.txt': 'u\n', 'dist/old.o': 'o\n', 'dist/sub/deep.o': 'd\n' }
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(top, path)), { recursive: true })
+    writeFileSync(join(top, path), text)
+    utimesSync(join(top, path), 1_700_000_000, 1_700_000_000)
+  }
+  const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: top, encoding: 'utf8' })
+  git('init', '-q')
+  git('add', '.gitignore', 'tracked.c', 'keep.c', 'Makefile')
+  git('commit', '-qm', 'init')
+  const env = { HOME: r.home, PATH: `${join(r.home, '.bin')}:/usr/bin:/bin`, STUB_ID: 'sha256:abc', TOP: top }
+  const real = processDeps()
+  const said: string[] = []
+  let handler: ((s: NodeJS.Signals) => void) | undefined
+  const deps: Deps = {
+    ...real,
+    env: { ORCHESTRATOR_STATE_DIR: state, ORCHESTRATOR_REAL_DOCKER: '/usr/local/bin/docker' },
+    cwd: top, pid: 7, machine: 'mac', now: () => 1_000_000,
+    run: async (argv, options) => {
+      if (argv[0] === 'sysctl') return { status: 0, stdout: figures(1, 10.4, 5.1, 14, 24), stderr: '' }
+      if (argv.includes('sysctl')) return { status: 0, stdout: figures(1, 0.7, 1.9), stderr: '' }
+      if (argv[0] === '/usr/local/bin/docker') return { status: 0, stdout: 'sha256:abc\n', stderr: '' }
+      if (argv[0] === 'ssh') return run(['sh', '-c', argv.at(-1) ?? ''], { ...options, cwd: r.home, env })
+      if (argv[0] !== 'rsync') return run(argv, options)
+      const local = argv.filter((a, k) => a !== '-e' && argv[k - 1] !== '-e').map(a => a.replace(/^g@mini:/, `${r.home}/`))
+      return run(['rsync', ...local.slice(1)], options)
+    },
+    attach: async argv => {
+      const ran = await run(['sh', '-c', argv.at(-1) ?? ''], { cwd: r.home, env })
+      if (!signal) return ran.status
+      handler?.('SIGINT')
+      return null
+    },
+    alive: () => false,
+    onSignal: h => {
+      handler = h
+      return () => { handler = undefined }
+    },
+    io: { out: () => {}, err: text => void said.push(text) },
+  }
+  const status = await main(['run', '--rm', '-v', `${top}:/w`, '-w', '/w', 'img:1', 'sh', '-c', command], deps)
+  const at = (path: string): string | null => existsSync(join(top, path)) ? readFileSync(join(top, path), 'utf8') : null
+  return { status, said, at, top, there: r.at() }
+}
+
+test('a remote run that removes a tracked, an untracked and an ignored file, renames one and copies one with its date: the same here', async () => {
+  const w = await wholeRun('rm tracked.c untracked.txt && rm -rf dist && mv keep.c renamed.c && cp -p Makefile Makefile.copy && mkdir -p made/empty && echo w > written.txt')
+  assert.deepEqual([w.status, w.said], [0, ['docker: running on g@mini\n']])
+  assert.deepEqual(['tracked.c', 'untracked.txt', 'dist/old.o', 'keep.c'].map(w.at), [null, null, null, null], 'removed here, as a run here would')
+  assert.equal(existsSync(join(w.top, 'dist')), false, 'the directory the run removed is gone here')
+  assert.deepEqual(['renamed.c', 'Makefile.copy', 'written.txt'].map(w.at), ['kept\n', 'all:\n', 'w\n'], 'a rename and a copy with its old date come back')
+  assert.equal(lstatSync(join(w.top, 'Makefile.copy')).mtimeMs, 1_700_000_000_000, 'with their date')
+  assert.equal(lstatSync(join(w.top, 'made', 'empty')).isDirectory(), true, 'a directory the run made comes back')
+})
+
+test('a remote run over files changed here during it: here\'s kept, named on stderr; the rest applied', async () => {
+  const w = await wholeRun('echo there >> tracked.c && rm keep.c && echo there > new.txt && rm untracked.txt && echo here > "$TOP/tracked.c" && echo here > "$TOP/keep.c" && echo here > "$TOP/new.txt"')
+  assert.equal(w.status, 0)
+  assert.deepEqual(['tracked.c', 'keep.c', 'new.txt', 'untracked.txt'].map(w.at), ['here\n', 'here\n', 'here\n', null])
+  assert.equal(w.said.length, 2, w.said.join(''))
+  assert.match(w.said[1] ?? '', /^docker: changed here during the run, kept here: /)
+  assert.deepEqual((w.said[1] ?? '').replace(/^.*kept here: /, '').trim().split(', ').sort(), ['keep.c', 'new.txt', 'tracked.c'])
+})
+
+test('an interrupted remote run changes nothing here, and leaves nothing there', async () => {
+  const w = await wholeRun('rm tracked.c && rm -rf dist && echo w > written.txt', true)
+  assert.equal(w.status, 130)
+  assert.deepEqual(['tracked.c', 'dist/old.o', 'written.txt'].map(w.at), ['tracked\n', 'o\n', null])
+  assert.deepEqual(readdirSync(join(w.there, basename(w.top))), [], 'no copy, no marker')
 })
 
 const SHIM = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'shell', 'docker-shim')

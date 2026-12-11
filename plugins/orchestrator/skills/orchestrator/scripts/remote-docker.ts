@@ -18,16 +18,20 @@
 // `run-<id>/` under a lock held by one remote command at a time (copy-on-write, dates kept); the files
 // git lists (`git ls-files -co --exclude-standard`) are rsynced into that clone by their content, then
 // the files git ignores under each path the run names (`.env`, `node_modules/`, a build directory) by
-// their size and date, so that only what changed since the last run goes. The command runs there by
-// ssh with its paths rewritten and the labels `remote-docker.run=<machine>/<pid>` and
+// their size and date, so that only what changed since the last run goes. The copy's manifest (each
+// path, its size and date) is written in the run's marker. The command runs there by ssh with its
+// paths rewritten and the labels `remote-docker.run=<machine>/<pid>` and
 // `remote-docker.dir=<key>/run-<id>`. Then the run's copy, the files it wrote included, becomes the
-// next `base/`, those files come back into the checkout, and the run's containers and directory are
-// removed; on a signal, the containers and directory alone. A labelled container of a shim of this
+// next `base/`; a second manifest against the first gives what the run created, changed and removed,
+// whatever the dates it left: what it created or changed comes back into the checkout (by content),
+// what it removed is removed here, as a run here would. A path changed here since it was sent is kept,
+// and named on stderr. The run's containers and directory are then removed; on a signal, the
+// containers and directory alone, nothing applied here. A labelled container of a shim of this
 // machine that died is removed by the next run; a run directory over 2 h old with no container running
 // under its label, and a `base/` unused for a week, by the next run's sweep. Its exit code is the
 // command's; files it wrote that could not be brought back give 70, the run's directory kept there.
 import { spawn } from 'node:child_process'
-import { readFileSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setting, type Env } from '../../../core/paths.ts'
@@ -262,6 +266,10 @@ export interface Deps {
   readonly read: (path: string) => string | undefined
   readonly write: (path: string, text: string) => void
   readonly real: (path: string) => string
+  /** A path's own size and date (a link not followed), in whole seconds; null when there is none. */
+  readonly stat: (path: string) => Entry | null
+  /** Removes a file, or a directory when it is empty: false when it could not. */
+  readonly remove: (path: string, dir: boolean) => boolean
   readonly alive: (pid: number) => boolean
   /** Calls `handler` on SIGINT, SIGTERM or SIGHUP until the returned function is called. */
   readonly onSignal: (handler: (signal: NodeJS.Signals) => void) => () => void
@@ -375,6 +383,71 @@ export function cleanScript(place: Place, labels: readonly string[], keep: boole
   return `${remove}${keep ? '' : `${cdTo(place)}rm -rf ${place.run} ${place.run}.start`}`
 }
 
+/** A path's size and date in whole seconds, or a directory. */
+export type Entry = { readonly dir: boolean; readonly mtime: number; readonly size: number }
+
+/** Each path under the current directory, one a line: `d 0 0 ./<path>` for a directory, `f <date> <size> ./<path>` else. */
+const MANIFEST = `find . ! -path . -print0 | perl -0ne 'chomp; my @s = lstat or next; print -d _ ? "d 0 0 $_\\n" : "f $s[9] $s[7] $_\\n"'`
+
+/** Before the command, the run's copy as it was sent: its manifest, written in its marker. */
+export function manifestScript(place: Place): string {
+  return `${cdTo(place)}cd ${place.run} && ${MANIFEST} > ../${place.run}.start`
+}
+
+/**
+ * After the command, inside the run's copy: what it changed against the marker's manifest, one a line,
+ * `+ <f|d> - - <path>` created, `~ f <date> <size> <path>` changed (its size or date), `- <f|d> <date>
+ * <size> <path>` removed, the figures those it had when sent.
+ */
+export function changesScript(place: Place): string {
+  const awk = 'function p(l) { sub(/^[^ ]* [^ ]* [^ ]* /, "", l); sub(/^\\.\\//, "", l); return l } '
+    + 'FILENAME == ARGV[1] { b[$1 " " p($0)] = $2 " " $3; next } '
+    + '{ k = $1 " " p($0); if (!(k in b)) print "+ " $1 " - - " p($0); else { if ($1 == "f" && b[k] != $2 " " $3) print "~ f " b[k] " " p($0); delete b[k] } } '
+    + 'END { for (k in b) print "- " substr(k, 1, 1) " " b[k] " " substr(k, 3) }'
+  return `${cdTo(place)}cd ${place.run} && ${MANIFEST} | awk '${awk}' ../${place.run}.start -`
+}
+
+/** One line of `changesScript`. */
+export type Change = { readonly op: '+' | '~' | '-'; readonly dir: boolean; readonly sent: { readonly mtime: number; readonly size: number } | null; readonly path: string }
+
+/** The lines of `changesScript`; a line not of its form, or a path that leaves the checkout, is none. */
+export function changesOf(text: string): Change[] {
+  const changes: Change[] = []
+  for (const line of text.split('\n')) {
+    const m = /^([+~-]) ([fd]) (-|\d+) (-|\d+) (.+)$/.exec(line)
+    if (m === null) continue
+    const [, op = '', kind = '', mtime = '', size = '', path = ''] = m
+    if (isAbsolute(path) || path.split('/').some(s => s === '..' || s === '')) continue
+    changes.push({ op: op as Change['op'], dir: kind === 'd', sent: mtime === '-' ? null : { mtime: Number(mtime), size: Number(size) }, path })
+  }
+  return changes
+}
+
+/**
+ * What the run's changes do here, `here` giving a path's state in the checkout now: the paths to bring
+ * back, the files and then the directories to remove (deepest first), and the paths changed here since
+ * they were sent, kept.
+ */
+export function backOf(changes: readonly Change[], here: (path: string) => Entry | null): { fetch: string[]; remove: string[]; dirs: string[]; kept: string[] } {
+  const out = { fetch: [] as string[], remove: [] as string[], dirs: [] as string[], kept: [] as string[] }
+  const asSent = (c: Change, h: Entry | null): boolean => c.sent === null ? h === null : h !== null && !h.dir && h.mtime === c.sent.mtime && h.size === c.sent.size
+  for (const c of changes) {
+    const h = here(c.path)
+    if (c.dir) {
+      if (c.op === '-') out.dirs.push(c.path)
+      else if (h === null) out.fetch.push(c.path)
+      else if (!h.dir) out.kept.push(c.path)
+    } else if (c.op === '-') {
+      if (h === null) continue
+      if (asSent(c, h)) out.remove.push(c.path)
+      else out.kept.push(c.path)
+    } else if (asSent(c, h)) out.fetch.push(c.path)
+    else out.kept.push(c.path)
+  }
+  out.dirs.sort((a, b) => b.split('/').length - a.split('/').length || b.localeCompare(a))
+  return out
+}
+
 /** The plan run on `host`; what fails before the command starts runs it here instead. */
 async function remote(host: string, top: string, plan: Plan & { where: 'remote'; id: string; files: readonly string[]; ignored: readonly string[] }, deps: Deps, say: (line: string) => void, here: (why: string) => Promise<number>): Promise<number> {
   const ssh = (script: string, input?: string): Promise<{ status: number | null; stdout: string }> =>
@@ -397,6 +470,7 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
     synced = await deps.run(argv, { stderr: 'pipe', input })
     if (synced.status !== 0) break
   }
+  if (synced.status === 0) synced = await ssh(manifestScript(place))
   if (synced.status !== 0) {
     await ssh(cleanScript(place, [], false))
     return here(`the checkout could not be copied to ${host}`)
@@ -422,11 +496,18 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
     return 128 + (SIGNAL_NUMBER[caught.signal] ?? 1)
   }
   if (status === 255) say(`ssh to ${host} failed during the run (255): not run again`)
-  const wrote = await ssh(`${settleScript(place)}${cdTo(place)}cd ${place.run} && find . -type f -newer ../${place.run}.start -print0`)
-  const back = wrote.stdout.split('\0').map(f => f.replace(/^\.\//, '')).filter(f => f !== '')
-  const fetched = wrote.status !== 0 || back.length === 0 ? wrote : await deps.run(['rsync', '-a', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${back.join('\0')}\0` })
+  const wrote = await ssh(`${settleScript(place)}${changesScript(place)}`)
+  const back = backOf(changesOf(wrote.stdout), path => deps.stat(join(top, path)))
+  const fetched = wrote.status !== 0 || back.fetch.length === 0 ? wrote : await deps.run(['rsync', '-a', '-c', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${back.fetch.join('\0')}\0` })
   const lost = fetched.status !== 0
   if (lost) say(`the files the run wrote could not all be brought back from ${host}: they are kept there, in ~/${dir}/${place.run}`)
+  else {
+    const named = (paths: readonly string[]): string => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
+    const stuck = back.remove.filter(path => !deps.remove(join(top, path), false))
+    for (const path of back.dirs) deps.remove(join(top, path), true)
+    if (back.kept.length > 0) say(`changed here during the run, kept here: ${named(back.kept)}`)
+    if (stuck.length > 0) say(`removed by the run, could not be removed here: ${named(stuck)}`)
+  }
   await ssh(cleanScript(place, [label, ...dead], lost))
   return lost && status === 0 ? NOT_BACK : status ?? 1
 }
@@ -454,6 +535,23 @@ export function processDeps(): Deps {
         return realpathSync(path)
       } catch {
         return path
+      }
+    },
+    stat: path => {
+      try {
+        const s = lstatSync(path)
+        return { dir: s.isDirectory(), mtime: Math.floor(s.mtimeMs / 1000), size: s.size }
+      } catch {
+        return null
+      }
+    },
+    remove: (path, dir) => {
+      try {
+        if (dir) rmdirSync(path)
+        else unlinkSync(path)
+        return true
+      } catch {
+        return false
       }
     },
     alive: pid => {

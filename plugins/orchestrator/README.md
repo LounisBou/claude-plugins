@@ -242,7 +242,9 @@ A `docker build` stays here, and so does a run whose image is not here or has an
 that names a path that is not there. The files git lists are sent by content, then the files git
 ignores under each path the run names (`.env`, `node_modules`, a build directory) by size and date,
 against the copy the host keeps per repository: the first run sends them all, the next ones what
-changed. In the shells of a session the launcher spawned, the shell file puts
+changed. When the command ends, what it created, changed, renamed or removed there is done here too,
+as a run here would, whatever the dates it left; a file changed here since it was sent is kept, and
+named on stderr. An interrupted run changes nothing here. In the shells of a session the launcher spawned, the shell file puts
 `docker-shim` of the protected root first on PATH: a link to the plugin's `shell/docker-shim`, which
 the install and the session start's sync keep pointed at the plugin. Any other docker subcommand is
 the real docker's, and so is a run when no node can run the script. `skills/orchestrator/scripts/remote-docker.ts` says what stays here and why, how
