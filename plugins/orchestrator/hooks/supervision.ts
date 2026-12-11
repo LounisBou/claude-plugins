@@ -4741,7 +4741,7 @@ async function readAppended($: Host<'fs' | 'process'>, book: UsageBook, path: st
   ingest(book, path, offset, read.text, read.consumed)
 }
 
-async function refreshDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, bound = RELAY_BOUND_MS): Promise<void> {
+export async function refreshDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, bound = RELAY_BOUND_MS): Promise<void> {
   // Detached: the hook goes on, and the read writes the row and the deck again when it is done.
   void refreshUsage($)
   try {

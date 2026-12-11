@@ -28,7 +28,7 @@ import { machineLabel } from './remote-row.ts'
 import type { RoundEntry } from './round.ts'
 import { askedKey } from './asked-key.ts'
 import { callTodo, whoAmI } from './todo.ts'
-import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, sessionKey, sessionRole, tellSettled } from './supervision.ts'
+import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionRole, tellSettled } from './supervision.ts'
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Fields, type Me, type Plan, type SettleRequest } from './settle.ts'
 import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
@@ -823,6 +823,9 @@ export async function closeRound(
   if (done === null) return null
   if ('error' in done) return { error: done.error }
   await written?.()
+  // The coordinator's status line counts from the deck: a close in the pane makes no turn there, so
+  // the deck is written now, before the sends, not at some session's next turn end.
+  await refreshDeck($)
   const said: string[] = []
   if (done.answeredBy !== null) await journalAnswer($, path, done)
   const relay = done.entry['v'] === ASK_VERSION ? null : parseRoundEntry(JSON.stringify(done.entry))
