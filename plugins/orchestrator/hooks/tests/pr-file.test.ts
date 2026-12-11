@@ -424,7 +424,6 @@ test('a repository still not found when asked again at a later hour is never ask
     if (answer !== null) calls.push([...argv])
     return answer ?? run(argv, init)
   }
-  const HOUR = 60 * 60 * 1000
   for (const later of [0, HOUR, 2 * HOUR, 3 * HOUR]) await refreshPrFile(dollar, NOW + later)
   expect(calls.map(argv => argv.at(-1)?.includes('name:"gone"'))).toEqual([true, true, false, false])
   expect(held(file(), 'acme/gone')).toEqual([[1, 'CLOSED']])
