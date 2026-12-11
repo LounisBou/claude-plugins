@@ -87,7 +87,16 @@ test('in the foreground it exports, marks the day, and is not due again that day
     assert.equal(git(['rev-list', '--count', 'main'], r.remote).stdout.trim(), '1')
     assert.deepEqual(runAuto(r.options({ foreground: false, now: () => NOON + 3_600_000 })), { lines: [], code: 0 })
     assert.equal(r.detached.length, 0)
-    assert.equal(readFileSync(join(r.state, 'export.log'), 'utf8'), 'export: 1 day file(s) of box pushed to the logs repository\n')
+    assert.match(readFileSync(join(r.state, 'export.log'), 'utf8'), /^export: 1 day file\(s\) of box pushed to the logs repository\nexport: ended 2026-11-14T12:00:00\.000Z, exit 0, 0\.0 s, maxRSS \d+ MiB\n$/)
+  })
+})
+
+test('a failed automatic export still ends its log with a dated line: its exit code, duration and peak memory', () => {
+  rig(r => {
+    writeFileSync(join(r.remote, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    assert.equal(runAuto(r.options()).code, 1)
+    const last = readFileSync(join(r.state, 'export.log'), 'utf8').trimEnd().split('\n').at(-1)
+    assert.match(last ?? '', /^export: ended 2026-11-14T12:00:00\.000Z, exit 1, 0\.0 s, maxRSS [1-9]\d* MiB$/)
   })
 })
 
@@ -121,7 +130,7 @@ test('a stored line the scan flags does not refuse the automatic export: its log
     const result = runAuto(r.options())
     assert.deepEqual(result, { lines: ['export: 1 day file(s) of box pushed to the logs repository', 'export: 1 stored line(s) redacted again in the exported copy, 0 left out of it'], code: 0 })
     assert.equal(readAuto(r.state).exported_day, '2026-11-14')
-    assert.equal(readFileSync(join(r.state, 'export.log'), 'utf8'), `${result.lines.join('\n')}\n`)
+    assert.ok(readFileSync(join(r.state, 'export.log'), 'utf8').startsWith(`${result.lines.join('\n')}\nexport: ended `))
     assert.equal(git(['grep', '-F', '-c', '-e', SECRET, 'main'], r.remote).status, 1)
   })
 })
