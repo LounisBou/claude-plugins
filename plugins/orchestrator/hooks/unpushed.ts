@@ -13,7 +13,9 @@ export const lineOf = (done: Awaited<ReturnType<FactsRun>>): string | null => (d
  * The commits of HEAD that no remote holds, in the checkout `run` runs in, given `count`, those git counts on no
  * remote-tracking ref; null unread. A pin of a pull request may have no such ref for its head: `pin --pr` fetches it
  * to FETCH_HEAD alone. So a pin that counts some asks the origin for its pull request's head, and counts none when
- * that head is HEAD, or a descendant of it: a pull request that moved on holds the older head it was pinned at.
+ * that head is HEAD, or a descendant of it: a pull request that moved on holds the older head it was pinned at. A pull
+ * request force-pushed past it holds it no more, so a pin whose HEAD never moved since it was made counts none either:
+ * its commit is the one it was pinned at, which is its source's, never the pin's own work.
  */
 export async function unpushedOf(run: FactsRun, count: number): Promise<number | null> {
   if (!(count > 0)) return count
@@ -25,7 +27,17 @@ export async function unpushedOf(run: FactsRun, count: number): Promise<number |
   // No marker: the checkout is no pin of a pull request.
   if (pr === null || !/^\d+$/.test(pr)) return count
   const held = await inPullHead(run, pr)
-  return held === null ? null : held ? 0 : count
+  if (held === null) return null
+  return held || (await neverMoved(run)) ? 0 : count
+}
+
+/** Whether HEAD's reflog names no commit but HEAD's: no commit, checkout or reset since `git worktree add` made it. */
+async function neverMoved(run: FactsRun): Promise<boolean> {
+  const head = lineOf(await run(['git', 'rev-parse', 'HEAD']))
+  const log = lineOf(await run(['git', 'reflog', 'show', '--format=%H', 'HEAD']))
+  // An empty or unread reflog (expired, or turned off) proves nothing.
+  if (head === null || log === null || log === '') return false
+  return log.split('\n').every(sha => sha === head)
 }
 
 /**

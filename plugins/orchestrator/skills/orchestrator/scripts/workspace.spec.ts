@@ -1941,6 +1941,16 @@ test('delete: a review pin left at an older head of its pull request, an ancesto
   assert.deepEqual([r.code, r.err, existsSync(pinned)], [0, '', false])
 })
 
+test('delete: a review pin left at a head its pull request was force-pushed past goes, since it never moved', async () => {
+  const { pinned, head } = await reviewPin()
+  const other = join(dir, 'author')
+  g(other, 'commit', '-q', '--amend', '-m', 'Pr rebased')
+  g(other, 'push', '-q', '--force', 'origin', 'HEAD:refs/pull/5/head')
+  assert.throws(() => g(other, 'merge-base', '--is-ancestor', head, 'HEAD'), /Command failed/, 'the case: the new head does not hold the pinned one')
+  const r = await ws(world(), 'delete', pinned)
+  assert.deepEqual([r.code, r.err, existsSync(pinned)], [0, '', false])
+})
+
 test('delete: a review pin holding a commit of its own, though the pull request moved on, is still refused', async () => {
   const { pinned, head } = await reviewPin()
   advancePull(head)
