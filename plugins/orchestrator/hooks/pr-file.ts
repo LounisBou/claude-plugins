@@ -222,12 +222,15 @@ export async function askedPrs($: Held, state: string): Promise<Map<string, { re
  * The repositories to read: those the records name, with their numbers, those of his open requests' pull requests the
  * file (`before`) does not hold settled, and those the sweep wants. Only a merged one is final: read once, then kept.
  * A closed one may be reopened, or have been answered NOT_FOUND for a moment (a repository the token does not see):
- * it is asked again at the first refresh whose UTC hour differs from the one the file was last read in.
+ * it is asked again at the first refresh whose UTC hour differs from the one the file was last read in. One held
+ * closed for want of an answer (no head) since an hour before that reading was asked again then, still not found: final.
  */
 export async function reposToRead($: Held, state: string, now: number, before?: PrFile, asked?: ReadonlyMap<string, { repo: string; pr: number }>): Promise<Map<string, number[]>> {
   const tracked = await trackedPrs($, state)
-  const isSameHour = Math.floor(now / HOUR_MS) === Math.floor(Date.parse(before?.at ?? '') / HOUR_MS)
-  const settled = new Set((before?.prs ?? []).filter(pr => pr.state === 'MERGED' || (pr.state === 'CLOSED' && isSameHour)).map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
+  const hourOf = (at: string | null | undefined) => Math.floor(Date.parse(at ?? '') / HOUR_MS)
+  const isSameHour = Math.floor(now / HOUR_MS) === hourOf(before?.at)
+  const isGone = (pr: FilePr) => pr.head === '' && hourOf(pr.ended) < hourOf(before?.at)
+  const settled = new Set((before?.prs ?? []).filter(pr => pr.state === 'MERGED' || (pr.state === 'CLOSED' && (isSameHour || isGone(pr)))).map(pr => prKey(pr.repo, pr.pr).toLowerCase()))
   for (const [key, { repo, pr }] of asked ?? await askedPrs($, state)) {
     if (settled.has(key)) continue
     const named = [...tracked.keys()].find(known => known.toLowerCase() === repo.toLowerCase()) ?? repo
