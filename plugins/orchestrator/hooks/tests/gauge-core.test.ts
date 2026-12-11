@@ -158,6 +158,22 @@ test("a turn's own tool calls measure the session before its end, a subagent's d
   expect(d.files.has(`${MEASURES}/s-turn.json`)).toBe(false)
   await call($, {}, async (x: unknown) => x)
   expect(d.files.has(`${MEASURES}/s-turn.json`)).toBe(true)
+  d.files.delete(`${MEASURES}/s-turn.json`)
+  await call($, {}, async (x: unknown) => x)
+  expect(d.files.has(`${MEASURES}/s-turn.json`)).toBe(false)
+})
+
+test('the tool calls of one message measure the session once', async () => {
+  const call = hooksOn(capture(registerGauge), 'tool.call')[0]!.handler
+  let reads = 0
+  const $ = hostOf({
+    ...disk(),
+    session: { usage: async () => { reads++; return { context: { tokens: 5, window: 10, percent: 50 } } }, model: async () => 'a-model', id: async () => 's-together' },
+    env: { get: async (name: string) => (name === 'CLAUDE_CONFIG_DIR' ? '/tmp/cfg' : undefined) },
+    ui: { toast: () => undefined, invalidate: () => undefined },
+  })
+  await Promise.all([1, 2, 3, 4].map(() => call($, {}, async (x: unknown) => x)))
+  expect(reads).toBe(1)
 })
 
 test('a session end keeps its measure file, and one never measured leaves none: no empty file is ever written', async () => {

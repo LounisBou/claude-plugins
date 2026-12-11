@@ -115,7 +115,11 @@ export function register(on: On<Gauge>): void {
   on('tool.call', {}, async ($, e, next) => {
     try {
       const sessionId = await $.session.id()
-      if (!e.agentId && Date.now() - (measuredAt.get(sessionId) ?? 0) >= MID_TURN_SPACING_MS) await measure($, sessionId)
+      // The slot is taken before measuring: the calls of one message arrive together, and only the first measures.
+      if (!e.agentId && Date.now() - (measuredAt.get(sessionId) ?? 0) >= MID_TURN_SPACING_MS) {
+        measuredAt.set(sessionId, Date.now())
+        await measure($, sessionId)
+      }
     } catch (err) {
       await logLine($, 'gauge', messageOf(err))
     }
