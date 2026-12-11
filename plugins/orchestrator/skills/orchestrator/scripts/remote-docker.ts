@@ -18,16 +18,21 @@
 // `run-<id>/` under a lock held by one remote command at a time (copy-on-write, dates kept); the files
 // git lists (`git ls-files -co --exclude-standard`) are rsynced into that clone by their content, then
 // the files git ignores under each path the run names (`.env`, `node_modules/`, a build directory) by
-// their size and date, so that only what changed since the last run goes. The command runs there by
-// ssh with its paths rewritten and the labels `remote-docker.run=<machine>/<pid>` and
+// their size and date, so that only what changed since the last run goes. The copy's manifest (each
+// path, its size and date) is written in the run's marker. The command runs there by ssh with its
+// paths rewritten and the labels `remote-docker.run=<machine>/<pid>` and
 // `remote-docker.dir=<key>/run-<id>`. Then the run's copy, the files it wrote included, becomes the
-// next `base/`, those files come back into the checkout, and the run's containers and directory are
-// removed; on a signal, the containers and directory alone. A labelled container of a shim of this
+// next `base/`; a second manifest against the first gives what the run created, changed and removed,
+// whatever the dates it left: what it created or changed comes back into the checkout (by content),
+// what it removed is removed here, as a run here would. A path changed here since it was sent is kept,
+// and named on stderr. The run's containers and directory are then removed; on a signal, the
+// containers and directory alone, nothing applied here; on an ssh that dropped (255), the containers alone,
+// nothing applied here, the run's directory kept there. A labelled container of a shim of this
 // machine that died is removed by the next run; a run directory over 2 h old with no container running
 // under its label, and a `base/` unused for a week, by the next run's sweep. Its exit code is the
 // command's; files it wrote that could not be brought back give 70, the run's directory kept there.
 import { spawn } from 'node:child_process'
-import { readFileSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setting, type Env } from '../../../core/paths.ts'
@@ -262,6 +267,10 @@ export interface Deps {
   readonly read: (path: string) => string | undefined
   readonly write: (path: string, text: string) => void
   readonly real: (path: string) => string
+  /** A path's own size and date (a link not followed), in whole seconds; null when there is none. */
+  readonly stat: (path: string) => Entry | null
+  /** Removes a file, or a directory when it is empty: false when it could not. */
+  readonly remove: (path: string, dir: boolean) => boolean
   readonly alive: (pid: number) => boolean
   /** Calls `handler` on SIGINT, SIGTERM or SIGHUP until the returned function is called. */
   readonly onSignal: (handler: (signal: NodeJS.Signals) => void) => () => void
@@ -375,6 +384,83 @@ export function cleanScript(place: Place, labels: readonly string[], keep: boole
   return `${remove}${keep ? '' : `${cdTo(place)}rm -rf ${place.run} ${place.run}.start`}`
 }
 
+/** A path's size and date in whole seconds, or a directory. */
+export type Entry = { readonly dir: boolean; readonly mtime: number; readonly size: number }
+
+/*
+ * One perl walk of the current directory, a link not followed, any warning fatal (a directory it cannot
+ * read fails it, never shortens it): `walk(f)` calls `f(<d|f>, "<date> <size>", <path>)`, a directory's
+ * figures `0 0`. Its records are NUL-terminated, so that a name holding a newline stays one path.
+ */
+const WALK = 'use warnings; use File::Find; $SIG{__WARN__} = sub { die @_ }; '
+  + 'sub walk { my $f = shift; find({ no_chdir => 1, wanted => sub { return if $_ eq "."; my @s = lstat($_) or die "lstat $_: $!\\n"; '
+  + '$f->(-d _ ? ("d", "0 0") : ("f", "$s[9] $s[7]"), substr($_, 2)) } }, ".") } '
+const FLUSHED = 'close STDOUT or die "stdout: $!\\n"'
+
+/** Before the command, the run's copy as it was sent: its manifest (`<d|f> <date> <size> <path>\0`), written in its marker. */
+export function manifestScript(place: Place): string {
+  return `${cdTo(place)}cd ${place.run} && perl -e '${WALK}walk(sub { print "$_[0] $_[1] $_[2]\\0" }); ${FLUSHED}' > ../${place.run}.start`
+}
+
+/**
+ * After the command, inside the run's copy: what it changed against the marker's manifest, each record
+ * NUL-terminated, `+ <f|d> - - <path>` created, `~ f <date> <size> <path>` changed (its size or date),
+ * `- <f|d> <date> <size> <path>` removed, the figures those it had when sent; a path whose type changed
+ * is removed then created. A walk that fails fails the script.
+ */
+export function changesScript(place: Place): string {
+  const perl = `${WALK}open(my $in, "<", shift) or die "manifest: $!\\n"; my %b; { local $/ = "\\0"; while (<$in>) { chomp; my ($t, $m, $s, $p) = split / /, $_, 4; $b{$p} = [$t, "$m $s"] } } `
+    + 'walk(sub { my ($t, $ms, $p) = @_; my $o = delete $b{$p}; if (!$o) { print "+ $t - - $p\\0" } elsif ($o->[0] ne $t) { print "- $o->[0] $o->[1] $p\\0+ $t - - $p\\0" } elsif ($t eq "f" && $o->[1] ne $ms) { print "~ f $o->[1] $p\\0" } }); '
+    + `print "- $b{$_}[0] $b{$_}[1] $_\\0" for sort keys %b; ${FLUSHED}`
+  return `${cdTo(place)}cd ${place.run} && perl -e '${perl}' ../${place.run}.start`
+}
+
+/** One record of `changesScript`. */
+export type Change = { readonly op: '+' | '~' | '-'; readonly dir: boolean; readonly sent: { readonly mtime: number; readonly size: number } | null; readonly path: string }
+
+/** The records of `changesScript`; one not of its form, or a path that leaves the checkout, is none. */
+export function changesOf(text: string): Change[] {
+  const changes: Change[] = []
+  for (const line of text.split('\0')) {
+    const m = /^([+~-]) ([fd]) (-|\d+) (-|\d+) ([\s\S]+)$/.exec(line)
+    if (m === null) continue
+    const [, op = '', kind = '', mtime = '', size = '', path = ''] = m
+    if (isAbsolute(path) || path.split('/').some(s => s === '..' || s === '')) continue
+    changes.push({ op: op as Change['op'], dir: kind === 'd', sent: mtime === '-' ? null : { mtime: Number(mtime), size: Number(size) }, path })
+  }
+  return changes
+}
+
+/**
+ * What the run's changes do here, `here` giving a path's state in the checkout now: the paths to bring
+ * back, the files and then the directories to remove (deepest first), and the paths changed here since
+ * they were sent, kept. A path whose type the run changed (a directory made a file, or the reverse) is
+ * one of `swaps`: its removal is judged as any other, and what the run made at it or under it is in
+ * `then`, brought back once the removals are done and only where the path is then gone here.
+ */
+export function backOf(changes: readonly Change[], here: (path: string) => Entry | null): { fetch: string[]; remove: string[]; dirs: string[]; swaps: string[]; then: string[]; kept: string[] } {
+  const out = { fetch: [] as string[], remove: [] as string[], dirs: [] as string[], swaps: [] as string[], then: [] as string[], kept: [] as string[] }
+  const asSent = (c: Change, h: Entry | null): boolean => c.sent === null ? h === null : h !== null && !h.dir && h.mtime === c.sent.mtime && h.size === c.sent.size
+  const removed = new Set(changes.filter(c => c.op === '-').map(c => c.path))
+  out.swaps = changes.filter(c => c.op === '+' && removed.has(c.path)).map(c => c.path)
+  for (const c of changes) {
+    const h = here(c.path)
+    if (c.op !== '-' && out.swaps.some(s => c.path === s || c.path.startsWith(`${s}/`))) out.then.push(c.path)
+    else if (c.dir) {
+      if (c.op === '-') out.dirs.push(c.path)
+      else if (h === null) out.fetch.push(c.path)
+      else if (!h.dir) out.kept.push(c.path)
+    } else if (c.op === '-') {
+      if (h === null) continue
+      if (asSent(c, h)) out.remove.push(c.path)
+      else out.kept.push(c.path)
+    } else if (asSent(c, h)) out.fetch.push(c.path)
+    else out.kept.push(c.path)
+  }
+  out.dirs.sort((a, b) => b.split('/').length - a.split('/').length || b.localeCompare(a))
+  return out
+}
+
 /** The plan run on `host`; what fails before the command starts runs it here instead. */
 async function remote(host: string, top: string, plan: Plan & { where: 'remote'; id: string; files: readonly string[]; ignored: readonly string[] }, deps: Deps, say: (line: string) => void, here: (why: string) => Promise<number>): Promise<number> {
   const ssh = (script: string, input?: string): Promise<{ status: number | null; stdout: string }> =>
@@ -397,6 +483,7 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
     synced = await deps.run(argv, { stderr: 'pipe', input })
     if (synced.status !== 0) break
   }
+  if (synced.status === 0) synced = await ssh(manifestScript(place))
   if (synced.status !== 0) {
     await ssh(cleanScript(place, [], false))
     return here(`the checkout could not be copied to ${host}`)
@@ -421,11 +508,27 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
     await ssh(cleanScript(place, [label, ...dead], false))
     return 128 + (SIGNAL_NUMBER[caught.signal] ?? 1)
   }
-  if (status === 255) say(`ssh to ${host} failed during the run (255): not run again`)
-  const wrote = await ssh(`${settleScript(place)}${cdTo(place)}cd ${place.run} && find . -type f -newer ../${place.run}.start -print0`)
-  const back = wrote.stdout.split('\0').map(f => f.replace(/^\.\//, '')).filter(f => f !== '')
-  const fetched = wrote.status !== 0 || back.length === 0 ? wrote : await deps.run(['rsync', '-a', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${back.join('\0')}\0` })
-  const lost = fetched.status !== 0
+  if (status === 255) {
+    // The connection dropped mid-command: the run was cut, its copy half done. Nothing of it is applied here.
+    say(`ssh to ${host} failed during the run (255): not run again, nothing applied here; the run's copy is kept there, in ~/${dir}/${place.run}`)
+    await ssh(cleanScript(place, [label, ...dead], true))
+    return 255
+  }
+  const wrote = await ssh(`${settleScript(place)}${changesScript(place)}`)
+  const back = backOf(changesOf(wrote.stdout), path => deps.stat(join(top, path)))
+  const fetch = async (paths: readonly string[]): Promise<{ status: number | null }> => paths.length === 0 ? { status: 0 }
+    : deps.run(['rsync', '-a', '-c', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${paths.join('\0')}\0` })
+  let lost = wrote.status !== 0 || (await fetch(back.fetch)).status !== 0
+  if (!lost) {
+    const named = (paths: readonly string[]): string => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
+    const stuck = back.remove.filter(path => !deps.remove(join(top, path), false))
+    for (const path of back.dirs) deps.remove(join(top, path), true)
+    const blocked = back.swaps.filter(path => deps.stat(join(top, path)) !== null)
+    lost = (await fetch(back.then.filter(path => !blocked.some(b => path === b || path.startsWith(`${b}/`))))).status !== 0
+    const kept = [...new Set([...back.kept, ...blocked])]
+    if (kept.length > 0) say(`changed here during the run, kept here: ${named(kept)}`)
+    if (stuck.length > 0) say(`removed by the run, could not be removed here: ${named(stuck)}`)
+  }
   if (lost) say(`the files the run wrote could not all be brought back from ${host}: they are kept there, in ~/${dir}/${place.run}`)
   await ssh(cleanScript(place, [label, ...dead], lost))
   return lost && status === 0 ? NOT_BACK : status ?? 1
@@ -454,6 +557,23 @@ export function processDeps(): Deps {
         return realpathSync(path)
       } catch {
         return path
+      }
+    },
+    stat: path => {
+      try {
+        const s = lstatSync(path)
+        return { dir: s.isDirectory(), mtime: Math.floor(s.mtimeMs / 1000), size: s.size }
+      } catch {
+        return null
+      }
+    },
+    remove: (path, dir) => {
+      try {
+        if (dir) rmdirSync(path)
+        else unlinkSync(path)
+        return true
+      } catch {
+        return false
       }
     },
     alive: pid => {
