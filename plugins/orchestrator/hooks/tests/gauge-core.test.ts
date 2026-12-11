@@ -144,6 +144,22 @@ test('a compaction removes the measure file, and a measure without figures forge
   takeDrift()
 })
 
+test("a turn's own tool calls measure the session before its end, a subagent's do not", async () => {
+  // The host measures only at a turn's end: a worker in one turn of an hour had no measure file (2026-12-11).
+  const call = hooksOn(capture(registerGauge), 'tool.call')[0]!.handler
+  const d = disk()
+  const $ = hostOf({
+    ...d,
+    session: { usage: async () => ({ context: { tokens: 5, window: 10, percent: 50 } }), model: async () => 'a-model', id: async () => 's-turn' },
+    env: { get: async (name: string) => (name === 'CLAUDE_CONFIG_DIR' ? '/tmp/cfg' : undefined) },
+    ui: { toast: () => undefined, invalidate: () => undefined },
+  })
+  await call($, { agentId: 'a-1' }, async (x: unknown) => x)
+  expect(d.files.has(`${MEASURES}/s-turn.json`)).toBe(false)
+  await call($, {}, async (x: unknown) => x)
+  expect(d.files.has(`${MEASURES}/s-turn.json`)).toBe(true)
+})
+
 test('a session end keeps its measure file, and one never measured leaves none: no empty file is ever written', async () => {
   const handlers = gaugeHooks()
   const d = disk()

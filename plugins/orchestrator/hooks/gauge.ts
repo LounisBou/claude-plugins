@@ -23,6 +23,9 @@ let pendingDrift: string | null = null
 // Each session's start (gauge-core.ts, startOf): measured once, at its first figure, and kept
 // across a compaction; read back from its measure file after a reload of the module.
 const starts = new Map<string, MeasureStart>()
+// Each session's last measure, and the spacing of those its tool calls take in a turn.
+const measuredAt = new Map<string, number>()
+const MID_TURN_SPACING_MS = 30_000
 
 // The store's input: null until the first measure of a load fills it — the usage
 // fields are optional in the shipped types before the first answered turn, so a null
@@ -91,45 +94,7 @@ export function register(on: On<Gauge>): void {
   })
   on('session.measure', async ($, e, next) => {
     try {
-      const usage = await $.session.usage()
-      const model = await $.session.model()
-      const { tokens, window, percent } = usage.context
-      const updatedAt = new Date().toISOString()
-      // Before the first answer the host has no token count yet — nor right after a
-      // /clear or a compaction: nothing is written, and the next measure fills the
-      // file. Figures kept from before are no longer this conversation's: the store's
-      // row and the measure file stop showing them.
-      const sessionId = e.sessionId ?? await $.session.id()
-      if (tokens === undefined || percent === undefined
-        || !hasFigures({ context_tokens: tokens, context_window: window, context_percent: percent })) {
-        if (current !== null) await forget($, sessionId)
-        return next(e)
-      }
-      const figures = { context_tokens: tokens, updated_at: updatedAt }
-      const known = starts.get(sessionId)
-      const launched = known ? null : await startBrief($)
-      const reading: MeasureReading = {
-        version: MEASURE_VERSION,
-        context_tokens: tokens,
-        context_window: window,
-        context_percent: percent,
-        model: String(model ?? 'unavailable'),
-        updated_at: updatedAt,
-        gate_tokens: gateTokensOf(window, await gateEnv($)),
-        start: known ?? startOf(await keptStart($, sessionId), figures, launched),
-      }
-      starts.set(sessionId, reading.start!)
-      await writeMeasure($, sessionId, reading)
-      // Written by a launch that exports its brief, never removed with the measure (gauge-core.ts, keptBriefPath).
-      if (launched) await writeAtomic($, keptBriefPath(measureFilePath(await configDir($), sessionId, await moduleDir($))), `${launched.path}\n`)
-      if (lastModel !== null && lastModel !== reading.model) {
-        pendingDrift = driftAnnouncement(reading.model, lastModel)
-        await $.ui.toast(pendingDrift)
-      }
-      lastModel = reading.model
-      current = reading
-      currentIn = sessionId
-      $.ui.invalidate('ui.render')
+      await measure($, e.sessionId ?? await $.session.id())
     } catch (err) {
       // A measure that fails never blocks: the next turn measures again.
       await logLine($, 'gauge', messageOf(err))
@@ -139,6 +104,23 @@ export function register(on: On<Gauge>): void {
     // The registered net the plan's every-handler rule asks validate to see:
     // the measure is let through, the state dir says why, and next is
     // replay-safe in a catch, called or not.
+    await logLine($, 'gauge', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+  /*
+   * The host measures only at a turn's end, and a worker runs its brief in one turn of an hour or
+   * more: its file stayed absent, the gate blind (2026-12-11). Its own tool calls measure it, one per
+   * MID_TURN_SPACING_MS; a subagent's calls are not the session's.
+   */
+  on('tool.call', {}, async ($, e, next) => {
+    try {
+      const sessionId = await $.session.id()
+      if (!e.agentId && Date.now() - (measuredAt.get(sessionId) ?? 0) >= MID_TURN_SPACING_MS) await measure($, sessionId)
+    } catch (err) {
+      await logLine($, 'gauge', messageOf(err))
+    }
+    return next(e)
+  }).catch(async ($, e, next) => {
     await logLine($, 'gauge', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
@@ -163,6 +145,7 @@ export function register(on: On<Gauge>): void {
     current = null
     currentIn = null
     starts.delete(e.sessionId ?? '')
+    measuredAt.delete(e.sessionId ?? '')
     // The measure file is kept: the series of closed sessions is what tells whether a change of
     // method helped. install.sh prunes it past 90 days.
     return next(e)
@@ -173,6 +156,49 @@ export function register(on: On<Gauge>): void {
     await logLine($, 'gauge', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
+}
+
+// The session's figures, as the host states them now, written to its measure file.
+async function measure($: Gauge, sessionId: string): Promise<void> {
+  const usage = await $.session.usage()
+  const model = await $.session.model()
+  const { tokens, window, percent } = usage.context
+  const updatedAt = new Date().toISOString()
+  // Before the first answer the host has no token count yet — nor right after a
+  // /clear or a compaction: nothing is written, and the next measure fills the
+  // file. Figures kept from before are no longer this conversation's: the store's
+  // row and the measure file stop showing them.
+  if (tokens === undefined || percent === undefined
+    || !hasFigures({ context_tokens: tokens, context_window: window, context_percent: percent })) {
+    if (current !== null) await forget($, sessionId)
+    return
+  }
+  const figures = { context_tokens: tokens, updated_at: updatedAt }
+  const known = starts.get(sessionId)
+  const launched = known ? null : await startBrief($)
+  const reading: MeasureReading = {
+    version: MEASURE_VERSION,
+    context_tokens: tokens,
+    context_window: window,
+    context_percent: percent,
+    model: String(model ?? 'unavailable'),
+    updated_at: updatedAt,
+    gate_tokens: gateTokensOf(window, await gateEnv($)),
+    start: known ?? startOf(await keptStart($, sessionId), figures, launched),
+  }
+  starts.set(sessionId, reading.start!)
+  await writeMeasure($, sessionId, reading)
+  measuredAt.set(sessionId, Date.now())
+  // Written by a launch that exports its brief, never removed with the measure (gauge-core.ts, keptBriefPath).
+  if (launched) await writeAtomic($, keptBriefPath(measureFilePath(await configDir($), sessionId, await moduleDir($))), `${launched.path}\n`)
+  if (lastModel !== null && lastModel !== reading.model) {
+    pendingDrift = driftAnnouncement(reading.model, lastModel)
+    await $.ui.toast(pendingDrift)
+  }
+  lastModel = reading.model
+  current = reading
+  currentIn = sessionId
+  $.ui.invalidate('ui.render')
 }
 
 // The gate's thresholds (core's gateThresholds) over this file's reads of the variables, each
