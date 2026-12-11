@@ -162,7 +162,7 @@ function world(over: { ignored?: string; env?: Record<string, string>; hosts?: s
       if (argv[0] === 'sysctl') return { status: 0, stdout: figures(1, 10.4, 5.1, 14, 24), stderr: '' }
       if (argv.includes('sysctl')) return { status: 0, stdout: figures(1, 0.7, 1.9), stderr: '' }
       if (last.includes('mkdir -p "$HOME/remote-docker')) return { status: 0, stdout: '/home/g\nmac/7\nmac/99\nother/5\nmac/12\n', stderr: '' }
-      if (last.includes('awk')) return { status: 0, stdout: '+ f - - build/out.txt\n+ f - - x.hex\n', stderr: '' }
+      if (last.includes('delete $b')) return { status: 0, stdout: '+ f - - build/out.txt\0+ f - - x.hex\0', stderr: '' }
       return { status: 0, stdout: '', stderr: '' }
     },
     attach: async argv => {
@@ -299,7 +299,7 @@ test("an image not here, or there under another id, runs it here", async () => {
 })
 
 test('files the run wrote that cannot be listed or brought back: said, 70, the run dir kept there', async () => {
-  for (const fails of ['awk', '--from0']) {
+  for (const fails of ['delete $b', '--from0']) {
     const w = world({ hosts: 'g@mini\n', replies: a => a.some(x => x.includes(fails)) ? { status: 1, stdout: '' } : undefined })
     assert.equal(await main(RUN, w.deps), NOT_BACK, fails)
     assert.deepEqual(w.said.at(-1), 'docker: the files the run wrote could not all be brought back from g@mini: they are kept there, in ~/remote-docker/o-r/run-7-lfls\n')
@@ -343,8 +343,9 @@ test('a signal during the run removes its containers and its directory there, an
 test('ssh lost during the run: said, not run again, still cleaned', async () => {
   const w = world({ hosts: 'g@mini\n', attach: () => 255 })
   assert.equal(await main(RUN, w.deps), 255)
-  assert.deepEqual(w.said, ['docker: running on g@mini\n', 'docker: ssh to g@mini failed during the run (255): not run again\n'])
+  assert.deepEqual(w.said, ['docker: running on g@mini\n', "docker: ssh to g@mini failed during the run (255): not run again, nothing applied here; the run's copy is kept there, in ~/remote-docker/o-r/run-7-lfls\n"])
   assert.equal(w.attached.length, 1)
+  assert.equal(w.scripts().at(-1), cleanScript({ key: 'o-r', run: 'run-7-lfls' }, ['mac/7', 'mac/99'], true), 'its containers removed, its copy kept')
 })
 
 /*
@@ -453,14 +454,15 @@ test("settle makes the run's copy the next base under the lock; clean removes th
  * A whole remote run, for real: the checkout a git repository of its own, the host a home of its own
  * (remoteHome), each ssh run there by sh and each rsync between the two directories; the docker stub
  * runs the container's command in the run's copy. The checkout: `tracked.c`, `keep.c` and `Makefile`
- * tracked, `untracked.txt` not, `dist/` ignored, all dated in 2023.
+ * tracked, `untracked.txt` not, `dist/` ignored, all dated in 2023, then `extra`. `signal` interrupts the
+ * run once its command is done; `cut` ends it as a dropped ssh does (255).
  */
-async function wholeRun(command: string, signal = false) {
+async function wholeRun(command: string, over: { signal?: boolean; cut?: boolean; extra?: Record<string, string> } = {}) {
   const r = remoteHome()
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-')))
   const state = mkdtempSync(join(tmpdir(), 'state-'))
   writeFileSync(join(state, HOSTS_FILE), 'g@mini\n')
-  const files: Record<string, string> = { '.gitignore': 'dist/\n', 'tracked.c': 'tracked\n', 'keep.c': 'kept\n', 'Makefile': 'all:\n', 'untracked.txt': 'u\n', 'dist/old.o': 'o\n', 'dist/sub/deep.o': 'd\n' }
+  const files: Record<string, string> = { '.gitignore': 'dist/\n', 'tracked.c': 'tracked\n', 'keep.c': 'kept\n', 'Makefile': 'all:\n', 'untracked.txt': 'u\n', 'dist/old.o': 'o\n', 'dist/sub/deep.o': 'd\n', ...over.extra }
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(top, path)), { recursive: true })
     writeFileSync(join(top, path), text)
@@ -489,7 +491,8 @@ async function wholeRun(command: string, signal = false) {
     },
     attach: async argv => {
       const ran = await run(['sh', '-c', argv.at(-1) ?? ''], { cwd: r.home, env })
-      if (!signal) return ran.status
+      if (over.cut === true) return 255
+      if (over.signal !== true) return ran.status
       handler?.('SIGINT')
       return null
     },
@@ -501,8 +504,10 @@ async function wholeRun(command: string, signal = false) {
     io: { out: () => {}, err: text => void said.push(text) },
   }
   const status = await main(['run', '--rm', '-v', `${top}:/w`, '-w', '/w', 'img:1', 'sh', '-c', command], deps)
+  // A directory the command made unreadable is opened again, so that the run's temporary area can be removed.
+  execFileSync('chmod', ['-R', 'u+rwx', r.home])
   const at = (path: string): string | null => existsSync(join(top, path)) ? readFileSync(join(top, path), 'utf8') : null
-  return { status, said, at, top, there: r.at() }
+  return { status, said, at, top, there: r.at(basename(top)) }
 }
 
 test('a remote run that removes a tracked, an untracked and an ignored file, renames one and copies one with its date: the same here', async () => {
@@ -525,10 +530,39 @@ test('a remote run over files changed here during it: here\'s kept, named on std
 })
 
 test('an interrupted remote run changes nothing here, and leaves nothing there', async () => {
-  const w = await wholeRun('rm tracked.c && rm -rf dist && echo w > written.txt', true)
+  const w = await wholeRun('rm tracked.c && rm -rf dist && echo w > written.txt', { signal: true })
   assert.equal(w.status, 130)
   assert.deepEqual(['tracked.c', 'dist/old.o', 'written.txt'].map(w.at), ['tracked\n', 'o\n', null])
-  assert.deepEqual(readdirSync(join(w.there, basename(w.top))), [], 'no copy, no marker')
+  assert.deepEqual(readdirSync(w.there), [], 'no copy, no marker')
+})
+
+test('a remote run whose ssh dropped (255) changes nothing here, its copy kept there', async () => {
+  const w = await wholeRun('rm tracked.c && rm -rf dist && echo w > written.txt', { cut: true })
+  assert.equal(w.status, 255)
+  assert.deepEqual(['tracked.c', 'dist/old.o', 'written.txt'].map(w.at), ['tracked\n', 'o\n', null])
+  assert.match(w.said.at(-1) ?? '', /^docker: ssh to g@mini failed during the run \(255\): not run again, nothing applied here; the run's copy is kept there, in ~\/remote-docker\/.*\/run-7-lfls\n$/)
+  assert.equal(readFileSync(join(w.there, 'run-7-lfls', 'written.txt'), 'utf8'), 'w\n', 'the half-done copy is there')
+  assert.equal(existsSync(join(w.there, 'base')), false, 'and is no base')
+})
+
+test('a remote run whose copy cannot be walked after the command: nothing applied here, 70, its copy kept there', async () => {
+  const w = await wholeRun('rm tracked.c && mkdir locked && echo x > locked/f && chmod 000 locked')
+  assert.equal(w.status, NOT_BACK)
+  assert.deepEqual([w.at('tracked.c'), w.at('locked/f')], ['tracked\n', null], 'no removal from a manifest cut short')
+  assert.match(w.said.at(-1) ?? '', /^docker: the files the run wrote could not all be brought back from g@mini: they are kept there/)
+  assert.equal(existsSync(join(w.there, 'run-7-lfls')), true)
+})
+
+test('a remote run that makes a directory a file and a file a directory: the same here, nothing said kept', async () => {
+  const w = await wholeRun('rm -rf dist && echo x > dist && rm keep.c && mkdir keep.c && echo y > keep.c/inner')
+  assert.deepEqual([w.status, w.said], [0, ['docker: running on g@mini\n']])
+  assert.deepEqual([w.at('dist'), w.at('keep.c/inner')], ['x\n', 'y\n'])
+})
+
+test('a remote run over names holding a newline: each one path, a removed one removed, a made one back, a file named like its first line untouched', async () => {
+  const w = await wholeRun(`rm "$(printf 'dist/n\\nl.o')" && printf q > "$(printf 'q\\n- f 1700000000 7 q')"`, { extra: { 'dist/n\nl.o': 'nl\n', q: 'here-q\n' } })
+  assert.deepEqual([w.status, w.said], [0, ['docker: running on g@mini\n']])
+  assert.deepEqual(['dist/n\nl.o', 'q\n- f 1700000000 7 q', 'q', 'dist/old.o'].map(w.at), [null, 'q', 'here-q\n', 'o\n'])
 })
 
 const SHIM = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'shell', 'docker-shim')

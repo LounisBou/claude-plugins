@@ -26,7 +26,8 @@
 // whatever the dates it left: what it created or changed comes back into the checkout (by content),
 // what it removed is removed here, as a run here would. A path changed here since it was sent is kept,
 // and named on stderr. The run's containers and directory are then removed; on a signal, the
-// containers and directory alone, nothing applied here. A labelled container of a shim of this
+// containers and directory alone, nothing applied here; on an ssh that dropped (255), the containers alone,
+// nothing applied here, the run's directory kept there. A labelled container of a shim of this
 // machine that died is removed by the next run; a run directory over 2 h old with no container running
 // under its label, and a `base/` unused for a week, by the next run's sweep. Its exit code is the
 // command's; files it wrote that could not be brought back give 70, the run's directory kept there.
@@ -386,35 +387,42 @@ export function cleanScript(place: Place, labels: readonly string[], keep: boole
 /** A path's size and date in whole seconds, or a directory. */
 export type Entry = { readonly dir: boolean; readonly mtime: number; readonly size: number }
 
-/** Each path under the current directory, one a line: `d 0 0 ./<path>` for a directory, `f <date> <size> ./<path>` else. */
-const MANIFEST = `find . ! -path . -print0 | perl -0ne 'chomp; my @s = lstat or next; print -d _ ? "d 0 0 $_\\n" : "f $s[9] $s[7] $_\\n"'`
+/*
+ * One perl walk of the current directory, a link not followed, any warning fatal (a directory it cannot
+ * read fails it, never shortens it): `walk(f)` calls `f(<d|f>, "<date> <size>", <path>)`, a directory's
+ * figures `0 0`. Its records are NUL-terminated, so that a name holding a newline stays one path.
+ */
+const WALK = 'use warnings; use File::Find; $SIG{__WARN__} = sub { die @_ }; '
+  + 'sub walk { my $f = shift; find({ no_chdir => 1, wanted => sub { return if $_ eq "."; my @s = lstat($_) or die "lstat $_: $!\\n"; '
+  + '$f->(-d _ ? ("d", "0 0") : ("f", "$s[9] $s[7]"), substr($_, 2)) } }, ".") } '
+const FLUSHED = 'close STDOUT or die "stdout: $!\\n"'
 
-/** Before the command, the run's copy as it was sent: its manifest, written in its marker. */
+/** Before the command, the run's copy as it was sent: its manifest (`<d|f> <date> <size> <path>\0`), written in its marker. */
 export function manifestScript(place: Place): string {
-  return `${cdTo(place)}cd ${place.run} && ${MANIFEST} > ../${place.run}.start`
+  return `${cdTo(place)}cd ${place.run} && perl -e '${WALK}walk(sub { print "$_[0] $_[1] $_[2]\\0" }); ${FLUSHED}' > ../${place.run}.start`
 }
 
 /**
- * After the command, inside the run's copy: what it changed against the marker's manifest, one a line,
- * `+ <f|d> - - <path>` created, `~ f <date> <size> <path>` changed (its size or date), `- <f|d> <date>
- * <size> <path>` removed, the figures those it had when sent.
+ * After the command, inside the run's copy: what it changed against the marker's manifest, each record
+ * NUL-terminated, `+ <f|d> - - <path>` created, `~ f <date> <size> <path>` changed (its size or date),
+ * `- <f|d> <date> <size> <path>` removed, the figures those it had when sent; a path whose type changed
+ * is removed then created. A walk that fails fails the script.
  */
 export function changesScript(place: Place): string {
-  const awk = 'function p(l) { sub(/^[^ ]* [^ ]* [^ ]* /, "", l); sub(/^\\.\\//, "", l); return l } '
-    + 'FILENAME == ARGV[1] { b[$1 " " p($0)] = $2 " " $3; next } '
-    + '{ k = $1 " " p($0); if (!(k in b)) print "+ " $1 " - - " p($0); else { if ($1 == "f" && b[k] != $2 " " $3) print "~ f " b[k] " " p($0); delete b[k] } } '
-    + 'END { for (k in b) print "- " substr(k, 1, 1) " " b[k] " " substr(k, 3) }'
-  return `${cdTo(place)}cd ${place.run} && ${MANIFEST} | awk '${awk}' ../${place.run}.start -`
+  const perl = `${WALK}open(my $in, "<", shift) or die "manifest: $!\\n"; my %b; { local $/ = "\\0"; while (<$in>) { chomp; my ($t, $m, $s, $p) = split / /, $_, 4; $b{$p} = [$t, "$m $s"] } } `
+    + 'walk(sub { my ($t, $ms, $p) = @_; my $o = delete $b{$p}; if (!$o) { print "+ $t - - $p\\0" } elsif ($o->[0] ne $t) { print "- $o->[0] $o->[1] $p\\0+ $t - - $p\\0" } elsif ($t eq "f" && $o->[1] ne $ms) { print "~ f $o->[1] $p\\0" } }); '
+    + `print "- $b{$_}[0] $b{$_}[1] $_\\0" for sort keys %b; ${FLUSHED}`
+  return `${cdTo(place)}cd ${place.run} && perl -e '${perl}' ../${place.run}.start`
 }
 
-/** One line of `changesScript`. */
+/** One record of `changesScript`. */
 export type Change = { readonly op: '+' | '~' | '-'; readonly dir: boolean; readonly sent: { readonly mtime: number; readonly size: number } | null; readonly path: string }
 
-/** The lines of `changesScript`; a line not of its form, or a path that leaves the checkout, is none. */
+/** The records of `changesScript`; one not of its form, or a path that leaves the checkout, is none. */
 export function changesOf(text: string): Change[] {
   const changes: Change[] = []
-  for (const line of text.split('\n')) {
-    const m = /^([+~-]) ([fd]) (-|\d+) (-|\d+) (.+)$/.exec(line)
+  for (const line of text.split('\0')) {
+    const m = /^([+~-]) ([fd]) (-|\d+) (-|\d+) ([\s\S]+)$/.exec(line)
     if (m === null) continue
     const [, op = '', kind = '', mtime = '', size = '', path = ''] = m
     if (isAbsolute(path) || path.split('/').some(s => s === '..' || s === '')) continue
@@ -426,14 +434,19 @@ export function changesOf(text: string): Change[] {
 /**
  * What the run's changes do here, `here` giving a path's state in the checkout now: the paths to bring
  * back, the files and then the directories to remove (deepest first), and the paths changed here since
- * they were sent, kept.
+ * they were sent, kept. A path whose type the run changed (a directory made a file, or the reverse) is
+ * one of `swaps`: its removal is judged as any other, and what the run made at it or under it is in
+ * `then`, brought back once the removals are done and only where the path is then gone here.
  */
-export function backOf(changes: readonly Change[], here: (path: string) => Entry | null): { fetch: string[]; remove: string[]; dirs: string[]; kept: string[] } {
-  const out = { fetch: [] as string[], remove: [] as string[], dirs: [] as string[], kept: [] as string[] }
+export function backOf(changes: readonly Change[], here: (path: string) => Entry | null): { fetch: string[]; remove: string[]; dirs: string[]; swaps: string[]; then: string[]; kept: string[] } {
+  const out = { fetch: [] as string[], remove: [] as string[], dirs: [] as string[], swaps: [] as string[], then: [] as string[], kept: [] as string[] }
   const asSent = (c: Change, h: Entry | null): boolean => c.sent === null ? h === null : h !== null && !h.dir && h.mtime === c.sent.mtime && h.size === c.sent.size
+  const removed = new Set(changes.filter(c => c.op === '-').map(c => c.path))
+  out.swaps = changes.filter(c => c.op === '+' && removed.has(c.path)).map(c => c.path)
   for (const c of changes) {
     const h = here(c.path)
-    if (c.dir) {
+    if (c.op !== '-' && out.swaps.some(s => c.path === s || c.path.startsWith(`${s}/`))) out.then.push(c.path)
+    else if (c.dir) {
       if (c.op === '-') out.dirs.push(c.path)
       else if (h === null) out.fetch.push(c.path)
       else if (!h.dir) out.kept.push(c.path)
@@ -495,19 +508,28 @@ async function remote(host: string, top: string, plan: Plan & { where: 'remote';
     await ssh(cleanScript(place, [label, ...dead], false))
     return 128 + (SIGNAL_NUMBER[caught.signal] ?? 1)
   }
-  if (status === 255) say(`ssh to ${host} failed during the run (255): not run again`)
+  if (status === 255) {
+    // The connection dropped mid-command: the run was cut, its copy half done. Nothing of it is applied here.
+    say(`ssh to ${host} failed during the run (255): not run again, nothing applied here; the run's copy is kept there, in ~/${dir}/${place.run}`)
+    await ssh(cleanScript(place, [label, ...dead], true))
+    return 255
+  }
   const wrote = await ssh(`${settleScript(place)}${changesScript(place)}`)
   const back = backOf(changesOf(wrote.stdout), path => deps.stat(join(top, path)))
-  const fetched = wrote.status !== 0 || back.fetch.length === 0 ? wrote : await deps.run(['rsync', '-a', '-c', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${back.fetch.join('\0')}\0` })
-  const lost = fetched.status !== 0
-  if (lost) say(`the files the run wrote could not all be brought back from ${host}: they are kept there, in ~/${dir}/${place.run}`)
-  else {
+  const fetch = async (paths: readonly string[]): Promise<{ status: number | null }> => paths.length === 0 ? { status: 0 }
+    : deps.run(['rsync', '-a', '-c', '--from0', '--files-from=-', '-e', RSH, `${host}:${dir}/${place.run}/`, `${top}/`], { stderr: 'pipe', input: `${paths.join('\0')}\0` })
+  let lost = wrote.status !== 0 || (await fetch(back.fetch)).status !== 0
+  if (!lost) {
     const named = (paths: readonly string[]): string => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
     const stuck = back.remove.filter(path => !deps.remove(join(top, path), false))
     for (const path of back.dirs) deps.remove(join(top, path), true)
-    if (back.kept.length > 0) say(`changed here during the run, kept here: ${named(back.kept)}`)
+    const blocked = back.swaps.filter(path => deps.stat(join(top, path)) !== null)
+    lost = (await fetch(back.then.filter(path => !blocked.some(b => path === b || path.startsWith(`${b}/`))))).status !== 0
+    const kept = [...new Set([...back.kept, ...blocked])]
+    if (kept.length > 0) say(`changed here during the run, kept here: ${named(kept)}`)
     if (stuck.length > 0) say(`removed by the run, could not be removed here: ${named(stuck)}`)
   }
+  if (lost) say(`the files the run wrote could not all be brought back from ${host}: they are kept there, in ~/${dir}/${place.run}`)
   await ssh(cleanScript(place, [label, ...dead], lost))
   return lost && status === 0 ? NOT_BACK : status ?? 1
 }
