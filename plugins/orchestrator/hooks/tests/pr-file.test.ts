@@ -415,6 +415,20 @@ test('a number or a repository the forge says does not exist is not asked again 
   expect(held(file(), 'acme/gone')).toEqual([[1, 'CLOSED']])
 })
 
+test('a repository still not found a day after its first « not found » is never asked again, its pull requests held closed', async () => {
+  const { dollar, files, calls, file } = world()
+  asks(files, 'acme/gone#1')
+  const run = dollar.process.run
+  dollar.process.run = async (argv, init) => {
+    const answer = prQueryRun(argv, repo => (repo === 'acme/gone' ? undefined : '[]'), {}, ['acme/gone'])
+    if (answer !== null) calls.push([...argv])
+    return answer ?? run(argv, init)
+  }
+  for (const later of [0, HOUR, 24 * HOUR + HOUR, 24 * HOUR + 2 * HOUR]) await refreshPrFile(dollar, NOW + later)
+  expect(calls.map(argv => argv.at(-1)?.includes('name:"gone"'))).toEqual([true, true, true, false])
+  expect(held(file(), 'acme/gone')).toEqual([[1, 'CLOSED']])
+})
+
 // An open request alone names acme/priv#5, which the forge answers as `answers.now` says; `at` refreshes that long after NOW and reads its state in the file.
 function priv() {
   const { dollar, files, file } = world()
