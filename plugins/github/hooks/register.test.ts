@@ -720,7 +720,7 @@ test('a pr-create out of draft and a pr-ready outside auto-merge go through unde
   expect(ready).toEqual({ result: 'ok' })
   expect(journaled).toEqual([])
   expect(asked.length).toBe(0)
-  expect(acts(runs).map((r) => r.command)).toEqual(['pr-create', 'pr-ready'])
+  expect(acts(runs).filter((r) => r.command !== '').map((r) => r.command)).toEqual(['pr-create', 'pr-ready'])
 })
 
 test('a pr-merge is asked even when a rule allows, and Deny runs nothing', async ($, on) => {
@@ -1750,6 +1750,23 @@ test('a stack that runs CI on every pull request merges bottom-up, each next ret
   expect(walked(runs)).toEqual(['merge 1', 'retarget 2 to main', 'merge 2', 'retarget 3 to main', 'merge 3'])
   expect(String(out.result)).toContain('merged bottom-up')
   expect(String(out.result)).toContain('acme/thing#3')
+})
+
+test('a stack of a git-flow repository whose bottom comes from a feature into main is refused before any merge', async ($, on) => {
+  const runs: GhRun[] = []
+  const reply = stackReply(stackPlan('bottom-up', [1, 2, 3]))
+  const pulled: Replier = (e) => runOf(e).command === 'pr-get'
+    ? { exitCode: 0, stdout: JSON.stringify([{ number: 2, base: { ref: 'feat/1' }, head: { ref: 'feat/2' } }]), stderr: '' }
+    : (reply as (e: NounEvents['process.run']) => RunReply)(e)
+  await stubMod(on, runs, [], pulled, undefined, stackGate)
+  stubAutoMerge(on, DATA, { '/data/github/auto-merge.json': '{"repositories": ["geonativefr/infra"]}' }, [], [], stackRecords)
+  await startSession($)
+
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 2, stack: true }, repo: 'geonativefr/infra' })
+  expect(out.deny).toContain('stopped at geonativefr/infra#1')
+  expect(out.deny).toContain('pr-merge into main of geonativefr/infra from feat/1 refused')
+  expect(walked(runs)).toEqual([])
+  expect(journaled).toEqual(['github.main-head.refused'])
 })
 
 test('a stack whose stacked pull requests run no CI merges top-down, the bottom last, with no retarget', async ($, on) => {

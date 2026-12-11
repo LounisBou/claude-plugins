@@ -18,6 +18,7 @@ import {
 } from './e2e-scope.ts'
 import { parsePlan, PLAN_DIR, PLAN_WRITER, planExcuses, needText, planInput, planPath, planText, WAIVED, type CheckPlan, type Excused, type Waivable } from './check-plan.ts'
 import { normalise } from './guards.ts'
+import { guardsRepo, MAIN_HEAD_RULE, mainHeadRefusal } from './main-head.ts'
 import { holdsStack, mergeOrder, parseStackPlan, stackLeftLine, stackMergedLine, stackStoppedLine, walkedHead, type StackPlan } from './stack.ts'
 import {
   failingPath, fingerprintOf, FLAP_UNDONE, flapCheck, flapWrote, FOREIGN_CEILING_MS, foreignGivenUp, foreignHold, GATES_PER_TICK, labelOf, LEASE_FILE, leaseDue, leaseOf, nextListing, OUTAGE_OVER_MS, parseLease, parseListing, PUBLISH_WAIT_MS, QUOTA_LOW, QUOTA_WAIT_MS, reconciledRepos, RETRY_MS,
@@ -2476,6 +2477,12 @@ async function mergeStack($: Mod, e: GhCall, plan: StackPlan, note: string, pin?
       if (verdict.decision === 'deny') return { deny: said(stackStoppedLine(repo, [], pr, verdict.reason || 'refused by a permission rule')) }
     }
   }
+  // The git-flow rule, before any merge: each member that lands on the stack's base, by its head.
+  for (const pr of guardsRepo(repo) ? order : []) {
+    const member = members.get(pr)
+    const offFlow = retargets(pr) || member?.base === plan.base ? mainHeadRefusal('pr-merge', repo, plan.base, member?.head) : undefined
+    if (offFlow) return await refuse($, REFUSED.mainHead, said(stackStoppedLine(repo, [], pr, offFlow)), { repo, pr })
+  }
   // Top-down the heads move: each member's head as its gate read it before any merge.
   const started = new Map<number, string>()
   if (plan.order === 'top-down') {
@@ -2545,10 +2552,87 @@ function engineName(act: Act): string | undefined {
   return act.name.startsWith('gh.py ') ? act.name : undefined
 }
 
+// The branch a checkout is on (`dir`, else the session's), or undefined: a detached head, or unread.
+async function checkoutBranch($: Mod, dir?: string): Promise<string | undefined> {
+  const r = await $.process.run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], { timeoutMs: 10_000, ...(dir ? { cwd: dir } : {}) })
+  const branch = r.exitCode === 0 ? String(r.stdout).trim() : ''
+  return branch !== '' && branch !== 'HEAD' ? branch : undefined
+}
+
+// The git-flow rule's refusal of a merge of a pull request of a repository it holds, read from GitHub; one whose
+// base cannot be read is refused as from a head that cannot be read.
+async function mainHeadMerge($: Mod, act: string, repo: string, pr: number): Promise<string | undefined> {
+  try {
+    const raw: unknown = JSON.parse(await runGh($, 'pr-get', { pr }, repo))
+    const pull: unknown = Array.isArray(raw) ? raw[0] : undefined
+    const ref = (side: string): string | undefined => {
+      const branch = isRecord(pull) && isRecord(pull[side]) ? pull[side]['ref'] : undefined
+      return typeof branch === 'string' && branch !== '' ? branch : undefined
+    }
+    const base = ref('base')
+    if (base === undefined) throw new Error('no base read for ' + repo + '#' + pr)
+    return mainHeadRefusal(act, repo, base, ref('head'))
+  } catch (err: unknown) {
+    return mainHeadRefusal(act, repo, MAIN_HEAD_RULE.base, undefined) + ' (' + reasonOf(err).trim() + ')'
+  }
+}
+
+// The git-flow rule's refusal of a call of the tool that opens or merges a pull request, or undefined. pr-create
+// opens into main and from the checkout's branch unless told otherwise.
+async function mainHeadTool($: Mod, e: GhCall): Promise<string | undefined> {
+  if (e.command !== 'pr-create' && e.command !== 'pr-merge') return undefined
+  const repo = await targetRepo($, e).catch(() => undefined)
+  if (!guardsRepo(repo) || repo === undefined) return undefined
+  // A merge that names no pull request is the engine's to refuse.
+  const pr = prNumber(e.args['pr'])
+  if (e.command === 'pr-merge') return Number.isInteger(pr) && pr > 0 ? mainHeadMerge($, e.command, repo, pr) : undefined
+  const named = (key: string): string | undefined => (typeof e.args[key] === 'string' && e.args[key] !== '' ? String(e.args[key]) : undefined)
+  return mainHeadRefusal(e.command, repo, named('base') ?? 'main', named('head') ?? await checkoutBranch($))
+}
+
+// The checkout a Bash line runs its gh in: the session's (undefined), the path of a literal leading `cd`, or null
+// when the line moves to a directory it does not show.
+function bashCheckout(line: string): string | null | undefined {
+  const lead = CD_LEADING.exec(line)
+  if (bashPushes(lead ? line.slice(lead[0].length) : line).moves) return null
+  const path = lead ? String(lead[1]) : undefined
+  return path?.startsWith('~') ? null : path
+}
+
+// The git-flow rule's refusal of a Bash act that opens or merges a pull request, or undefined. `at`: the checkout
+// the line runs in (undefined: the session's), null when the line moves to one it does not show. A merge the
+// ready guard refuses unread (no repository, no pull request found) is left to it. gh pr create opens into the
+// repository's default branch, the engine into main; both from the checkout's branch unless told otherwise.
+async function mainHeadBash($: Mod, act: Act, at: string | null | undefined): Promise<string | undefined> {
+  if (act.kind === 'merge') {
+    if (act.repo === undefined || !guardsRepo(act.repo) || act.unreadable || act.unnamed || act.stdin) return undefined
+    const pr = act.pr ?? await prOfBranch($, act.repo, act.branch).catch(() => undefined)
+    return pr === undefined ? undefined : mainHeadMerge($, act.name, act.repo, pr)
+  }
+  if (act.kind !== 'create' && act.kind !== 'create-draft') return undefined
+  const repo = act.repo ?? (at === null ? undefined : await targetRepo($, { repo: undefined, args: {} }, at).catch(() => undefined))
+  if (repo === undefined || !guardsRepo(repo)) return undefined
+  let base = act.base
+  if (base === undefined) {
+    try {
+      const line: unknown = JSON.parse(await runGh($, 'api-get', { path: '/repos/' + repo }))
+      const body = isRecord(line) ? line['body'] : undefined
+      const branch = isRecord(body) ? body['default_branch'] : undefined
+      base = typeof branch === 'string' && branch !== '' ? branch : MAIN_HEAD_RULE.base
+    } catch {
+      // A default branch that cannot be read may be main.
+      base = MAIN_HEAD_RULE.base
+    }
+  }
+  return mainHeadRefusal(act.name, repo, base, act.head ?? (at === null ? undefined : await checkoutBranch($, at)))
+}
+
 // The Bash act's refusal, or undefined; what must follow its success goes in after.
 async function bashReady($: Mod, act: Act, after: Array<(result: unknown) => Promise<void>>): Promise<string | undefined> {
   if (act.stdin) return STDIN_REFUSAL
   if (act.kind === 'create' || act.kind === 'create-draft') {
+    // A draft the engine opens is the engine's to label.
+    if (act.kind === 'create-draft' && engineName(act)) return undefined
     after.push(async (result) => {
       const made = createdPr(stdoutOf(result))
       if (made) await labelNotReady($, made.repo, made.pr)
@@ -3398,6 +3482,8 @@ async function ghTool($: Mod, input: Events['tool.call']) {
   const e: GhCall = { ...raw, args: withHouseDefaults(raw.command, raw.args ?? {}) }
   // The head the caller pinned, as the call gave it: the gate completes a prefix of it in the arguments.
   const pinned = typeof e.args['sha'] === 'string' ? e.args['sha'] : undefined
+  const offFlow = await mainHeadTool($, e)
+  if (offFlow) return await refuse($, REFUSED.mainHead, offFlow, await refusedAt($, e, e.args['pr']))
   const act = toolAct(e.command, e.args)
   const ready = act ? toolReady($, e, act) : undefined
   const label = ready ? undefined : readyLabelCall($, e)
@@ -3587,6 +3673,8 @@ export function register(on: On<Mod>): void {
     try {
       for (const act of bashActs(line)) {
         current = act
+        const offFlow = await ownCall($, () => mainHeadBash($, act, bashCheckout(line)), (why) => why)
+        if (offFlow) return await refuse($, REFUSED.mainHead, offFlow, await bashRefused($, line, act))
         const refused = await ownCall($, () => bashReady($, act, after), (why) => why)
         if (refused) return await refuse($, REFUSED.ready, refused, await bashRefused($, line, act))
       }
