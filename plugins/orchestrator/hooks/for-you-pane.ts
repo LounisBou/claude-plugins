@@ -70,8 +70,9 @@ export type Waiting = {
 export type ForYou = { entries: readonly Waiting[]; machines: readonly string[]; unread: readonly string[] }
 
 // `generation` ends the clock of before: a shot still pending runs nothing.
-type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number }
-const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0 }
+// `read` is the last reading of a tab's cards, kept for the draws of a move until the clock sees the store change.
+type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number; read: ForYou | null }
+const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0, read: null }
 // One for the two tabs: only one is shown, and a tab shown again starts at its top.
 export const cardsWindow = ownWindow('cards', 'top')
 
@@ -238,6 +239,7 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
 /** The pane closed: its clock ends. */
 export function stopCounts(): void {
   memory.counts = null
+  memory.read = null
   memory.generation += 1
   memory.watching = false
 }
@@ -250,6 +252,7 @@ async function tick($: Held): Promise<void> {
   if (stamp === memory.seen && ++memory.sinceDraw * POLL_MS < REDRAW_MS) return
   memory.seen = stamp
   memory.sinceDraw = 0
+  memory.read = null
   countIn((await readWaiting($)).entries)
   $.ui.invalidate('ui.render')
 }
@@ -279,9 +282,12 @@ export async function waitingCounts($: Held): Promise<Partial<Record<TabId, numb
   return memory.counts ?? {}
 }
 
-/** One of the two tabs as cards. */
-export async function drawCards($: Held, e: Events['ui.render'], id: Tab, now: number): Promise<unknown> {
-  const found = await readWaiting($)
+/**
+ * One of the two tabs as cards. A draw that is only a move of its window (`isMove`) reads nothing, as long as the window is
+ * the one drawn from that reading: another tab shown, or the pane opened again, reads.
+ */
+export async function drawCards($: Held, e: Events['ui.render'], id: Tab, now: number, isMove = false): Promise<unknown> {
+  const found = isMove && memory.read && cardsWindow.isOn() ? memory.read : memory.read = await readWaiting($)
   countIn(found.entries)
   return draw($, e, id, found, now)
 }

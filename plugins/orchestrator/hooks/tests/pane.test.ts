@@ -718,6 +718,58 @@ test('over « Demandes » and « Décisions » the module answers the wheel and 
   expect(await decisions.above()).toBe(9)
 })
 
+// Each tick of the wheel over « Demandes » or « Décisions » read every list, record and archive again, 300 ms to 2 s a draw on
+// his data: the window came seconds after the wheel (2026-12-11).
+test('over « Demandes » and « Décisions » the draws of a move read nothing, and what the tab\'s clock sees changed is drawn at once', async () => {
+  const { fx, handlers } = await waitingPane()
+  const root = `${HOME}/.claude/claude-orchestrator`
+  const list = `${root}/todo/Orch: billing.jsonl`
+  const at = (n: number) => `2026-12-08T10:${String(n).padStart(2, '0')}:00.000Z`
+  const request = (n: number) => `${JSON.stringify({ v: 1, id: n + 1, opened: at(n), label: `request ${n}`, state: 'open', verdict: '', words: `request ${n}`, said_at: at(n), from: 'Audit: billing' })}\n`
+  const wait = (n: number) => {
+    fx.files.set(`${SESSIONS}/w${n}`, JSON.stringify(row({ role: 'worker', name: `Agent: ${n}` })) + '\n')
+    fx.files.set(`${root}/store/waits/w${n}`, JSON.stringify({ name: `Agent: ${n}`, pid: null, waiting: 'operator', blocks: `permission dialog: Bash echo ${n}`, waiting_since: at(n) }))
+  }
+  fx.dollar.clock.now = async () => Date.parse(THREAD_AT)
+  fx.files.set(list, Array.from({ length: 30 }, (_, n) => request(n)).join(''))
+  for (let n = 0; n < 8; n++) wait(n)
+  // The tabs' clocks see a write by the mtime of its directory.
+  let mtime = 1000
+  const stat = fx.dollar.fs.stat
+  fx.dollar.fs.stat = async (p: string) => (p.endsWith('/todo') || p.endsWith('/store/waits') ? { kind: 'dir', size: 0, mtimeMs: mtime } : stat(p))
+  // Each clock's tick, run to its end.
+  const clocks = async () => {
+    for (const timer of fx.timers.filter(one => one.ms === 2000 && !one.cancelled)) timer.fn()
+    for (const timer of fx.later.splice(0).filter(one => one.ms === 2000 && !one.cancelled)) timer.fn()
+    for (let i = 0; i < 20; i++) await new Promise(done => setTimeout(done, 1))
+  }
+  const shown = async (name: string, key: string) => {
+    await pressTab(fx, await tabsDrawn(fx, handlers, QUESTIONS), `tab:${key}`)
+    const said = async () => JSON.stringify(await handlers['ui.render'](fx.dollar, { ...renderEvent, props: { ...THREAD, title: `Supervision · ${name}` } }, passed))
+    const wheel = (by: number) => handlers['ui.scroll'](fx.dollar, { ...SITE, by, contentRows: 20 }, async () => ({}))
+    await said()
+    // The clocks' first look, which takes the stamps.
+    await clocks()
+    await said()
+    return { said, wheel }
+  }
+  const requests = await shown('Demandes', 'requests')
+  fx.files.set(list, `${fx.files.get(list)}${request(40)}`)
+  await requests.wheel(1)
+  expect(await requests.said()).not.toContain('request 40')
+  // Seen by the tab's clock inside the quiet after the move: drawn at once.
+  mtime = 2000
+  await clocks()
+  expect(await requests.said()).toContain('request 40')
+  const decisions = await shown('Décisions', 'for-you')
+  wait(9)
+  await decisions.wheel(1)
+  expect(await decisions.said()).not.toContain('echo 9')
+  mtime = 3000
+  await clocks()
+  expect(await decisions.said()).toContain('echo 9')
+})
+
 // Left at the thread's end, the window was not at the top when the ring landed on the next tab's name: the host brought
 // the name alone into view, the frames' top above the window (hosts 2.1.336 and 2.1.339, 2026-12-08).
 test('another tab\'s window is brought back to its top right before the ring is asked on its name', async () => {
