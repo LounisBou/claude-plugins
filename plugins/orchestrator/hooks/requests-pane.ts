@@ -38,9 +38,10 @@ type Action = keyof typeof ACTIONS
 // Nothing delivered, or nobody knows: « Ça marche » is asked twice too.
 const UNDELIVERED: readonly State[] = ['reçue', 'en cours', 'illisible']
 
-// `asked` is the first press waiting for its second, `closing` the requests being closed, `failed` why one was not.
-type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string>; asked: { key: string; action: Action; at: number } | null; closing: Set<string>; failed: Map<string, string> }
-const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set(), asked: null, closing: new Set(), failed: new Map() }
+// `asked` is the first press waiting for its second, `closing` the requests being closed, `failed` why one was not,
+// `read` the last reading, kept for the draws of a move until the clock or a close sees the requests change.
+type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; unfolded: Set<string>; asked: { key: string; action: Action; at: number } | null; closing: Set<string>; failed: Map<string, string>; read: Requests | null }
+const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, unfolded: new Set(), asked: null, closing: new Set(), failed: new Map(), read: null }
 export const requestsWindow = ownWindow('requests', 'top')
 
 const PARIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -122,6 +123,7 @@ async function press($: Held, request: Request, action: Action, confirms: boolea
     await logLine($, 'supervision', `requests: ${key} not closed: ${messageOf(err)}`)
   } finally {
     memory.closing.delete(key)
+    memory.read = null
     $.ui.invalidate('ui.render')
   }
 }
@@ -238,6 +240,7 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
 /** The tab no longer drawn: its clock ends, the next draw starts it again, a first press forgotten; once the pane is closed, every request folded too. */
 export function stopRequests(isClosed: boolean): void {
   memory.asked = null
+  memory.read = null
   if (isClosed) for (const kept of [memory.unfolded, memory.failed]) kept.clear()
   requestsWindow.reset()
   memory.ticker?.cancel()
@@ -251,14 +254,19 @@ function watch($: Held): void {
       if (stamp === memory.seen && ++memory.sinceDraw * POLL_MS < REDRAW_MS) return
       memory.seen = stamp
       memory.sinceDraw = 0
+      memory.read = null
       $.ui.invalidate('ui.render')
     }).catch((err: unknown) => logLine($, 'supervision', `requests: ${messageOf(err)}`))
   })
 }
 
-export async function drawRequests($: Held, e: Events['ui.render']): Promise<unknown> {
+/**
+ * The tab drawn. A draw that is only a move of its window (`isMove`: the wheel, the keys, the ring, a height measured) reads
+ * nothing: reading every list, record and archive at each tick of the wheel left the window seconds behind (2026-12-11).
+ */
+export async function drawRequests($: Held, e: Events['ui.render'], isMove = false): Promise<unknown> {
   const now = Number(await $.clock.now())
-  const found = await readRequests($, now)
+  const found = isMove && memory.read ? memory.read : memory.read = await readRequests($, now)
   if (!memory.ticker) watch($)
   return draw($, e, found, now)
 }

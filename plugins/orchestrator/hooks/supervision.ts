@@ -3073,8 +3073,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         return $.ui.resolve(whole).Text({ color: 'error', children: `Onglet non dessiné : ${messageOf(err)}` })
       }).then(drawn => framed(drawn, keptWindow(tab, coordinator) !== undefined && fitsWindow(whole)))
       if (tab === 'op-questions') return other(drawThread($, e))
-      if (tab === 'requests') return other(drawRequests($, e))
-      if (tab === FOR_YOU_PANE) return other(drawCards($, e, FOR_YOU_PANE, started))
+      if (tab === 'requests') return other(drawRequests($, e, isMove))
+      if (tab === FOR_YOU_PANE) return other(drawCards($, e, FOR_YOU_PANE, started, isMove))
       // Only a coordinator's questions are answered from here: elsewhere they are read, as cards.
       if (asking && !coordinator) return other(drawCards($, e, ASKED_PANE, started))
       // « Sessions » drawn again for the window's move alone, at each tick of the wheel, reads nothing: readings of every
