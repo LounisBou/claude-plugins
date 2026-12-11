@@ -475,6 +475,17 @@ export function latestReview(gate: Gate, files: RecordFile[]): PrRecord | undefi
   return latestByKind(headRecordsRead(gate, files).read).get(ACCEPTANCE.kind)
 }
 
+/**
+ * Whether a pass by `session` would override a failed review at the head: its latest review failed, and some other
+ * session failed it. A review session that alone failed the head may lift its own fail with a pass on a new reading
+ * (captures retaken, no code change), where the orchestrator that pushed the head may record no acceptance.
+ */
+export function passOverFail(gate: Gate, files: RecordFile[], session: string): boolean {
+  if (latestReview(gate, files)?.result !== 'fail') return false
+  return session === '' || [...headRecordsRead(gate, files).read.values()]
+    .some((r) => r.kind === ACCEPTANCE.kind && r.result === 'fail' && r.session !== session)
+}
+
 /** The detail of the orchestrator's acceptance, when it is what lets the review pass at the head. */
 export function reviewAccepted(gate: Gate, files: RecordFile[]): string | undefined {
   const record = latestReview(gate, files)
