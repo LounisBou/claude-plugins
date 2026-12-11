@@ -733,6 +733,22 @@ test("a view whose ssh runs on another terminal is its tab's by descent: one vie
   expect(fx.runs.find(argv => argv[0] === 'ps')).toContain('pid=,tty=,ppid=,command=')
 })
 
+// Seen 2026-12-11 07:59:52Z-08:01:26Z: a stray loop's ssh, closed alone, came back 5 s later at each tick.
+test('a second view that is an ssh alone ends with the /bin/sh loop that runs it, and with no other parent', async () => {
+  const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
+  const tab = [`94230 ttys050 1 /bin/sh ${path}`, `96133 ttys050 94230 ${viewArgv('izno', SOCKET).join(' ')}`]
+  const stray = (parent: string) => [`4400 ttys060 1 ${parent}`, `4488 ttys060 4400 ${viewArgv('izno', SOCKET).join(' ')}`]
+  const fx = fake({ live: [...tab, ...stray('/bin/sh /elsewhere/views/IznoServer-orch-cdc52505.sh')] })
+  await syncViews(fx.dollar, [row()], newViewsMemory(), { now: NOW })
+  expect(kills(fx.runs)).toEqual([['kill', '-TERM', '4488', '4400']])
+  // A parent no /bin/sh, a login shell or the relay, is never ended: the ssh alone is.
+  for (const parent of ['-zsh', `/usr/bin/python3 ${STATE}/views/voice_view.py run x`]) {
+    const other = fake({ live: [...tab, ...stray(parent)] })
+    await syncViews(other.dollar, [row()], newViewsMemory(), { now: NOW })
+    expect(kills(other.runs)).toEqual([['kill', '-TERM', '4488']])
+  }
+})
+
 test("a view is opened behind this Mac's relay where it has the relay's program, dictating where tmux and the host's CLI are here", async () => {
   const program = '/plugins/orch-root/hooks/voice_view.py'
   const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
