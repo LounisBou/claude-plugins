@@ -3,12 +3,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { withLock } from '../../../../core/store.ts'
 import { EVENT_SCHEMA, type KindSpec } from '../../../../hooks/schema.ts'
-import { addressForms, EXCLUDED_FILE, exportExclusive, exportStore, logsRepo, machineName, MAX_RUN_BYTES, MAX_TRANSCRIPT_AGE_DAYS, MAX_TRANSCRIPT_BYTES, safeOutput, type Git } from './export.ts'
+import { addressForms, EXCLUDED_FILE, exportExclusive, exportStore, logsRepo, machineName, MAX_RUN_BYTES, MAX_TRANSCRIPT_AGE_DAYS, MAX_TRANSCRIPT_BYTES, safeOutput, STAGING_DIR, type Git } from './export.ts'
 import { append, check, eventsDir, scan } from './store.ts'
 
 const S = '60ed5626-9879-4041-892a-5db0ff0bad69'
@@ -89,6 +89,27 @@ test('the first export creates main; a second adds the new day; a third has noth
     assert.equal(run().code, 0)
     assert.equal(git(['rev-list', '--count', 'main'], remote).stdout.trim(), '2')
     assert.deepEqual(run().lines, ['export: the logs repository already holds every event, nothing pushed'])
+  })
+})
+
+test('the export holds no day file in memory: each exported copy waits on disk beside the clone while it runs, and is gone once it ends', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    const staging = join(state, STAGING_DIR)
+    append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
+    appendFileSync(join(eventsDir(state), '2026-11-14.jsonl'), `${event('2026-11-14T10:00:00Z', { note: SECRET })}\n`)
+    const staged: Record<string, string> = {}
+    const watching: Git = (args, cwd) => {
+      if (args[0] === 'clone') for (const name of readdirSync(staging)) staged[name] = readFileSync(join(staging, name), 'utf8')
+      return git(args, cwd)
+    }
+    assert.equal(exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'm', git: watching }).code, 0)
+    assert.deepEqual(staged, {
+      '2026-11-13.jsonl': `${event('2026-11-13T10:00:00Z')}\n`,
+      '2026-11-14.jsonl': `${event('2026-11-14T10:00:00Z', { note: '[REDACTED:anthropic-key]' })}\n`,
+    })
+    assert.equal(git(['show', 'main:machines/m/2026-11-14.jsonl'], remote).stdout, staged['2026-11-14.jsonl'])
+    assert.equal(existsSync(staging), false)
   })
 })
 

@@ -277,11 +277,23 @@ export const PATTERNS: readonly Pattern[] = [
 // (`[REDACTED:env]fr/<repo>`, 676 events of one machine in a day). Its assignment is still hidden.
 const LOGIN_KEY = /(?:^|_)(?:LOGIN|USER|USERNAME)$/i
 
+/** The patterns of each set of secrets, built at its first use: a redaction runs for every string of every line. */
+const compiled = new WeakMap<EnvSecrets, Pattern[]>()
+
 /**
  * The patterns of the operator's ~/.env: its values, and assignments of its keys. The value of a
- * login key is hidden only where another key holds the same value.
+ * login key is hidden only where another key holds the same value. Built once for a set of
+ * secrets, which is never changed once read.
  */
 export function envPatterns(secrets: EnvSecrets): Pattern[] {
+  const built = compiled.get(secrets)
+  if (built !== undefined) return built
+  const patterns = buildEnvPatterns(secrets)
+  compiled.set(secrets, patterns)
+  return patterns
+}
+
+function buildEnvPatterns(secrets: EnvSecrets): Pattern[] {
   const hidden = new Set([...secrets].filter(([key]) => !LOGIN_KEY.test(key)).map(([, value]) => value))
   const values = [...hidden].filter(value => value.length >= ENV_VALUE_MIN).sort((a, b) => b.length - a.length)
   const keys = [...secrets].filter(([key, value]) => value.length >= ENV_VALUE_MIN && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)).map(([key]) => key)
