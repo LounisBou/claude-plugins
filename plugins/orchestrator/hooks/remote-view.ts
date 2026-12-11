@@ -422,8 +422,9 @@ export function localHomeTtys(stdout: string): string[] {
 
 // A view: `pid` the process that is its tab, the shell running its launch file, or its ssh where there
 // is none (a view opened before the shell stayed); `ssh` that shell's ssh while it has one; `tab` where
-// `pid` is that shell, which outlives a lost link and goes with its tab alone.
-export type LiveView = { pid: string; dest: string; socket: string; ssh?: string; tab?: true }
+// `pid` is that shell, which outlives a lost link and goes with its tab alone; `loop` where `pid` is an ssh
+// alone whose parent is a /bin/sh no launch file ties to a tab, the loop that runs it again once it ends.
+export type LiveView = { pid: string; dest: string; socket: string; ssh?: string; tab?: true; loop?: string }
 
 // Where the launch files are, and what their machines map to: a tab's shell is read from its file's name.
 export type Tabs = { dir: string; machines: Machines }
@@ -450,12 +451,15 @@ export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE, tabs
   const views: LiveView[] = []
   const ttys = new Map<LiveView, string>()
   const parents = new Map<string, string>()
+  // The /bin/sh processes: the parent of a view's ssh among them is the loop that runs it again.
+  const sh = new Set<string>()
   // One shell per terminal and view, the oldest: a child it has just forked shows its command too.
   const shells = new Map<string, { pid: string; tty: string; dest: string; socket: string }>()
   for (const line of stdout.split('\n')) {
     const m = PS_LINE.exec(line)
     if (!m) continue
     if (m[3] !== undefined) parents.set(m[1]!, m[3])
+    if (/^\/bin\/sh(?:\s|$)/.test(m[4]!)) sh.add(m[1]!)
     const shell = tabs && /^ttys\d+$/.test(m[2]!) ? launched(m[4]!.trimEnd(), socketShape, tabs) : undefined
     if (shell) {
       const tab = `${m[2]!}|${viewKey(shell)}`
@@ -472,6 +476,10 @@ export function liveViews(stdout: string, socketShape: RegExp = HOME_SHAPE, tabs
     const held = views.find(view => viewKey(view) === viewKey({ dest, socket }) && (ttys.get(view) === tty || descends(view.pid, pid, parents)))
     if (held) Object.assign(held, { pid, ssh: held.pid, tab: true })
     else views.push({ pid, dest, socket, tab: true })
+  }
+  for (const view of views) {
+    const parent = view.tab ? undefined : parents.get(view.pid)
+    if (parent !== undefined && sh.has(parent)) view.loop = parent
   }
   return views
 }
@@ -514,14 +522,16 @@ export type Backoff = Map<string, { tries: number; nextAt: number; opened?: numb
 export type ViewPlan = { reuse: Wanted[]; check: Wanted[]; close: LiveView[] }
 
 // The decision of one tick. Each home server keeps one live view, the first one: any other view
-// of it is closed, so there is never two. A live view is kept while its ssh lives, whether a row
+// of it is closed, so there is never two. A view that is a tab comes first, then the smallest pid: a pid
+// wraps, and a view with its ssh alone kept over a tab is one whose close cannot be told from a lost link
+// (seen 2026-12-11 08:01:26Z: the module's own tab closed, an ssh of a stray loop kept). A live view is kept while its ssh lives, whether a row
 // still wants it or not: a server that ends ends its view itself, and a row past its stale bound
 // says nothing of an orchestrator idle that long. A wanted server without a live view, its retry
 // bound passed, is checked and opened, unless its view ended as soon as it opened VIEW_OPENINGS times.
 export function planViews(wanted: readonly Wanted[], live: readonly LiveView[], backoff: Backoff, now: number): ViewPlan {
   const plan: ViewPlan = { reuse: [], check: [], close: [] }
   const kept = new Set<string>()
-  for (const view of [...live].sort((a, b) => Number(a.pid) - Number(b.pid))) {
+  for (const view of [...live].sort((a, b) => Number(!a.tab) - Number(!b.tab) || Number(a.pid) - Number(b.pid))) {
     const key = viewKey(view)
     if (kept.has(key)) plan.close.push(view)
     else kept.add(key)
@@ -689,7 +699,9 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   }
   for (const view of plan.close) {
     // The view's tab and ssh end, and the client with them: the remote session is detached, never ended.
-    const killed = await $.process.run(['kill', '-TERM', view.pid, ...(view.ssh === undefined ? [] : [view.ssh])], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+    // An ssh alone ends with the loop that runs it, else that loop runs it again 5 s later and it is
+    // closed again at each tick, its tab flashing.
+    const killed = await $.process.run(['kill', '-TERM', view.pid, ...[view.ssh, view.loop].filter(pid => pid !== undefined)], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
     if (killed?.exitCode === 0) memory.seen?.delete(view.pid)
     await logLine($, 'views', killed?.exitCode === 0
       ? `closed a second view of ${view.socket} on ${view.dest}`
