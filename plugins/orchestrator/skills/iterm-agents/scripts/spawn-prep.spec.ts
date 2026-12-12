@@ -46,7 +46,7 @@ describe('a spawn prepared from its line', () => {
       (await prepareSpawn(spawnOf('--title', title, '--prompt', 'p', ...words), deps()))['compact_window']
     assert.deepEqual([await window('Work: a'), await window('Agent : a'), await window('Review: a')], [300_000, 300_000, 300_000])
     assert.equal(await window('Work: a', '--compact-window', '150000'), 150_000)
-    assert.deepEqual([await window('Orch: a', '--successor'), await window('Audit: a', '--auditor')], [0, 0])
+    assert.deepEqual([await window('Orch: a', '--successor'), await window('Audit: a', '--auditor'), await window('Coord: a', '--coordinator-successor')], [0, 0, 0])
   })
 
   it('builds the brief\'s prompt with the gate, and says the lint\'s findings', async () => {

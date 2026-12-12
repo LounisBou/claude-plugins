@@ -667,15 +667,13 @@ DRYNOW="$WORK/spawn-dry-run.now"
 bash "$ROOT/tests/fixtures/spawn-dry-run.sh" > "$DRYNOW" 2>&1
 check "the dry run of every spawn form is byte-identical to the recorded one" "same" \
   "$(cmp -s "$DRYGOLD" "$DRYNOW" && echo same || diff "$DRYGOLD" "$DRYNOW" | head -5)"
-# The host compacts where the operator's settings say, and no launch sets it for any role:
-# a compaction window passed by the launcher put sessions under or past their gate three
-# times. Neither the recorded dry run, nor this run's, names the host's compaction key; the
-# only script that names it is the launcher's `--compact-window` option, which the operator
-# gave for one 24 h trial (his answer of 2026-12-08T20:33:53Z), so the option is the one
-# file allowed. The name is split here so this line is not its own finding.
+# A worker's launch carries a compaction window (the operator's answer of 2026-12-12T09:39:15Z);
+# an orchestrator, an auditor and the coordinator compact where his settings say. No line of
+# the recorded dry run, nor of this run's, that names one of those carries the host's key, and
+# one script alone writes it. The name is split here so this line is not its own finding.
 COMPACT_KEY="AUTO_COMPACT""_WINDOW"
-check "no launch sets a compaction window unless --compact-window is given: the recorded dry run, this run's, and only the option's script" "0|0|skills/iterm-agents/scripts/iterm_agent.py" \
-  "$(grep -c -F "$COMPACT_KEY" "$DRYGOLD")|$(grep -c -F "$COMPACT_KEY" "$DRYNOW")|$(cd "$ROOT" && git grep -l -F "$COMPACT_KEY" -- 'skills/*/scripts/*' 'hooks/*.ts' 2>/dev/null)"
+check "only a worker's launch carries a compaction window by default: the recorded dry run, this run's, and the one script that writes it" "0|0|skills/iterm-agents/scripts/iterm_agent.py" \
+  "$(grep -F "$COMPACT_KEY" "$DRYGOLD" | grep -cE -- "--name .(Orch|Audit|Coord)")|$(grep -F "$COMPACT_KEY" "$DRYNOW" | grep -cE -- "--name .(Orch|Audit|Coord)")|$(cd "$ROOT" && git grep -l -F "$COMPACT_KEY" -- 'skills/*/scripts/*' 'hooks/*.ts' 2>/dev/null)"
 check "and the recording covers the forms: successor, auditor, coordinator, wake, open, chain, close, rotate, move" "1|1|1|1|1|1|1|1|1" \
   "$(for h in '### successor, derived name' '### auditor$' '### coordinator successor' '### wake' '### open$' '### agent, right of self, chain of two' '### close$' '### rotate$' '### move, leftmost'; do grep -c -- "$h" "$DRYGOLD"; done | paste -sd'|' -)"
 
@@ -2919,7 +2917,7 @@ check "--account-connectors pre-answers the project's own server dialog" "1" \
   "$(mcpd --account-connectors | sed -n 's/^launch=//p' | grep -Fc -- '"enableAllProjectMcpServers":true')"
 # These read the settings with no install record: a role's plugin cuts are checked in the lean section.
 check "--account-connectors merges into the one --settings JSON already on the launch" "1" \
-  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" mcpd --account-connectors | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"remoteControlAtStartup\":false,\"enableAllProjectMcpServers\":true,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\"}}'")"
+  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" mcpd --account-connectors | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"remoteControlAtStartup\":false,\"enableAllProjectMcpServers\":true,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\",\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\":\"300000\"}}'")"
 check "the dry run says the option is on, and off by default" "1|1" \
   "$(mcpd --account-connectors | grep -c '^account_connectors=yes$')|$(mcpd | grep -c '^account_connectors=no$')"
 # No catalogue at all: still drops strict and still pre-answers, and still writes no file —
@@ -2957,7 +2955,7 @@ check "a plain spawn never carries remote control" "0" \
 # up with the setting that turns that default off; only a successor carries the flag
 # instead, never both.
 check "a plain spawn carries the setting off, and no --remote-control" "1|0" \
-  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"remoteControlAtStartup\":false,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\"}}'")|$(shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -c -- '--remote-control')"
+  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"remoteControlAtStartup\":false,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\",\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\":\"300000\"}}'")|$(shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -c -- '--remote-control')"
 check "a successor carries the flag, and not the setting" "1|0" \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- "--remote-control 'Orch: f'")|$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- 'remoteControlAtStartup')"
 check "--successor --no-remote-control carries the setting" "1" \
@@ -16180,15 +16178,17 @@ check "rotate reads a padded name without its padding" "SendFeedback Workflow Sc
 
 # The host cuts, in the one --settings the launch carries. A cut a probe did not prove is not
 # listed here (§65).
-check "an agent's settings cut the synced skills, the pr-review plugins, the recap, the countdown and the silent-turn reminder" '{"remoteControlAtStartup":false,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0"}}' \
+check "an agent's settings cut the synced skills, the pr-review plugins, the recap, the countdown and the silent-turn reminder" '{"remoteControlAtStartup":false,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' \
   "$(leanl --title 'Agent: x' | leansettings)"
-check "an agent's settings carry no compaction window, and no switch for the 1M window" "0|0" \
-  "$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'DISABLE_1M_CONTEXT')"
-# --compact-window is the one way a launch sets the window: it rides in the launch's --settings
-# env at the given tokens, and no shell export is made (the default checks above).
+check "an agent's settings carry the 300000 compaction window, and no switch for the 1M window" "1|0" \
+  "$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW":"300000"')|$(leanl --title 'Agent: x' | grep -c 'DISABLE_1M_CONTEXT')"
+# The window rides in the launch's --settings env at the given tokens, and no shell export is
+# made; a figure given wins over a worker's default.
 check "a launch given --compact-window carries that window in its --settings env, and exports no shell variable" "1|0" \
   "$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"')|$(leanl --title 'Agent: x' --compact-window 300000 | grep -c 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW')"
-check "no role's settings carry a compaction window: the host's own setting applies" "0|0|0|0|0" \
+check "an explicit --compact-window wins over a worker's default" "1|0" \
+  "$(leanl --title 'Agent: x' --compact-window 150000 | grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW":"150000"')|$(leanl --title 'Agent: x' --compact-window 150000 | grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"')"
+check "of the roles' settings only a worker's carry a compaction window by default" "0|0|0|0|1" \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c 'AUTO_COMPACT_WINDOW')|$(succ "$PSTAB" --successor | grep -c 'AUTO_COMPACT_WINDOW')|$(audl --auditor --title 'Audit: tm' | grep -c 'AUTO_COMPACT_WINDOW')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')"
 check "no role exports a percentage gate: the gate is a token count" "0|0|0|0|0" \
   "$(orchv gspawn --title 'Orch: gate' --successor --no-remote-control --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(gspawn --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(gspawn --title 'Audit: gate' --auditor --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(succ "$PSTAB" --successor | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')"
@@ -16233,10 +16233,10 @@ check "no role leaves on a plugin whose dependency it turns off: orchestrator, a
   "$(rolledeps "$(CLAUDE_CONFIG_DIR="$DEPCONF" orchv leanl --title 'Orch: x' --successor --no-remote-control | leansettings)")|$(rolledeps "$(CLAUDE_CONFIG_DIR="$DEPCONF" leanl --title 'Agent: x' | leansettings)")"
 check "the settings key for the host's own artifact switch is never passed, whatever the role" "0|0|0" \
   "$(leanl --title 'Agent: x' --keep-tool Artifact | grep -c enableArtifact)|$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c enableArtifact)|$(audl --auditor --title 'Audit: tm' | grep -c enableArtifact)"
-check "--account-connectors still merges into the same JSON, before the cuts" '{"remoteControlAtStartup":false,"enableAllProjectMcpServers":true,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0"}}' \
+check "--account-connectors still merges into the same JSON, before the cuts" '{"remoteControlAtStartup":false,"enableAllProjectMcpServers":true,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' \
   "$(mcpd --account-connectors | sed -n 's/^launch=//p' | leansettings)"
 
-check "--keep-synced-skills leaves the synced skills in, for any role, and the dry run says which" '{"remoteControlAtStartup":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0"}}|{"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|kept|removed' \
+check "--keep-synced-skills leaves the synced skills in, for any role, and the dry run says which" '{"remoteControlAtStartup":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}|{"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|kept|removed' \
   "$(leanl --title 'Agent: x' --keep-synced-skills | leansettings)|$(audl --auditor --title 'Audit: tm' --keep-synced-skills | leansettings)|$(lean --title 'Agent: x' --keep-synced-skills | sed -n 's/^synced_skills=//p')|$(lean --title 'Agent: x' | sed -n 's/^synced_skills=//p')"
 # The launch line first: a rotation that refused the option prints none, and a count of
 # zero on an empty output would pass.
