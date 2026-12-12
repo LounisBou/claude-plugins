@@ -573,7 +573,7 @@ test('an orchestrator, an auditor or a coordinator ending a turn with no wait an
   for (const named of ['`ask`', '`declare_wait` operator', '`declare_wait` done']) expect(NOTHING_WAKES).toContain(named)
 })
 
-// Seen 2026-12-11 ~20:2xZ: Orch: Claude plugins refused three times with to-dos dated for the next morning, which
+// Seen 2026-12-11 ~20:2xZ: an orchestrator refused three times with to-dos dated for the next morning, which
 // the module's beat wakes it on. A wait date ahead wakes the session; one passed does not.
 test('a turn end with a to-do of its own whose wait date is ahead is let through, one with only passed dates is refused', async () => {
   const dated = (until: number) => JSON.stringify({
