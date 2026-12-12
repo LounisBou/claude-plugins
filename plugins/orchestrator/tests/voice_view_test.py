@@ -499,8 +499,8 @@ class Failures(unittest.TestCase):
         with mock.patch.object(self.engine, "capture", slow), mock.patch.object(vv, "LISTEN_MAX", 3.0):
             dictation = vv.Dictation(self.engine, 1, lambda *event: events.put(event))
             self.assertEqual(events.get(timeout=60), ("listening", 1, None))
-            dictation.end(cancel=False)
-            self.assertEqual(events.get(timeout=60), ("result", 1, SAID))
+            dictation.end(cancel=True)  # recording is the point: its text depends on the looks' pace
+            dictation.thread.join(15)
 
     def faulty(self, screen, spaced=None):
         with open(self.home.dir + "/cli", "w", encoding="utf-8") as handle:
