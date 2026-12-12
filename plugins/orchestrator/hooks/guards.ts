@@ -260,7 +260,7 @@ async function ownOf($: Held): Promise<Own> {
 // $.session.id() being the transcript file's name. A miss returns '': the
 // rename fallback then names nothing, and a transcript nobody wrote holds no
 // assistant entry either.
-async function transcriptPathOf($: Held, sessionId: string): Promise<string> {
+export async function transcriptPathOf($: Host<'env' | 'fs'>, sessionId: string): Promise<string> {
   try {
     const projects = `${await configDir($)}/projects`
     for (const entry of await $.fs.list(projects)) {
