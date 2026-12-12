@@ -27,7 +27,7 @@ function checkout(name: string, config: object = { local: '127.0.0.1:8790', swee
   mkdirSync(join(path, '.claude'), { recursive: true })
   execFileSync('git', ['init', '-q', '-b', 'main', path])
   writeFileSync(join(path, '.claude', 'preview.json'), JSON.stringify(config))
-  sh(path, 'add', '-f', '.claude/preview.json')
+  sh(path, 'add', '-f', join('.claude', 'preview.json'))
   sh(path, 'commit', '-q', '-m', 'one')
   return path
 }

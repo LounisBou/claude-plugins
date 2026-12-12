@@ -1,5 +1,7 @@
 # Succession, the predecessor
 
+### Succession — the predecessor
+
 - **Succession is YOURS to trigger — do not wait for the operator, and do not ASK.** So: at the gate, or at once when a defect of your running version blocks you and its fix is installed (`<config>/deploys/lounisbou/installed.json` tells it, its installed commit counting only when `pending` is false, or an operator or coordinator message; a newer install alone is no reason), at a quiet moment (no deploy or release you drive in flight, no busy worker you judge mid-delivery — never rotate mid-review), you SPAWN (`--permission-mode auto` unless the operator runs another mode), you announce it to the user in one line AFTER the fact, and the successor closes your place on your « handed over » message.
   0. **The state lives in its owners, and only there.** The dispatch record's rows hold the work (SKILL.md, principle 10). The to-do list holds his words and who takes each or what it waits on, never the rows' state. His answers are the round's entries, written by the module; `succession.sh takeover` archives those settled over a day ago. Session facts (ttys, checkouts, CI watches) are read live, never written down.
   1. **No brief is written.** The successor runs `succession.sh takeover <dispatch record> --tty <your tty>`, which prints the plugin's fixed instructions filled from the state.
