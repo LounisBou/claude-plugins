@@ -26,6 +26,7 @@ function world(gitOut: Record<string, string> = {}, paneWindow: (tty: string) =>
     JSON.stringify({ id: 1, label: 'SCHEMA: tables', state: 'closed', tier: 'standard' }),
     JSON.stringify({ id: 2, label: 'API: routes', state: 'open', tier: 'standard', note: 'reuse the router' }),
     JSON.stringify({ id: 3, label: 'UI', state: 'open', tier: '', model: 'big', effort: 'high' }),
+    JSON.stringify({ id: 7, label: 'MEASURE: slow routes', state: 'open', tier: 'standard', class: 'investigation' }),
   ].join('\n') + '\n')
   const spec = join(dir, 'spec.md')
   writeFileSync(spec, '# Spec\n')
@@ -128,6 +129,17 @@ test('phase: the brief carries the push, the draft pull request and the turn\'s 
     'A row whose delivery is a report is an investigation', 'no commit, push or pull request, whatever the lines below say of one'])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
   assert.ok(!/\{\{[A-Z_?]+\}\}/.test(brief))
+  assert.deepEqual(lintOf(brief), [])
+})
+
+// Seen 2026-12-12: three investigation workers were told to push and open a draft pull request, and reported it as a deviation.
+test('phase: an investigation row\'s brief delivers its report alone, with no push nor pull request', () => {
+  const w = world()
+  assert.equal(w.run('phase', '--record', w.record, '--row', '7', '--worktree', w.worktree, '--branch', 'main', '--orchestrator', ORCH, '--out', join(w.briefs, 'measure.md'), '--repo', 'acme/app'), 0)
+  const brief = readFileSync(join(w.briefs, 'measure.md'), 'utf8')
+  assert.ok(brief.includes('No commit, push or pull request: your delivery is the report.'))
+  assert.ok(brief.includes(`Your turn ends on \`report: ${join(w.briefs, 'report-measure.md')}\`, then the status line.`))
+  for (const part of ['git push -u origin', 'Draft pull request on', 'pr-create --draft']) assert.ok(!brief.includes(part), `the brief leaves out ${part}`)
   assert.deepEqual(lintOf(brief), [])
 })
 

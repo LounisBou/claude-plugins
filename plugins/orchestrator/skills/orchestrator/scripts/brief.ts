@@ -201,6 +201,10 @@ const deliveryOf = (branch: string, base: string, report: string): string => [
   `- Your turn ends on \`<repo>#<pr> <head7> — <verdict> — blocking: <file:line, …|none> — report: ${report}\`, then the status line. You may be closed when your pull request is Ready: the orchestrator resumes you or starts a fresh worker for later work.`,
 ].join('\n')
 
+/** An investigation's delivery: its report alone, never a push or a pull request. */
+const reportDeliveryOf = (report: string): string =>
+  `- No commit, push or pull request: your delivery is the report.\n- Your turn ends on \`report: ${report}\`, then the status line.`
+
 /*
  * The base a brief names when none is given: the head branch the origin itself answers. The checkout's
  * `origin/HEAD` is not it: a clone of a local source records the branch that source had checked out.
@@ -254,7 +258,7 @@ function phaseValues(f: Fields, deps: Deps): Values {
     ORCHESTRATOR: f['orchestrator'] ?? '',
     REPORT_PATH: report,
     CHECK_RULES,
-    DELIVERY: deliveryOf(f['branch'] ?? '', base, report),
+    DELIVERY: row['class'] === 'investigation' ? reportDeliveryOf(report) : deliveryOf(f['branch'] ?? '', base, report),
   }
 }
 
