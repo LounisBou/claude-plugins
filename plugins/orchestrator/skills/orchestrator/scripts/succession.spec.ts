@@ -836,6 +836,18 @@ test('a takeover that finds its pull requests missing from the machine\'s file s
   assert.ok(!existsSync(join(w.state, 'prs.wanted')))
 })
 
+test('the takeover ends on the PoC sets\' status and sweep when one is open, and prints nothing of them otherwise', () => {
+  const w = world({ round: [], todo: '' })
+  const env = { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config') }
+  const print = (poc: readonly string[]): string => {
+    const out: string[] = []
+    assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, poc: () => poc }), 0)
+    return out.join('')
+  }
+  assert.match(print(['poc set 185 (front), opened x', 'swept 100 cloudflared']), /\n\n## PoC\n\npoc set 185 \(front\), opened x\nswept 100 cloudflared\n$/)
+  assert.ok(!print([]).includes('## PoC'))
+})
+
 /** The record of an orchestration that predates `dispatch-record.sh pr`: its open row names no pull request, only the heads its review recorded; the ledger is empty and the owner file names no orchestration. */
 function flowWorld() {
   const head = 'b'.repeat(40)

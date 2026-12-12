@@ -26,7 +26,7 @@
 // there too, and each agent the rows name that runs in a window of a home server (the predecessor's
 // included, read from tmux's socket directory), with `<server>:<window>`; the round's open questions, verbatim; the to-do items pointing to a
 // row closed or missing; the project sheet from `goals.md` (objective, spec, open goals and their plan)
-// and the merged pull requests not installed.
+// and the merged pull requests not installed. Last, each open PoC set's `poc.sh status`, after its `poc.sh sweep`.
 //
 // The print opens on his words: every message he sent the predecessor, read from its transcript by the
 // launcher, and those of the day before it kept under the orchestration's name (lib/operator-words.ts),
@@ -58,6 +58,7 @@ import { chainPath, parseChain } from '../../../core/chain-entries.ts'
 import { DECK_FILE, parseDeck } from '../../../core/deck.ts'
 import { ROUND_ARCHIVE_DIR, ROUND_DIR } from '../../../core/orchestration.ts'
 import { readText, update, withLock, writeAtomic } from '../../../core/store.ts'
+import { machine, takeoverLines } from './poc.ts'
 import { parsePrFile, prFilePath, prsOfRepo } from '../../../hooks/pr-file-format.ts'
 import { flightPath, heldBy, holdPath, keepsOn, parseFlight, parseHold, standsDown, type Flight, type Hold } from '../../../hooks/succession-hold.ts'
 import { configDir, type Env } from '../../../core/paths.ts'
@@ -958,6 +959,8 @@ export interface Deps {
   readonly movesHome?: boolean
   /** What the operator sent the session on a tty (default: the launcher's `words`). */
   readonly words?: (tty: string) => Sent
+  /** The PoC sets' status, after their sweep (default: `poc.ts`'s `takeoverLines` on this machine). */
+  readonly poc?: () => readonly string[]
 }
 
 /**
@@ -1243,7 +1246,8 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
       io.err(`succession: the to-do list of ${replaced} could not follow the record: ${(error as Error).message}\n`)
     }
   }
-  io.out(text.endsWith('\n') ? text : `${text}\n`)
+  const poc = (deps.poc ?? (() => takeoverLines(env, machine)))()
+  io.out(poc.length === 0 ? (text.endsWith('\n') ? text : `${text}\n`) : `${text.replace(/\n*$/, '')}\n\n## PoC\n\n${poc.join('\n')}\n`)
   io.err(`takeover: chars=${text.length} rows=${open.rows.length} ready=${owners.filter(o => o.endsWith(' READY NOT STARTED')).length} prs=${open.prs.length} agents=${open.agents.length}${open.disagree === undefined ? '' : ` agents_disagree=${open.disagree}`} questions=${open.questions.length} todo_stray=${stray.length} pruned=round:${round}\n`)
   return 0
 }

@@ -488,6 +488,20 @@ test('a template field this command does not fill, or a template missing, is ref
   assert.match(w.err.join(''), /does not fill: \{\{NOPE\}\}[\s\S]*cannot be read/)
 })
 
+test('both takeovers open on the one handshake, filled in place; a handshake missing is refused', () => {
+  const w = world()
+  const io = { out: (t: string) => { w.out.push(t) }, err: (t: string) => { w.err.push(t) } }
+  const deps: Deps = { env: { ORCHESTRATOR_STATE_DIR: w.state }, now: () => new Date(), git: () => undefined, paneWindow: () => undefined }
+  const shared = join(dir, 'handshake.md')
+  writeFileSync(shared, '1. Find {{PREDECESSOR}} on {{PREDECESSOR_TTY}}.\n\n')
+  const own = join(dir, 'own.md')
+  writeFileSync(own, 'before\n{{TAKEOVER_HANDSHAKE}}\nafter {{PREDECESSOR}}\n')
+  assert.equal(main(['coordinator-takeover', '--name', 'Coord: m', '--tty', '/dev/t9'], io, deps, { ...TEMPLATES, 'coordinator-takeover': own }, shared), 0)
+  assert.equal(w.out.join(''), 'before\n1. Find Coord: m on /dev/t9.\nafter Coord: m\n')
+  assert.equal(main(['coordinator-takeover', '--name', 'Coord: m', '--tty', 't'], io, deps, { ...TEMPLATES, 'coordinator-takeover': own }, join(dir, 'gone.md')), 2)
+  assert.match(w.err.join(''), /gone\.md cannot be read/)
+})
+
 test('to-do lines: none, or each open item with its words, its date and its deferral', () => {
   assert.equal(todoLines(undefined), 'none')
   const item = JSON.stringify({ v: 1, id: 4, opened: 'x', label: 'l', state: 'open', deferred: 'later', verdict: '', words: 'w', said_at: 'd', from: 'f' })

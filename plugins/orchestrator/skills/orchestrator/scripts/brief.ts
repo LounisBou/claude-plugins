@@ -53,6 +53,8 @@ export const TEMPLATES = {
   'coordinator-takeover': template('coordinator-succession-brief.md'),
 } as const
 type Command = keyof typeof TEMPLATES
+/** The handshake both takeovers open on, written once and put in place of `{{TAKEOVER_HANDSHAKE}}`. */
+export const HANDSHAKE = template('takeover-handshake.md')
 
 const SCRIPT = join(here, 'brief.sh')
 const LAUNCHER = join(root, 'skills', 'iterm-agents', 'scripts', 'iterm-agent.sh')
@@ -532,15 +534,18 @@ export function git(dir: string, args: readonly string[]): string | undefined {
  * Fills the command's template and writes it (`phase`, `audit`) or prints it (the takeovers); returns
  * the exit status. `templates` stands in for the plugin's files in a test.
  */
-export function main(argv: readonly string[], io: Io, deps: Deps, templates: Readonly<Record<Command, string>> = TEMPLATES): number {
+export function main(argv: readonly string[], io: Io, deps: Deps, templates: Readonly<Record<Command, string>> = TEMPLATES, handshake: string = HANDSHAKE): number {
   const parsed = parseArgs(argv)
   const fail = (message: string): number => {
     io.err(`brief: ${message}\n`)
     return 2
   }
   if ('error' in parsed) return fail(parsed.error)
-  const text = readText(templates[parsed.command])
-  if (text === undefined) return fail(`the plugin's template ${templates[parsed.command]} cannot be read`)
+  const own = readText(templates[parsed.command])
+  if (own === undefined) return fail(`the plugin's template ${templates[parsed.command]} cannot be read`)
+  const shared = own.includes('{{TAKEOVER_HANDSHAKE}}') ? readText(handshake) : ''
+  if (shared === undefined) return fail(`the plugin's template ${handshake} cannot be read`)
+  const text = own.replace('{{TAKEOVER_HANDSHAKE}}', shared.replace(/\n+$/, ''))
   const values = VALUES[parsed.command](parsed.fields, deps)
   if ('error' in values) return fail(`${parsed.command}: ${values.error}`)
   const unknown = placeholdersOf(text).filter(name => !(name in values))
