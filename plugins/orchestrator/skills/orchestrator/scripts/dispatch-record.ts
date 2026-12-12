@@ -38,12 +38,28 @@ const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface'
  * `untilOf` (core), so a time that does not exist is refused here.
  */
 export const BLOCKER = /^(none|PR [A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+ merged|row [0-9]+ closed|release installed|until \S+|measure \S[^\r\n]*)$/
-const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time>` or `measure <what>`'
+const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time> — <reason>` or `measure <what>`'
 // The blocker as the record takes it: a form of BLOCKER, and for `until` a time that exists.
 const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ') ? BLOCKER.test(blocker) && untilOf(blocker) !== undefined : BLOCKER.test(blocker))
 // A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
 const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && isDefectClass(klass) && (typeof agent !== 'string' || agent === '')
-const PARKED_DEFECT = 'a defect row with no worker takes no `measure` blocker: put a worker on it in this turn, the measure its first phase (its blocker `none`), or, the machine too loaded or the measure one in service, give it its date, `until <ISO UTC time>`'
+const PARKED_DEFECT = 'a defect row with no worker takes no `measure` blocker: put a worker on it in this turn, the measure its first phase (its blocker `none`), or, the machine too loaded or the measure one in service, give it its date with its reason, `until <ISO UTC time> — <reason>`, that measure named in it'
+// A date is written with why it was chosen, `until <ISO UTC time> — <reason>`: the reason is recorded apart, in `why`.
+const DATED = /^(until \S+)(?: —(.*))?$/s
+// A reason no moment brings: a measure of the machine or a figure, or a question of the operator's by its id.
+const MEASURED = /\b(?:swap|memory|mémoire|ram|load|disk|disque|measure|mesure|p\d{2})\b|\d\s*(?:%|(?:[kmg]i?[bo]|tb|ms)\b)|[<>≤≥]\s*\d|\bq-[0-9a-f]{8}\b/i
+/** A blocker as written, its reason taken off a dated one. */
+function datedParts(value: string): { readonly blocker: string; readonly why: string } {
+  const match = DATED.exec(value)
+  return match === null ? { blocker: value, why: '' } : { blocker: match[1] ?? '', why: (match[2] ?? '').replace(/\s+/g, ' ').trim() }
+}
+/** Why a dated blocker is refused, undefined when it is taken: `measurable`, the row may take a `measure` blocker. */
+function datedFault(blocker: string, why: string, measurable: boolean): string | undefined {
+  if (!blocker.startsWith('until ')) return undefined
+  if (why === '') return `a dated blocker is written with its reason, \`until <ISO UTC time> — <reason>\`, got: ${blocker}`
+  if (measurable && MEASURED.test(why)) return `this reason names a measure or an answer of his, which no date brings: set \`measure <what>\`, got: ${blocker} — ${why}`
+  return undefined
+}
 // The writes of the pull request ledger (core's pr-ledger.ts): lines of the record that are no rows.
 const LEDGER_WRITES = new Set(['pr', 'pr-archive'])
 const GOAL_WRITES = new Set(['init', 'plan', 'met', 'rule-out', 'defer', 'reopen'])
@@ -665,7 +681,8 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   const model = last(found, '--model')
   const effort = last(found, '--effort')
   const label = last(found, '--label')
-  const blocker = found.some(([f]) => f === '--blocker') ? last(found, '--blocker').trim() : undefined
+  const written = found.some(([f]) => f === '--blocker') ? last(found, '--blocker').trim() : undefined
+  const { blocker, why } = written === undefined ? { blocker: undefined, why: '' } : datedParts(written)
   // A deliberate bet one tier below the table's row, or one notch below the class's pair: marked,
   // so the summary tells an economy from a cost on the row itself.
   const cascade = found.some(([f]) => f === '--cascade')
@@ -678,6 +695,8 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   if (explore && model === '') die(ctx, 'open: --explore needs --model')
   if (blocker !== undefined && !blockerValid(blocker)) die(ctx, `open: --blocker takes ${BLOCKER_FORMS}, got: ${blocker}`)
   if (blocker !== undefined && isParkedDefect(blocker, klass, undefined)) die(ctx, `open: ${PARKED_DEFECT}, got: ${blocker}`)
+  const fault = blocker === undefined ? undefined : datedFault(blocker, why, !isParkedDefect('measure ', klass, undefined))
+  if (fault !== undefined) die(ctx, `open: ${fault}`)
   // The spec's goals are written before the first dispatch, or done is measured against the plan alone.
   if (!isFile(ctx.goalsFile)) die(ctx, `open: no goals.md beside ${ctx.record}: write the spec's goals first, dispatch-record.sh goals ${ctx.record} init --spec <path>|none`)
   const unplanned = (await ctx.deps.run([...ctx.deps.goals, 'unplanned', ctx.goalsFile])).stdout.split('\n').filter(g => g !== '')
@@ -693,6 +712,7 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
       const row: Row = { id, opened: stamp(ctx), class: klass, tier, label, rounds: 0, state: 'open', verdict: '', cascade }
       if (model !== '') Object.assign(row, { model, effort, explore, cost_usd: 0, sessions: [], cost_incomplete: false })
       if (blocker !== undefined) row['blocker'] = blocker
+      if (why !== '') row['why'] = why
       if (from !== undefined) row['from'] = from
       if (spend !== undefined) row['spend'] = spend
       return `${content}${content === '' || content.endsWith('\n') ? '' : '\n'}${JSON.stringify(row)}\n`
@@ -1301,15 +1321,23 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `${cmd}: row ${id} is not open`)
     if (args.length !== 1) die(ctx, cmd === 'blocker' ? `blocker: give the row's blocker, one of ${BLOCKER_FORMS}` : 'note: give the note, one argument ("" removes it)')
     // One line: the note is printed on its row's line of `summary --open` and of the takeover.
-    const value = (args[0] ?? '').replace(/\s+/g, ' ').trim()
+    const written = (args[0] ?? '').replace(/\s+/g, ' ').trim()
+    const { blocker: value, why } = cmd === 'blocker' ? datedParts(written) : { blocker: written, why: '' }
     if (cmd === 'blocker' && !blockerValid(value)) die(ctx, `blocker: ${BLOCKER_FORMS}, got: ${value}`)
     if (cmd === 'blocker' && isParkedDefect(value, rowOf(ctx, id)['class'], rowOf(ctx, id)['agent'])) die(ctx, `blocker: row ${id}: ${PARKED_DEFECT}, got: ${value}`)
-    if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> (undefer it to give it another blocker), got: ${value}`)
+    if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> — <reason> (undefer it to give it another blocker), got: ${value}`)
+    // A deferred row takes its date alone, a parked defect no measure: neither is sent toward one.
+    const row = rowOf(ctx, id)
+    const fault = cmd === 'blocker' ? datedFault(value, why, !truthy(row['deferred']) && !isParkedDefect('measure ', row['class'], row['agent'])) : undefined
+    if (fault !== undefined) die(ctx, `blocker: row ${id}: ${fault}`)
     if (cmd === 'note') guardOccurrence(ctx, value)
-    else if (untilOf(value) !== undefined) guardOccurrence(ctx, withNote(rowOf(ctx, id)))
+    else if (untilOf(value) !== undefined) guardOccurrence(ctx, withNote(row, why))
     rewrite(ctx, id, row => {
       if (cmd === 'note' && value === '') delete row['note']
       else row[cmd] = value
+      if (cmd !== 'blocker') return
+      if (why === '') delete row['why']
+      else row['why'] = why
     })
     return cmd === 'note' ? keepMerged(ctx, id, value) : undefined
   }
@@ -1342,7 +1370,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (ruling.replace(/\s/g, '') === '') die(ctx, 'defer: --ruling "<the operator\'s words, dated>" is required')
   // The blocker is the revisit date: on that date the row goes back to the operator, relaunched or dropped.
   const blocker = rowOf(ctx, id)['blocker']
-  if (typeof blocker !== 'string' || untilOf(blocker) === undefined) die(ctx, `defer: row ${id} needs a revisit date first: dispatch-record.sh blocker <record> ${id} "until <ISO UTC time>"`)
+  if (typeof blocker !== 'string' || untilOf(blocker) === undefined) die(ctx, `defer: row ${id} needs a revisit date first: dispatch-record.sh blocker <record> ${id} "until <ISO UTC time> — <reason>"`)
   guardOccurrence(ctx, withNote(rowOf(ctx, id), ruling))
   // A deferred row has no agent: a stale one would hide it from the ready rows once its date falls.
   return rewrite(ctx, id, row => {

@@ -358,6 +358,17 @@ test('ownersOf names each open row\'s live agent as its `agent` names it, a defe
   assert.deepEqual(ownersOf({ rows: [rows[5] ?? { id: '', line: '' }], prs: [], agents: [], questions: [] }), ['nobody on it (6): blocker unread: none'])
 })
 
+test('a takeover shows beside each dated row the reason of its date, « no reason written » for a row recorded without one', () => {
+  const rows = [
+    { id: 1, label: 'DOMAIN: cutover', state: 'open', blocker: 'until 2026-11-16T08:00:00Z', why: 'the change window' },
+    { id: 2, label: 'OLD: recorded before', state: 'open', blocker: 'until 2026-11-16T08:00:00Z' },
+  ]
+  const w = world({ rows: rows.map(row => JSON.stringify(row)).join('\n') + '\n' })
+  assert.equal(w.run(), 0)
+  assert.match(w.text(), /open=1 label=DOMAIN: cutover blocker=until 2026-11-16T08:00:00Z — the change window; open=2 label=OLD: recorded before blocker=until 2026-11-16T08:00:00Z — no reason written\n/)
+  assert.match(w.text(), /- Row owners: cutover \(1\): blocked: until 2026-11-16T08:00:00Z — the change window; recorded before \(2\): blocked: until 2026-11-16T08:00:00Z — no reason written\n/)
+})
+
 test('ownersOf reads a deferred row as ruling until its until date, then DEFERRED DUE, which goes back to the operator; a deferred row with no date stays ruling', () => {
   const DATE = Date.parse('2026-11-28T08:00:00Z')
   const rows = [

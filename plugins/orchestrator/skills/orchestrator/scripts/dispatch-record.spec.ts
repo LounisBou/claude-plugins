@@ -165,11 +165,11 @@ test('a defect closed on a merge shows its proof on each machine, and « no occu
   assert.equal(await cli(['close', r, '1', '--verdict', 'proof far-2 2026-11-08: not concerned — no iTerm2 there', '--from', 'none'], d), '0||')
 
   await cli(['open', r, '--class', 'chore', '--tier', 'light'], d)
-  assert.equal(await cli(['blocker', r, '2', 'until 2026-12-09T08:00:00Z'], d), '0||')
+  assert.equal(await cli(['blocker', r, '2', 'until 2026-12-09T08:00:00Z — the change window'], d), '0||')
   // A note written before the check: dating the row on it is refused too.
   writeFileSync(r, `${readFileSync(r, 'utf8')}${JSON.stringify({ id: 3, class: 'chore', state: 'open', note: 'no recurrence since' })}\n`)
   for (const args of [
-    ['blocker', r, '3', 'until 2026-12-09T08:00:00Z'],
+    ['blocker', r, '3', 'until 2026-12-09T08:00:00Z — the change window'],
     ['note', r, '2', "dated 09/12, faute d'occurrence"],
     ['defer', r, '2', '--ruling', '0 occurrence, later 2026-11-08'],
     ['close', r, '2', '--verdict', 'the case not seen again'],
@@ -203,11 +203,11 @@ test('rounds, reviews, corrections, closes, deferrals', async () => {
   assert.match(await cli(['defer', r, '2', '--ruling', 'later, 2026-11-03']), /defer: row 2 needs a revisit date first/)
   assert.equal(await cli(['blocker', r, '2', 'measure p95 under 300 ms']), '0||')
   assert.match(await cli(['defer', r, '2', '--ruling', 'later, 2026-11-03']), /defer: row 2 needs a revisit date first/)
-  assert.equal(await cli(['blocker', r, '2', 'until 2026-11-28T08:00:00Z']), '0||')
+  assert.equal(await cli(['blocker', r, '2', 'until 2026-11-28T08:00:00Z — the change window']), '0||')
   assert.equal(await cli(['defer', r, '2', '--ruling', 'later, 2026-11-03']), '0||')
   assert.match(await cli(['blocker', r, '2', 'none']), /blocker: row 2 is deferred, its blocker is its revisit date/)
   assert.match(await cli(['blocker', r, '2', 'measure p95 under 300 ms']), /its blocker is its revisit date/)
-  assert.equal(await cli(['blocker', r, '2', 'until 2026-12-05T08:00:00Z']), '0||')
+  assert.equal(await cli(['blocker', r, '2', 'until 2026-12-05T08:00:00Z — the change window']), '0||')
   assert.equal(rows()[1]?.['blocker'], 'until 2026-12-05T08:00:00Z')
   assert.equal(await cli(['escaped', r, '1']), '0||')
   const [one, two] = rows()
@@ -221,7 +221,7 @@ test('rounds, reviews, corrections, closes, deferrals', async () => {
 test('blocker and note: set at open or later on an open row, checked against their forms, printed on the open line', async () => {
   await withGoals()
   const r = rec()
-  assert.match(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--blocker', 'after lunch']), /open: --blocker takes `none`, `PR <owner\/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time>` or `measure <what>`, got: after lunch/)
+  assert.match(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--blocker', 'after lunch']), /open: --blocker takes `none`, `PR <owner\/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time> — <reason>` or `measure <what>`, got: after lunch/)
   assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'one', '--blocker', 'PR acme/app#12 merged']), '0|1\n|')
   assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'two']), '0|2\n|')
   assert.equal(rows()[0]?.['blocker'], 'PR acme/app#12 merged')
@@ -253,7 +253,7 @@ test('a defect row with no agent takes no measure blocker, at open or later; wit
   assert.equal(existsSync(r), false)
   assert.equal(await cli(['open', r, '--class', 'feature', '--tier', 'deep', '--blocker', 'measure p95']), '0|1\n|')
   assert.equal(await cli(['open', r, '--class', 'defect', '--tier', 'deep', '--blocker', 'none']), '0|2\n|')
-  assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'deep', '--blocker', 'until 2026-12-05T08:00:00Z']), '0|3\n|')
+  assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'deep', '--blocker', 'until 2026-12-05T08:00:00Z — the change window']), '0|3\n|')
   assert.equal(await cli(['blocker', r, '1', 'measure p99']), '0||')
   for (const id of ['2', '3']) assert.match(await cli(['blocker', r, id, 'measure p95']), refusal, id)
   assert.deepEqual(rows().map(row => row['blocker']), ['measure p99', 'none', 'until 2026-12-05T08:00:00Z'])
@@ -285,7 +285,7 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
   assert.equal(rows()[0]?.['agent'], 'Agent: row knows 2')
   assert.equal(await cli(['agent', r, '9', 'Agent: a']), `1||ERROR: agent: no row with id 9 in ${r}\n`)
   // A deferred row has no agent: refused on it, dropped by the deferral, so a row that comes back is not hidden.
-  await cli(['blocker', r, '2', 'until 2099-01-01T00:00:00Z'])
+  await cli(['blocker', r, '2', 'until 2099-01-01T00:00:00Z — the change window'])
   await cli(['agent', r, '2', 'Agent: two'])
   await cli(['defer', r, '2', '--ruling', 'later, 2026-11-18'])
   assert.equal(Object.hasOwn(rows()[1] ?? {}, 'agent'), false)
@@ -328,11 +328,11 @@ test('proof: a closed row takes its dated line per machine, and the detector the
 test('blocker: the moment (until, an existing ISO UTC time) and the measure (free words) are accepted by open and blocker, the rest refused', async () => {
   await withGoals()
   const r = rec()
-  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'moment', '--blocker', 'until 2026-11-15T11:00:00Z']), '0|1\n|')
+  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'moment', '--blocker', 'until 2026-11-15T11:00:00Z — the change window']), '0|1\n|')
   assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'measure', '--blocker', 'measure dashboard p95 under 300 ms']), '0|2\n|')
   assert.equal(rows()[0]?.['blocker'], 'until 2026-11-15T11:00:00Z')
   assert.equal(rows()[1]?.['blocker'], 'measure dashboard p95 under 300 ms')
-  assert.equal(await cli(['blocker', r, '1', 'until 2026-11-15T12:30:00Z']), '0||')
+  assert.equal(await cli(['blocker', r, '1', 'until 2026-11-15T12:30:00Z — the change window']), '0||')
   assert.equal(await cli(['blocker', r, '2', 'measure 3 runs green']), '0||')
   assert.equal(rows()[0]?.['blocker'], 'until 2026-11-15T12:30:00Z')
   assert.equal(rows()[1]?.['blocker'], 'measure 3 runs green')
@@ -341,6 +341,36 @@ test('blocker: the moment (until, an existing ISO UTC time) and the measure (fre
     assert.match(await cli(['blocker', r, '2', bad]), /blocker: `none`, .* got: /, bad)
     assert.match(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--blocker', bad]), /open: --blocker takes `none`, .* got: /, bad)
   }
+})
+
+test('a dated blocker with no written reason is refused, at open and at blocker; with one the date and its reason are recorded apart', async () => {
+  await withGoals()
+  const r = rec()
+  const refusal = /a dated blocker is written with its reason, `until <ISO UTC time> — <reason>`, got: until 2026-12-12T08:00:00Z/
+  assert.match(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z']), refusal)
+  assert.equal(existsSync(r), false)
+  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — the release window']), '0|1\n|')
+  assert.match(await cli(['blocker', r, '1', 'until 2026-12-12T08:00:00Z']), refusal)
+  assert.match(await cli(['blocker', r, '1', 'until 2026-12-12T08:00:00Z —']), refusal)
+  assert.deepEqual([rows()[0]?.['blocker'], rows()[0]?.['why']], ['until 2026-12-12T08:00:00Z', 'the release window'])
+  // Another blocker takes the reason of the date with it.
+  assert.equal(await cli(['blocker', r, '1', 'none']), '0||')
+  assert.equal(Object.hasOwn(rows()[0] ?? {}, 'why'), false)
+})
+
+test('a date whose reason names a measure or an answer of his is refused toward a measure blocker; a defect row with no worker keeps the dated form', async () => {
+  await withGoals()
+  const r = rec()
+  const refusal = /this reason names a measure or an answer of his, which no date brings: set `measure <what>`/
+  const reasons = ['swap and domain', 'the machine short of memory', 'p95 under 300 ms', 'disk at 91 %', 'his answer to q-08f35d2f-ba4-mxk3ceh9-ue0a']
+  await cli(['open', r, '--class', 'c', '--tier', 'deep'])
+  for (const why of reasons) {
+    assert.match(await cli(['blocker', r, '1', `until 2026-12-12T08:00:00Z — ${why}`]), refusal, why)
+    assert.match(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--blocker', `until 2026-12-12T08:00:00Z — ${why}`]), refusal, why)
+  }
+  assert.equal(rows().length, 1)
+  assert.equal(await cli(['open', r, '--class', 'defect', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — swap and domain']), '0|2\n|')
+  assert.equal(await cli(['blocker', r, '2', 'until 2026-12-13T08:00:00Z — swap and domain']), '0||')
 })
 
 test('verdict: the row carries the verdict, its few words and the findings index, level 1 of the review', async () => {

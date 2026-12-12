@@ -1157,7 +1157,7 @@ check "a reference set off by two spaces leaves no trailing space in the owner, 
 # `waiting: deferred — <n> items` once nothing else is open.
 DD="$WORK/deferred-build"; DR="$DD/dispatch.jsonl"; DG="$DD/goals.md"
 bash "$REC" goals "$DR" init --spec none --goal "first goal" --goal "second goal" --goal "third goal" >/dev/null
-d1=$(bash "$REC" open "$DR" --class x --tier light --label "the mini-tech row" --blocker "until 2026-11-28T08:00:00Z")
+d1=$(bash "$REC" open "$DR" --class x --tier light --label "the mini-tech row" --blocker "until 2026-11-28T08:00:00Z — on mini-tech")
 d2=$(bash "$REC" open "$DR" --class x --tier light --label "the live row")
 check_status "defer a row without --ruling dies" 1 bash "$REC" defer "$DR" "$d1"
 check_status "defer a row with no revisit date dies" 1 bash "$REC" defer "$DR" "$d2" --ruling "later"

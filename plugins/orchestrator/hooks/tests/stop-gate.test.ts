@@ -166,7 +166,7 @@ test('a declared done is refused on open rows, and taken with none', () => {
   expect(checkWakeDone({ deferred: ['r-12 (the report row)'] })).toEqual({
     case: 'not-done',
     reason: 'Not done: row r-12 (the report row) is open. Dispatch it, close it, or say what blocks it'
-      + ' — or, if the operator deferred it, set its revisit date (dispatch-record.sh blocker <record> <id> "until <ISO UTC time>"), record his ruling with dispatch-record.sh defer <record> <id> --ruling "<his words, dated>" '
+      + ' — or, if the operator deferred it, set its revisit date (dispatch-record.sh blocker <record> <id> "until <ISO UTC time> — <reason>"), record his ruling with dispatch-record.sh defer <record> <id> --ruling "<his words, dated>" '
       + 'and declare a deferred wait.',
   })
 })
