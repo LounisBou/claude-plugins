@@ -788,7 +788,7 @@ export function factsCommand(ctx: Context, args: readonly string[]): number {
 
 /**
  * `facts --switch 1|2 [--dry-run]`: the operator's order to move every session to a plan. One line per session of
- * any role still off it; without `--dry-run` the order is recorded, and the launcher gives a later successor that plan.
+ * any role still off it; without `--dry-run` the order is recorded, and the launcher gives that plan to the successor of a session launched before it.
  */
 function switchPlan(ctx: Context, args: readonly string[]): number {
   const [plan = '', dry, ...rest] = args

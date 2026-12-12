@@ -7,8 +7,8 @@
 #   coordinator.sh facts --switch 1|2 [--dry-run]   the operator's order to move every session to a
 #                            plan: one line « switch <title> | <tty> | <plan> | <orchestrator> » per session
 #                            of any role still off it, then facts' unread lines (exit 2). Without
-#                            --dry-run the order is recorded in <state>/plan-switch.json: a successor
-#                            spawned with no --plan then runs on that plan, not on its predecessor's
+#                            --dry-run the order is recorded in <state>/plan-switch.json: the successor,
+#                            spawned with no --plan, of a session launched before it runs on that plan
 #   coordinator.sh facts     the sessions, checkouts and heavy runs of every repository a session
 #                            works in, then the collisions among them
 #   coordinator.sh owners    each open pull request of those repositories, traced to its orchestrator
