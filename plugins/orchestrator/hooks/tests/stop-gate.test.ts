@@ -573,6 +573,20 @@ test('an orchestrator, an auditor or a coordinator ending a turn with no wait an
   for (const named of ['`ask`', '`declare_wait` operator', '`declare_wait` done']) expect(NOTHING_WAKES).toContain(named)
 })
 
+// Seen 2026-12-11 ~20:2xZ: an orchestrator refused three times with to-dos dated for the next morning, which
+// the module's beat wakes it on. A wait date ahead wakes the session; one passed does not.
+test('a turn end with a to-do of its own whose wait date is ahead is let through, one with only passed dates is refused', async () => {
+  const dated = (until: number) => JSON.stringify({
+    v: 1, id: 1, opened: '2026-11-14T15:00:00Z', label: 'item 1', state: 'open', verdict: '', words: 'his words', said_at: '2026-11-14T14:58:00Z', from: 'Coord: general',
+    waits: { on: 'rows due', why: 'dated rows', until: new Date(until).toISOString(), deadline: new Date(until + 3_600_000).toISOString() },
+  }) + '\n'
+  const ahead = fakeDollar({ launchName: 'Orch: belt', todos: dated(Date.now() + 3_600_000) })
+  expect((await endTurn(mounted().handlers, ahead.dollar)).block).toBeUndefined()
+  expect(ahead.written.some(line => line.includes('stop gate: passes on to-do 1 dated '))).toBe(true)
+  const passed = fakeDollar({ launchName: 'Orch: belt', todos: dated(Date.now() - 7_200_000) })
+  expect((await endTurn(mounted().handlers, passed.dollar)).block).toBe(NOTHING_WAKES)
+})
+
 // Seen 2026-12-01: a worker's question to the operator was written in its orchestrator's window alone and
 // waited ten hours; the turn ended because other agents worked. Its idle agent's question, neither answered
 // by a message (any turn of the agent clears its wait) nor put to him with `ask` since, holds the turn's end once.

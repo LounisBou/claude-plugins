@@ -320,6 +320,15 @@ export function dueTodos(items: readonly TodoItem[], now: number): DueTodo[] {
   })
 }
 
+/** The first open item whose wait date is still ahead at `now`, with that date: the module's beat wakes its holder then (todo.ts surfaceDue). */
+export function laterTodo(items: readonly TodoItem[], now: number): { readonly id: number; readonly at: string } | undefined {
+  for (const item of owedTodos(items)) {
+    const date = item.waits === undefined ? undefined : DATES.find(one => Date.parse(item.waits![one]) > now)
+    if (date !== undefined) return { id: item.id, at: item.waits![date] }
+  }
+  return undefined
+}
+
 /** The list with each item marked surfaced for its date and every earlier one. */
 export function surfaceTodos(text: string, due: readonly DueTodo[]): string {
   const marks = new Map(due.map(entry => [entry.item.id, DATES.slice(0, DATES.indexOf(entry.date) + 1)]))
