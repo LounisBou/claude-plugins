@@ -354,6 +354,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   // The module's tick (moduleTick): armed by a stop a busy agent released or that leaves a pull
   // request of the orchestration open, it stands across the turns until a later stop arms it again.
   const tick: TickMemory = { timer: null, told: new Map(), own: null, busy: [], busyAt: null, watch: false, anomalies: new Set(), kept: null, memo: null, deciding: false }
+  // The reasons a scratchpad stays that this module has logged: said once, not at every sweep.
+  const keptSaid = new Set<string>()
   mounted = tick
   // The session whose turn end this module refused, until the host fires its stop again: one refusal a turn.
   let refused: string | null = null
@@ -637,7 +639,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       if (role === 'orchestrator') sweepAtStop = async () => {
         if (swept) return
         swept = true
-        await runSweep($, state, root, until)
+        await runSweep($, state, root, keptSaid, until)
       }
       const { entries, owner, agents, recordsOf, ledgerOf } = await ownScope($, { state, root, tty, name, sessionId, until })
       // An orchestrator's idle agent whose question nobody answered nor put to the operator holds its turn's end once.
@@ -820,7 +822,7 @@ const firstLine = (text: string): string => text.trim().split('\n')[0] ?? ''
 // fact whatever gate reads it. It is written BEFORE the run, so a sweep that hangs is
 // not retried by every stop that follows it, and in one rename: a link planted at that name
 // of the data root is replaced, never written through.
-async function runSweep($: Held, stateRoot: string, root: string, until: number): Promise<void> {
+async function runSweep($: Held, stateRoot: string, root: string, keptSaid: Set<string>, until: number): Promise<void> {
   try {
     // What is left of the whole gate's deadline, minus the margin its own exit needs.
     // Under a second, or not due: nothing runs, nothing is said.
@@ -861,6 +863,12 @@ async function runSweep($: Held, stateRoot: string, root: string, until: number)
     for (const line of String(outcome.stdout ?? '').split('\n')) {
       if (line.startsWith('deleted ')) await logLine($, 'guards', `stop gate: sweep deleted ${line.slice('deleted '.length)}`)
       if (line.startsWith('pushed ')) await logLine($, 'guards', `stop gate: sweep pushed ${line.slice('pushed '.length)}`)
+      // A session's scratchpad has no ledger line: why it stays is read here or nowhere.
+      const [, scratch] = /^kept (.+\/s\/[0-9]{12}: .+)$/.exec(line) ?? []
+      if (scratch !== undefined && !keptSaid.has(scratch)) {
+        keptSaid.add(scratch)
+        await logLine($, 'guards', `stop gate: sweep kept ${scratch}`)
+      }
     }
     // A checkout whose orchestrator and agent are gone and that cannot go: said once, when its
     // reason is first written on its ledger line.
