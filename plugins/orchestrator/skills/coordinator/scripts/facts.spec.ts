@@ -297,6 +297,20 @@ describe('facts', () => {
     assert.deepEqual(plans, ['session 100 plan2', 'session 101 plan1', 'session 102 plan1', 'session 103 -', 'session 106 /elsewhere'])
   })
 
+  it('switch lists every role still off the plan, auditors included, and records the order unless dry', () => {
+    const table = join(realpathSync(fixture().root), 'ps-env')
+    writeFileSync(table, '100 /usr/bin/hostcli CLAUDE_CONFIG_DIR=/h/.claude-bis\n101 /usr/bin/hostcli HOME=/h\n107 /usr/bin/hostcli CLAUDE_CONFIG_DIR=/h/.claude-bis\n')
+    const ps = '100 1 ttys100 /usr/bin/hostcli --name Orch: alpha\n101 1 ttys101 /usr/bin/hostcli --name Coord: m\n107 1 ttys107 /usr/bin/hostcli --name Audit: alpha\n'
+    const { f } = bench({ ps, env: { HOME: '/h', COORDINATOR_PS_ENV: table } })
+    const record = join(f.state, 'plan-switch.json')
+    run(f, 'facts', '--switch', '1', '--dry-run')
+    assert.deepEqual(f.out.filter(l => l.startsWith('switch ')),
+      ['switch Orch: alpha | ttys100 | plan2 | Orch: alpha', 'switch Audit: alpha | ttys107 | plan2 | unknown'])
+    assert.equal(existsSync(record), false)
+    run(f, 'facts', '--switch', '1')
+    assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { plan: '1', at: '2026-10-18T10:06:07Z' })
+  })
+
   it('says a plan table it cannot read, and keeps the sessions', () => {
     const { f } = bench({ env: { HOME: '/h', COORDINATOR_PS_ENV: '/no/such/env' } })
     assert.equal(run(f, 'facts'), 2)

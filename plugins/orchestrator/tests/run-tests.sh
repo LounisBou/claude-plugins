@@ -4099,6 +4099,13 @@ check "--plan 2 routes an auditor, still left of its orchestrator, the coordinat
   "$(plrole 'Orch: gateway' --auditor --title 'Audit: a' | plon)|$(plrole 'Orch: gateway' --auditor --title 'Audit: a' | sed -n 's/^side=//p')|$(plrole 'Coord: ops' --coordinator-successor --title 'Coord: ops' | plon)|$(ORCHESTRATOR_AUDITOR=1 plrole 'Audit: a' --successor | plon)"
 check "an auditor's marker does not make an orchestrator's successor an auditor's: its caller's name is read, and --plan routes it" "0|1" \
   "$(ORCHESTRATOR_AUDITOR=1 plrole 'Orch: gateway' --successor | grep -c -- "spawn: refused: --plan")|$(ORCHESTRATOR_AUDITOR=1 plrole 'Orch: gateway' --successor | grep -c '^launch=')"
+# After a plan switch (`coordinator.sh switch` records it), a successor with no --plan takes the
+# switched plan, not its predecessor's; an explicit --plan still wins.
+printf '{"plan":"2","at":"2026-12-11T20:13:00Z"}' > "$PLST/plan-switch.json"
+plsw() { HOME="$PLHOME" OPST="$PLST" opn "$@"; }
+check "after a switch to plan 2 the successor of an auditor, an orchestrator and the coordinator runs on it, --plan 1 still winning" "1|1|1|0" \
+  "$(ORCHESTRATOR_AUDITOR=1 plsw 'Audit: a' --successor | plon)|$(plsw 'Orch: gateway' --successor | plon)|$(plsw 'Coord: ops' --coordinator-successor --title 'Coord: ops' | plon)|$(plsw 'Orch: gateway' --successor --plan 1 | grep -c 'export CLAUDE_CONFIG_DIR')"
+rm -f "$PLST/plan-switch.json"
 # A move across plans is a wake with --plan: the sleeper's record names the plan it slept on, --plan
 # the one it wakes on, and the conversation of the former, which lives in that plan's directory, is
 # not resumed on the latter.

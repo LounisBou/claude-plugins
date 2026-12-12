@@ -11,7 +11,7 @@ import { writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, repoOfOrigin } from '../../../hooks/pr-file-format.ts'
 import { OLD_REMOTE_ROWS_DIR, oldRemoteRow, REMOTE_ROWS_DIR } from '../../../hooks/remote-row.ts'
 import { CARRIED_DIR } from '../../../hooks/todo-format.ts'
-import { dataOf, die, moduleOf, Refusal, say, stateOf, type Context } from './context.ts'
+import { dataOf, die, moduleOf, Refusal, say, stateOf, utc, type Context } from './context.ts'
 import { lostModuleLines } from './module-lost.ts'
 import { fieldsOf, readSleeping } from './sleeping.ts'
 
@@ -767,6 +767,7 @@ function finish(ctx: Context, facts: Facts, code: number): number {
 }
 
 export function factsCommand(ctx: Context, args: readonly string[]): number {
+  if (args[0] === '--switch') return switchPlan(ctx, args.slice(1))
   if (args.length > 0) die(`facts: unexpected argument ${args[0]}`)
   const facts = readFacts(ctx)
   for (const s of facts.sessions) ctx.out(`session ${s.pid} | ${s.tty} | ${s.title} | ${s.orch} | ${s.repo} | ${s.branch} | ${s.top} | ${s.plan}`)
@@ -783,6 +784,19 @@ export function factsCommand(ctx: Context, args: readonly string[]): number {
   const found = collisions(facts)
   for (const line of found) ctx.out(line)
   return finish(ctx, facts, found.length > 0 ? 1 : 0)
+}
+
+/**
+ * `facts --switch 1|2 [--dry-run]`: the operator's order to move every session to a plan. One line per session of
+ * any role still off it; without `--dry-run` the order is recorded, and the launcher gives a later successor that plan.
+ */
+function switchPlan(ctx: Context, args: readonly string[]): number {
+  const [plan = '', dry, ...rest] = args
+  if (!['1', '2'].includes(plan) || (dry !== undefined && dry !== '--dry-run') || rest.length > 0) die('usage: facts --switch 1|2 [--dry-run]')
+  const facts = readFacts(ctx)
+  for (const s of facts.sessions) if (s.plan !== `plan${plan}`) ctx.out(`switch ${s.title} | ${s.tty} | ${s.plan} | ${s.orch}`)
+  if (dry === undefined) writeAtomic(join(stateOf(ctx.env), 'plan-switch.json'), `${JSON.stringify({ plan, at: utc(ctx.now()) })}\n`)
+  return finish(ctx, facts, 0)
 }
 
 /**
