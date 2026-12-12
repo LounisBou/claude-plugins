@@ -50,13 +50,14 @@ function spawnOf(request: LauncherRequest): LauncherRequest['options'] | null {
 
 /** The launch options a row keeps beside its model and effort, as the request gave them. */
 const LAUNCH_SETTINGS: readonly (readonly [string, string])[] = [
-  ['model', 'model'], ['tier', 'tier'], ['effort', 'effort'], ['mode', 'permission_mode'], ['plan', 'plan'],
+  ['model', 'model'], ['tier', 'tier'], ['effort', 'effort'], ['mode', 'permission_mode'], ['plan', 'plan'], ['compact_window', 'compact_window'],
 ]
 
 function settingsOf(options: Readonly<Record<string, unknown>>): string[] {
   return LAUNCH_SETTINGS.flatMap(([dest, key]) => {
     const value = options[dest]
-    return typeof value === 'string' && value !== '' ? ['--setting', `${key}=${value}`] : []
+    // The launcher holds the compaction window as a number, 0 for none: written at every launch.
+    return (typeof value === 'string' && value !== '') || typeof value === 'number' ? ['--setting', `${key}=${value}`] : []
   })
 }
 

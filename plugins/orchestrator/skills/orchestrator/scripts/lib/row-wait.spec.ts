@@ -42,6 +42,21 @@ test('a dated blocker falls at its date with no write: the row is executable fro
   assert.equal(phaseOf({ blocker: 'until 2026-11-08T09:00:00Z' }, T), 'unheld')
 })
 
+test('an undated blocker does not hide an agent, and each stretch spent on it is kept with the idle time that followed', () => {
+  const held = after({ blocker: 'PR acme/app#1 merged' }, [[600, { agent: 'Work: a' }], [610, { note: 'x' }], [700, { state: 'closed' }]])
+  assert.equal(held['blocked_ms'], 600 * MIN)
+  assert.equal(phaseOf({ blocker: 'PR acme/app#1 merged', agent: 'Work: a' }, T), 'held')
+  assert.deepEqual(held['waits'], [{ on: 'PR acme/app#1 merged', from: '2026-11-08T10:00:00Z', to: '2026-11-08T20:00:00Z' }])
+  assert.equal('phase_on' in held, false)
+  const moved = after({ blocker: 'row 3 closed' }, [[10, { blocker: 'release installed' }], [30, { blocker: 'none' }], [45, { agent: 'Work: a' }]])
+  assert.deepEqual(moved['waits'], [
+    { on: 'row 3 closed', from: '2026-11-08T10:00:00Z', to: '2026-11-08T10:10:00Z' },
+    { on: 'release installed', from: '2026-11-08T10:10:00Z', to: '2026-11-08T10:30:00Z', free: 15 * MIN },
+  ])
+  assert.equal(after({ blocker: 'measure x' }, [])['phase_on'], 'measure x')
+  assert.equal('waits' in after({ blocker: 'until 2026-11-08T10:30:00Z' }, [[50, { agent: 'Work: a' }]]), false)
+})
+
 test('a row opened before these fields is left as it is', () => {
   const row: Record<string, unknown> = { state: 'open', agent: 'Work: a' }
   settleWait({ state: 'open' }, row, T)

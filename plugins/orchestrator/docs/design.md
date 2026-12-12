@@ -104,13 +104,14 @@ skills/orchestrator/scripts/node-ts.sh         sourced by every launcher of a .t
 skills/orchestrator/scripts/lib/process.ts  what the scripts reach outside themselves, passed in so a test stands in for it
 skills/orchestrator/scripts/lib/record-paths.ts  where a dispatch record, its owner, its goals and a pull request's plan note live
 skills/orchestrator/scripts/lib/yield.ts  the yield data of a dispatch row and the table `dispatch-record.sh yield` prints
+skills/orchestrator/scripts/lib/row-wait.ts  where an open row's time goes (blocked, executable with no agent, held), kept on the row for the weekly report
 skills/orchestrator/scripts/lib/audit.ts  the audit trail the scripts write into the orchestrator's journal
 skills/orchestrator/scripts/lib/round-archive.ts  the round's old entries moved into its archive
 skills/orchestrator/scripts/lib/operator-words.ts, skills/orchestrator/scripts/lib/operator-words.spec.ts  what the operator sent a session, printed first by its successor's takeover
 skills/orchestrator/scripts/lib/workspace-ledger.ts  the ledger of the checkouts, written by workspace.ts alone
 skills/orchestrator/scripts/lib/leftovers.ts  what the sweep reads of what agents leave: its stores, a tree's repositories, the scratchpads of live sessions
 skills/orchestrator/scripts/lib/resume-window.json  the resume window and the plans' directories, read by the launcher and by workspace-ledger.ts
-skills/orchestrator/scripts/ci-watch.spec.ts, skills/orchestrator/scripts/dispatch-record.spec.ts, skills/orchestrator/scripts/rhythm.spec.ts, skills/orchestrator/scripts/workspace.spec.ts, skills/orchestrator/scripts/install.spec.ts, skills/orchestrator/scripts/brief-lint.spec.ts, skills/orchestrator/scripts/short-commands.spec.ts, skills/orchestrator/scripts/shell-file.spec.ts, skills/orchestrator/scripts/lib/process.spec.ts, skills/orchestrator/scripts/lib/record-paths.spec.ts, skills/orchestrator/scripts/lib/audit.spec.ts  their node tests
+skills/orchestrator/scripts/ci-watch.spec.ts, skills/orchestrator/scripts/dispatch-record.spec.ts, skills/orchestrator/scripts/rhythm.spec.ts, skills/orchestrator/scripts/workspace.spec.ts, skills/orchestrator/scripts/install.spec.ts, skills/orchestrator/scripts/brief-lint.spec.ts, skills/orchestrator/scripts/short-commands.spec.ts, skills/orchestrator/scripts/shell-file.spec.ts, skills/orchestrator/scripts/lib/process.spec.ts, skills/orchestrator/scripts/lib/record-paths.spec.ts, skills/orchestrator/scripts/lib/audit.spec.ts, skills/orchestrator/scripts/lib/row-wait.spec.ts  their node tests
 skills/orchestrator/scripts/succession.sh, skills/orchestrator/scripts/succession.ts, skills/orchestrator/scripts/succession.spec.ts  the takeover printed from the state
 skills/coordination/SKILL.md         the coordinator: answers from the facts, flags collisions, relays what is the operator's, its succession
 skills/coordination/references/orchestrators.md  pausing, waking and opening an orchestrator, read on his word

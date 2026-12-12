@@ -42,7 +42,8 @@
 # READY NOT STARTED. A row written without a blocker has none recorded.
 #
 # An open row times itself (lib/row-wait.ts): `phase` (blocked, unheld, held) since `phase_since`, and on every
-# write that ends a phase `blocked_ms`, `unheld_ms` and `unheld_max_ms`, which the weekly report reads. A row
+# write that ends a phase `blocked_ms`, `unheld_ms` and `unheld_max_ms`, which the weekly report reads. A blocker
+# with no date is named in `phase_on` and its stretches kept in `waits`, for the report to end them. A row
 # opened before these fields is not tracked; an agent that died and was left on its row counts as present.
 #
 # A row holds its agent: the launcher writes the name of the session it spawns (or rotates in) on the row its
