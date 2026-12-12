@@ -96,7 +96,7 @@ export function findingCounts(findings: readonly LensFinding[]): Record<LensSeve
 }
 
 /** FNV-1a, 64 bits, over the text's UTF-16 code units. */
-function fnv64(text: string): bigint {
+export function fnv64(text: string): bigint {
   let hash = 0xcbf29ce484222325n
   for (let k = 0; k < text.length; k++) {
     hash ^= BigInt(text.charCodeAt(k))

@@ -189,9 +189,16 @@ export function balanceLine(figures: Balance): string {
   return `${difference > 0 ? 'warning: ' : ''}balance since the last release (${figures.since}): ${signed} prompt tokens (${figures.released} -> ${figures.now})`
 }
 
-function promptFiles(root: string): PromptFile[] {
+/** The tokens the plugins' prompt files weigh in the tree at `root`: what a deploy records of the commit it installs. */
+export function promptTokens(root: string): number {
+  // Every directory under plugins/, its manifest not read: a deployed tree is measured as it is.
+  const dirs = readdirSync(join(root, PLUGINS_DIR), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name)
+  return promptFiles(root, dirs).reduce((total, file) => total + estimateTokens(file.text), 0)
+}
+
+function promptFiles(root: string, dirs: readonly string[] = readPlugins(root).map(plugin => plugin.dir)): PromptFile[] {
   const files: PromptFile[] = []
-  for (const { dir } of readPlugins(root)) {
+  for (const dir of dirs) {
     const base = join(root, PLUGINS_DIR, dir)
     for (const entry of readdirSync(base, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue

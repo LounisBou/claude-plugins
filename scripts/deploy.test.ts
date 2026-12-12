@@ -493,6 +493,20 @@ describe('the deploy', () => {
     assert.equal(stateIn(box).history[0]?.commit, A)
   })
 
+  it('records with the install what the commit\'s prompts weigh, kept by a reading of the state, and nothing for a tree without any', () => {
+    const box = sandbox()
+    const { host } = fake()
+    const prompted: Host = { ...host, extract: (repo, commit, into) => {
+      host.extract(repo, commit, into)
+      mkdirSync(join(into, 'plugins', 'alpha', 'skills', 's'), { recursive: true })
+      writeFileSync(join(into, 'plugins', 'alpha', 'skills', 's', 'SKILL.md'), 'a'.repeat(400))
+    } }
+    assert.equal(deploy(box, prompted), 0)
+    const weighed = stateIn(box).history[0]?.promptTokens
+    assert.ok(weighed !== undefined && weighed > 0)
+    assert.equal(parseState(readFileSync(join(box.root, 'installed.json'), 'utf8')).history[0]?.promptTokens, weighed)
+  })
+
   it('does nothing when the green commit is installed', () => {
     const box = sandbox()
     const f = fake()

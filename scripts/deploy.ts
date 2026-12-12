@@ -39,6 +39,7 @@ import { lockOf } from '../packages/core/src/store-io.ts'
 import { DEPLOY_MARKETPLACE as MARKETPLACE, DEPLOY_STATE_FILE, DEPLOY_STATE_VERSION as STATE_VERSION, DEPLOYS_DIR, parseDeployState as parseState, type DeployState as State } from '../packages/core/src/deploy-state.ts'
 import { pullConfig, type Git } from './lib/config-pull.ts'
 import { processIo, type Io } from './lib/io.ts'
+import { promptTokens } from './prompts.ts'
 import { isEntry, isRecord } from './lib/plugins.ts'
 import { WORKFLOW_PATH } from './tested-tree.ts'
 
@@ -584,6 +585,17 @@ function install(paths: Paths, host: Host, state: State, enabled: readonly strin
   return done
 }
 
+/** The prompt tokens of an extracted tree, or undefined when it holds none or cannot be measured: a measure never stops a deploy. */
+function weigh(root: string, io: Io): number | undefined {
+  try {
+    const tokens = promptTokens(root)
+    return tokens > 0 ? tokens : undefined
+  } catch (error) {
+    io.err(`deploy: the prompt tokens were not measured: ${error instanceof Error ? error.message : String(error)}`)
+    return undefined
+  }
+}
+
 function deploy(paths: Paths, host: Host, args: readonly string[], enabled: readonly string[], io: Io): void {
   const repo = optionOf(args, '--repo') ?? REPOSITORY
   if (!REPO.test(repo)) throw new Error(`--repo takes owner/name, not ${JSON.stringify(repo)}`)
@@ -615,11 +627,14 @@ function deploy(paths: Paths, host: Host, args: readonly string[], enabled: read
     return
   }
   const dir = join(paths.root, green)
+  // What this commit's prompts weigh: measured before the versions are stamped, else taken from an earlier install of it.
+  let tokens = state?.history.find(entry => entry.commit === green)?.promptTokens
   if (!existsSync(dir)) {
     const temporary = join(paths.root, `${green}${TEMPORARY}${process.pid}`)
     rmSync(temporary, { recursive: true, force: true })
     mkdirSync(temporary, { recursive: true })
     host.extract(repo, green, temporary)
+    tokens = weigh(temporary, io) ?? tokens
     stampTree(temporary, green)
     renameSync(temporary, dir)
   }
@@ -629,7 +644,7 @@ function deploy(paths: Paths, host: Host, args: readonly string[], enabled: read
     version: STATE_VERSION,
     repo,
     marketplace: MARKETPLACE,
-    history: [{ commit: green, at: new Date(host.now()).toISOString() }, ...(state?.history ?? [])],
+    history: [{ commit: green, at: new Date(host.now()).toISOString(), ...(tokens === undefined ? {} : { promptTokens: tokens }) }, ...(state?.history ?? [])],
     skipped: (state?.skipped ?? []).filter(sha => sha !== green),
     pending: true,
     plugins: versionsIn(dir),
