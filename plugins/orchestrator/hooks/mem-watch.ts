@@ -164,17 +164,14 @@ export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<num
 export const STEADY_SECS = 30 * 60
 export const STEADY_KIB = 256 * 1024
 
-/* The executables of a package script's runner: yarn and npm show `node`, the shell their script goes through `sh` or `bash`. */
-const RUNNERS = new Set(['node', 'sh', 'bash'])
-
 /*
- * Whether only runners in the process's own directory stand between it and ppid 1: `yarn dev` left by its session stays
- * at 1, small, and the server it runs holds the memory (seen 2026-12-12: yarn at 1, its vite child 0.8 GiB for 11 h). A
- * terminal, a multiplexer or an app above it is no runner.
+ * Whether only package runners (`node`: yarn and npm) in the process's own directory stand between it and ppid 1:
+ * `yarn dev` left by its session stays at 1, small, and the server it runs holds the memory (seen 2026-12-12: yarn at 1,
+ * its vite child 0.8 GiB for 11 h). A terminal, a multiplexer or a service's shell (`mysqld_safe`) above it is no runner.
  */
 async function underOrphanRunner(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<boolean> {
   const runners: Proc[] = []
-  for (let at = byPid.get(proc.ppid); at !== undefined && RUNNERS.has(at.exe) && runners.length < 40; at = byPid.get(at.ppid)) {
+  for (let at = byPid.get(proc.ppid); at !== undefined && at.exe === 'node' && runners.length < 40; at = byPid.get(at.ppid)) {
     runners.push(at)
     if (at.ppid !== 1) continue
     const dir = await cwdOf(proc.pid, probe)

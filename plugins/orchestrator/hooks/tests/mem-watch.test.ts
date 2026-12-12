@@ -535,8 +535,8 @@ test('a steady server under an orphaned `yarn dev` is ended; one a live session 
   live.table.procs = [HOST, { pid: 75, ppid: 50, mib: 200 }, yarn, vite]
   await live.readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
   expect(live.table.signals).toEqual([])
-  // A terminal's own process at 1 (a tmux server), and a node at 1 that runs elsewhere, are no runner of the server.
-  for (const parent of [{ ...yarn, exe: 'tmux' }, { ...yarn, cwd: '/' }]) {
+  // A tmux server or a service's shell (mysqld_safe) at 1, and a node at 1 that runs elsewhere, are no runner of the server.
+  for (const parent of [{ ...yarn, exe: 'tmux' }, { ...yarn, exe: 'bash' }, { ...yarn, cwd: '/' }]) {
     expect((await steadyAt([HOST, parent, vite])).table.signals).toEqual([])
   }
 })
