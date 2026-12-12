@@ -5,6 +5,8 @@
 // secrets.
 import { spawn } from 'node:child_process'
 import { closeSync, openSync } from 'node:fs'
+import { get as httpGet } from 'node:http'
+import { get as httpsGet } from 'node:https'
 import { connect } from 'node:net'
 import { KILL_GRACE_MS, signalGroup } from '../../../../core/process-group.ts'
 import { DriftError } from './compare.ts'
@@ -47,6 +49,20 @@ export function portTaken(host: string, port: number): Promise<boolean> {
     socket.once('connect', () => end(true))
     socket.once('timeout', () => end(false))
     socket.once('error', () => end(false))
+  })
+}
+
+/**
+ * Resolves once `url` answers, whatever the status, and rejects when it does not in time. Not
+ * `fetch`: it refuses some ports, 4190 among them, without sending a request.
+ */
+function answered(url: string): Promise<void> {
+  const get = url.startsWith('https:') ? httpsGet : httpGet
+  return new Promise((done, failed) => {
+    get(url, { agent: false, signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) }, response => {
+      response.destroy()
+      done()
+    }).on('error', failed)
   })
 }
 
@@ -98,7 +114,7 @@ export async function startServer(spec: ServerSpec, signal: AbortSignal | undefi
       if (signal?.aborted === true) throw new DriftError('interrupted')
       if (exit !== undefined) throw new DriftError(`the server stopped before answering (${exit}); its log: ${spec.log}`)
       try {
-        await fetch(spec.url, { signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS), redirect: 'manual' })
+        await answered(spec.url)
         break
       } catch {
         if (Date.now() > deadline) throw new DriftError(`the server did not answer at ${spec.url} within ${spec.startTimeoutMs / 1000} s; its log: ${spec.log}`)
