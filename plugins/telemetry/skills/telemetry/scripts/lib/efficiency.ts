@@ -21,31 +21,65 @@ const objects = (value: unknown): Row[] => (Array.isArray(value) ? value.map(rec
 /** The pull requests a row names, each as `owner/name#N` in lower case. */
 export const prsOf = (row: Row): string[] => objects(row['prs']).flatMap(pr => text(pr['pr'])?.toLowerCase() ?? [])
 
-/** The longest stretch an open or closed row was executable with no agent, the running one included; undefined for a row that is not timed. */
-export function longestUnheld(row: Row, now: number): number | undefined {
-  const kept = num(row['unheld_max_ms'])
-  if (kept === undefined) return undefined
+/** When the condition a row's blocker names came true, as far as the report knows. */
+export type FellAt = (on: string, row: Row) => number | undefined
+
+/** A timed row's time blocked and executable with no agent, the running stretch included, its longest such stretch, and whether one of its waits has no known end. */
+export interface Waits { readonly blocked: number; readonly unheld: number; readonly longest: number; readonly undated: boolean }
+
+/** A row's waits at `now`, or undefined for a row that is not timed. */
+export function waitsOf(row: Row, now: number, fellAt: FellAt): Waits | undefined {
+  let longest = num(row['unheld_max_ms'])
+  if (longest === undefined) return undefined
+  let blocked = num(row['blocked_ms']) ?? 0
+  let unheld = num(row['unheld_ms']) ?? 0
+  let undated = false
   const since = Date.parse(text(row['phase_since']) ?? '')
-  const until = untilOf(text(row['blocker']) ?? '')
-  // A dated blocker that fell with no write since: the row has been executable from its date.
-  const from = row['phase'] === 'unheld' ? since : row['phase'] === 'blocked' && text(row['deferred']) === undefined && until !== undefined && until < now ? Math.max(since, until) : NaN
-  return Number.isFinite(from) ? Math.max(kept, now - from) : kept
+  const stretches = objects(row['waits'])
+  if (row['phase'] === 'unheld' && Number.isFinite(since)) {
+    unheld += now - since
+    longest = Math.max(longest, now - since)
+    // The idle stretch that runs on from an undated wait is part of it.
+    const last = stretches.at(-1)
+    if (last?.['to'] === row['phase_since']) stretches[stretches.length - 1] = { ...last, free: now - since }
+  } else if (row['phase'] === 'blocked' && Number.isFinite(since)) {
+    const until = untilOf(text(row['blocker']) ?? '')
+    const agent = text(row['agent'])
+    // A dated blocker that fell with no write since: a row with no agent has been executable from its date.
+    const fell = text(row['deferred']) === undefined && until !== undefined && until < now ? Math.max(since, until) : undefined
+    const free = fell === undefined || (agent !== undefined && agent !== '') ? 0 : now - fell
+    blocked += (fell ?? now) - since
+    unheld += free
+    longest = Math.max(longest, free)
+    if (text(row['phase_on']) !== undefined) stretches.push({ on: row['phase_on'], from: row['phase_since'], to: new Date(now).toISOString() })
+  }
+  for (const stretch of stretches) {
+    const [from, to, fell] = [Date.parse(text(stretch['from']) ?? ''), Date.parse(text(stretch['to']) ?? ''), fellAt(text(stretch['on']) ?? '', row)]
+    if (fell === undefined) undated = true
+    else if (fell < to) {
+      const idle = to - Math.max(fell, from)
+      blocked -= idle
+      unheld += idle
+      longest = Math.max(longest, idle + (num(stretch['free']) ?? 0))
+    }
+  }
+  return { blocked, unheld, longest, undated }
 }
 
 /** Figure 1: of the rows given, how many stayed executable with no agent longer than the target. */
-export function unheldFigure(rows: readonly Row[], now: number, targetMs: number): string {
-  const longest = rows.flatMap(row => longestUnheld(row, now) ?? [])
-  if (longest.length === 0) return NA('no row of the week carries its wait times: a row is timed from its opening, from this change on')
-  return `${longest.filter(ms => ms > targetMs).length} of ${longest.length} rows stayed executable with no agent over ${span(targetMs)}, longest ${span(Math.max(...longest))} (target none; an agent that died and was left on its row counts as present)`
+export function unheldFigure(waits: readonly Waits[], targetMs: number, listedSince: string): string {
+  if (waits.length === 0) return NA('no row of the week carries its wait times: a row is timed from its opening, from this change on')
+  const undated = waits.filter(w => w.undated).length
+  const unknown = undated === 0 ? '' : `; ${undated} of them wait or waited on a condition whose end nothing here dates (a release, a measure, a pull request not listed as merged since ${listedSince}): that wait is counted blocked`
+  return `${waits.filter(w => w.longest > targetMs).length} of ${waits.length} rows stayed executable with no agent over ${span(targetMs)}, longest ${span(Math.max(...waits.map(w => w.longest)))} (target none; an agent that died and was left on its row counts as present${unknown})`
 }
 
 /** The lines the closed rows of the week say of the method. */
-export function rowLines(closed: readonly Row[]): string[] {
+export function rowLines(closed: readonly Row[], waits: readonly Waits[]): string[] {
   const out = ['', `efficiency, the ${closed.length} dispatch rows closed in the week`]
   if (closed.length === 0) return [...out, `  ${NA('no row closed')}`]
 
-  const timed = closed.filter(row => num(row['blocked_ms']) !== undefined)
-  out.push(`  time open: ${timed.length === 0 ? NA('no closed row carries its wait times yet') : `over ${timed.length} timed rows, blocked median ${span(median(timed.map(r => num(r['blocked_ms']) ?? 0)) ?? 0)}, executable with no agent median ${span(median(timed.map(r => num(r['unheld_ms']) ?? 0)) ?? 0)}`}`)
+  out.push(`  time open: ${waits.length === 0 ? NA('no closed row carries its wait times yet') : `over ${waits.length} timed rows, blocked median ${span(median(waits.map(w => w.blocked)) ?? 0)}, executable with no agent median ${span(median(waits.map(w => w.unheld)) ?? 0)}`}`)
 
   const reviewed = closed.filter(row => prsOf(row).length > 0)
   const prs = reviewed.reduce((n, row) => n + prsOf(row).length, 0)

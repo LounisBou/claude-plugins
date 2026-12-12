@@ -13,7 +13,7 @@ import { MEASURE_DIR, MODULE_DIR, parseMeasure, RECORDS_DIR, ROUND_ARCHIVE_DIR, 
 import { setting } from '../../../../core/env.ts'
 import { moduleDirUnder } from '../../../../core/roots.ts'
 import { parseRoundQuestion } from '../../../../core/round-question.ts'
-import { median, prsOf, rowLines, span, unheldFigure, type Row } from './efficiency.ts'
+import { median, prsOf, rowLines, span, unheldFigure, waitsOf, type FellAt, type Row } from './efficiency.ts'
 import { num, record, text } from './manifest.ts'
 import { Spend } from './spend.ts'
 import { dayFiles, eventsDir } from './store.ts'
@@ -186,7 +186,8 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
         s.spawned ||= e['spawned'] === true
       }
       const waited = kind === 'question' ? num(e['wait_ms']) : undefined
-      if (waited !== undefined) answered.push(waited)
+      // A round question withdrawn or closed has a wait too, and no answer.
+      if (waited !== undefined && (e['source'] === 'ask_user' || e['status'] === 'answered')) answered.push(waited)
       if (kind === 'turn_end') {
         // A turn with no figure of its own (the host gave none) leaves a sum of the window's turns incomplete.
         const turnCost = num(e['turn_cost_usd'])
@@ -368,6 +369,8 @@ function realPath(path: string): string {
 /** A dispatch row with its times in ms, `closed` for a closed one only. */
 interface DispatchRow {
   readonly row: Row
+  /** The record that holds it: a row id is unique within one. */
+  readonly record: string
   readonly opened: number
   readonly closed: number | undefined
 }
@@ -388,8 +391,8 @@ function dispatchRows(module: string, skipped: { n: number }): DispatchRow[] {
       try {
         const row = record(JSON.parse(line))
         const [opened, closed] = [Date.parse(text(row['opened']) ?? ''), Date.parse(text(row['closed']) ?? '')]
-        if (row['state'] === 'closed' && Number.isFinite(opened) && Number.isFinite(closed)) rows.push({ row, opened, closed })
-        else if (row['state'] === 'open' && Number.isFinite(opened)) rows.push({ row, opened, closed: undefined })
+        if (row['state'] === 'closed' && Number.isFinite(opened) && Number.isFinite(closed)) rows.push({ row, record: path, opened, closed })
+        else if (row['state'] === 'open' && Number.isFinite(opened)) rows.push({ row, record: path, opened, closed: undefined })
       } catch { /* a line that is no row */ }
     }
   }
@@ -723,7 +726,7 @@ export function report(input: ReportInput): string[] {
   out.push('', `cold rewrites: ${coldRewrites(calls, session => sessions.get(session)?.role ?? 'other', start => inWindow(parisDay(start)))}`)
 
   const rows = dispatchRows(module, skipped)
-  const closedRows = rows.flatMap(r => (r.closed === undefined ? [] : [{ row: r.row, opened: r.opened, closed: r.closed, rounds: num(r.row['rounds']) }]))
+  const closedRows = rows.flatMap(r => (r.closed === undefined ? [] : [{ row: r.row, record: r.record, opened: r.opened, closed: r.closed, rounds: num(r.row['rounds']) }]))
   const mergedPrs: Merged = repos.length === 0 ? { why: 'no repository to list the pull requests of' } : unlisted === repos.length ? { why: 'gh listed no repository\'s pull requests' } : { byDay: mergedByDay, unlisted }
   out.push(...unit.lines({ days, prices: 'prices' in priced ? priced.prices : undefined, noPrices: 'why' in priced ? priced.why : '', merged: mergedPrs, rows: closedRows.length === 0 ? undefined : closedRows, dayOf: parisDay }))
 
@@ -757,11 +760,22 @@ export function report(input: ReportInput): string[] {
     const first = s.began && s.spawned ? [...(calls.get(id)?.values() ?? [])].sort((a, b) => a.start - b.start)[0] : undefined
     return first === undefined ? [] : [first.context]
   })
+  // A row's undated blocker ended when the row it names closed, or when the pull request it names merged.
+  const closedAt = new Map(closedRows.map(r => [`${r.record}#${num(r.row['id'])}`, r.closed]))
+  const waitsAt = (r: DispatchRow) => {
+    const fellAt: FellAt = on => {
+      const row = /^row (\d+) closed$/.exec(on)
+      const pr = /^PR (\S+#\d+) merged$/.exec(on)
+      return row !== null ? closedAt.get(`${r.record}#${row[1]}`) : pr !== null ? mergedAt.get((pr[1] ?? '').toLowerCase()) : undefined
+    }
+    return waitsOf(r.row, input.now, fellAt) ?? []
+  }
+  const closedWaits = rows.filter(r => r.closed !== undefined && inWindow(parisDay(r.closed))).flatMap(waitsAt)
   // The open rows say where they stand now: they count in the week that holds today.
-  const timed = [...closedInWeek.map(l => l.row), ...(end >= parisDay(input.now) ? rows.filter(r => r.closed === undefined).map(r => r.row) : [])]
+  const timed = [...closedWaits, ...(end >= parisDay(input.now) ? rows.filter(r => r.closed === undefined).flatMap(waitsAt) : [])]
 
   out.push(...spend.lines({ days, machine: input.machine ?? 'this one', roleOf: session => sessions.get(session)?.role ?? 'other' }))
-  out.push(...rowLines(closedInWeek.map(l => l.row)))
+  out.push(...rowLines(closedInWeek.map(l => l.row), closedWaits))
   out.push(`  operator wait: ${answered.length === 0 ? NA('no answered question of the week records its wait') : `${answered.length} answered questions, median ${span(median(answered) ?? 0)}, total ${span(answered.reduce((a, b) => a + b, 0))} (the waits of questions open at once add up)`}`)
   out.push(`  sessions idle between turns: ${idleBetweenTurns(calls, session => sessions.get(session)?.role ?? 'other', start => inWindow(parisDay(start)))}`)
 
@@ -780,7 +794,7 @@ export function report(input: ReportInput): string[] {
     merged === undefined && lineMedian === undefined ? NA('no pull request merged and no line closed in the week') : `pull request ${merged === undefined ? NA('none merged') : `median ${span(merged)} over ${delays.length}${unlisted > 0 ? `, ${unlisted} repository listing(s) n/a` : ''}`}; row → merge ${mergeMedian === undefined ? NA('no row names a pull request merged in the week') : `median ${span(mergeMedian)} over ${toMerge.length}`} (target ≤ ${span(TARGETS.lineToMergeMs)}); row open → close ${lineMedian === undefined ? NA('none closed') : `median ${span(lineMedian)} over ${lines.length}`}`,
     round.length === 0 ? NA('no operator question in round/ for the week') : `${repeated} of ${round.length} questions repeat an earlier one's blocks line, exact match (a floor; target 0)`,
     tools.length === 0 ? NA('no tool repository') : failed !== undefined && typeof failed[1] === 'string' ? NA(`${failed[0]}: ${failed[1]}`) : onMain.length === 0 ? NA('no run of main in the week') : `${onMain.filter(x => x['conclusion'] === 'success').length} green, ${onMain.filter(x => x['conclusion'] === 'failure').length} red runs on main (target 0 red)`,
-    unheldFigure(timed, input.now, TARGETS.unheldMs),
+    unheldFigure(timed, TARGETS.unheldMs, addDays(start, -1)),
     'why' in deploy ? NA(deploy.why) : typeof ofDeployed === 'string' ? NA(`${deploy.state.repo}: ${ofDeployed}`) : mergeToService(deploy.state, ofDeployed, inWindow),
     launched.length === 0 ? NA('no launched orchestrator of the week has a recorded first call') : `median ${tok(median(launched) ?? 0)} over ${launched.length} sessions, ${launched.filter(n => n > TARGETS.firstCallTokens).length} above ${tok(TARGETS.firstCallTokens)} (target ≤ ${tok(TARGETS.firstCallTokens)})`,
     'why' in deploy ? NA(deploy.why) : promptTokensFigure(deploy.state, start, end),
