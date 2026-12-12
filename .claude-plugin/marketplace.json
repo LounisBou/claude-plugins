@@ -100,6 +100,15 @@
       }
     },
     {
+      "name": "preview",
+      "source": "./plugins/preview",
+      "description": "One fixed address for every PoC and pull request of a project with a mobile interface: each build published under its id behind Cloudflare Access, a catalogue of them with their test steps, and a banner that reloads a page left on an older build.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Lounis Bou"
+      }
+    },
+    {
       "name": "statusbar",
       "source": "./plugins/statusbar",
       "description": "Two-line status bar: directory, git, PR, model, session, context and 5h/7d quotas. No network, no credentials.",
