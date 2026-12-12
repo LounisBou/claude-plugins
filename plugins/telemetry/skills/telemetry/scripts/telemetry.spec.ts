@@ -434,6 +434,18 @@ const CALL_LINES = [
 ].map(l => JSON.stringify(l)).join('\n')
 const turnEndLine = (extra: Record<string, unknown> = {}): string => JSON.stringify({ v: 1, ts: '2026-11-17T11:10:10.000Z', event: 'turn_end', session: S, turn: 'host-turn', title: 'Agent: x', role: 'agent', ...extra })
 
+test('append: a turn_end says what opened its turn and how often its end was refused, from the transcript\'s user entries', () => {
+  harness(config => {
+    mkdirSync(join(config, 'projects', '-w'), { recursive: true })
+    const entries = CALL_LINES.split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+    entries[2] = { ...entries[2], origin: { kind: 'plugin', plugin: 'orchestrator' }, message: { content: 'The orchestrator plugin sent a message:\n[module] A to-do of your list is due' } }
+    entries.splice(4, 0, { type: 'user', timestamp: '2026-11-17T11:10:05.000Z', promptId: 'p2', uuid: 's1', message: { content: 'Stop hook feedback:\nnot yet' } })
+    writeFileSync(join(config, 'projects', '-w', `${S}.jsonl`), `${entries.map(e => JSON.stringify(e)).join('\n')}\n`)
+    const turn = JSON.parse(enrich(turnEndLine({ duration_ms: 20_000 }), config).split('\n')[0] ?? '') as Record<string, unknown>
+    assert.deepEqual([turn['prompt'], turn['opened_by'], turn['cause'], turn['stop_refusals']], ['p2', 'module', 'todo-due', 1])
+  })
+})
+
 test('append: a turn_end of the session\'s own loop is followed by the api_call lines of its turn, raw; a subagent\'s, one the transcript does not hold, one with no turn are as they came', () => {
   harness((config, deps, setStdin) => {
     mkdirSync(join(config, 'projects', '-w'), { recursive: true })

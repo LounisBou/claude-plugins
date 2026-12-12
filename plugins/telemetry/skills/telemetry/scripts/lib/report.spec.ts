@@ -236,7 +236,7 @@ test('context height by role, an orchestrator\'s life and first turn, and the li
     assert.equal(find(out, '1 '), '1 context height: 1 of 4 turns above 200k (25 %), peak 250k; orchestrator 1/2, worker 0/1, other 0/1')
     assert.equal(find(out, '2 '), '2 life of an orchestrator session: median 3.0 h over 2 orchestrator sessions (target ≥ 2.0 h)')
     assert.equal(find(out, '3 '), '3 first turn of a new session: median 65k over 2 orchestrator sessions (target ≤ 60k)')
-    assert.match(find(out, '4 '), /line median 2\.0 h over 2 \(target ≤ 60 min\)$/)
+    assert.match(find(out, '4 '), /\(target ≤ 60 min\); row open → close median 2\.0 h over 2$/)
   })
 })
 
@@ -253,7 +253,7 @@ test('a dispatch record named by its real path and through two links counts its 
     mkdirSync(join(module, 'records'), { recursive: true })
     writeFileSync(join(module, 'records', S(1)), [real, join(dir, 'link-a.jsonl'), join(dir, 'link-b.jsonl'), other, join(dir, 'gone.jsonl')].join('\n') + '\n')
     const out = lines(config)
-    assert.match(find(out, '4 '), /line median .* over 3 /)
+    assert.match(find(out, '4 '), /row open → close median .* over 3$/)
   })
 })
 
@@ -516,7 +516,7 @@ test('the medians are of three or more unsorted values, the middle one and not t
     const out = lines(config, { gh: ghFor({ prs: { 'acme/tool': prs }, runs: { 'acme/tool': '[]' } }) })
     assert.equal(find(out, '2 '), '2 life of an orchestrator session: median 2.0 h over 3 orchestrator sessions (target ≥ 2.0 h)')
     assert.equal(find(out, '3 '), '3 first turn of a new session: median 40k over 3 orchestrator sessions (target ≤ 60k)')
-    assert.equal(find(out, '4 '), '4 delay line → merge: pull request median 20 min over 3; line median 20 min over 3 (target ≤ 60 min)')
+    assert.equal(find(out, '4 '), '4 delay line → merge: pull request median 20 min over 3; row → merge n/a — no row names a pull request merged in the week (target ≤ 60 min); row open → close median 20 min over 3')
   })
 })
 
@@ -862,5 +862,116 @@ test('unit costs per day: a Paris day is not a UTC day, the day before the windo
     assert.ok(out.includes('  2026-11-09  deep/high $2.00 (5 sessions)'), out.join('\n'))
     assert.ok(out.includes('  agent sessions deep on 2026-11-09: 1.00 → 2.00 USD (5 sessions)'), out.join('\n'))
     assert.ok(!out.some(l => l.includes('$50')))
+  })
+})
+
+const call = (ts: string, session: string, message: string, context: number, prompt = 'p', extra: Record<string, unknown> = {}) =>
+  ev(ts, 'api_call', session, { message, prompt, model: 'claude-opus-5-5', usage: { input_tokens: context, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, ...extra })
+const line = (out: string[], part: string): string => out.find(l => l.includes(part)) ?? `missing ${part}`
+
+test('spend: each day\'s weighted tokens with the share over 300k, by role and model, a call read twice counted once; the turns a module opened by cause, refused ends and repeated waits', () => {
+  const events = [
+    ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator' }),
+    call('2026-11-10T09:00:00Z', S(1), 'm1', 400_000, 'p1'),
+    call('2026-11-10T09:00:00Z', S(1), 'm1', 400_000, 'p1'),
+    call('2026-11-10T09:05:00Z', S(2), 'm2', 100_000, 'p2'),
+    ev('2026-11-10T09:01:00Z', 'turn_end', S(1), { prompt: 'p1', opened_by: 'module', cause: 'todo-due', stop_refusals: 2 }),
+    ev('2026-11-10T09:06:00Z', 'turn_end', S(2), { prompt: 'p2', opened_by: 'operator', stop_refusals: 0 }),
+    ev('2026-11-10T09:00:30Z', 'tool_call', S(1), { wait_hash: 'a1' }),
+    ev('2026-11-10T09:00:40Z', 'tool_call', S(1), { wait_hash: 'a1' }),
+    ev('2026-11-10T09:00:50Z', 'tool_call', S(1), { wait_hash: 'b2' }),
+  ]
+  scratch({ events }, config => {
+    const out = lines(config, { machine: 'here' })
+    assert.match(line(out, 'spend by day'), /machine here only/)
+    assert.equal(line(out, '  2026-11-10  0.50M'), '  2026-11-10  0.50M, 2 calls; over 300k of context 50.0 % of calls, 80.0 % of tokens')
+    assert.match(line(out, 'by role:'), /by role: orchestrator 0\.40M \(80\.0 %\), other 0\.10M \(20\.0 %\)$/)
+    assert.match(line(out, 'by model:'), /opus-5-5 0\.50M \(100\.0 %\)$/)
+    assert.equal(line(out, 'turns a plugin'), 'turns a plugin\'s message opened, by cause: 1 of 2 turns — todo-due 1 (0.40M)')
+    assert.equal(line(out, 'turn ends a stop hook'), 'turn ends a stop hook refused: 2 over 2 turns')
+    assert.equal(line(out, 'declare_wait:'), 'declare_wait: 3 calls, 1 identical to the session\'s previous one')
+  })
+})
+
+test('spend and efficiency of an empty week are n/a with their reason', () => {
+  scratch({}, config => {
+    const out = lines(config)
+    assert.ok(out.includes('  2026-11-10  n/a — no api_call event'))
+    assert.match(line(out, 'turns a plugin'), /n\/a — no turn of the week records/)
+    assert.match(line(out, 'declare_wait:'), /n\/a — /)
+    assert.match(find(out, '7 '), /^7 row without an agent: n\/a — /)
+    assert.match(find(out, '8 '), /^8 merge → in service: n\/a — no deploy state/)
+    assert.match(find(out, '9 '), /^9 first call of a launched orchestrator: n\/a — /)
+    assert.match(find(out, '10 '), /^10 prompt tokens loaded, install to install: n\/a — no deploy state/)
+    assert.match(line(out, 'operator wait:'), /n\/a — /)
+    assert.match(line(out, 'sessions idle between turns:'), /n\/a — /)
+    assert.match(out.join('\n'), /efficiency, the 0 dispatch rows closed in the week\n {2}n\/a — no row closed/)
+  })
+})
+
+test('the deployed catalogue is the tool by default: its merges are timed to their install, and the prompt tokens compared from install to install', () => {
+  const state = {
+    version: 1, repo: 'acme/tool', marketplace: 'lounisbou', skipped: [], pending: false, plugins: { a: '1.0.0' },
+    history: [
+      { commit: 'c'.repeat(40), at: '2026-11-11T13:00:00Z', promptTokens: 900 },
+      { commit: 'b'.repeat(40), at: '2026-11-10T12:00:00Z', promptTokens: 1000 },
+    ],
+  }
+  const prs = JSON.stringify([
+    { number: 1, createdAt: '2026-11-10T09:00:00Z', mergedAt: '2026-11-10T11:00:00Z', mergeCommit: { oid: 'b'.repeat(40) } },
+    { number: 2, createdAt: '2026-11-11T09:00:00Z', mergedAt: '2026-11-11T10:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } },
+    { number: 3, createdAt: '2026-11-12T09:00:00Z', mergedAt: '2026-11-12T10:00:00Z', mergeCommit: { oid: 'd'.repeat(40) } },
+  ])
+  scratch({ journals: { 'deploys/lounisbou/installed': state } }, config => {
+    const out = lines(config, { tools: [], gh: ghFor({ prs: { 'acme/tool': prs } }) })
+    assert.match(out[0] ?? '', /tool: acme\/tool/)
+    assert.equal(find(out, '8 '), '8 merge → in service: acme/tool on this machine: median 2.0 h, longest 3.0 h over 2 pull requests merged in the week, 1 not installed yet (target ≤ 2.0 h; other repositories: n/a, no log records their deploys)')
+    assert.match(find(out, '10 '), /: 1000 → 900, net -100 over the week's 2 installs/)
+  })
+})
+
+test('a row\'s time with no agent, its merge and its efficiency figures are read from the record; a row not timed is left out', () => {
+  const record = [
+    JSON.stringify({ id: 1, opened: '2026-11-10T08:00:00Z', closed: '2026-11-10T12:00:00Z', state: 'closed', class: 'c', rounds: 2, unheld_ms: 1_800_000, unheld_max_ms: 1_200_000, blocked_ms: 0, cost_usd: 4, launch: { model: 'm-1', effort: 'high' }, prs: [{ pr: 'acme/tool#1' }], from: { reviewed: true }, reads: [{ kept: { critical: 1 }, set_aside: { minor: 2 } }] }),
+    JSON.stringify({ id: 2, opened: '2026-11-10T08:00:00Z', closed: '2026-11-10T09:00:00Z', state: 'closed', unheld_max_ms: 0, from: 'none' }),
+    JSON.stringify({ id: 3, opened: '2026-11-14T11:00:00Z', state: 'open', phase: 'unheld', phase_since: '2026-11-14T11:00:00Z', unheld_max_ms: 0 }),
+    JSON.stringify({ id: 4, opened: '2026-11-10T08:00:00Z', state: 'open' }),
+  ]
+  scratch({ record }, config => {
+    const out = lines(config, { gh: ghFor({ prs: { 'acme/tool': merged([[1, '2026-11-10T09:00:00Z', '2026-11-10T09:30:00Z']]) } }) })
+    assert.match(find(out, '4 '), /row → merge median 90 min over 1 /)
+    assert.match(find(out, '7 '), /: 2 of 3 rows stayed executable with no agent over 15 min, longest 60 min /)
+    assert.match(line(out, 'review rounds per pull request'), /: 2\.00 \(1 pull requests of 1 rows: 0 rows with no round, 0 with one, 1 with two or more\)$/)
+    assert.match(line(out, 'escaped defects'), /1 rows came from a pull request \(1 reviewed, 0 not reviewed, 0 unknown\), 1 from none$/)
+    assert.match(line(out, 'review yield'), /1 readings, kept critical 1, important 0, minor 0; set aside critical 0, important 0, minor 2; 0 failed/)
+    assert.match(line(out, 'cost per row:'), /median \$4\.00 over 1 of 2 rows$/)
+    assert.match(line(out, 'cost per row by launch'), /: m-1\/high \$4\.00 \(1\)$/)
+  })
+})
+
+test('a launched orchestrator\'s first call, the operator\'s wait and the idle time between turns', () => {
+  const events = [
+    ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator', spawned: true }),
+    ev('2026-11-10T08:00:00Z', 'session_start', S(2), { role: 'orchestrator', spawned: false }),
+    call('2026-11-10T08:00:10Z', S(1), 'a', 50_000, 'p1'),
+    call('2026-11-10T09:00:10Z', S(1), 'b', 60_000, 'p2'),
+    call('2026-11-10T08:00:10Z', S(2), 'c', 90_000, 'p1'),
+    ev('2026-11-10T09:00:00Z', 'question', S(1), { source: 'round', wait_ms: 600_000 }),
+  ]
+  scratch({ events }, config => {
+    const out = lines(config)
+    assert.equal(find(out, '9 '), '9 first call of a launched orchestrator: median 50k over 1 sessions, 1 above 30k (target ≤ 30k)')
+    assert.match(line(out, 'operator wait:'), /: 1 answered questions, median 10 min, total 10 min /)
+    assert.match(line(out, 'sessions idle between turns:'), /: orchestrator median 60 min over 1 gaps/)
+  })
+})
+
+test('a journal that dropped events says from when it is counted; a `.brief` beside the measures is no damage', () => {
+  const kept = Object.fromEntries([journaled('2026-11-11T10:00:00Z', 'github', 'github.ready.missing-e2e', '0000000c')])
+  scratch({ journals: { ...kept, 'github/journal/folded': { v: 1 } }, measure: { [S(1)]: { version: 1 } } }, config => {
+    writeFileSync(join(config, 'claude-orchestrator', 'measure', `${S(1)}.brief`), '/b/brief.md\n')
+    const out = lines(config)
+    assert.doesNotMatch(out[0] ?? '', /unreadable/)
+    assert.match(line(out, 'period: github'), /^ {2}period: github is counted from 2026-11-11 11:00 \(Paris\) only/)
   })
 })

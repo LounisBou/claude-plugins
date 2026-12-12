@@ -135,6 +135,15 @@ test('tool_call: a declared wait names its kind, only a kind of the contract; an
   assert.equal(toolEvents(AT, S, { ...(F('tool.call.mcp') as object), kind: 'done' }, F('result.ok'), undefined, 2)[0]?.['wait_kind'], undefined)
 })
 
+test('tool_call: a declared wait carries a hash of its arguments, the same for the same ones and no word of them', () => {
+  const hash = (args: Record<string, unknown>) => toolEvents(AT, S, { ...(F('tool.call.round') as object), ...args }, F('result.ok'), undefined, 2)[0]?.['wait_hash']
+  const first = hash({ kind: 'done', blocks: 'the release' })
+  assert.match(String(first), /^[0-9a-f]+$/)
+  assert.equal(hash({ kind: 'done', blocks: 'the release' }), first)
+  assert.notEqual(hash({ kind: 'done', blocks: 'the deploy' }), first)
+  assert.equal(toolEvents(AT, S, F('tool.call.mcp'), F('result.ok'), undefined, 2)[0]?.['wait_hash'], undefined)
+})
+
 test('tool_call: the plugin and MCP calls read back from the transcript, each once, none still running, no built-in tool', () => {
   const claimed = new Collector()
   claimed.claim('toolu_01Seen')

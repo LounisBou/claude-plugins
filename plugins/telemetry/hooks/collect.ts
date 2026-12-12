@@ -3,6 +3,7 @@
 // so the hooks module imports it and the script's tests drive it with fixtures. Every input is
 // `unknown` and read through the small readers below; a field the host did not give is left out.
 import { currentSessionName, parseSessionName } from '../core/names.ts'
+import { fnv64 } from '../core/lens.ts'
 import { WAIT_KINDS, WAIT_TOOL } from '../core/orchestration.ts'
 import { askOfDialog, stableJson, type AskKey } from '../core/permission-ask.ts'
 import { planOfConfig } from '../core/quota.ts'
@@ -591,6 +592,7 @@ export function toolEvents(at: number, session: string, input: unknown, result: 
     command: mcp !== undefined && mcpCommand !== undefined && /^[a-z][a-z0-9-]{0,40}$/.test(mcpCommand) ? mcpCommand : undefined,
     target: target !== undefined && Object.keys(target).length > 0 ? target : undefined,
     wait_kind: waited ? WAIT_KINDS.find(kind => kind === text(e['kind'])) : undefined,
+    wait_hash: waited ? fnv64(stableJson({ kind: e['kind'], blocks: e['blocks'], urgent: e['urgent'] })).toString(16) : undefined,
   })]
   if (tool === 'AskUserQuestion') events.push(makeEvent('question', at, session, { agent, ...questionOf(e, result), wait_ms: durationMs }))
   if (waited && text(e['kind']) === 'operator') {

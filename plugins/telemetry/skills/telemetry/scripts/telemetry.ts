@@ -35,6 +35,7 @@ import { apiCalls, callFields, callTotals, END_SLACK_AFTER_MS, lastTurn } from '
 import { clearFailing, failingNotice, runAuto } from './lib/auto.ts'
 import { baseName, errors } from './lib/errors.ts'
 import { exportExclusive, logsRepo, machineName, type Git, type GitResult } from './lib/export.ts'
+import { openings } from './lib/opening.ts'
 import { parseOptions, report, type Check, type Gh } from './lib/report.ts'
 import { parseEnvFile, type EnvSecrets } from './lib/redact.ts'
 import { append, check, eventsDir, parseEvent } from './lib/store.ts'
@@ -108,18 +109,21 @@ export function enrich(line: string, config: string): string {
 /** The session's title, role, origin and plan, as the event that names the session carries them: what an `api_call` line takes from the `turn_end` it follows. */
 const STAMPS = ['title', 'role', 'parent', 'launch_tier', 'plan'] as const
 
-/** A turn_end, with the reasoning effort of the transcript's last turn, followed by that turn's api_call lines, when it ended where the event says; as it came when the transcript cannot say. */
+/** A turn_end, with the reasoning effort of the transcript's last turn and what opened it (opening.ts), followed by that turn's api_call lines, when it ended where the event says; as it came when the transcript cannot say. */
 function enrichTurn(line: string, event: Event, config: string): string {
   const path = transcriptOf(config, event.session)
   if (path === undefined) return line
   try {
     const ended = Date.parse(event.ts)
     const duration = event['duration_ms']
-    const calls = lastTurn(path, ended, { startedAt: typeof duration === 'number' ? ended - duration : undefined }) ?? []
+    const users = openings()
+    const calls = lastTurn(path, ended, { startedAt: typeof duration === 'number' ? ended - duration : undefined, onUser: users.add }) ?? []
+    const prompt = calls[0]?.prompt
+    const opened = prompt === undefined ? {} : { prompt, ...users.of(prompt) }
     const stamps = Object.fromEntries(STAMPS.filter(key => event[key] !== undefined).map(key => [key, event[key]]))
     // The reasoning effort of the turn's last call, as `session_end` reads it from the same transcript: known while the session runs.
     const effort = calls.map(call => call.effort).filter(known => known !== undefined).at(-1)
-    return [effort === undefined ? line : JSON.stringify({ ...event, effort }), ...calls.map(call => JSON.stringify(makeEvent('api_call', call.start, event.session, { ...stamps, ...callFields(call) })))].join('\n')
+    return [prompt === undefined ? line : JSON.stringify({ ...event, effort, ...opened }), ...calls.map(call => JSON.stringify(makeEvent('api_call', call.start, event.session, { ...stamps, ...callFields(call) })))].join('\n')
   } catch {
     return line
   }
@@ -254,7 +258,7 @@ export function run(args: readonly string[], deps: Deps): number {
       deps.err(`report: ${options}`)
       return 2
     }
-    for (const line of report({ config, env: deps.env, now: deps.now(), ...options, cwd: deps.cwd, gh: deps.gh, check: deps.check, repositoryAt: deps.repositoryAt })) deps.out(line)
+    for (const line of report({ config, env: deps.env, now: deps.now(), ...options, cwd: deps.cwd, gh: deps.gh, check: deps.check, repositoryAt: deps.repositoryAt, machine: machineName(deps.env['TELEMETRY_MACHINE'] || hostname()) })) deps.out(line)
     return 0
   }
   if (sub === 'errors') {
