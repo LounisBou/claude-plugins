@@ -5,13 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  diag:
-    strategy:
-      fail-fast: false
-      matrix:
-        what: [voice, gestures]
+  suite:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -20,34 +16,15 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: brew install tmux jq
-      - name: the voice test under coverage.py, as the suite runs it in CI
-        if: matrix.what == 'voice'
+      - run: |
+          npm install --global --silent @anthropic-ai/claude-code@2.1.319 bun@1.4.4
+          python -m pip install --quiet pytest coverage==7.10.6
+          brew install tmux jq
+      - name: the suite up to the voice test, whose output is shown
         env:
-          LC_CTYPE: en_US.UTF-8
-        run: |
-          python -m pip install --quiet coverage==7.10.6
-          mkdir -p "$RUNNER_TEMP/cov/site"
-          printf '%s\n' "import { writeFileSync } from 'node:fs'" \
-            "const m = await import(process.cwd() + '/scripts/python-coverage.ts')" \
-            "const out = process.env.RUNNER_TEMP + '/cov', plugin = process.cwd() + '/plugins/orchestrator'" \
-            "writeFileSync(out + '/site/sitecustomize.py', m.sitecustomize(plugin))" \
-            "writeFileSync(out + '/coveragerc', m.rcText(plugin, out + '/data'))" > "$RUNNER_TEMP/cov/mk.mjs"
-          node --experimental-strip-types --no-warnings "$RUNNER_TEMP/cov/mk.mjs"
-          rc=0
-          for run in 1 2; do
-            echo "== run $run"
-            COVERAGE_PROCESS_START="$RUNNER_TEMP/cov/coveragerc" PYTHONPATH="$RUNNER_TEMP/cov/site" python3 plugins/orchestrator/tests/voice_view_test.py "$PWD/plugins/orchestrator" || rc=1
-          done
-          exit $rc
-      - name: the gesture section alone, three times
-        if: matrix.what == 'gestures'
-        env:
+          CLAUDE_GITHUB_ROOT: ${{ github.workspace }}/plugins/github
           LC_ALL: en_US.UTF-8
         run: |
-          R=$PWD/plugins/orchestrator; F=$R/tests/run-tests.sh
-          first=$(grep -n '^case "$(command -v tmux >/dev/null 2>&1 && tmux -V)" in' $F | tail -1 | cut -d: -f1)
-          last=$(($(grep -n '^echo "== iterm-agents: a home server refuses' $F | cut -d: -f1) - 2))
-          { sed -n '1,188p' $F | sed "s|^ROOT=\$(cd .*|ROOT='$R'|"; echo 'py=$(command -v python3)'
-            grep -m1 '^HOMECONF=' $F; sed -n "${first},${last}p" $F; echo 'echo "$pass passed, $fail failed"'; } > "$RUNNER_TEMP/gesture.sh"
-          for run in 1 2 3; do echo "== run $run"; bash "$RUNNER_TEMP/gesture.sh" 2>&1 | grep -v '  ok '; done
+          sed -i '' 's|^  check_status "a view dictates through .*$|  "$py" "$ROOT/tests/voice_view_test.py" "$ROOT" 2>\&1 \| sed "s/^/VOICE /"; echo "VOICE exit=${PIPESTATUS[0]}"; exit 0|' plugins/orchestrator/tests/run-tests.sh
+          grep -n 'VOICE exit' plugins/orchestrator/tests/run-tests.sh
+          node --experimental-strip-types --no-warnings scripts/python-coverage.ts orchestrator 2>&1 | grep -v '  ok ' || true
