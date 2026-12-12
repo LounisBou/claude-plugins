@@ -12,7 +12,7 @@
 #   dispatch-record.sh close   <record> <id> --verdict <text> [--from <owner/name>#<n>|none]
 #   dispatch-record.sh defer   <record> <id> --ruling "<his words, dated>"   (the operator deferred this open row; its blocker is first its revisit date, `until <ISO UTC time>`)
 #   dispatch-record.sh undefer <record> <id>
-#   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
+#   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> — <reason> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
 #   dispatch-record.sh proof   <record> <id> "proof <machine> <UTC date>: <what was seen>"   (added to the note of a row, open or closed)
 #   dispatch-record.sh agent   <record> <id> "Work: <subject>"|"" "<name>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief; "" takes <name> off a row that still holds it)
@@ -49,7 +49,10 @@
 #
 # A blocker that waits on a moment is `until <ISO UTC time>` (`until 2026-11-15T11:00:00Z`, to the
 # second, `Z` only): it falls once that time has passed, read on the clock by the takeover and by
-# the « Sujets prêts sans worker » line. A blocker that waits on a measure is `measure <what>`
+# the « Sujets prêts sans worker » line. It is written with its reason, `until <time> — <reason>`, at `open`
+# and `blocker` (the row's `why`, which the takeover prints beside the date); a reason that names a measure,
+# a figure or a question id is refused toward `measure`, but on a deferred row or a defect row with no
+# agent, which take none. A blocker that waits on a measure is `measure <what>`
 # (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row. A
 # defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, at `open` or `blocker`: it
 # gets an agent, whose first phase is the measure, or a date, `until`, when the machine is too loaded to

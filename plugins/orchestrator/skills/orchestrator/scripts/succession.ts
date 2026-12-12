@@ -154,6 +154,8 @@ export interface OpenRow {
   readonly agent?: string
   /** What the row waits on; undefined when none was recorded. */
   readonly blocker?: string
+  /** The reason written with a dated blocker, « no reason written » without one; undefined for any other blocker. */
+  readonly why?: string
   /** The pull requests the row names, as written (`<repo>#<n>`, the repository maybe by its short name). */
   readonly refs?: readonly string[]
   /** The heads its review recorded, where its pull request stood. */
@@ -591,8 +593,10 @@ export function openRows(rows: readonly Row[], holders: readonly Holder[] = []):
     const heads = headsOf(row)
     const meant = typeof row['note'] === 'string' ? oneLine(row['note'], holders) : ''
     const said = typeof row['deferred'] === 'string' && row['deferred'] !== '' ? { deferred: oneLine(row['deferred'], holders) } : {}
+    // A date is read with why it was chosen: the successor checks that reason, not the date alone.
+    const why = typeof row['blocker'] === 'string' && row['blocker'].startsWith('until ') ? flat(typeof row['why'] === 'string' && row['why'] !== '' ? row['why'] : 'no reason written') : undefined
     // One short line a row (seen 2026-12-01: 27 rows whole made 20,065 of a brief's 28,383 characters): the whole row stays in the record.
-    const printed = { ...row, ...said, label: cut(String(row['label'] ?? ''), ROW_LABEL_MAX), ...(typeof row['blocker'] === 'string' ? { blocker: cut(flat(row['blocker']), ROW_FIELD_MAX) } : {}) }
+    const printed = { ...row, ...said, label: cut(String(row['label'] ?? ''), ROW_LABEL_MAX), ...(typeof row['blocker'] === 'string' ? { blocker: `${cut(flat(row['blocker']), ROW_FIELD_MAX)}${why === undefined ? '' : ` — ${cut(why, ROW_FIELD_MAX)}`}` } : {}) }
     const shortNote = cut(meant, ROW_FIELD_MAX)
     return {
       id: String(row['id']),
@@ -603,6 +607,7 @@ export function openRows(rows: readonly Row[], holders: readonly Holder[] = []):
       ruling: typeof row['deferred'] === 'string' ? row['deferred'] : '',
       ...(typeof row['note'] === 'string' && row['note'] !== '' ? { note: row['note'] } : {}),
       ...(typeof row['blocker'] === 'string' ? { blocker: row['blocker'] } : {}),
+      ...(why === undefined ? {} : { why }),
       ...(typeof row['agent'] === 'string' && row['agent'] !== '' ? { agent: row['agent'] } : {}),
       ...(refs.length > 0 ? { refs } : {}),
       ...(heads.length > 0 ? { heads } : {}),
@@ -819,7 +824,7 @@ export function ownersOf(open: OpenState, fall: (blocker: string) => Fall = () =
     if (live.length > 0) return `${lead} ${live.map(bareName).join(', ')}`
     // A blocker still standing says why nobody is on the row; once it fell, an open pull request the row holds is its owner.
     const fell = row.blocker === undefined ? undefined : fall(row.blocker)
-    if (fell === 'standing') return `${lead} blocked: ${cut(flat(row.blocker ?? ''), ROW_OWNER_MAX)}`
+    if (fell === 'standing') return `${lead} blocked: ${cut(flat(row.blocker ?? ''), ROW_OWNER_MAX)}${row.why === undefined ? '' : ` — ${cut(row.why, ROW_OWNER_MAX)}`}`
     if ((row.linked ?? []).length > 0) return `${lead} ${(row.linked ?? []).join(', ')}`
     // Dispatched, and its agent gone from the deck: its pull request or branch is read before anyone is sent again.
     if (row.agent !== undefined) return `${lead} DISPATCHED, NO LIVE WORKER`
