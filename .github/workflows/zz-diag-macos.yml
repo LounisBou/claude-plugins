@@ -6,8 +6,12 @@ permissions:
   contents: read
 jobs:
   trace:
-    name: trace the unanswered-remote case
+    name: trace the unanswered-remote case (${{ matrix.runner }})
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -64,7 +68,7 @@ jobs:
             "writeFileSync(out + '/coveragerc', m.rcText(plugin, out + '/data'))" > "$RUNNER_TEMP/cov/mk.mjs"
           node --experimental-strip-types --no-warnings "$RUNNER_TEMP/cov/mk.mjs"
           export COVERAGE_PROCESS_START="$RUNNER_TEMP/cov/coveragerc" PYTHONPATH="$RUNNER_TEMP/cov/site"
-          for run in 1 2 3 4 5 6 7 8; do
+          for run in 1; do
             echo "== full run $run"
             python3 plugins/orchestrator/tests/voice_view_test.py "$PWD/plugins/orchestrator" 2>&1 | tee full.log || true
             if grep -q '^TRACE' full.log; then echo "== caught"; exit 1; fi
