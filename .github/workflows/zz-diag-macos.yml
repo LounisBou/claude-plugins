@@ -5,9 +5,10 @@ on:
 permissions:
   contents: read
 jobs:
-  suite:
+  cell:
+    name: orchestrator on macos-latest
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -20,11 +21,37 @@ jobs:
           npm install --global --silent @anthropic-ai/claude-code@2.1.319 bun@1.4.4
           python -m pip install --quiet pytest coverage==7.10.6
           brew install tmux jq
-      - name: the suite up to the voice test, whose output is shown
+      - name: suite
         env:
           CLAUDE_GITHUB_ROOT: ${{ github.workspace }}/plugins/github
           LC_ALL: en_US.UTF-8
+        run: node --experimental-strip-types --no-warnings scripts/python-coverage.ts orchestrator
+  voice:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: brew install tmux jq && python -m pip install --quiet coverage==7.10.6
+      - name: the voice test three times under coverage.py
+        env:
+          LC_CTYPE: en_US.UTF-8
         run: |
-          sed -i '' 's|^  check_status "a view dictates through .*$|  "$py" "$ROOT/tests/voice_view_test.py" "$ROOT" 2>\&1 \| sed "s/^/VOICE /"; echo "VOICE exit=${PIPESTATUS[0]}"; exit 0|' plugins/orchestrator/tests/run-tests.sh
-          grep -n 'VOICE exit' plugins/orchestrator/tests/run-tests.sh
-          node --experimental-strip-types --no-warnings scripts/python-coverage.ts orchestrator 2>&1 | grep -v '  ok ' || true
+          mkdir -p "$RUNNER_TEMP/cov/site"
+          printf '%s\n' "import { writeFileSync } from 'node:fs'" \
+            "const m = await import(process.cwd() + '/scripts/python-coverage.ts')" \
+            "const out = process.env.RUNNER_TEMP + '/cov', plugin = process.cwd() + '/plugins/orchestrator'" \
+            "writeFileSync(out + '/site/sitecustomize.py', m.sitecustomize(plugin))" \
+            "writeFileSync(out + '/coveragerc', m.rcText(plugin, out + '/data'))" > "$RUNNER_TEMP/cov/mk.mjs"
+          node --experimental-strip-types --no-warnings "$RUNNER_TEMP/cov/mk.mjs"
+          rc=0
+          for run in 1 2 3; do
+            echo "== run $run"
+            COVERAGE_PROCESS_START="$RUNNER_TEMP/cov/coveragerc" PYTHONPATH="$RUNNER_TEMP/cov/site" python3 plugins/orchestrator/tests/voice_view_test.py "$PWD/plugins/orchestrator" || rc=1
+          done
+          exit $rc
