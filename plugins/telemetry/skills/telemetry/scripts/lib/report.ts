@@ -454,6 +454,31 @@ function ghJson(gh: Gh, args: readonly string[], limit: number): unknown[] | str
   }
 }
 
+/** Scheduled runs are read this far back to date a red streak. */
+const NIGHTS_READ = 100
+
+/** The last completed scheduled run of a repository's main and, when not green (cancelled included), the first night after the last green one. */
+function lastNight(gh: Gh, repo: string): string {
+  const r = gh(['run', 'list', '-R', repo, '--branch', 'main', '--workflow', 'ci.yml', '--event', 'schedule', '--json', 'conclusion,status,createdAt', '--limit', String(NIGHTS_READ)])
+  if (r.status !== 0) return NA(`gh run list failed: ${r.stderr.trim().split('\n')[0] ?? ''}`)
+  let listed: unknown
+  try {
+    listed = JSON.parse(r.stdout)
+  } catch {
+    return NA('gh answered no JSON')
+  }
+  if (!Array.isArray(listed)) return NA('gh answered something else than a list')
+  // gh lists the newest first; a run still going has no conclusion yet.
+  const runs = listed.map(record).filter(x => x['status'] === 'completed')
+  const [last] = runs
+  if (last === undefined) return NA('no completed scheduled run')
+  const day = (run: Record<string, unknown> | undefined): string => dayOf(text(run?.['createdAt'])) ?? 'n/a'
+  const said = `${text(last['conclusion']) ?? 'no conclusion'} on ${day(last)}`
+  if (last['conclusion'] === 'success') return said
+  const green = runs.findIndex(x => x['conclusion'] === 'success')
+  return `${said}, red since ${day(runs[(green === -1 ? runs.length : green) - 1])}${green === -1 ? ` or earlier (no green one in the ${runs.length} listed)` : ''}`
+}
+
 /** The JSON a script of the checkout printed, or why there is none. A script that fails with figures still prints them: only a missing or unparsable answer is n/a. */
 function checkJson(input: ReportInput, script: string): Record<string, unknown> | string {
   const r = input.check(input.cwd, script)
@@ -800,7 +825,11 @@ export function report(input: ReportInput): string[] {
     'why' in deploy ? NA(deploy.why) : promptTokensFigure(deploy.state, start, end),
   ]
   const names = ['context height', 'life of an orchestrator session', 'first turn of a new session', 'delay line → merge', 'a question reaches him once', 'main green', 'row without an agent', 'merge → in service', 'first call of a launched orchestrator', 'prompt tokens loaded, install to install']
-  out.push('', ...figures.map((f, i) => `${i + 1} ${names[i] ?? ''}: ${f}`))
+  const numbered = figures.map((f, i) => `${i + 1} ${names[i] ?? ''}: ${f}`)
+  // Under « main green »: the night's run, which no pull request nor push waits for.
+  const night = tools.length === 0 ? NA('no tool repository') : tools.map(repo => `${repo} ${lastNight(input.gh, repo)}`).join('; ')
+  numbered.splice(6, 0, `  last scheduled CI on main: ${night}`)
+  out.push('', ...numbered)
   out.push('', ...checkLines(input))
   if (skipped.n > 0) out[0] += ` (${skipped.n} unreadable event lines or files left out)`
   return out

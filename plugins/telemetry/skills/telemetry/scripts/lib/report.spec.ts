@@ -1069,3 +1069,22 @@ test('prompt tokens are compared with what was installed when the week began', (
     assert.match(find(lines(config), '10 '), /: 1500 → 900, net -600 over the week's 2 installs/)
   })
 })
+
+test('the last scheduled CI run of main is said under « main green », and when not green since the first night after the last green one, a cancelled one included', () => {
+  const night = (createdAt: string, conclusion: string, status = 'completed') => ({ createdAt, conclusion, status })
+  // gh lists the newest first.
+  const under = (nights: unknown[]): string => {
+    let line = ''
+    const gh: Gh = args => ({ status: 0, stdout: args.includes('schedule') ? JSON.stringify(nights) : '[]', stderr: '' })
+    scratch({}, config => {
+      const out = lines(config, { gh })
+      line = out[out.findIndex(l => l.startsWith('6 ')) + 1] ?? ''
+    })
+    return line
+  }
+  const red = [night('2026-11-14T02:00:00Z', '', 'in_progress'), night('2026-11-13T02:00:00Z', 'cancelled'), night('2026-11-02T02:00:00Z', 'failure'), night('2026-11-01T02:00:00Z', 'success'), night('2026-10-31T02:00:00Z', 'failure')]
+  assert.equal(under(red), '  last scheduled CI on main: acme/tool cancelled on 2026-11-13, red since 2026-11-02')
+  assert.equal(under(red.slice(3)), '  last scheduled CI on main: acme/tool success on 2026-11-01')
+  assert.equal(under(red.slice(0, 3)), '  last scheduled CI on main: acme/tool cancelled on 2026-11-13, red since 2026-11-02 or earlier (no green one in the 2 listed)')
+  assert.equal(under([]), '  last scheduled CI on main: acme/tool n/a — no completed scheduled run')
+})
