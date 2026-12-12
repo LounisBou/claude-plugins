@@ -8,7 +8,7 @@ import { stateDir, type Env } from '../../../core/paths.ts'
 import { readText, writeAtomic } from '../../../core/store.ts'
 import { changeCatalog, homeOf, readCatalog, type Entry, type Home } from './lib/catalog.ts'
 import { destroy, provision, type CloudflareDeps } from './lib/cloudflare.ts'
-import { fill, PreviewError, readConfig, type Config } from './lib/config.ts'
+import { fill, HTTP_ADDRESS, PreviewError, readConfig, type Config } from './lib/config.ts'
 import { caddyfile, ICONS, IDENTIFIER, stamp } from './lib/router.ts'
 import { parseSteps, pointsOf } from './lib/steps.ts'
 
@@ -84,11 +84,43 @@ function identifier(flags: Flags): string {
   return id
 }
 
-function configOf(flags: Flags, checkout?: string): Config {
+/** The copy of its configuration a home keeps, read by the commands given neither --config nor --checkout. */
+const SAVED = 'preview.json'
+
+interface Resolved {
+  readonly config: Config
+  readonly home: Home
+  readonly path: string
+}
+
+/** The configuration a command uses and the home it works in: --config, the checkout's, else the one an address recorded. */
+function resolve(deps: Deps, flags: Flags, checkout?: string): Resolved {
   const given = flags['config']
-  if (typeof given === 'string') return readConfig(given)
-  if (checkout === undefined) throw new PreviewError('--config is required without --checkout', 2)
-  return readConfig(join(checkout, '.claude', 'preview.json'))
+  const path = typeof given === 'string' ? given : checkout !== undefined ? join(checkout, '.claude', 'preview.json') : recorded(deps)
+  const config = readConfig(path)
+  return { config, home: homeFor(deps, config), path }
+}
+
+/** The configuration recorded by PREVIEW_HOME's address, else by the one address under the plugin's state. */
+function recorded(deps: Deps): string {
+  const forced = deps.env['PREVIEW_HOME']
+  if (forced !== undefined && forced !== '') {
+    const saved = join(homeOf(forced).run, SAVED)
+    if (!existsSync(saved)) throw new PreviewError(`PREVIEW_HOME holds no configuration yet (no publication there): pass --config <path>`, 2)
+    return saved
+  }
+  const root = stateDir('preview', deps.env)
+  const hosts = existsSync(root) ? readdirSync(root).filter(host => existsSync(join(homeOf(join(root, host)).run, SAVED))).sort() : []
+  const [only] = hosts
+  if (hosts.length === 1 && only !== undefined) return join(homeOf(join(root, only)).run, SAVED)
+  throw new PreviewError(hosts.length === 0 ? 'no address published yet: pass --config <path>' : `several addresses (${hosts.join(', ')}): pass --config <path>`, 2)
+}
+
+/** Keeps a copy of the configuration in the home, for the commands that name no checkout. */
+function remember(resolved: Resolved): void {
+  const saved = join(resolved.home.run, SAVED)
+  if (resolved.path === saved) return
+  writeAtomic(saved, readFileSync(resolved.path, 'utf8'), 0o644)
 }
 
 /** The preview's home for `config`: PREVIEW_HOME when set, else one directory per host under the plugin's state. */
@@ -114,6 +146,8 @@ function apiOf(config: Config, checkout: string): string | undefined {
   if (relay === undefined) return undefined
   const api = (relay.from === undefined ? undefined : envValue(checkout, relay.from)) ?? relay.to
   if (api === undefined) throw new PreviewError(`no API to relay: ${relay.from ?? ''} is in none of the checkout's .env files and api_relay.to is unset`)
+  // The address goes into the router's configuration: one http(s) URL, or it could add an upstream or break every reload
+  if (!HTTP_ADDRESS.test(api)) throw new PreviewError(`${relay.from ?? 'api_relay.to'} in the checkout's .env files is no http(s) address: ${JSON.stringify(api)}`)
   return api.replace(/\/+$/, '')
 }
 
@@ -123,6 +157,14 @@ function running(deps: Deps, home: Home, name: string, marker: string): number |
   const pid = Number(text?.trim())
   if (!Number.isInteger(pid) || pid <= 0) return undefined
   return deps.commandOf(pid).includes(marker) ? pid : undefined
+}
+
+/** Refuses to go on when `local` is held by a program other than this home's router: it would serve none of this home's builds. */
+async function holdsLocal(deps: Deps, config: Config, home: Home): Promise<void> {
+  if (running(deps, home, 'caddy', home.caddyfile) !== undefined) return
+  if (await deps.listening(config.local.port)) {
+    throw new PreviewError(`${config.local.address} is held by another program than the router of ${home.root}: set PREVIEW_HOME to the home of the router serving ${config.host}, or stop that program`)
+  }
 }
 
 /** Writes the router's configuration and its web files, and hands them to the router when one runs. */
@@ -144,6 +186,7 @@ async function launch(deps: Deps, home: Home, name: string, argv: readonly strin
 }
 
 async function up(deps: Deps, config: Config, home: Home): Promise<void> {
+  await holdsLocal(deps, config, home)
   mkdirSync(home.run, { recursive: true })
   await apply(deps, config, home)
   if (running(deps, home, 'caddy', home.caddyfile) === undefined) await launch(deps, home, 'caddy', ['caddy', 'run', '--config', home.caddyfile, '--adapter', 'caddyfile'])
@@ -197,10 +240,12 @@ async function publish(deps: Deps, flags: Flags): Promise<void> {
   const checkout = absolute(flags, 'checkout')
   if (!existsSync(checkout) || !statSync(checkout).isDirectory()) throw new PreviewError(`--checkout is no directory: ${checkout}`, 2)
   const stepsPath = typeof flags['steps'] === 'string' ? absolute(flags, 'steps') : undefined
-  const config = configOf(flags, checkout)
-  const home = homeFor(deps, config)
+  const resolved = resolve(deps, flags, checkout)
+  const { config, home } = resolved
   const steps = stepsPath === undefined ? undefined : parseSteps(readStepsFile(stepsPath))
   const api = apiOf(config, checkout)
+  // Before anything is written: a build no router serves would be left in the catalogue
+  await holdsLocal(deps, config, home)
   const commit = deps.git(checkout, ['rev-parse', 'HEAD'])
   const built = await build(deps, config, home, checkout, id, commit)
   const site = join(home.sites, id)
@@ -223,6 +268,7 @@ async function publish(deps: Deps, flags: Flags): Promise<void> {
     }
     return [...current.filter(other => other.id !== id), entry]
   })
+  remember(resolved)
   await up(deps, config, home)
   const entry = entries.find(other => other.id === id)
   deps.out(JSON.stringify({ id, url: urlOf(config, id), commit, points: pointsOf(entry?.steps ?? [], config.baseUrl, id) }))
@@ -239,8 +285,7 @@ async function steps(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'steps', 'config'])
   const id = identifier(flags)
   const points = parseSteps(readStepsFile(absolute(flags, 'steps')))
-  const config = configOf(flags)
-  const home = homeFor(deps, config)
+  const { home } = resolve(deps, flags)
   if (!readCatalog(home).some(entry => entry.id === id)) throw new PreviewError(`no entry ${id}`)
   changeCatalog(home, current => current.map(entry => (entry.id === id ? { ...entry, steps: points } : entry)))
 }
@@ -248,8 +293,7 @@ async function steps(deps: Deps, flags: Flags): Promise<void> {
 async function unpublish(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'config'])
   const id = identifier(flags)
-  const config = configOf(flags)
-  const home = homeFor(deps, config)
+  const { config, home } = resolve(deps, flags)
   if (readCatalog(home).some(entry => entry.id === id)) {
     changeCatalog(home, current => current.filter(entry => entry.id !== id))
     await apply(deps, config, home)
@@ -259,8 +303,7 @@ async function unpublish(deps: Deps, flags: Flags): Promise<void> {
 
 function list(deps: Deps, flags: Flags): void {
   only(flags, ['config', 'json'])
-  const config = configOf(flags)
-  const home = homeFor(deps, config)
+  const { config, home } = resolve(deps, flags)
   const entries = readCatalog(home).map(entry => ({ id: entry.id, url: urlOf(config, entry.id), commit: entry.commit, published_at: entry.published }))
   deps.out(JSON.stringify(entries))
 }
@@ -275,8 +318,7 @@ async function link(deps: Deps, flags: Flags): Promise<void> {
   const checkout = absolute(flags, 'checkout')
   const port = Number(value(flags, 'port'))
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new PreviewError('--port is a port from 1024 to 65535', 2)
-  const config = configOf(flags, checkout)
-  const home = homeFor(deps, config)
+  const { config, home } = resolve(deps, flags, checkout)
   const api = apiOf(config, checkout)
   if (api === undefined) throw new PreviewError('a link needs api_relay in the configuration')
   if (!existsSync(join(checkout, 'node_modules', '.bin', 'vite'))) throw new PreviewError(`${checkout} has no node_modules/.bin/vite: install its dependencies`)
@@ -348,8 +390,9 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
       case 'provision':
       case 'destroy': {
         only(flags, ['config'])
-        const config = configOf(flags)
-        const home = homeFor(deps, config)
+        const resolved = resolve(deps, flags)
+        const { config, home } = resolved
+        if (command === 'up' || command === 'provision') remember(resolved)
         if (command === 'up') await up(deps, config, home)
         else if (command === 'down') down(deps, home)
         else if (command === 'provision') await provision(deps.cloudflare(config, home), config)
@@ -365,13 +408,13 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
       case 'unlink': {
         only(flags, ['port', 'config'])
         const port = Number(value(flags, 'port'))
-        unlinkPort(deps, homeFor(deps, configOf(flags)), port)
+        unlinkPort(deps, resolve(deps, flags).home, port)
         deps.out(`stopped ${port}`)
         break
       }
       case 'links':
         only(flags, ['config'])
-        for (const line of links(homeFor(deps, configOf(flags)))) deps.out(line)
+        for (const line of links(resolve(deps, flags).home)) deps.out(line)
         break
       default:
         throw new PreviewError(USAGE, 2)

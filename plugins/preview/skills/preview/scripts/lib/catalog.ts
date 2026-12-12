@@ -2,7 +2,7 @@
 // and its public part in `run/public/catalog.json`, which the catalogue page and the banner read.
 import { join } from 'node:path'
 import { readText, update, writeAtomic } from '../../../../core/store.ts'
-import { PreviewError } from './config.ts'
+import { HTTP_ADDRESS, PreviewError } from './config.ts'
 import type { Point } from './steps.ts'
 
 export interface Entry {
@@ -61,7 +61,7 @@ function entry(value: unknown): Entry {
     if (!isText(raw[key])) throw new PreviewError(`a catalogue entry has no ${key}`)
   }
   if (!Array.isArray(raw['steps'])) throw new PreviewError('a catalogue entry has no steps')
-  if (raw['api'] !== undefined && !isText(raw['api'])) throw new PreviewError('a catalogue entry has an api that is no string')
+  if (raw['api'] !== undefined && !(isText(raw['api']) && HTTP_ADDRESS.test(raw['api']))) throw new PreviewError(`the catalogue entry ${String(raw['id'])} has an api that is no http(s) address`)
   return { ...(raw as unknown as Entry), steps: raw['steps'].map(point) }
 }
 
@@ -81,14 +81,15 @@ export function readCatalog(home: Home): Entry[] {
   return parseCatalog(readText(home.catalog))
 }
 
-/** Changes the catalogue under its lock, and writes its public part, sorted by id. */
+/** Changes the catalogue and writes its public part, sorted by id, both under the catalogue's lock. */
 export function changeCatalog(home: Home, change: (entries: Entry[]) => Entry[]): Entry[] {
   let result: Entry[] = []
   update(home.catalog, current => {
     result = change(parseCatalog(current)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    // Inside the lock: a public part written after it could land over a later change's
+    const visible = result.map(({ id, title, branch, commit, published, steps }) => ({ id, title, branch, commit, published, steps }))
+    writeAtomic(join(home.public, 'catalog.json'), JSON.stringify(visible), 0o644)
     return JSON.stringify(result, null, 2)
   })
-  const visible = result.map(({ id, title, branch, commit, published, steps }) => ({ id, title, branch, commit, published, steps }))
-  writeAtomic(join(home.public, 'catalog.json'), JSON.stringify(visible), 0o644)
   return result
 }

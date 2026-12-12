@@ -14,6 +14,8 @@
 #
 # The configuration is <checkout>/.claude/preview.json, or --config; its keys are in the plugin's README. The state
 # (builds, catalogue, router configuration, logs, tunnel token) lives under <config dir>/preview/<host>/, or PREVIEW_HOME.
+# Without --config or --checkout, a command reads the configuration its address's last publication kept: PREVIEW_HOME's,
+# else the one address's under <config dir>/preview/ (with none or several, exit 2).
 #
 # Exit: 0 done; 1 the work failed (a build, the router, Cloudflare, an id absent from `steps`), its reason on stderr as
 # `preview: <reason>`; 2 a wrong call.

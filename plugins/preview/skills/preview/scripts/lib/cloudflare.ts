@@ -134,22 +134,26 @@ async function engine(deps: CloudflareDeps, config: Config, command: string, arg
   return answer.stdout
 }
 
+/** The records of the address's name, every type: `dns-list` answers [] with exit 0 when there is none, so any other exit is an error. */
+async function recordsOf(deps: CloudflareDeps, config: Config, zone: string): Promise<Record<string, unknown>[]> {
+  return items(JSON.parse(await engine(deps, config, 'dns-list', { zone, name: config.host, json: true }, false)))
+}
+
 async function record(deps: CloudflareDeps, config: Config, tunnelId: string): Promise<void> {
   const zone = zoneOf(config)
   const content = `${tunnelId}.cfargotunnel.com`
-  const listed = await deps.engine({ command: 'dns-get', args: { zone, record: config.host, json: true }, account: accountOf(config) }, false)
-  // dns-get exits 2 when the name has no record
-  if (listed.code !== 0 && listed.code !== 2) throw new PreviewError(`the cloudflare engine refused dns-get (exit ${listed.code}): ${listed.stderr.trim()}`)
-  const found = listed.code === 0 ? items(JSON.parse(listed.stdout))[0] : undefined
+  let found = (await recordsOf(deps, config, zone))[0]
   if (found === undefined) {
     await engine(deps, config, 'dns-create', { zone, name: config.host, type: 'CNAME', content, proxied: true, comment: 'preview address (preview plugin)' }, true)
     deps.out(`dns: created CNAME ${config.host} -> ${content}`)
+    // dns-create prints a table: the record's id, which destroy deletes, is read back
+    found = (await recordsOf(deps, config, zone)).find(item => item['content'] === content)
   } else if (found['content'] !== content) {
     throw new PreviewError(`${config.host} already has a record (${String(found['type'])} ${String(found['content'])}): not touched`)
   } else {
     deps.out('dns: already there')
   }
-  deps.save({ zone, record: field(found ?? { id: config.host }, 'id') })
+  deps.save({ zone, record: field(found, 'id') })
 }
 
 /** Access first, the tunnel next, the DNS record last: the address never answers before Access guards it. */

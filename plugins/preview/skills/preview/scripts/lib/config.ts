@@ -60,6 +60,9 @@ function local(value: unknown): Config['local'] {
 }
 
 /** The configuration in `raw`, the text of a preview.json, or an error naming the first wrong key. */
+/** An API address the router may relay to: one http(s) URL, nothing Caddy would read as a second word or a block. */
+export const HTTP_ADDRESS = /^https?:\/\/[^\s{}"'#`\\]+$/
+
 export function parseConfig(raw: string, where: string): Config {
   let parsed: unknown
   try {
@@ -86,7 +89,7 @@ export function parseConfig(raw: string, where: string): Config {
     const from = optionalText(relay['from'], 'api_relay.from')
     const to = optionalText(relay['to'], 'api_relay.to')
     if (from === undefined && to === undefined) throw new PreviewError('api_relay names neither from nor to')
-    if (to !== undefined && !/^https?:\/\/[^\s{}]+$/.test(to)) throw new PreviewError(`api_relay.to is no http(s) address: ${to}`)
+    if (to !== undefined && !HTTP_ADDRESS.test(to)) throw new PreviewError(`api_relay.to is no http(s) address: ${to}`)
     apiRelay = { ...(from === undefined ? {} : { from }), ...(to === undefined ? {} : { to }) }
   }
   return {

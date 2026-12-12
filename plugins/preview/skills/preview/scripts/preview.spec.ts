@@ -1,5 +1,6 @@
 // preview.sh's commands on a fake build, a fake router and a fake Cloudflare: what they print, write and start.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -104,6 +105,11 @@ async function run(w: World, ...argv: string[]): Promise<number> {
   return await main(argv, depsOf(w))
 }
 
+/** A run with its own environment: no PREVIEW_HOME, the state under `env`'s configuration directory. */
+async function runWith(w: World, env: Readonly<Record<string, string>>, ...argv: string[]): Promise<number> {
+  return await main(argv, { ...depsOf(w), env })
+}
+
 const catalog = (w: World): { id: string; commit: string; steps: { title: string }[]; title: string; api?: string }[] => JSON.parse(readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8'))
 
 describe('publish, steps, unpublish, list', () => {
@@ -198,6 +204,64 @@ describe('publish, steps, unpublish, list', () => {
     assert.equal(existsSync(join(w.home, 'site', '185-A')), false)
     assert.doesNotMatch(readFileSync(join(w.home, 'run', 'Caddyfile'), 'utf8'), /185-A/)
     assert.equal(await run(w, 'unpublish', '--id', '185-A', '--config', w.config), 0)
+  })
+
+  it('after a publication, unpublish, list and steps find its configuration with no --config', async () => {
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    w.out.length = 0
+    assert.equal(await run(w, 'list', '--json'), 0, w.err.join('\n'))
+    assert.deepEqual(JSON.parse(w.out[0] ?? '').map((entry: { id: string }) => entry.id), ['185-A'])
+    assert.equal(await run(w, 'steps', '--id', '185-A', '--steps', join(w.root, 'steps.md')), 0, w.err.join('\n'))
+    assert.equal(catalog(w)[0]?.steps.length, 2)
+    assert.equal(await run(w, 'unpublish', '--id', '185-A'), 0, w.err.join('\n'))
+    assert.deepEqual(catalog(w), [])
+  })
+
+  it('with no PREVIEW_HOME, the one address under the plugin state is found; two need --config', async () => {
+    const env = { CLAUDE_CONFIG_DIR: join(w.root, 'claude') }
+    assert.equal(await runWith(w, env, 'list', '--json'), 2)
+    assert.match(w.err.at(-1) ?? '', /no address published yet/)
+    assert.equal(await runWith(w, env, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json'), 0, w.err.join('\n'))
+    w.out.length = 0
+    assert.equal(await runWith(w, env, 'list', '--json'), 0, w.err.join('\n'))
+    assert.equal(JSON.parse(w.out[0] ?? '')[0].url, 'https://preview.example.dev/?poc=185-A')
+    const other = join(w.root, 'other.json')
+    writeFileSync(other, JSON.stringify({ ...CONFIG, base_url: 'https://other.example.dev', host: 'other.example.dev', local: '127.0.0.1:8792' }))
+    assert.equal(await runWith(w, env, 'publish', '--id', '185-B', '--checkout', w.checkout, '--config', other, '--json'), 0, w.err.join('\n'))
+    assert.equal(await runWith(w, env, 'list', '--json'), 2)
+    assert.match(w.err.at(-1) ?? '', /several addresses \(other\.example\.dev, preview\.example\.dev\)/)
+  })
+
+  it('a program other than its router on local stops the publication before anything is written', async () => {
+    w.listening = true
+    assert.equal(await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json'), 1)
+    assert.match(w.err.at(-1) ?? '', /127\.0\.0\.1:8790 is held by another program than the router of .*: set PREVIEW_HOME/)
+    assert.deepEqual(w.runs, [])
+    assert.equal(existsSync(join(w.home, 'run', 'catalog.json')), false)
+    assert.equal(existsSync(join(w.home, 'site', '185-A')), false)
+    assert.deepEqual(w.started, [])
+  })
+
+  it('an API in the checkout\'s env files that is no single http(s) address fails and changes nothing served', async () => {
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    const before = readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8')
+    const router = readFileSync(join(w.home, 'run', 'Caddyfile'), 'utf8')
+    for (const value of ['http://127.0.0.1:1 http://evil.example:80', 'http://api.example.local/{', 'http://api.example.local/"x']) {
+      writeFileSync(join(w.checkout, '.env.development'), `VITE_API_BASE_URI=${value}\n`)
+      assert.equal(await run(w, 'publish', '--id', '185-B', '--checkout', w.checkout, '--json'), 1, value)
+      assert.match(w.err.at(-1) ?? '', /VITE_API_BASE_URI in the checkout's \.env files is no http\(s\) address/)
+    }
+    assert.equal(readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8'), before)
+    assert.equal(readFileSync(join(w.home, 'run', 'Caddyfile'), 'utf8'), router)
+    assert.equal(existsSync(join(w.home, 'site', '185-B')), false)
+  })
+
+  it('a catalogue entry whose api is no single http(s) address is refused', async () => {
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    const entries = catalog(w)
+    writeFileSync(join(w.home, 'run', 'catalog.json'), JSON.stringify([{ ...entries[0], api: 'http://a.example http://evil.example' }]))
+    assert.equal(await run(w, 'list', '--json'), 1)
+    assert.match(w.err.at(-1) ?? '', /the catalogue entry 185-A has an api that is no http\(s\) address/)
   })
 
   it('refuses a wrong call with exit 2', async () => {
@@ -309,9 +373,12 @@ describe('provision and destroy', () => {
   beforeEach(() => (w = world()))
   afterEach(() => rmSync(w.root, { recursive: true, force: true }))
 
-  function fake(records: unknown[], answers: Record<string, ApiAnswer> = {}): { calls: string[]; engine: string[]; state: Record<string, string> } {
+  type Request = { request: { command: string; args: Record<string, unknown>; account: string }; write: boolean }
+
+  function fake(records: Record<string, unknown>[], answers: Record<string, ApiAnswer> = {}, refusal?: { code: number; stderr: string }): { calls: string[]; engine: string[]; requests: Request[]; records: Record<string, unknown>[]; state: Record<string, string> } {
     const calls: string[] = []
     const engine: string[] = []
+    const requests: Request[] = []
     const state: Record<string, string> = {}
     w.cloudflare = {
       accountId: 'acc',
@@ -326,8 +393,13 @@ describe('provision and destroy', () => {
       },
       engine: async (request, write) => {
         engine.push(`${write ? 'write' : 'read'} ${request.command} ${JSON.stringify(request.args)} ${request.account}`)
-        if (request.command === 'dns-get') return records.length === 0 ? { code: 2, stdout: '', stderr: 'cf: no record' } : { code: 0, stdout: JSON.stringify(records), stderr: '' }
-        return { code: 0, stdout: 'created', stderr: '' }
+        requests.push({ request, write })
+        if (refusal !== undefined) return { ...refusal, stdout: '' }
+        const { command, args } = request
+        if (command === 'dns-list') return { code: 0, stdout: JSON.stringify(records), stderr: '' }
+        if (command === 'dns-create') records.push({ id: `rec-${records.length + 1}`, type: args['type'], name: args['name'], content: args['content'] })
+        if (command === 'dns-delete') records.splice(records.findIndex(item => item['id'] === args['record']), 1)
+        return { code: 0, stdout: `${command} done`, stderr: '' }
       },
       save: values => Object.assign(state, values),
       state: () => state,
@@ -335,7 +407,7 @@ describe('provision and destroy', () => {
       dropToken: () => delete state['token'],
       out: line => w.out.push(line),
     }
-    return { calls, engine, state }
+    return { calls, engine, requests, records, state }
   }
 
   it('guards the address before it answers: Access, then the tunnel, then the record through the cloudflare engine', async () => {
@@ -350,11 +422,51 @@ describe('provision and destroy', () => {
       'PUT /accounts/acc/cfd_tunnel/POST-id/configurations',
     ])
     assert.deepEqual(engine, [
-      'read dns-get {"zone":"example.dev","record":"preview.example.dev","json":true} example',
+      'read dns-list {"zone":"example.dev","name":"preview.example.dev","json":true} example',
       'write dns-create {"zone":"example.dev","name":"preview.example.dev","type":"CNAME","content":"POST-id.cfargotunnel.com","proxied":true,"comment":"preview address (preview plugin)"} example',
+      'read dns-list {"zone":"example.dev","name":"preview.example.dev","json":true} example',
     ])
     assert.equal(state['token'], 'tunnel-secret')
     assert.equal(state['audience'], 'aud-1')
+    assert.equal(state['zone'], 'example.dev')
+    assert.equal(state['record'], 'rec-1')
+  })
+
+  it('destroy deletes the record provision created', async () => {
+    const { records, engine } = fake([])
+    assert.equal(await run(w, 'provision', '--config', w.config), 0, w.err.join('\n'))
+    assert.equal(records.length, 1)
+    assert.equal(await run(w, 'destroy', '--config', w.config), 0, w.err.join('\n'))
+    assert.equal(engine.at(-1), 'write dns-delete {"zone":"example.dev","record":"rec-1"} example')
+    assert.deepEqual(records, [])
+  })
+
+  it('an engine refusal of the record lookup is no « no record »: nothing is created', async () => {
+    const { engine } = fake([], {}, { code: 2, stderr: 'cf: no zone example.dev on account example' })
+    assert.equal(await run(w, 'provision', '--config', w.config), 1)
+    assert.equal(w.err.at(-1), 'preview: the cloudflare engine refused dns-list (exit 2): cf: no zone example.dev on account example')
+    assert.equal(engine.some(line => line.includes('dns-create')), false)
+  })
+
+  const ENGINE = join(import.meta.dirname, '..', '..', '..', '..', 'cloudflare', 'engine')
+  it('every request to the cloudflare engine passes its own stdin parser, reads to cf.py and writes to cf-write.py', { skip: existsSync(join(ENGINE, 'cf.py')) ? false : 'the cloudflare plugin is not beside this one' }, async () => {
+    const { requests } = fake([])
+    assert.equal(await run(w, 'provision', '--config', w.config), 0, w.err.join('\n'))
+    assert.equal(await run(w, 'destroy', '--config', w.config), 0, w.err.join('\n'))
+    const check = [
+      'import json, sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'import cf',
+      'from cflib import stdinjson',
+      'parser = cf.build_parser()',
+      'out = []',
+      'for item in json.load(sys.stdin):',
+      '    args = parser.parse_args(stdinjson.build_argv(parser, item["request"]))',
+      '    out.append([args.command, cf.is_read(parser, args.command) != item["write"]])',
+      'print(json.dumps(out))',
+    ].join('\n')
+    const answer = JSON.parse(execFileSync('python3', ['-I', '-c', check, ENGINE], { input: JSON.stringify(requests), encoding: 'utf8' }))
+    assert.deepEqual(answer, [['dns-list', true], ['dns-create', true], ['dns-list', true], ['dns-delete', true]])
   })
 
   it('leaves a record of another target untouched', async () => {
