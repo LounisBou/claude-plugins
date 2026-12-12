@@ -1790,7 +1790,7 @@ test('the stamp, a fixed name of the data root, is renamed into place: a link pl
   expect(fx.stamp.atRun).toMatch(/^\d{10}\n$/)
 })
 
-test('a due sweep logs what it pushed and the reason a checkout stays when first written, never its kept lines', async () => {
+test('a due sweep logs what it pushed and the reason a checkout stays when first written, never a checkout's kept lines (a scratchpad's are logged)', async () => {
   const { handlers } = mounted()
   const fx = fakeDollar({
     stampMtimeMs: OLD_STAMP,
