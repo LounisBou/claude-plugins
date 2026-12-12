@@ -667,8 +667,8 @@ DRYNOW="$WORK/spawn-dry-run.now"
 bash "$ROOT/tests/fixtures/spawn-dry-run.sh" > "$DRYNOW" 2>&1
 check "the dry run of every spawn form is byte-identical to the recorded one" "same" \
   "$(cmp -s "$DRYGOLD" "$DRYNOW" && echo same || diff "$DRYGOLD" "$DRYNOW" | head -5)"
-# A worker's launch carries a compaction window (the operator's answer of 2026-12-12T09:39:15Z);
-# an orchestrator, an auditor and the coordinator compact where his settings say. No line of
+# A `Work:` launch carries a compaction window (the operator's answer of 2026-12-12T09:39:15Z);
+# a review, an orchestrator, an auditor and the coordinator compact where his settings say. No line of
 # the recorded dry run, nor of this run's, that names one of those carries the host's key, and
 # one script alone writes it. The name is split here so this line is not its own finding.
 COMPACT_KEY="AUTO_COMPACT""_WINDOW"

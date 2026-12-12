@@ -41,10 +41,11 @@ describe('a spawn prepared from its line', () => {
     assert.equal(o['start_brief'], '')
   })
 
-  it('gives a worker a 300000 compaction window when the line gives none, and no other role one', async () => {
+  it('gives a `Work:` agent a 300000 compaction window when the line gives none, a review and every other role none', async () => {
     const window = async (title: string, ...words: string[]) =>
       (await prepareSpawn(spawnOf('--title', title, '--prompt', 'p', ...words), deps()))['compact_window']
-    assert.deepEqual([await window('Work: a'), await window('Agent : a'), await window('Review: a')], [300_000, 300_000, 300_000])
+    assert.deepEqual([await window('Work: a'), await window('Agent : a')], [300_000, 300_000])
+    assert.equal(await window('Review: a'), 0)
     assert.equal(await window('Work: a', '--compact-window', '150000'), 150_000)
     assert.deepEqual([await window('Orch: a', '--successor'), await window('Audit: a', '--auditor'), await window('Coord: a', '--coordinator-successor')], [0, 0, 0])
   })
