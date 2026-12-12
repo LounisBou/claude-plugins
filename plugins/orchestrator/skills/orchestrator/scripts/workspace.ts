@@ -316,7 +316,7 @@ async function readCwds(ctx: Context): Promise<readonly string[] | null> {
 async function readOpen(ctx: Context): Promise<readonly string[] | null> {
   if (ctx.opens !== undefined) return ctx.opens
   const signals = [AbortSignal.timeout(LSOF_MS), ...(ctx.signal === undefined ? [] : [ctx.signal])]
-  const opens = parseCwds(await ctx.deps.run(['lsof', '-Fn'], { signal: AbortSignal.any(signals) }))
+  const opens = parseCwds(await ctx.deps.run(['lsof', '-nP', '-Fn'], { signal: AbortSignal.any(signals) }))
   ctx.opens = opens
   return opens
 }

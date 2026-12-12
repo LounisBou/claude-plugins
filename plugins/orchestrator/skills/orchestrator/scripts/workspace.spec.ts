@@ -2388,7 +2388,7 @@ test('sweep: a trial sandbox no process holds and nothing wrote in for 24 h goes
   assert.ok(!existsSync(old), r.out + r.err)
   assert.ok(r.out.includes(`deleted ${old}\n`), r.out)
   for (const stays of [other, busy, inside, repoed, fresh]) assert.ok(existsSync(stays), `${stays}\n${r.out}${r.err}`)
-  assert.deepEqual(asked.filter(a => a === '-Fn'), ['-Fn'], 'one table of open files for the whole sweep')
+  assert.deepEqual(asked.filter(a => a === '-nP -Fn'), ['-nP -Fn'], 'one table of open files for the whole sweep, no host or port name resolved')
   assert.ok(readFileSync(join(dir, 'state', 'sweep.log'), 'utf8').includes(`removing ${old}\n`))
   // A table that cannot be read keeps every sandbox.
   w.cwds = { status: 1, stdout: '', stderr: '' }
