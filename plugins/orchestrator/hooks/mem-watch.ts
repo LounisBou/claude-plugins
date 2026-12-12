@@ -13,7 +13,8 @@
 // more in the minute, whose parent is 1, with no session's record on it, and whose working directory is a session's
 // or below one, is sent TERM, then KILL when it still lives five seconds later. The log, the line and the push say it.
 // So is a steady one (seen 2026-12-10: three vite servers left by their sessions held 2.5 GiB of a 7.4 GiB swap floor
-// for days): an orphan of a session directory of 256 MiB or more, alive for 30 minutes or more, however little it grew.
+// for days): an orphan of a session directory of 256 MiB or more, alive for 30 minutes or more, however little it grew,
+// or such a server under the runner a session left at ppid 1 (`yarn dev`).
 // The reading, the refusal and the ending, pure but for the probe they are given; the module's tick is mem-watch-tick.ts.
 import { hostRecordOf } from './session-name.ts'
 
@@ -129,20 +130,25 @@ export async function readProcs(probe: Probe): Promise<Proc[]> {
   return ps?.code === 0 ? procsOf(ps.stdout, top?.code === 0 ? top.stdout : '') : []
 }
 
-/** Who started the process: the session of its nearest host ancestor, else the directory it runs in. */
-async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<{ session: string | null; dir: string | null; orphan: boolean }> {
+const cwdOf = async (pid: number, probe: Probe): Promise<string | null> =>
+  (await probe.run(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn']).catch(() => null))?.stdout.split('\n').find(line => line.startsWith('n'))?.slice(1) ?? null
+
+/*
+ * Who started the process: the session of its nearest host ancestor, else the directory it runs in. `atOne`: the process,
+ * or the runner that holds it, has a parent of 1.
+ */
+async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe, atOne = proc.ppid === 1): Promise<{ session: string | null; dir: string | null; orphan: boolean }> {
   let hosted = false
   for (let at: Proc | undefined = proc, hops = 0; at !== undefined && at.pid > 1 && hops < 40; at = byPid.get(at.ppid), hops++) {
     const record = hostRecordOf((await probe.read(`${probe.config}/sessions/${at.pid}.json`)) ?? '')
     hosted ||= record !== null
     if (record?.name) return { session: record.name, dir: null, orphan: false }
   }
-  const cwd = (await probe.run(['lsof', '-a', '-p', String(proc.pid), '-d', 'cwd', '-Fn']).catch(() => null))?.stdout.split('\n').find(line => line.startsWith('n'))?.slice(1)
-  return { session: null, dir: cwd ?? null, orphan: proc.ppid === 1 && !hosted }
+  return { session: null, dir: await cwdOf(proc.pid, probe), orphan: atOne && !hosted }
 }
 
-const namedOf = (proc: Proc, grew: number, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<Culprit> =>
-  ownerOf(proc, byPid, probe).then(owner => ({ pid: proc.pid, exe: proc.exe, kb: proc.kb, grew, secs: proc.secs, ...owner }))
+const namedOf = (proc: Proc, grew: number, byPid: ReadonlyMap<number, Proc>, probe: Probe, atOne?: boolean): Promise<Culprit> =>
+  ownerOf(proc, byPid, probe, atOne).then(owner => ({ pid: proc.pid, exe: proc.exe, kb: proc.kb, grew, secs: proc.secs, ...owner }))
 
 /** The five biggest processes, and the three grown most since `before` (pid to KiB, 256 MiB or more), each named. */
 export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<number, number> | null, probe: Probe): Promise<{ biggest: Culprit[]; growing: Culprit[] }> {
@@ -158,15 +164,36 @@ export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<num
 export const STEADY_SECS = 30 * 60
 export const STEADY_KIB = 256 * 1024
 
+/* The executables of a package script's runner: yarn and npm show `node`, the shell their script goes through `sh` or `bash`. */
+const RUNNERS = new Set(['node', 'sh', 'bash'])
+
 /*
- * The orphans that hold memory without growing: a parent of 1, `STEADY_KIB` or more, alive `STEADY_SECS` or more, and
- * not among `growing`, each named. The size is the footprint where top names it, a server paged out holding its memory
- * in the compressor and the swap, not resident (a vite server read 755 MiB there and 6 MiB resident).
+ * Whether only runners in the process's own directory stand between it and ppid 1: `yarn dev` left by its session stays
+ * at 1, small, and the server it runs holds the memory (seen 2026-12-12: yarn at 1, its vite child 0.8 GiB for 11 h). A
+ * terminal, a multiplexer or an app above it is no runner.
+ */
+async function underOrphanRunner(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<boolean> {
+  const runners: Proc[] = []
+  for (let at = byPid.get(proc.ppid); at !== undefined && RUNNERS.has(at.exe) && runners.length < 40; at = byPid.get(at.ppid)) {
+    runners.push(at)
+    if (at.ppid !== 1) continue
+    const dir = await cwdOf(proc.pid, probe)
+    return dir !== null && (await Promise.all(runners.map(one => cwdOf(one.pid, probe)))).every(other => other === dir)
+  }
+  return false
+}
+
+/*
+ * The orphans that hold memory without growing: a parent of 1 or an orphaned runner's (`underOrphanRunner`),
+ * `STEADY_KIB` or more, alive `STEADY_SECS` or more, and not among `growing`, each named. The size is the footprint where
+ * top names it, a server paged out holding its memory in the compressor and the swap, not resident (a vite server read
+ * 755 MiB there and 6 MiB resident).
  */
 export async function steadyOf(procs: readonly Proc[], growing: readonly Culprit[], probe: Probe): Promise<Culprit[]> {
   const byPid = new Map(procs.map(proc => [proc.pid, proc]))
-  const steady = procs.filter(proc => proc.ppid === 1 && proc.pid > 1 && proc.kb >= STEADY_KIB && proc.secs >= STEADY_SECS && !growing.some(one => one.pid === proc.pid))
-  return Promise.all(steady.map(proc => namedOf(proc, 0, byPid, probe)))
+  const held = procs.filter(proc => proc.pid > 1 && proc.kb >= STEADY_KIB && proc.secs >= STEADY_SECS && !growing.some(one => one.pid === proc.pid))
+  const steady = await Promise.all(held.map(async proc => (proc.ppid === 1 || await underOrphanRunner(proc, byPid, probe) ? namedOf(proc, 0, byPid, probe, true) : null)))
+  return steady.filter(one => one !== null)
 }
 
 /*
