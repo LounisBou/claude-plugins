@@ -498,18 +498,36 @@ def _draft_failed(owner, name, sha, check_runs, failed, paths):
         if text is None:
             return False
         for check in names:
-            job, _, called_job = check.partition(" / ")
-            block = _job_block(text, job)
-            if block is None:
-                return False
-            if _DRAFT_READ.search(block):
-                continue
-            called = _CALLED_WORKFLOW.search(block)
-            callee = _workflow_text(owner, name, called.group(1), sha, texts) if called and called_job else None
-            callee_block = _job_block(callee, called_job) if callee else None
-            if not callee_block or not _DRAFT_READ.search(callee_block):
+            if not _reads_draft(owner, name, sha, text, check, texts):
                 return False
     return True
+
+
+def _reads_draft(owner, name, sha, text, check, texts):
+    """Whether the job of a check, in its workflow's text, reads the draft state, or the job of the reusable workflow it calls does."""
+    job, _, called_job = check.partition(" / ")
+    block = _job_block(text, job)
+    if block is None:
+        return False
+    if _DRAFT_READ.search(block):
+        return True
+    called = _CALLED_WORKFLOW.search(block)
+    callee = _workflow_text(owner, name, called.group(1), sha, texts) if called and called_job else None
+    callee_block = _job_block(callee, called_job) if callee else None
+    return bool(callee_block and _DRAFT_READ.search(callee_block))
+
+
+def _draft_skipped(owner, name, sha, check_runs, paths):
+    """Whether a check skipped at a draft's head is a job that reads the draft state: its workflow holds CI back on a
+    draft. One such job is enough, as those that need it are skipped without reading anything."""
+    texts = {}
+    for run in check_runs:
+        if run.get("conclusion") == "skipped":
+            path = (paths or {}).get(str((run.get("check_suite") or {}).get("id")))
+            text = _workflow_text(owner, name, path, sha, texts) if path else None
+            if text is not None and _reads_draft(owner, name, sha, text, run.get("name") or "", texts):
+                return True
+    return False
 
 
 def _gate_ci(owner, name, pull, sha, statuses, runs, reads=None):
@@ -526,6 +544,9 @@ def _gate_ci(owner, name, pull, sha, statuses, runs, reads=None):
     # A draft whose only failures are the draft state's own (a job that fails on a draft): said only then, so the other answers are as they were.
     if pull.get("draft") and ci["result"] == "FAILURE" and _draft_failed(owner, name, sha, runs, ci["failed"], paths):
         ci["draft_failed"] = True
+    # CI held by checks skipped as a draft: another check of the head may have passed (an always() job), which alone would read as CI run.
+    if pull.get("draft") and ci["result"] == "PENDING" and ci["skipped"] and not (ci["running"] or ci["unverified"]) and _draft_skipped(owner, name, sha, runs, paths):
+        ci["draft_skipped"] = True
     return ci
 
 

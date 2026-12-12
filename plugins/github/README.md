@@ -251,8 +251,8 @@ green after the last record is followed by the next read of the gate; the
 orchestrator makes one when its CI watch says green, the call printed on its
 green line.
 
-A draft that misses only its CI, which the draft state keeps from passing (no check ran, or every failed
-check is one its workflow fails on a draft: `ci.draft_failed`), leaves draft by itself at the gate's next
+A draft that misses only its CI, which the draft state keeps from passing (no check ran, or its workflow
+skips or fails it on a draft: `ci.draft_skipped`, `ci.draft_failed`), leaves draft by itself at the gate's next
 read, still `Not Ready`; a CI that runs, or fails for its own reason, leaves it a draft. The gate never puts
 a pull request back to draft: once out of draft, for its CI or by the operator, it stays out, and
 `Ready` lands on it as it stands. That undraft runs in every repository, with one transcript line:
