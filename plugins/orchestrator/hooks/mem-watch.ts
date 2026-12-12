@@ -164,16 +164,22 @@ export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<num
 export const STEADY_SECS = 30 * 60
 export const STEADY_KIB = 256 * 1024
 
+/* yarn or npm, as a command line shows them: the script node runs, or the title npm writes over it. */
+const LAUNCHER = /^(?:(?:\S*\/)?node(?: -\S+)* )?(?:\S*\/)?(?:yarn|npm)(?:-cli)?(?:\.c?js)?(?:\s|$)/
+
 /*
- * Whether only package runners (`node`: yarn and npm) in the process's own directory stand between it and ppid 1:
- * `yarn dev` left by its session stays at 1, small, and the server it runs holds the memory (seen 2026-12-12: yarn at 1,
- * its vite child 0.8 GiB for 11 h). A terminal, a multiplexer or a service's shell (`mysqld_safe`) above it is no runner.
+ * Whether only `node` processes in the process's own directory stand between it and ppid 1, the one at 1 being yarn or
+ * npm: `yarn dev` left by its session stays at 1, small, and the server it runs holds the memory (seen 2026-12-12: yarn
+ * at 1, its vite child 0.8 GiB for 11 h). Any other program at 1 keeps what it runs: another node one (`tsx`, `pm2`), a
+ * terminal, a multiplexer, a service's shell (`mysqld_safe`). The arguments are read of that one process, and never said.
  */
 async function underOrphanRunner(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Probe): Promise<boolean> {
   const runners: Proc[] = []
   for (let at = byPid.get(proc.ppid); at !== undefined && at.exe === 'node' && runners.length < 40; at = byPid.get(at.ppid)) {
     runners.push(at)
     if (at.ppid !== 1) continue
+    const command = await probe.run(['ps', '-ww', '-o', 'command=', '-p', String(at.pid)]).catch(() => null)
+    if (!LAUNCHER.test(command?.stdout ?? '')) return false
     const dir = await cwdOf(proc.pid, probe)
     return dir !== null && (await Promise.all(runners.map(one => cwdOf(one.pid, probe)))).every(other => other === dir)
   }

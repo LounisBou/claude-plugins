@@ -11,8 +11,8 @@ const NOW = Date.parse('2026-12-03T15:00:00Z')
 
 // A listed process: its size, its age in seconds (ten minutes when absent), its directory (unread when absent), and
 // what it does of a signal: `gone` is listed but ended before any signal reaches it, `deaf` outlives TERM, or KILL too.
-// Its executable is `node` when absent.
-type Listed = { pid: number; ppid: number; mib: number; secs?: number; cwd?: string; exe?: string; gone?: boolean; deaf?: 'TERM' | 'KILL' }
+// Its executable is `node` when absent; `args` is its command line, read of one process at a time.
+type Listed = { pid: number; ppid: number; mib: number; secs?: number; cwd?: string; exe?: string; args?: string; gone?: boolean; deaf?: 'TERM' | 'KILL' }
 
 // An age as `etime` writes it: « [[dd-]hh:]mm:ss ».
 const etimeOf = (secs: number): string => {
@@ -80,6 +80,7 @@ function world() {
           return ok()
         }
         if (table.procs !== null) {
+          if (argv[0] === 'ps' && argv.includes('-p')) return ok(`${table.procs.find(one => String(one.pid) === argv.at(-1))?.args ?? 'node'}\n`)
           if (argv[0] === 'ps') return ok(table.procs.map(one => `${one.pid} ${one.ppid} ${one.mib * 1024} ${etimeOf(one.secs ?? 600)} ${one.exe ?? 'node'}\n`).join(''))
           if (argv[0] === 'top') return ok(`PID    MEM\n${table.procs.map(one => `${one.pid}  ${one.mib}M\n`).join('')}`)
           const cwd = argv[0] === 'lsof' ? table.procs.find(one => String(one.pid) === argv[3])?.cwd : undefined
@@ -525,7 +526,7 @@ test('a steady orphan a live session works over is never signalled: a server it 
 
 // Measured 2026-12-12: `yarn dev` left at ppid 1 (under 256 MiB), its vite child holding 0.8 GiB for 11 hours.
 test('a steady server under an orphaned `yarn dev` is ended; one a live session works over, or whose parent is no runner of it, is kept', async () => {
-  const yarn: Listed = { pid: 60, ppid: 1, mib: 47, secs: 11 * HOURS, cwd: '/h/dev/app' }
+  const yarn: Listed = { pid: 60, ppid: 1, mib: 47, secs: 11 * HOURS, cwd: '/h/dev/app', args: 'node /h/.nvm/versions/node/v22/bin/yarn dev --port 5183' }
   const vite: Listed = { pid: 61, ppid: 60, mib: 760, secs: 11 * HOURS, cwd: '/h/dev/app' }
   const { table, logs } = await steadyAt([HOST, yarn, vite])
   expect(table.signals).toEqual(['TERM 61', '0 61'])
@@ -539,6 +540,16 @@ test('a steady server under an orphaned `yarn dev` is ended; one a live session 
   for (const parent of [{ ...yarn, exe: 'tmux' }, { ...yarn, exe: 'bash' }, { ...yarn, cwd: '/' }]) {
     expect((await steadyAt([HOST, parent, vite])).table.signals).toEqual([])
   }
+})
+
+test('a server under a node program at ppid 1 that is neither yarn nor npm (a simulator run by tsx) is not named; one under npm is', async () => {
+  const server: Listed = { pid: 61, ppid: 60, mib: 760, secs: 11 * HOURS, cwd: '/h/dev/app' }
+  const top = { pid: 60, ppid: 1, mib: 47, secs: 11 * HOURS, cwd: '/h/dev/app' }
+  const tsx = await steadyAt([HOST, { ...top, args: '/h/bin/node /h/dev/app/node_modules/tsx/dist/cli.mjs src/simulator/main.ts --port 7777' }, server])
+  expect(tsx.table.signals).toEqual([])
+  expect(tsx.logs.some(line => line.includes(STEADY))).toBe(false)
+  // npm writes its command over its own title.
+  expect((await steadyAt([HOST, { ...top, args: 'npm run dev' }, server])).table.signals).toEqual(['TERM 61', '0 61'])
 })
 
 test('no steady orphan is signalled when the session records cannot be listed; a growing one still is', async () => {
