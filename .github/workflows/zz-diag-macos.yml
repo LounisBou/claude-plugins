@@ -1,0 +1,46 @@
+name: diag-macos (temporary)
+on:
+  push:
+    branches: [fix/macos-view-tests]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: brew install tmux jq
+      - name: how long a 50 ms sleep lasts here
+        run: |
+          sw_vers; tmux -V; sysctl -n hw.ncpu
+          python3 -c 'import time
+          d=[]
+          for _ in range(200):
+              t=time.monotonic(); time.sleep(0.05); d.append(time.monotonic()-t)
+          d.sort(); print("sleep(0.05): median %.3f p90 %.3f max %.3f, over 0.15: %d/200" % (d[100], d[180], d[-1], sum(x>0.15 for x in d)))'
+      - name: the voice test, its output shown
+        if: always()
+        env:
+          LC_CTYPE: en_US.UTF-8
+        run: python3 plugins/orchestrator/tests/voice_view_test.py "$PWD/plugins/orchestrator"
+      - name: the gesture section alone, each report's write timed
+        if: always()
+        env:
+          LC_ALL: en_US.UTF-8
+        run: |
+          R=$PWD/plugins/orchestrator; F=$R/tests/run-tests.sh
+          { sed -n '1,188p' $F | sed "s|^ROOT=\$(cd .*|ROOT='$R'|"; echo 'py=$(command -v python3)'
+            sed -n '12067p;12259,12658p' $F; echo 'echo "$pass passed, $fail failed"'; } > "$RUNNER_TEMP/gesture.sh"
+          sed -i '' "s|^    time.sleep(0.05)\$|    t = time.monotonic(); time.sleep(0.05); open('$RUNNER_TEMP/gaps', 'a').write('%.3f %s\\\\n' % (time.monotonic() - t, line[:-1].decode('latin1')))|" "$RUNNER_TEMP/gesture.sh"
+          for run in 1 2 3; do
+            : > "$RUNNER_TEMP/gaps"
+            echo "== run $run"; bash "$RUNNER_TEMP/gesture.sh" 2>&1 | grep -v '  ok '
+            awk '{n++; if ($1>0.1) a++; if ($1>0.25) b++; if ($1>m) m=$1} END {print "reports "n", slept over 0.1 s: "a+0", over 0.25 s: "b+0", max "m}' "$RUNNER_TEMP/gaps"
+          done
