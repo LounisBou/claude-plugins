@@ -18,7 +18,7 @@ test('a Remote Control the host gave up on is reconnected, a disconnect it did n
   const ran: string[] = []
   const said: string[] = []
   const $ = hostOf({
-    env: { get: async name => (name === 'HOME' ? '/home/u' : undefined) },
+    env: { get: async name => (name === 'CLAUDE_CONFIG_DIR' ? '/cfg' : undefined) },
     session: { id: async () => 'sid' },
     fs: {
       list: async path => [path.endsWith('/sessions')
