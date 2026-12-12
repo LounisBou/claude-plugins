@@ -582,6 +582,7 @@ test('a turn end with a to-do of its own whose wait date is ahead is let through
   }) + '\n'
   const ahead = fakeDollar({ launchName: 'Orch: belt', todos: dated(Date.now() + 3_600_000) })
   expect((await endTurn(mounted().handlers, ahead.dollar)).block).toBeUndefined()
+  expect(ahead.written.some(line => line.includes('stop gate: passes on to-do 1 dated '))).toBe(true)
   const passed = fakeDollar({ launchName: 'Orch: belt', todos: dated(Date.now() - 7_200_000) })
   expect((await endTurn(mounted().handlers, passed.dollar)).block).toBe(NOTHING_WAKES)
 })

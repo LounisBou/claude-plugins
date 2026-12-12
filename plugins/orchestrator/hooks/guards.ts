@@ -51,7 +51,7 @@ import { fileWanted } from './pr-file.ts'
 import { ownHeldKey, ownMissing, ownMissingBlock } from './own-readiness.ts'
 import { redBlock } from './red-tests.ts'
 import { readTodos } from './todo.ts'
-import { wakesLater } from './todo-format.ts'
+import { laterTodo } from './todo-format.ts'
 
 // The nouns the guards hold.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'prompt' | 'session' | 'tool' | 'clock' | 'ui' | 'settings'>
@@ -675,7 +675,11 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // With no owner, a chain that has entries says nothing of which of them runs.
       const waits = resting && agents.some(agent => agent.onCommand) ? await quietly($, () => agentWaits($), until, new Map()) : new Map<string, AgentWait>()
       // A to-do of its own with a wait date ahead wakes it at that date (todo.ts).
-      const later = async () => wakesLater(await readTodos($, name), Date.now())
+      const later = async () => {
+        const wakes = laterTodo(await readTodos($, name), Date.now())
+        if (wakes !== undefined) await logLine($, 'guards', `stop gate: passes on to-do ${wakes.id} dated ${wakes.at}`)
+        return wakes !== undefined
+      }
       if (resting && (owner !== '' || entries.length === 0) && !agents.some(agent => willWake(agent, waits))
         && !(await quietly($, later, until, false))) {
         // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
