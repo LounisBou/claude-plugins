@@ -42,8 +42,8 @@
 // work it stays and its orchestrator is told (`tell` on stderr, then `told` once delivered). A
 // checkout of a source named '.claude', or adopted by the sweep, goes only once untouched 48 h. A scratchpad
 // (`<host tmp>/s/<name>`) no live session names, untouched 6 h, goes unless a process works in it or has a file
-// open in it, or it holds a repository outside the dependencies (yarn-cache/v6/.tmp, vendor, node_modules) that is
-// dirty, stashed or has a commit on no ssh or https remote (a local path is none): each is read by git, hardened,
+// open in it, or, under 24 h untouched, it holds a repository outside the dependencies (yarn-cache/v6/.tmp, vendor, node_modules) that
+// is dirty, stashed or has a commit on no ssh or https remote (a local path is none): each is read by git, hardened,
 // one repository at a time, and a scratchpad of many keeps its progress in `sweep.repos`. An agent's docker image no container uses,
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
 // it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER). A trial sandbox, `/private/tmp/orchestrator-XXXXXX` as
@@ -114,7 +114,7 @@ import { readText, update, writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
 import type { FactsRun } from '../../../hooks/relay.ts'
 import { inPullHead, PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
-import { AGENT_IMAGE, configDirs, devArea, IDLE_MS, isDependency, liveScratch, readRepoConfig, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched, WORKTREE_IDLE_MS } from './lib/leftovers.ts'
+import { AGENT_IMAGE, configDirs, devArea, IDLE_MS, isDependency, liveScratch, readRepoConfig, SCRATCH_HELD_MS, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched, WORKTREE_IDLE_MS } from './lib/leftovers.ts'
 import { isEntry, openLog, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
@@ -1984,7 +1984,8 @@ async function repoHold(ctx: Context, repo: string): Promise<string> {
 /**
  * A session's scratchpad goes when nothing was written in it for 6 h, no live process has a file
  * open in it, and every repository in it outside the dependencies is clean, without a stash, and
- * has every commit of its refs and worktrees on an ssh or https remote. The repositories are read
+ * has every commit of its refs and worktrees on an ssh or https remote; untouched SCRATCH_HELD_MS,
+ * it goes whatever they hold. The repositories are read
  * one at a time; those found clean are written in `sweep.repos`, so that a scratchpad of hundreds
  * goes on at the next stop where the deadline cut it, as long as nothing in it was written since.
  */
@@ -2002,8 +2003,9 @@ async function sweepScratch(s: Sweep, dir: string): Promise<boolean | 'progress'
   const held = await openHold(ctx, realOf(dir))
   const own = repos.filter(r => !isDependency(relative(dir, r))).sort()
   const clean = new Set(earlier?.done ?? [])
+  const expired = own.length > 0 && untouched(dir, ctx.deps.now() - SCRATCH_HELD_MS) !== null
   let reason = held
-  if (reason === '' && own.length > 0) {
+  if (reason === '' && own.length > 0 && !expired) {
     const file = join(s.state, REPOS_FILE)
     let marked = 0
     if (!s.dry && earlier === undefined) {
@@ -2045,7 +2047,8 @@ async function sweepScratch(s: Sweep, dir: string): Promise<boolean | 'progress'
   if (reason !== '') {
     keep(ctx, dir, own.length > 0 && held === '' ? `it holds a git repository: ${reason}` : reason)
   } else if (s.dry) {
-    out(ctx, `would delete ${dir}: no live session, untouched 6 h${own.length > 0 ? `, its ${own.length} repositories clean and on an ssh or https remote` : ''}`)
+    const why = own.length > 0 ? `, its ${own.length} repositories clean and on an ssh or https remote` : ''
+    out(ctx, `would delete ${dir}: no live session, untouched ${expired ? '24 h, whatever its repositories hold' : `6 h${why}`}`)
   } else {
     await trashRemove(ctx, dir, hostTrash(ctx))
     if (present(dir)) keep(ctx, dir, 'it could not be removed')

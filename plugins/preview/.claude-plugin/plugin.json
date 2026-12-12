@@ -1,0 +1,14 @@
+{
+  "name": "preview",
+  "description": "One fixed address for every PoC and pull request of a project with a mobile interface: each build published under its id behind Cloudflare Access, a catalogue of them with their test steps, and a banner that reloads a page left on an older build.",
+  "version": "0.1.0",
+  "dependencies": [{"name": "cloudflare", "marketplace": "lounisbou", "version": ">=0.5.7"}],
+  "author": {
+    "name": "Lounis Bou",
+    "email": "lounis.bou@gmail.com"
+  },
+  "homepage": "https://github.com/LounisBou/claude-plugins",
+  "repository": "https://github.com/LounisBou/claude-plugins",
+  "license": "MIT",
+  "keywords": ["preview", "poc", "mobile", "cloudflare", "caddy"]
+}

@@ -1,5 +1,5 @@
 {
-  "$comment": "Where each plugin's suite blocks the build. A platform is added the day the suite is green there, and never removed (docs/conventions.md, « Ratchets »). \"shards\": a suite run on Linux in that many parts, side by side, each reading its number as SUITE_SHARD.",
+  "$comment": "Where each plugin's suite blocks the build. A platform is added the day the suite is green there, and never removed (docs/conventions.md, \u00ab Ratchets \u00bb). \"shards\": a suite run on Linux in that many parts, side by side, each reading its number as SUITE_SHARD.",
   "shards": {
     "orchestrator": 4
   },
@@ -41,6 +41,10 @@
       "macos-latest"
     ],
     "pr-review": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "preview": [
       "ubuntu-latest",
       "macos-latest"
     ],
