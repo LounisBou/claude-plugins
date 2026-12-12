@@ -7,14 +7,13 @@ A thin adapter around Playwright, run by `poc.sh publish` only: what a page mean
 `problemsOf`. Exit 0 with the list, 3 when Playwright cannot start (the reason on stderr).
 """
 
-import json
-import sys
-
-WAIT_MS = 30000
-SETTLE_MS = 1500
-
 
 def main():  # pragma: no cover - needs a browser; the decisions are poc.ts's, tested there
+    import json
+    import sys
+
+    wait_ms = 30000
+    settle_ms = 1500
     request = json.load(sys.stdin)
     try:
         from playwright.sync_api import sync_playwright
@@ -38,8 +37,8 @@ def main():  # pragma: no cover - needs a browser; the decisions are poc.ts's, t
             page.on("pageerror", lambda error: errors.append(str(error)))
             fact = {"key": page_request["key"], "width": page_request["width"], "capture": page_request["capture"]}
             try:
-                response = page.goto(page_request["url"], wait_until="networkidle", timeout=WAIT_MS)
-                page.wait_for_timeout(SETTLE_MS)
+                response = page.goto(page_request["url"], wait_until="networkidle", timeout=wait_ms)
+                page.wait_for_timeout(settle_ms)
                 fact["status"] = response.status if response is not None else None
                 fact["text"] = page.evaluate("() => (document.body ? document.body.innerText.trim().length : 0)")
                 fact["media"] = page.evaluate("() => document.querySelectorAll('img, svg, canvas, video').length")
@@ -56,4 +55,4 @@ def main():  # pragma: no cover - needs a browser; the decisions are poc.ts's, t
 
 
 if __name__ == "__main__":  # pragma: no cover
-    sys.exit(main())
+    raise SystemExit(main())
