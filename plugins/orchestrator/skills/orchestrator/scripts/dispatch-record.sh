@@ -10,7 +10,7 @@
 #   dispatch-record.sh audit   <record> <id> --head <sha> --images <n> [--defect "<text>"]...
 #   dispatch-record.sh ready   <record> <id> --head <sha>
 #   dispatch-record.sh close   <record> <id> --verdict <text> [--from <owner/name>#<n>|none]
-#   dispatch-record.sh defer   <record> <id> --ruling "<his words, dated>"   (the operator deferred this open row; its blocker is first its revisit date, `until <ISO UTC time>`)
+#   dispatch-record.sh defer   <record> <id> --ruling "<his words, dated>"   (the operator deferred this open row; its blocker is first its revisit date, `until <ISO UTC time> — <reason>`)
 #   dispatch-record.sh undefer <record> <id>
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> — <reason> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
@@ -47,10 +47,10 @@
 # row later is written by `agent`; a session that ends frees its row with no write, but one the module closes
 # done at the merge of its pull request has its name removed from the other open rows that held it.
 #
-# A blocker that waits on a moment is `until <ISO UTC time>` (`until 2026-11-15T11:00:00Z`, to the
-# second, `Z` only): it falls once that time has passed, read on the clock by the takeover and by
-# the « Sujets prêts sans worker » line. It is written with its reason, `until <time> — <reason>`, at `open`
-# and `blocker` (the row's `why`, which the takeover prints beside the date); a reason that names a measure,
+# A blocker that waits on a moment is `until <ISO UTC time> — <reason>` (`until 2026-11-15T11:00:00Z — the
+# change window`, the time to the second, `Z` only): it falls once that time has passed, read on the clock by
+# the takeover and by the « Sujets prêts sans worker » line. The reason is required at `open` and `blocker`
+# (the row's `why`, which the takeover prints beside the date); a reason that names a measure,
 # a figure or a question id is refused toward `measure`, but on a deferred row or a defect row with no
 # agent, which take none. A blocker that waits on a measure is `measure <what>`
 # (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row. A
@@ -58,7 +58,7 @@
 # gets an agent, whose first phase is the measure, or a date, `until`, when the machine is too loaded to
 # launch it or the measure is one in service. A row parked before keeps its blocker; the module names it
 # at each turn end (« Défauts sans worker ni date »).
-# A deferred row carries its revisit date as its blocker, `until <ISO UTC time>`: `defer` refuses a row
+# A deferred row carries its revisit date as its blocker, `until <ISO UTC time> — <reason>`: `defer` refuses a row
 # without one, and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
 # DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.
 #

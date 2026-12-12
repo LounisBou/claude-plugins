@@ -38,7 +38,7 @@ const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface'
  * `untilOf` (core), so a time that does not exist is refused here.
  */
 export const BLOCKER = /^(none|PR [A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+ merged|row [0-9]+ closed|release installed|until \S+|measure \S[^\r\n]*)$/
-const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time>` or `measure <what>`'
+const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time> — <reason>` or `measure <what>`'
 // The blocker as the record takes it: a form of BLOCKER, and for `until` a time that exists.
 const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ') ? BLOCKER.test(blocker) && untilOf(blocker) !== undefined : BLOCKER.test(blocker))
 // A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
@@ -1325,7 +1325,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     const { blocker: value, why } = cmd === 'blocker' ? datedParts(written) : { blocker: written, why: '' }
     if (cmd === 'blocker' && !blockerValid(value)) die(ctx, `blocker: ${BLOCKER_FORMS}, got: ${value}`)
     if (cmd === 'blocker' && isParkedDefect(value, rowOf(ctx, id)['class'], rowOf(ctx, id)['agent'])) die(ctx, `blocker: row ${id}: ${PARKED_DEFECT}, got: ${value}`)
-    if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> (undefer it to give it another blocker), got: ${value}`)
+    if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> — <reason> (undefer it to give it another blocker), got: ${value}`)
     // A deferred row takes its date alone, a parked defect no measure: neither is sent toward one.
     const row = rowOf(ctx, id)
     const fault = cmd === 'blocker' ? datedFault(value, why, !truthy(row['deferred']) && !isParkedDefect('measure ', row['class'], row['agent'])) : undefined
