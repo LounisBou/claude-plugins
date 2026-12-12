@@ -123,6 +123,20 @@ test('main: refusals exit 1 with one line on stderr', async () => {
   assert.deepEqual(io.stderr, ['rhythm: not a git repository: r\n'])
 })
 
+test('main: --ref is read in place of the default branch, an unknown one refused', async () => {
+  const io = recorder()
+  const git = fakeGit({
+    'rev-parse --git-dir': ok('.git\n'),
+    'symbolic-ref --quiet --short refs/remotes/origin/HEAD': ok('origin/main\n'),
+    'rev-parse --verify --quiet origin/redesign^{commit}': ok('abc\n'),
+    'log origin/redesign --since=2026-08-10T00:00:00 --no-merges --numstat --format= -- src': ok('4\t2\tsrc/a\n'),
+  })
+  assert.equal(await main(['r', '--since', '2026-08-10', '--ref', 'origin/redesign', '--product', 'src'], git, io), 0)
+  assert.match(io.stdout.join(''), /^rhythm: r on origin\/redesign since [^]*\nproduct \+4 -2 /)
+  assert.equal(await main(['r', '--since', '2026-08-10', '--ref', 'gone'], git, io), 1)
+  assert.deepEqual(io.stderr, ['rhythm: no such ref: gone\n'])
+})
+
 test('main: the header, the table and both readings', async () => {
   const io = recorder()
   const git = fakeGit({
