@@ -15,6 +15,9 @@ import { readText } from '../../../../core/store.ts'
  */
 export const SCRATCH_IDLE_MS = 6 * 60 * 60 * 1000
 
+/** How long a dead session's repositories hold its untouched scratchpad: past it none is read and it goes. */
+export const SCRATCH_HELD_MS = 24 * 60 * 60 * 1000
+
 /** How long a worktree stays unwritten before the sweep takes it, its pull request merged: the scratchpad's own wait. */
 export const WORKTREE_IDLE_MS = SCRATCH_IDLE_MS
 
