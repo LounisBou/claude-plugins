@@ -284,9 +284,9 @@ the tool, the module rereads readiness at the open PR's head just before writing
 puts `Ready` when nothing is missing, `Not Ready` back otherwise. A head in conflict with its base is missing (`conflict with base`); on the Ready path so is an
 unknown mergeability, read again by the next gate. It never redrafts a PR.
 
-A PR carrying `Not Ready` with no passed check at its head leaves draft for its CI, still `Not Ready`: by the gate at its read when only CI is
-missing and no check ran or every failure is the draft's own (`ci.draft_failed`), else unasked by `pr-ready --for-ci` or `gh pr ready`. Back to draft (`pr-draft`, `gh pr ready
---undo`) always passes and leaves `Ready` or `Not Ready` as the records at the head make them. A `git push` puts a `Ready`
+A `Not Ready` PR with no passed check, or `ci.draft_skipped`, leaves draft for its CI, still `Not Ready`: by the gate when only CI is
+missing and no check ran, it is `draft_skipped` or every failure is the draft's (`ci.draft_failed`), else unasked by `pr-ready --for-ci` or `gh pr ready`. Back to draft (`pr-draft`, `gh pr ready
+--undo`) always passes; the label follows the head's records. A `git push` puts a `Ready`
 PR of the pushed branch back to `Not Ready`.
 
 **Auto-merge split.** A merge runs only in a repository of `auto-merge.json`, the ready guard on

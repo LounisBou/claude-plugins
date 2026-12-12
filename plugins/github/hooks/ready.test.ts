@@ -286,6 +286,11 @@ test('the gate undrafts by itself a draft none of whose checks ran, or whose fai
   expect(gateUndraft(gate({ labels: [] }, { result: 'PENDING', total: 0 }))).toBe(false)
 })
 
+test('a draft whose CI is skipped as a draft leaves draft, though another check of its head passed', () => {
+  // torrent-mate#1233: an always() aggregator passes on a draft, the required jobs are skipped there.
+  expect(gateUndraft(gate({}, { result: 'PENDING', skipped: ['test'], total: 3, draft_skipped: true }))).toBe(true)
+})
+
 test('what a pull request misses is CI alone when every item names CI', () => {
   expect(ciOnlyMissing(['CI failed: wip-check', 'CI still running'])).toBe(true)
   expect(ciOnlyMissing(['CI failed: wip-check', 'review: no record at 0123456'])).toBe(false)

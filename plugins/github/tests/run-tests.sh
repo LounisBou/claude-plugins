@@ -2761,6 +2761,14 @@ draft8 notdraft "$WIPRUN8"
 printf '%s' "$(cat "$F8/GET_repos_acme_thing_pulls_12.json" | sed 's/"draft":true/"draft":false/')" > "$F8/GET_repos_acme_thing_pulls_12.json"
 check "pr-gate says nothing of it on a pull request out of draft" "False" "$(draftflag8)"
 
+# torrent-mate#1233: an always() aggregator passes on a draft while the checks the base requires are skipped there.
+draft8 draftskip '{"id":1,"name":"tests","status":"completed","conclusion":"skipped","check_suite":{"id":501}},{"id":2,"name":"aggregate","status":"completed","conclusion":"success","check_suite":{"id":501}}'
+printf '%s' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"tests"}]}}]' > "$F8/GET_repos_acme_thing_rules_branches_main__per_page=100.json"
+printf '%s' "$(sed 's/"draft":true/"draft":true,"base":{"ref":"main"}/' "$F8/GET_repos_acme_thing_pulls_12.json")" > "$F8/GET_repos_acme_thing_pulls_12.json"
+workflow8 app.yml "$(printf 'jobs:\n  tests:\n    if: github.event.pull_request.draft == false\n    runs-on: ubuntu\n  aggregate:\n    if: always()\n')"
+check "pr-gate says a draft's CI is skipped as a draft when a skipped job reads the draft state" "PENDING True" \
+  "$(gh8 pr-gate 12 2>/dev/null | python3 -c 'import json,sys; c=json.load(sys.stdin)["ci"]; print(c["result"], c.get("draft_skipped", False))')"
+
 # The base branch and its rules are read once per computation, by the stacked test and the required checks alike.
 gate8 base-once "$STACK8" '{"statuses":[]}' '{"check_runs":[]}'
 printf '%s' '[{"number":11,"head":{"ref":"feat-a"}}]' > "$F8/GET_repos_acme_thing_pulls__state=open&head=acme%3Afeat-a&per_page=100.json"

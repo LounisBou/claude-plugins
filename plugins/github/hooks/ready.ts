@@ -65,7 +65,8 @@ export type Gate = {
   base?: string
   stacked?: boolean
   // draft_failed: the engine read that every failed check of a draft fails because it is a draft (its job, or the workflow it calls, reads the draft state).
-  ci: { result: string; failed: string[]; running?: number; skipped?: string[]; unverified?: string[]; total: number; draft_failed?: boolean; unstarted?: boolean }
+  // draft_skipped: it read that the CI of a draft is held by checks skipped as a draft.
+  ci: { result: string; failed: string[]; running?: number; skipped?: string[]; unverified?: string[]; total: number; draft_failed?: boolean; draft_skipped?: boolean; unstarted?: boolean }
 }
 
 // One file of a head's records directory.
@@ -690,11 +691,11 @@ export function stackedCi(gate: Gate, files: RecordFile[], carried: Carried[] = 
 }
 
 // An undraft only for the CI to run: the pull request carries Not Ready and no
-// check of its head has passed yet, so it leaves draft still Not Ready.
+// check of its head has passed yet, or its CI is skipped as a draft, so it leaves draft still Not Ready.
 export function ciUndraft(gate: Gate): boolean {
   const ci = gate.ci
   const passed = (ci.total ?? 0) - (ci.failed ?? []).length - (ci.running ?? 0) - (ci.skipped ?? []).length
-  return gate.labels.some((label) => label.toLowerCase() === NOT_READY) && ci.result !== 'SUCCESS' && ci.result !== NO_CI && passed <= 0
+  return gate.labels.some((label) => label.toLowerCase() === NOT_READY) && ci.result !== 'SUCCESS' && ci.result !== NO_CI && (passed <= 0 || ci.draft_skipped === true)
 }
 
 // An undraft for CI asked by a caller (`pr-ready --for-ci`, `gh pr ready`): also when checks of its head passed on another event
