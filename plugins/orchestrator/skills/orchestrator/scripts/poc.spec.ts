@@ -414,6 +414,14 @@ test('a screen that lands elsewhere than its point fails, and a console error th
   const at = (final: string): Seen => ({ key: 'A-1', width: 390, status: 200, text: 34, media: 2, console: [], errors: [], capture: '', final })
   assert.deepEqual(problemsOf(at('https://p.example/login?next=/devices'), 'https://p.example/devices?demo=fiche'), ['landed on /login, not the point\'s /devices'])
   assert.deepEqual(problemsOf(at('https://p.example/devices/'), 'https://p.example/devices?demo=fiche'), [])
+  assert.deepEqual(problemsOf(at('https://p.example/devices/devices/01KYW9AQ8R'), 'https://p.example/devices?demo=fiche', [], '/login'), [])
+  assert.deepEqual(problemsOf(at('https://p.example/devicesold'), 'https://p.example/devices?demo=fiche'), ['landed on /devicesold, not the point\'s /devices'])
+  assert.deepEqual(problemsOf(at('https://p.example/login?redirect=/devices'), 'https://p.example/devices?demo=fiche', [], '/login'), ['landed on /login, not the point\'s /devices'])
+  assert.deepEqual(problemsOf(at('https://p.example/login/sso'), 'https://p.example/?demo=home', [], '/login'), ['landed on /login/sso, not the point\'s /'])
+  assert.deepEqual(problemsOf(at('https://p.example/devices'), 'https://p.example/?demo=home', [], '/login'), [])
+  const { final: _dropped, ...noFinal } = at('https://p.example/devices')
+  assert.deepEqual(problemsOf(noFinal, 'https://p.example/devices'), ['the browser gave no final address: the landing cannot be checked'])
+  assert.deepEqual(problemsOf(parseSeen('[{"key":"A-1","width":390,"status":200,"text":34,"media":2}]')[0]!, 'https://p.example/devices'), ['the browser gave no final address: the landing cannot be checked'])
   const forbidden = { ...at('https://p.example/devices'), console: [{ type: 'error', text: 'Failed to load resource: 403 (Forbidden)' }, { type: 'error', text: 'boom' }] }
   assert.deepEqual(problemsOf(forbidden, 'https://p.example/devices', [/403 \(Forbidden\)/]), ['console error: boom'])
   const config = parseConfig(JSON.stringify({
@@ -438,7 +446,9 @@ test('publish signs in as preview.json says, and refuses a point that lands on t
   w.seen = page => ({ final: `https://preview.example/login?next=${new URL(page.url).pathname}`, console: [{ type: 'error', text: 'expected 403' }] })
   assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11 at 390 px: landed on /login, not the point's /A-11\nERROR: 185-A A-11 at 1280 px: landed on /login, not the point's /A-11\nERROR: 185-A is served at ${sh(a, 'rev-parse', 'HEAD').slice(0, 8)} but not announced: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.logins[0], { path: '/login', steps: [{ fill: '#email', env: 'POC_LOGIN' }, { click: '#go' }] })
-  w.seen = () => ({ console: [{ type: 'error', text: 'expected 403' }] })
+  w.points = points => points.map(point => ({ ...point, link: 'https://preview.example/?demo=A-11' }))
+  assert.match(await cli(w, 'publish', '185-A'), /^1\|\|ERROR: 185-A A-11 at 390 px: landed on \/login, not the point's \/\n/)
+  w.seen = page => ({ final: `https://preview.example/devices/devices/01KY?from=${new URL(page.url).search}`, console: [{ type: 'error', text: 'expected 403' }] })
   assert.match(await cli(w, 'publish', '185-A'), /^0\|185-A published/)
 })
 
@@ -460,13 +470,15 @@ test('a closed set\'s feedback and validated points bind no later set', async ()
   const a = checkout('a')
   await opened(w, a)
   writeFileSync(steps('185-A'), '## A-4 card — /devices\n- tap : opens\n')
-  w.prs['o/f'] = [pr(1, 'poc/185', 'p/a4', sh(a, 'rev-parse', 'HEAD'))]
+  sh(a, 'checkout', '-q', '-b', 'p/a4')
+  const outside = commit(a, 'A-4 on the old pile, never merged into 186')
+  sh(a, 'checkout', '-q', 'main')
+  w.prs['o/f'] = [pr(1, 'poc/185', 'p/a4', outside)]
   assert.match(await cli(w, 'validate', 'A-4', '--pr', 'o/f#1'), /^0\|/)
   assert.match(await cli(w, 'feedback', 'A-11', 'trop petite', '--said-at', '2026-12-12T14:00:00Z'), /^0\|F1 open/)
   assert.match(await cli(w, 'close', '185'), /^0\|/)
   assert.match(await cli(w, 'init', '186', '--variants', '186-A,186-B', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/186'), /^0\|/)
   writeFileSync(steps('186-A'), '## A-4 card again — /devices\n- tap : opens\n')
-  w.prs['o/f'] = []
   assert.match(await cli(w, 'publish', '186-A'), /^0\|186-A published/)
   assert.match(await cli(w, 'status'), /validated: none\nopen feedback: none\n\|$/)
   const state = stateOf(w)

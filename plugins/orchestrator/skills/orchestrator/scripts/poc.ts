@@ -323,11 +323,27 @@ export interface Seen {
 
 const pathOf = (url: string): string => new URL(url).pathname.replace(/(.)\/+$/, '$1')
 
-/** What is wrong with one screen, nothing when it passes: `url` is the point's link, `ignore` the console errors expected. */
-export function problemsOf(seen: Seen, url?: string, ignore: readonly RegExp[] = []): string[] {
+/**
+ * Where a screen ended, when it is not its point's: the sign-in path, or a path neither the link's nor
+ * under it (a demo link may open a sheet below its path: `/devices` ends on `/devices/devices/<id>`).
+ */
+function landedElsewhere(final: string, url: string, login: string | undefined): boolean {
+  const at = pathOf(final)
+  const point = pathOf(url)
+  const under = (path: string, root: string): boolean => path === root || path.startsWith(root === '/' ? '/' : `${root}/`)
+  return (login !== undefined && under(at, pathOf(`http://x${login}`))) || !under(at, point)
+}
+
+/**
+ * What is wrong with one screen, nothing when it passes: `url` is the point's link, `ignore` the
+ * console errors expected, `login` the sign-in path. A page opened without the address it ended on
+ * fails: the landing cannot be checked.
+ */
+export function problemsOf(seen: Seen, url?: string, ignore: readonly RegExp[] = [], login?: string): string[] {
   const problems: string[] = []
   if (seen.failure !== undefined) problems.push(`not opened: ${seen.failure}`)
-  if (url !== undefined && seen.final !== undefined && pathOf(seen.final) !== pathOf(url)) problems.push(`landed on ${pathOf(seen.final)}, not the point's ${pathOf(url)}`)
+  else if (url !== undefined && seen.final === undefined) problems.push('the browser gave no final address: the landing cannot be checked')
+  else if (url !== undefined && seen.final !== undefined && landedElsewhere(seen.final, url, login)) problems.push(`landed on ${pathOf(seen.final)}, not the point's ${pathOf(url)}`)
   if (seen.status !== null && seen.status >= 400) problems.push(`HTTP ${seen.status}`)
   if (seen.failure === undefined && seen.text === 0 && seen.media === 0) problems.push('blank page')
   for (const message of seen.console) {
@@ -736,7 +752,7 @@ async function publish(args: Args, deps: Deps): Promise<void> {
   const seen = parseSeen(browsed.stdout)
   for (const page of pages) {
     const found = seen.find(s => s.key === page.key && s.width === page.width)
-    const problems = found === undefined ? ['not opened'] : problemsOf(found, page.url, config.consoleIgnore)
+    const problems = found === undefined ? ['not opened'] : problemsOf(found, page.url, config.consoleIgnore, config.login?.path)
     for (const problem of problems) reasons.push(`${id} ${page.key} at ${page.width} px: ${problem}`)
   }
   if (reasons.length > 0) throw new Refused([...reasons, `${id} is served at ${short(published.commit)} but not announced: fix it, then poc.sh publish ${id}`])
