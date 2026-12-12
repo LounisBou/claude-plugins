@@ -1,11 +1,14 @@
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import {
-  cites, main, matching, parseConfig, parsePublished, parseSeen, parseState, problemsOf, statePath, stepsPoints,
+  cites, feedbackOf, main, matching, parseConfig, parsePublished, parseSeen, parseState, problemsOf, statePath, stepsPoints,
   takeoverLines, routeOf, withoutPoint, type Deps, type Page, type Seen,
 } from './poc.ts'
 import { run, type Ran } from './lib/process.ts'
@@ -46,6 +49,9 @@ interface World {
   readonly pages: Page[][]
   readonly killed: number[]
   seen: (page: Page) => Partial<Seen>
+  /** What preview.sh publish gives for the steps' points (default: one link each). */
+  points: (points: { point: string; title: string; link: string }[]) => unknown[]
+  readonly logins: unknown[]
   prs: Record<string, unknown[]>
   previewStatus: number
 }
@@ -57,6 +63,8 @@ function world(): World {
   const w: World = {
     calls, pages, killed,
     seen: () => ({}),
+    points: points => points,
+    logins: [],
     prs: {},
     previewStatus: 0,
     deps: undefined as unknown as Deps,
@@ -73,13 +81,14 @@ function world(): World {
       const id = args[2] ?? ''
       const head = sh(args[4] ?? '', 'rev-parse', 'HEAD')
       const points = stepsPoints(readFileSync(args[6] ?? '', 'utf8')).map(point => ({ point, title: `title ${point}`, link: `https://preview.example/${point}?demo=${point}` }))
-      return ok(JSON.stringify({ id, url: `https://preview.example/?poc=${id}`, commit: head, points }))
+      return ok(JSON.stringify({ id, url: `https://preview.example/?poc=${id}`, commit: head, points: w.points(points) }))
     },
     openPrs: async repo => ok(JSON.stringify(w.prs[repo] ?? [])),
-    browse: async (list, cookie, route) => {
+    browse: async (list, cookie, route, login) => {
       pages.push([...list])
+      w.logins.push(login)
       assert.deepEqual([cookie.name, cookie.url, route.origin, route.to], ['poc', 'https://preview.example', 'https://preview.example', 'http://127.0.0.1:8790'])
-      return ok(JSON.stringify(list.map(page => ({ key: page.key, width: page.width, status: 200, text: 120, media: 2, console: [], errors: [], capture: page.capture, ...w.seen(page) }))))
+      return ok(JSON.stringify(list.map(page => ({ key: page.key, width: page.width, status: 200, text: 120, media: 2, console: [], errors: [], capture: page.capture, final: page.url, ...w.seen(page) }))))
     },
     ps: () => '  100 cloudflared tunnel --url http://localhost:5173\n  200 node vite .phone-link\n  300 caddy run\n  400 bash poc.sh sweep .phone-link\n',
     kill: pid => { killed.push(pid) },
@@ -105,7 +114,7 @@ const steps = (id: string): string => join(dir, 'state', 'poc', 'p', 'steps', `$
 
 async function opened(w: World, a: string, b = a): Promise<void> {
   const args = a === b ? ['--checkout', a] : ['--checkout', `185-A=${a}`, '--checkout', `185-B=${b}`]
-  assert.match(await cli(w, 'init', '185', '--variants', '185-A,185-B', ...args, '--project', 'p'), /^0\|poc set 185 opened in p/)
+  assert.match(await cli(w, 'init', '185', '--variants', '185-A,185-B', ...args, '--project', 'p', '--stack', 'o/f:poc/185'), /^0\|poc set 185 opened in p/)
 }
 
 test('the steps: points, a block removed whole, a feedback cited by its id or his words', () => {
@@ -113,7 +122,7 @@ test('the steps: points, a block removed whole, a feedback cited by its id or hi
   assert.deepEqual(stepsPoints(text), ['A-1', 'A-11', 'A-2'])
   assert.equal(withoutPoint(text, 'A-1'), '## A-11 eleven — /b\n- swipe : closes F3\n\n## A-2 two — /c\n- see : it\n')
   assert.equal(withoutPoint(text, 'A-11'), '## A-1 one — /a?demo=x\n- tap : opens\n\n## A-2 two — /c\n- see : it\n')
-  const item = { id: 'F3', target: 'A-11', words: 'La  carte trop petite', said_at: '' }
+  const item = { id: 'F3', set: '185', target: 'A-11', words: 'La  carte trop petite', said_at: '' }
   assert.equal(cites(text, item), true)
   assert.equal(cites('- x : F30', item), false)
   assert.equal(cites('- agrandie : la carte trop   PETITE avant', item), true)
@@ -121,8 +130,8 @@ test('the steps: points, a block removed whole, a feedback cited by its id or hi
 })
 
 test('the parsers: preview config, publish output, browser facts, a state that is not one', () => {
-  assert.deepEqual(parseConfig('{"local":"127.0.0.1:1","sweep":["abc"]}', 'c'), { local: '127.0.0.1:1', sweep: ['abc'] })
-  assert.deepEqual(parseConfig('{}', 'c'), { sweep: [] })
+  assert.deepEqual(parseConfig('{"local":"127.0.0.1:1","sweep":["abc"]}', 'c'), { local: '127.0.0.1:1', sweep: ['abc'], consoleIgnore: [] })
+  assert.deepEqual(parseConfig('{}', 'c'), { sweep: [], consoleIgnore: [] })
   assert.throws(() => parseConfig(undefined, 'c'), /no preview configuration at c/)
   assert.throws(() => parseConfig('[', 'c'), /c is not JSON/)
   assert.throws(() => parseConfig('[]', 'c'), /not an object/)
@@ -167,12 +176,18 @@ test('init: two variants, three at most, and one open set per project until it i
   assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a, '--steps', '/x.md'), /--steps is given per variant/)
   assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a, '--stack', 'nope'), /is not <owner\/repo>:<base branch>/)
   assert.match(await cli(w, 'init', '185', '--bogus'), /^2\|\|ERROR: unknown argument --bogus/)
+  assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a), /^2\|\|ERROR: init needs the set's pile: --stack <owner\/repo>:<the set's own branch>/)
+  for (const shared of ['main', 'develop']) {
+    assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a, '--stack', `o/f:${shared}`), new RegExp(`^2\\|\\|ERROR: --stack o/f:${shared}: ${shared} carries other work than the set's`))
+  }
   await opened(w, a)
-  assert.match(await cli(w, 'init', '186', '--variants', 'A,B', '--checkout', a, '--project', 'p'), /^1\|\|ERROR: p already has the open set 185 \(185-A, 185-B\)/)
+  const p186 = ['--checkout', a, '--project', 'p', '--stack', 'o/f:poc/186']
+  assert.match(await cli(w, 'init', '186', '--variants', 'A,B', ...p186), /^1\|\|ERROR: p already has the open set 185 \(185-A, 185-B\)/)
   assert.match(await cli(w, 'close', '186'), /^2\|\|ERROR: the open set of p is 185/)
-  assert.match(await cli(w, 'close', '185'), /^0\|poc set 185 closed\n185-A unpublished\n185-B unpublished\n\|$/)
-  assert.match(await cli(w, 'init', '186', '--variants', 'A,B', '--checkout', a, '--project', 'p'), /^0\|poc set 186 opened/)
-  assert.equal(stateOf(w).sets.length, 2)
+  assert.match(await cli(w, 'close', '185'), /^0\|185-A unpublished\n185-B unpublished\npoc set 185 closed\n\|$/)
+  assert.match(await cli(w, 'init', '186', '--variants', 'A,B,C', ...p186), /^0\|poc set 186 opened in p: A .*; B .*; C /)
+  assert.deepEqual(stateOf(w).sets.map(s => s.variants.length), [2, 3])
+  assert.match(await cli(w, 'status'), /^0\|poc set 186 .*\nA: not published.*\nB: not published.*\nC: not published/s)
 })
 
 test('a project from the checkout, and the one open set found from any session', async () => {
@@ -180,9 +195,9 @@ test('a project from the checkout, and the one open set found from any session',
   const a = checkout('front')
   sh(a, 'remote', 'add', 'origin', 'git@github.com:o/front-office.git')
   assert.match(await cli(w, 'status'), /^1\|\|ERROR: no project has an open poc set/)
-  assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a), /^0\|poc set 185 opened in front-office/)
+  assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a, '--stack', 'o/f:poc/185'), /^0\|poc set 185 opened in front-office/)
   assert.match(await cli(w, 'status'), /^0\|poc set 185 \(front-office\)/)
-  assert.match(await cli(w, 'init', '9', '--variants', 'A,B', '--checkout', a, '--project', 'other'), /^0\|/)
+  assert.match(await cli(w, 'init', '9', '--variants', 'A,B', '--checkout', a, '--project', 'other', '--stack', 'o/f:poc/9'), /^0\|/)
   assert.match(await cli(w, 'status'), /^2\|\|ERROR: several projects have an open poc set \(front-office, other\)/)
   assert.match(await cli(w, 'status', '--project', 'other'), /^0\|poc set 9 \(other\)/)
   assert.match(await cli(w, 'status', '--project', '../x'), /not a project name/)
@@ -204,13 +219,13 @@ test('validate removes the point from every steps and from the served catalogue,
   w.calls.length = 0
   assert.match(await cli(w, 'validate', 'A-4'), /^2\|\|ERROR: validate needs the pull request/)
   assert.match(await cli(w, 'validate', 'A-4', '--pr', '1952'), /is not <owner\/repo#n>/)
-  w.prs['o/front-office'] = [pr(1952, 'refactor/design', 'p/a4'), pr(1953, 'p/a4', 'p/a4b'), pr(1960, 'p/a4b', 'p/a5')]
+  w.prs['o/front-office'] = [pr(1952, 'poc/185', 'p/a4'), pr(1953, 'p/a4', 'p/a4b'), pr(1960, 'p/a4b', 'p/a5')]
   assert.equal(await cli(w, 'validate', 'A-4', '--pr', 'o/front-office#1952'), '0|A-4 validated (o/front-office#1952): its block removed from 185-A, 185-B; the next point\'s pull request is based on p/a4\ncatalogue of 185-A: A-4 removed\n|')
   assert.equal(readFileSync(steps('185-A'), 'utf8'), '## A-5 groups — /groups\n- see : drawer\n')
   assert.equal(readFileSync(steps('185-B'), 'utf8'), '')
   assert.deepEqual(w.calls, [['steps', '--id', '185-A', '--steps', steps('185-A')]])
   assert.match(await cli(w, 'validate', 'A-4', '--pr', 'o/front-office#1953'), /^0\|A-4 validated \(o\/front-office#1953\): its block removed from no steps/)
-  assert.deepEqual(stateOf(w).validated, [{ point: 'A-4', prs: ['o/front-office#1952', 'o/front-office#1953'], at: NOW.toISOString() }])
+  assert.deepEqual(stateOf(w).validated, [{ point: 'A-4', set: '185', prs: ['o/front-office#1952', 'o/front-office#1953'], at: NOW.toISOString() }])
   w.previewStatus = 1
   assert.match(await cli(w, 'validate', 'A-5', '--pr', 'o/front-office#1960'), /^1\|A-5 validated.*\|ERROR: the catalogue of 185-A still shows A-5: preview\.sh steps exited 1: build failed/s)
 })
@@ -235,7 +250,7 @@ test('publish refuses a steps file holding a validated point', async () => {
   const w = world()
   await opened(w, checkout('a'))
   writeFileSync(steps('185-A'), '## A-4 card — /devices\n- tap : opens\n')
-  w.prs['o/f'] = [pr(1, 'main', 'p/a4', sh(join(dir, 'a'), 'rev-parse', 'HEAD'))]
+  w.prs['o/f'] = [pr(1, 'poc/185', 'p/a4', sh(join(dir, 'a'), 'rev-parse', 'HEAD'))]
   assert.match(await cli(w, 'validate', 'A-4', '--pr', 'o/f#1'), /^0\|/)
   writeFileSync(steps('185-A'), '## A-4 card — /devices\n- tap : opens\n')
   assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: ${steps('185-A')} holds A-4, validated: remove its block (poc.sh validate A-4 --pr <owner/repo#n> removes it)\n`)
@@ -364,8 +379,8 @@ test('sweep kills what the project names, never itself; the takeover prints the 
   writeFileSync(join(a, '.claude', 'preview.json'), '{"sweep":["caddy run"]}')
   const failing = { ...w.deps, kill: () => { throw new Error('EPERM') } }
   assert.deepEqual(takeoverLines(w.deps.env, failing), [
-    'poc set 185 (p), opened 2026-12-12T15:00:00.000Z', '185-A: not published; open points: none', '185-B: not published; open points: none',
-    'validated: none', 'open feedback: none', 'not swept 300 caddy run: EPERM',
+    'poc set 185 (p), opened 2026-12-12T15:00:00.000Z, stack o/f:poc/185', '185-A: not published; open points: none', '185-B: not published; open points: none',
+    'pile: the next point\'s pull request is based on poc/185', 'validated: none', 'open feedback: none', 'not swept 300 caddy run: EPERM',
   ])
   mkdirSync(join(dir, 'state', 'poc', 'broken'))
   writeFileSync(join(dir, 'state', 'poc', 'broken', 'state.json'), '{')
@@ -393,4 +408,165 @@ test('status: published variants, open points, validated points with their pull 
   assert.match(await cli(w, 'init'), /^2\|\|ERROR: init needs a set name/)
   assert.match(await cli(w, 'status', '--project', 'p', '--project', 'p'), /--project is given twice/)
   assert.match(await cli(w, 'status', '--project'), /--project needs a value/)
+})
+
+test('a screen that lands elsewhere than its point fails, and a console error the project expects does not', () => {
+  const at = (final: string): Seen => ({ key: 'A-1', width: 390, status: 200, text: 34, media: 2, console: [], errors: [], capture: '', final })
+  assert.deepEqual(problemsOf(at('https://p.example/login?next=/devices'), 'https://p.example/devices?demo=fiche'), ['landed on /login, not the point\'s /devices'])
+  assert.deepEqual(problemsOf(at('https://p.example/devices/'), 'https://p.example/devices?demo=fiche'), [])
+  const forbidden = { ...at('https://p.example/devices'), console: [{ type: 'error', text: 'Failed to load resource: 403 (Forbidden)' }, { type: 'error', text: 'boom' }] }
+  assert.deepEqual(problemsOf(forbidden, 'https://p.example/devices', [/403 \(Forbidden\)/]), ['console error: boom'])
+  const config = parseConfig(JSON.stringify({
+    local: '127.0.0.1:1', console_ignore: ['403 \\(Forbidden\\)'],
+    login: { path: '/login', steps: [{ fill: 'input[type=email]', env: 'POC_LOGIN' }, { click: 'button#go' }, { fill: 'input[type=password]', env: 'POC_PASSWORD' }] },
+  }), 'c')
+  assert.deepEqual(config.login, { path: '/login', steps: [{ fill: 'input[type=email]', env: 'POC_LOGIN' }, { click: 'button#go' }, { fill: 'input[type=password]', env: 'POC_PASSWORD' }] })
+  assert.equal(config.consoleIgnore[0]?.test('GET /api 403 (Forbidden)'), true)
+  assert.throws(() => parseConfig('{"login":{"path":"login","steps":[{"click":"b"}]}}', 'c'), /c: "login" needs "path"/)
+  assert.throws(() => parseConfig('{"login":{"path":"/login","steps":[]}}', 'c'), /c: "login" needs "steps"/)
+  assert.throws(() => parseConfig('{"login":{"path":"/login","steps":[{"fill":"i","value":"secret"}]}}', 'c'), /has a step that is neither/)
+  assert.throws(() => parseConfig('{"console_ignore":"x"}', 'c'), /"console_ignore" is not a list/)
+  assert.throws(() => parseConfig('{"console_ignore":["("]}', 'c'), /the console_ignore pattern \( is not a regular expression/)
+  assert.equal(parseSeen('[{"key":"A","width":390,"final":"https://p.example/x"}]')[0]?.final, 'https://p.example/x')
+})
+
+test('publish signs in as preview.json says, and refuses a point that lands on the sign-in screen', async () => {
+  const w = world()
+  const a = checkout('a', { local: '127.0.0.1:8790', sweep: [], console_ignore: ['expected'], login: { path: '/login', steps: [{ fill: '#email', env: 'POC_LOGIN' }, { click: '#go' }] } })
+  await opened(w, a)
+  writeFileSync(steps('185-A'), '## A-11 map — /A-11?demo=A-11\n- open : bigger\n')
+  w.seen = page => ({ final: `https://preview.example/login?next=${new URL(page.url).pathname}`, console: [{ type: 'error', text: 'expected 403' }] })
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11 at 390 px: landed on /login, not the point's /A-11\nERROR: 185-A A-11 at 1280 px: landed on /login, not the point's /A-11\nERROR: 185-A is served at ${sh(a, 'rev-parse', 'HEAD').slice(0, 8)} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.deepEqual(w.logins[0], { path: '/login', steps: [{ fill: '#email', env: 'POC_LOGIN' }, { click: '#go' }] })
+  w.seen = () => ({ console: [{ type: 'error', text: 'expected 403' }] })
+  assert.match(await cli(w, 'publish', '185-A'), /^0\|185-A published/)
+})
+
+test('publish refuses a point of the steps the preview gives no link for, and a link for a point the steps do not hold', async () => {
+  const w = world()
+  const a = checkout('a')
+  await opened(w, a)
+  writeFileSync(steps('185-A'), '## A-11 map — /map\n- open : bigger\n\n## A-14 dots — /dots\n- see : dots\n')
+  const sha = sh(a, 'rev-parse', 'HEAD').slice(0, 8)
+  w.points = () => []
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-14: preview.sh publish gave no link for it\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  w.points = points => [...points.slice(1), { point: 'A-99', title: '', link: 'https://preview.example/x' }]
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-99: preview.sh publish gave a link for it, and the steps do not hold it\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.deepEqual(w.pages, [])
+})
+
+test('a closed set\'s feedback and validated points bind no later set', async () => {
+  const w = world()
+  const a = checkout('a')
+  await opened(w, a)
+  writeFileSync(steps('185-A'), '## A-4 card — /devices\n- tap : opens\n')
+  w.prs['o/f'] = [pr(1, 'poc/185', 'p/a4', sh(a, 'rev-parse', 'HEAD'))]
+  assert.match(await cli(w, 'validate', 'A-4', '--pr', 'o/f#1'), /^0\|/)
+  assert.match(await cli(w, 'feedback', 'A-11', 'trop petite', '--said-at', '2026-12-12T14:00:00Z'), /^0\|F1 open/)
+  assert.match(await cli(w, 'close', '185'), /^0\|/)
+  assert.match(await cli(w, 'init', '186', '--variants', '186-A,186-B', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/186'), /^0\|/)
+  writeFileSync(steps('186-A'), '## A-4 card again — /devices\n- tap : opens\n')
+  w.prs['o/f'] = []
+  assert.match(await cli(w, 'publish', '186-A'), /^0\|186-A published/)
+  assert.match(await cli(w, 'status'), /validated: none\nopen feedback: none\n\|$/)
+  const state = stateOf(w)
+  assert.deepEqual([state.feedback[0]?.set, state.validated[0]?.set], ['185', '185'])
+  assert.deepEqual(feedbackOf(state, state.sets[1] ?? state.sets[0]!), [])
+})
+
+test('close unpublishes first, and stays open to be run again when an unpublish fails', async () => {
+  const w = world()
+  await opened(w, checkout('a'))
+  w.previewStatus = 1
+  assert.equal(await cli(w, 'close', '185'), '1||ERROR: 185-A is still served: preview.sh unpublish exited 1: build failed\nERROR: 185-B is still served: preview.sh unpublish exited 1: build failed\nERROR: the set 185 stays open: poc.sh close 185 again\n')
+  assert.equal(stateOf(w).sets[0]?.closed_at, undefined)
+  w.previewStatus = 0
+  assert.equal(await cli(w, 'close', '185'), '0|185-A unpublished\n185-B unpublished\npoc set 185 closed\n|')
+  assert.equal(stateOf(w).sets[0]?.closed_at, NOW.toISOString())
+})
+
+test('with one checkout for both, B is refused when A\'s published commit is not its ancestor', async () => {
+  const w = world()
+  const a = checkout('a')
+  await opened(w, a)
+  const published = commit(a, 'a published')
+  assert.match(await cli(w, 'publish', '185-A'), /^0\|/)
+  sh(a, 'checkout', '-q', '-b', 'b-variant', 'HEAD~1')
+  const b = commit(a, 'b without a')
+  assert.equal(await cli(w, 'publish', '185-B'), `1||ERROR: 185-A (${published.slice(0, 8)}) is not an ancestor of 185-B (${b.slice(0, 8)}): merge 185-A into 185-B first\n`)
+  sh(a, 'merge', '-q', '--no-edit', 'main')
+  assert.match(await cli(w, 'publish', '185-B'), /^0\|185-B published/)
+})
+
+test('a feedback cited only in B\'s steps passes A\'s publication open, and B\'s closes it', async () => {
+  const w = world()
+  await opened(w, checkout('a'))
+  assert.match(await cli(w, 'feedback', '185-B', 'la barre trop haute', '--said-at', '2026-12-12T14:00:00Z'), /^0\|F1 open/)
+  writeFileSync(steps('185-A'), '## A-1 bar — /bar\n- see : bar\n')
+  writeFileSync(steps('185-B'), '## B-1 bar — /bar\n- see : lower bar (F1)\n')
+  assert.match(await cli(w, 'publish', '185-A'), /^0\|185-A published.*\|$/s)
+  assert.doesNotMatch(await cli(w, 'status'), /open feedback: none/)
+  assert.equal(stateOf(w).feedback[0]?.closed, undefined)
+  assert.match(await cli(w, 'publish', '185-B'), /^0\|185-B published.*closed: F1\n\|$/s)
+  assert.equal(stateOf(w).feedback[0]?.closed?.variant, '185-B')
+})
+
+const PAGES: Record<string, string> = {
+  '/point': `<!doctype html><body><script>
+    document.body.textContent = 'w'.repeat(Math.round(innerWidth / 10))
+    console.error('boom')
+    console.warn('[Vue warn]: Failed to resolve component: Carte')
+    setTimeout(() => { throw new Error('late') })
+  </script></body>`,
+  '/login': `<!doctype html><body><p>Sign in</p><input id="email" type="email"><button id="go" onclick="
+    if (document.getElementById('email').value === 'tester') { document.cookie = 'session=1; path=/'; location = '/secret' }
+  ">Go</button><script>console.error('Failed to load resource: 403 (Forbidden)')</script></body>`,
+  '/secret': '<!doctype html><body><h1>The point behind the sign-in</h1></body>',
+}
+
+test('the browser adapter: widths, console, page errors, the route, the cookie, the sign-in, the address it ended on', { timeout: 180000 }, async t => {
+  const adapter = join(dirname(fileURLToPath(import.meta.url)), 'poc-browse.py')
+  if ((await run(['python3', '-c', 'import playwright'], { stderr: 'pipe' })).status !== 0) return t.skip('no Playwright for python3')
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? '/', 'http://x').pathname
+    const cookie = request.headers.cookie ?? ''
+    if (path === '/secret' && !(cookie.includes('session=1') && cookie.includes('poc=185-A'))) {
+      response.writeHead(302, { location: '/login' }).end()
+      return
+    }
+    const page = PAGES[path]
+    response.writeHead(page === undefined ? 404 : 200, { 'content-type': 'text/html' }).end(page ?? 'missing')
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  try {
+    const origin = 'http://preview.test'
+    const to = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const browse = async (pages: Page[], login?: unknown, env: Record<string, string> = {}): Promise<{ ran: Ran; seen: Seen[] }> => {
+      const ran = await run(['python3', adapter], { stderr: 'pipe', env, input: JSON.stringify({ pages, cookie: { name: 'poc', value: '185-A', url: origin }, route: { origin, to }, login }) })
+      return { ran, seen: ran.status === 0 ? parseSeen(ran.stdout) : [] }
+    }
+    const page = (key: string, path: string, width: number): Page => ({ key, url: `${origin}${path}`, width, height: 800, capture: join(dir, `${key}-${width}.png`) })
+    const plain = await browse([page('point', '/point', 390), page('point', '/point', 1280), page('secret', '/secret', 390)])
+    if (plain.ran.status === 3) return t.skip(`Chromium cannot start: ${plain.ran.stderr.trim()}`)
+    assert.equal(plain.ran.status, 0, plain.ran.stderr)
+    const [phone, desktop, secret] = plain.seen
+    assert.deepEqual([phone?.text, desktop?.text], [39, 128])
+    assert.deepEqual(problemsOf(phone!, `${origin}/point`), [
+      'console error: boom', 'Failed to resolve component: [Vue warn]: Failed to resolve component: Carte', 'page error: late',
+    ])
+    assert.equal(existsSync(join(dir, 'point-390.png')) && existsSync(join(dir, 'point-1280.png')), true)
+    assert.deepEqual(problemsOf(secret!, `${origin}/secret`), ['landed on /login, not the point\'s /secret', 'console error: Failed to load resource: 403 (Forbidden)'])
+    const login = { path: '/login', steps: [{ fill: '#email', env: 'POC_BROWSE_TEST_LOGIN' }, { click: '#go' }] }
+    const signed = await browse([page('secret', '/secret', 390)], login, { POC_BROWSE_TEST_LOGIN: 'tester' })
+    assert.equal(signed.seen[0]?.final, `${origin}/secret`)
+    assert.deepEqual(problemsOf(signed.seen[0]!, `${origin}/secret`), [])
+    assert.doesNotMatch(signed.ran.stdout, /tester/)
+    const absent = await browse([page('secret', '/secret', 390)], { ...login, steps: [{ fill: '#email', env: 'POC_BROWSE_TEST_ABSENT' }, { click: '#go' }] })
+    assert.equal(problemsOf(absent.seen[0]!, `${origin}/secret`)[0], 'not opened: sign-in step 1 (fill #email): POC_BROWSE_TEST_ABSENT is set neither in the environment nor in ~/.env')
+    const wrong = await browse([page('secret', '/secret', 390)], login, { POC_BROWSE_TEST_LOGIN: 'intruder' })
+    assert.match(problemsOf(wrong.seen[0]!, `${origin}/secret`)[0] ?? '', /^not opened: sign-in: still on \/login after its steps/)
+    assert.doesNotMatch(wrong.ran.stdout, /intruder/)
+  } finally {
+    server.close()
+  }
 })

@@ -1,6 +1,6 @@
 // poc — one project's set of proofs of concept, its state and the guards of its publication.
 //
-//   poc.sh init <set> --variants <A>,<B>[,<C>] --checkout <path>|<id>=<path>... [--steps <id>=<path>]... [--stack <owner/repo>:<base>] [--project <name>]
+//   poc.sh init <set> --variants <A>,<B>[,<C>] --checkout <path>|<id>=<path>... --stack <owner/repo>:<the set's own branch> [--steps <id>=<path>]... [--project <name>]
 //   poc.sh feedback <point|variant> "<his words>" --said-at <ISO> [--project <name>]
 //   poc.sh validate <point> --pr <owner/repo#n>... [--project <name>]
 //   poc.sh publish <variant> [--project <name>]
@@ -16,7 +16,10 @@
 // <expected result>` lines), by default `<data root>/poc/<project>/steps/<id>.md`.
 //
 // What each command refuses, so that a defect paid once cannot come back:
-// - init: fewer than two or more than three variants, a second open set in the project.
+// - init: fewer than two or more than three variants, a second open set in the project, no `--stack`,
+//   or a stack based on a shared branch (`main`, `develop`…): the pile's base is the set's own branch.
+//   His feedback and the validated points belong to the set; `close` unpublishes every variant, and
+//   closes the set only once each is unpublished.
 // - feedback: records his words open, with the time he said them; a steps line cites it by its id
 //   (`F3`) or by his words, and the publication of a variant whose steps cite it closes it.
 // - validate: a pull request not open, or not based on the head of the set's one pile (the stack's
@@ -24,11 +27,15 @@
 //   variant's steps and from the served catalogue (`preview.sh steps`) in the same call.
 // - publish: an id outside the set; a steps file holding a validated point; an open feedback no
 //   steps line of the set cites; an open pull request head of the stack (the open pull requests on
-//   the stack's base and on each other, and those of the validated points) that is not an ancestor
-//   of the variant's checkout; A not an ancestor of the variant. Then `preview.sh publish --json`,
-//   and every point's screen opened at its public address, served by the local router, at 390 px and 1280 px: a blank page,
-//   a console error, a page error or « Failed to resolve component » fails it, and the links are
-//   printed only when every screen passed, with a phone and a desktop capture of each point.
+//   the set's branch and on each other, and those of the validated points) that is not an ancestor
+//   of the variant's checkout; A not an ancestor of the variant. Then `preview.sh publish --json`:
+//   a point of the steps it gives no link for, or a point it adds, is refused. Every point's screen
+//   is opened at its public address, served by the local router, at 390 px and 1280 px, after the
+//   sign-in `preview.json` describes (`login`: its path and steps, the credentials read from the
+//   environment variables it names): a page that lands elsewhere than the point's path (the sign-in
+//   screen), a blank page, a console error `console_ignore` does not match, a page error or « Failed
+//   to resolve component » fails it, and the links are printed only when every screen passed, with
+//   a phone and a desktop capture of each point.
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
 //
 // `preview.sh` is the preview plugin's (`ORCHESTRATOR_POC_PREVIEW` names another one), its project
@@ -87,6 +94,8 @@ export interface PocSet {
 
 export interface Feedback {
   readonly id: string
+  /** The set it was said on: it binds that set only. */
+  readonly set: string
   readonly target: string
   readonly words: string
   readonly said_at: string
@@ -95,6 +104,8 @@ export interface Feedback {
 
 export interface Validated {
   readonly point: string
+  /** The set it was validated in: it binds that set only. */
+  readonly set: string
   readonly prs: readonly string[]
   readonly at: string
 }
@@ -146,10 +157,10 @@ export function parseState(text: string, path: string): PocState {
     }
   }
   for (const item of feedback) {
-    if (!isRecord(item) || !isString(item['id']) || !isString(item['target']) || !isString(item['words']) || !isString(item['said_at'])) fault('a feedback is malformed')
+    if (!isRecord(item) || !isString(item['id']) || !isString(item['set']) || !isString(item['target']) || !isString(item['words']) || !isString(item['said_at'])) fault('a feedback is malformed')
   }
   for (const item of validated) {
-    if (!isRecord(item) || !isString(item['point']) || !strings(item['prs']) || !isString(item['at'])) fault('a validated point is malformed')
+    if (!isRecord(item) || !isString(item['point']) || !isString(item['set']) || !strings(item['prs']) || !isString(item['at'])) fault('a validated point is malformed')
   }
   return raw as unknown as PocState
 }
@@ -158,6 +169,13 @@ export const renderState = (state: PocState): string => `${JSON.stringify(state,
 
 /** The set still open, if any. */
 export const openSet = (state: PocState): PocSet | undefined => state.sets.find(set => set.closed_at === undefined)
+
+/** The feedback and the validated points of one set: a closed set's bind no other. */
+export const feedbackOf = (state: PocState, set: PocSet): Feedback[] => state.feedback.filter(f => f.set === set.name)
+export const validatedOf = (state: PocState, set: PocSet): Validated[] => state.validated.filter(v => v.set === set.name)
+
+/** The branches a set's pile is never based on: they carry other work than the set's. */
+export const SHARED_BRANCHES = ['main', 'master', 'develop', 'dev', 'staging', 'production', 'release']
 
 // --- the steps ---------------------------------------------------------------------------------
 
@@ -193,12 +211,42 @@ export function cites(steps: string, feedback: Feedback): boolean {
 
 // --- the preview's configuration and output ----------------------------------------------------
 
+/** One step of the sign-in: a field filled from an environment variable, or a click. */
+export type LoginStep = { readonly fill: string; readonly env: string } | { readonly click: string }
+
+/** How a screen signs in before it opens a point: the sign-in page's path and its steps. */
+export interface Login {
+  readonly path: string
+  readonly steps: readonly LoginStep[]
+}
+
 export interface PreviewConfig {
   readonly local?: string
   readonly sweep: readonly string[]
+  readonly login?: Login
+  /** Console errors the project expects, as regular expressions: they fail no screen. */
+  readonly consoleIgnore: readonly RegExp[]
 }
 
-/** The parts of `preview.json` this script reads: the local router's address and the sweep's patterns. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+function parseLogin(raw: unknown, path: string): Login {
+  const fault = (what: string): never => {
+    throw new Refused(`${path}: "login" ${what}`)
+  }
+  if (!isRecord(raw) || !isString(raw['path']) || !raw['path'].startsWith('/')) return fault('needs "path", the sign-in page\'s path from the root')
+  const steps = Array.isArray(raw['steps']) && raw['steps'].length > 0 ? raw['steps'] : fault('needs "steps", a list')
+  return {
+    path: raw['path'],
+    steps: steps.map(step => {
+      if (isRecord(step) && isString(step['fill']) && isString(step['env']) && ENV_NAME.test(step['env'])) return { fill: step['fill'], env: step['env'] }
+      if (isRecord(step) && isString(step['click'])) return { click: step['click'] }
+      return fault('has a step that is neither {"fill": <selector>, "env": <variable name>} nor {"click": <selector>}')
+    }),
+  }
+}
+
+/** The parts of `preview.json` this script reads: the local router's address, the sweep's patterns, the sign-in and the console errors expected. */
 export function parseConfig(text: string | undefined, path: string): PreviewConfig {
   if (text === undefined) throw new Refused(`no preview configuration at ${path}`)
   let raw: unknown
@@ -212,7 +260,16 @@ export function parseConfig(text: string | undefined, path: string): PreviewConf
   if (!strings(sweep)) throw new Refused(`${path}: "sweep" is not a list of patterns`)
   const local = raw['local']
   if (local !== undefined && !isString(local)) throw new Refused(`${path}: "local" is not an address`)
-  return { ...(local === undefined ? {} : { local }), sweep }
+  const ignore = raw['console_ignore'] ?? []
+  if (!strings(ignore)) throw new Refused(`${path}: "console_ignore" is not a list of patterns`)
+  const consoleIgnore = ignore.map(pattern => {
+    try {
+      return new RegExp(pattern)
+    } catch {
+      throw new Refused(`${path}: the console_ignore pattern ${pattern} is not a regular expression`)
+    }
+  })
+  return { ...(local === undefined ? {} : { local }), sweep, ...(raw['login'] === undefined ? {} : { login: parseLogin(raw['login'], path) }), consoleIgnore }
 }
 
 export interface Published {
@@ -259,18 +316,23 @@ export interface Seen {
   readonly console: readonly { readonly type: string; readonly text: string }[]
   readonly errors: readonly string[]
   readonly capture: string
+  /** The address the page ended on. */
+  readonly final?: string
   readonly failure?: string
 }
 
-/** What is wrong with one screen, nothing when it passes. */
-export function problemsOf(seen: Seen): string[] {
+const pathOf = (url: string): string => new URL(url).pathname.replace(/(.)\/+$/, '$1')
+
+/** What is wrong with one screen, nothing when it passes: `url` is the point's link, `ignore` the console errors expected. */
+export function problemsOf(seen: Seen, url?: string, ignore: readonly RegExp[] = []): string[] {
   const problems: string[] = []
   if (seen.failure !== undefined) problems.push(`not opened: ${seen.failure}`)
+  if (url !== undefined && seen.final !== undefined && pathOf(seen.final) !== pathOf(url)) problems.push(`landed on ${pathOf(seen.final)}, not the point's ${pathOf(url)}`)
   if (seen.status !== null && seen.status >= 400) problems.push(`HTTP ${seen.status}`)
   if (seen.failure === undefined && seen.text === 0 && seen.media === 0) problems.push('blank page')
   for (const message of seen.console) {
     if (/Failed to resolve component/.test(message.text)) problems.push(`Failed to resolve component: ${message.text.slice(0, 200)}`)
-    else if (message.type === 'error') problems.push(`console error: ${message.text.slice(0, 200)}`)
+    else if (message.type === 'error' && !ignore.some(pattern => pattern.test(message.text))) problems.push(`console error: ${message.text.slice(0, 200)}`)
   }
   for (const error of seen.errors) problems.push(`page error: ${error.slice(0, 200)}`)
   return problems
@@ -310,6 +372,7 @@ export function parseSeen(text: string): Seen[] {
       console: consoleLines,
       errors: strings(item['errors']) ? item['errors'] : [],
       capture: isString(item['capture']) ? item['capture'] : '',
+      ...(isString(item['final']) ? { final: item['final'] } : {}),
       ...(isString(item['failure']) ? { failure: item['failure'] } : {}),
     }
   })
@@ -327,8 +390,8 @@ export interface Deps {
   readonly preview: (args: readonly string[]) => Promise<Ran>
   /** The github engine's `pr-list --json` of one repository. */
   readonly openPrs: (repo: string) => Promise<Ran>
-  /** The browser over these pages, with the cookie that picks the variant and the route to the local router. */
-  readonly browse: (pages: readonly Page[], cookie: { readonly name: string; readonly value: string; readonly url: string }, route: Route) => Promise<Ran>
+  /** The browser over these pages, with the cookie that picks the variant, the route to the local router and the sign-in. */
+  readonly browse: (pages: readonly Page[], cookie: { readonly name: string; readonly value: string; readonly url: string }, route: Route, login?: Login) => Promise<Ran>
   /** The processes of the machine, `<pid> <command>` a line. */
   readonly ps: () => string
   readonly kill: (pid: number) => void
@@ -476,14 +539,16 @@ async function init(args: Args, deps: Deps): Promise<void> {
     variants.push({ id, checkout: resolve(checkout), steps: own ?? '' })
   }
   const stackText = one(args, '--stack')
-  const stackMatch = stackText === undefined ? undefined : /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):(\S+)$/.exec(stackText)
-  if (stackText !== undefined && stackMatch === null) throw new Refused(`--stack ${stackText} is not <owner/repo>:<base branch>`, 2)
+  if (stackText === undefined) throw new Refused('init needs the set\'s pile: --stack <owner/repo>:<the set\'s own branch>, every pull request of the set based on it or on another of the set', 2)
+  const stackMatch = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):(\S+)$/.exec(stackText)
+  if (stackMatch === null) throw new Refused(`--stack ${stackText} is not <owner/repo>:<base branch>`, 2)
+  if (SHARED_BRANCHES.includes(stackMatch[2] ?? '')) throw new Refused(`--stack ${stackText}: ${stackMatch[2]} carries other work than the set's; base the pile on the set's own branch, made from it`, 2)
   const project = projectFor(deps.env, one(args, '--project') ?? (await projectOfCheckout(deps, variants[0]?.checkout ?? '')))
   const stepsDir = join(pocRoot(deps.env), project, 'steps')
   const set: PocSet = {
     name,
     variants: variants.map(variant => ({ ...variant, steps: variant.steps || join(stepsDir, `${variant.id}.md`) })),
-    ...(stackMatch?.[1] === undefined || stackMatch[2] === undefined ? {} : { stack: { repo: stackMatch[1], base: stackMatch[2] } }),
+    stack: { repo: stackMatch[1] ?? '', base: stackMatch[2] ?? '' },
     opened_at: deps.now().toISOString(),
   }
   const path = statePath(deps.env, project)
@@ -515,11 +580,11 @@ async function feedback(args: Args, deps: Deps): Promise<void> {
   const saidAt = one(args, '--said-at')
   if (saidAt === undefined || !ISO.test(saidAt) || Number.isNaN(Date.parse(saidAt))) throw new Refused('--said-at <ISO> is required: when he said it, e.g. 2026-12-12T14:01:00Z', 2)
   const project = projectFor(deps.env, one(args, '--project'))
-  stateOf(deps.env, project)
+  const { set } = stateOf(deps.env, project)
   let id = ''
   changeState(deps.env, project, state => {
     id = `F${state.feedback.length + 1}`
-    return { ...state, feedback: [...state.feedback, { id, target, words: words.trim(), said_at: new Date(saidAt).toISOString() }] }
+    return { ...state, feedback: [...state.feedback, { id, set: set.name, target, words: words.trim(), said_at: new Date(saidAt).toISOString() }] }
   })
   say(deps, `${id} open on ${target}: a steps line cites « ${id} » or his words, and the publication that shows it closes it`)
 }
@@ -532,7 +597,7 @@ async function validate(args: Args, deps: Deps): Promise<void> {
   for (const pr of prs) if (!PR.test(pr)) throw new Refused(`--pr ${pr} is not <owner/repo#n>`, 2)
   const project = projectFor(deps.env, one(args, '--project'))
   const { state: read, set } = stateOf(deps.env, project)
-  const known = new Set(read.validated.flatMap(v => v.prs))
+  const known = new Set(validatedOf(read, set).flatMap(v => v.prs))
   let tip = set.tip ?? set.stack?.base
   for (const pr of prs.filter(p => !known.has(p))) {
     const [, repo = '', number = ''] = PR.exec(pr) ?? []
@@ -551,10 +616,10 @@ async function validate(args: Args, deps: Deps): Promise<void> {
         removed.push(variant.id)
       }
     }
-    const before = state.validated.find(v => v.point === point)
-    const entry: Validated = { point, prs: [...new Set([...(before?.prs ?? []), ...prs])], at: before?.at ?? deps.now().toISOString() }
+    const before = state.validated.find(v => v.point === point && v.set === set.name)
+    const entry: Validated = { point, set: set.name, prs: [...new Set([...(before?.prs ?? []), ...prs])], at: before?.at ?? deps.now().toISOString() }
     const sets = state.sets.map(s => s.name !== set.name || s.closed_at !== undefined || tip === undefined ? s : { ...s, tip })
-    return { ...state, sets, validated: [...state.validated.filter(v => v.point !== point), entry] }
+    return { ...state, sets, validated: [...state.validated.filter(v => v !== before), entry] }
   })
   say(deps, `${point} validated (${prs.join(', ')}): its block removed from ${removed.length === 0 ? 'no steps (none held it)' : removed.join(', ')}${tip === undefined ? '' : `; the next point's pull request is based on ${tip}`}`)
   const failed: string[] = []
@@ -592,7 +657,7 @@ async function openPullRequests(repo: string, deps: Deps): Promise<OpenPr[]> {
 
 /** The open pull requests whose heads must be in every publication: the stack's and the validated points'. */
 async function stackHeads(set: PocSet, state: PocState, deps: Deps): Promise<{ name: string; sha: string }[]> {
-  const validated = state.validated.flatMap(v => v.prs).map(pr => PR.exec(pr)).filter(m => m !== null)
+  const validated = validatedOf(state, set).flatMap(v => v.prs).map(pr => PR.exec(pr)).filter(m => m !== null)
   const repos = new Set([...(set.stack === undefined ? [] : [set.stack.repo]), ...validated.map(m => m[1] ?? '')])
   const heads = new Map<string, string>()
   for (const repo of repos) {
@@ -628,11 +693,11 @@ async function publish(args: Args, deps: Deps): Promise<void> {
   const steps = new Map(set.variants.map(v => [v.id, readText(v.steps) ?? '']))
   const mine = steps.get(id) ?? ''
   const reasons: string[] = []
-  const validatedPoints = new Set(state.validated.map(v => v.point))
+  const validatedPoints = new Set(validatedOf(state, set).map(v => v.point))
   for (const point of stepsPoints(mine).filter(p => validatedPoints.has(p))) {
     reasons.push(`${variant.steps} holds ${point}, validated: remove its block (poc.sh validate ${point} --pr <owner/repo#n> removes it)`)
   }
-  const open = state.feedback.filter(f => f.closed === undefined)
+  const open = feedbackOf(state, set).filter(f => f.closed === undefined)
   for (const item of open.filter(f => ![...steps.values()].some(text => cites(text, f)))) {
     reasons.push(`${item.id} on ${item.target}, said ${item.said_at}, is cited by no steps line: « ${item.words} »`)
   }
@@ -657,17 +722,21 @@ async function publish(args: Args, deps: Deps): Promise<void> {
   const published = parsePublished(ran.stdout)
   const captures = join(pocRoot(deps.env), project, 'captures', id, short(published.commit))
   mkdirSync(captures, { recursive: true })
-  const points = published.points.length > 0 ? published.points : [{ point: 'home', title: '', link: published.url }]
+  const wanted = stepsPoints(mine)
+  for (const point of wanted.filter(p => !published.points.some(q => q.point === p))) reasons.push(`${id} ${point}: preview.sh publish gave no link for it`)
+  for (const point of published.points.filter(q => !wanted.includes(q.point))) reasons.push(`${id} ${point.point}: preview.sh publish gave a link for it, and the steps do not hold it`)
+  if (reasons.length > 0) throw new Refused([...reasons, `${id} is served at ${short(published.commit)} but not announced: fix it, then poc.sh publish ${id}`])
+  const points = wanted.length > 0 ? published.points : [{ point: 'home', title: '', link: published.url }]
   const pages = points.flatMap(point => WIDTHS.map(w => ({
     key: point.point, url: point.link, width: w.width, height: w.height, capture: join(captures, `${point.point}-${w.name}.png`),
   })))
   const route = routeOf(published.url, config.local)
-  const browsed = await deps.browse(pages, { name: 'poc', value: id, url: route.origin }, route)
+  const browsed = await deps.browse(pages, { name: 'poc', value: id, url: route.origin }, route, config.login)
   if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${browsed.stderr.trim()}`)
   const seen = parseSeen(browsed.stdout)
   for (const page of pages) {
     const found = seen.find(s => s.key === page.key && s.width === page.width)
-    const problems = found === undefined ? ['not opened'] : problemsOf(found)
+    const problems = found === undefined ? ['not opened'] : problemsOf(found, page.url, config.consoleIgnore)
     for (const problem of problems) reasons.push(`${id} ${page.key} at ${page.width} px: ${problem}`)
   }
   if (reasons.length > 0) throw new Refused([...reasons, `${id} is served at ${short(published.commit)} but not announced: fix it, then poc.sh publish ${id}`])
@@ -700,8 +769,9 @@ export function statusLines(state: PocState): string[] {
   }
   const tip = set.tip ?? set.stack?.base
   if (tip !== undefined) lines.push(`pile: the next point's pull request is based on ${tip}`)
-  lines.push(`validated: ${state.validated.length === 0 ? 'none' : state.validated.map(v => `${v.point} (${v.prs.join(', ')})`).join(', ')}`)
-  const open = state.feedback.filter(f => f.closed === undefined)
+  const validated = validatedOf(state, set)
+  lines.push(`validated: ${validated.length === 0 ? 'none' : validated.map(v => `${v.point} (${v.prs.join(', ')})`).join(', ')}`)
+  const open = feedbackOf(state, set).filter(f => f.closed === undefined)
   lines.push(`open feedback: ${open.length === 0 ? 'none' : ''}`.trimEnd())
   for (const item of open) lines.push(`  ${item.id} on ${item.target}, said ${item.said_at}: « ${item.words} »`)
   return lines
@@ -757,15 +827,16 @@ async function close(args: Args, deps: Deps): Promise<void> {
   const project = projectFor(deps.env, one(args, '--project'))
   const { set } = stateOf(deps.env, project)
   if (name !== set.name) throw new Refused(`the open set of ${project} is ${set.name}: poc.sh close ${set.name}`, 2)
-  changeState(deps.env, project, state => ({ ...state, sets: state.sets.map(s => s.name === name && s.closed_at === undefined ? { ...s, closed_at: deps.now().toISOString() } : s) }))
-  say(deps, `poc set ${name} closed`)
   const failed: string[] = []
   for (const variant of set.variants) {
     const ran = await deps.preview(['unpublish', '--id', variant.id])
     if (ran.status === 0) say(deps, `${variant.id} unpublished`)
     else failed.push(`${variant.id} is still served: preview.sh unpublish exited ${ran.status}: ${ran.stderr.trim()}`)
   }
-  if (failed.length > 0) throw new Refused(failed)
+  // The set stays open until nothing of it is served, so that poc.sh close can be run again.
+  if (failed.length > 0) throw new Refused([...failed, `the set ${name} stays open: poc.sh close ${name} again`])
+  changeState(deps.env, project, state => ({ ...state, sets: state.sets.map(s => s.name === name && s.closed_at === undefined ? { ...s, closed_at: deps.now().toISOString() } : s) }))
+  say(deps, `poc set ${name} closed`)
 }
 
 /**
@@ -859,7 +930,7 @@ if (isEntry(import.meta.url)) {
       }
     },
     openPrs: repo => openPrs(env, repo),
-    browse: (pages, cookie, route) => run(['python3', join(here, 'poc-browse.py')], { stderr: 'pipe', input: JSON.stringify({ pages, cookie, route }) }),
+    browse: (pages, cookie, route, login) => run(['python3', join(here, 'poc-browse.py')], { stderr: 'pipe', input: JSON.stringify({ pages, cookie, route, login }) }),
     ...machine,
   })
 }
