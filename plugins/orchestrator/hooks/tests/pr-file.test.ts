@@ -203,6 +203,30 @@ test('a failed call keeps the pull requests read before, says so on the log, and
   expect(calls.length).toBe(2)
 })
 
+test('a call the machine slept through marks no failure and says nothing: the next reader calls again', async () => {
+  const { dollar, file, files, logs } = world()
+  await refreshPrFile(dollar, NOW)
+  const run = dollar.process.run
+  const real = Date
+  let clock = NOW + PR_FILE_INTERVAL_MS
+  // Started in a DarkWake, the Mac asleep 2 s later: the bound is seen passed at the next wake.
+  dollar.process.run = async (argv, init) => {
+    if (argv[0] !== 'gh') return run(argv, init)
+    clock += 929_000
+    throw new Error('$.process.run(gh) aborted: still running after 15000ms')
+  }
+  globalThis.Date = class extends real { static override now = () => clock } as DateConstructor
+  try {
+    await refreshPrFile(dollar, clock)
+  } finally {
+    globalThis.Date = real
+  }
+  expect(file()?.error).toBe(undefined)
+  expect(files.has(prLogPath(STATE))).toBe(false)
+  expect(logs).toEqual([])
+  expect(isFresh(file(), clock)).toBe(false)
+})
+
 test('a lock another session holds is its refresh: this one makes no call and logs nothing', async () => {
   const { dollar, calls, files, logs } = world()
   files.set(`${prFilePath(STATE)}.lock`, '1\n')
