@@ -139,6 +139,7 @@ function fake(over: Over) {
   }) + '\n')
   const usage = { context: { tokens: over.tokens ?? 120000, window: 1000000, percent: 12 } }
   const dollar = hostOf({
+    clock: { every: () => ({ cancel: () => undefined }) },
     session: { id: async () => 's-one', usage: async () => usage, model: async () => 'a-model', send: async () => ({ isDelivered: true as const }) },
     env: { get: async (n: string) => env[n] },
     plugin: { root: '/plugins/orch-root' },
