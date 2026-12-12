@@ -124,8 +124,8 @@ test('open: validated, refused without goals, warned on unplanned goals', async 
     '0|1\n|WARNING: G1 is in no phase and not ruled out: plan it or put it to the operator\nWARNING: G2 is in no phase and not ruled out: plan it or put it to the operator\nWARNING: goals met=0/1\n')
   assert.equal(await cli(['open', r, '--class', 'c', '--model', 'm', '--effort', 'high', '--explore']), '0|2\n|')
   assert.deepEqual(rows(), [
-    { id: 1, opened: '2026-11-08T10:11:12Z', class: 'c', tier: 'deep', label: 'one', rounds: 0, state: 'open', verdict: '', cascade: true },
-    { id: 2, opened: '2026-11-08T10:11:12Z', class: 'c', tier: '', label: '', rounds: 0, state: 'open', verdict: '', cascade: false, model: 'm', effort: 'high', explore: true, cost_usd: 0, sessions: [], cost_incomplete: false },
+    { id: 1, opened: '2026-11-08T10:11:12Z', class: 'c', tier: 'deep', label: 'one', rounds: 0, state: 'open', verdict: '', cascade: true, phase: 'unheld', phase_since: '2026-11-08T10:11:12Z', blocked_ms: 0, unheld_ms: 0, unheld_max_ms: 0 },
+    { id: 2, opened: '2026-11-08T10:11:12Z', class: 'c', tier: '', label: '', rounds: 0, state: 'open', verdict: '', cascade: false, model: 'm', effort: 'high', explore: true, cost_usd: 0, sessions: [], cost_incomplete: false, phase: 'unheld', phase_since: '2026-11-08T10:11:12Z', blocked_ms: 0, unheld_ms: 0, unheld_max_ms: 0 },
   ])
   // The corrective class's former name, given on the command line, is written as the class it stands for.
   assert.equal(await cli(['open', r, '--class', 'n-bis', '--tier', 'light']), '0|3\n|')
@@ -1114,4 +1114,20 @@ test('yield --repo: the defects per merged pull request, reviewed or not and by 
   status = 1
   assert.equal((await said())[0], 'merged pull requests of o/r: the forge could not be read')
   assert.match(await cli(['yield', r, '--repo', 'r'], d), /--repo takes <owner\/name>/)
+})
+
+test('the record times an open row: executable with no agent until one is put on it, its launch settings kept beside it', async () => {
+  await withGoals()
+  const at = (minute: number, d: Deps & World = deps()): Deps & World => ({ ...d, now: () => new Date(Date.parse('2026-11-08T10:00:00Z') + minute * 60_000) })
+  await cli(['open', rec(), '--class', 'c', '--tier', 'deep', '--blocker', 'row 9 closed'], at(0))
+  await cli(['blocker', rec(), '1', 'none'], at(10))
+  await cli(['agent', rec(), '1', 'Work: a', '--setting', 'model=m-1', '--setting', 'permission_mode=auto'], at(40))
+  assert.equal(rows()[0]?.['blocked_ms'], 600_000)
+  assert.equal(rows()[0]?.['unheld_max_ms'], 1_800_000)
+  assert.equal(rows()[0]?.['phase'], 'held')
+  assert.deepEqual(rows()[0]?.['launch'], { model: 'm-1', permission_mode: 'auto' })
+  assert.match(await cli(['agent', rec(), '1', 'Work: a', '--setting', 'no value'], at(41)), /agent: give the session's name/)
+  await cli(['close', rec(), '1', '--verdict', 'done'], at(50))
+  assert.equal(rows()[0]?.['unheld_ms'], 1_800_000)
+  assert.equal('phase' in (rows()[0] ?? {}), false)
 })

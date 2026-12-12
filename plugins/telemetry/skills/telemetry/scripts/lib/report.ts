@@ -1,24 +1,27 @@
 // The weekly report: what a week of the machine cost and delivered, computed from what is recorded
 // and nothing else. Read-only. It reads the day files of the store, the orchestrator's dispatch
-// records, round files and measure files, GitHub through `gh`, and the tooling checkout's own
-// `npm run prompts` and `npm run rules` (their `--json`); a figure none of them holds
+// records, round files and measure files, the deploy state (`installed.json`), GitHub through `gh`, and
+// the tooling checkout's own `npm run prompts` and `npm run rules` (their `--json`); a figure none of them holds
 // prints `n/a` and says why, never an estimate. Days are Paris days (the operator's), the store's
 // are UTC. Time is injected.
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { journalDir, JOURNAL_FOLD_FILE, LEARNING_CONTRACT, parseJournalEvent } from '../../../../core/learning.ts'
+import { DEPLOY_MARKETPLACE, DEPLOY_STATE_FILE, DEPLOYS_DIR, parseDeployState, type DeployState } from '../../../../core/deploy-state.ts'
+import { journalDir, journalEntryOf, JOURNAL_FOLD_FILE, LEARNING_CONTRACT, parseJournalEvent } from '../../../../core/learning.ts'
 import { currentRole, ROLES } from '../../../../core/names.ts'
 import { MEASURE_DIR, MODULE_DIR, parseMeasure, RECORDS_DIR, ROUND_ARCHIVE_DIR, ROUND_DIR } from '../../../../core/orchestration.ts'
 import { setting } from '../../../../core/env.ts'
 import { moduleDirUnder } from '../../../../core/roots.ts'
 import { parseRoundQuestion } from '../../../../core/round-question.ts'
+import { median, prsOf, rowLines, span, unheldFigure, waitsOf, type FellAt, type Row } from './efficiency.ts'
 import { num, record, text } from './manifest.ts'
+import { Spend } from './spend.ts'
 import { dayFiles, eventsDir } from './store.ts'
 import { readPrices, UnitCosts, type ClosedRow, type Merged } from './unitcosts.ts'
 
 
 /** What each figure of the target is held to. */
-export const TARGETS = { contextTokens: 200_000, generationMs: 2 * 3_600_000, firstTurnTokens: 60_000, lineToMergeMs: 3_600_000, toolSpendPercent: 20 } as const
+export const TARGETS = { contextTokens: 200_000, generationMs: 2 * 3_600_000, firstTurnTokens: 60_000, lineToMergeMs: 3_600_000, toolSpendPercent: 20, unheldMs: 15 * 60_000, mergeToServiceMs: 2 * 3_600_000, firstCallTokens: 30_000 } as const
 
 /** A cold rewrite: a turn's first call, after an idle gap, that wrote at least this many tokens to the prompt cache and wrote more than it read. */
 export const COLD_REWRITE = { minWriteTokens: 10_000 } as const
@@ -40,7 +43,7 @@ export interface ReportInput {
   readonly now: number
   /** The first of the seven Paris days; the seven ending today when absent. */
   readonly week: string | undefined
-  /** The repositories the tool is made in; the working directory's when empty. */
+  /** The repositories the tool is made in; when empty, the deployed catalogue's, else the working directory's. */
   readonly tools: readonly string[]
   readonly cwd: string
   readonly gh: Gh
@@ -48,6 +51,8 @@ export interface ReportInput {
   readonly check: Check
   /** The `owner/name` a directory's git remote names. */
   readonly repositoryAt: (dir: string) => string | undefined
+  /** This machine's name, as the export names it. */
+  readonly machine?: string
 }
 
 /** The options of `report`, or what is wrong with them. */
@@ -65,18 +70,14 @@ export function parseOptions(args: readonly string[]): { week: string | undefine
 }
 
 const PARIS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' })
+const PARIS_MINUTE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const parisDay = (ms: number): string => PARIS.format(ms)
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
 const dayOf = (iso: string | undefined): string | undefined => (iso === undefined || !Number.isFinite(Date.parse(iso)) ? undefined : parisDay(Date.parse(iso)))
 
-const median = (xs: readonly number[]): number | undefined => {
-  const s = [...xs].sort((a, b) => a - b)
-  return s.length === 0 ? undefined : s.length % 2 === 1 ? s[(s.length - 1) / 2] : ((s[s.length / 2 - 1] ?? 0) + (s[s.length / 2] ?? 0)) / 2
-}
 const pct = (part: number, whole: number): string => `${whole > 0 ? Math.round((100 * part) / whole) : 0} %`
 const usd = (x: number): string => `$${x.toFixed(2)}`
 const tok = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`)
-const span = (ms: number): string => (ms < 2 * 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`)
 const NA = (why: string): string => `n/a — ${why}`
 const sum = (o: unknown): number => Object.values(record(o)).reduce<number>((n, v) => n + (num(v) ?? 0), 0)
 
@@ -111,6 +112,8 @@ interface Session {
   firstContext: number | undefined
   /** The session began in the window, or an event of it came before. */
   began: boolean
+  /** Launched by the orchestrator rather than by the operator. */
+  spawned: boolean
   seenBefore: boolean
   live: boolean
   targets: Set<string>
@@ -126,10 +129,12 @@ const roleOfRefusal = (role: string | undefined): string => REFUSAL_ROLES.find(r
 const PLUGIN_NAME = new RegExp(LEARNING_CONTRACT.patterns.plugin)
 
 /** The events of the store, folded into what the report needs. */
-function gather(input: ReportInput, start: string, end: string, skipped: { n: number }, unit: UnitCosts) {
+function gather(input: ReportInput, start: string, end: string, skipped: { n: number }, unit: UnitCosts, spend: Spend) {
   const sessions = new Map<string, Session>()
   const questions = new Map<string, number>()
   const turns: { session: string; tokens: number }[] = []
+  /** The waits of the week's answered questions. */
+  const answered: number[] = []
   const calls = new Map<string, Map<string, Call>>()
   for (const name of dayFiles(eventsDir(join(input.config, 'telemetry')))) {
     for (const line of readFileSync(join(eventsDir(join(input.config, 'telemetry')), name), 'utf8').split('\n')) {
@@ -145,7 +150,8 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       const day = dayOf(text(e['ts']))
       if (kind === undefined || id === undefined || day === undefined) continue
       unit.add(e, day)
-      const s = sessions.get(id) ?? { cwd: undefined, project: undefined, role: undefined, plan: undefined, planTurns: new Map<string, number>(), before: 0, upTo: undefined, peak: undefined, restarted: false, turnCost: 0, turnCosted: 0, turnUncosted: false, inside: false, tokens: 0, life: undefined, firstContext: undefined, began: false, seenBefore: false, live: false, targets: new Set<string>(), refused: [], summarized: undefined }
+      spend.add(e, day)
+      const s = sessions.get(id) ?? { cwd: undefined, project: undefined, role: undefined, plan: undefined, planTurns: new Map<string, number>(), before: 0, upTo: undefined, peak: undefined, restarted: false, turnCost: 0, turnCosted: 0, turnUncosted: false, inside: false, tokens: 0, life: undefined, firstContext: undefined, began: false, spawned: false, seenBefore: false, live: false, targets: new Set<string>(), refused: [], summarized: undefined }
       sessions.set(id, s)
       s.cwd = text(e['cwd']) ?? s.cwd
       s.project = text(e['project']) ?? s.project
@@ -175,7 +181,13 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       }
       if (!inWindow) continue
       s.inside = true
-      if (kind === 'session_start') s.began = true
+      if (kind === 'session_start') {
+        s.began = true
+        s.spawned ||= e['spawned'] === true
+      }
+      const waited = kind === 'question' ? num(e['wait_ms']) : undefined
+      // A round question withdrawn or closed has a wait too, and no answer.
+      if (waited !== undefined && (e['source'] === 'ask_user' || e['status'] === 'answered')) answered.push(waited)
       if (kind === 'turn_end') {
         // A turn with no figure of its own (the host gave none) leaves a sum of the window's turns incomplete.
         const turnCost = num(e['turn_cost_usd'])
@@ -207,7 +219,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       }
     }
   }
-  return { sessions, questions, turns, calls }
+  return { sessions, questions, turns, calls, answered }
 }
 
 /** What the report reads of an `api_call` event: when it began, its prompt, and what it read and wrote of the prompt cache. */
@@ -218,6 +230,8 @@ interface Call {
   end: number
   read: number
   write: number
+  /** Everything it read: the fresh input and both sides of the cache. */
+  context: number
 }
 
 function callOf(e: Record<string, unknown>): Call | undefined {
@@ -225,7 +239,8 @@ function callOf(e: Record<string, unknown>): Call | undefined {
   if (message === undefined || prompt === undefined || !Number.isFinite(start)) return undefined
   const usage = record(e['usage'])
   const end = Date.parse(text(e['end']) ?? '')
-  return { message, prompt, start, end: Number.isFinite(end) ? Math.max(start, end) : start, read: num(usage['cache_read_input_tokens']) ?? 0, write: num(usage['cache_creation_input_tokens']) ?? 0 }
+  const [read, write] = [num(usage['cache_read_input_tokens']) ?? 0, num(usage['cache_creation_input_tokens']) ?? 0]
+  return { message, prompt, start, end: Number.isFinite(end) ? Math.max(start, end) : start, read, write, context: (num(usage['input_tokens']) ?? 0) + read + write }
 }
 
 /**
@@ -266,11 +281,26 @@ function coldRewrites(calls: ReadonlyMap<string, ReadonlyMap<string, Call>>, rol
   return `${parts.join('; ')} — a turn's first call after an idle gap that wrote ≥ ${tok(COLD_REWRITE.minWriteTokens)} and more than it read, per session role`
 }
 
+/** The time each session role spent between a turn's last call and the next turn's first, over the turns that began in the week. */
+function idleBetweenTurns(calls: ReadonlyMap<string, ReadonlyMap<string, Call>>, roleOf: (session: string) => string, inWindow: (start: number) => boolean): string {
+  const gaps = new Map<string, number[]>()
+  for (const [session, byMessage] of calls) {
+    let previous: Call | undefined
+    for (const call of [...byMessage.values()].sort((a, b) => a.start - b.start)) {
+      if (previous !== undefined && previous.prompt !== call.prompt && inWindow(call.start)) gaps.set(roleOf(session), [...(gaps.get(roleOf(session)) ?? []), Math.max(0, call.start - previous.end)])
+      previous = call
+    }
+  }
+  if (gaps.size === 0) return NA('no api_call event of the week holds a turn after an earlier one')
+  return [...gaps].sort(([a], [b]) => (a < b ? -1 : 1)).map(([role, xs]) => `${role} median ${span(median(xs) ?? 0)} over ${xs.length} gaps (total ${span(xs.reduce((a, b) => a + b, 0))})`).join('; ')
+}
+
 /** The files of a directory of the orchestrator's module, read by `parse`; a file `parse` refuses is left out. */
-function filesOf<T>(dir: string, parse: (body: string) => T, skipped: { n: number }): { name: string; value: T }[] {
+function filesOf<T>(dir: string, parse: (body: string) => T, skipped: { n: number }, suffix = ''): { name: string; value: T }[] {
   let names: string[]
   try {
-    names = readdirSync(dir)
+    // A directory also holds files of other kinds (the measure directory's `.brief` pointers): no damage.
+    names = readdirSync(dir).filter(name => name.endsWith(suffix))
   } catch {
     return []
   }
@@ -288,16 +318,18 @@ function filesOf<T>(dir: string, parse: (body: string) => T, skipped: { n: numbe
 const json = (body: string): unknown => JSON.parse(body)
 
 /** The refusals the learning journals hold, each with its guard source and its Paris day: `<config>/<plugin>/journal/*.json`, read as the learning plugin reads them. */
-function journalRefusals(config: string, skipped: { n: number }): { found: { plugin: string; code: string; day: string | undefined }[]; journals: Set<string> } {
+function journalRefusals(config: string, skipped: { n: number }): { found: { plugin: string; code: string; day: string | undefined }[]; journals: Set<string>; since: Map<string, string> } {
   const found: { plugin: string; code: string; day: string | undefined }[] = []
   const journals = new Set<string>()
+  /** A journal that has dropped events (its fold file holds them): the time of the oldest it keeps. */
+  const since = new Map<string, string>()
   let plugins: string[]
   try {
     plugins = readdirSync(config)
   } catch (error) {
     // No configuration directory holds no journal; one that cannot be read is a gap the heading counts.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') skipped.n++
-    return { found, journals }
+    return { found, journals, since }
   }
   for (const name of plugins.filter(n => PLUGIN_NAME.test(n))) {
     const dir = journalDir(config, name)
@@ -310,6 +342,8 @@ function journalRefusals(config: string, skipped: { n: number }): { found: { plu
       skipped.n++
       continue
     }
+    const oldest = files.flatMap(f => journalEntryOf(f)?.at ?? []).sort()[0]
+    if (files.includes(JOURNAL_FOLD_FILE) && oldest !== undefined) since.set(name, oldest)
     for (const file of files.filter(f => f.endsWith('.json') && f !== JOURNAL_FOLD_FILE)) {
       try {
         const event = parseJournalEvent(JSON.parse(readFileSync(join(dir, file), 'utf8')))
@@ -320,7 +354,7 @@ function journalRefusals(config: string, skipped: { n: number }): { found: { plu
       }
     }
   }
-  return { found, journals }
+  return { found, journals, since }
 }
 
 /** A record's real path, so that a link to it is the same record; a path that does not resolve keeps its spelling, as a record that is gone holds no row. */
@@ -332,13 +366,22 @@ function realPath(path: string): string {
   }
 }
 
-/** The closed rows of every dispatch record the registry points at: `{opened, closed}` in ms, and the review rounds the row had. */
-function dispatchLines(module: string, skipped: { n: number }): (ClosedRow & { opened: number })[] {
+/** A dispatch row with its times in ms, `closed` for a closed one only. */
+interface DispatchRow {
+  readonly row: Row
+  /** The record that holds it: a row id is unique within one. */
+  readonly record: string
+  readonly opened: number
+  readonly closed: number | undefined
+}
+
+/** The rows of every dispatch record the registry points at, the ledger lines left out. */
+function dispatchRows(module: string, skipped: { n: number }): DispatchRow[] {
   const paths = new Set<string>()
   for (const { value } of filesOf(join(module, RECORDS_DIR), body => body, skipped)) {
     for (const path of value.split('\n')) if (path.trim() !== '') paths.add(realPath(path.trim()))
   }
-  const rows: (ClosedRow & { opened: number })[] = []
+  const rows: DispatchRow[] = []
   for (const path of paths) {
     let body = ''
     try {
@@ -348,11 +391,55 @@ function dispatchLines(module: string, skipped: { n: number }): (ClosedRow & { o
       try {
         const row = record(JSON.parse(line))
         const [opened, closed] = [Date.parse(text(row['opened']) ?? ''), Date.parse(text(row['closed']) ?? '')]
-        if (row['state'] === 'closed' && Number.isFinite(opened) && Number.isFinite(closed)) rows.push({ opened, closed, rounds: num(row['rounds']) })
+        if (row['state'] === 'closed' && Number.isFinite(opened) && Number.isFinite(closed)) rows.push({ row, record: path, opened, closed })
+        else if (row['state'] === 'open' && Number.isFinite(opened)) rows.push({ row, record: path, opened, closed: undefined })
       } catch { /* a line that is no row */ }
     }
   }
   return rows
+}
+
+/** The deploy state of the catalogue under the configuration directory, or why there is none. */
+function deployState(config: string): { state: DeployState } | { why: string } {
+  const path = join(config, DEPLOYS_DIR, DEPLOY_MARKETPLACE, DEPLOY_STATE_FILE)
+  try {
+    return { state: parseDeployState(readFileSync(path, 'utf8')) }
+  } catch (error) {
+    return { why: (error as NodeJS.ErrnoException).code === 'ENOENT' ? `no deploy state (${path})` : `${path} cannot be read: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/**
+ * Figure 2 for the deployed repository: from a pull request's merge to the first install of a commit
+ * that holds it, a commit of main holding every merge made before its own.
+ */
+function mergeToService(state: DeployState, listed: readonly Record<string, unknown>[], inWindow: (day: string | undefined) => boolean): string {
+  const mergedAt = new Map<string, number>()
+  for (const pr of listed) {
+    const commit = text(record(pr['mergeCommit'])['oid'])
+    if (commit !== undefined) mergedAt.set(commit, Date.parse(text(pr['mergedAt']) ?? ''))
+  }
+  const installs = state.history.map(entry => ({ at: Date.parse(entry.at), holds: mergedAt.get(entry.commit) })).sort((a, b) => a.at - b.at)
+  const delays: number[] = []
+  let waiting = 0
+  for (const pr of listed.filter(row => inWindow(dayOf(text(row['mergedAt']))))) {
+    const merged = Date.parse(text(pr['mergedAt']) ?? '')
+    const install = installs.find(i => i.holds !== undefined && i.holds >= merged && i.at >= merged)
+    if (install === undefined) waiting++
+    else delays.push(install.at - merged)
+  }
+  if (delays.length === 0) return NA(waiting === 0 ? 'no pull request of it merged in the week' : `none of the ${waiting} merged in the week is in an install this machine records`)
+  return `${state.repo} on this machine: median ${span(median(delays) ?? 0)}, longest ${span(Math.max(...delays))} over ${delays.length} pull requests merged in the week, ${waiting} not installed yet (target ≤ ${span(TARGETS.mergeToServiceMs)}; other repositories: n/a, no log records their deploys)`
+}
+
+/** Figure 8 between installs: the prompt tokens of the commit installed when the week began, or of its first install, against its last. */
+function promptTokensFigure(state: DeployState, start: string, end: string): string {
+  const weighed = state.history.flatMap(entry => (entry.promptTokens === undefined ? [] : [{ day: dayOf(entry.at) ?? '', at: Date.parse(entry.at), tokens: entry.promptTokens }])).sort((a, b) => a.at - b.at)
+  const within = weighed.filter(w => w.day >= start && w.day <= end)
+  const [first, last] = [weighed.filter(w => w.day < start).at(-1) ?? within[0], within.at(-1)]
+  if (first === undefined || last === undefined) return NA('no install of the week records its prompt tokens: the deploy records them from this change on')
+  const net = last.tokens - first.tokens
+  return `${first.tokens} → ${last.tokens}, net ${net > 0 ? '+' : ''}${net} over the week's ${within.length} installs (target net ≤ 0; briefs and hook text are not counted)`
 }
 
 function ghJson(gh: Gh, args: readonly string[], limit: number): unknown[] | string {
@@ -436,13 +523,16 @@ export function report(input: ReportInput): string[] {
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i))
   const inWindow = (day: string | undefined): boolean => day !== undefined && day >= start && day <= end
   const module = moduleDirUnder(input.config, input.env['ORCHESTRATOR_MODULE_DIR'])
-  const tools = input.tools.length > 0 ? input.tools : [input.repositoryAt(input.cwd)].filter((r): r is string => r !== undefined)
+  const deploy = deployState(input.config)
+  const deployed = 'state' in deploy ? deploy.state.repo : undefined
+  const tools = input.tools.length > 0 ? input.tools : [deployed ?? input.repositoryAt(input.cwd)].filter((r): r is string => r !== undefined)
   const skipped = { n: 0 }
   // The prices are the orchestrator's (its protected root's routing/prices.json): the cost rule is core's usage-cost.ts.
   const priceFile = join(setting(input.env, 'ORCHESTRATOR_STATE_DIR') ?? join(input.config, MODULE_DIR), 'routing', 'prices.json')
   const priced = readPrices(priceFile)
   const unit = new UnitCosts('prices' in priced ? priced.prices : undefined, addDays(start, -1), end)
-  const { sessions, questions, turns, calls } = gather(input, start, end, skipped, unit)
+  const spend = new Spend()
+  const { sessions, questions, turns, calls, answered } = gather(input, start, end, skipped, unit, spend)
   const isTool = (name: string): boolean => tools.some(t => t.toLowerCase() === name.toLowerCase())
   const remotes = new Map<string, string | undefined>()
   const repositoryAt = (dir: string): string | undefined => (remotes.has(dir) ? remotes.get(dir) : remotes.set(dir, input.repositoryAt(dir)).get(dir))
@@ -553,15 +643,25 @@ export function report(input: ReportInput): string[] {
     if (r !== '' && !repos.some(known => known.toLowerCase() === r.toLowerCase())) repos.push(r)
   }
   const delays: number[] = []
+  /** When each listed pull request merged, `owner/name#N` in lower case. */
+  const mergedAt = new Map<string, number>()
+  /** The deployed repository's listing, or why there is none. */
+  let ofDeployed: Record<string, unknown>[] | string = 'its merged pull requests were not listed'
   const mergedByDay = new Map<string, number>()
   let unlisted = 0
   out.push('', 'pull requests merged (created → merged, cost of the sessions that name that one pull request)')
   for (const repo of repos) {
-    const listed = ghJson(input.gh, ['pr', 'list', '-R', repo, '--state', 'merged', '--search', `merged:>=${addDays(start, -1)}`, '--json', 'number,createdAt,mergedAt'], 1000)
+    const isDeployed = repo.toLowerCase() === deployed?.toLowerCase()
+    const listed = ghJson(input.gh, ['pr', 'list', '-R', repo, '--state', 'merged', '--search', `merged:>=${addDays(start, -1)}`, '--json', `number,createdAt,mergedAt${isDeployed ? ',mergeCommit' : ''}`], 1000)
+    if (isDeployed) ofDeployed = typeof listed === 'string' ? listed : listed.map(record)
     if (typeof listed === 'string') {
       unlisted++
       out.push(`  ${repo}: ${NA(listed)}`)
       continue
+    }
+    for (const row of listed.map(record)) {
+      const at = Date.parse(text(row['mergedAt']) ?? '')
+      if (Number.isFinite(at)) mergedAt.set(`${repo}#${num(row['number'])}`.toLowerCase(), at)
     }
     for (const row of listed.map(record).filter(r => inWindow(dayOf(text(r['mergedAt'])))).sort((a, b) => (num(a['number']) ?? 0) - (num(b['number']) ?? 0))) {
       const delay = Date.parse(text(row['mergedAt']) ?? '') - Date.parse(text(row['createdAt']) ?? '')
@@ -617,12 +717,16 @@ export function report(input: ReportInput): string[] {
   // Coverage: a plugin keeps a journal or not, so the table holds the codes of those that do; the role table counts every refusal the events hold.
   const noJournal = [...deciders].filter(name => !journaled.journals.has(name)).sort()
   out.push(`  coverage: this table counts ${[...sources.values()].reduce((n, c) => n + c.count, 0)} refusals, the role table ${[...byRole.values()].reduce((n, d) => n + d.all, 0)}; no journal for ${noJournal.length === 0 ? 'any plugin that refused' : noJournal.join(', ')}`)
+  for (const [plugin, at] of [...journaled.since].sort()) {
+    if (parisDay(Date.parse(at)) >= start) out.push(`  period: ${plugin} is counted from ${parisDay(Date.parse(at))} ${PARIS_MINUTE.format(Date.parse(at))} (Paris) only: its journal keeps a bounded number of events and has dropped the earlier ones`)
+  }
   out.push('', 'role          refusals  of them by a plugin')
   for (const [role, d] of byRole) out.push(`${role.padEnd(12)}  ${String(d.all).padStart(8)}  ${String(d.plugin).padStart(19)}`)
 
   out.push('', `cold rewrites: ${coldRewrites(calls, session => sessions.get(session)?.role ?? 'other', start => inWindow(parisDay(start)))}`)
 
-  const closedRows = dispatchLines(module, skipped)
+  const rows = dispatchRows(module, skipped)
+  const closedRows = rows.flatMap(r => (r.closed === undefined ? [] : [{ row: r.row, record: r.record, opened: r.opened, closed: r.closed, rounds: num(r.row['rounds']) }]))
   const mergedPrs: Merged = repos.length === 0 ? { why: 'no repository to list the pull requests of' } : unlisted === repos.length ? { why: 'gh listed no repository\'s pull requests' } : { byDay: mergedByDay, unlisted }
   out.push(...unit.lines({ days, prices: 'prices' in priced ? priced.prices : undefined, noPrices: 'why' in priced ? priced.why : '', merged: mergedPrs, rows: closedRows.length === 0 ? undefined : closedRows, dayOf: parisDay }))
 
@@ -636,28 +740,66 @@ export function report(input: ReportInput): string[] {
   const orchestrators = [...sessions].filter(([, s]) => s.role === 'orchestrator')
   const lives = orchestrators.flatMap(([, s]) => (s.life !== undefined && Number.isFinite(s.life) ? [s.life] : []))
   const starts = new Map<string, number>()
-  for (const { name, value } of filesOf(join(module, MEASURE_DIR), json, skipped)) {
+  for (const { name, value } of filesOf(join(module, MEASURE_DIR), json, skipped, '.json')) {
     const measured = parseMeasure(JSON.stringify(value))
     if (measured?.start !== undefined && inWindow(dayOf(measured.start.at))) starts.set(name.replace(/\.json$/, ''), measured.start.tokens)
   }
   const firsts = orchestrators.flatMap(([id, s]) => { const f = starts.get(id) ?? (s.began ? s.firstContext : undefined); return f === undefined ? [] : [f] })
-  const lines = closedRows.filter(l => inWindow(parisDay(l.closed))).map(l => l.closed - l.opened)
+  const closedInWeek = closedRows.filter(l => inWindow(parisDay(l.closed)))
+  const lines = closedInWeek.map(l => l.closed - l.opened)
+  // Figure 6: a row is merged once its last pull request is; an open row counts only when all of them are.
+  const toMerge = rows.flatMap(r => {
+    const prs = prsOf(r.row)
+    const found = prs.flatMap(pr => mergedAt.get(pr) ?? [])
+    if (found.length === 0 || (r.closed === undefined && found.length < prs.length)) return []
+    const last = Math.max(...found)
+    return inWindow(parisDay(last)) ? [Math.max(0, last - r.opened)] : []
+  })
+  // Figure 10: what an orchestrator a launcher started read on its first call.
+  const launched = orchestrators.flatMap(([id, s]) => {
+    const first = s.began && s.spawned ? [...(calls.get(id)?.values() ?? [])].sort((a, b) => a.start - b.start)[0] : undefined
+    return first === undefined ? [] : [first.context]
+  })
+  // A row's undated blocker ended when the row it names closed, or when the pull request it names merged.
+  const closedAt = new Map(closedRows.map(r => [`${r.record}#${num(r.row['id'])}`, r.closed]))
+  const waitsAt = (r: DispatchRow) => {
+    const fellAt: FellAt = on => {
+      const row = /^row (\d+) closed$/.exec(on)
+      const pr = /^PR (\S+#\d+) merged$/.exec(on)
+      return row !== null ? closedAt.get(`${r.record}#${row[1]}`) : pr !== null ? mergedAt.get((pr[1] ?? '').toLowerCase()) : undefined
+    }
+    return waitsOf(r.row, input.now, fellAt) ?? []
+  }
+  const closedWaits = rows.filter(r => r.closed !== undefined && inWindow(parisDay(r.closed))).flatMap(waitsAt)
+  // The open rows say where they stand now: they count in the week that holds today.
+  const timed = [...closedWaits, ...(end >= parisDay(input.now) ? rows.filter(r => r.closed === undefined).flatMap(waitsAt) : [])]
+
+  out.push(...spend.lines({ days, machine: input.machine ?? 'this one', roleOf: session => sessions.get(session)?.role ?? 'other' }))
+  out.push(...rowLines(closedInWeek.map(l => l.row), closedWaits))
+  out.push(`  operator wait: ${answered.length === 0 ? NA('no answered question of the week records its wait') : `${answered.length} answered questions, median ${span(median(answered) ?? 0)}, total ${span(answered.reduce((a, b) => a + b, 0))} (the waits of questions open at once add up)`}`)
+  out.push(`  sessions idle between turns: ${idleBetweenTurns(calls, session => sessions.get(session)?.role ?? 'other', start => inWindow(parisDay(start)))}`)
+
   const asked = round.flatMap(r => (r.blocks === undefined ? [] : [r.blocks]))
   const repeated = asked.filter((b, i) => asked.indexOf(b) < i).length
   const merged = median(delays)
   const lineMedian = median(lines)
+  const mergeMedian = median(toMerge)
   const runs = tools.map(repo => [repo, ghJson(input.gh, ['run', 'list', '-R', repo, '--branch', 'main', '--created', `>=${addDays(start, -1)}`, '--json', 'conclusion,createdAt'], 500)] as const)
   const failed = runs.find(([, r]) => typeof r === 'string')
-  const rows = runs.flatMap(([, r]) => (typeof r === 'string' ? [] : r.map(record).filter(x => inWindow(dayOf(text(x['createdAt']))))))
+  const onMain = runs.flatMap(([, r]) => (typeof r === 'string' ? [] : r.map(record).filter(x => inWindow(dayOf(text(x['createdAt']))))))
   const figures: string[] = [
     turns.length === 0 ? NA('no turn_end event with a context fill in the week') : `${high} of ${turns.length} turns above ${tok(TARGETS.contextTokens)} (${pct(high, turns.length)}), peak ${tok(turns.reduce((n, t) => Math.max(n, t.tokens), 0))}; ${[...roleTurns].map(([role, xs]) => `${role} ${xs.filter(x => x > TARGETS.contextTokens).length}/${xs.length}`).join(', ')}`,
     lives.length === 0 ? NA('no orchestrator session ended in the week') : `median ${span(median(lives) ?? 0)} over ${lives.length} orchestrator sessions (target ≥ ${span(TARGETS.generationMs)})`,
     firsts.length === 0 ? NA('no orchestrator start in a measure file and no turn_end of one') : `median ${tok(median(firsts) ?? 0)} over ${firsts.length} orchestrator sessions (target ≤ ${tok(TARGETS.firstTurnTokens)})`,
-    merged === undefined && lineMedian === undefined ? NA('no pull request merged and no line closed in the week') : `pull request ${merged === undefined ? NA('none merged') : `median ${span(merged)} over ${delays.length}${unlisted > 0 ? `, ${unlisted} repository listing(s) n/a` : ''}`}; line ${lineMedian === undefined ? NA('none closed') : `median ${span(lineMedian)} over ${lines.length}`} (target ≤ ${span(TARGETS.lineToMergeMs)})`,
+    merged === undefined && lineMedian === undefined ? NA('no pull request merged and no line closed in the week') : `pull request ${merged === undefined ? NA('none merged') : `median ${span(merged)} over ${delays.length}${unlisted > 0 ? `, ${unlisted} repository listing(s) n/a` : ''}`}; row → merge ${mergeMedian === undefined ? NA('no row names a pull request merged in the week') : `median ${span(mergeMedian)} over ${toMerge.length}`} (target ≤ ${span(TARGETS.lineToMergeMs)}); row open → close ${lineMedian === undefined ? NA('none closed') : `median ${span(lineMedian)} over ${lines.length}`}`,
     round.length === 0 ? NA('no operator question in round/ for the week') : `${repeated} of ${round.length} questions repeat an earlier one's blocks line, exact match (a floor; target 0)`,
-    tools.length === 0 ? NA('no tool repository') : failed !== undefined && typeof failed[1] === 'string' ? NA(`${failed[0]}: ${failed[1]}`) : rows.length === 0 ? NA('no run of main in the week') : `${rows.filter(x => x['conclusion'] === 'success').length} green, ${rows.filter(x => x['conclusion'] === 'failure').length} red runs on main (target 0 red)`,
+    tools.length === 0 ? NA('no tool repository') : failed !== undefined && typeof failed[1] === 'string' ? NA(`${failed[0]}: ${failed[1]}`) : onMain.length === 0 ? NA('no run of main in the week') : `${onMain.filter(x => x['conclusion'] === 'success').length} green, ${onMain.filter(x => x['conclusion'] === 'failure').length} red runs on main (target 0 red)`,
+    unheldFigure(timed, TARGETS.unheldMs, addDays(start, -1)),
+    'why' in deploy ? NA(deploy.why) : typeof ofDeployed === 'string' ? NA(`${deploy.state.repo}: ${ofDeployed}`) : mergeToService(deploy.state, ofDeployed, inWindow),
+    launched.length === 0 ? NA('no launched orchestrator of the week has a recorded first call') : `median ${tok(median(launched) ?? 0)} over ${launched.length} sessions, ${launched.filter(n => n > TARGETS.firstCallTokens).length} above ${tok(TARGETS.firstCallTokens)} (target ≤ ${tok(TARGETS.firstCallTokens)})`,
+    'why' in deploy ? NA(deploy.why) : promptTokensFigure(deploy.state, start, end),
   ]
-  const names = ['context height', 'life of an orchestrator session', 'first turn of a new session', 'delay line → merge', 'a question reaches him once', 'main green']
+  const names = ['context height', 'life of an orchestrator session', 'first turn of a new session', 'delay line → merge', 'a question reaches him once', 'main green', 'row without an agent', 'merge → in service', 'first call of a launched orchestrator', 'prompt tokens loaded, install to install']
   out.push('', ...figures.map((f, i) => `${i + 1} ${names[i] ?? ''}: ${f}`))
   out.push('', ...checkLines(input))
   if (skipped.n > 0) out[0] += ` (${skipped.n} unreadable event lines or files left out)`

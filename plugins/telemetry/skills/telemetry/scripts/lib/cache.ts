@@ -1,7 +1,8 @@
 // The API calls of a session, as the host's transcript records them: raw figures and timestamps,
 // nothing derived. A turn is the calls under one `promptId` (the host's own `turn_duration` entries
 // count the same turns); turns, idle gaps and cold rewrites are read from the calls' times by the
-// report. Nothing of a message's text is read or kept.
+// report. Nothing of a message's text is kept: a caller may take the user entries to say what opened a
+// turn (opening.ts).
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 
 type Fields = Record<string, unknown>
@@ -36,7 +37,7 @@ const ENTRY = /"type": ?"(?:assistant|user)"/
  * (unless `sidechain`: a subagent's own transcript, all of whose entries are one) and a call before
  * any prompt are left out.
  */
-export function apiCalls(lines: string, { sidechain = false }: { sidechain?: boolean } = {}): ApiCall[] {
+export function apiCalls(lines: string, { sidechain = false, onUser }: { sidechain?: boolean; onUser?: ((entry: Fields) => void) | undefined } = {}): ApiCall[] {
   const calls = new Map<string, ApiCall>()
   let prompt: string | undefined
   for (const line of lines.split('\n')) {
@@ -50,6 +51,7 @@ export function apiCalls(lines: string, { sidechain = false }: { sidechain?: boo
     if (entry['isSidechain'] === true && !sidechain) continue
     if (entry['type'] === 'user') {
       prompt = text(entry['promptId']) ?? prompt
+      onUser?.(entry)
       continue
     }
     if (entry['type'] !== 'assistant' || prompt === undefined) continue
@@ -117,7 +119,7 @@ function lastRun(calls: readonly ApiCall[]): { run: ApiCall[]; earlier: boolean 
  * near `endedAt` (the host had not written it yet, or the turn made no call), or, when `startedAt`
  * is given, that began before the turn did, is not the turn asked for: undefined.
  */
-export function lastTurn(path: string, endedAt: number, { startedAt, maxBytes = TAIL_MAX_BYTES }: { startedAt?: number | undefined; maxBytes?: number } = {}): ApiCall[] | undefined {
+export function lastTurn(path: string, endedAt: number, { startedAt, maxBytes = TAIL_MAX_BYTES, onUser }: { startedAt?: number | undefined; maxBytes?: number; onUser?: (entry: Fields) => void } = {}): ApiCall[] | undefined {
   const fd = openSync(path, 'r')
   try {
     const size = fstatSync(fd).size
@@ -129,7 +131,7 @@ export function lastTurn(path: string, endedAt: number, { startedAt, maxBytes = 
       const whole = length === size
       // The window's first line is cut unless the window is the whole file.
       if (!whole) body = body.slice(body.indexOf('\n') + 1)
-      const { run, earlier } = lastRun(apiCalls(body))
+      const { run, earlier } = lastRun(apiCalls(body, { onUser }))
       if (whole || earlier || window >= maxBytes) {
         const first = run[0]
         if (!(whole || earlier) || first === undefined) return undefined

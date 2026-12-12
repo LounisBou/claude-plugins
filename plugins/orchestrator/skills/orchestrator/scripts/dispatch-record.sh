@@ -15,7 +15,7 @@
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> — <reason> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
 #   dispatch-record.sh proof   <record> <id> "proof <machine> <UTC date>: <what was seen>"   (added to the note of a row, open or closed)
-#   dispatch-record.sh agent   <record> <id> "Work: <subject>"|"" "<name>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief; "" takes <name> off a row that still holds it)
+#   dispatch-record.sh agent   <record> <id> "Work: <subject>" [--setting <key>=<value>]... | "" "<name>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief, with the settings it launched it with, `launch`; "" takes <name> off a row that still holds it)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
 #   dispatch-record.sh facts   <record> <id> --head <sha> [--pr <owner/name>#<n>]... [--kept <severity>]... [--set-aside <severity>]...   (the review tool writes it; severity: critical, important, minor or unknown)
@@ -40,6 +40,11 @@
 # needs on it. `summary --open` prints both; the takeover (`succession.sh takeover`) checks each
 # blocker on its artifact and reads an open row whose blocker fell and that no live agent holds as
 # READY NOT STARTED. A row written without a blocker has none recorded.
+#
+# An open row times itself (lib/row-wait.ts): `phase` (blocked, unheld, held) since `phase_since`, and on every
+# write that ends a phase `blocked_ms`, `unheld_ms` and `unheld_max_ms`, which the weekly report reads. A blocker
+# with no date is named in `phase_on` and its stretches kept in `waits`, for the report to end them. A row
+# opened before these fields is not tracked; an agent that died and was left on its row counts as present.
 #
 # A row holds its agent: the launcher writes the name of the session it spawns (or rotates in) on the row its
 # brief's `Row:` line names, `agent`; the takeover, the « Sujets prêts sans worker » line and the module's wake

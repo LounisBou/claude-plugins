@@ -43,6 +43,20 @@ describe('an agent put on its row by the launcher', () => {
     assert.deepEqual(d.warned, [])
   })
 
+  it('writes the compaction window the launcher holds as a number, 0 included', async () => {
+    for (const window of [0, 150_000]) {
+      const d = deps({ [BRIEF]: PHASE, '/b/record.jsonl': open(355) })
+      await recordAgent({ ...spawned('Work: a'), options: { title: 'Work: a', start_brief: BRIEF, compact_window: window } }, d)
+      assert.deepEqual(d.ran[0]?.slice(6), ['--setting', `compact_window=${window}`])
+    }
+  })
+
+  it('writes beside the name the settings the launch was given, and none it was not', async () => {
+    const d = deps({ [BRIEF]: PHASE, '/b/record.jsonl': open(355) })
+    await recordAgent({ ...spawned('Work: a'), options: { title: 'Work: a', start_brief: BRIEF, model: 'm-1', effort: 'high', mode: 'auto', tier: null, plan: '' } }, d)
+    assert.deepEqual(d.ran[0]?.slice(6), ['--setting', 'model=m-1', '--setting', 'effort=high', '--setting', 'permission_mode=auto'])
+  })
+
   it('writes a Work: title\'s name on the row as an Agent: one, and nothing for another title', async () => {
     const files = { [BRIEF]: PHASE, '/b/dispatch-record.jsonl': open(355) }
     const work = deps(files)

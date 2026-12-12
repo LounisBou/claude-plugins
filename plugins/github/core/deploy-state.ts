@@ -15,6 +15,8 @@ export interface Installed {
   readonly commit: string
   /** ISO time of the install. */
   readonly at: string
+  /** The tokens the plugins' prompt files weigh at this commit, measured at its install; absent on an entry written before. */
+  readonly promptTokens?: number
 }
 
 /** The last run that failed: when, and its error in one line. */
@@ -43,7 +45,8 @@ function installedOf(value: unknown): Installed {
   if (!isRecord(value) || typeof value['commit'] !== 'string' || !SHA.test(value['commit']) || typeof value['at'] !== 'string') {
     throw new Error('installed.json: a history entry is not {commit, at}')
   }
-  return { commit: value['commit'], at: value['at'] }
+  const tokens = value['promptTokens']
+  return { commit: value['commit'], at: value['at'], ...(typeof tokens === 'number' && Number.isFinite(tokens) && tokens >= 0 ? { promptTokens: tokens } : {}) }
 }
 
 /** The state file's text validated, or an error naming what is wrong. */

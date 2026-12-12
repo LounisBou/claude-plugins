@@ -17,6 +17,7 @@ import { orchestratorRoots } from '../../../core/roots.ts'
 import { claimOwner, createOnly, firstLineOf, readText, releaseOwner, update } from '../../../core/store.ts'
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 import { goalsFileOf, ownerFileOf, planNotePath } from './lib/record-paths.ts'
+import { openWait, settleWait } from './lib/row-wait.ts'
 import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
@@ -160,6 +161,17 @@ const FORMER_CLASSES: Readonly<Record<string, string>> = { 'n-bis': 'corrective'
 const currentClass = (name: string): string => (Object.hasOwn(FORMER_CLASSES, name) ? FORMER_CLASSES[name] ?? name : name)
 
 const withCurrentClass = (row: Row): Row => (typeof row['class'] === 'string' ? { ...row, class: currentClass(row['class']) } : row)
+
+/** The settings an agent was launched with, from `--setting <key>=<value>` pairs: undefined when a word is none. */
+export function launchOf(words: readonly string[]): Record<string, string> | undefined {
+  const settings: Record<string, string> = {}
+  for (let k = 0; k < words.length; k += 2) {
+    const match = /^([a-z][a-z_]{0,29})=([^\r\n]{1,80})$/.exec(words[k] === '--setting' ? words[k + 1] ?? '' : '')
+    if (match === null) return undefined
+    settings[match[1] ?? ''] = match[2] ?? ''
+  }
+  return settings
+}
 
 /** A row id as `--argjson` reads it: a JSON number, else no id of any row. */
 export function parseId(id: string): number | undefined {
@@ -384,7 +396,12 @@ function rewrite(ctx: Context, id: string, change: (row: Row) => void): void {
   try {
     update(ctx.record, current => {
       const rows = parseRecord(current ?? '')
-      for (const row of rows) if (row['id'] === n) change(row)
+      for (const row of rows) {
+        if (row['id'] !== n) continue
+        const before = { ...row }
+        change(row)
+        settleWait(before, row, ctx.deps.now().getTime())
+      }
       return serialize(rows)
     })
   } catch {
@@ -715,6 +732,7 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
       if (why !== '') row['why'] = why
       if (from !== undefined) row['from'] = from
       if (spend !== undefined) row['spend'] = spend
+      Object.assign(row, openWait(row, ctx.deps.now().getTime()))
       return `${content}${content === '' || content.endsWith('\n') ? '' : '\n'}${JSON.stringify(row)}\n`
     })
   } catch {
@@ -1356,12 +1374,14 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
       if (kept) say(ctx, `kept: row ${id} does not name ${args[1]}`)
       return
     }
-    if (args.length !== 1 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
+    const launch = launchOf(args.slice(1))
+    if (launch === undefined || args.length === 0 || parseSessionName(name)?.role !== 'worker') die(ctx, `agent: give the session's name, one argument, \`Work: <subject>\`, got: ${args.join(' ')}`)
     // The dispatch is the first session put on the row: its spend replaces the one read at `open`.
     const spend = rowOf(ctx, id)['agent'] === undefined ? spendOf(ctx) : undefined
     return rewrite(ctx, id, row => {
       row['agent'] = name
       if (spend !== undefined) row['spend'] = spend
+      if (Object.keys(launch).length > 0) row['launch'] = launch
     })
   }
   // defer: the operator ruled « later » on an open row: it stays open, with his words and a revisit date.

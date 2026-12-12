@@ -493,6 +493,55 @@ describe('the deploy', () => {
     assert.equal(stateIn(box).history[0]?.commit, A)
   })
 
+  it('records with the install what the commit\'s prompts weigh, kept by a reading of the state, and nothing for a tree without any', () => {
+    const box = sandbox()
+    const { host } = fake()
+    const prompted: Host = { ...host, extract: (repo, commit, into) => {
+      host.extract(repo, commit, into)
+      mkdirSync(join(into, 'plugins', 'alpha', 'skills', 's'), { recursive: true })
+      writeFileSync(join(into, 'plugins', 'alpha', 'skills', 's', 'SKILL.md'), 'a'.repeat(400))
+    } }
+    assert.equal(deploy(box, prompted), 0)
+    const weighed = stateIn(box).history[0]?.promptTokens
+    assert.ok(weighed !== undefined && weighed > 0)
+    assert.equal(parseState(readFileSync(join(box.root, 'installed.json'), 'utf8')).history[0]?.promptTokens, weighed)
+  })
+
+  it('measures nothing for a tree with no prompt, and a tree that cannot be measured never stops the deploy', () => {
+    const bare = sandbox()
+    assert.equal(deploy(bare, fake().host), 0)
+    assert.equal('promptTokens' in (stateIn(bare).history[0] ?? {}), false)
+
+    const box = sandbox()
+    const { host } = fake()
+    const unreadable: Host = { ...host, extract: (repo, commit, into) => {
+      host.extract(repo, commit, into)
+      mkdirSync(join(into, 'plugins', 'alpha', 'skills', 's'), { recursive: true })
+      writeFileSync(join(into, 'plugins', 'alpha', 'skills', 's', 'SKILL.md'), 'a'.repeat(400), { mode: 0o000 })
+    } }
+    assert.equal(deploy(box, unreadable), 0)
+    assert.match(box.err.join('\n'), /the prompt tokens were not measured/)
+    assert.equal(stateIn(box).history[0]?.commit, A)
+    assert.equal('promptTokens' in (stateIn(box).history[0] ?? {}), false)
+  })
+
+  it('keeps what an installed commit\'s prompts weigh when it is deployed again by name', () => {
+    const box = sandbox()
+    const state = fake()
+    const prompted: Host = { ...state.host, extract: (repo, commit, into) => {
+      state.host.extract(repo, commit, into)
+      mkdirSync(join(into, 'plugins', 'alpha', 'skills', 's'), { recursive: true })
+      writeFileSync(join(into, 'plugins', 'alpha', 'skills', 's', 'SKILL.md'), 'a'.repeat(400))
+    } }
+    assert.equal(deploy(box, prompted), 0)
+    const weighed = stateIn(box).history[0]?.promptTokens
+    state.green = B
+    assert.equal(deploy(box, prompted), 0)
+    state.green = A
+    assert.equal(deploy(box, prompted, '--commit', A), 0)
+    assert.deepEqual([stateIn(box).history[0]?.commit, stateIn(box).history[0]?.promptTokens], [A, weighed])
+  })
+
   it('does nothing when the green commit is installed', () => {
     const box = sandbox()
     const f = fake()

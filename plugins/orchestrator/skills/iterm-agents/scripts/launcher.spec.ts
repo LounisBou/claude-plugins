@@ -92,7 +92,7 @@ describe('the launcher entry', () => {
     const row = { ...rowDeps(env, io().io), run: async (argv: readonly string[]) => (said.push([...argv]), { status: 0, stdout: '', stderr: '' }) } as RowDeps
     const ok = async (): Promise<number> => 0
     assert.equal(await main(line, env, io().io, prepDeps(env, io().io), ok, row), 0)
-    assert.deepEqual(said.map(argv => argv.slice(2)), [['agent', join(dir, 'record.jsonl'), '355', 'Agent: a']])
+    assert.deepEqual(said.map(argv => argv.slice(2)), [['agent', join(dir, 'record.jsonl'), '355', 'Agent: a', '--setting', 'model=m', '--setting', 'effort=low', '--setting', 'permission_mode=auto', '--setting', 'compact_window=0']])
     said.length = 0
     assert.equal(await main(line, env, io().io, prepDeps(env, io().io), async () => 3, row), 3)
     assert.equal(await main(line, { ...env, ORCHESTRATOR_DRY_RUN: '1' }, io().io, prepDeps(env, io().io), ok, row), 0)
