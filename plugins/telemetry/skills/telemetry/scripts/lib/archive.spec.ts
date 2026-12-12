@@ -141,6 +141,20 @@ test('a closed row\'s files land under project and month and leave the machine; 
   })
 })
 
+test('a file goals.md names stays, and each file that leaves a project\'s directory is written beside it with where it went', () => {
+  scratch(root => {
+    const { dir } = fixture(root)
+    put(join(dir, 'goals.md'), `| G1 | met | a goal | a plan | ${join(dir, 'report-one-brief.md')} |\n`)
+    const remote = remoteOf(root)
+    assert.equal(exported(root, remote).code, 0)
+    assert.equal(existsSync(join(dir, 'report-one-brief.md')), true)
+    const said = readFileSync(`${dir}.moved.log`, 'utf8').split('\n').filter(Boolean)
+    assert.ok(said.includes(`2026-11-15T12:00:00.000Z ${join(dir, 'one-brief.md')} -> ${join(root, 'state', 'export', 'demo/2026-10/box/brief/one-brief.md')}`))
+    assert.equal(said.length, 6)
+    assert.equal(readFileSync(join(root, 'state', 'export', 'demo/2026-10/box/brief/one-brief.md'), 'utf8'), brief(1, 'report-one-brief.md', dir))
+  })
+})
+
 test('a refused push removes nothing, and the next export that pushes removes everything it sent', () => {
   scratch(root => {
     const { dir, module } = fixture(root)

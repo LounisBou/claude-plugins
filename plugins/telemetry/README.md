@@ -47,8 +47,10 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   live readers (`recordedAsked`, the takeover's settled list) read them where they are, so they stay.
   A file goes through the same scan, JSON read as the text it stores and as its parsed strings (one with
   a hit stays where it is and is named, never its value), and leaves the machine only once the push that carries it is
-  done and the repository holds its bytes. A file no closed row names, or one an open row names, is
-  never touched, and nothing is deleted from the repository. The result says how many files were
+  done and the repository holds its bytes, and each one that leaves a project's directory is first
+  written in `briefs/<project>.moved.log`, beside that directory, with the path of its copy in the
+  export's clone. A file no closed row names, or one an open row or the `goals.md` beside a record
+  names, is never touched, and nothing is deleted from the repository. The result says how many files were
   exported, removed from this machine and kept.
 - `telemetry.ts export --auto [--foreground] --config <dir>`: the automatic export.
 - `telemetry.ts check --config <dir>`: the scan of the day files, alone: a report, which holds no export back (the export scans the archive's files).
