@@ -2,7 +2,7 @@
 // clone of the logs repository and pushed, each day file and every transcript passed through the
 // redaction first. The repository is named only by the environment; its
 // address never reaches an output, git's own messages included.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { readText, update, withLock, writeAtomic } from '../../../../core/store.ts'
 import { lockOf } from '../../../../core/store-io.ts'
@@ -534,8 +534,9 @@ interface Removal {
  * Removes from this machine the archive's files the repository holds, as pushed: the clone's HEAD is
  * what the remote has (the push was done, or nothing was left to push), the file is in its tree and
  * its bytes are the local file's, and the same plan made again still names it. A ledger month's
- * lines leave their archive under its lock, the lines that came in meanwhile staying. A file that
- * stays is named with its reason, and the next export tries it again.
+ * lines leave their archive under its lock, the lines that came in meanwhile staying. Where a
+ * file goes is written first, in the file its item names. A file that stays is named with its
+ * reason, and the next export tries it again.
  */
 function removeArchived(options: ExportOptions, git: Git, clone: string, items: readonly ArchiveItem[], machine: string): Removal {
   if (items.length === 0) return { removed: 0, copied: 0, stays: [] }
@@ -569,6 +570,7 @@ function removeArchived(options: ExportOptions, git: Git, clone: string, items: 
           stay('changed since it was copied')
           continue
         }
+        if (item.said !== undefined) appendFileSync(item.said, `${new Date((options.now ?? Date.now)()).toISOString()} ${item.source} -> ${join(clone, item.rel)}\n`)
         rmSync(item.source)
         if (item.dir !== undefined) {
           try {

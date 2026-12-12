@@ -3,7 +3,8 @@
 // archive lines and the round's archived questions, each placed at
 // `<project>/<YYYY-MM>/<machine>/<kind>/<name>`. This module only reads the module's directory and
 // says what goes where; the export (`export.ts`) scans, commits, pushes and, once the push is
-// done, removes. A file no closed row names, or one an open row names, is never in the plan.
+// done, removes. A file no closed row names, or one an open row or a goals.md names, is never in
+// the plan.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { orchForm, parseSessionName } from '../../../../core/names.ts'
@@ -19,6 +20,9 @@ export const BRIEFS_DIR = 'briefs'
 
 /** A project's dispatch record, in its directory of briefs. */
 export const RECORD_FILE = 'dispatch-record.jsonl'
+
+/** The spec's goals, beside a record: they cite files as proofs. */
+export const GOALS_FILE = 'goals.md'
 
 /** The largest file the archive takes; over it the file stays where it is. */
 export const MAX_ARCHIVE_FILE_BYTES = 8 * 1024 * 1024
@@ -39,6 +43,8 @@ export interface ArchiveItem {
   readonly lines?: readonly string[]
   /** The directory (a review's) that goes once its last file has. */
   readonly dir?: string
+  /** The file, beside the project's directory, that says where this one went once it is removed. */
+  readonly said?: string
   /** Copied to the repository, never removed: a live session still reads the file where it is. */
   readonly stays?: true
 }
@@ -171,6 +177,12 @@ function countFiles(dir: string): number {
   return entriesOf(dir).filter(entry => !entry.name.startsWith('dispatch-record')).reduce((n, entry) => n + (entry.kind === 'file' ? 1 : entry.kind === 'dir' ? entriesOf(join(dir, entry.name)).filter(inner => inner.kind === 'file').length : 0), 0)
 }
 
+/** A goals.md as a record is read: every line of it counts as an open row's text. */
+function goalsOf(path: string): Rows {
+  const lines = readLines(path)
+  return Array.isArray(lines) ? { rows: [], broken: lines } : { rows: [], broken: [], unreadable: lines }
+}
+
 /** The files a project's closed rows leave in its directory of briefs. */
 function briefItems(moduleDir: string, project: string, machine: string, now: number, recordsText: string, items: ArchiveItem[], notes: string[]): number {
   const dir = join(moduleDir, BRIEFS_DIR, project)
@@ -233,7 +245,7 @@ function briefItems(moduleDir: string, project: string, machine: string, now: nu
         kept++
         continue
       }
-      items.push({ rel: `${archiveProject(project)}/${month}/${machine}/${kind}/${file}`, source, body, ...(entry.kind === 'dir' ? { dir: join(dir, entry.name) } : {}) })
+      items.push({ rel: `${archiveProject(project)}/${month}/${machine}/${kind}/${file}`, source, body, said: `${dir}.moved.log`, ...(entry.kind === 'dir' ? { dir: join(dir, entry.name) } : {}) })
     }
   }
   return kept
@@ -292,7 +304,7 @@ function roundItems(moduleDir: string, machine: string, current: string, items: 
  * What the module's directory gives the logs repository, from what is on disk now. A row's files
  * are the briefs whose header names it, the report such a brief asks for, the review index its
  * verdict records and the reports its verdict names: kept unless every row that names one was
- * closed a day ago or more and no open row's text names it. Ledger lines of a month already over; round
+ * closed a day ago or more and no open row's text nor goals.md names it. Ledger lines of a month already over; round
  * questions of one too, copied and kept (`stays`): a live session reads them.
  */
 export function planArchive(options: { readonly moduleDir: string; readonly machine: string; readonly now: number }): ArchivePlan {
@@ -301,7 +313,9 @@ export function planArchive(options: { readonly moduleDir: string; readonly mach
   const items: ArchiveItem[] = []
   const notes: string[] = []
   const projects = entriesOf(join(moduleDir, BRIEFS_DIR)).filter(entry => entry.kind === 'dir').map(entry => entry.name)
-  const records = [...recordPaths(moduleDir, projects)].map(path => ({ path, ...rowsOf(path) }))
+  const paths = [...recordPaths(moduleDir, projects)]
+  const goals = [...new Set(paths.map(path => join(dirname(path), GOALS_FILE)))]
+  const records = [...paths.map(path => ({ path, ...rowsOf(path) })), ...goals.map(path => ({ path, ...goalsOf(path) }))]
   const unreadable = records.filter(each => each.unreadable !== undefined)
   const recordsText = records.flatMap(each => [...each.rows.filter(row => !row.closed).map(row => row.line), ...each.broken]).join('\n')
   let kept = 0
