@@ -37,8 +37,9 @@ change: a change that crosses plugins is one pull request.
         │      plugins/method ◀── implement, orchestrator
         │      plugins/github ◀── norms, pr-review, orchestrator
         │      plugins/orchestrator ◀── bugs-bot, implement
+        │      plugins/cloudflare ◀── preview
         └───── bugs-bot, drift, github, implement, learning, norms, orchestrator, pr-review,
-               statusbar, telemetry (a copy in core/)
+               preview, statusbar, telemetry (a copy in core/)
 ```
 
 - `core` depends on the host's API and on nothing in `plugins/`.
@@ -60,7 +61,7 @@ The lifecycle, the definition of done and the artifact formats belong to the `me
 orchestrator runs it with implementer sessions for work ending in a pull request, norms and
 pr-review supply reviews to github's ready gate, bugs-bot turns
 reports into its inputs, statusbar shows a session's context against the orchestrator's gate.
-cloudflare stands outside it; telemetry observes every role and changes only what it has archived (the files of closed rows, below the orchestrator's module directory, removed once the logs repository holds them); learning reads what the roles journal and changes none.
+cloudflare stands outside it, and preview, which serves a project's PoCs and pull requests at one address, beside it; telemetry observes every role and changes only what it has archived (the files of closed rows, below the orchestrator's module directory, removed once the logs repository holds them); learning reads what the roles journal and changes none.
 
 ## Packaging
 
