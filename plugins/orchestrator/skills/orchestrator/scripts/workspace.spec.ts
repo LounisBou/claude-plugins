@@ -2027,7 +2027,7 @@ test("sweep frees what agents leave: a dead session's scratch, an idle checkout,
   for (const line of [`would delete ${idle}: `, `would delete ${dead}: `, 'would delete docker image gsb-toolchain:1216236342', `would tell Orch: Maker: ${dirty}: the tree is dirty`]) assert.ok(would.out.includes(line), would.out)
   assert.ok(existsSync(idle) && existsSync(dead) && !docker.some(c => c.startsWith('rmi') || c.startsWith('builder')), 'a dry run removes nothing')
   const r = await bare(w, 'sweep')
-  assert.deepEqual([idle, dirty, mine, dead, working].map(p => existsSync(p)), [false, true, true, false, true], r.out)
+  assert.deepEqual([idle, dirty, mine, dead, working].map(p => existsSync(p)), [false, true, true, false, false], r.out)
   assert.ok(r.out.includes(`deleted ${dotted}\n`), r.out)
   assert.deepEqual(docker.filter(c => c.startsWith('rmi') || c.startsWith('builder')), ['rmi gsb-toolchain:1216236342', 'builder prune --force --filter until=48h'])
   assert.ok(r.out.includes('deleted docker image gsb-toolchain:1216236342\n') && r.out.includes('deleted docker build cache: Total:\t3GB\n'), r.out)
@@ -2124,12 +2124,12 @@ test('sweep keeps what a guard holds: touched, kept, a live worker, a process, a
   const r = await bare(w, 'sweep')
   chmodSync(join(locked, 'scratchpad', 'closed'), 0o700)
   const there = (paths: readonly string[]): boolean[] => paths.map(p => existsSync(p))
-  assert.deepEqual(there([gone, dead]), [false, false], r.out + r.err)
-  const stay = [kept, worked, recent, young, committed, bare_, nested, filtered, hand, mine, theirs, fresh, busy, mirror, hostile, locked]
+  assert.deepEqual(there([gone, dead, mirror, hostile]), [false, false, false, false], r.out + r.err)
+  const stay = [kept, worked, recent, young, committed, bare_, nested, filtered, hand, mine, theirs, fresh, busy, locked]
   assert.deepEqual(there(stay), stay.map(() => true), r.out)
   assert.ok(!existsSync(marker), 'no git runs in a scratchpad')
   assert.ok(!existsSync(inside), 'a repository inside that names a filter is not read')
-  assert.ok(r.out.includes(`kept ${hostile}: it holds a git repository: `), r.out)
+  assert.ok(r.out.includes(`deleted ${hostile}\n`), r.out)
   for (const held of [bare_, nested]) assert.ok(r.err.includes(`workspace: tell s41\t${held}\ta repository inside holds work: ${join(held, 'inner')}\n`), r.err)
   assert.deepEqual(docker.filter(c => c.startsWith('rmi')), ['rmi review-old:1'])
   for (const removed of [gone, dead]) assert.ok(journal().includes(`removing ${removed}\n`), journal())
@@ -2670,6 +2670,20 @@ const keptFor = (out: string, dirOf: string, why: string): boolean => {
   const line = out.split('\n').find(l => l.startsWith(`kept ${dirOf}: it holds a git repository: ${join(dirOf, 'scratchpad')}`)) ?? ''
   return line.endsWith(`: ${why}`) || line.includes(`: ${why}: `)
 }
+
+test('sweep: what a repository of a dead session holds keeps its scratchpad 24 h untouched, no longer', async () => {
+  const w = sweepWorld()
+  const held = padOf('gone')
+  repo(join(held, 'scratchpad', 'trial'))
+  w.clock += 16 * HOUR
+  const young = await bare(w, 'sweep')
+  assert.ok(existsSync(held) && keptFor(young.out, held, 'it has no ssh or https remote'), young.out + young.err)
+  w.clock += 2 * HOUR
+  const dry = await bare(w, 'sweep', '--dry-run')
+  assert.ok(dry.out.includes(`would delete ${held}: no live session, untouched 24 h, whatever its repositories hold\n`), dry.out + dry.err)
+  const old = await bare(w, 'sweep')
+  assert.ok(!existsSync(held), old.out + old.err)
+})
 
 test('sweep: a repository whose commits or remote are not all on an ssh or https remote keeps its scratchpad; one that is goes', async () => {
   const w = sweepWorld()
