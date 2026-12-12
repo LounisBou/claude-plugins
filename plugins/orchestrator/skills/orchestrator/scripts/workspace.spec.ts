@@ -2877,6 +2877,33 @@ test('sweep: a git the deadline killed says nothing of its repository: the repos
   assert.equal(tries, `0 scratchpads ${many}`, 'a stop that kept its progress is no try lost')
 })
 
+test('sweep: a git the deadline killed writes no reason on the checkout’s line: it is not unreadable, the next sweep reads it', async () => {
+  const src = pushed('proj')
+  const w = world()
+  const done = await clone(w, src, 'done', 'feat/done')
+  registry(w, [], new Set())
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 2 * HOUR
+  const real = w.deps.run
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => {
+      // The first read before the push outlasts the deadline of 1 s, which kills the git after it.
+      if (argv[2] === done && argv.includes('--format=%(refname:short)')) {
+        await new Promise(resolve => setTimeout(resolve, 1_300))
+        w.clock += 1_300
+      }
+      return real(argv, options)
+    },
+  }
+  const r = await bare(w, 'sweep', '--deadline', '1')
+  assert.ok(existsSync(done), r.out + r.err)
+  assert.ok(r.err.includes('deadline of 1s spent'), r.err)
+  // What the stop gate logs, and what a `kept` line says: neither calls the checkout unreadable.
+  assert.ok(!r.err.includes('workspace: ledger: ') && !r.out.includes('kept '), r.out + r.err)
+  assert.ok(!readFileSync(ledgerPath(join(dir, 'root')), 'utf8').includes('cannot read'))
+})
+
 // --- the worktrees git registers, wherever they stand --------------------------------------------
 
 /** A repository at `<dir>/src/<name>` whose origin reads as a GitHub address the bare repository stands for. */

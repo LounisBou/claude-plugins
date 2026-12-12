@@ -1646,7 +1646,8 @@ async function sweepIdle(s: Sweep, real: string, entry: WorkspaceEntry): Promise
   if (!(Date.parse(entry.created) <= since) || untouched(real, since) === null) return false
   const reason = await refusal(ctx, real)
   if (reason !== '') {
-    if (!HOLDS_WORK.test(reason)) return false
+    // A killed git reads as held work too (a repository inside, a pin's head): nobody is told of it.
+    if (ctx.signal?.aborted === true || !HOLDS_WORK.test(reason)) return false
     if (s.dry && !toldLately(s, entry)) out(ctx, `would tell ${entry.orchestrator ?? 'nobody'}: ${real}: ${reason}`)
     tellOwner(s, real, entry, reason)
     return false
@@ -2091,6 +2092,8 @@ async function sweepDocker(s: Sweep): Promise<boolean> {
 async function sweepEnded(s: Sweep, real: string, entry: WorkspaceEntry, over: string): Promise<void> {
   const ctx = s.ctx
   const stays = (reason: string): void => {
+    // A git the deadline killed says nothing of the checkout: the next sweep reads it again.
+    if (ctx.signal?.aborted === true) return
     const now = ctx.deps.now()
     const at = iso(now)
     const owners = `(orchestrator ${entry.orchestrator ?? 'unknown'}, worker ${entry.agent ?? 'none'})`
