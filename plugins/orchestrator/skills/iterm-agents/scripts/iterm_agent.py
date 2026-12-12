@@ -6611,6 +6611,21 @@ def sleeper_config(title):
     return None
 
 
+def switched_plan():
+    """The plan, "1" or "2", of the operator's last switch order (`coordinator.sh facts --switch`)
+    when the calling session was launched before it, else "": one launched since was put on its
+    plan after the order."""
+    try:
+        with open(os.path.join(STATE_DIR, "plan-switch.json")) as fh:
+            order = json.load(fh)
+        plan, at = order["plan"], datetime.datetime.strptime(order["at"], "%Y-%m-%dT%H:%M:%SZ")
+        record = session_record(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))[1]
+        older = record["startedAt"] / 1000 < at.replace(tzinfo=datetime.timezone.utc).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return plan if older and plan in ("1", "2") else ""
+
+
 # The plans: plan 1 is the host's default configuration directory, plan 2 the second account's,
 # both under the home (`resume-window.json`).
 PLAN1_DIRNAME, PLAN2_DIRNAME = RESUME["CLAUDE_CONFIG_DIR_of_plans"]
@@ -7215,6 +7230,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             if given:
                 die("spawn: refused: %s is not a successor's: a successor runs on your live "
                     "model and effort, read on your transcript" % flag)
+    # A succession of a session older than a plan switch takes the switched plan.
+    if not args.plan and (args.successor or args.coordinator_successor):
+        args.plan = switched_plan()
     # The caller's launch is read in the caller's own plan, before a routed plan replaces it: a
     # successor's pair too, which is on its caller's transcript.
     if args.plan and args.successor:
