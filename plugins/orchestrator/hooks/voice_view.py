@@ -73,7 +73,7 @@ ARM_WINDOW = 2.0  # how long the remote's « start » answers a typed Space
 REPEAT_GAP = 0.12  # two Spaces closer than this are one key held
 PUMP = 0.03  # the engine's key held down: a Space this often
 # The engine takes a key as held from five repeats at most 120 ms apart, and as released 200 ms
-# after the last (claude 2.1.100). Written five at once, they count however late a loaded machine
+# after the last (read in its code, version 2.1.100). Written five at once, they count however late a loaded machine
 # writes the next ones.
 HELD = 5
 SETTLE_MIN, SETTLE_STABLE, SETTLE_EMPTY, SETTLE_MAX = 0.35, 0.3, 1.5, 10.0
