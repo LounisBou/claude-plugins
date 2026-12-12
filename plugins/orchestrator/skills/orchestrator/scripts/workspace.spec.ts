@@ -3203,3 +3203,29 @@ test('sweep: a worktree on staging, a long-lived branch of the GeoNative reposit
   assert.ok(existsSync(join(dir, 'wt', 'staging')), r.out + r.err)
   assert.ok(r.out.includes(`kept ${join(dir, 'wt', 'staging')}: on staging, a long-lived branch\n`), r.out)
 })
+
+test('sweep: a removal still running at the deadline is cut: the checkout is said deleted and its remains wait in the trash', async () => {
+  const src = pushed('proj')
+  const w = world()
+  const c = await clone(w, src, 'a', 'feat/a')
+  registry(w, [], new Set())
+  const real = w.deps.run
+  // An `rm` that ends only when it is cancelled, as that of a clone of tens of thousands of files does.
+  w.deps = {
+    ...w.deps,
+    run: async (argv, options) => argv[0] !== 'rm' ? real(argv, options) : new Promise(resolve => {
+      // The deadline's timer alone does not hold the test's process, as a running `rm` would.
+      const running = setInterval(() => {}, 1_000)
+      options?.signal?.addEventListener('abort', () => {
+        clearInterval(running)
+        resolve({ status: null, stdout: '', stderr: '' })
+      })
+    }),
+  }
+  w.clock += 49 * HOUR
+  const r = await ws(w, 'sweep', '--deadline', '3')
+  assert.ok(r.out.includes(`deleted ${c}\n`), r.out + r.err)
+  assert.ok(!existsSync(c))
+  assert.equal(readdirSync(join(dir, 'root', '.trash')).length, 1, r.out + r.err)
+  assert.ok(r.err.includes('the trash keeps '), r.err)
+})

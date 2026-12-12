@@ -630,8 +630,17 @@ export async function pushWork(ctx: Context, real: string, dry: boolean): Promis
 const hostTrash = (ctx: Context): string => join(ctx.hostTmp, '.workspace-trash')
 const rootTrash = (ctx: Context): string => join(realOf(ctx.root), '.trash')
 
+/*
+ * A trash entry is removed by a command, which a sweep's deadline cancels; what is left waits there.
+ * A synchronous removal of a clone runs for seconds past the deadline, and the module then kills the
+ * sweep with every line it has said.
+ */
+async function emptyEntry(ctx: Context, path: string): Promise<void> {
+  await ctx.deps.run(['rm', '-rf', '--', path], ctx.signal === undefined ? {} : { signal: ctx.signal })
+}
+
 /** False when the move failed and nothing was touched; true once the directory has left its path. */
-export function trashRemove(ctx: Context, dir: string, trash: string): boolean {
+export async function trashRemove(ctx: Context, dir: string, trash: string): Promise<boolean> {
   if (ctx.journal !== undefined && !ctx.journal(dir)) return false
   let t: string
   try {
@@ -650,7 +659,7 @@ export function trashRemove(ctx: Context, dir: string, trash: string): boolean {
     }
     return false
   }
-  rmTree(t)
+  await emptyEntry(ctx, t)
   if (present(t)) say(ctx, `the trash keeps ${t}: the next sweep empties it`)
   return true
 }
@@ -706,7 +715,7 @@ async function removeHostTmp(ctx: Context, paths: readonly string[]): Promise<vo
       say(ctx, `kept host temporary directory ${dir}: ${liveWhy(state)}`)
       continue
     }
-    trashRemove(ctx, dir, hostTrash(ctx))
+    await trashRemove(ctx, dir, hostTrash(ctx))
     if (present(dir)) say(ctx, `kept host temporary directory ${dir}: it could not be removed`)
     else out(ctx, `deleted ${dir}`)
   }
@@ -1248,7 +1257,7 @@ export async function remove(ctx: Context, argv: readonly string[]): Promise<voi
     if (c === undefined) throw new Refused(`delete: cannot read the pin's source: ${real}`)
     common = c
   }
-  if (!trashRemove(ctx, real, join(root, '.trash'))) throw new Refused(`delete: cannot move into the trash: ${real}`)
+  if (!(await trashRemove(ctx, real, join(root, '.trash')))) throw new Refused(`delete: cannot move into the trash: ${real}`)
   if (common !== '' && (await ctx.deps.run(['git', `--git-dir=${common}`, 'worktree', 'remove', '--force', real])).status !== 0) {
     say(ctx, `the source still lists the worktree ${real}; \`git worktree prune\` in it drops it`)
   }
@@ -1599,7 +1608,7 @@ async function sweepOrphanPin(s: Sweep, d: string, real: string): Promise<void> 
   const held = (await innerWork(ctx, real)) || (await liveHold(ctx, real))
   if (held !== '') return keep(ctx, real, held)
   if (s.dry) return out(ctx, `would delete ${real}: its clone is gone`)
-  if (!trashRemove(ctx, real, rootTrash(ctx)) || present(real)) return keep(ctx, real, 'its clone is gone, and the removal did not complete')
+  if (!(await trashRemove(ctx, real, rootTrash(ctx))) || present(real)) return keep(ctx, real, 'its clone is gone, and the removal did not complete')
   ledgerWrite(ctx, `the close of ${real}`, () => closeEntry(ctx.root, real, 'removed', iso(ctx.deps.now()), 'sweep'))
   pruneParents(realOf(ctx.root), dirname(real))
   out(ctx, `deleted ${real}`)
@@ -1908,7 +1917,7 @@ async function sweepTrial(s: Sweep, dir: string): Promise<void> {
   if (held !== '') keep(ctx, dir, held)
   else if (s.dry) out(ctx, `would delete ${dir}: no live process, untouched 24 h`)
   else {
-    trashRemove(ctx, dir, hostTrash(ctx))
+    await trashRemove(ctx, dir, hostTrash(ctx))
     if (present(dir)) keep(ctx, dir, 'it could not be removed')
     else out(ctx, `deleted ${dir}`)
   }
@@ -2038,7 +2047,7 @@ async function sweepScratch(s: Sweep, dir: string): Promise<boolean | 'progress'
   } else if (s.dry) {
     out(ctx, `would delete ${dir}: no live session, untouched 6 h${own.length > 0 ? `, its ${own.length} repositories clean and on an ssh or https remote` : ''}`)
   } else {
-    trashRemove(ctx, dir, hostTrash(ctx))
+    await trashRemove(ctx, dir, hostTrash(ctx))
     if (present(dir)) keep(ctx, dir, 'it could not be removed')
     else out(ctx, `deleted ${dir}`)
   }
@@ -2161,7 +2170,7 @@ async function sweepOrphans(s: Sweep, root: string): Promise<boolean> {
       out(ctx, `would delete ${t}: no checkout, no live process`)
       continue
     }
-    trashRemove(ctx, t, hostTrash(ctx))
+    await trashRemove(ctx, t, hostTrash(ctx))
     if (present(t)) keep(ctx, t, 'it could not be removed')
     else out(ctx, `deleted ${t}`)
   }
@@ -2223,7 +2232,7 @@ async function sweepTrash(s: Sweep): Promise<boolean> {
       }
       if (ctx.journal?.(t) === false) continue
       ownerWritable(t)
-      rmTree(t)
+      await emptyEntry(ctx, t)
       if (present(t)) keep(ctx, t, 'it could not be removed')
       else out(ctx, `deleted ${t}`)
     }
