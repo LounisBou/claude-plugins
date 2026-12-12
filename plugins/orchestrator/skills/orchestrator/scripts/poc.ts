@@ -26,7 +26,7 @@
 //   steps line of the set cites; an open pull request head of the stack (the open pull requests on
 //   the stack's base and on each other, and those of the validated points) that is not an ancestor
 //   of the variant's checkout; A not an ancestor of the variant. Then `preview.sh publish --json`,
-//   and every point's screen opened through the local router at 390 px and 1280 px: a blank page,
+//   and every point's screen opened at its public address, served by the local router, at 390 px and 1280 px: a blank page,
 //   a console error, a page error or « Failed to resolve component » fails it, and the links are
 //   printed only when every screen passed, with a phone and a desktop capture of each point.
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
@@ -276,10 +276,17 @@ export function problemsOf(seen: Seen): string[] {
   return problems
 }
 
-/** The point's link through the local router: its path and query kept, its origin `http://<local>`. */
-export function throughRouter(link: string, local: string): string {
-  const url = new URL(link)
-  return `http://${local}${url.pathname}${url.search}${url.hash}`
+/**
+ * The route that serves a public link from the local router: the browser opens the public address,
+ * which the build's absolute API calls need, and every request to its origin is answered by
+ * `http://<local>`, so the access gate in front of the public name is never reached.
+ */
+export interface Route {
+  readonly origin: string
+  readonly to: string
+}
+export function routeOf(link: string, local: string): Route {
+  return { origin: new URL(link).origin, to: `http://${local}` }
 }
 
 /** The browser's answer, one fact list per page. */
@@ -320,8 +327,8 @@ export interface Deps {
   readonly preview: (args: readonly string[]) => Promise<Ran>
   /** The github engine's `pr-list --json` of one repository. */
   readonly openPrs: (repo: string) => Promise<Ran>
-  /** The browser over these pages, with the cookie that picks the variant. */
-  readonly browse: (pages: readonly Page[], cookie: { readonly name: string; readonly value: string; readonly url: string }) => Promise<Ran>
+  /** The browser over these pages, with the cookie that picks the variant and the route to the local router. */
+  readonly browse: (pages: readonly Page[], cookie: { readonly name: string; readonly value: string; readonly url: string }, route: Route) => Promise<Ran>
   /** The processes of the machine, `<pid> <command>` a line. */
   readonly ps: () => string
   readonly kill: (pid: number) => void
@@ -652,9 +659,10 @@ async function publish(args: Args, deps: Deps): Promise<void> {
   mkdirSync(captures, { recursive: true })
   const points = published.points.length > 0 ? published.points : [{ point: 'home', title: '', link: published.url }]
   const pages = points.flatMap(point => WIDTHS.map(w => ({
-    key: point.point, url: throughRouter(point.link, config.local ?? ''), width: w.width, height: w.height, capture: join(captures, `${point.point}-${w.name}.png`),
+    key: point.point, url: point.link, width: w.width, height: w.height, capture: join(captures, `${point.point}-${w.name}.png`),
   })))
-  const browsed = await deps.browse(pages, { name: 'poc', value: id, url: `http://${config.local}` })
+  const route = routeOf(published.url, config.local)
+  const browsed = await deps.browse(pages, { name: 'poc', value: id, url: route.origin }, route)
   if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${browsed.stderr.trim()}`)
   const seen = parseSeen(browsed.stdout)
   for (const page of pages) {
@@ -851,7 +859,7 @@ if (isEntry(import.meta.url)) {
       }
     },
     openPrs: repo => openPrs(env, repo),
-    browse: (pages, cookie) => run(['python3', join(here, 'poc-browse.py')], { stderr: 'pipe', input: JSON.stringify({ pages, cookie }) }),
+    browse: (pages, cookie, route) => run(['python3', join(here, 'poc-browse.py')], { stderr: 'pipe', input: JSON.stringify({ pages, cookie, route }) }),
     ...machine,
   })
 }

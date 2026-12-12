@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   cites, main, matching, parseConfig, parsePublished, parseSeen, parseState, problemsOf, statePath, stepsPoints,
-  takeoverLines, throughRouter, withoutPoint, type Deps, type Page, type Seen,
+  takeoverLines, routeOf, withoutPoint, type Deps, type Page, type Seen,
 } from './poc.ts'
 import { run, type Ran } from './lib/process.ts'
 
@@ -76,9 +76,9 @@ function world(): World {
       return ok(JSON.stringify({ id, url: `https://preview.example/?poc=${id}`, commit: head, points }))
     },
     openPrs: async repo => ok(JSON.stringify(w.prs[repo] ?? [])),
-    browse: async (list, cookie) => {
+    browse: async (list, cookie, route) => {
       pages.push([...list])
-      assert.deepEqual(cookie.name, 'poc')
+      assert.deepEqual([cookie.name, cookie.url, route.origin, route.to], ['poc', 'https://preview.example', 'https://preview.example', 'http://127.0.0.1:8790'])
       return ok(JSON.stringify(list.map(page => ({ key: page.key, width: page.width, status: 200, text: 120, media: 2, console: [], errors: [], capture: page.capture, ...w.seen(page) }))))
     },
     ps: () => '  100 cloudflared tunnel --url http://localhost:5173\n  200 node vite .phone-link\n  300 caddy run\n  400 bash poc.sh sweep .phone-link\n',
@@ -136,7 +136,7 @@ test('the parsers: preview config, publish output, browser facts, a state that i
   assert.throws(() => parseSeen('{}'), /no list/)
   assert.throws(() => parseSeen('[{}]'), /without key and width/)
   assert.deepEqual(parseSeen('[{"key":"A","width":390}]'), [{ key: 'A', width: 390, status: null, text: 0, media: 0, console: [], errors: [], capture: '' }])
-  assert.equal(throughRouter('https://preview.example/devices/3?demo=A-14#x', '127.0.0.1:8790'), 'http://127.0.0.1:8790/devices/3?demo=A-14#x')
+  assert.deepEqual(routeOf('https://preview.example/devices/3?demo=A-14#x', '127.0.0.1:8790'), { origin: 'https://preview.example', to: 'http://127.0.0.1:8790' })
   assert.throws(() => parseState('{', 's'), /s is not JSON/)
   assert.throws(() => parseState('{"version":2}', 's'), /not a poc state of version 1/)
   assert.throws(() => parseState('{"version":1,"project":"p","sets":[{}],"feedback":[],"validated":[]}', 's'), /a set is malformed/)
@@ -319,8 +319,8 @@ test('publish opens every point at 390 and 1280 px through the local router, and
   const sha = sh(a, 'rev-parse', 'HEAD').slice(0, 8)
   assert.equal(failed, `1||ERROR: 185-A A-11 at 1280 px: blank page\nERROR: 185-A A-14 at 390 px: Failed to resolve component: [Vue warn]: Failed to resolve component: DotBadge\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.pages[0]?.map(p => `${p.key} ${p.width}x${p.height} ${p.url}`), [
-    'A-11 390x844 http://127.0.0.1:8790/A-11?demo=A-11', 'A-11 1280x800 http://127.0.0.1:8790/A-11?demo=A-11',
-    'A-14 390x844 http://127.0.0.1:8790/A-14?demo=A-14', 'A-14 1280x800 http://127.0.0.1:8790/A-14?demo=A-14',
+    'A-11 390x844 https://preview.example/A-11?demo=A-11', 'A-11 1280x800 https://preview.example/A-11?demo=A-11',
+    'A-14 390x844 https://preview.example/A-14?demo=A-14', 'A-14 1280x800 https://preview.example/A-14?demo=A-14',
   ])
   assert.equal(stateOf(w).feedback[0]?.closed, undefined)
   assert.equal(stateOf(w).sets[0]?.variants[0]?.published, undefined)
