@@ -1,8 +1,8 @@
 // rhythm — the net balance of a repository, read from git alone, for an audit.
 //
-//   rhythm.sh <repo> --since <date> [--product <glob>...] [--instrument <glob>...]
+//   rhythm.sh <repo> --since <date> [--ref <ref>] [--product <glob>...] [--instrument <glob>...]
 //
-// Prints, for the default branch since the date:
+// Prints, for the default branch, or the ref --ref names, since the date:
 //   - merges per week: the branch's first-parent commits, each typed by its conventional-commit
 //     type — a merge commit by the pull request title its body carries, any other commit by its
 //     subject; a title with no type counts as `other`;
@@ -23,7 +23,7 @@ import { DeadlineExceeded, withDeadline } from '../../../core/deadline.ts'
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 
 export const USAGE =
-  'usage: rhythm.sh <repo> --since <date> [--product <glob>...] [--instrument <glob>...] (a bare YYYY-MM-DD means its midnight; a date with a time is passed to git as given)'
+  'usage: rhythm.sh <repo> --since <date> [--ref <ref>] [--product <glob>...] [--instrument <glob>...] (a bare YYYY-MM-DD means its midnight; a date with a time is passed to git as given)'
 
 /** How long the remote is given to name its default branch. */
 export const REMOTE_MS = 10_000
@@ -33,6 +33,7 @@ export const TYPES = ['feat', 'fix', 'chore', 'docs', 'ci', 'build', 'test', 're
 export interface Request {
   readonly repo: string
   readonly since: string
+  readonly ref?: string
   readonly product: readonly string[]
   readonly instrument: readonly string[]
 }
@@ -42,6 +43,7 @@ export function parseArgs(argv: readonly string[]): Request | { readonly error: 
   const [repo = '', ...rest] = argv
   if (repo === '') return { error: USAGE }
   let since = ''
+  let ref: string | undefined
   const product: string[] = []
   const instrument: string[] = []
   for (let k = 0; k < rest.length; k += 2) {
@@ -49,12 +51,13 @@ export function parseArgs(argv: readonly string[]): Request | { readonly error: 
     const value = rest[k + 1]
     if (value === undefined) return { error: `${flag} needs a value` }
     if (flag === '--since') since = value
+    else if (flag === '--ref') ref = value
     else if (flag === '--product') product.push(value)
     else if (flag === '--instrument') instrument.push(value)
     else return { error: `unknown argument: ${flag} (${USAGE})` }
   }
   if (since === '') return { error: '--since <date> is required' }
-  return { repo, since: sinceForGit(since), product, instrument }
+  return { repo, since: sinceForGit(since), product, instrument, ...(ref === undefined ? {} : { ref }) }
 }
 
 /**
@@ -180,7 +183,13 @@ export async function main(argv: readonly string[], git: Run, io: Io): Promise<n
     io.err(`rhythm: not a git repository: ${repo}\n`)
     return 1
   }
-  const branch = await defaultBranch(repo, git, io)
+  const { ref } = request
+  // An unknown ref would read as a table of zeros with exit 0.
+  if (ref !== undefined && (await git(['git', '-C', repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).status !== 0) {
+    io.err(`rhythm: no such ref: ${ref}\n`)
+    return 1
+  }
+  const branch = ref ?? (await defaultBranch(repo, git, io))
   io.out(`rhythm: ${repo} on ${branch} since ${since}\n`)
   io.out(`merges per week (first-parent commits on ${branch}, typed by their pull request's title):\n`)
   const log = await git(['git', '-C', repo, 'log', branch, '--first-parent', `--since=${since}`, '--date=format:%G-W%V', `--format=${LOG_FORMAT}`], { stderr: 'inherit' })
