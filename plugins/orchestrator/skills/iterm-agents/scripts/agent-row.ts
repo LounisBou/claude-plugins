@@ -48,6 +48,18 @@ function spawnOf(request: LauncherRequest): LauncherRequest['options'] | null {
   return request.command === 'rotate' && request.rest !== undefined ? request.rest.options : null
 }
 
+/** The launch options a row keeps beside its model and effort, as the request gave them. */
+const LAUNCH_SETTINGS: readonly (readonly [string, string])[] = [
+  ['model', 'model'], ['tier', 'tier'], ['effort', 'effort'], ['mode', 'permission_mode'], ['plan', 'plan'],
+]
+
+function settingsOf(options: Readonly<Record<string, unknown>>): string[] {
+  return LAUNCH_SETTINGS.flatMap(([dest, key]) => {
+    const value = options[dest]
+    return typeof value === 'string' && value !== '' ? ['--setting', `${key}=${value}`] : []
+  })
+}
+
 /** The open rows of a record's text. */
 function openRows(text: string): Record<string, unknown>[] {
   return text.split('\n').flatMap(line => {
@@ -132,7 +144,7 @@ export async function recordAgent(request: LauncherRequest, deps: RowDeps): Prom
   // Read before the write, which puts the spawned agent in its place.
   const before = deps.read(record) ?? ''
   const former = formerAgent(before, Number(row))
-  const said = await deps.run(['bash', deps.script, 'agent', record, row, title], { stderr: 'pipe' })
+  const said = await deps.run(['bash', deps.script, 'agent', record, row, title, ...settingsOf(options ?? {})], { stderr: 'pipe' })
   if (said.status !== 0) {
     deps.warn(`spawn: warning: ${title} was not put on row ${row} of ${record}: ${(said.stderr || said.stdout).trim()}`)
     return
