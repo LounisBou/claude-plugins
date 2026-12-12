@@ -1,0 +1,144 @@
+#!/bin/bash
+# dispatch-record.sh - one row per dispatch, and the signal the routing rule needs.
+#
+#   dispatch-record.sh open    <record> --class <c> (--tier <deep|standard|light> | --model <alias> [--effort <level>]) [--label <text>] [--blocker <b>] [--cascade] [--explore]
+#   dispatch-record.sh round   <record> <id>
+#   dispatch-record.sh review  <record> <id> --head <sha> [--norms tool|none]
+#   dispatch-record.sh verdict <record> <id> --head <sha> --result <pass|fail|accepted> --words "<a few words>" [--findings <index path>] [--reviewed]
+#   dispatch-record.sh fixed   <record> <id> --head <sha>   (the correction round, verified)
+#   dispatch-record.sh surface <record> <id> (--ui <owner/repo>#<n> | --minor <reason> | --none)
+#   dispatch-record.sh audit   <record> <id> --head <sha> --images <n> [--defect "<text>"]...
+#   dispatch-record.sh ready   <record> <id> --head <sha>
+#   dispatch-record.sh close   <record> <id> --verdict <text>
+#   dispatch-record.sh defer   <record> <id> --ruling "<his words, dated>"   (the operator deferred this open row; its blocker is first its revisit date, `until <ISO UTC time>`)
+#   dispatch-record.sh undefer <record> <id>
+#   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> | measure <what>)
+#   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
+#   dispatch-record.sh agent   <record> <id> "Agent: <subject>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief)
+#   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
+#   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
+#   dispatch-record.sh summary <record> [--open [--ids | --label <id>[,<id>...]]]
+#   dispatch-record.sh goals   <record> init --spec <path>|none [--aim "<text>"] [--goal "<text>"]... [--replace]
+#   dispatch-record.sh goals   <record> status | plan <G> --phase "<text>" | met <G> --evidence "<token>"...
+#   dispatch-record.sh goals   <record> rule-out <G> --ruling "<his words>" | defer <G> --ruling "<his words, dated>"
+#   dispatch-record.sh goals   <record> reopen <G> | check [--json]
+#   dispatch-record.sh pr      <record> <owner/name>#<n> (--working "<agent>" | --waiting "<what>" | --parked "<his words, dated>")
+#   dispatch-record.sh pr-archive <record> <owner/name>#<n>
+#
+# `pr` sets the pull request's one line in the ledger the record carries beside its rows, and
+# prints it in the operator's words; `pr-archive` moves the line to the archive beside the record.
+# The line's shape, its statuses and what « unattended » means are core's (`pr-ledger.ts`,
+# docs/contracts.md); the hooks module archives on its own the line of a pull request the forge no
+# longer lists open.
+#
+# A row holds its own state: every planned item and ruling is a row from the moment it is decided,
+# its blocker (`--blocker`, then `blocker`) what it waits on, its note the judgment a successor
+# needs on it. `summary --open` prints both; the takeover (`succession.sh takeover`) checks each
+# blocker on its artifact and reads an open row whose blocker fell and that no live agent holds as
+# READY NOT STARTED. A row written without a blocker has none recorded.
+#
+# A row holds its agent: the launcher writes the name of the session it spawns (or rotates in) on the row its
+# brief's `Row:` line names, `agent`; the takeover, the « Sujets prêts sans agent » line and the module's wake
+# read that name against the sessions the launcher lists running, and nothing else. An agent put on another
+# row later is written by `agent`; a session that ends frees its row with no write.
+#
+# A blocker that waits on a moment is `until <ISO UTC time>` (`until 2026-11-15T11:00:00Z`, to the
+# second, `Z` only): it falls once that time has passed, read on the clock by the takeover and by
+# the « Sujets prêts sans agent » line. A blocker that waits on a measure is `measure <what>`
+# (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row.
+# A deferred row carries its revisit date as its blocker, `until <ISO UTC time>`: `defer` refuses a row
+# without one, and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
+# DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.
+#
+# `open` prints the row id. `summary --open` prints only the open rows, for a takeover that
+# has no use for the statistics. `--ids` narrows it to one `<state>=<count>` line per state, then
+# `ids: <id> <id> ...`, no label; `--label <ids>` prints the full line of the open rows named,
+# nothing else, and says on stderr which named row is closed or absent. A successor reads the
+# counts and the ids, then the labels of the rows its Live state omits: 99 open rows printed
+# whole once cost a birth 25,371 characters. A row (or a goal) the operator deferred stays open and carries
+# his ruling; the summary shows it as `deferred=` with that ruling, and `declare_wait` takes the
+# deferred wait `<n> items`, n the deferred rows and goals together, once every row and goal
+# still open is one. The record is JSON lines: appendable, greppable, and read back
+# with the `jq` the rest of this plugin already needs.
+#
+# Why it exists: the routing rule says a tier drop that costs more than one round is
+# reverted for its class. Nothing measured that, so the rule could only be applied from
+# memory - and an economy nobody measures is one that always looks free, because its cost
+# lands rounds later where nobody attributes it. `summary` names the classes where the
+# drop did not pay, so the reversion is a reading rather than an impression.
+#
+# `review` records the head a review session read, and `fixed` the correction round the
+# orchestrator verified on the artifact (with no review, or a second time, it records what it was
+# given and warns). Whether a pull request is ready at its head is the github ready gate's, never
+# this script's: `ready` checks the surface and the screenshots' audit only, and prints no label
+# command. This script never calls the network.
+#
+# `verdict` keeps level 1 of a review, the only one the orchestrator reads: the verdict, a few
+# words, the rounds the row counted then, and the path of the review session's findings index (level 2, one line per finding, each
+# naming its detail file, level 3, which only the fixing session reads). The review tool
+# (`mcp__orchestrator__review` given `record` and `row`) writes it with the gate's record, in one
+# call; `summary --open` prints it, at its head, on the row's line. A new review round voids it.
+#
+# `surface` and `ready` carry one rule: a pull request that changes what a user sees carries
+# screenshots of it. The rule was in the rulebook, the phase brief and the review brief, and
+# five front-office pull requests were still declared ready without one image - two
+# « skipped, no data on the reference account », three never shot at all. So the row says,
+# once, whether its pull request changes a frontend surface (`--ui`, naming the pull
+# request), makes a change the orchestrator ruled minor (`--minor`, with the reason the
+# operator will read), or changes none (`--none`); `ready` refuses a row that says nothing,
+# and on a `--ui` row reads the pull request's description and refuses it when no image is
+# there. The surface lives beside the review, not in it: a new review round must not erase
+# it. This is a default refusal, unlike the warning of `fixed`; a project with no frontend
+# says `--none` on its rows.
+#
+# `audit` and `ready` carry another: an image is looked at, not only counted. On one day three
+# captures showing a defect - an off-centre icon in a control unlike its neighbours, a button
+# pushed onto its own row past the edge of the controls above, an « after » image with stray
+# text left in a search field - were each read by an orchestrator and passed, because every
+# check asked only whether the images were there and showed the surface. So the orchestrator
+# records the audit of the images at a head, made by the screenshots agent (a read-only agent
+# that opens each image on its own, so the orchestrator's context never carries them): how many
+# images it audited (`--images`) and each defect it reported (`--defect`, once per defect; none
+# means every image is clean). A new audit replaces the previous one, and a review round does
+# not erase it. On a `--ui` row, `ready`
+# refuses when no audit is recorded at the head in front of it or at the reviewed or fixed
+# head, when the audit covers fewer images than the description
+# carries, and when it recorded any defect: the defect is fixed, the capture retaken, and the
+# images audited again. `--minor` and `--none` rows are not held to it. Whether the audit was
+# honest stays the orchestrator's; the record makes it a step nobody can skip by forgetting.
+#
+# A pair row names the model alias and the effort it ran on, and `cost` adds each session's
+# measured cost to it - the corrective rounds of a dispatch are part of what it cost. A
+# session whose model has no price marks the row `cost_incomplete`, and the summary's
+# `cost_avg` leaves it out rather than rank a pair on part of its cost. `--explore` marks a
+# dispatch one notch below its class's pair: one that costs a corrective round, or lets a
+# defect escape, freezes the class (`frozen=`); three that close in one round promote the
+# lower pair (`promote=`). Rows written before pairs existed read as tier rows, unchanged.
+#
+# The record belongs to the PROJECT being built, not to this plugin: the default table
+# ships here, a project's corrections belong with that project's state. Inside it a record
+# belongs to ONE orchestration: the first write names it in `<record>.owner` (the orchestration's
+# name as the host spells it, without its reference) and a write from any other is refused, naming
+# the record's path and its owner. A record with no owner file, every one written before this, is
+# claimed by its first write. A read (`summary`, `goals status|check`) claims nothing, and registers
+# the record only for its owner.
+#
+# Every write, and every read by the owner, also registers the record's absolute path under the host session that ran
+# it, in `<state dir>/records/<CLAUDE_CODE_SESSION_ID>` (one path per line, no duplicate). An
+# order noted « to plan after the round » in prose alone was lost once: nothing read it back.
+# A row opened for it is read back by `declare_wait` (hooks/wait.ts), which refuses a done
+# while a registered row is open, and by `summary`, which lists the open rows. Registering never fails a command.
+#
+# `goals` keeps the spec's goals of the build in `goals.md`, beside the record (the grammar
+# and the reasons are `goals.ts`'s header). A build was once declared done against its plan
+# while its plan had moved three of the spec's five goals « after the build », and no row was
+# ever opened for them. So `open` refuses while no `goals.md` sits beside the record (a build
+# with no spec says `goals <record> init --spec none`), warns on every open goal no phase
+# carries, and `declare_wait` refuses a done while a goal is open, lacks evidence, or was ruled
+# out without the operator's words. `goals init` registers the record even before its first
+# row, so the declaration finds the goals from the first write.
+#
+# The subcommands themselves are dispatch-record.ts, beside this launcher; this header documents both.
+
+. "$(dirname "$0")/node-ts.sh"
+node_ts_exec dispatch-record "$(dirname "$0")/dispatch-record.ts" "$@"

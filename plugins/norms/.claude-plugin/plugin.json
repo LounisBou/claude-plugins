@@ -1,0 +1,15 @@
+{
+  "name": "norms",
+  "description": "Evidence-based code norms: eight review agents, a parallel conformity check, and a learner that turns resolved PR review threads into project rules.",
+  "version": "0.5.26",
+  "types": "./types/index.d.ts",
+  "dependencies": [{"name": "github", "marketplace": "lounisbou", "version": ">=0.20.0"}],
+  "author": {
+    "name": "Lounis Bou",
+    "email": "lounis.bou@gmail.com"
+  },
+  "homepage": "https://github.com/LounisBou/claude-norms",
+  "repository": "https://github.com/LounisBou/claude-norms",
+  "license": "MIT",
+  "keywords": ["code-review", "conventions", "linting", "agents"]
+}

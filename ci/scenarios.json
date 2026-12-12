@@ -1,0 +1,28 @@
+{
+  "$comment": "The context each scenario puts in front of a model, as the prompt files it loads (paths under plugins/). npm run context sums their tokens; CI shows each pull request's difference by scenario. A scenario names what a session of that kind reads in full; a reference read on demand is listed only where the scenario writes that artifact.",
+  "scenarios": {
+    "implement: plan a feature": ["method/skills/lifecycle/SKILL.md", "method/skills/lifecycle/references/plan.md", "implement/skills/feature/SKILL.md"],
+    "implement: run a phase": ["method/skills/lifecycle/SKILL.md", "implement/skills/phase/SKILL.md", "method/skills/lifecycle/references/report.md"],
+    "implement: check a delivery": ["method/skills/lifecycle/SKILL.md", "implement/skills/check/SKILL.md"],
+    "implement: close": ["method/skills/lifecycle/SKILL.md", "implement/skills/close/SKILL.md", "method/skills/lifecycle/references/report.md"],
+    "implement: reviewer session": ["method/skills/lifecycle/SKILL.md", "orchestrator/agents/lens.md"],
+    "pr-review: walkthrough": ["pr-review/skills/start-review/SKILL.md"],
+    "pr-review: process comments": ["pr-review/skills/process-comments/SKILL.md"],
+    "norms: check": ["norms/commands/check.md"],
+    "norms: one review agent": ["norms/agents/norms-diff-scope.md"],
+    "github: write a pull request": ["github/engine/writing/pull-requests.md", "github/engine/writing/references.md"],
+    "github: write a commit": ["github/engine/writing/commits.md", "github/engine/writing/references.md"],
+    "github: write a comment": ["github/engine/writing/comments.md", "github/engine/writing/references.md"],
+    "drift: prove a change neutral": ["drift/skills/drift/SKILL.md"],
+    "bugs-bot: resident agent": ["bugs-bot/agent/AGENT.md"],
+    "learning: retrospective": ["learning/skills/retrospective/SKILL.md"],
+    "orchestrator: start (build)": ["orchestrator/skills/orchestrator/SKILL.md", "method/skills/lifecycle/SKILL.md"],
+    "orchestrator: start (investigate)": ["orchestrator/skills/orchestrator/SKILL.md"],
+    "orchestrator: dispatch a phase": ["orchestrator/skills/orchestrator/SKILL.md", "method/skills/lifecycle/SKILL.md", "orchestrator/skills/orchestrator/references/brief.md"],
+    "orchestrator: succession": ["orchestrator/skills/orchestrator/SKILL.md", "method/skills/lifecycle/SKILL.md", "orchestrator/templates/orchestrator-succession-brief.md"],
+    "orchestrator: coordinator start": ["orchestrator/skills/coordination/SKILL.md", "orchestrator/commands/coordinator.md"],
+    "orchestrator: coordinator succession": ["orchestrator/skills/coordination/SKILL.md", "orchestrator/templates/coordinator-succession-brief.md"],
+    "orchestrator: auditor": ["orchestrator/templates/agent-audit-brief.md"],
+    "orchestrator: auditor succession": ["orchestrator/templates/auditor-succession-brief.md"]
+  }
+}

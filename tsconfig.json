@@ -1,0 +1,35 @@
+{
+  "$comment": "What the strict check covers today. A plugin's TypeScript joins `include` the day it passes; it never leaves (docs/conventions.md, « Ratchets »).",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "claude-code/testing": ["./packages/core/src/testing.ts"]
+    }
+  },
+  "include": [
+    "scripts/**/*.ts",
+    "packages/*/src/**/*.ts",
+    "plugins/bugs-bot/hooks/**/*.ts",
+    "plugins/cloudflare/hooks/*.ts",
+    "plugins/cloudflare/types/*.d.ts",
+    "plugins/github/hooks/*.ts",
+    "plugins/github/types/*.d.ts",
+    "plugins/implement/hooks/*.ts",
+    "plugins/implement/types/*.d.ts",
+    "plugins/norms/hooks/**/*.ts",
+    "plugins/norms/types/*.d.ts",
+    "plugins/pr-review/hooks/**/*.ts",
+    "plugins/statusbar/hooks/**/*.ts",
+    "plugins/orchestrator/types/*.d.ts",
+    "plugins/drift/skills/*/scripts/**/*.ts",
+    "plugins/learning/skills/*/scripts/**/*.ts",
+    "plugins/learning/hooks/register.ts",
+    "plugins/orchestrator/skills/*/scripts/**/*.ts",
+    "plugins/orchestrator/hooks/**/*.ts",
+    "plugins/orchestrator/tests/*.ts",
+    "plugins/telemetry/skills/*/scripts/**/*.ts",
+    "plugins/telemetry/hooks/collect.ts",
+    "plugins/telemetry/hooks/register.ts",
+    "plugins/telemetry/hooks/schema.ts"
+  ]
+}

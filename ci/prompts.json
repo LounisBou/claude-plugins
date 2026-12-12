@@ -1,0 +1,18 @@
+{
+  "$comment": "Prompt ratchets: tokens a plugin puts in front of a model, and sentences said more than once across all plugins. They only fall, lowered by the release (npm run release; docs/conventions.md, « Prompts »).",
+  "budgets": {
+    "bugs-bot": 13052,
+    "cloudflare": 8280,
+    "drift": 406,
+    "github": 9670,
+    "implement": 10983,
+    "learning": 622,
+    "method": 1369,
+    "norms": 20481,
+    "orchestrator": 48686,
+    "pr-review": 21195,
+    "statusbar": 766,
+    "telemetry": 270
+  },
+  "duplicates": 40
+}

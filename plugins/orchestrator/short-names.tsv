@@ -1,0 +1,7 @@
+coordinator	coordinator
+coordinator-end	coordinator-end
+orchestrator-audit	audit
+orchestrator-install	install
+orchestrator-sleeping	sleeping
+orchestrator-uninstall	uninstall
+orchestrator-supervision	supervision

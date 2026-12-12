@@ -1,0 +1,239 @@
+# orchestrator
+
+One session supervises implementer sessions instead of writing code itself:
+it writes their briefs, reviews every delivery on the artifact rather than on
+the report, rotates saturated agents, and hands over to a successor before its
+own judgment degrades. This plugin packages that method, the terminal tab
+tooling it needs on macOS, the briefs as templates, and a context gauge any
+session can read without depending on a particular status bar.
+
+## What you get
+
+| Piece | What it does |
+|---|---|
+| skill `orchestrator` | The rulebook, started in a mode given as its argument: `build` (a spec delivered as pull requests; it loads the `method` plugin's `method:lifecycle`, which owns the lifecycle, done and the formats) or `investigate` (debugging or analysis: no goals, phases or ready gate); with no mode it asks once. Ten principles, then the references read at the moment of the action: phase and PR rules, the agent prompt recipe, the agents' lifecycle (the orchestrator launches, verifies, controls, terminates and replaces them), review on evidence, review rounds run in disposable sessions, what a round costs and the three ways to shorten it, context rotation, the orchestrator's own succession, shared-machine discipline. Its `workspace.sh` makes a clone per phase (`create`) and a pinned worktree per review round (`pin`, `--pr <n>` recording the pull request it reviews), deletes either together with the host's temporary directory it used (`delete`), and sweeps the leftovers whose pull request is merged or closed (`sweep`) — never a dirty tree, unpushed commits, a pin whose head is on no branch, or a directory a live process works in. |
+| skill `iterm-agents` | `list`, `spawn`, `verify`, `resolve-tier`, `close`, `move`, `rotate` iTerm2 tabs running agent sessions, through the app's own API rather than by typing into a shell. Placement anchors on a tty or on `self` — after the caller's last open agent, so a window reads as launch order. The prompt goes to a file and the typed command stays short; the tab runs the launch through the operator's login shell, so the agent inherits the full PATH; spawn waits for the host CLI on the new tty and fails loudly otherwise; tty-exact close with a title guard, which also deletes the stood-down session's checkout once its process is proved gone (`--keep-checkout` opts out); spawn-and-verify before close on rotate. |
+| skill `model-routing` | Which model/effort pair a dispatch gets: pay for judgment nothing downstream re-checks. A table by class of work, five readings for the cases off the table, escalation as a rotation, and the false-economy rule. Dispatches run on a model/effort pair, picked from the most specific table that names one. Its `routing.py` reads what a session cost and picks the pair for a class. Tables in the operator's state directory name models; only tier/effort defaults ship in the plugin. |
+| skill `coordination` | The coordinator's role, outside every orchestration on one machine: answers from the facts, flags collisions to both sides, gates nothing, relays to the operator what is his. The orchestrator's and the auditor's skills say nothing of it. |
+| `templates/` | Phase brief, rotation resume brief, orchestrator takeover text, review-agent brief, audit brief, with the sections the rulebook makes mandatory. |
+| script `rhythm.sh` | An audit's net balance read from git alone: merges per week by conventional-commit type, and lines added and removed under product globs against instrument globs. |
+| `/orchestrator:install` | Creates the state directory, unwires any tap a previous install left in front of your status line, prunes what the tap left behind, and writes the short names as user commands. Idempotent; refuses a host older than 2.1.287. |
+| `/orchestrator-uninstall` | Restores the previous status line, removes the state directory and the short names' user commands. |
+| `/orchestrator:status` | Live sessions and their context fill, the ones past the gate flagged. |
+| `/orchestrator-supervision` | Opens the supervision pane, kept on screen with each session's fill and redrawn every 20 seconds while open, and within 2 seconds of a change in the round: the orchestrators in a coordinator session (`Coord:`) — those on another machine too, labelled `remote <machine>`: their module sends the row silently, only when the wait or a 5 % band of the fill changes, and the coordinator's module stores it without a model turn — its own agents in an orchestrator session (`Orch:`). It opens when typed, or when the operator asks in plain words to open or close the supervision, through the module's `supervision` tool; the role keeps whether its pane is open, so a successor puts it as it was — open stays open, a pane he closed stays closed — and nothing else opens it. In a coordinator it shows under the rows the first open question of its round that carries choices (those without come after), with its lettered choices. Typed again, it closes it. |
+| `/orchestrator:succeed` | Runs the orchestrator succession. |
+| module gate `prompt.submit` | The context gate enforced in-process by the hooks module: at or past the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000 (`ORCHESTRATOR_CONTEXT_GATE`, `ORCHESTRATOR_CONTEXT_GATE_TOKENS`), every prompt of an orchestration session (named `Orch:`, `Agent:`, `Audit:` or `Coord:`) carries the line fitted to its role — succeed, or finish the unit and stop; unmeasured, it says so once. A session with no role name — started by hand and never renamed — gets neither line. A change of the model answering a session is said to the model in front of its next prompt, in every session. |
+| module gate `tool.call` (Bash) | The kill guard enforced in-process by the hooks module, in sessions the launcher spawned only: a kill by name or pattern is refused, a kill by the recorded pid, or `pkill -P "$(cat <file>)"` of it, passes; the operator's own sessions are untouched. A forced push is refused by the forge (`/github:protect`). |
+| module gate `tool.call` (Bash) and `session.start` | No session of the host runs in the background, by the operator's order, in every session: a Bash line that runs the host's CLI to start or resume one (`--bg`, `--background`, `attach`, `respawn`) or to run its daemon (`daemon run`, or `daemon` bare) is refused, a print run asking for `--bg` included; a session the host started as a background one ends at start, its own process signalled once its host record proves it. A print run (`-p`) and `plugin test` pass. |
+| module gate `tool.call` (Bash) | The tier map's guard: in a session of the orchestration (its name gives it a role), a Bash line that overwrites `models.json` in the state directory (a redirection, `tee`, `sed -i`, `mv`, `cp`, `install`, `ln`) is refused, since it destroys the operator's bindings with no backup. The last prompt he typed in that session naming the map or a tier lifts the refusal. Reads pass. |
+| module tools | Registered by the hooks module in every session: `declare_wait` (the turn's wait, above; an `operator` wait waits on the session's open questions asked with `ask`, and with none open it is taken only when its `blocks` name every open pull request of the dispatch record that waits on the operator's merge (Ready, or a line that says it waits on him); a `done` is refused while one waits), `rename_session` (an orchestrator or coordinator takes its role name), `end_session`, `supervision` (the pane, below), `ask` and `settle` (an orchestrator, a coordinator or an auditor asks the operator a question, then closes it by its id: answered in a tab, answered by a peer's message, or withdrawn), `review` (an orchestrator records its review round's verdict at a pull request's head through github's record tool: pass, fail, or accepted with each point set aside and its reason; given `record` and `row`, the same call writes the verdict, a few words and the review's findings index into that dispatch-record row, the one reading the orchestrator makes of a round). |
+| hook `Stop` | An orchestrator's turn end, in-process in the hooks module, in an orchestrator's session only (its name, launched or renamed, starts with `Orch:`). It decides nothing of the stop, which always passes, and reads no prose of the turn: a question is asked by `ask` alone, and a turn that waits on the operator or ends declares it with the module's `declare_wait` tool (`operator`, `done` or `deferred`), which refuses a done or a deferred wait while the records hold open rows, goals or to-dos. At the stop it arms the module's tick on its busy agents and on the pull requests of its records, shows each idle agent's pull request on its window (over once merged or closed, review or done by the `Ready` label), and runs `workspace.sh sweep` within what is left of its deadline, at most once per ten minutes, logging each deletion. Its own failures let the stop pass and are logged in the module's log. Between turns, the module's tick wakes the orchestrator on an agent of its own busy past two hours in one turn, and reads the machine's pull request file every minute to wake it on a pull request of its own merged or closed (with the open rows waiting on it), Ready, entering the anomaly, or turned conflicting with its base while an agent still holds it (its agent named to rebase it, once per head and base head; `UNKNOWN`, still computed by the forge, is no conflict). |
+| `deck.json` | The machine's supervision as one versioned file for programs outside the host (D3vDeck, the Stream Deck plugin): the coordinator, the orchestrators local and remote with their pull requests in flight, each agent under the orchestrator its chain names, the fill against the gate, the waits, the round's open questions and the sleepers, and each session's token use with its API-equivalent cost for the day and the week. Written by the hooks module in one rename under the state directory, on every change the pane would show and at least once a minute, so a reader can tell a live file from a frozen one. See « The deck file » below. |
+| `/orchestrator:agents` | The running implementer agents with their measured context, the most urgent first, answered by the hooks module without a model turn; the ask of each agent and its verification on the artifact are the command body's steps, run by hand or when that answer fails. |
+| `/orchestrator:progress` | The goals line of each record's `goals.md` (`goals met=m/n … open: …`), the dispatch rows still open and the record's tally, answered by the hooks module without a model turn; the full report — done, in flight, remaining, decisions pending, the orchestrator's own context — is the command body's steps, run by hand or when that answer fails. |
+| `/orchestrator:decide` | Runs a decision round with the user: every open question back to back, one per message, in the method's question format (two to five choices, a free answer, an argued recommendation) — each ruling recorded at once; the rulings are relayed and the work launched when the wave ends, and a second wave is chained at once if the work raises new questions. |
+| `/orchestrator-audit` | Launches, on the operator's word, an audit of the method: a session in a tab titled `Audit: <subject>`, immediately right of the orchestrator it audits, on its model and under remote control, in no chain. It reads the stock — what the method has in place, what it costs, what it has yielded — and the net balance of product against instruments, then writes one report of at most five proposals, each « remove X » or « restore Y » with its expected gain and the figure that will check it. It tells the operator and stops: it orders nothing, applies nothing and messages no session. The operator decides; the session that launched the auditor closes its tab once the report is delivered and its verdict relayed. |
+| `/coordinator` | Starts, on the operator's word and in a session he opened, the machine's coordinator, for when he runs several orchestrations at once: a session outside every one of them, in the leftmost tab, titled `Coord: <subject>`. It tells each orchestrator it exists and may be asked, and asks each once to confirm the pull requests the facts give it. It reads the sessions, checkouts, heavy runs and open pull requests now, answers « whose pull request is this », « is anyone on this branch or file », « may I or must I wait » from them, flags a collision to both sides, relays to the operator what is his, carries his orders to all, and gates nothing. At the gate it hands over to its own successor. |
+| `/coordinator-end` | Ends the coordinator on the operator's word only: every orchestrator is told, and the record is cleared, proved by a lookup that prints nothing. |
+| `/orchestrator:coordinator-decide` | The operator's machine-wide decide: one decision round over the open questions of every orchestrator, coordinator and auditor of the machine, the urgent first, then within each level grouped by orchestrator, the groups ordered by their oldest wait; each ruling goes verbatim to the orchestrator that asked as soon as it is recorded, by `settle`. While a coordinator is live it runs in the coordinator's tab, and any other session is told where; with none live it runs in any orchestrator's tab (`Orch:`), `answered-here` being the one outcome such a session may settle on another's question. |
+| `/orchestrator-sleeping` | The orchestrators the coordinator paused on the operator's word: name, slept since, directory, open pull requests, brief. `drop <name>` abandons one for good after one confirmation; its brief moves to `abandoned/`, its pull requests, branches and checkouts are left to the operator. |
+
+A command the model is never offered is listed under its short name, which the installer writes
+as a user command (`/orchestrator-install` writes them, `/orchestrator-uninstall` removes them);
+the plugin's own form, `/orchestrator:<file>` (`/orchestrator:sleeping`), reaches the same
+command. The others are listed under that plugin form alone: the model's list already holds it,
+and a copy would list the command twice. A file of yours with the same name is left alone, and a
+plugin update rewrites the copies at the next session start.
+
+## Tests
+
+`./tests/run-tests.sh` runs everywhere: no network, no terminal automation, isolated home
+per case. `./tests/e2e.sh` plays one real round against a live terminal — a brief, a
+session at a tier, a placed tab, a verified close — and is kept out of the default suite on
+purpose, because it costs tokens and needs the app running.
+
+## Install
+
+From the `lounisbou` catalogue (this repository's root; its migration document says how it is
+used before the cutover):
+
+```
+/plugin install orchestrator@lounisbou
+/orchestrator-install
+```
+
+The plugin depends on `method` from the same catalogue, which `build` mode loads. The last
+step creates the state directory, unwires any tap a previous install left in front of your
+status line, writes the short names (`/coordinator`, `/orchestrator-sleeping` and the rest) as
+user commands, and needs the host at 2.1.287 or later (the hooks module's events). The gauge
+itself needs no wiring: the module measures every session in-process, and a session restart
+makes it take effect.
+
+## Requirements
+
+- `bash` 3.2 (the version macOS ships), `jq`
+- `node` 22.18 or later: the scripts' launchers run their TypeScript directly
+- `python3` for the tab tooling's environment
+- for `model-routing`: bind `deep`, `standard` and `light` in
+  `~/.claude/claude-orchestrator/models.json` (the installer creates it empty) to the
+  host's family aliases, which it resolves to each family's latest model — never to a
+  versioned identifier, which goes stale silently (the launcher warns when it finds one).
+  The map is the last fallback, not the default: `routing.py pick` reads, class by class,
+  the project's table, its profile's, the global one, the shipped defaults, and
+  only then the tier table, through the map. Every class no table names is decided by
+  the map, so a fresh install routes everything through the map.
+  With a tier unbound, the orchestrator picks the model, writes the choice and its reason in
+  the brief, and tells you at the spawn. You bind the map yourself: a session of the
+  orchestration whose Bash line overwrites it is refused unless your last typed prompt names it or a tier.
+- for `iterm-agents`: name in `~/.claude/claude-orchestrator/mcp.json` (the installer
+  creates it empty) the servers this machine offers, in the host's own shape, and list
+  the elementary ones under `default`. An agent gets that set plus what its spawn line
+  adds; an empty catalogue means every session launches with no server at all.
+- for `iterm-agents` only: macOS, iTerm2 with its API enabled (Preferences > General >
+  Magic), and the environment `/orchestrator-install` builds under the state directory
+  (~19 MB). One macOS approval, on the first connection. Tab placement needs no
+  Accessibility grant and brings nothing to the front: the app reorders its own tabs
+
+## How the gauge works
+
+The hooks module measures every session in-process. After each turn the host
+fires a measure event that carries the fill itself — tokens, window,
+percentage, the model that answered — and the module writes one line to
+`~/.claude/claude-orchestrator/measure/<session-id>.json`, the only file
+external processes read: any tool of your own can read the figures the same way. `start`
+keeps the session's first figure and, for a session the launcher opened, the brief it started
+on and its size, so each start is measured.
+
+```bash
+cat ~/.claude/claude-orchestrator/measure/$CLAUDE_CODE_SESSION_ID.json
+# {"context_tokens":91000,"context_window":250000,"context_percent":36.4,
+#  "model":"...","updated_at":"...",
+#  "start":{"tokens":42000,"at":"...","brief":"/path/to/brief.md","brief_bytes":6100}}
+```
+
+Past the gate —
+the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000 —
+the context gate puts the role's line in front of every prompt of an
+orchestration session (the host compacts where the operator's settings say; the plugin sets only the gates: agent 240,000, others 300,000);
+`/orchestrator:status` answers the same figures for every session on the
+machine, and for the orchestrators on other machines whose rows reached it. Measured beats estimated: in observed runs, agents' self-estimates
+ran 13 points above the gauge.
+
+## The deck file
+
+`~/.claude/claude-orchestrator/deck.json` is the one contract between the module and a
+program that draws the supervision elsewhere. Its shape is `hooks/deck.ts`'s `Deck`, and
+`version` changes on any change a reader must know of.
+
+```jsonc
+{
+  "version": 3, "generated_at": "…", "machine": "mbp",
+  "coordinator": { "key": "sessions/…", "name": "Coord: …", "tty": "/dev/ttys001", "tmux": null, "repo": null,
+                   "context": { "percent": 12, "tokens": 120000, "window": 1000000, "past_gate": false },
+                   "waiting": null, "updated_at": "…",
+                   "usage": { "day":  { "from": "2026-10-28T23:00:00.000Z",
+                                        "tokens": { "input": 1200, "output": 34000, "cache_read": 5200000, "cache_write": 310000 },
+                                        "cost_usd": 4.71 },
+                              "week": { "from": "2026-10-25T23:00:00.000Z", "tokens": { "…": 0 }, "cost_usd": 22.9 },
+                              "at": "…" } },
+  "orchestrators": [ { "…the same fields…", "machine": null, "prs": ["owner/repo#12"],
+                       "agents": [ { "…the same fields…" } ] } ],
+  "unattached_agents": [],
+  "sleeping": [ { "name": "Orch: …", "since": "…", "dir": "…", "prs": ["owner/repo#3 branch"] } ],
+  "round": { "open": 3, "urgent": 1, "oldest_since": "…" },
+  "usage_totals": { "day": { "…the same fields…" }, "week": { "…" }, "at": "…" },
+  "usage_basis": { "currency": "USD", "prices": "api-list-equivalent", "timezone": "Europe/Paris" }
+}
+```
+
+A remote orchestrator has `machine` set and `tty` null: there is no tab to focus on this
+machine. `tmux` names a session's window in a home session (`<session>:@N.%N`), null elsewhere. `waiting.kind` is `operator` or `done`; `urgent` is true when the sender marked its
+open question so. Orchestrators come sorted by name.
+
+`usage` is what a session spent, read from its transcript and its subagents' transcripts:
+
+- `day` starts at 00:00 Paris time of the current day, `week` at 00:00 Paris time on Monday
+  of the current ISO week; `from` is that start as an ISO UTC instant. A message counts in a
+  period by its transcript entry's timestamp.
+- `tokens` are counts of tokens, one usage per message: `input` the fresh input,
+  `output` the output, `cache_read` the cache reads, `cache_write` the cache writes (the
+  5-minute and the 1-hour ones together).
+- `cost_usd` is in US dollars at the API list prices of
+  `~/.claude/claude-orchestrator/routing/prices.json`, under `routing.py cost`'s rule (the
+  tiered price, the two cache-write durations priced apart). It is `null` when a message of
+  the period ran on a model that file has no price for; the tokens still count.
+- `at` is when the sums were read, an ISO UTC instant.
+
+The machine runs on a subscription and nothing is billed per token: `cost_usd` is what the
+same tokens would cost at API list prices, an equivalent, never a bill. `usage` is `null` for
+a remote orchestrator and for a local session whose transcript is not found.
+`usage_totals` sums the `usage` of every session the file lists, the coordinator included and
+the remote ones excluded, its `at` the file's `generated_at`; a total's `cost_usd` is `null`
+when any summed period's is. `usage_basis` names the currency, the price basis and the time
+zone of the periods. Each session reads its own transcripts, never another session's, from
+where its previous read stopped, so keeping the sums current costs the lines appended since;
+the read runs beside the hook that starts it, never in its way, and the file is written again
+when it completes. A session not read since a period began shows that period empty until its
+next read. A new `at` alone is no reason to write the file again.
+
+## The method in five lines
+
+1. You orchestrate; you never implement. Implementers run in separate sessions, one agent, one phase, one draft PR stacked on the previous phase's branch head. Merges are never awaited.
+2. Every brief is a file the fresh session can open, with contracts verbatim, a non-goals list ending in "STOP and ask", and state-verification commands.
+3. Review on evidence: diff it yourself, re-run the one command that decides the verdict, treat every claim — cleanup claims included — as a claim. Heavy reading goes to a review session spawned for the round (its readers sized by you, from its own reading to several lenses, and it reports once); the verdict stays with you, and the session is closed when the round is judged.
+4. Context is a gate at the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000: never dispatch a phase to an agent past it, and an agent crossing it mid-work finishes the unit and stops. Rotation is a resume brief for a fresh session.
+5. Succession is the orchestrator's to trigger, at a quiet moment, with a standing pointer-based brief; the successor verifies the state on the artifacts, confirms the takeover (the module tells the agents who their orchestrator is now), then closes the predecessor's tab (in a home session, takes its window 0, and the agents stay in their windows).
+
+## Where agents run
+
+An orchestrator's tab is a real terminal holding a tmux session of its own, its
+home session: the orchestrator runs in window 0 and every agent it spawns is a
+window after it, shown in a tab bar with one block per window and a state icon
+after its name (the legend below). There is nothing to
+type for it: the module moves the orchestrator's own tab into the home session
+by itself, at the end of the turn that names it or of the first turn of one resumed
+outside a home session. A prompt typed in the old tab after the move is refused,
+naming the new tab; an old session that does not end is said in its tab and the
+module log, and its server and new tab are closed. Click a block, or press `C-b n` / `C-b p`, to switch; `C-b C-b`
+sends a Ctrl-B to the program in the pane. Closing the tab ends the server,
+the orchestrator and every agent, once the tab's client is attached; a successor a
+takeover moved into window 0 ends the same way. The
+auditor and the coordinator stay iTerm2 tabs.
+
+The tab bar's legend, one row per state. The icon keeps its colour on the selected
+tab, where it is drawn in a small dark block.
+
+| Icon | State | Who waits on whom, and what you do | Colour |
+|---|---|---|---|
+| ▶ | working | The agent is in a turn; nothing to do. | green |
+| ● | at rest | The agent is idle and waits for its orchestrator's next order; nothing to do. | blue |
+| ✋ | question | The agent asks you something and waits for your answer: answer it. | orange |
+| ⏸ | waits on its orchestrator | The agent waits for a decision or an event only its orchestrator gives; nothing to do. | grey |
+| ⧖ | delivered, under review | The agent delivered, but a pull request entrusted to it does not carry `Ready` yet (review or correction, draft or not); nothing to do, the orchestrator reviews. | lilac |
+| ✓ | delivered, waits for the merge | The agent delivered and every open pull request entrusted to it carries `Ready`: merge them, or let the orchestrator merge them. | pale green |
+| ⏹ | over, to close | The pull request is merged or closed: the agent's work is over and the module closes it. | red |
+| ⚠ | past the context gate | The agent's context is past its gate: it finishes its unit and stops, and is replaced by a fresh one. | pink |
+
+The module writes the state on each window when a turn starts or ends. The
+orchestrator's stop reads the pull request of each idle agent, the read it
+already makes, with each other one the dispatch record entrusts to it, and writes
+⏹ when all are merged or closed, and moves a delivery between ⧖ and ✓ by the
+`Ready` label of its open ones.
+
+Outside a home session an agent is an iTerm2 tab, and the orchestrator's tab
+sits immediately left of its implementer's tab. A plain `spawn` appends at the
+far right of the window, which is beside the orchestrator only when it happens
+to be the last tab — so always name an anchor, and name the one you know:
+`--right-of self` resolves the calling session's own tty from the process tree.
+`--left-of <tty>` covers the mirror case, and `move` repairs the layout after
+the fact.
+
+## Uninstall
+
+```
+/orchestrator-uninstall     # or ./uninstall.sh
+```
+
+## License
+
+MIT

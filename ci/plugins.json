@@ -1,0 +1,56 @@
+{
+  "$comment": "Where each plugin's suite blocks the build. A platform is added the day the suite is green there, and never removed (docs/conventions.md, « Ratchets »). \"shards\": a suite run on Linux in that many parts, side by side, each reading its number as SUITE_SHARD.",
+  "shards": {
+    "orchestrator": 4
+  },
+  "blocking": {
+    "bugs-bot": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "cloudflare": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "drift": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "github": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "implement": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "learning": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "method": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "norms": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "orchestrator": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "pr-review": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "statusbar": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
+    "telemetry": [
+      "ubuntu-latest",
+      "macos-latest"
+    ]
+  }
+}

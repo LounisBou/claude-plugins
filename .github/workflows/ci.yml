@@ -1,0 +1,234 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # The night, 03:17 in Paris in winter, 04:17 in summer: every plugin on macOS.
+    - cron: '17 2 * * *'
+
+permissions:
+  contents: read
+  # Read the pull request run a push to main may skip (scripts/tested-tree.ts); nothing is written.
+  actions: read
+
+# A new push to a pull request replaces its run; a run of main or of the night is never cancelled.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  repository:
+    name: repository rules
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      # A push to main skips what the pull request run of its tree already passed: the repository
+      # rules here, and below the plugin cells it ran. A lookup that fails or finds nothing skips
+      # nothing: the step never fails the job, and without its outputs everything runs.
+      - id: tested
+        name: what this tree already passed
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types --no-warnings scripts/tested-tree.ts "$GITHUB_SHA"
+      - run: npm ci
+        if: steps.tested.outputs.repository != 'true'
+      - name: strict types
+        if: steps.tested.outputs.repository != 'true'
+        run: npm run typecheck
+      - name: tooling tests, with the coverage floor
+        if: steps.tested.outputs.repository != 'true'
+        run: npm test
+      # Apart from the growth check, the next steps report: a figure over its ceiling or a script that fails is a warning
+      # and a line of the run's summary, never a red job (the weekly report prints the same figures).
+      # A warning is one non-empty line of the script's own message, the first five at most.
+      - name: prompt budgets and duplicates against their ceilings (a report)
+        if: steps.tested.outputs.repository != 'true'
+        run: |
+          rc=0
+          json=$(npm run -s prompts -- --json 2>"$RUNNER_TEMP/prompts.err") || rc=$?
+          if printf '%s' "$json" | jq -e . > /dev/null 2>&1; then
+            {
+              echo '### Prompt budgets and duplicates'; echo
+              echo '| plugin | tokens | budget |'; echo '|---|---:|---:|'
+              printf '%s' "$json" | jq -r '.budgets | to_entries[] | "| \(.key) | \(.value.tokens) | \(.value.budget // "none") |"'
+              echo; printf '%s' "$json" | jq -r '"Sentences said more than once: \(.duplicates.count), ceiling \(.duplicates.ceiling)."'
+              echo; printf '%s' "$json" | jq -r '.balance.line // "balance: no release in this history"'
+            } >> "$GITHUB_STEP_SUMMARY"
+            printf '%s' "$json" | jq -r '.faults[]' | head -n 5 | while IFS= read -r fault; do echo "::warning title=prompt budgets::${fault}"; done
+            printf '%s' "$json" | jq -r 'select(.balance != null and .balance.now > .balance.released) | .balance.line' | while IFS= read -r line; do echo "::warning title=balance since the last release::${line}"; done
+          else
+            echo "### Prompt budgets and duplicates: npm run prompts exited $rc and printed no figures" >> "$GITHUB_STEP_SUMMARY"
+            { grep -v '^$' "$RUNNER_TEMP/prompts.err" || echo "npm run prompts exited $rc with no message"; } | head -n 5 | while IFS= read -r fault; do echo "::warning title=prompt budgets::${fault}"; done
+          fi
+      # The one prompt check that refuses: a pull request raises no plugin's prompt tokens.
+      - name: no plugin's prompt tokens rise against the pull request's base
+        if: github.event_name == 'pull_request' && steps.tested.outputs.repository != 'true'
+        run: npm run prompts -- --growth "origin/${{ github.base_ref }}"
+      - name: context by scenario, and this pull request's difference (a report)
+        if: steps.tested.outputs.repository != 'true'
+        run: |
+          rc=0
+          base="origin/${{ github.base_ref || 'main' }}"
+          table=$(npm run -s context -- --base "$base" 2>"$RUNNER_TEMP/context.err") || rc=$?
+          if [ "$rc" = 0 ]; then
+            { echo '### Context by scenario'; echo; printf '%s\n' "$table"; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Context by scenario: npm run context exited $rc" >> "$GITHUB_STEP_SUMMARY"
+            { grep -v '^$' "$RUNNER_TEMP/context.err" || echo "npm run context exited $rc with no message"; } | head -n 5 | while IFS= read -r fault; do echo "::warning title=context by scenario::${fault}"; done
+          fi
+      - name: the rules a prompt states that nothing holds (a report)
+        if: steps.tested.outputs.repository != 'true'
+        run: |
+          rc=0
+          table=$(npm run -s rules 2>"$RUNNER_TEMP/rules.err") || rc=$?
+          if [ "$rc" = 0 ]; then
+            { echo '### Rules held by prose alone'; echo; printf '%s\n' "$table" | sed -n '1,11p'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Rules held by prose alone: npm run rules exited $rc" >> "$GITHUB_STEP_SUMMARY"
+            { grep -v '^$' "$RUNNER_TEMP/rules.err" || echo "npm run rules exited $rc with no message"; } | head -n 5 | while IFS= read -r fault; do echo "::warning title=rules held by prose alone::${fault}"; done
+          fi
+      - name: dependencies declared with a range, no cycle, no import outside its plugin
+        if: steps.tested.outputs.repository != 'true'
+        run: npm run deps
+      - name: no committed permission grant, every installer rule listed
+        if: steps.tested.outputs.repository != 'true'
+        run: npm run permissions
+      - name: every plugin's copy of core matches the source
+        if: steps.tested.outputs.repository != 'true'
+        run: npm run core -- --check
+      - name: catalogue matches the manifests
+        if: steps.tested.outputs.repository != 'true'
+        run: npm run marketplace -- --check
+      - id: matrix
+        name: plugin matrix
+        # What runs when is scripts/plugin-matrix.ts's: the pull request by its changes, main on
+        # Linux for the plugins the merge changes less the cells its tree already passed, the night
+        # on macOS for every plugin.
+        env:
+          TESTED_CELLS: ${{ steps.tested.outputs.covered }}
+        run: npm run -s plugin-matrix -- ${{ github.event_name == 'pull_request' && format('--pull-request origin/{0}', github.base_ref) || github.event_name == 'schedule' && '--nightly' || '--main' }}
+
+  plugin:
+    name: ${{ matrix.plugin }} on ${{ matrix.os }}${{ matrix.shard && format(' (part {0})', matrix.shard) || '' }}${{ !matrix.blocking && ' (not yet blocking)' || '' }}
+    needs: repository
+    # Without the repository job's matrix (that job failed) the job would be skipped and the checks
+    # list would show its name unevaluated, as its raw expression. It runs
+    # instead, as the one cell without a suite, which is not a name the gate waits for.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.repository.outputs.matrix || '{"include":[{"plugin":"no plugin suite","os":"ubuntu-latest","blocking":false}]}') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      # A pull request that touches no plugin runs one cell without a suite: a skipped job proves
+      # nothing to the gate, a job that passes does.
+      - name: tools the suites call
+        if: matrix.plugin != 'no plugin suite'
+        run: |
+          # Bun from the npm registry: its GitHub release downloads fail on a forge outage.
+          npm install --global --silent @anthropic-ai/claude-code@2.1.319 bun@1.4.4
+          # coverage.py holds each plugin's Python to its floor (ci/python-coverage.json).
+          python -m pip install --quiet pytest coverage==7.10.6
+          if [ "$RUNNER_OS" = Linux ]; then
+            # The Ubuntu mirrors failed from the runner's DNS on 2026-11-11. apt is given its own
+            # retries for downloads; the install itself gets three attempts. The setting stays for
+            # the drift step's install-deps, which runs apt-get on this runner.
+            echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
+            for attempt in 1 2 3; do
+              sudo apt-get install -y -qq tmux jq && break
+              [ "$attempt" = 3 ] && { echo "::error::tools the suites call: apt-get install tmux jq failed after 3 attempts"; exit 1; }
+              echo "::warning::apt-get install tmux jq failed (attempt $attempt of 3), retrying"
+              sleep $((attempt * 30))
+            done
+          else
+            brew install tmux jq
+          fi
+      - name: the superpowers plugin implement's skills stand on
+        if: matrix.plugin == 'implement'
+        run: |
+          git clone --quiet --depth 1 --branch v7.0.2 https://github.com/obra/superpowers "$RUNNER_TEMP/superpowers"
+          echo "SUPERPOWERS_ROOT=$RUNNER_TEMP/superpowers" >> "$GITHUB_ENV"
+      - name: the runner's image, which the expressions below cannot read from its environment
+        if: matrix.plugin == 'drift'
+        run: echo "RUNNER_IMAGE_OS=$ImageOS" >> "$GITHUB_ENV"
+      - name: the pinned Playwright drift drives, cached by the core module that pins it
+        if: matrix.plugin == 'drift'
+        uses: actions/cache@v4
+        with:
+          path: ~/.claude/playwright
+          # A browser downloaded on one image or architecture never runs on another.
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.RUNNER_IMAGE_OS }}-${{ hashFiles('packages/core/src/playwright.ts') }}
+      - name: install it through core, then the system libraries its Chromium needs on Linux
+        if: matrix.plugin == 'drift'
+        # The libraries come from a fresh download of the pinned version, never from the restored
+        # cache: nothing the cache holds runs as root.
+        run: |
+          plugins/drift/install.sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            pin=$(sed -n "s/^export const PLAYWRIGHT_VERSION = '\([0-9.]*\)'$/\1/p" packages/core/src/playwright.ts)
+            [ -n "$pin" ] || { echo "no PLAYWRIGHT_VERSION in packages/core/src/playwright.ts"; exit 1; }
+            # Three attempts with a growing pause: a transient mirror or DNS failure must not fail the job alone.
+            for attempt in 1 2 3; do
+              sudo env "PATH=$PATH" npx --yes "playwright@$pin" install-deps chromium && break
+              [ "$attempt" = 3 ] && { echo "::error::drift: playwright install-deps chromium failed after 3 attempts"; exit 1; }
+              echo "::warning::playwright install-deps chromium failed (attempt $attempt of 3), retrying"
+              sleep $((attempt * 30))
+            done
+          fi
+      - name: suite
+        if: matrix.plugin != 'no plugin suite'
+        env:
+          CLAUDE_GITHUB_ROOT: ${{ github.workspace }}/plugins/github
+          LC_ALL: en_US.UTF-8
+          BLOCKING: ${{ matrix.blocking }}
+          # The part of a suite split in parts; empty runs the whole suite.
+          SUITE_SHARD: ${{ matrix.shard }}
+        # A suite not yet green here reports its failure as a warning, so the pull request is red
+        # only when a blocking check fails. The warning quotes the suite's last line: a count of
+        # failed cases reads apart from a suite that died before its summary. A plugin with a
+        # Python floor runs its suite under coverage.py and fails under the floor
+        # (scripts/python-coverage.ts); the others run their suite alone.
+        run: |
+          set -o pipefail
+          if node --experimental-strip-types --no-warnings scripts/python-coverage.ts ${{ matrix.plugin }} 2>&1 | tee "$RUNNER_TEMP/suite.log"; then exit 0; fi
+          if [ "$BLOCKING" = true ]; then exit 1; fi
+          last=$(tail -n 1 "$RUNNER_TEMP/suite.log")
+          echo "::warning title=${{ matrix.plugin }} on ${{ matrix.os }}::the suite fails here, its last line: ${last}; it does not block until it is green (ci/plugins.json)"
+
+  # The one check GitHub requires on the default branch (core's readiness contract, `conditions.ci`):
+  # green only when the repository rules and every plugin cell passed. A cell not yet blocking
+  # passes with a warning, so only a blocking failure turns it red.
+  ci:
+    name: ci
+    needs: [repository, plugin]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: the repository rules and every blocking suite passed
+        env:
+          RESULTS: ${{ needs.repository.result }} ${{ needs.plugin.result }}
+        run: |
+          for result in $RESULTS; do
+            [ "$result" = success ] || { echo "::error::a job the ci check needs ended $result: $RESULTS"; exit 1; }
+          done
