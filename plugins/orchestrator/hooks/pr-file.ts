@@ -9,7 +9,7 @@
 // machine pays one call per interval whatever the number of orchestrators or pull requests. A call
 // that fails keeps the pull requests read before and says so on the log; the next try waits a whole
 // interval, never a loop: the try is written to the file before the call, and a file that cannot be
-// written makes no call.
+// written makes no call. A call the machine slept through is no failure and says nothing.
 import { ledgerLines, prKey } from '../core/pr-ledger.ts'
 import { withLockOver } from '../core/store-io.ts'
 import { RECORDS_DIR } from '../core/orchestration.ts'
@@ -301,6 +301,7 @@ async function refreshUnder($: Held, state: string, before: PrFile | undefined, 
     // The try is on the file before the call: a reader of any session waits the interval even when
     // the file cannot be written after it, and a file that cannot be written now makes no call.
     await writeAtomic($, prFilePath(state), `${JSON.stringify(before === undefined ? { v: PR_FILE_VERSION, ...kept, tried: at } : { ...before, tried: at })}\n`)
+    const started = Date.now()
     const ran = await $.process.run(prQueryArgv(tracked), { timeoutMs: PR_FILE_CALL_MS }).catch((err: unknown) => {
       failure = messageOf(err)
       return null
@@ -310,6 +311,9 @@ async function refreshUnder($: Held, state: string, before: PrFile | undefined, 
     if (ran !== null) answer = parsePrAnswer(tracked, String(ran.stdout ?? ''))
     if (ran !== null && ran.exitCode !== 0) failure = `gh exited ${ran.exitCode}: ${String(ran.stderr ?? '').trim()}`
     else if (ran !== null && answer === undefined) failure = 'the answer holds no data'
+    // No answer and the wall clock long past the bound: the call ran across the Mac's sleep (started in a
+    // DarkWake of a few seconds, cut at the next wake). Nothing is marked: the try above is already old.
+    if (answer === undefined && Date.now() - started > 2 * PR_FILE_CALL_MS) return
   }
   const partial = answer !== undefined && failure !== '' ? failure : undefined
   const truncated = answer?.truncated ?? []
