@@ -24,6 +24,9 @@ export const COORD_TITLE_SHAPE = shapeOf('Coord')
 /** An auditor's name as read, the strict title or a qualified one: « Audit neutre : <subject> ». */
 export const AUDIT_NAME_SHAPE = new RegExp(`^Audit(?: [^\\s:]+)* ?: ${NAMES_CONTRACT.subject}$`, 'u')
 
+/** A `Work:` agent's compaction window when --compact-window gives none; a review and every other role have none. */
+const WORKER_COMPACT_WINDOW = 300_000
+
 /** What the preparation reads outside the line. */
 export interface PrepDeps {
   readonly env: Readonly<Record<string, string | undefined>>
@@ -103,7 +106,7 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     if (!/^[0-9]+$/.test(compact) || Number(compact) < 1) refuse(`spawn: --compact-window must be a positive integer of tokens, got '${compact}'`)
     compactWindow = Number(compact)
   }
-  o['compact_window'] = compactWindow
+  o['compact_window'] = compactWindow || (prefixesOf('worker').some(prefix => text(o, 'title').startsWith(`${prefix}:`)) ? WORKER_COMPACT_WINDOW : 0)
   const title = text(o, 'title')
   const [dir, model, tier, effort] = [text(o, 'dir'), text(o, 'model'), text(o, 'tier'), text(o, 'effort')]
   const [leftOf, rightOf, of, resume] = [text(o, 'left_of'), text(o, 'right_of'), text(o, 'of'), text(o, 'resume')]

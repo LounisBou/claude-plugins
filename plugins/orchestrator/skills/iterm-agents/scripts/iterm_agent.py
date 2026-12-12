@@ -334,8 +334,9 @@ ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
 TOTAL_TOKENS_ENV = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
 COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 SILENT_TURN_ENV = "CLAUDE_CODE_SILENT_TURN_REMINDER"
-# The gate an agent runs under, below the 300 thousand default of an orchestrator. The host's
-# compaction window is the operator's to set in his own settings, never the launcher's.
+# The gate an agent runs under, below the 300 thousand default of an orchestrator. A `Work:`
+# agent's compaction window comes from the preparation (spawn-prep.ts); a review's and any other
+# role's is the operator's own setting unless the launch is given one.
 AGENT_GATE_TOKENS = 240000
 # The skills the account syncs from the web app are listed under this prefix, thirteen of
 # them on this machine, about 2.1 thousand tokens on every call, and no session has invoked
@@ -6497,9 +6498,9 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     if line:
         settings["statusLine"] = dict(line, refreshInterval=COORD_BAR_SECONDS)
     if compact_window:
-        # The launch's own compaction window, for one trial (--compact-window; the operator's answer of
-        # 2026-12-08T20:33:53Z). It rides in the launch's --settings env: a shell export loses to the
-        # operator's settings.json env in this version of the host. Absent, no launch sets it.
+        # The launch's own compaction window: --compact-window, else a `Work:` agent's default (the operator's
+        # answer of 2026-12-12T09:39:15Z). It rides in the launch's --settings env: a shell export loses
+        # to the operator's settings.json env in this version of the host.
         settings["env"][COMPACT_WINDOW_ENV] = str(compact_window)
     cli += ["--settings", shq(json.dumps(settings, separators=(",", ":")))]
     # The prompt goes BEFORE the options that follow it, and --name is the LAST of them or
