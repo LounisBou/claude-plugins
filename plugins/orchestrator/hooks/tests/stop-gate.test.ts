@@ -1907,6 +1907,21 @@ test('a stop the gate could not read through still sweeps — the shell gate\'s 
   expect(wrote[STAMP]).toMatch(/^\d{10}\n$/)
 })
 
+test('a sweep’s log says why a scratchpad stays, once, and nothing of the other items it keeps', async () => {
+  const { handlers } = mounted()
+  const scratch = '/private/tmp/claude-501/s/114460940323'
+  const held = `${scratch}: it holds a git repository: ${scratch}/scratchpad/repo: it has uncommitted or untracked files`
+  const sweep = { exitCode: 0, stdout: `kept /tmp/h/work/repo/pin: no pull request for this pin\nkept ${held}\n`, stderr: '' }
+  const said: string[] = []
+  for (let n = 0; n < 2; n++) {
+    const fx = fakeDollar({ stampMtimeMs: OLD_STAMP, sweep })
+    await stop(handlers['classic.Stop'], fx.dollar, stopEvent(PASSING))
+    said.push(...fx.written.filter(l => l.includes('sweep kept')))
+  }
+  expect(said.length).toBe(1)
+  expect(said[0]).toContain(`stop gate: sweep kept ${held}`)
+})
+
 test('a sweep that fails is said with its first stderr line', async () => {
   const { handlers } = mounted()
   const { dollar, written } = fakeDollar({
