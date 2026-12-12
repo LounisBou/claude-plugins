@@ -320,6 +320,11 @@ export function dueTodos(items: readonly TodoItem[], now: number): DueTodo[] {
   })
 }
 
+/** Whether an open item has a wait date still ahead at `now`: the module's beat wakes its holder then (todo.ts surfaceDue). */
+export function wakesLater(items: readonly TodoItem[], now: number): boolean {
+  return owedTodos(items).some(item => item.waits !== undefined && DATES.some(date => Date.parse(item.waits![date]) > now))
+}
+
 /** The list with each item marked surfaced for its date and every earlier one. */
 export function surfaceTodos(text: string, due: readonly DueTodo[]): string {
   const marks = new Map(due.map(entry => [entry.item.id, DATES.slice(0, DATES.indexOf(entry.date) + 1)]))
