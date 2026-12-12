@@ -147,7 +147,7 @@ function apiOf(config: Config, checkout: string): string | undefined {
   const api = (relay.from === undefined ? undefined : envValue(checkout, relay.from)) ?? relay.to
   if (api === undefined) throw new PreviewError(`no API to relay: ${relay.from ?? ''} is in none of the checkout's .env files and api_relay.to is unset`)
   // The address goes into the router's configuration: one http(s) URL, or it could add an upstream or break every reload
-  if (!HTTP_ADDRESS.test(api)) throw new PreviewError(`${relay.from ?? 'api_relay.to'} in the checkout's .env files is no http(s) address: ${JSON.stringify(api)}`)
+  if (!HTTP_ADDRESS.test(api)) throw new PreviewError(`${relay.from ?? 'api_relay.to'} in the checkout's .env files is no http(s) address of scheme, host and port only: ${JSON.stringify(api)}`)
   return api.replace(/\/+$/, '')
 }
 

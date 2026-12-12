@@ -61,7 +61,7 @@ function entry(value: unknown): Entry {
     if (!isText(raw[key])) throw new PreviewError(`a catalogue entry has no ${key}`)
   }
   if (!Array.isArray(raw['steps'])) throw new PreviewError('a catalogue entry has no steps')
-  if (raw['api'] !== undefined && !(isText(raw['api']) && HTTP_ADDRESS.test(raw['api']))) throw new PreviewError(`the catalogue entry ${String(raw['id'])} has an api that is no http(s) address`)
+  if (raw['api'] !== undefined && !(isText(raw['api']) && HTTP_ADDRESS.test(raw['api']))) throw new PreviewError(`the catalogue entry ${String(raw['id'])} has an api that is no http(s) address of scheme, host and port only: cut that api to its scheme, host and port in run/catalog.json of the preview's home, then publish the entry again`)
   return { ...(raw as unknown as Entry), steps: raw['steps'].map(point) }
 }
 

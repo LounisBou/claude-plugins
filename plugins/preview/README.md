@@ -53,8 +53,11 @@ example, for a Vite project:
   assets are served under) and `{base_url}` are replaced. The build must leave an `index.html` in
   `{out}`; one that points its API at `{base_url}` has its requests relayed.
 - `api_relay`: where a request that is no file of the build goes: the value of the variable `from`
-  in the checkout's `.env.local`, `.env.development` or `.env`, else the address `to`; either must be
-  one `http(s)://` address. Without it, such a request is answered 404.
+  in the checkout's `.env.local`, `.env.development` or `.env`, else the address `to`; either is an
+  `http(s)://` address of scheme, host and port only (`https://api.example.com:8443`, no path), the
+  only form Caddy relays to. Without it, such a request is answered 404. A catalogue published
+  before this check with an api holding a path is refused until that api is cut to its scheme, host
+  and port in `run/catalog.json`; publishing the entry again then rewrites it.
 - `sweep`: `ps` patterns of the servers and tunnels a session may leave behind.
 
 ## How it works

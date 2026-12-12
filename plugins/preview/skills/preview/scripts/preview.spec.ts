@@ -232,6 +232,19 @@ describe('publish, steps, unpublish, list', () => {
     assert.match(w.err.at(-1) ?? '', /several addresses \(other\.example\.dev, preview\.example\.dev\)/)
   })
 
+  it('its own router on local is no obstacle: publishing again reloads it; up refuses a foreign listener', async () => {
+    assert.equal(await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json'), 0, w.err.join('\n'))
+    w.listening = true
+    w.runs.length = 0
+    assert.equal(await run(w, 'publish', '--id', '185-B', '--checkout', w.checkout, '--json'), 0, w.err.join('\n'))
+    assert.ok(w.runs.some(entry => entry.argv[0] === 'caddy' && entry.argv[1] === 'reload'))
+    assert.equal(await run(w, 'up', '--config', w.config), 0, w.err.join('\n'))
+    assert.equal(await run(w, 'down', '--config', w.config), 0)
+    assert.equal(await run(w, 'up', '--config', w.config), 1)
+    assert.match(w.err.at(-1) ?? '', /127\.0\.0\.1:8790 is held by another program than the router of /)
+    assert.equal(w.started.filter(line => line.startsWith('caddy run')).length, 1)
+  })
+
   it('a program other than its router on local stops the publication before anything is written', async () => {
     w.listening = true
     assert.equal(await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json'), 1)
@@ -246,10 +259,10 @@ describe('publish, steps, unpublish, list', () => {
     await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
     const before = readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8')
     const router = readFileSync(join(w.home, 'run', 'Caddyfile'), 'utf8')
-    for (const value of ['http://127.0.0.1:1 http://evil.example:80', 'http://api.example.local/{', 'http://api.example.local/"x']) {
+    for (const value of ['http://127.0.0.1:1 http://evil.example:80', 'http://api.example.local/{', 'http://api.example.local/"x', 'https://api.example.com/api', 'https://api.example.com?x=1', 'http://localhost:port']) {
       writeFileSync(join(w.checkout, '.env.development'), `VITE_API_BASE_URI=${value}\n`)
       assert.equal(await run(w, 'publish', '--id', '185-B', '--checkout', w.checkout, '--json'), 1, value)
-      assert.match(w.err.at(-1) ?? '', /VITE_API_BASE_URI in the checkout's \.env files is no http\(s\) address/)
+      assert.match(w.err.at(-1) ?? '', /VITE_API_BASE_URI in the checkout's \.env files is no http\(s\) address of scheme, host and port only/)
     }
     assert.equal(readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8'), before)
     assert.equal(readFileSync(join(w.home, 'run', 'Caddyfile'), 'utf8'), router)
@@ -261,7 +274,7 @@ describe('publish, steps, unpublish, list', () => {
     const entries = catalog(w)
     writeFileSync(join(w.home, 'run', 'catalog.json'), JSON.stringify([{ ...entries[0], api: 'http://a.example http://evil.example' }]))
     assert.equal(await run(w, 'list', '--json'), 1)
-    assert.match(w.err.at(-1) ?? '', /the catalogue entry 185-A has an api that is no http\(s\) address/)
+    assert.match(w.err.at(-1) ?? '', /the catalogue entry 185-A has an api that is no http\(s\) address of scheme, host and port only: cut that api/)
   })
 
   it('refuses a wrong call with exit 2', async () => {

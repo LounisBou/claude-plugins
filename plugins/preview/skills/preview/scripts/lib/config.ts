@@ -60,8 +60,11 @@ function local(value: unknown): Config['local'] {
 }
 
 /** The configuration in `raw`, the text of a preview.json, or an error naming the first wrong key. */
-/** An API address the router may relay to: one http(s) URL, nothing Caddy would read as a second word or a block. */
-export const HTTP_ADDRESS = /^https?:\/\/[^\s{}"'#`\\]+$/
+/*
+ * An API address the router may relay to: scheme, host and port only, trailing slashes aside. Caddy takes
+ * nothing else as an upstream, and one address it refuses breaks every later reload of the shared router.
+ */
+export const HTTP_ADDRESS = /^https?:\/\/(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?\/*$/
 
 export function parseConfig(raw: string, where: string): Config {
   let parsed: unknown
@@ -89,7 +92,7 @@ export function parseConfig(raw: string, where: string): Config {
     const from = optionalText(relay['from'], 'api_relay.from')
     const to = optionalText(relay['to'], 'api_relay.to')
     if (from === undefined && to === undefined) throw new PreviewError('api_relay names neither from nor to')
-    if (to !== undefined && !HTTP_ADDRESS.test(to)) throw new PreviewError(`api_relay.to is no http(s) address: ${to}`)
+    if (to !== undefined && !HTTP_ADDRESS.test(to)) throw new PreviewError(`api_relay.to is no http(s) address of scheme, host and port only: ${to}`)
     apiRelay = { ...(from === undefined ? {} : { from }), ...(to === undefined ? {} : { to }) }
   }
   return {
