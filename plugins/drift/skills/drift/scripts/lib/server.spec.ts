@@ -51,6 +51,12 @@ test('a server is waited for until it answers, then stopped with every process i
   assert.equal(await portTaken('127.0.0.1', port), false)
 })
 
+test('a server on 4190, a port fetch refuses to request, is seen to answer', async t => {
+  if (await portTaken('127.0.0.1', 4190)) return t.skip('port 4190 is taken on this machine')
+  const server = await startServer(spec(serverScript(4190, join(ROOT, 'refused.pid')), 4190, 5000), undefined)
+  await server.stop()
+})
+
 test('a port already in use is refused before anything starts', async () => {
   const port = await freePort()
   const busy = createServer().listen(port, '127.0.0.1')

@@ -148,7 +148,7 @@ async function sideServer(order: 'before' | 'after'): Promise<{ port: number; hi
     response.end()
   })
   let sidePort = await freePort()
-  while ((String(sidePort) < String(port)) !== (order === 'before')) sidePort = await freePort()
+  while (sidePort === port || (String(sidePort) < String(port)) !== (order === 'before')) sidePort = await freePort()
   await new Promise<void>(done => server.listen(sidePort, '127.0.0.1', done))
   return { port: sidePort, hits: () => hits, close: () => new Promise(done => server.close(() => done())) }
 }
