@@ -148,6 +148,16 @@ test('a finding is said once, again an hour later while it stands; a key told lo
   expect(toSay([], first.told, NOW + REMIND_MS).told).toEqual({})
 })
 
+test('a question told while its orchestrator waited is not told again within the hour once it no longer waits, nor the reverse', () => {
+  const waited = questionFindings([asked()], 'Orch: billing', NOW, true)
+  const first = toSay(waited, {}, NOW)
+  expect(first.due).toEqual(waited)
+  const unwaited = questionFindings([asked()], 'Orch: billing', NOW + 5 * 60_000)
+  expect(toSay(unwaited, first.told, NOW + 5 * 60_000).due).toEqual([])
+  const plain = toSay(unwaited, {}, NOW)
+  expect(toSay(questionFindings([asked()], 'Orch: billing', NOW + 5 * 60_000, true), plain.told, NOW + 5 * 60_000).due).toEqual([])
+})
+
 test('a finding that vanishes for one reading is not said again within the hour', () => {
   const finding = { key: 'defect:12:LOSTWAKE', text: 't' }
   const first = toSay([finding], {}, NOW)

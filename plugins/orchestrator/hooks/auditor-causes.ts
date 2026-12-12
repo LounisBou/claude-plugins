@@ -19,6 +19,7 @@ export const PROOF_ROWS_MS = 24 * 60 * 60_000
 const PROOF_KEY = 'proof:'
 const DEFECT_KEY = 'defect:'
 const REST_KEY = 'rest:'
+const QUESTION_KEY = 'question:'
 const QUESTION_WAIT_KEY = 'question-wait:'
 // The keys told for good, never by the hour.
 const ONCE = [PROOF_KEY, REST_KEY, QUESTION_WAIT_KEY]
@@ -37,7 +38,7 @@ export function questionFindings(asked: readonly Asked[], audited: string, now: 
   return asked.filter(entry => entry.status === 'open' && !entry.claimed && !entry.origin
     && orchestrationOf(entry.sender.name) === orchestrationOf(audited) && now - Date.parse(entry.at) >= QUESTION_MS)
     .map(entry => ({
-      key: `question:${entry.id}`,
+      key: `${QUESTION_KEY}${entry.id}`,
       ...(waiting ? { told: `${QUESTION_WAIT_KEY}${entry.id}` } : {}),
       text: `question ${entry.id} « ${entry.subject} » open for ${minutes(now - Date.parse(entry.at))}`,
     }))
@@ -138,7 +139,14 @@ export function toSay(findings: readonly Finding[], told: Readonly<Record<string
   const kept = Object.fromEntries(Object.entries(told)
     .filter(([key, at]) => ONCE.some(once => key.startsWith(once)) || standing.has(key) || now - at < REMIND_MS)
     .map(([key, at]): [string, number] => [key, standing.has(key) ? now : at]))
-  const due = findings.filter(finding => !(toldBy(finding) in kept))
+  // A question told under its waiting key or its own counts as told under the other, for the hour.
+  const sibling = (key: string): string | null => key.startsWith(QUESTION_KEY) ? QUESTION_WAIT_KEY + key.slice(QUESTION_KEY.length)
+    : key.startsWith(QUESTION_WAIT_KEY) ? QUESTION_KEY + key.slice(QUESTION_WAIT_KEY.length) : null
+  const toldAsSibling = (key: string): boolean => {
+    const other = sibling(key)
+    return other !== null && other in kept && now - (kept[other] ?? 0) < REMIND_MS
+  }
+  const due = findings.filter(finding => !(toldBy(finding) in kept) && !toldAsSibling(toldBy(finding)))
   return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [toldBy(finding), now])) } }
 }
 
