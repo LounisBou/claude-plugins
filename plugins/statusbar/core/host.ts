@@ -133,6 +133,9 @@ export type Events = {
     readonly background_tasks?: unknown
     readonly session_crons?: unknown
   }
+  // A row a conversation keeps, before it is stored (`door: 'notice'`: a line the host shows in the
+  // transcript); its blocks came from the host, read through a validator. `next` resolves to the row.
+  'session.append': { readonly agentId?: string; readonly message: { readonly content?: unknown } }
   // A message this session sends a peer: who wrote it (`origin.kind`) and its text.
   'session.send': { readonly agentId?: string; readonly origin?: { readonly kind?: string }; readonly text?: string }
   // A call of a tool: its arguments are the input's own fields.
