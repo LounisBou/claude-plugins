@@ -486,6 +486,22 @@ class Failures(unittest.TestCase):
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertEqual(self.said(1.0), ("failed", 1, "busy in another view"))
 
+    def test_an_engine_records_though_each_look_at_it_is_slow(self):
+        capture = self.engine.capture
+
+        def slow():  # a loaded machine: until the level bar shows, a look outlasts a held key's 0.12 s
+            screen = capture()
+            if not vv.input_line(screen)[2]:
+                time.sleep(0.13)
+            return screen
+
+        events = queue.Queue()
+        with mock.patch.object(self.engine, "capture", slow), mock.patch.object(vv, "LISTEN_MAX", 3.0):
+            dictation = vv.Dictation(self.engine, 1, lambda *event: events.put(event))
+            self.assertEqual(events.get(timeout=60), ("listening", 1, None))
+            dictation.end(cancel=False)
+            self.assertEqual(events.get(timeout=60), ("result", 1, SAID))
+
     def faulty(self, screen, spaced=None):
         with open(self.home.dir + "/cli", "w", encoding="utf-8") as handle:
             handle.write(FAULTY % {"python": sys.executable, "screen": screen, "spaced": spaced or screen})

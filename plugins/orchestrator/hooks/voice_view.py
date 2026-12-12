@@ -72,6 +72,10 @@ PAUSE = 0.5  # a Space this long after the last key may start a dictation
 ARM_WINDOW = 2.0  # how long the remote's « start » answers a typed Space
 REPEAT_GAP = 0.12  # two Spaces closer than this are one key held
 PUMP = 0.03  # the engine's key held down: a Space this often
+# The engine takes a key as held from five repeats at most 120 ms apart, and as released 200 ms
+# after the last (claude 2.1.100). Written five at once, they count however late a loaded machine
+# writes the next ones.
+HELD = 5
 SETTLE_MIN, SETTLE_STABLE, SETTLE_EMPTY, SETTLE_MAX = 0.35, 0.3, 1.5, 10.0
 IDLE_LIMIT, TOTAL_LIMIT = 60.0, 600.0  # as the CLI's tap mode: no new word, and in all
 READY_MAX = 40.0
@@ -430,7 +434,7 @@ class Engine:
             started = changed = look = time.monotonic()
             heard, listening, limited = None, False, False
             while not stop.is_set():
-                keys.stdin.write(b"send-keys -t engine Space\n")
+                keys.stdin.write(b"send-keys -t engine" + b" Space" * HELD + b"\n")
                 keys.stdin.flush()
                 now = time.monotonic()
                 if now >= look:
