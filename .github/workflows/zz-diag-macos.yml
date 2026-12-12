@@ -5,30 +5,10 @@ on:
 permissions:
   contents: read
 jobs:
-  cell:
-    name: orchestrator on macos-latest
+  trace:
+    name: trace the unanswered-remote case
     runs-on: macos-latest
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - run: |
-          npm install --global --silent @anthropic-ai/claude-code@2.1.319 bun@1.4.4
-          python -m pip install --quiet pytest coverage==7.10.6
-          brew install tmux jq
-      - name: suite
-        env:
-          CLAUDE_GITHUB_ROOT: ${{ github.workspace }}/plugins/github
-          LC_ALL: en_US.UTF-8
-        run: node --experimental-strip-types --no-warnings scripts/python-coverage.ts orchestrator
-  voice:
-    runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -38,7 +18,41 @@ jobs:
         with:
           python-version: '3.12'
       - run: brew install tmux jq && python -m pip install --quiet coverage==7.10.6
-      - name: the voice test three times under coverage.py
+      - name: trace the relay on the runner's copy only
+        run: |
+          python3 - <<'EOF'
+          def patch(path, old, new):
+              text = open(path).read()
+              assert text.count(old) == 1, old
+              open(path, "w").write(text.replace(old, new))
+          relay = "plugins/orchestrator/hooks/voice_view.py"
+          test = "plugins/orchestrator/tests/voice_view_test.py"
+          patch(relay, "PAUSE = 0.5  #",
+                "import faulthandler\n"
+                "TRACE = open('/tmp/vv-trace.log', 'a', buffering=1)\n"
+                "faulthandler.register(signal.SIGUSR1, file=TRACE, all_threads=True)\n"
+                "def T(*a):\n"
+                "    TRACE.write('%.3f %d %s\\n' % (time.monotonic(), os.getpid(), ' '.join(map(repr, a))))\n"
+                "PAUSE = 0.5  #")
+          patch(relay, "    def feed(self, chunk, now):\n        if self.cut:\n",
+                "    def feed(self, chunk, now):\n"
+                "        T('feed', chunk, self.state, self.heard, self.queued, self.stop_at)\n"
+                "        if self.cut:\n")
+          patch(relay, "        for at, action in enumerate(actions):\n",
+                "        for at, action in enumerate(actions):\n            T('act', action[0], keys.state)\n")
+          patch(relay, "                    kind, which, value = events.get()\n",
+                "                    kind, which, value = events.get()\n"
+                "                    T('event', kind, which, current and current.number, keys.state)\n")
+          patch(test, "    def setUp(self):\n        self.home = Home(**self.options)\n",
+                "    def setUp(self):\n        open('/tmp/vv-trace.log', 'w').close()\n        self.home = Home(**self.options)\n")
+          patch(test, '            self.assertLess(time.time(), end, "not seen: %r" % self.seen[-600:])\n',
+                '            if time.time() >= end:\n'
+                '                os.kill(self.pid, 30)\n'
+                '                time.sleep(1)\n'
+                '                sys.stderr.write("TRACE\\n" + open("/tmp/vv-trace.log").read()[-8000:] + "END TRACE\\n")\n'
+                '                self.fail("not seen: %r" % self.seen[-600:])\n')
+          EOF
+      - name: repeat until the case fails
         env:
           LC_CTYPE: en_US.UTF-8
         run: |
@@ -49,9 +63,9 @@ jobs:
             "writeFileSync(out + '/site/sitecustomize.py', m.sitecustomize(plugin))" \
             "writeFileSync(out + '/coveragerc', m.rcText(plugin, out + '/data'))" > "$RUNNER_TEMP/cov/mk.mjs"
           node --experimental-strip-types --no-warnings "$RUNNER_TEMP/cov/mk.mjs"
-          rc=0
-          for run in 1 2 3; do
-            echo "== run $run"
-            COVERAGE_PROCESS_START="$RUNNER_TEMP/cov/coveragerc" PYTHONPATH="$RUNNER_TEMP/cov/site" python3 plugins/orchestrator/tests/voice_view_test.py "$PWD/plugins/orchestrator" || rc=1
+          export COVERAGE_PROCESS_START="$RUNNER_TEMP/cov/coveragerc" PYTHONPATH="$RUNNER_TEMP/cov/site"
+          for run in 1 2 3 4 5 6 7 8; do
+            echo "== full run $run"
+            python3 plugins/orchestrator/tests/voice_view_test.py "$PWD/plugins/orchestrator" 2>&1 | tee full.log || true
+            if grep -q '^TRACE' full.log; then echo "== caught"; exit 1; fi
           done
-          exit $rc
