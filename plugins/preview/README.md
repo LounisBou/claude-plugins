@@ -25,26 +25,20 @@ what is no file of the application to the project's API.
 
 ## Configuration
 
-`<checkout>/.claude/preview.json`, or `--config <path>`. The front-office's:
+`<checkout>/.claude/preview.json`, or `--config <path>`, kept in the project's own repository. An
+example, for a Vite project:
 
 ```json
 {
-  "base_url": "https://preview.geonative.dev",
-  "host": "preview.geonative.dev",
+  "base_url": "https://preview.example.dev",
+  "host": "preview.example.dev",
   "local": "127.0.0.1:8790",
-  "access": { "team": "geonative", "account": "geonative", "policy": { "emails": ["<the operator's address>"] } },
+  "access": { "team": "example-team", "account": "example", "policy": { "emails": ["someone@example.com"] } },
   "build": {
-    "command": ["node", "node_modules/.bin/vite", "build", "--mode=web", "--base={base}", "--outDir={out}", "--emptyOutDir"],
-    "env": {
-      "APP_ENV": "web",
-      "VITE_API_BASE_URI": "{base_url}",
-      "VITE_MERCURE_HUB": "{base_url}/.well-known/mercure",
-      "VITE_SENTRY_DSN": "",
-      "VITE_GOOGLE_TAG_MANAGER_ID": "",
-      "SENTRY_AUTH_TOKEN": ""
-    }
+    "command": ["node", "node_modules/.bin/vite", "build", "--base={base}", "--outDir={out}", "--emptyOutDir"],
+    "env": { "API_URL": "{base_url}" }
   },
-  "api_relay": { "from": "VITE_API_BASE_URI" },
+  "api_relay": { "from": "API_URL" },
   "sweep": ["node_modules/.phone-link/vite.config.mjs", "cloudflared tunnel --no-autoupdate --url"]
 }
 ```
@@ -59,15 +53,17 @@ what is no file of the application to the project's API.
   assets are served under) and `{base_url}` are replaced. The build must leave an `index.html` in
   `{out}`; one that points its API at `{base_url}` has its requests relayed.
 - `api_relay`: where a request that is no file of the build goes: the value of the variable `from`
-  in the checkout's `.env.local`, `.env.development` or `.env`, else the address `to`. Without it,
-  such a request is answered 404.
+  in the checkout's `.env.local`, `.env.development` or `.env`, else the address `to`; either must be
+  one `http(s)://` address. Without it, such a request is answered 404.
 - `sweep`: `ps` patterns of the servers and tunnels a session may leave behind.
 
 ## How it works
 
 The state of an address lives under `<config dir>/preview/<host>/` (or `PREVIEW_HOME`): `site/<id>`
-holds each build, `run/` the catalogue, the router's `Caddyfile`, its web files, the logs and the
-tunnel's token. A Caddy on `local` serves the build the cookie `poc` chooses (`?poc=<id>` sets it),
+holds each build, `run/` the catalogue, a copy of the configuration, the router's `Caddyfile`, its web
+files, the logs and the tunnel's token. `steps`, `unpublish` and `list` given neither `--config` nor a
+checkout read that copy: `PREVIEW_HOME`'s, else that of the one address under `<config dir>/preview/`
+(with several, `--config` is required). A Caddy on `local` serves the build the cookie `poc` chooses (`?poc=<id>` sets it),
 its files under `/_poc/<id>/`, the catalogue on `/` and `/_preview/`, and relays the rest to the
 entry's API, Mercure included. The named tunnel is the only way in, and itself refuses a request
 without an Access token. The service worker served in place of each build's own caches nothing.
@@ -76,3 +72,8 @@ without an Access token. The service worker served in place of each build's own 
 Access application, the tunnel and its ingress, then the DNS record through the `cloudflare`
 plugin's engine, last, so the address never answers before Access guards it. `destroy` removes the
 record, the tunnel and the application; the organization and its PIN provider stay.
+
+An address already served by a router started elsewhere keeps its state there: run every command with
+`PREVIEW_HOME` set to that router's home, or stop that router and publish again from the plugin's
+home. `publish` and `up` refuse, writing nothing, when a program other than the home's router listens
+on `local`.
