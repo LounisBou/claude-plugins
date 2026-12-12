@@ -84,6 +84,7 @@ Each file is one moment's: read the file or files the moment names, and no other
 | Taking over | the text `succession.sh takeover` prints, nothing else |
 | His word to stop or hold a succession, either tab | at once `<base>/scripts/succession.sh hold "<his words>"`, then what it prints |
 | Pausing, opening | `references/pause-opening-move.md` |
+| A PoC set: opening, his feedback, his « validé » | `references/poc.md` |
 | Launching a review round | `references/review-thresholds.md`, `references/review-round.md` |
 | Launching a comments round, publishing as the operator | `references/review-comments.md`, `references/review-round.md` (« The cost of a round ») |
 | Judging a delivery, recording a verdict, telling it ready | `references/review-thresholds.md`, `references/review-verdict.md`, `references/standing-rules.md` |

@@ -66,6 +66,7 @@ skills/orchestrator/references/review-verdict.md              the checks, the re
 skills/orchestrator/references/ci-watch.md                    the checks of an open pull request, in one background watch
 skills/orchestrator/references/rebase.md                      the rebase
 skills/orchestrator/references/screenshot-checklist.md  the one checklist every frontend capture is audited against
+skills/orchestrator/references/poc.md                         a PoC set: opening it, his feedback, his « validé », its one pile
 skills/iterm-agents/SKILL.md         tab management on macOS
 skills/iterm-agents/references/commands.md   the script's commands, how it builds a tab, when iTerm2 does not answer
 skills/iterm-agents/scripts/iterm-agent.sh   entry point: resolves the adapter's interpreter, runs launcher.ts
@@ -94,6 +95,8 @@ skills/orchestrator/scripts/goals.sh, skills/orchestrator/scripts/goals.ts, skil
 skills/orchestrator/scripts/lib/goals-file.ts  the goals file's format, for goals.ts and succession.ts
 skills/orchestrator/scripts/workspace.sh    launches workspace.ts: a clone per phase, a pinned worktree per review round
 skills/orchestrator/scripts/rhythm.sh       an audit's net balance, from git alone
+skills/orchestrator/scripts/poc.sh, skills/orchestrator/scripts/poc.ts, skills/orchestrator/scripts/poc.spec.ts  a project's PoC set, its state and the guards of its publication
+skills/orchestrator/scripts/poc-browse.py  the browser poc.ts opens each point's screen in, facts only
 skills/orchestrator/scripts/ci-watch.ts, skills/orchestrator/scripts/dispatch-record.ts, skills/orchestrator/scripts/rhythm.ts, skills/orchestrator/scripts/workspace.ts, skills/orchestrator/scripts/install.ts, skills/orchestrator/scripts/brief-lint.ts  what the shell launchers above run, each command documented in its launcher's header
 skills/orchestrator/scripts/shell-profile.ts  the shell file's copy and the one line of the profile that sources it, written by install.ts
 shell/profile.sh      the plugin's shell configuration, sourced from the user's profile: an interactive login shell on a terminal drops a session's nesting marks
@@ -134,6 +137,7 @@ templates/orchestrator-succession-brief.md
 templates/agent-audit-brief.md       one audit of the method
 templates/coordinator-succession-brief.md  the coordinator's successor
 templates/auditor-succession-brief.md  the auditor's successor
+templates/takeover-handshake.md      the two first steps the auditor's and the coordinator's successors share
 agents/lens.md                       read-only reader for one review lens: findings only
 agents/screenshots.md                read-only auditor of a pull request's screenshots
 commands/install.md                  unwires the tap, creates the state directory

@@ -77,8 +77,9 @@ test('a brief whose reader confirms the takeover to its predecessor carries the 
   assert.deepEqual(texts('# audit\nReport « takeover confirmed » to the session handed over from.\n'), [])
 })
 
-// The succession briefs still written are the coordinator's and the auditor's: filled, each lints
-// clean, and each is refused once its close of the predecessor is dropped, whatever else it holds.
+// The succession briefs still written are the coordinator's and the auditor's: filled (their shared
+// handshake put in place, as brief.ts does), each lints clean, and each is refused once its close of
+// the predecessor is dropped, whatever else it holds.
 const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'templates')
 for (const name of ['coordinator-succession-brief.md', 'auditor-succession-brief.md']) {
   // The close step is the printer's own (brief.ts closeStep), for a predecessor in a tab and for one
@@ -86,7 +87,7 @@ for (const name of ['coordinator-succession-brief.md', 'auditor-succession-brief
   for (const [where, window] of [['a tab', undefined], ['window 0', 0]] as const) {
     test(`the ${name.replace('.md', '')} template, filled, its predecessor in ${where}, carries the predecessor's close the lint holds it to`, () => {
       const step = closeStep('x', 'x', { paneWindow: () => window } as unknown as Deps, '**Close its tab**:')
-      const filled = readFileSync(join(TEMPLATES, name), 'utf8').replace('{{CLOSE_STEP}}', step).replace(/\{\{[A-Z_]+\}\}/g, 'x')
+      const filled = readFileSync(join(TEMPLATES, name), 'utf8').replace('{{TAKEOVER_HANDSHAKE}}', readFileSync(join(TEMPLATES, 'takeover-handshake.md'), 'utf8')).replace('{{CLOSE_STEP}}', step).replace(/\{\{[A-Z_]+\}\}/g, 'x')
       assert.deepEqual(texts(filled), [])
       const open = filled.split('\n').filter(line => !line.includes('--expect-title')).join('\n')
       assert.equal(open.length < filled.length, true)
