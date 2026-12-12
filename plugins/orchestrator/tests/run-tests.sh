@@ -12343,6 +12343,14 @@ PY
   ghold() { greport 0 "$1" "$2"; greport 32 "$(( ($1 + $3) / 2 ))" "$(( ($2 + $4) / 2 ))"; greport 32 "$3" "$4"; }
   gdrag() { ghold "$@"; greport 0 "$3" "$4" m; }
   gclick() { greport "${3:-0}" "$1" "$2"; greport "${3:-0}" "$1" "$2" m; }
+  # <count> left clicks on one cell, typed in one write: two presses further apart than tmux's click
+  # time (300 ms) are two single clicks, and a macOS runner stretches the client's 50 ms between
+  # separate writes to 100 and more.
+  gclicks() {
+    local i r=''
+    for ((i = 0; i < $1; i++)); do r+="\\x1b[<0;$2;$3M\\x1b[<0;$2;$3m"; done
+    gtype "$r"
+  }
   # Past tmux's double-click time: within it, tmux 3.4 reads a press elsewhere as a second click.
   gapart() { sleep 0.5; }
   # What the program writes with no key of the user's: straight onto its own terminal.
@@ -12571,7 +12579,7 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
     "$(gwait 'middle pasted' gread)|$(gmode)"
   gstart "$HOMECONF" "$GPLAIN"
   gnotch; gwait 1 gmode >/dev/null
-  gclick 2 22; gclick 2 22; gclick 2 22
+  gclicks 3 2 22
   check "a triple click in a view copies the line, and ends the view" "marker words here|marker words here|0" \
     "$(gwait 'marker words here|marker words here' gcopied)|$(gwait 0 gmode)"
   # Two panes side by side, the left one in a view, the right one active.
@@ -12613,18 +12621,18 @@ sys.stdout.write(base64.b64decode(found[-1]).decode() if found else "")' "$GCAP"
   gwheelup 10 5; sleep 1
   check "the wheel opens no view on the alternate screen, nor for a program that asks for the mouse" "0|0" "$galt|$(gmode)"
   gstart "$HOMECONF" "$GPLAIN"
-  gclick 2 22; gclick 2 22
+  gclicks 2 2 22
   gdouble=$(gwait 'marker|marker' gcopied)
   gafter=$(gwait 0 gmode)
   gapart
-  gclick 2 22; gclick 2 22; gclick 2 22
+  gclicks 3 2 22
   check "a double click copies the word and a triple click the line, and neither leaves a view" \
     "marker|marker|0|marker words here|marker words here|0" \
     "$gdouble|$gafter|$(gwait 'marker words here|marker words here' gcopied)|$(gwait 0 gmode)"
 
   gstart "$HOMECONF" "$GPLAIN"
   gwheelup 10 5; gwait 10 gf '#{scroll_position}' >/dev/null
-  gclick 1 12; gclick 1 12
+  gclicks 2 1 12
   check "a double click in a view scrolled back copies the word it shows, and ends the view" "81|0" \
     "$(gwait 81 gsrv show-buffer 2>/dev/null)|$(gwait 0 gmode)"
 
