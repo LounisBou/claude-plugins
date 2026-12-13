@@ -17,9 +17,10 @@ its exit codes. `publish` builds the checkout, swaps the build in, writes the ca
 router's configuration, starts the router and the tunnel when they are not running, and prints one
 JSON object with each point's link. `steps` replaces an entry's steps with no build, so a validated
 point leaves the catalogue at once. Publishing an id again replaces its build; its title and steps
-are kept when not given.
+are kept when not given. The build and entry it replaces are kept until the next publication, and
+`revert` puts them back, once: what `poc.sh` runs when the screens of a publication fail its check.
 
-A home takes one publication at a time: `publish`, `follow`, `steps`, `unpublish` and `up` wait for
+A home takes one publication at a time: `publish`, `follow`, `steps`, `revert`, `unpublish` and `up` wait for
 one under way, and fail after 10 minutes. A holder that died is taken over.
 
 `follow` keeps an entry up to date with a branch of `origin` (below).

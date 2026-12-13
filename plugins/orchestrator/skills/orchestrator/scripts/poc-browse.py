@@ -2,11 +2,12 @@
 
 stdin: {"pages": [{"key", "url", "width", "height", "capture"}], "cookie": {"name", "value", "url"},
         "route": {"origin", "to"}, "login"?: {"path", "steps": [{"fill", "env"} | {"click"}]}}
-stdout: [{"key", "width", "status", "text", "media", "console": [{"type", "text"}], "errors", "final",
+stdout: [{"key", "width", "status", "text", "media", "console": [{"type", "text", "url"}], "errors", "final",
           "capture", "failure"?}]
 
 A thin adapter around Playwright, run by `poc.sh publish` only: what a page means is poc.ts's
-`problemsOf`. Every request to the route's origin is answered by the local router (an event stream
+`problemsOf`. Every request to the route's origin is answered by the local router (no service worker
+is registered, its script request escaping the route; an event stream
 is answered empty, it would hold the page open; a redirect is followed: on a page by sending the
 browser to its target, which is routed again, so the address it ends on is the redirect's). With a `login`, each page first signs in: a `fill`
 step types the value of the environment variable it names (else of the same name in `~/.env`), a
@@ -91,16 +92,16 @@ def main():  # pragma: no cover - needs a browser; tested by poc.spec.ts when Pl
         try:
             browser = playwright.chromium.launch()
         except Exception as error:
-            print("chromium cannot start: %s (playwright install chromium)" % error, file=sys.stderr)
+            print("chromium cannot start (playwright install chromium): %s" % error, file=sys.stderr)
             return 3
         for page_request in request["pages"]:
-            context = browser.new_context(viewport={"width": page_request["width"], "height": page_request["height"]})
+            context = browser.new_context(viewport={"width": page_request["width"], "height": page_request["height"]}, service_workers="block")
             context.add_cookies([dict(request["cookie"])])
             context.route(origin + "/**", through_router)
             page = context.new_page()
             messages = []
             errors = []
-            page.on("console", lambda message: messages.append({"type": message.type, "text": message.text}))
+            page.on("console", lambda message: messages.append({"type": message.type, "text": message.text, "url": message.location.get("url", "")}))
             page.on("pageerror", lambda error: errors.append(str(error)))
             fact = {"key": page_request["key"], "width": page_request["width"], "capture": page_request["capture"]}
             refused = sign_in(page) if login else None
@@ -121,6 +122,8 @@ def main():  # pragma: no cover - needs a browser; tested by poc.spec.ts when Pl
             fact["console"] = messages
             fact["errors"] = errors
             seen.append(fact)
+            # A request still on its way would fail in the route after the close, and take the next page with it.
+            context.unroute_all(behavior="ignoreErrors")
             context.close()
         browser.close()
     json.dump(seen, sys.stdout)

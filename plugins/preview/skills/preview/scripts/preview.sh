@@ -9,6 +9,9 @@
 #       runs build.install (cut after 30 minutes) and publishes (a head that does not build is not built again);
 #       else prints nothing
 #   preview.sh steps --id <id> --steps <abs path> [--config <path>]   the entry's steps replaced in the catalogue, no build
+#   preview.sh revert --id <id> [--config <path>]                     the last publication of the id undone, once: the
+#       build and entry it replaced served again (stdout {"id", "url", "commit", "published_at"}), or the id removed
+#       when it served nothing ({"id", "commit": null})
 #   preview.sh unpublish --id <id> [--config <path>]                  the entry and its build removed (exit 0 when absent)
 #   preview.sh list --json [--config <path>]                          [{"id", "url", "commit", "published_at"}]
 #   preview.sh up | down [--config <path>]                            the router and the tunnel, started or stopped
@@ -16,8 +19,8 @@
 #   preview.sh link --checkout <abs path> --port <n> [--config <path>] | unlink --port <n> --config <path> | links --config <path>
 #       a quick tunnel of its own to the checkout's Vite server, for a change still being made
 #
-# One publication at a time per home: publish, follow, steps, unpublish and up wait for one under way, and fail
-# after 10 minutes.
+# One publication at a time per home: publish, follow, steps, revert, unpublish and up wait for one under way, and
+# fail after 10 minutes.
 #
 # The configuration is <checkout>/.claude/preview.json, or --config; its keys are in the plugin's README. The state
 # (builds, catalogue, router configuration, logs, tunnel token) lives under <config dir>/preview/<host>/, or PREVIEW_HOME.

@@ -54,9 +54,12 @@ interface World {
   readonly logins: unknown[]
   prs: Record<string, unknown[]>
   previewStatus: number
+  /** The commit each preview id serves. */
+  readonly served: Map<string, string>
 }
 
 function world(): World {
+  const previous = new Map<string, string | undefined>()
   const calls: string[][] = []
   const pages: Page[][] = []
   const killed: number[] = []
@@ -67,6 +70,7 @@ function world(): World {
     logins: [],
     prs: {},
     previewStatus: 0,
+    served: new Map(),
     deps: undefined as unknown as Deps,
   }
   const deps: Deps = {
@@ -77,9 +81,17 @@ function world(): World {
     preview: async args => {
       calls.push([...args])
       if (w.previewStatus !== 0) return { status: w.previewStatus, stdout: '', stderr: 'build failed' }
-      if (args[0] !== 'publish') return ok()
       const id = args[2] ?? ''
+      if (args[0] === 'revert') {
+        const before = previous.get(id)
+        if (before === undefined) w.served.delete(id)
+        else w.served.set(id, before)
+        return ok(JSON.stringify(before === undefined ? { id, commit: null } : { id, url: `https://preview.example/?poc=${id}`, commit: before, published_at: NOW.toISOString() }))
+      }
+      if (args[0] !== 'publish') return ok()
       const head = sh(args[4] ?? '', 'rev-parse', 'HEAD')
+      previous.set(id, w.served.get(id))
+      w.served.set(id, head)
       const points = stepsPoints(readFileSync(args[6] ?? '', 'utf8')).map(point => ({ point, title: `title ${point}`, link: `https://preview.example/${point}?demo=${point}` }))
       return ok(JSON.stringify({ id, url: `https://preview.example/?poc=${id}`, commit: head, points: w.points(points) }))
     },
@@ -332,7 +344,7 @@ test('publish opens every point at 390 and 1280 px through the local router, and
   w.seen = page => (page.key === 'A-14' && page.width === 390 ? { console: [{ type: 'warning', text: '[Vue warn]: Failed to resolve component: DotBadge' }] } : page.key === 'A-11' && page.width === 1280 ? { text: 0, media: 0 } : {})
   const failed = await cli(w, 'publish', '185-A')
   const sha = sh(a, 'rev-parse', 'HEAD').slice(0, 8)
-  assert.equal(failed, `1||ERROR: 185-A A-11 at 1280 px: blank page\nERROR: 185-A A-14 at 390 px: Failed to resolve component: [Vue warn]: Failed to resolve component: DotBadge\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(failed, `1||ERROR: 185-A A-11 at 1280 px: blank page\nERROR: 185-A A-14 at 390 px: Failed to resolve component: [Vue warn]: Failed to resolve component: DotBadge\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.pages[0]?.map(p => `${p.key} ${p.width}x${p.height} ${p.url}`), [
     'A-11 390x844 https://preview.example/A-11?demo=A-11', 'A-11 1280x800 https://preview.example/A-11?demo=A-11',
     'A-14 390x844 https://preview.example/A-14?demo=A-14', 'A-14 1280x800 https://preview.example/A-14?demo=A-14',
@@ -357,7 +369,7 @@ test('publish: a failed build, a browser that cannot start, a page not seen, a c
   assert.equal(await cli(w, 'publish', '185-A'), '1||ERROR: preview.sh publish 185-A exited 1: build failed\n')
   w.previewStatus = 0
   w.deps = { ...w.deps, browse: async () => ({ status: 3, stdout: '', stderr: 'playwright is not installed' }) }
-  assert.equal(await cli(w, 'publish', '185-A'), '1||ERROR: the browser could not open the screens (exit 3): playwright is not installed\n')
+  assert.equal(await cli(w, 'publish', '185-A'), '1||ERROR: the browser could not open the screens (exit 3): playwright is not installed\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n')
   w.deps = { ...w.deps, browse: async () => ok('[]') }
   assert.match(await cli(w, 'publish', '185-A'), /^1\|\|ERROR: 185-A home at 390 px: not opened\n/)
   writeFileSync(join(a, '.claude', 'preview.json'), '{"sweep":[]}')
@@ -444,7 +456,7 @@ test('publish signs in as preview.json says, and refuses a point that lands on t
   await opened(w, a)
   writeFileSync(steps('185-A'), '## A-11 map — /A-11?demo=A-11\n- open : bigger\n')
   w.seen = page => ({ final: `https://preview.example/login?next=${new URL(page.url).pathname}`, console: [{ type: 'error', text: 'expected 403' }] })
-  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11 at 390 px: landed on /login, not the point's /A-11\nERROR: 185-A A-11 at 1280 px: landed on /login, not the point's /A-11\nERROR: 185-A is served at ${sh(a, 'rev-parse', 'HEAD').slice(0, 8)} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11 at 390 px: landed on /login, not the point's /A-11\nERROR: 185-A A-11 at 1280 px: landed on /login, not the point's /A-11\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.logins[0], { path: '/login', steps: [{ fill: '#email', env: 'POC_LOGIN' }, { click: '#go' }] })
   w.points = points => points.map(point => ({ ...point, link: 'https://preview.example/?demo=A-11' }))
   assert.match(await cli(w, 'publish', '185-A'), /^1\|\|ERROR: 185-A A-11 at 390 px: landed on \/login, not the point's \/\n/)
@@ -459,9 +471,9 @@ test('publish refuses a point of the steps the preview gives no link for, and a 
   writeFileSync(steps('185-A'), '## A-11 map — /map\n- open : bigger\n\n## A-14 dots — /dots\n- see : dots\n')
   const sha = sh(a, 'rev-parse', 'HEAD').slice(0, 8)
   w.points = () => []
-  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-14: preview.sh publish gave no link for it\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-14: preview.sh publish gave no link for it\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   w.points = points => [...points.slice(1), { point: 'A-99', title: '', link: 'https://preview.example/x' }]
-  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-99: preview.sh publish gave a link for it, and the steps do not hold it\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-99: preview.sh publish gave a link for it, and the steps do not hold it\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.pages, [])
 })
 
@@ -523,6 +535,119 @@ test('a feedback cited only in B\'s steps passes A\'s publication open, and B\'s
   assert.equal(stateOf(w).feedback[0]?.closed?.variant, '185-B')
 })
 
+test('a variant is served under <set>-<variant>: publish, validate, status and close name that id', async () => {
+  const w = world()
+  const a = checkout('a')
+  const cookies: string[] = []
+  const browse = w.deps.browse
+  w.deps = { ...w.deps, browse: (pages, cookie, route, login) => (cookies.push(cookie.value), browse(pages, cookie, route, login)) }
+  assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/185'), /^0\|/)
+  writeFileSync(steps('A'), '## P-1 one — /one\n- a : b\n\n## P-2 two — /two\n- a : b\n')
+  assert.match(await cli(w, 'publish', 'A'), /^0\|185-A published/)
+  assert.deepEqual([w.calls.find(c => c[0] === 'publish')?.[2], cookies], ['185-A', ['185-A']])
+  w.calls.length = 0
+  w.prs['o/f'] = [pr(1, 'poc/185', 'p/1')]
+  assert.match(await cli(w, 'validate', 'P-1', '--pr', 'o/f#1'), /^0\|.*removed from 185-A;.*catalogue of 185-A: P-1 removed\n\|$/s)
+  assert.deepEqual(w.calls, [['steps', '--id', '185-A', '--steps', steps('A')]])
+  assert.match(await cli(w, 'status'), /\nA: published .*, preview id 185-A; open points: P-2\nB: not published, preview id 185-B; /)
+  w.calls.length = 0
+  assert.match(await cli(w, 'close', '185'), /^0\|185-A unpublished\n185-B unpublished\n/)
+  assert.deepEqual(w.calls.map(c => c[2]), ['185-A', '185-B'])
+  assert.match(await cli(w, 'init', '186', '--variants', 'A,186-A', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/186'), /^1\|\|ERROR: a variant is named twice/)
+})
+
+test('a publication that fails its check serves nothing new: an id served by nothing before is removed', async () => {
+  const w = world()
+  const a = checkout('a')
+  await opened(w, a)
+  writeFileSync(steps('185-A'), '## A-1 bar — /bar\n- see : bar\n')
+  const config = join(a, '.claude', 'preview.json')
+  const gone = 'ERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n'
+  const withdrawn = async (): Promise<void> => {
+    w.calls.length = 0
+    assert.equal((await cli(w, 'publish', '185-A')).endsWith(gone), true)
+    assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'revert'])
+    assert.deepEqual(w.calls[1], ['revert', '--id', '185-A', '--config', config])
+    assert.equal(w.served.has('185-A'), false)
+  }
+  w.seen = () => ({ text: 0, media: 0 })
+  await withdrawn()
+  w.seen = () => ({})
+  w.points = () => []
+  await withdrawn()
+  w.points = points => points
+  const { browse, preview } = w.deps
+  w.deps = { ...w.deps, browse: async () => ok('not json') }
+  await withdrawn()
+  w.deps = { ...w.deps, browse: async () => { throw new Error('python3 is gone') } }
+  w.calls.length = 0
+  await assert.rejects(cli(w, 'publish', '185-A'), /python3 is gone/)
+  assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'revert'])
+  w.seen = () => ({ text: 0, media: 0 })
+  for (const refused of [{ status: 1, stdout: '', stderr: 'router refused' }, ok('reverted')]) {
+    w.deps = { ...w.deps, browse, preview: async args => (args[0] === 'revert' ? refused : preview(args)) }
+    assert.match(await cli(w, 'publish', '185-A'), /ERROR: 185-A: [0-9a-f]{8} failed its check and may still be served: preview\.sh revert exited [01]: (router refused|reverted)\n$/)
+  }
+})
+
+test('a new head that fails its check leaves the previous publication served, and the state with it', async () => {
+  const w = world()
+  const a = checkout('a')
+  await opened(w, a)
+  writeFileSync(steps('185-A'), '## A-1 bar — /bar\n- see : bar\n')
+  assert.match(await cli(w, 'publish', '185-A'), /^0\|/)
+  const first = stateOf(w).sets[0]?.variants[0]?.published
+  const before = sh(a, 'rev-parse', 'HEAD')
+  const next = commit(a, 'a broken head')
+  w.seen = () => ({ text: 0, media: 0 })
+  const said = await cli(w, 'publish', '185-A')
+  assert.equal(said.endsWith(`ERROR: 185-A: ${next.slice(0, 8)} not published, its check failed; ${before.slice(0, 8)} is served again: fix it, then poc.sh publish 185-A\n`), true, said)
+  assert.equal(w.served.get('185-A'), before)
+  assert.deepEqual(stateOf(w).sets[0]?.variants[0]?.published, first)
+  // Served by something else than this state's publications: what the preview serves again is what status says.
+  w.served.set('185-B', before)
+  sh(a, 'checkout', '-q', '-b', 'b', 'HEAD')
+  writeFileSync(steps('185-B'), '## B-1 bar — /bar\n- see : bar\n')
+  assert.match(await cli(w, 'publish', '185-B'), new RegExp(`${before.slice(0, 8)} is served again`))
+  assert.match(await cli(w, 'status'), new RegExp(`\\n185-B: published ${before.slice(0, 8)} `))
+})
+
+test('another origin\'s failed load, CORS refusal or script fails no screen; an error of the point\'s own origin does', () => {
+  const own = 'https://preview.example/devices'
+  const error = (text: string, url: string): { type: string; text: string; url: string } => ({ type: 'error', text, url })
+  const cors = (kind: string, asked: string): { type: string; text: string; url: string } => error(`Access to ${kind} at '${asked}' from origin 'https://preview.example' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.`, own)
+  const seen = (...console: { type: string; text: string; url: string }[]): Seen => parseSeen(JSON.stringify([{ key: 'A-1', width: 390, status: 200, text: 10, media: 1, console, final: own }]))[0]!
+  assert.deepEqual(problemsOf(seen(
+    cors('image', 'https://cdn.example/avatars/1.jpg'),
+    error('Failed to load resource: net::ERR_FAILED', 'https://cdn.example/avatars/1.jpg'),
+    error('third boom', 'https://widgets.example/t.js'),
+  ), own), [])
+  assert.deepEqual(problemsOf(seen(
+    error('Failed to load resource: the server responded with a status of 404 (Not Found)', 'https://preview.example/assets/app.js'),
+    cors('XMLHttpRequest', 'https://preview.example/api/devices'),
+    error('boom', ''),
+  ), own).map(problem => problem.slice(0, 48)), [
+    'console error: Failed to load resource: the serv', 'console error: Access to XMLHttpRequest at \'http', 'console error: boom',
+  ])
+})
+
+test('a browser that crashes is reported by one line of its error, never by its trace and the headers in it', async () => {
+  const w = world()
+  await opened(w, checkout('a'))
+  const secrets = /jwt_hp|eyJfake|someone@example\.com|cookie:/i
+  const callLog = 'Call log:\n  - → GET http://127.0.0.1:8790/api/me?user=someone@example.com\n  -     - cookie: poc=185-A; jwt_hp=eyJfake.eyJfake\n'
+  const trace = `Error occurred in event listener\nTraceback (most recent call last):\n  File "x.py", line 1, in handle\nplaywright._impl._errors.TargetClosedError: Route.fetch: closed\n${callLog}\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File "y.py", line 2, in main\nplaywright._impl._errors.TargetClosedError: Browser.new_context: "Route.fetch: Target page has been closed\n${callLog}" while running route callback.\n`
+  const crashed = async (ran: Ran): Promise<string> => {
+    w.deps = { ...w.deps, browse: async () => ran }
+    const said = await cli(w, 'publish', '185-A')
+    assert.doesNotMatch(said, secrets)
+    return said.split('\n')[0] ?? ''
+  }
+  assert.equal(await crashed({ status: 1, stdout: '', stderr: trace }), '1||ERROR: the browser could not open the screens (exit 1): playwright._impl._errors.TargetClosedError: Browser.new_context: "Route.fetch: Target page has been closed')
+  assert.equal(await crashed({ status: 1, stdout: '', stderr: `Traceback (most recent call last):\n${callLog}` }), '1||ERROR: the browser could not open the screens (exit 1): Traceback (most recent call last):')
+  assert.equal(await crashed(ok(callLog)), '1||ERROR: the browser printed no JSON')
+})
+
 const PAGES: Record<string, string> = {
   '/point': `<!doctype html><body><script>
     document.body.textContent = 'w'.repeat(Math.round(innerWidth / 10))
@@ -534,6 +659,7 @@ const PAGES: Record<string, string> = {
     if (document.getElementById('email').value === 'tester') { document.cookie = 'session=1; path=/'; location = '/secret' }
   ">Go</button><script>console.error('Failed to load resource: 403 (Forbidden)')</script></body>`,
   '/secret': '<!doctype html><body><h1>The point behind the sign-in</h1></body>',
+  '/asset': '<!doctype html><body><p>An asset of another origin</p><img src="http://127.0.0.1:1/avatar.png"></body>',
 }
 
 test('the browser adapter: widths, console, page errors, the route, the cookie, the sign-in, the address it ended on', { timeout: 180000 }, async t => {
@@ -567,6 +693,9 @@ test('the browser adapter: widths, console, page errors, the route, the cookie, 
       'console error: boom', 'Failed to resolve component: [Vue warn]: Failed to resolve component: Carte', 'page error: late',
     ])
     assert.equal(existsSync(join(dir, 'point-390.png')) && existsSync(join(dir, 'point-1280.png')), true)
+    const elsewhere = await browse([page('asset', '/asset', 390)])
+    assert.match(elsewhere.seen[0]?.console[0]?.text ?? '', /^Failed to load resource/)
+    assert.deepEqual(problemsOf(elsewhere.seen[0]!, `${origin}/asset`), [])
     assert.deepEqual(problemsOf(secret!, `${origin}/secret`), ['landed on /login, not the point\'s /secret', 'console error: Failed to load resource: 403 (Forbidden)'])
     const login = { path: '/login', steps: [{ fill: '#email', env: 'POC_BROWSE_TEST_LOGIN' }, { click: '#go' }] }
     const signed = await browse([page('secret', '/secret', 390)], login, { POC_BROWSE_TEST_LOGIN: 'tester' })
@@ -579,6 +708,49 @@ test('the browser adapter: widths, console, page errors, the route, the cookie, 
     assert.match(problemsOf(wrong.seen[0]!, `${origin}/secret`)[0] ?? '', /^not opened: sign-in: still on \/login after its steps/)
     assert.doesNotMatch(wrong.ran.stdout, /intruder/)
   } finally {
+    server.close()
+  }
+})
+
+test('the browser adapter registers no service worker: its script is not routed, and would be asked of the public name', { timeout: 180000 }, async t => {
+  const adapter = join(dirname(fileURLToPath(import.meta.url)), 'poc-browse.py')
+  if ((await run(['python3', '-c', 'import playwright'], { stderr: 'pipe' })).status !== 0) return t.skip('no Playwright for python3')
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><body><p>An app with a worker</p><script>
+      navigator.serviceWorker.register('/sw.js').catch(error => console.error(error.message))
+    </script></body>`)
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  try {
+    // A secure origin, where a browser has service workers; the name resolves nowhere, as the gate in front of a real one.
+    const origin = 'https://preview.test'
+    const pages = [{ key: 'worker', url: `${origin}/`, width: 390, height: 800, capture: join(dir, 'worker.png') }]
+    const ran = await run(['python3', adapter], { stderr: 'pipe', env: {}, input: JSON.stringify({ pages, cookie: { name: 'poc', value: '185-A', url: origin }, route: { origin, to: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } }) })
+    if (ran.status === 3) return t.skip(`Chromium cannot start: ${ran.stderr.trim()}`)
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.deepEqual(problemsOf(parseSeen(ran.stdout)[0]!, `${origin}/`), [])
+  } finally {
+    server.close()
+  }
+})
+
+test('the browser adapter closes a page with a request still on its way to the router, and opens the next', { timeout: 180000 }, async t => {
+  const adapter = join(dirname(fileURLToPath(import.meta.url)), 'poc-browse.py')
+  if ((await run(['python3', '-c', 'import playwright'], { stderr: 'pipe' })).status !== 0) return t.skip('no Playwright for python3')
+  const server = createServer((request, response) => {
+    if (request.url === '/slow') return void setTimeout(() => response.end('late'), 8000).unref()
+    response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><body><p>A screen that polls</p><script>fetch('/slow')</script></body>`)
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  try {
+    const origin = 'http://preview.test'
+    const pages = [390, 1280].map(width => ({ key: 'slow', url: `${origin}/`, width, height: 800, capture: join(dir, `slow-${width}.png`) }))
+    const ran = await run(['python3', adapter], { stderr: 'pipe', env: {}, input: JSON.stringify({ pages, cookie: { name: 'poc', value: '185-A', url: origin }, route: { origin, to: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } }) })
+    if (ran.status === 3) return t.skip(`Chromium cannot start: ${ran.stderr.trim()}`)
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.equal(parseSeen(ran.stdout).length, 2)
+  } finally {
+    server.closeAllConnections()
     server.close()
   }
 })

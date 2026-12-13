@@ -13,7 +13,8 @@
 // command without `--project` takes the one project with an open set. A set has two variants, three
 // at most, the first one « A »: every other variant is built on it. Each variant has a checkout (one
 // for all, or one each) and a steps file (`## <POINT> <title> — <path?demo=…>`, then `- <gesture> :
-// <expected result>` lines), by default `<data root>/poc/<project>/steps/<id>.md`.
+// <expected result>` lines), by default `<data root>/poc/<project>/steps/<id>.md`. A variant is served
+// under the preview id `<set>-<variant>` (`185-A`), itself when already named so.
 //
 // What each command refuses, so that a defect paid once cannot come back:
 // - init: fewer than two or more than three variants, a second open set in the project, no `--stack`,
@@ -34,8 +35,11 @@
 //   sign-in `preview.json` describes (`login`: its path and steps, the credentials read from the
 //   environment variables it names): a page that lands elsewhere than the point's path (the sign-in
 //   screen), a blank page, a console error `console_ignore` does not match, a page error or « Failed
-//   to resolve component » fails it, and the links are printed only when every screen passed, with
-//   a phone and a desktop capture of each point.
+//   to resolve component » fails it; a console error about another origin than the point's (a failed
+//   load, a CORS refusal, a script served elsewhere) does not. The links are printed only when every
+//   screen passed, with a phone and a desktop capture of each point. A publication that fails this
+//   check is undone (`preview.sh revert`): the id serves again what it served before, or nothing.
+//   While the check runs, the address already serves the build being checked.
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
 //
 // `preview.sh` is the preview plugin's (`ORCHESTRATOR_POC_PREVIEW` names another one), its project
@@ -177,6 +181,9 @@ export const validatedOf = (state: PocState, set: PocSet): Validated[] => state.
 /** The branches a set's pile is never based on: they carry other work than the set's. */
 export const SHARED_BRANCHES = ['main', 'master', 'develop', 'dev', 'staging', 'production', 'release']
 
+/** The id a variant is served under: `<set>-<variant>`, so that no other set's « A » is taken for it. */
+export const servedId = (set: string, variant: string): string => variant.startsWith(`${set}-`) ? variant : `${set}-${variant}`
+
 // --- the steps ---------------------------------------------------------------------------------
 
 /** The point a steps heading names (`## A-11 title — /path`), or undefined for any other line. */
@@ -279,6 +286,20 @@ export interface Published {
   readonly points: readonly { readonly point: string; readonly title: string; readonly link: string }[]
 }
 
+/** What `preview.sh revert` prints: the publication the id serves again, or `{}` when it serves none; undefined for anything else. */
+export function parseReverted(text: string): { readonly publication?: Publication } | undefined {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(raw)) return undefined
+  if (raw['commit'] === null) return {}
+  const { commit, url, published_at: at } = raw
+  return isString(commit) && isString(url) && isString(at) ? { publication: { commit, url, at } } : undefined
+}
+
 /** The JSON `preview.sh publish --json` prints. */
 export function parsePublished(text: string): Published {
   let raw: unknown
@@ -307,13 +328,20 @@ export interface Page {
   readonly capture: string
 }
 
+/** A console message and where Chromium places it: the script that logged it, or the resource whose load failed. */
+export interface ConsoleLine {
+  readonly type: string
+  readonly text: string
+  readonly url?: string
+}
+
 export interface Seen {
   readonly key: string
   readonly width: number
   readonly status: number | null
   readonly text: number
   readonly media: number
-  readonly console: readonly { readonly type: string; readonly text: string }[]
+  readonly console: readonly ConsoleLine[]
   readonly errors: readonly string[]
   readonly capture: string
   /** The address the page ended on. */
@@ -334,6 +362,15 @@ function landedElsewhere(final: string, url: string, login: string | undefined):
   return (login !== undefined && under(at, pathOf(`http://x${login}`))) || !under(at, point)
 }
 
+/** A CORS refusal names the resource it refused; Chromium places the message itself on the page. */
+const CORS_REFUSAL = /^Access to [\w ]+ at '(https?:\/\/[^']+)' from origin /
+
+/** Whether a console error is about another origin than the point's: its failed load, CORS refusal or script says nothing of the build. */
+function aboutAnotherOrigin(line: ConsoleLine, url: string): boolean {
+  const about = CORS_REFUSAL.exec(line.text)?.[1] ?? line.url
+  return about !== undefined && /^https?:/.test(about) && new URL(about).origin !== new URL(url).origin
+}
+
 /**
  * What is wrong with one screen, nothing when it passes: `url` is the point's link, `ignore` the
  * console errors expected, `login` the sign-in path. A page opened without the address it ended on
@@ -348,7 +385,7 @@ export function problemsOf(seen: Seen, url?: string, ignore: readonly RegExp[] =
   if (seen.failure === undefined && seen.text === 0 && seen.media === 0) problems.push('blank page')
   for (const message of seen.console) {
     if (/Failed to resolve component/.test(message.text)) problems.push(`Failed to resolve component: ${message.text.slice(0, 200)}`)
-    else if (message.type === 'error' && !ignore.some(pattern => pattern.test(message.text))) problems.push(`console error: ${message.text.slice(0, 200)}`)
+    else if (message.type === 'error' && !(url !== undefined && aboutAnotherOrigin(message, url)) && !ignore.some(pattern => pattern.test(message.text))) problems.push(`console error: ${message.text.slice(0, 200)}`)
   }
   for (const error of seen.errors) problems.push(`page error: ${error.slice(0, 200)}`)
   return problems
@@ -367,18 +404,28 @@ export function routeOf(link: string, local: string): Route {
   return { origin: new URL(link).origin, to: `http://${local}` }
 }
 
+/**
+ * The one line a failed browser is reported with: its exception's, else the first of its stderr. The
+ * rest of a Playwright trace repeats the request's headers, the session cookie and its user among them.
+ */
+export function failureLine(stderr: string): string {
+  const lines = stderr.split('\n').map(line => line.trimEnd()).filter(line => line !== '')
+  return (lines.findLast(line => /^[\w.]*(?:Error|Exception): /.test(line)) ?? lines[0] ?? '').slice(0, 200)
+}
+
 /** The browser's answer, one fact list per page. */
 export function parseSeen(text: string): Seen[] {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
-    throw new Refused(`the browser printed no JSON: ${text.slice(0, 200)}`)
+    // What it printed instead is not repeated: it can hold a trace, and the request's headers with it.
+    throw new Refused('the browser printed no JSON')
   }
   if (!Array.isArray(raw)) throw new Refused('the browser printed no list')
   return raw.map(item => {
     if (!isRecord(item) || !isString(item['key']) || typeof item['width'] !== 'number') throw new Refused('the browser printed a page without key and width')
-    const consoleLines = Array.isArray(item['console']) ? item['console'].filter(isRecord).map(line => ({ type: String(line['type']), text: String(line['text']) })) : []
+    const consoleLines = Array.isArray(item['console']) ? item['console'].filter(isRecord).map(line => ({ type: String(line['type']), text: String(line['text']), ...(isString(line['url']) && line['url'] !== '' ? { url: line['url'] } : {}) })) : []
     return {
       key: item['key'],
       width: item['width'],
@@ -527,7 +574,7 @@ async function init(args: Args, deps: Deps): Promise<void> {
   if (name === undefined || !POINT.test(name)) throw new Refused('init needs a set name: poc.sh init <set> --variants A,B --checkout <path>', 2)
   const ids = (one(args, '--variants') ?? '').split(',').map(id => id.trim()).filter(id => id !== '')
   if (ids.length < 2 || ids.length > 3) throw new Refused(`a set has two variants, three at most: --variants ${ids.join(',') || '<none>'}`)
-  if (new Set(ids).size !== ids.length) throw new Refused(`a variant is named twice: --variants ${ids.join(',')}`)
+  if (new Set(ids.map(id => servedId(name, id))).size !== ids.length) throw new Refused(`a variant is named twice: --variants ${ids.join(',')}`)
   for (const id of ids) if (!POINT.test(id)) throw new Refused(`${id} is not a variant id`, 2)
   const perVariant = (flag: string): { all?: string; each: Map<string, string> } => {
     const each = new Map<string, string>()
@@ -629,7 +676,7 @@ async function validate(args: Args, deps: Deps): Promise<void> {
       const kept = withoutPoint(text, point)
       if (kept !== text) {
         writeAtomic(variant.steps, kept, 0o644)
-        removed.push(variant.id)
+        removed.push(servedId(set.name, variant.id))
       }
     }
     const before = state.validated.find(v => v.point === point && v.set === set.name)
@@ -640,9 +687,10 @@ async function validate(args: Args, deps: Deps): Promise<void> {
   say(deps, `${point} validated (${prs.join(', ')}): its block removed from ${removed.length === 0 ? 'no steps (none held it)' : removed.join(', ')}${tip === undefined ? '' : `; the next point's pull request is based on ${tip}`}`)
   const failed: string[] = []
   for (const variant of set.variants.filter(v => v.published !== undefined)) {
-    const ran = await deps.preview(['steps', '--id', variant.id, '--steps', variant.steps])
-    if (ran.status === 0) say(deps, `catalogue of ${variant.id}: ${point} removed`)
-    else failed.push(`the catalogue of ${variant.id} still shows ${point}: preview.sh steps exited ${ran.status}: ${ran.stderr.trim()}; run poc.sh validate ${point} --pr ${prs[0]} again`)
+    const served = servedId(set.name, variant.id)
+    const ran = await deps.preview(['steps', '--id', served, '--steps', variant.steps])
+    if (ran.status === 0) say(deps, `catalogue of ${served}: ${point} removed`)
+    else failed.push(`the catalogue of ${served} still shows ${point}: preview.sh steps exited ${ran.status}: ${ran.stderr.trim()}; run poc.sh validate ${point} --pr ${prs[0]} again`)
   }
   if (failed.length > 0) throw new Refused(failed)
 }
@@ -699,6 +747,15 @@ async function stackHeads(set: PocSet, state: PocState, deps: Deps): Promise<{ n
   return [...heads].map(([name, sha]) => ({ name, sha }))
 }
 
+/** The state with what the open set's variant has served: a publication, or nothing. */
+function withPublication(state: PocState, set: string, id: string, publication: Publication | undefined): PocState {
+  const changed = (variant: Variant): Variant => {
+    const { published: _before, ...bare } = variant
+    return publication === undefined ? bare : { ...bare, published: publication }
+  }
+  return { ...state, sets: state.sets.map(s => s.name !== set || s.closed_at !== undefined ? s : { ...s, variants: s.variants.map(v => v.id === id ? changed(v) : v) }) }
+}
+
 async function publish(args: Args, deps: Deps): Promise<void> {
   const [id] = args.positional
   if (id === undefined || args.positional.length > 1) throw new Refused('usage: poc.sh publish <variant>', 2)
@@ -706,6 +763,7 @@ async function publish(args: Args, deps: Deps): Promise<void> {
   const { state, set } = stateOf(deps.env, project)
   const variant = set.variants.find(v => v.id === id)
   if (variant === undefined) throw new Refused(`${id} is not a variant of the set ${set.name}: it publishes ${set.variants.map(v => v.id).join(', ')} and nothing else`)
+  const served = servedId(set.name, id)
   const steps = new Map(set.variants.map(v => [v.id, readText(v.steps) ?? '']))
   const mine = steps.get(id) ?? ''
   const reasons: string[] = []
@@ -720,52 +778,68 @@ async function publish(args: Args, deps: Deps): Promise<void> {
   if (reasons.length > 0) throw new Refused(reasons)
   const checkoutHead = await head(deps, variant.checkout)
   for (const pr of await stackHeads(set, state, deps)) {
-    if (!(await contains(deps, variant.checkout, pr.sha))) reasons.push(`the head ${short(pr.sha)} of ${pr.name}, open, is not in ${id}: merge it into ${id} first`)
+    if (!(await contains(deps, variant.checkout, pr.sha))) reasons.push(`the head ${short(pr.sha)} of ${pr.name}, open, is not in ${served}: merge it into ${served} first`)
   }
   const first = set.variants[0]
   if (first !== undefined && first.id !== id) {
     const base = first.checkout === variant.checkout ? first.published?.commit : await head(deps, first.checkout)
     // A's commits, from its own checkout, so the check says « not an ancestor » rather than « fetch ».
     if (first.checkout !== variant.checkout) await git(deps, variant.checkout, ['fetch', '-q', first.checkout, 'HEAD'])
-    if (base === undefined) reasons.push(`${id} is built on ${first.id}: publish ${first.id} first`)
-    else if (!(await contains(deps, variant.checkout, base))) reasons.push(`${first.id} (${short(base)}) is not an ancestor of ${id} (${short(checkoutHead)}): merge ${first.id} into ${id} first`)
+    const under = servedId(set.name, first.id)
+    if (base === undefined) reasons.push(`${served} is built on ${under}: publish ${under} first`)
+    else if (!(await contains(deps, variant.checkout, base))) reasons.push(`${under} (${short(base)}) is not an ancestor of ${served} (${short(checkoutHead)}): merge ${under} into ${served} first`)
   }
   if (reasons.length > 0) throw new Refused(reasons)
   const config = parseConfig(readText(configPath(set)), configPath(set))
-  if (config.local === undefined) throw new Refused(`${configPath(set)} has no "local": the local router's address the screens are opened through`)
-  const ran = await deps.preview(['publish', '--id', id, '--checkout', variant.checkout, '--steps', variant.steps, '--json'])
-  if (ran.status !== 0) throw new Refused(`preview.sh publish ${id} exited ${ran.status}: ${ran.stderr.trim()}`)
-  const published = parsePublished(ran.stdout)
-  const captures = join(pocRoot(deps.env), project, 'captures', id, short(published.commit))
-  mkdirSync(captures, { recursive: true })
-  const wanted = stepsPoints(mine)
-  for (const point of wanted.filter(p => !published.points.some(q => q.point === p))) reasons.push(`${id} ${point}: preview.sh publish gave no link for it`)
-  for (const point of published.points.filter(q => !wanted.includes(q.point))) reasons.push(`${id} ${point.point}: preview.sh publish gave a link for it, and the steps do not hold it`)
-  if (reasons.length > 0) throw new Refused([...reasons, `${id} is served at ${short(published.commit)} but not announced: fix it, then poc.sh publish ${id}`])
-  const points = wanted.length > 0 ? published.points : [{ point: 'home', title: '', link: published.url }]
-  const pages = points.flatMap(point => WIDTHS.map(w => ({
-    key: point.point, url: point.link, width: w.width, height: w.height, capture: join(captures, `${point.point}-${w.name}.png`),
-  })))
-  const route = routeOf(published.url, config.local)
-  const browsed = await deps.browse(pages, { name: 'poc', value: id, url: route.origin }, route, config.login)
-  if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${browsed.stderr.trim()}`)
-  const seen = parseSeen(browsed.stdout)
-  for (const page of pages) {
-    const found = seen.find(s => s.key === page.key && s.width === page.width)
-    const problems = found === undefined ? ['not opened'] : problemsOf(found, page.url, config.consoleIgnore, config.login?.path)
-    for (const problem of problems) reasons.push(`${id} ${page.key} at ${page.width} px: ${problem}`)
+  const { local } = config
+  if (local === undefined) throw new Refused(`${configPath(set)} has no "local": the local router's address the screens are opened through`)
+  const ran = await deps.preview(['publish', '--id', served, '--checkout', variant.checkout, '--steps', variant.steps, '--json'])
+  if (ran.status !== 0) throw new Refused(`preview.sh publish ${served} exited ${ran.status}: ${ran.stderr.trim()}`)
+  const check = async (): Promise<{ published: Published; captures: string }> => {
+    const published = parsePublished(ran.stdout)
+    const captures = join(pocRoot(deps.env), project, 'captures', served, short(published.commit))
+    mkdirSync(captures, { recursive: true })
+    const wanted = stepsPoints(mine)
+    for (const point of wanted.filter(p => !published.points.some(q => q.point === p))) reasons.push(`${served} ${point}: preview.sh publish gave no link for it`)
+    for (const point of published.points.filter(q => !wanted.includes(q.point))) reasons.push(`${served} ${point.point}: preview.sh publish gave a link for it, and the steps do not hold it`)
+    if (reasons.length > 0) throw new Refused(reasons)
+    const points = wanted.length > 0 ? published.points : [{ point: 'home', title: '', link: published.url }]
+    const pages = points.flatMap(point => WIDTHS.map(w => ({
+      key: point.point, url: point.link, width: w.width, height: w.height, capture: join(captures, `${point.point}-${w.name}.png`),
+    })))
+    const route = routeOf(published.url, local)
+    const browsed = await deps.browse(pages, { name: 'poc', value: served, url: route.origin }, route, config.login)
+    if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${failureLine(browsed.stderr)}`)
+    const seen = parseSeen(browsed.stdout)
+    for (const page of pages) {
+      const found = seen.find(s => s.key === page.key && s.width === page.width)
+      const problems = found === undefined ? ['not opened'] : problemsOf(found, page.url, config.consoleIgnore, config.login?.path)
+      for (const problem of problems) reasons.push(`${served} ${page.key} at ${page.width} px: ${problem}`)
+    }
+    if (reasons.length > 0) throw new Refused(reasons)
+    return { published, captures }
   }
-  if (reasons.length > 0) throw new Refused([...reasons, `${id} is served at ${short(published.commit)} but not announced: fix it, then poc.sh publish ${id}`])
+  const { published, captures } = await check().catch(async (error: unknown) => {
+    // A publication that failed its check does not stay served: the id gets back what it served before, or nothing.
+    const ran = await deps.preview(['revert', '--id', served, '--config', join(variant.checkout, '.claude', 'preview.json')])
+    const reverted = ran.status === 0 ? parseReverted(ran.stdout) : undefined
+    if (reverted !== undefined) changeState(deps.env, project, current => withPublication(current, set.name, id, reverted.publication))
+    const line = reverted === undefined
+      ? `${served}: ${short(checkoutHead)} failed its check and may still be served: preview.sh revert exited ${ran.status}: ${(ran.stderr || ran.stdout).trim()}`
+      : reverted.publication === undefined
+        ? `${served} unpublished, nothing of it is served: fix it, then poc.sh publish ${id}`
+        : `${served}: ${short(checkoutHead)} not published, its check failed; ${short(reverted.publication.commit)} is served again: fix it, then poc.sh publish ${id}`
+    if (error instanceof Refused) throw new Refused([...error.reasons, line], error.code)
+    deps.io.err(`ERROR: ${line}\n`)
+    throw error
+  })
   const at = deps.now().toISOString()
   const closing = open.filter(f => cites(mine, f)).map(f => f.id)
   changeState(deps.env, project, current => ({
-    ...current,
-    sets: current.sets.map(s => s.name !== set.name || s.closed_at !== undefined ? s : {
-      ...s, variants: s.variants.map(v => v.id === id ? { ...v, published: { commit: published.commit, at, url: published.url } } : v),
-    }),
+    ...withPublication(current, set.name, id, { commit: published.commit, at, url: published.url }),
     feedback: current.feedback.map(f => closing.includes(f.id) && f.closed === undefined ? { ...f, closed: { variant: id, commit: published.commit, at } } : f),
   }))
-  say(deps, `${id} published at ${short(published.commit)}: ${published.url}`)
+  say(deps, `${served} published at ${short(published.commit)}: ${published.url}`)
   for (const point of published.points) {
     say(deps, `${point.point} ${point.title} — ${point.link}`)
     say(deps, `  phone ${join(captures, `${point.point}-phone.png`)}  desktop ${join(captures, `${point.point}-desktop.png`)}`)
@@ -781,7 +855,8 @@ export function statusLines(state: PocState): string[] {
   for (const variant of set.variants) {
     const points = stepsPoints(readText(variant.steps) ?? '')
     const published = variant.published === undefined ? 'not published' : `published ${short(variant.published.commit)} at ${variant.published.at} ${variant.published.url}`
-    lines.push(`${variant.id}: ${published}; open points: ${points.length === 0 ? 'none' : points.join(', ')}`)
+    const served = servedId(set.name, variant.id)
+    lines.push(`${variant.id}: ${published}${served === variant.id ? '' : `, preview id ${served}`}; open points: ${points.length === 0 ? 'none' : points.join(', ')}`)
   }
   const tip = set.tip ?? set.stack?.base
   if (tip !== undefined) lines.push(`pile: the next point's pull request is based on ${tip}`)
@@ -845,9 +920,10 @@ async function close(args: Args, deps: Deps): Promise<void> {
   if (name !== set.name) throw new Refused(`the open set of ${project} is ${set.name}: poc.sh close ${set.name}`, 2)
   const failed: string[] = []
   for (const variant of set.variants) {
-    const ran = await deps.preview(['unpublish', '--id', variant.id])
-    if (ran.status === 0) say(deps, `${variant.id} unpublished`)
-    else failed.push(`${variant.id} is still served: preview.sh unpublish exited ${ran.status}: ${ran.stderr.trim()}`)
+    const served = servedId(set.name, variant.id)
+    const ran = await deps.preview(['unpublish', '--id', served])
+    if (ran.status === 0) say(deps, `${served} unpublished`)
+    else failed.push(`${served} is still served: preview.sh unpublish exited ${ran.status}: ${ran.stderr.trim()}`)
   }
   // The set stays open until nothing of it is served, so that poc.sh close can be run again.
   if (failed.length > 0) throw new Refused([...failed, `the set ${name} stays open: poc.sh close ${name} again`])

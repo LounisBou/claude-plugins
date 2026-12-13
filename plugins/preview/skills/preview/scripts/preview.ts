@@ -7,7 +7,7 @@ import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stateDir, type Env } from '../../../core/paths.ts'
 import { readText, withLock, writeAtomic } from '../../../core/store.ts'
-import { changeCatalog, homeOf, readCatalog, type Entry, type Home } from './lib/catalog.ts'
+import { changeCatalog, homeOf, parseCatalog, readCatalog, type Entry, type Home } from './lib/catalog.ts'
 import { destroy, provision, type CloudflareDeps } from './lib/cloudflare.ts'
 import { fill, HTTP_ADDRESS, PreviewError, readConfig, type Config } from './lib/config.ts'
 import { caddyfile, ICONS, IDENTIFIER, stamp } from './lib/router.ts'
@@ -16,6 +16,7 @@ import { parseSteps, pointsOf } from './lib/steps.ts'
 export const USAGE = `usage: preview.sh publish --id <id> --checkout <abs path> [--steps <abs path>] [--title <text>] [--config <path>] --json
        preview.sh follow --id <id> --checkout <abs path> --branch <name> [--steps <abs path>] [--title <text>] [--config <path>]
        preview.sh steps --id <id> --steps <abs path> [--config <path>]
+       preview.sh revert --id <id> [--config <path>]
        preview.sh unpublish --id <id> [--config <path>]
        preview.sh list --json [--config <path>]
        preview.sh up | down | provision | destroy [--config <path>]
@@ -278,6 +279,9 @@ function published(now: Date): string {
 
 const urlOf = (config: Config, id: string): string => `${config.baseUrl}/?poc=${encodeURIComponent(id)}`
 
+/** What an id served before its last publication, kept until the next one for `revert`: the build, and its entry as a catalogue of one, or of none. */
+const keptOf = (home: Home, id: string): { site: string; record: string } => ({ site: join(home.sites, `.${id}.previous`), record: join(home.run, `${id}.previous.json`) })
+
 async function publish(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'checkout', 'steps', 'title', 'config', 'json'])
   const id = identifier(flags)
@@ -295,13 +299,16 @@ async function publish(deps: Deps, flags: Flags): Promise<void> {
     const commit = deps.git(checkout, ['rev-parse', 'HEAD'])
     const built = await build(deps, config, home, checkout, id, commit)
     const site = join(home.sites, id)
-    rmSync(site, { recursive: true, force: true })
+    const kept = keptOf(home, id)
+    rmSync(kept.site, { recursive: true, force: true })
+    if (existsSync(site)) renameSync(site, kept.site)
     renameSync(built, site)
     mkdirSync(home.public, { recursive: true })
     for (const icon of ICONS) if (existsSync(join(site, icon))) cpSync(join(site, icon), join(home.public, icon))
     const title = typeof flags['title'] === 'string' ? flags['title'] : undefined
     const entries = changeCatalog(home, current => {
       const previous = current.find(other => other.id === id)
+      writeAtomic(kept.record, JSON.stringify(previous === undefined ? [] : [previous]), 0o644)
       const entry: Entry = {
         id,
         title: title ?? previous?.title ?? deps.git(checkout, ['log', '-1', '--format=%s']),
@@ -398,22 +405,60 @@ async function steps(deps: Deps, flags: Flags): Promise<void> {
     const points = parseSteps(readStepsFile(path))
     if (!readCatalog(home).some(entry => entry.id === id)) throw new PreviewError(`no entry ${id}`)
     changeCatalog(home, current => current.map(entry => (entry.id === id ? { ...entry, steps: points } : entry)))
+    // A point gone from these steps must not come back with the entry `revert` would restore.
+    const kept = keptOf(home, id)
+    const record = readText(kept.record)
+    if (record === undefined) return
+    const reference = (title: string): string => title.split(' ')[0] ?? ''
+    const shown = new Set(points.map(point => reference(point.title)))
+    writeAtomic(kept.record, JSON.stringify(parseCatalog(record).map(entry => ({ ...entry, steps: entry.steps.filter(point => shown.has(reference(point.title))) }))), 0o644)
   })
+}
+
+/** Puts back what the id served before its last publication, build and entry; removes the id when it served nothing. */
+async function revert(deps: Deps, flags: Flags): Promise<void> {
+  only(flags, ['id', 'config'])
+  const id = identifier(flags)
+  const { config, home } = resolve(deps, flags)
+  await alone(deps, home, async () => {
+    const kept = keptOf(home, id)
+    const record = readText(kept.record)
+    if (record === undefined) throw new PreviewError(`no publication of ${id} to revert`)
+    const [previous] = parseCatalog(record)
+    if (previous === undefined || !existsSync(kept.site)) {
+      await remove(deps, config, home, id)
+      deps.out(JSON.stringify({ id, commit: null }))
+      return
+    }
+    const site = join(home.sites, id)
+    rmSync(site, { recursive: true, force: true })
+    renameSync(kept.site, site)
+    changeCatalog(home, current => [...current.filter(other => other.id !== id), previous])
+    await apply(deps, config, home)
+    rmSync(kept.record, { force: true })
+    deps.out(JSON.stringify({ id, url: urlOf(config, id), commit: previous.commit, published_at: previous.published }))
+  })
+}
+
+/** The id's entry and builds gone, the one kept for `revert` too. Under the publication lock. */
+async function remove(deps: Deps, config: Config, home: Home, id: string): Promise<void> {
+  if (readCatalog(home).some(entry => entry.id === id)) {
+    changeCatalog(home, current => current.filter(entry => entry.id !== id))
+    await apply(deps, config, home)
+  }
+  rmSync(join(home.sites, id), { recursive: true, force: true })
+  const kept = keptOf(home, id)
+  rmSync(kept.site, { recursive: true, force: true })
+  rmSync(kept.record, { force: true })
+  // The follower's memory of the head: kept, a follower would not publish this id before its branch moves
+  rmSync(join(home.run, `${id}.sha`), { force: true })
 }
 
 async function unpublish(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'config'])
   const id = identifier(flags)
   const { config, home } = resolve(deps, flags)
-  await alone(deps, home, async () => {
-    if (readCatalog(home).some(entry => entry.id === id)) {
-      changeCatalog(home, current => current.filter(entry => entry.id !== id))
-      await apply(deps, config, home)
-    }
-    rmSync(join(home.sites, id), { recursive: true, force: true })
-    // The follower's memory of the head: kept, a follower would not publish this id before its branch moves
-    rmSync(join(home.run, `${id}.sha`), { force: true })
-  })
+  await alone(deps, home, async () => await remove(deps, config, home, id))
 }
 
 function list(deps: Deps, flags: Flags): void {
@@ -496,6 +541,9 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
         break
       case 'steps':
         await steps(deps, flags)
+        break
+      case 'revert':
+        await revert(deps, flags)
         break
       case 'unpublish':
         await unpublish(deps, flags)
