@@ -1,11 +1,12 @@
 // preview — one fixed address for every PoC and pull request of a project with a mobile interface.
 // Its command line, its outputs and its exit codes are the header of preview.sh, the launcher
 // every caller runs. Each project's address, build and API are its preview.json (lib/config.ts).
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stateDir, type Env } from '../../../core/paths.ts'
-import { readText, writeAtomic } from '../../../core/store.ts'
+import { createOnly, readText, writeAtomic } from '../../../core/store.ts'
 import { changeCatalog, homeOf, readCatalog, type Entry, type Home } from './lib/catalog.ts'
 import { destroy, provision, type CloudflareDeps } from './lib/cloudflare.ts'
 import { fill, HTTP_ADDRESS, PreviewError, readConfig, type Config } from './lib/config.ts'
@@ -13,6 +14,7 @@ import { caddyfile, ICONS, IDENTIFIER, stamp } from './lib/router.ts'
 import { parseSteps, pointsOf } from './lib/steps.ts'
 
 export const USAGE = `usage: preview.sh publish --id <id> --checkout <abs path> [--steps <abs path>] [--title <text>] [--config <path>] --json
+       preview.sh follow --id <id> --checkout <abs path> --branch <name> [--steps <abs path>] [--title <text>] [--config <path>]
        preview.sh steps --id <id> --steps <abs path> [--config <path>]
        preview.sh unpublish --id <id> [--config <path>]
        preview.sh list --json [--config <path>]
@@ -126,7 +128,9 @@ function remember(resolved: Resolved): void {
 /** The preview's home for `config`: PREVIEW_HOME when set, else one directory per host under the plugin's state. */
 function homeFor(deps: Deps, config: Config): Home {
   const forced = deps.env['PREVIEW_HOME']
-  return homeOf(forced !== undefined && forced !== '' ? forced : join(stateDir('preview', deps.env), config.host))
+  const root = forced !== undefined && forced !== '' ? forced : join(stateDir('preview', deps.env), config.host)
+  // A home linked here (one another tool started) goes by its own path, the one its running router was given
+  return homeOf(lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink() === true ? realpathSync(root) : root)
 }
 
 /** The last non-empty value of `name` in the checkout's env files, the most local first. */
@@ -169,11 +173,16 @@ async function holdsLocal(deps: Deps, config: Config, home: Home): Promise<void>
 
 /** Writes the router's configuration and its web files, and hands them to the router when one runs. */
 async function apply(deps: Deps, config: Config, home: Home): Promise<void> {
-  // A copy under the home: the router keeps serving when the plugin moves to another version
-  rmSync(home.web, { recursive: true, force: true })
-  cpSync(deps.web, home.web, { recursive: true })
+  // A home with web files of its own belongs to a tool that routes to them: they are served as they are
+  const own = join(home.root, 'web')
+  const web = existsSync(join(own, 'banner.js')) ? own : home.web
+  if (web === home.web) {
+    // A copy under the home: the router keeps serving when the plugin moves to another version
+    rmSync(web, { recursive: true, force: true })
+    cpSync(deps.web, web, { recursive: true })
+  }
   const entries = readCatalog(home).map(({ id, api }) => ({ id, ...(api === undefined ? {} : { api }) }))
-  writeAtomic(home.caddyfile, caddyfile(entries, home, config.local.port), 0o644)
+  writeAtomic(home.caddyfile, caddyfile(entries, { ...home, web }, config.local.port), 0o644)
   if (running(deps, home, 'caddy', home.caddyfile) !== undefined) {
     const code = await deps.run(['caddy', 'reload', '--config', home.caddyfile, '--adapter', 'caddyfile', '--address', `127.0.0.1:${config.local.port + 1}`], home.run, {}, join(home.run, 'caddy.log'))
     if (code !== 0) throw new PreviewError(`caddy refused the new configuration (exit ${code}), see ${join(home.run, 'caddy.log')}`)
@@ -208,6 +217,9 @@ function down(deps: Deps, home: Home): void {
   }
 }
 
+/** A build that failed: the follow mode does not build that head again. */
+class BuildFailed extends PreviewError {}
+
 async function build(deps: Deps, config: Config, home: Home, checkout: string, id: string, commit: string): Promise<string> {
   const target = join(home.sites, `.${id}.new`)
   mkdirSync(home.run, { recursive: true })
@@ -217,9 +229,9 @@ async function build(deps: Deps, config: Config, home: Home, checkout: string, i
   const log = join(home.run, `${id}.build.log`)
   writeAtomic(log, '', 0o644)
   const code = await deps.run(config.build.command.map(word => fill(word, values)), checkout, env, log)
-  if (code !== 0) throw new PreviewError(`the build failed (exit ${code}), see ${log}`)
+  if (code !== 0) throw new BuildFailed(`the build failed (exit ${code}), see ${log}`)
   const index = join(target, 'index.html')
-  if (!existsSync(index)) throw new PreviewError(`the build left no index.html in ${target}`)
+  if (!existsSync(index)) throw new BuildFailed(`the build left no index.html in ${target}`)
   writeAtomic(index, stamp(readFileSync(index, 'utf8'), id, commit), 0o644)
   return target
 }
@@ -278,6 +290,68 @@ function readStepsFile(path: string): string {
   const text = readText(path)
   if (text === undefined) throw new PreviewError(`no steps file at ${path}`, 2)
   return text
+}
+
+/** `deps` whose commands find the node the checkout's .nvmrc pins, where nvm holds it. */
+function pinned(deps: Deps, checkout: string): Deps {
+  const version = readText(join(checkout, '.nvmrc'))?.trim()
+  if (version === undefined) return deps
+  const bin = join(deps.env['HOME'] ?? homedir(), '.nvm', 'versions', 'node', version.replace(/^v?/, 'v'), 'bin')
+  if (!existsSync(bin)) return deps
+  const PATH = `${bin}${delimiter}${deps.env['PATH'] ?? ''}`
+  return { ...deps, run: (argv, cwd, env, log) => deps.run(argv, cwd, { PATH, ...env }, log) }
+}
+
+/*
+ * One look at a followed branch, what a LaunchAgent runs every few minutes: the entry is published again
+ * when origin's head moved, else nothing happens. The checkout is the follower's own: it is reset.
+ */
+async function follow(deps: Deps, flags: Flags): Promise<void> {
+  only(flags, ['id', 'checkout', 'branch', 'steps', 'title', 'config'])
+  const id = identifier(flags)
+  const checkout = absolute(flags, 'checkout')
+  const branch = value(flags, 'branch')
+  const { home } = resolve(deps, flags, checkout)
+  mkdirSync(home.run, { recursive: true })
+  // One look at a time: a second one would reset the checkout under the first one's build
+  const name = `follow-${id}`
+  const lock = join(home.run, `${name}.pid`)
+  if (running(deps, home, name, 'preview.ts') !== undefined) return
+  rmSync(lock, { force: true })
+  if (!createOnly(lock, String(process.pid))) return
+  try {
+    const memory = join(home.run, `${id}.sha`)
+    const head = deps.git(checkout, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`]).split(/\s/)[0] ?? ''
+    const known = readText(memory)?.trim() ?? ''
+    if (head === known) return
+    // The reset below throws local work away: never on a checkout someone moved to another branch
+    if (deps.git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']) !== branch) throw new PreviewError(`${checkout} is not on ${branch}`)
+    deps.out(`${published(deps.now())} ${id}: origin/${branch} at ${head.slice(0, 8)}, published ${known.slice(0, 8) || 'never'}`)
+    deps.git(checkout, ['fetch', '--quiet', 'origin', branch])
+    deps.git(checkout, ['reset', '--hard', '--quiet', `origin/${branch}`])
+    const reset = deps.git(checkout, ['rev-parse', 'HEAD'])
+    const own = pinned(deps, checkout)
+    const install = resolve(deps, flags, checkout).config.build.install
+    if (install !== undefined) {
+      const log = join(home.run, `${id}.install.log`)
+      writeAtomic(log, '', 0o644)
+      const code = await own.run(install, checkout, {}, log)
+      if (code !== 0) throw new PreviewError(`the install failed (exit ${code}), see ${log}`)
+    }
+    const { branch: _, ...publication } = flags
+    try {
+      await publish(own, publication)
+    } catch (error) {
+      if (error instanceof BuildFailed) writeAtomic(memory, reset)
+      throw error
+    }
+    writeAtomic(memory, reset)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new PreviewError(`${published(deps.now())} ${id}: ${reason}`, error instanceof PreviewError ? error.code : 1)
+  } finally {
+    rmSync(lock, { force: true })
+  }
 }
 
 /** Replaces an entry's steps in the catalogue served, with no build: a validated point leaves it at once. */
@@ -375,6 +449,9 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
     switch (command) {
       case 'publish':
         await publish(deps, flags)
+        break
+      case 'follow':
+        await follow(deps, flags)
         break
       case 'steps':
         await steps(deps, flags)

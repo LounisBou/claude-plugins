@@ -89,7 +89,8 @@ export function processDeps(): Deps {
         run.on('error', () => resolve(127))
         run.on('close', code => resolve(code ?? 1))
       }),
-    git: (checkout, args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8' }).trim(),
+    // A deadline: a follower stuck on the network would never look again
+    git: (checkout, args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8', timeout: 600_000 }).trim(),
     start: async (argv, log, env = {}, cwd = process.cwd()) => {
       const run = child(argv, cwd, env, log, true)
       run.unref()

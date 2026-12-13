@@ -1,7 +1,7 @@
 // preview.sh's commands on a fake build, a fake router and a fake Cloudflare: what they print, write and start.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -32,6 +32,9 @@ interface World {
   buildCode: number
   reloadCode: number
   listening: boolean
+  /** The followed branch's head on origin, and the branch the checkout is on. */
+  head: string
+  branch: string
   cloudflare?: CloudflareDeps
 }
 
@@ -56,7 +59,7 @@ function world(): World {
   writeFileSync(config, JSON.stringify(CONFIG))
   writeFileSync(join(checkout, '.env.development'), 'VITE_API_BASE_URI=https://api.example.local/\n')
   writeFileSync(join(root, 'steps.md'), STEPS)
-  return { root, checkout, home: join(root, 'home'), config, out: [], err: [], runs: [], started: [], killed: [], processes: new Map(), buildCode: 0, reloadCode: 0, listening: false }
+  return { root, checkout, home: join(root, 'home'), config, out: [], err: [], runs: [], started: [], killed: [], processes: new Map(), buildCode: 0, reloadCode: 0, listening: false, head: SHA, branch: 'feat/x' }
 }
 
 function depsOf(w: World): Deps {
@@ -69,6 +72,7 @@ function depsOf(w: World): Deps {
     run: async (argv, _cwd, env, log) => {
       w.runs.push({ argv, env })
       if (argv[0] === 'caddy') return w.reloadCode
+      if (argv[0] === 'fake-install') return 0
       const out = argv.find(word => word.startsWith('--out='))?.slice(6) ?? ''
       writeFileSync(log, 'building\n')
       if (w.buildCode !== 0) return w.buildCode
@@ -77,7 +81,12 @@ function depsOf(w: World): Deps {
       writeFileSync(join(out, 'favicon-32x32.png'), 'icon')
       return 0
     },
-    git: (_checkout, args) => (args.join(' ') === 'rev-parse HEAD' ? SHA : args[0] === 'log' ? 'the subject' : 'feat/x'),
+    git: (_checkout, args) => {
+      if (args[0] === 'ls-remote') return `${w.head}\trefs/heads/feat/x`
+      if (args.join(' ') === 'rev-parse HEAD') return w.head
+      if (args[0] === 'log') return 'the subject'
+      return w.branch
+    },
     start: async (argv, log) => {
       pid++
       w.started.push(argv.join(' '))
@@ -296,6 +305,66 @@ describe('publish, steps, unpublish, list', () => {
     rmSync(join(w.checkout, '.env.development'))
     assert.equal(await run(w, 'publish', '--id', 'x', '--checkout', w.checkout, '--json'), 1)
     assert.match(w.err.at(-1) ?? '', /no API to relay/)
+  })
+})
+
+describe('follow', () => {
+  let w: World
+  beforeEach(() => (w = world()))
+  afterEach(() => rmSync(w.root, { recursive: true, force: true }))
+
+  it('republishes only when the branch moved, on a home another tool started, reached through a link', async () => {
+    // The home of a router already running, which the plugin's own address for the host is a link to
+    mkdirSync(join(w.home, 'run'), { recursive: true })
+    const old = realpathSync(w.home)
+    writeFileSync(join(old, 'run', 'caddy.pid'), '7')
+    w.processes.set(7, `caddy run --config ${join(old, 'run', 'Caddyfile')} --adapter caddyfile`)
+    w.listening = true
+    // That tool's own web files, which it routes to and publishes again beside the plugin
+    mkdirSync(join(old, 'web'))
+    writeFileSync(join(old, 'web', 'banner.js'), 'the other banner')
+    const claude = join(w.root, 'claude')
+    mkdirSync(join(claude, 'preview'), { recursive: true })
+    symlinkSync(old, join(claude, 'preview', 'preview.example.dev'))
+    writeFileSync(w.config, JSON.stringify({ ...CONFIG, build: { ...CONFIG.build, install: ['fake-install'] } }))
+    writeFileSync(join(w.checkout, '.nvmrc'), 'v1.2.3\n')
+    const node = join(w.root, '.nvm', 'versions', 'node', 'v1.2.3', 'bin')
+    mkdirSync(node, { recursive: true })
+    const env = { CLAUDE_CONFIG_DIR: claude, HOME: w.root, PATH: '/usr/bin' }
+    const look = async (): Promise<number> => await runWith(w, env, 'follow', '--checkout', w.checkout, '--id', 'x', '--branch', 'feat/x')
+    const ran = (): (string | undefined)[] => w.runs.splice(0).map(entry => entry.argv[0])
+
+    assert.equal(await look(), 0, w.err.join('\n'))
+    assert.match(w.runs[0]?.env['PATH'] ?? '', new RegExp(`^${node}:/usr/bin$`))
+    assert.deepEqual(ran(), ['fake-install', 'fake-build', 'caddy'])
+    assert.equal(catalog(w)[0]?.commit, SHA)
+    const router = readFileSync(join(old, 'run', 'Caddyfile'), 'utf8')
+    assert.ok(router.includes(`root * "${join(old, 'web')}"`))
+    assert.ok(!router.includes(join(old, 'run', 'web')))
+    assert.equal(readFileSync(join(old, 'web', 'banner.js'), 'utf8'), 'the other banner')
+
+    assert.equal(await look(), 0)
+    assert.deepEqual(ran(), [])
+
+    w.head = 'b'.repeat(40)
+    w.buildCode = 3
+    assert.equal(await look(), 1)
+    assert.match(w.err.at(-1) ?? '', / x: the build failed \(exit 3\)/)
+    assert.deepEqual(ran(), ['fake-install', 'fake-build'])
+    // A head that does not build is not built again at the next look
+    assert.equal(await look(), 0)
+    assert.deepEqual(ran(), [])
+
+    w.head = 'c'.repeat(40)
+    w.branch = 'someone-elses'
+    assert.equal(await look(), 1)
+    assert.match(w.err.at(-1) ?? '', /is not on feat\/x/)
+    assert.deepEqual(ran(), [])
+
+    w.branch = 'feat/x'
+    w.buildCode = 0
+    assert.equal(await look(), 0, w.err.join('\n'))
+    assert.equal(catalog(w)[0]?.commit, w.head)
   })
 })
 
