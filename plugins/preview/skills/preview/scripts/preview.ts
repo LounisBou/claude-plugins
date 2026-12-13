@@ -1,11 +1,12 @@
 // preview — one fixed address for every PoC and pull request of a project with a mobile interface.
 // Its command line, its outputs and its exit codes are the header of preview.sh, the launcher
 // every caller runs. Each project's address, build and API are its preview.json (lib/config.ts).
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stateDir, type Env } from '../../../core/paths.ts'
-import { readText, writeAtomic } from '../../../core/store.ts'
+import { readText, withLock, writeAtomic } from '../../../core/store.ts'
 import { changeCatalog, homeOf, readCatalog, type Entry, type Home } from './lib/catalog.ts'
 import { destroy, provision, type CloudflareDeps } from './lib/cloudflare.ts'
 import { fill, HTTP_ADDRESS, PreviewError, readConfig, type Config } from './lib/config.ts'
@@ -13,6 +14,7 @@ import { caddyfile, ICONS, IDENTIFIER, stamp } from './lib/router.ts'
 import { parseSteps, pointsOf } from './lib/steps.ts'
 
 export const USAGE = `usage: preview.sh publish --id <id> --checkout <abs path> [--steps <abs path>] [--title <text>] [--config <path>] --json
+       preview.sh follow --id <id> --checkout <abs path> --branch <name> [--steps <abs path>] [--title <text>] [--config <path>]
        preview.sh steps --id <id> --steps <abs path> [--config <path>]
        preview.sh unpublish --id <id> [--config <path>]
        preview.sh list --json [--config <path>]
@@ -25,8 +27,8 @@ export interface Deps {
   readonly web: string
   readonly out: (line: string) => void
   readonly err: (line: string) => void
-  /** Runs `argv` in `cwd` without a shell, its output appended to `log`; its exit code. */
-  readonly run: (argv: readonly string[], cwd: string, env: Readonly<Record<string, string>>, log: string) => Promise<number>
+  /** Runs `argv` in `cwd` without a shell, its output appended to `log`; its exit code, 124 when cut after `seconds`. */
+  readonly run: (argv: readonly string[], cwd: string, env: Readonly<Record<string, string>>, log: string, seconds?: number) => Promise<number>
   /** Git's answer in `checkout`. */
   readonly git: (checkout: string, args: readonly string[]) => string
   /** Starts a long-lived process detached from this one, its output in `log`; its pid, or an error when it died at once. */
@@ -126,7 +128,9 @@ function remember(resolved: Resolved): void {
 /** The preview's home for `config`: PREVIEW_HOME when set, else one directory per host under the plugin's state. */
 function homeFor(deps: Deps, config: Config): Home {
   const forced = deps.env['PREVIEW_HOME']
-  return homeOf(forced !== undefined && forced !== '' ? forced : join(stateDir('preview', deps.env), config.host))
+  const root = forced !== undefined && forced !== '' ? forced : join(stateDir('preview', deps.env), config.host)
+  // A home linked here (one another tool started) goes by its own path, the one its running router was given
+  return homeOf(lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink() === true ? realpathSync(root) : root)
 }
 
 /** The last non-empty value of `name` in the checkout's env files, the most local first. */
@@ -159,6 +163,38 @@ function running(deps: Deps, home: Home, name: string, marker: string): number |
   return deps.commandOf(pid).includes(marker) ? pid : undefined
 }
 
+/** Claims the pid file `run/<name>.pid` for this process, unless a live preview holds it: one that died is taken over. */
+function claim(deps: Deps, home: Home, name: string): boolean {
+  const file = join(home.run, `${name}.pid`)
+  return withLock(file, () => {
+    if (running(deps, home, name, 'preview.ts') !== undefined) return false
+    writeAtomic(file, String(process.pid), 0o644)
+    return true
+  })
+}
+
+const release = (home: Home, name: string): void => rmSync(join(home.run, `${name}.pid`), { force: true })
+
+const WAIT_SECONDS = 600
+/** A hung install would end the following: launchd starts no second look while one runs. */
+const INSTALL_SECONDS = 1800
+
+/*
+ * One publication at a time per home: two together build at once, take the router being started for another
+ * program's, and write its configuration from catalogues read before the other's entry. A second one waits.
+ */
+async function alone(deps: Deps, home: Home, work: () => Promise<void>): Promise<void> {
+  for (let second = 0; !claim(deps, home, 'publication'); second++) {
+    if (second === WAIT_SECONDS) throw new PreviewError(`another publication still holds ${home.root} (run/publication.pid) after ${WAIT_SECONDS / 60} minutes: nothing done, try again when it ends`)
+    await deps.sleep(1000)
+  }
+  try {
+    await work()
+  } finally {
+    release(home, 'publication')
+  }
+}
+
 /** Refuses to go on when `local` is held by a program other than this home's router: it would serve none of this home's builds. */
 async function holdsLocal(deps: Deps, config: Config, home: Home): Promise<void> {
   if (running(deps, home, 'caddy', home.caddyfile) !== undefined) return
@@ -169,11 +205,16 @@ async function holdsLocal(deps: Deps, config: Config, home: Home): Promise<void>
 
 /** Writes the router's configuration and its web files, and hands them to the router when one runs. */
 async function apply(deps: Deps, config: Config, home: Home): Promise<void> {
-  // A copy under the home: the router keeps serving when the plugin moves to another version
-  rmSync(home.web, { recursive: true, force: true })
-  cpSync(deps.web, home.web, { recursive: true })
+  // A home with web files of its own belongs to a tool that routes to them: they are served as they are
+  const own = join(home.root, 'web')
+  const web = existsSync(join(own, 'banner.js')) ? own : home.web
+  if (web === home.web) {
+    // A copy under the home: the router keeps serving when the plugin moves to another version
+    rmSync(web, { recursive: true, force: true })
+    cpSync(deps.web, web, { recursive: true })
+  }
   const entries = readCatalog(home).map(({ id, api }) => ({ id, ...(api === undefined ? {} : { api }) }))
-  writeAtomic(home.caddyfile, caddyfile(entries, home, config.local.port), 0o644)
+  writeAtomic(home.caddyfile, caddyfile(entries, { ...home, web }, config.local.port), 0o644)
   if (running(deps, home, 'caddy', home.caddyfile) !== undefined) {
     const code = await deps.run(['caddy', 'reload', '--config', home.caddyfile, '--adapter', 'caddyfile', '--address', `127.0.0.1:${config.local.port + 1}`], home.run, {}, join(home.run, 'caddy.log'))
     if (code !== 0) throw new PreviewError(`caddy refused the new configuration (exit ${code}), see ${join(home.run, 'caddy.log')}`)
@@ -208,6 +249,9 @@ function down(deps: Deps, home: Home): void {
   }
 }
 
+/** A build that failed: the follow mode does not build that head again. */
+class BuildFailed extends PreviewError {}
+
 async function build(deps: Deps, config: Config, home: Home, checkout: string, id: string, commit: string): Promise<string> {
   const target = join(home.sites, `.${id}.new`)
   mkdirSync(home.run, { recursive: true })
@@ -217,9 +261,9 @@ async function build(deps: Deps, config: Config, home: Home, checkout: string, i
   const log = join(home.run, `${id}.build.log`)
   writeAtomic(log, '', 0o644)
   const code = await deps.run(config.build.command.map(word => fill(word, values)), checkout, env, log)
-  if (code !== 0) throw new PreviewError(`the build failed (exit ${code}), see ${log}`)
+  if (code !== 0) throw new BuildFailed(`the build failed (exit ${code}), see ${log}`)
   const index = join(target, 'index.html')
-  if (!existsSync(index)) throw new PreviewError(`the build left no index.html in ${target}`)
+  if (!existsSync(index)) throw new BuildFailed(`the build left no index.html in ${target}`)
   writeAtomic(index, stamp(readFileSync(index, 'utf8'), id, commit), 0o644)
   return target
 }
@@ -242,36 +286,39 @@ async function publish(deps: Deps, flags: Flags): Promise<void> {
   const stepsPath = typeof flags['steps'] === 'string' ? absolute(flags, 'steps') : undefined
   const resolved = resolve(deps, flags, checkout)
   const { config, home } = resolved
-  const steps = stepsPath === undefined ? undefined : parseSteps(readStepsFile(stepsPath))
   const api = apiOf(config, checkout)
-  // Before anything is written: a build no router serves would be left in the catalogue
-  await holdsLocal(deps, config, home)
-  const commit = deps.git(checkout, ['rev-parse', 'HEAD'])
-  const built = await build(deps, config, home, checkout, id, commit)
-  const site = join(home.sites, id)
-  rmSync(site, { recursive: true, force: true })
-  renameSync(built, site)
-  mkdirSync(home.public, { recursive: true })
-  for (const icon of ICONS) if (existsSync(join(site, icon))) cpSync(join(site, icon), join(home.public, icon))
-  const title = typeof flags['title'] === 'string' ? flags['title'] : undefined
-  const entries = changeCatalog(home, current => {
-    const previous = current.find(other => other.id === id)
-    const entry: Entry = {
-      id,
-      title: title ?? previous?.title ?? deps.git(checkout, ['log', '-1', '--format=%s']),
-      branch: deps.git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']),
-      commit,
-      published: published(deps.now()),
-      steps: steps ?? previous?.steps ?? [],
-      checkout,
-      ...(api === undefined ? {} : { api }),
-    }
-    return [...current.filter(other => other.id !== id), entry]
+  await alone(deps, home, async () => {
+    // Read once it is this publication's turn: the file may have changed while it waited
+    const steps = stepsPath === undefined ? undefined : parseSteps(readStepsFile(stepsPath))
+    // Before anything is written: a build no router serves would be left in the catalogue
+    await holdsLocal(deps, config, home)
+    const commit = deps.git(checkout, ['rev-parse', 'HEAD'])
+    const built = await build(deps, config, home, checkout, id, commit)
+    const site = join(home.sites, id)
+    rmSync(site, { recursive: true, force: true })
+    renameSync(built, site)
+    mkdirSync(home.public, { recursive: true })
+    for (const icon of ICONS) if (existsSync(join(site, icon))) cpSync(join(site, icon), join(home.public, icon))
+    const title = typeof flags['title'] === 'string' ? flags['title'] : undefined
+    const entries = changeCatalog(home, current => {
+      const previous = current.find(other => other.id === id)
+      const entry: Entry = {
+        id,
+        title: title ?? previous?.title ?? deps.git(checkout, ['log', '-1', '--format=%s']),
+        branch: deps.git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']),
+        commit,
+        published: published(deps.now()),
+        steps: steps ?? previous?.steps ?? [],
+        checkout,
+        ...(api === undefined ? {} : { api }),
+      }
+      return [...current.filter(other => other.id !== id), entry]
+    })
+    remember(resolved)
+    await up(deps, config, home)
+    const entry = entries.find(other => other.id === id)
+    deps.out(JSON.stringify({ id, url: urlOf(config, id), commit, points: pointsOf(entry?.steps ?? [], config.baseUrl, id) }))
   })
-  remember(resolved)
-  await up(deps, config, home)
-  const entry = entries.find(other => other.id === id)
-  deps.out(JSON.stringify({ id, url: urlOf(config, id), commit, points: pointsOf(entry?.steps ?? [], config.baseUrl, id) }))
 }
 
 function readStepsFile(path: string): string {
@@ -280,25 +327,93 @@ function readStepsFile(path: string): string {
   return text
 }
 
+/** `deps` whose commands find the node the checkout's .nvmrc pins, where nvm holds it. */
+function pinned(deps: Deps, checkout: string): Deps {
+  const version = readText(join(checkout, '.nvmrc'))?.trim()
+  if (version === undefined) return deps
+  const bin = join(deps.env['HOME'] ?? homedir(), '.nvm', 'versions', 'node', version.replace(/^v?/, 'v'), 'bin')
+  if (!existsSync(bin)) return deps
+  const PATH = `${bin}${delimiter}${deps.env['PATH'] ?? ''}`
+  return { ...deps, run: (argv, cwd, env, log, seconds) => deps.run(argv, cwd, { PATH, ...env }, log, seconds) }
+}
+
+/*
+ * One look at a followed branch, what a LaunchAgent runs every few minutes: the entry is published again
+ * when origin's head moved, else nothing happens. The checkout is the follower's own: it is reset.
+ */
+async function follow(deps: Deps, flags: Flags): Promise<void> {
+  only(flags, ['id', 'checkout', 'branch', 'steps', 'title', 'config'])
+  const id = identifier(flags)
+  const checkout = absolute(flags, 'checkout')
+  const branch = value(flags, 'branch')
+  const { home } = resolve(deps, flags, checkout)
+  mkdirSync(home.run, { recursive: true })
+  // One look at a time: a second one would reset the checkout under the first one's build
+  const name = `follow-${id}`
+  if (!claim(deps, home, name)) return
+  try {
+    const memory = join(home.run, `${id}.sha`)
+    const head = deps.git(checkout, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`]).split(/\s/)[0] ?? ''
+    const known = readText(memory)?.trim() ?? ''
+    if (head === known) return
+    // The reset below throws local work away: never on a checkout someone moved to another branch
+    if (deps.git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']) !== branch) throw new PreviewError(`${checkout} is not on ${branch}`)
+    deps.out(`${published(deps.now())} ${id}: origin/${branch} at ${head.slice(0, 8)}, published ${known.slice(0, 8) || 'never'}`)
+    deps.git(checkout, ['fetch', '--quiet', 'origin', branch])
+    deps.git(checkout, ['reset', '--hard', '--quiet', `origin/${branch}`])
+    const reset = deps.git(checkout, ['rev-parse', 'HEAD'])
+    const own = pinned(deps, checkout)
+    const install = resolve(deps, flags, checkout).config.build.install
+    if (install !== undefined) {
+      const log = join(home.run, `${id}.install.log`)
+      writeAtomic(log, '', 0o644)
+      const code = await own.run(install, checkout, {}, log, INSTALL_SECONDS)
+      if (code !== 0) throw new PreviewError(`the install failed (exit ${code}), see ${log}`)
+    }
+    const { branch: _, ...publication } = flags
+    try {
+      await publish(own, publication)
+    } catch (error) {
+      if (error instanceof BuildFailed) writeAtomic(memory, reset)
+      throw error
+    }
+    writeAtomic(memory, reset)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new PreviewError(`${published(deps.now())} ${id}: ${reason}`, error instanceof PreviewError ? error.code : 1)
+  } finally {
+    release(home, name)
+  }
+}
+
 /** Replaces an entry's steps in the catalogue served, with no build: a validated point leaves it at once. */
 async function steps(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'steps', 'config'])
   const id = identifier(flags)
-  const points = parseSteps(readStepsFile(absolute(flags, 'steps')))
+  const path = absolute(flags, 'steps')
   const { home } = resolve(deps, flags)
-  if (!readCatalog(home).some(entry => entry.id === id)) throw new PreviewError(`no entry ${id}`)
-  changeCatalog(home, current => current.map(entry => (entry.id === id ? { ...entry, steps: points } : entry)))
+  // After a publication under way, which would write over these steps those it was given
+  await alone(deps, home, async () => {
+    // Read once it is its turn: waiters are served in no order, and an older read would bring a validated point back
+    const points = parseSteps(readStepsFile(path))
+    if (!readCatalog(home).some(entry => entry.id === id)) throw new PreviewError(`no entry ${id}`)
+    changeCatalog(home, current => current.map(entry => (entry.id === id ? { ...entry, steps: points } : entry)))
+  })
 }
 
 async function unpublish(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'config'])
   const id = identifier(flags)
   const { config, home } = resolve(deps, flags)
-  if (readCatalog(home).some(entry => entry.id === id)) {
-    changeCatalog(home, current => current.filter(entry => entry.id !== id))
-    await apply(deps, config, home)
-  }
-  rmSync(join(home.sites, id), { recursive: true, force: true })
+  await alone(deps, home, async () => {
+    if (readCatalog(home).some(entry => entry.id === id)) {
+      changeCatalog(home, current => current.filter(entry => entry.id !== id))
+      await apply(deps, config, home)
+    }
+    rmSync(join(home.sites, id), { recursive: true, force: true })
+    // The follower's memory of the head: kept, a follower would not publish this id before its branch moves
+    rmSync(join(home.run, `${id}.sha`), { force: true })
+  })
 }
 
 function list(deps: Deps, flags: Flags): void {
@@ -376,6 +491,9 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
       case 'publish':
         await publish(deps, flags)
         break
+      case 'follow':
+        await follow(deps, flags)
+        break
       case 'steps':
         await steps(deps, flags)
         break
@@ -393,7 +511,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
         const resolved = resolve(deps, flags)
         const { config, home } = resolved
         if (command === 'up' || command === 'provision') remember(resolved)
-        if (command === 'up') await up(deps, config, home)
+        if (command === 'up') await alone(deps, home, async () => await up(deps, config, home))
         else if (command === 'down') down(deps, home)
         else if (command === 'provision') await provision(deps.cloudflare(config, home), config)
         else {

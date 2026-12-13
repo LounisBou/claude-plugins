@@ -19,6 +19,11 @@ JSON object with each point's link. `steps` replaces an entry's steps with no bu
 point leaves the catalogue at once. Publishing an id again replaces its build; its title and steps
 are kept when not given.
 
+A home takes one publication at a time: `publish`, `follow`, `steps`, `unpublish` and `up` wait for
+one under way, and fail after 10 minutes. A holder that died is taken over.
+
+`follow` keeps an entry up to date with a branch of `origin` (below).
+
 `link` gives a change still being made an address of its own: a Cloudflare quick tunnel (a random
 `https://<words>.trycloudflare.com`, new at each start) to the checkout's Vite server, which relays
 what is no file of the application to the project's API.
@@ -52,6 +57,9 @@ example, for a Vite project:
   In both, `{id}`, `{out}` (the directory the build writes), `{base}` (`/_poc/<id>/`, the path its
   assets are served under) and `{base_url}` are replaced. The build must leave an `index.html` in
   `{out}`; one that points its API at `{base_url}` has its requests relayed.
+- `build.install` (optional): a command `follow` runs in the checkout before the build when the branch
+  moved, for the dependencies the new head adds (`["yarn", "install", "--frozen-lockfile"]`). One that
+  fails, or is cut after 30 minutes, is tried again at the next look.
 - `api_relay`: where a request that is no file of the build goes: the value of the variable `from`
   in the checkout's `.env.local`, `.env.development` or `.env`, else the address `to`; either is an
   `http(s)://` address of scheme, host and port only (`https://api.example.com:8443`, no path), the
@@ -59,6 +67,72 @@ example, for a Vite project:
   before this check with an api holding a path is refused until that api is cut to its scheme, host
   and port in `run/catalog.json`; publishing the entry again then rewrites it.
 - `sweep`: `ps` patterns of the servers and tunnels a session may leave behind.
+
+## Following a branch
+
+`preview.sh follow --id <id> --checkout <abs path> --branch <name>` looks once at `origin/<name>`. When
+its head moved since the last look, it resets the checkout to it, runs `build.install`, and publishes;
+else it prints nothing. A head that does not build is not built again: the entry keeps its previous build
+until the next head (delete `run/<id>.sha` in the home to try again). The `node` the checkout's `.nvmrc`
+pins is used where nvm holds it. **The checkout belongs to the follower**: `git reset --hard` throws its
+local work away, untracked files aside (its `.claude/preview.json` can be one). Stop the follower before
+`unpublish`ing its id, or its next look publishes it again.
+
+On macOS a LaunchAgent does the looking,
+`~/Library/LaunchAgents/<label>.plist`, loaded with `launchctl bootstrap gui/$(id -u) <plist>` and stopped
+with `launchctl bootout gui/$(id -u)/<label>`. An installed plugin's directory changes at each update, so
+the job asks the host's install record for it at every run:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>preview.follow.my-branch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>exec "$(node -p "require(process.env.HOME+'/.claude/plugins/installed_plugins.json').plugins['preview@lounisbou'][0].installPath")/skills/preview/scripts/preview.sh" "$@"</string>
+    <string>preview</string>
+    <string>follow</string>
+    <string>--id</string><string>my-branch</string>
+    <string>--checkout</string><string>/abs/path/to/the/followers/checkout</string>
+    <string>--branch</string><string>my/branch</string>
+  </array>
+  <key>StartInterval</key><integer>180</integer>
+  <key>RunAtLoad</key><true/>
+  <key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/abs/path/to/follow.log</string>
+  <key>StandardErrorPath</key><string>/abs/path/to/follow.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- the directories of node, git, caddy and cloudflared: launchd gives a job none of them -->
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>GIT_SSH_COMMAND</key><string>ssh -o BatchMode=yes -o ConnectTimeout=20</string>
+  </dict>
+</dict>
+</plist>
+```
+
+## A home another tool started
+
+A router already serving the address keeps its state where it was started. Without stopping it, and
+with no entry lost, make the plugin's home for that host a link to it, then hand it the plugin's
+configuration:
+
+```bash
+mkdir -p ~/.claude/preview
+ln -s <that home> ~/.claude/preview/<host>
+<this plugin>/skills/preview/scripts/preview.sh up --config <preview.json>
+```
+
+The home must hold `run/` (catalogue, `Caddyfile`, pids, tunnel token) and `site/`, the plugin's own
+layout. `up` reloads the running router, nothing restarts. One link per configuration directory whose
+sessions publish. While the home has web files of its own (`web/banner.js`), the router keeps serving
+them and the plugin writes neither them nor `run/web`, so the two tools never undo each other. Once the
+other tool is retired, move its web files away and run `up` again, in one line, to serve the plugin's:
+`mv <that home>/web <that home>/web.retired && preview.sh up --config <preview.json>`.
 
 ## How it works
 
@@ -76,7 +150,5 @@ Access application, the tunnel and its ingress, then the DNS record through the 
 plugin's engine, last, so the address never answers before Access guards it. `destroy` removes the
 record, the tunnel and the application; the organization and its PIN provider stay.
 
-An address already served by a router started elsewhere keeps its state there: run every command with
-`PREVIEW_HOME` set to that router's home, or stop that router and publish again from the plugin's
-home. `publish` and `up` refuse, writing nothing, when a program other than the home's router listens
-on `local`.
+`publish` and `up` refuse, writing nothing, when a program other than the home's router listens on
+`local`: an address served by a router started elsewhere is adopted as above.

@@ -23,7 +23,7 @@ export interface Config {
   readonly local: { readonly address: string; readonly port: number }
   readonly access: { readonly team: string; readonly emails: readonly string[]; readonly account?: string }
   /** The build, run in the checkout without a shell; `{id}`, `{out}`, `{base}`, `{base_url}` are replaced in each word and value. */
-  readonly build: { readonly command: readonly string[]; readonly env: Readonly<Record<string, string>> }
+  readonly build: { readonly command: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly install?: readonly string[] }
   /** Where requests that are no file of the build go: the variable `from` of the checkout's env files, else `to`. */
   readonly apiRelay?: { readonly from?: string; readonly to?: string }
   /** `ps` patterns of the servers and tunnels a session may leave behind. */
@@ -86,6 +86,7 @@ export function parseConfig(raw: string, where: string): Config {
   for (const [name, value] of Object.entries(env)) {
     if (typeof value !== 'string') throw new PreviewError(`build.env.${name} is not a string`)
   }
+  const install = build['install'] === undefined ? undefined : texts(build['install'], 'build.install', false)
   let apiRelay: Config['apiRelay']
   if (top['api_relay'] !== undefined) {
     const relay = record(top['api_relay'], 'api_relay')
@@ -100,7 +101,7 @@ export function parseConfig(raw: string, where: string): Config {
     host,
     local: local(top['local']),
     access: { team: text(access['team'], 'access.team'), emails: texts(policy['emails'], 'access.policy.emails', false), ...(account === undefined ? {} : { account }) },
-    build: { command: texts(build['command'], 'build.command', false), env: env as Record<string, string> },
+    build: { command: texts(build['command'], 'build.command', false), env: env as Record<string, string>, ...(install === undefined ? {} : { install }) },
     ...(apiRelay === undefined ? {} : { apiRelay }),
     sweep: top['sweep'] === undefined ? [] : texts(top['sweep'], 'sweep'),
   }
