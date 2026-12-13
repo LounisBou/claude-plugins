@@ -38,7 +38,8 @@
 //   to resolve component » fails it; a console error about another origin than the point's (a failed
 //   load, a CORS refusal, a script served elsewhere) does not. The links are printed only when every
 //   screen passed, with a phone and a desktop capture of each point. A publication that fails this
-//   check is unpublished, one that replaced an earlier publication of the id too: none stays served.
+//   check is undone (`preview.sh revert`): the id serves again what it served before, or nothing.
+//   While the check runs, the address already serves the build being checked.
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
 //
 // `preview.sh` is the preview plugin's (`ORCHESTRATOR_POC_PREVIEW` names another one), its project
@@ -283,6 +284,20 @@ export interface Published {
   readonly url: string
   readonly commit: string
   readonly points: readonly { readonly point: string; readonly title: string; readonly link: string }[]
+}
+
+/** What `preview.sh revert` prints: the publication the id serves again, or `{}` when it serves none; undefined for anything else. */
+export function parseReverted(text: string): { readonly publication?: Publication } | undefined {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(raw)) return undefined
+  if (raw['commit'] === null) return {}
+  const { commit, url, published_at: at } = raw
+  return isString(commit) && isString(url) && isString(at) ? { publication: { commit, url, at } } : undefined
 }
 
 /** The JSON `preview.sh publish --json` prints. */
@@ -805,12 +820,15 @@ async function publish(args: Args, deps: Deps): Promise<void> {
     return { published, captures }
   }
   const { published, captures } = await check().catch(async (error: unknown) => {
-    // Nothing of a publication that failed its check stays served: preview.sh publish already replaced what the id held.
-    const gone = await deps.preview(['unpublish', '--id', served, '--config', join(variant.checkout, '.claude', 'preview.json')])
-    const line = gone.status === 0
-      ? `${served} unpublished, nothing of it is served: fix it, then poc.sh publish ${id}`
-      : `${served} is still served at ${short(checkoutHead)}, not announced: preview.sh unpublish exited ${gone.status}: ${gone.stderr.trim()}`
-    if (gone.status === 0) changeState(deps.env, project, current => withPublication(current, set.name, id, undefined))
+    // A publication that failed its check does not stay served: the id gets back what it served before, or nothing.
+    const ran = await deps.preview(['revert', '--id', served, '--config', join(variant.checkout, '.claude', 'preview.json')])
+    const reverted = ran.status === 0 ? parseReverted(ran.stdout) : undefined
+    if (reverted !== undefined) changeState(deps.env, project, current => withPublication(current, set.name, id, reverted.publication))
+    const line = reverted === undefined
+      ? `${served}: ${short(checkoutHead)} failed its check and may still be served: preview.sh revert exited ${ran.status}: ${(ran.stderr || ran.stdout).trim()}`
+      : reverted.publication === undefined
+        ? `${served} unpublished, nothing of it is served: fix it, then poc.sh publish ${id}`
+        : `${served}: ${short(checkoutHead)} not published, its check failed; ${short(reverted.publication.commit)} is served again: fix it, then poc.sh publish ${id}`
     if (error instanceof Refused) throw new Refused([...error.reasons, line], error.code)
     deps.io.err(`ERROR: ${line}\n`)
     throw error

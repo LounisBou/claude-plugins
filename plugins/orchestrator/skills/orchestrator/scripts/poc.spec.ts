@@ -54,9 +54,12 @@ interface World {
   readonly logins: unknown[]
   prs: Record<string, unknown[]>
   previewStatus: number
+  /** The commit each preview id serves. */
+  readonly served: Map<string, string>
 }
 
 function world(): World {
+  const previous = new Map<string, string | undefined>()
   const calls: string[][] = []
   const pages: Page[][] = []
   const killed: number[] = []
@@ -67,6 +70,7 @@ function world(): World {
     logins: [],
     prs: {},
     previewStatus: 0,
+    served: new Map(),
     deps: undefined as unknown as Deps,
   }
   const deps: Deps = {
@@ -77,9 +81,17 @@ function world(): World {
     preview: async args => {
       calls.push([...args])
       if (w.previewStatus !== 0) return { status: w.previewStatus, stdout: '', stderr: 'build failed' }
-      if (args[0] !== 'publish') return ok()
       const id = args[2] ?? ''
+      if (args[0] === 'revert') {
+        const before = previous.get(id)
+        if (before === undefined) w.served.delete(id)
+        else w.served.set(id, before)
+        return ok(JSON.stringify(before === undefined ? { id, commit: null } : { id, url: `https://preview.example/?poc=${id}`, commit: before, published_at: NOW.toISOString() }))
+      }
+      if (args[0] !== 'publish') return ok()
       const head = sh(args[4] ?? '', 'rev-parse', 'HEAD')
+      previous.set(id, w.served.get(id))
+      w.served.set(id, head)
       const points = stepsPoints(readFileSync(args[6] ?? '', 'utf8')).map(point => ({ point, title: `title ${point}`, link: `https://preview.example/${point}?demo=${point}` }))
       return ok(JSON.stringify({ id, url: `https://preview.example/?poc=${id}`, commit: head, points: w.points(points) }))
     },
@@ -544,7 +556,7 @@ test('a variant is served under <set>-<variant>: publish, validate, status and c
   assert.match(await cli(w, 'init', '186', '--variants', 'A,186-A', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/186'), /^1\|\|ERROR: a variant is named twice/)
 })
 
-test('a publication that fails its check is unpublished, and the refusal says so', async () => {
+test('a publication that fails its check serves nothing new: an id served by nothing before is removed', async () => {
   const w = world()
   const a = checkout('a')
   await opened(w, a)
@@ -554,13 +566,12 @@ test('a publication that fails its check is unpublished, and the refusal says so
   const withdrawn = async (): Promise<void> => {
     w.calls.length = 0
     assert.equal((await cli(w, 'publish', '185-A')).endsWith(gone), true)
-    assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'unpublish'])
-    assert.deepEqual(w.calls[1], ['unpublish', '--id', '185-A', '--config', config])
+    assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'revert'])
+    assert.deepEqual(w.calls[1], ['revert', '--id', '185-A', '--config', config])
+    assert.equal(w.served.has('185-A'), false)
   }
-  assert.match(await cli(w, 'publish', '185-A'), /^0\|/)
   w.seen = () => ({ text: 0, media: 0 })
   await withdrawn()
-  assert.match(await cli(w, 'status'), /\n185-A: not published; /)
   w.seen = () => ({})
   w.points = () => []
   await withdrawn()
@@ -571,10 +582,34 @@ test('a publication that fails its check is unpublished, and the refusal says so
   w.deps = { ...w.deps, browse: async () => { throw new Error('python3 is gone') } }
   w.calls.length = 0
   await assert.rejects(cli(w, 'publish', '185-A'), /python3 is gone/)
-  assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'unpublish'])
+  assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'revert'])
   w.seen = () => ({ text: 0, media: 0 })
-  w.deps = { ...w.deps, browse, preview: async args => (args[0] === 'unpublish' ? { status: 1, stdout: '', stderr: 'router refused' } : preview(args)) }
-  assert.match(await cli(w, 'publish', '185-A'), /ERROR: 185-A is still served at [0-9a-f]{8}, not announced: preview\.sh unpublish exited 1: router refused\n$/)
+  for (const refused of [{ status: 1, stdout: '', stderr: 'router refused' }, ok('reverted')]) {
+    w.deps = { ...w.deps, browse, preview: async args => (args[0] === 'revert' ? refused : preview(args)) }
+    assert.match(await cli(w, 'publish', '185-A'), /ERROR: 185-A: [0-9a-f]{8} failed its check and may still be served: preview\.sh revert exited [01]: (router refused|reverted)\n$/)
+  }
+})
+
+test('a new head that fails its check leaves the previous publication served, and the state with it', async () => {
+  const w = world()
+  const a = checkout('a')
+  await opened(w, a)
+  writeFileSync(steps('185-A'), '## A-1 bar — /bar\n- see : bar\n')
+  assert.match(await cli(w, 'publish', '185-A'), /^0\|/)
+  const first = stateOf(w).sets[0]?.variants[0]?.published
+  const before = sh(a, 'rev-parse', 'HEAD')
+  const next = commit(a, 'a broken head')
+  w.seen = () => ({ text: 0, media: 0 })
+  const said = await cli(w, 'publish', '185-A')
+  assert.equal(said.endsWith(`ERROR: 185-A: ${next.slice(0, 8)} not published, its check failed; ${before.slice(0, 8)} is served again: fix it, then poc.sh publish 185-A\n`), true, said)
+  assert.equal(w.served.get('185-A'), before)
+  assert.deepEqual(stateOf(w).sets[0]?.variants[0]?.published, first)
+  // Served by something else than this state's publications: what the preview serves again is what status says.
+  w.served.set('185-B', before)
+  sh(a, 'checkout', '-q', '-b', 'b', 'HEAD')
+  writeFileSync(steps('185-B'), '## B-1 bar — /bar\n- see : bar\n')
+  assert.match(await cli(w, 'publish', '185-B'), new RegExp(`${before.slice(0, 8)} is served again`))
+  assert.match(await cli(w, 'status'), new RegExp(`\\n185-B: published ${before.slice(0, 8)} `))
 })
 
 test('another origin\'s failed load, CORS refusal or script fails no screen; an error of the point\'s own origin does', () => {
