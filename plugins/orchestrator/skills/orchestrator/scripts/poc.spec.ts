@@ -603,3 +603,25 @@ test('the browser adapter: widths, console, page errors, the route, the cookie, 
     server.close()
   }
 })
+
+test('the browser adapter registers no service worker: its script is not routed, and would be asked of the public name', { timeout: 180000 }, async t => {
+  const adapter = join(dirname(fileURLToPath(import.meta.url)), 'poc-browse.py')
+  if ((await run(['python3', '-c', 'import playwright'], { stderr: 'pipe' })).status !== 0) return t.skip('no Playwright for python3')
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><body><p>An app with a worker</p><script>
+      navigator.serviceWorker.register('/sw.js').catch(error => console.error(error.message))
+    </script></body>`)
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  try {
+    // A secure origin, where a browser has service workers; the name resolves nowhere, as the gate in front of a real one.
+    const origin = 'https://preview.test'
+    const pages = [{ key: 'worker', url: `${origin}/`, width: 390, height: 800, capture: join(dir, 'worker.png') }]
+    const ran = await run(['python3', adapter], { stderr: 'pipe', env: {}, input: JSON.stringify({ pages, cookie: { name: 'poc', value: '185-A', url: origin }, route: { origin, to: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } }) })
+    if (ran.status === 3) return t.skip(`Chromium cannot start: ${ran.stderr.trim()}`)
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.deepEqual(problemsOf(parseSeen(ran.stdout)[0]!, `${origin}/`), [])
+  } finally {
+    server.close()
+  }
+})
