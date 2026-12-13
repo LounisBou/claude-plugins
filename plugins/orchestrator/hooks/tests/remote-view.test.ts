@@ -743,7 +743,7 @@ test('« open here » reopens a view he closed, and the next tick does not mark 
   // Its ended view still the last one seen: a tick that has not read it gone.
   memory.seen!.set('600', { pid: '600', dest: 'izno', socket: SOCKET, tab: true })
   memory.backoff.set(`izno|${SOCKET}`, { tries: 3, nextAt: NOW + VIEW_RETRY_CAP_MS, opened: VIEW_OPENINGS })
-  expect(await openView(fx.dollar, row(), memory, { now: NOW })).toBe(`opened a view of ${SOCKET} (Orch: far) on izno`)
+  expect(await openView(fx.dollar, row(), memory, { now: NOW })).toBe(`opened a view of ${SOCKET} (Orch: far) on IznoServer`)
   await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 })
   expect([opens(fx.runs).length, parseClosed(fx.files.get(CLOSED))]).toEqual([1, new Map()])
 })

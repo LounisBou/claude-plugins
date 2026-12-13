@@ -687,7 +687,9 @@ export async function openView($: ViewHost, row: ViewHome, memory: ViewsMemory, 
   for (const [pid, seen] of memory.seen ?? []) if (viewKey(seen) === viewKey(view)) memory.seen!.delete(pid)
   const kept: Kept = { closed: new Map(), file: `${root}/${CLOSED_FILE}`, machines, tabsLeft: false }
   await keepClosed($, kept, homeKey(view.machine, view.socket), undefined)
-  return checkAndOpen($, view, memory, shape, tabs, await voiceFiles($, root), kept, options.now ?? Date.now())
+  const said = await checkAndOpen($, view, memory, shape, tabs, await voiceFiles($, root), kept, options.now ?? Date.now())
+  // The log's lines name the ssh destination; what he is shown names the machine.
+  return said.replaceAll(view.dest, view.machine)
 }
 
 // One tick: the machine file, the rows' home servers, the process table, then the plan run. No file
