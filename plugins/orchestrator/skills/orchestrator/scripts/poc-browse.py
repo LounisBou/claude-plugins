@@ -92,7 +92,7 @@ def main():  # pragma: no cover - needs a browser; tested by poc.spec.ts when Pl
         try:
             browser = playwright.chromium.launch()
         except Exception as error:
-            print("chromium cannot start: %s (playwright install chromium)" % error, file=sys.stderr)
+            print("chromium cannot start (playwright install chromium): %s" % error, file=sys.stderr)
             return 3
         for page_request in request["pages"]:
             context = browser.new_context(viewport={"width": page_request["width"], "height": page_request["height"]}, service_workers="block")

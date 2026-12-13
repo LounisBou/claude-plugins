@@ -389,13 +389,23 @@ export function routeOf(link: string, local: string): Route {
   return { origin: new URL(link).origin, to: `http://${local}` }
 }
 
+/**
+ * The one line a failed browser is reported with: its exception's, else the first of its stderr. The
+ * rest of a Playwright trace repeats the request's headers, the session cookie and its user among them.
+ */
+export function failureLine(stderr: string): string {
+  const lines = stderr.split('\n').map(line => line.trimEnd()).filter(line => line !== '')
+  return (lines.findLast(line => /^[\w.]*(?:Error|Exception): /.test(line)) ?? lines[0] ?? '').slice(0, 200)
+}
+
 /** The browser's answer, one fact list per page. */
 export function parseSeen(text: string): Seen[] {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
-    throw new Refused(`the browser printed no JSON: ${text.slice(0, 200)}`)
+    // What it printed instead is not repeated: it can hold a trace, and the request's headers with it.
+    throw new Refused('the browser printed no JSON')
   }
   if (!Array.isArray(raw)) throw new Refused('the browser printed no list')
   return raw.map(item => {
@@ -784,7 +794,7 @@ async function publish(args: Args, deps: Deps): Promise<void> {
     })))
     const route = routeOf(published.url, local)
     const browsed = await deps.browse(pages, { name: 'poc', value: served, url: route.origin }, route, config.login)
-    if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${browsed.stderr.trim()}`)
+    if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${failureLine(browsed.stderr)}`)
     const seen = parseSeen(browsed.stdout)
     for (const page of pages) {
       const found = seen.find(s => s.key === page.key && s.width === page.width)

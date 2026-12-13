@@ -596,6 +596,23 @@ test('another origin\'s failed load, CORS refusal or script fails no screen; an 
   ])
 })
 
+test('a browser that crashes is reported by one line of its error, never by its trace and the headers in it', async () => {
+  const w = world()
+  await opened(w, checkout('a'))
+  const secrets = /jwt_hp|eyJfake|someone@example\.com|cookie:/i
+  const callLog = 'Call log:\n  - → GET http://127.0.0.1:8790/api/me?user=someone@example.com\n  -     - cookie: poc=185-A; jwt_hp=eyJfake.eyJfake\n'
+  const trace = `Error occurred in event listener\nTraceback (most recent call last):\n  File "x.py", line 1, in handle\nplaywright._impl._errors.TargetClosedError: Route.fetch: closed\n${callLog}\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File "y.py", line 2, in main\nplaywright._impl._errors.TargetClosedError: Browser.new_context: "Route.fetch: Target page has been closed\n${callLog}" while running route callback.\n`
+  const crashed = async (ran: Ran): Promise<string> => {
+    w.deps = { ...w.deps, browse: async () => ran }
+    const said = await cli(w, 'publish', '185-A')
+    assert.doesNotMatch(said, secrets)
+    return said.split('\n')[0] ?? ''
+  }
+  assert.equal(await crashed({ status: 1, stdout: '', stderr: trace }), '1||ERROR: the browser could not open the screens (exit 1): playwright._impl._errors.TargetClosedError: Browser.new_context: "Route.fetch: Target page has been closed')
+  assert.equal(await crashed({ status: 1, stdout: '', stderr: `Traceback (most recent call last):\n${callLog}` }), '1||ERROR: the browser could not open the screens (exit 1): Traceback (most recent call last):')
+  assert.equal(await crashed(ok(callLog)), '1||ERROR: the browser printed no JSON')
+})
+
 const PAGES: Record<string, string> = {
   '/point': `<!doctype html><body><script>
     document.body.textContent = 'w'.repeat(Math.round(innerWidth / 10))
