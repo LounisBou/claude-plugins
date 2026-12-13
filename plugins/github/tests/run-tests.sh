@@ -3528,9 +3528,10 @@ lcpull() { printf '%s' '{"number":12,"state":"open","head":{"sha":"'"$1"'","ref"
 lcpull "$LCHEAD"
 printf '%s' '{"id":1}' > "$LC/fix/POST_repos_acme_thing_statuses_$LCHEAD.json"
 lcproject() { printf '%s' "$1" > "$LC/cfg/light-ci/acme-thing.json"; }
-# The runs' logs, which light CI keeps, and their trees stay under the suite's own temporary directory.
+# The environment of every run of this section: its logs, which light CI keeps, and its trees stay under $LC.
 mkdir -p "$LC/tmp"
-lc() { (cd "$LC/co" && env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" TMPDIR="$LC/tmp" python3 "$LIGHT" "$@"); }
+LCENV=(env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" TMPDIR="$LC/tmp")
+lc() { (cd "$LC/co" && "${LCENV[@]}" python3 "$LIGHT" "$@"); }
 lcrun() { lc run --pr 12 --repo acme/thing --session s-1; }
 # The newest tests record of the head: its result, producer and detail.
 lcrecord() { python3 -c 'import glob,json,sys; f=sorted(glob.glob(sys.argv[1] + "/tests.*.json")); d=json.load(open(f[-1])) if f else {}; print(d.get("result"), d.get("producer"), d.get("detail"))' "$LC/cfg/pr-records/acme/thing/$LCHEAD"; }
@@ -3667,7 +3668,7 @@ rm -f "$LC/fix/POST_repos_acme_thing_statuses_$LCHEAD.json"
 check "light_ci run whose status answer is no created status writes nothing, and keeps the run's outcome" "1 1 1 $n" \
   "$(lcrun >/dev/null 2>"$LC/err"; echo "$? $(grep -c 'cannot post the tests record to the forge, nothing recorded: GitHub answered no created status for readiness/tests' "$LC/err") $(grep -c "(tests pass at ${LCHEAD:0:7}: .*; output " "$LC/err") $(lccount)")"
 check "light_ci run whose status post gets no answer in time writes nothing, and keeps the run's outcome" "1 1 1 $n" \
-  "$(cd "$LC/co" && env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" python3 -c '
+  "$(cd "$LC/co" && "${LCENV[@]}" python3 -c '
 import os, socket, sys
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
@@ -3685,7 +3686,7 @@ http._call = call
 sys.exit(light_ci.main(["run", "--pr", "12", "--repo", "acme/thing", "--session", "s-1"]))' "$ROOT/engine" >/dev/null 2>"$LC/err"; echo "$? $(grep -c 'cannot post the tests record to the forge, nothing recorded: GitHub gave no answer within 20 s' "$LC/err") $(grep -c "(tests pass at ${LCHEAD:0:7}: .*; output " "$LC/err") $(lccount)")"
 printf '%s' '{"id":1}' > "$LC/fix/POST_repos_acme_thing_statuses_$LCHEAD.json"
 check "light_ci run posts the tests record's status before its file exists, then writes it" "0 False True readiness/tests success" \
-  "$(cd "$LC/co" && env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" python3 -c '
+  "$(cd "$LC/co" && "${LCENV[@]}" python3 -c '
 import os, sys
 sys.path.insert(0, sys.argv[1])
 import light_ci
@@ -3720,7 +3721,7 @@ rm -f "$log"; rm -rf "$LC/co/tests"
 # A run told to end (the host's timeout, a session closing) takes its worktree and its command with it.
 lcproject '{"command": ["python3", "'"$LC"'/spawn.py", "'"$LC"'/ended.pid"], "timeoutSeconds": 60}'
 n=$(lccount)
-(cd "$LC/co" && exec env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" TMPDIR="$LC/tmp" python3 "$LIGHT" run --pr 12 --repo acme/thing) >/dev/null 2>&1 &
+(cd "$LC/co" && exec "${LCENV[@]}" python3 "$LIGHT" run --pr 12 --repo acme/thing) >/dev/null 2>&1 &
 ended=$!
 for _ in $(seq 100); do [ -s "$LC/ended.pid" ] && break; sleep 0.1; done
 kill -TERM "$ended"; wait "$ended" 2>/dev/null
