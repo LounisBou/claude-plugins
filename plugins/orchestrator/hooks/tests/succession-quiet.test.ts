@@ -459,16 +459,18 @@ test('a closed worker\'s head is judged by its own pull request: another reposit
   expect(await held(prFile('OPEN', 'c'.repeat(40)))).toBe(false)
 })
 
+// Whether the successor starts with the gate's record alone, no verdict on any row. The fake lists files only: here
+// the records' directories too.
+async function recorded(at: string, session: string = SELF): Promise<boolean> {
+  const record = { v: 1, repo: 'acme/app', pr: 7, head: GONE.head, kind: 'review', result: 'pass', producer: 'orchestrator', detail: 'clean', session, at }
+  const w = world({ agents: [], files: { ...MARKED(), [`${CONFIG}/pr-records/acme/app/${GONE.head}/review.json`]: JSON.stringify(record) } })
+  const list = w.dollar.fs.list
+  const under = (dir: string) => [...w.files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1).split('/')[0]!)
+  const fs = { ...w.dollar.fs, list: async (dir: string) => dir.startsWith(`${CONFIG}/pr-records`) ? [...new Set(under(dir))].map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(dir) }
+  return (await call({ ...w.dollar, fs } as World)).ran
+}
+
 test('a closed delivery ends on a review the gate recorded at its head, its row refused, or on a head moved since the file\'s last reading', async () => {
-  // The gate's record alone, no verdict on any row. The fake lists files only: here the records' directories too.
-  const recorded = async (at: string) => {
-    const record = { v: 1, repo: 'acme/app', pr: 7, head: GONE.head, kind: 'review', result: 'pass', producer: 'orchestrator', detail: 'clean', session: SELF, at }
-    const w = world({ agents: [], files: { ...MARKED(), [`${CONFIG}/pr-records/acme/app/${GONE.head}/review.json`]: JSON.stringify(record) } })
-    const list = w.dollar.fs.list
-    const under = (dir: string) => [...w.files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1).split('/')[0]!)
-    const fs = { ...w.dollar.fs, list: async (dir: string) => dir.startsWith(`${CONFIG}/pr-records`) ? [...new Set(under(dir))].map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : list(dir) }
-    return (await call({ ...w.dollar, fs } as World)).ran
-  }
   expect(await recorded('2026-11-30T17:05:00Z')).toBe(true)
   // A record older than the delivery is an earlier reading's.
   expect(await recorded('2026-11-30T16:00:00Z')).toBe(false)
@@ -485,6 +487,32 @@ test('a closed delivery ends on a review the gate recorded at its head, its row 
     } },
   } as unknown as World
   expect((await call(dollar)).ran).toBe(true)
+})
+
+// A review session records its verdict before the turn that delivers it ends: the record is older than the delivery.
+test('a closed session\'s own review record at its head ends the hold, whatever its instant', async () => {
+  expect(await recorded('2026-11-30T16:59:00Z', GONE.session)).toBe(true)
+  expect(await recorded('2026-11-30T16:59:00Z', 's-earlier-round')).toBe(false)
+})
+
+// A rotation puts its successor's name on the row; the sessions whose cost the row counted stay listed.
+test('a closed row judges the delivery of a session it lists, though a rotation renamed its agent', async () => {
+  const held = async (sessions: string[], closed = '2026-11-30T18:00:00Z') => !(await call(world({ agents: [], rows: [{ id: 45, state: 'closed', label: 'a row', agent: 'Agent: fresh', sessions, closed }], files: { ...MARKED(), ...prFile('OPEN', GONE.head) } }).dollar)).ran
+  expect(await held([GONE.session, 's-fresh'])).toBe(false)
+  expect(await held(['s-fresh'])).toBe(true)
+  // Closed before the delivery, the row judges nothing of it.
+  expect(await held([GONE.session], '2026-11-30T16:59:59Z')).toBe(true)
+})
+
+// A failed refresh keeps the instant and the pull requests of the last good reading.
+test('a file whose last refresh failed is judged on the reading it keeps, one never read holds', async () => {
+  const held = async (files: Record<string, string>) => !(await call(world({ agents: [], files: { ...MARKED(), ...files } }).dollar)).ran
+  const failed = (file: Record<string, string>, mark: object = {}) => ({ [`${DATA}/prs.json`]: JSON.stringify({ ...JSON.parse(file[`${DATA}/prs.json`]!), error: 'posix_spawn \'gh\'', ...mark }) })
+  expect(await held(failed(prFile('MERGED', GONE.head)))).toBe(false)
+  expect(await held(failed(prFile('OPEN', 'c'.repeat(40))))).toBe(false)
+  expect(await held(failed(prFile('OPEN', GONE.head)))).toBe(true)
+  // Never read whole.
+  expect(await held(failed(prFile('MERGED', GONE.head), { at: null, prs: [] }))).toBe(true)
 })
 
 test('a refusal on a worker that no longer exists says so and what ends it, never a message nor a verdict written by hand', async () => {

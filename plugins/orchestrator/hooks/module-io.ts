@@ -60,10 +60,10 @@ export async function moduleDir($: Host<'env'> & Partial<Host<'fs'>>): Promise<s
 }
 
 /*
- * Where the log's and the store's children start: their paths are absolute, and the session's directory, the host's
- * default, may be removed under it, which no child then starts in.
+ * Where a child that reads no directory starts (the log's, the store's, the forge call): the session's directory, the
+ * host's default, may be removed under it, which no child then starts in.
  */
-const CHILD_CWD = '/'
+export const CHILD_CWD = '/'
 
 /** One line appended to the module's log, under moduleDir, stamped with `half`. Never throws, never blocks its caller. */
 export async function logLine($: Host<'plugin' | 'env' | 'process'> & Partial<Host<'fs'>>, half: string, message: string): Promise<void> {
