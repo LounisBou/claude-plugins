@@ -2918,6 +2918,70 @@ test('sweep: a git the deadline killed writes no reason on the checkout’s line
   assert.ok(!readFileSync(ledgerPath(join(dir, 'root')), 'utf8').includes('cannot read'))
 })
 
+/** Every reading of the sweep's clock costs `ms` once `from` says so: a walk of hundreds of thousands of files. */
+function slowClock(w: World, ms: number, from: () => boolean = () => true): void {
+  w.deps = { ...w.deps, now: () => (from() ? (w.clock += ms) : w.clock) }
+}
+
+const filled = (at: string): void => {
+  mkdirSync(at, { recursive: true })
+  for (let n = 0; n < 200; n++) writeFileSync(join(at, `f${n}`), 'x')
+}
+
+test('sweep: a walk that outlasts the deadline is cut inside it: the scratchpad stays, and a sweep with the time takes it', async () => {
+  const w = sweepWorld()
+  const big = padOf('big')
+  filled(join(big, 'scratchpad'))
+  const clock = w.deps.now
+  slowClock(w, 1_000)
+  const cut = await bare(w, 'sweep', '--deadline', '60')
+  assert.ok(existsSync(big), cut.out + cut.err)
+  assert.ok(cut.err.includes('deadline of 60s spent'), cut.err)
+  assert.deepEqual(sweptAt(), [`scratchpads ${big}`, `1 scratchpads ${big}`])
+  w.deps = { ...w.deps, now: clock }
+  await bare(w, 'sweep', '--deadline', '60')
+  assert.ok(!existsSync(big))
+})
+
+test('sweep: a checkout whose walk the deadline cuts stays, with no reason written on its line', async () => {
+  const src = pushed('proj')
+  const w = world()
+  const done = await clone(w, src, 'done', 'feat/done')
+  appendFileSync(join(done, '.git', 'info', 'exclude'), 'cache/\n')
+  filled(join(done, 'cache'))
+  registry(w, [], new Set())
+  w.cwds = lsofOf('/elsewhere')
+  w.clock += 2 * HOUR
+  let read = false
+  const real = w.deps.run
+  w.deps = { ...w.deps, run: async (argv, options) => {
+    if (argv[2] === done) read = true
+    return real(argv, options)
+  } }
+  slowClock(w, 1_000, () => read)
+  const r = await bare(w, 'sweep', '--deadline', '100')
+  assert.ok(existsSync(done), r.out + r.err)
+  assert.ok(r.err.includes('deadline of 100s spent'), r.err)
+  assert.ok(!r.err.includes('workspace: ledger: ') && !r.out.includes('kept '), r.out + r.err)
+  assert.ok(!readFileSync(ledgerPath(join(dir, 'root')), 'utf8').includes('cannot read'))
+})
+
+test('sweep: a trash entry whose removal the deadline cuts is not walked first: only what `rm` leaves is made writable', async () => {
+  const w = world()
+  const entry = join(dir, 'root', '.trash', 'big')
+  mkdirSync(entry, { recursive: true })
+  writeFileSync(join(entry, 'f'), 'x')
+  chmodSync(join(entry, 'f'), 0o400)
+  const real = w.deps.run
+  w.deps = { ...w.deps, run: async (argv, options) => {
+    if (argv[0] !== 'rm') return real(argv, options)
+    w.clock += 20_000
+    return { status: null, stdout: '', stderr: '' }
+  } }
+  await ws(w, 'sweep', '--deadline', '10')
+  assert.equal(statSync(join(entry, 'f')).mode & 0o777, 0o400)
+})
+
 // --- the worktrees git registers, wherever they stand --------------------------------------------
 
 /** A repository at `<dir>/src/<name>` whose origin reads as a GitHub address the bare repository stands for. */

@@ -114,7 +114,7 @@ import { readText, update, writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, prWantedPath, repoOfOrigin, withWanted, type FilePr, type PrFile } from '../../../hooks/pr-file-format.ts'
 import type { FactsRun } from '../../../hooks/relay.ts'
 import { inPullHead, PIN_PR_FILE, unpushedOf } from '../../../hooks/unpushed.ts'
-import { AGENT_IMAGE, configDirs, devArea, IDLE_MS, isDependency, liveScratch, readRepoConfig, SCRATCH_HELD_MS, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched, WORKTREE_IDLE_MS } from './lib/leftovers.ts'
+import { AGENT_IMAGE, configDirs, devArea, IDLE_MS, isDependency, liveScratch, readRepoConfig, SCRATCH_HELD_MS, SCRATCH_IDLE_MS, stores, TRIAL_IDLE_MS, TRIAL_SANDBOX, trialArea, untouched, walk, WORKTREE_IDLE_MS } from './lib/leftovers.ts'
 import { isEntry, openLog, processIo, run, type Io, type Ran, type Run } from './lib/process.ts'
 import {
   adoptEntry, callerOf, changeEntry, closeEntry, endOf, GRACE_MS, lastTurnIn, liveSessions, makerOf, pidAlive, putEntry, readLedger, RESAY_MS, resumeWindowMs,
@@ -160,11 +160,16 @@ interface Context {
   readonly journal?: (what: string) => boolean
   /** Aborted at a sweep's deadline: every command a sweep runs is cancelled then. */
   readonly signal?: AbortSignal
+  /** Whether a sweep's deadline has passed, read by the synchronous passes no signal cuts. */
+  readonly spent?: () => boolean
   cwds?: readonly string[] | null
   opens?: readonly string[] | null
   liveNames?: ReadonlySet<string> | null
   sessions?: readonly LiveSession[] | null
 }
+
+/** Whether the sweep's deadline cut what was being read: the signal alone is late after a synchronous pass, which lets no timer run. */
+const cutShort = (ctx: Context): boolean => ctx.signal?.aborted === true || ctx.spent?.() === true
 
 function say(ctx: Context, text: string): void {
   ctx.deps.io.err(`workspace: ${text}\n`)
@@ -412,14 +417,17 @@ export async function refusal(ctx: Context, real: string, pushable = false): Pro
   return liveHold(ctx, real)
 }
 
+/** What a walk the sweep's deadline cut reads as: it keeps the checkout and says nothing of it. */
+const CUT = "the sweep's deadline cut its reading"
+
 /**
  * Why a repository inside the checkout at `real` holds it, or ''. One git never lists (ignored, or
  * bare) goes with the tree: a bare one stays whatever it holds, another unless it is clean, pushed, without
  * a stash and without a worktree. One whose own settings name a filter is not read: a status would run it.
  */
 async function innerWork(ctx: Context, real: string): Promise<string> {
-  const repos = untouched(real, Number.POSITIVE_INFINITY)
-  if (repos === null) return 'the tree cannot be read'
+  const repos = untouched(real, Number.POSITIVE_INFINITY, ctx.spent)
+  if (repos === null) return cutShort(ctx) ? CUT : 'the tree cannot be read'
   for (const repo of repos) {
     if (repo === real) continue
     const held = `a repository inside holds work: ${repo}`
@@ -1386,7 +1394,7 @@ interface Sweep {
 }
 
 function spent(s: Sweep): boolean {
-  return s.deadline !== undefined && Math.floor((s.ctx.deps.now() - s.t0) / 1000) >= s.deadline
+  return s.ctx.spent?.() === true
 }
 
 function sayDeadline(s: Sweep): void {
@@ -1538,7 +1546,7 @@ async function sweepOne(s: Sweep, d: string): Promise<void> {
   // left alone 48 h.
   const since = ctx.deps.now() - IDLE_MS
   const waits = basename(dirname(real)) === '.claude' ? 'a settings source' : entry.adopted === true ? 'adopted, made by no create or pin' : ''
-  if (waits !== '' && !(born <= since && untouched(real, since) !== null)) {
+  if (waits !== '' && !(born <= since && untouched(real, since, ctx.spent) !== null)) {
     if (await mergedIdle(s, real, entry, born)) return sweepOwned(s, real)
     return keep(ctx, real, `${waits}: kept until untouched 48 h`)
   }
@@ -1591,7 +1599,7 @@ async function mergedIdle(s: Sweep, real: string, entry: WorkspaceEntry, born: n
   if (entry.kept !== undefined || namedLive(ctx, entry.agent)) return false
   const spoke = lastTurnIn(ctx.deps.env, encode(real), born)
   if (spoke !== undefined && ctx.deps.now() - spoke < resumeWindowMs(ctx.deps.env)) return false
-  if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS) === null) return false
+  if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS, ctx.spent) === null) return false
   const verdict = await decide(s, real)
   return verdict.delete && verdict.reason.endsWith('MERGED')
 }
@@ -1652,7 +1660,7 @@ const HOLDS_WORK = /^(the tree is dirty|commits on no remote branch|a stash is h
 async function sweepIdle(s: Sweep, real: string, entry: WorkspaceEntry): Promise<boolean> {
   const ctx = s.ctx
   const since = ctx.deps.now() - IDLE_MS
-  if (!(Date.parse(entry.created) <= since) || untouched(real, since) === null) return false
+  if (!(Date.parse(entry.created) <= since) || untouched(real, since, ctx.spent) === null) return false
   const reason = await refusal(ctx, real)
   if (reason !== '') {
     // A killed git reads as held work too (a repository inside, a pin's head): nobody is told of it.
@@ -1814,7 +1822,7 @@ async function sweepWorktree(s: Sweep, repo: string, real: string, w: Registered
   const status = await gitRead(ctx, real, ['status', '--porcelain'])
   if (status.status !== 0) return keep(ctx, real, `git cannot read the worktree: ${status.stderr.split('\n')[0] ?? ''}`)
   if (status.stdout !== '') return keep(ctx, real, 'the tree is dirty')
-  if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS) === null) return keep(ctx, real, 'something was written in it within 6 h')
+  if (untouched(real, ctx.deps.now() - WORKTREE_IDLE_MS, ctx.spent) === null) return cutShort(ctx) ? undefined : keep(ctx, real, 'something was written in it within 6 h')
   const stash = await stashNames(ctx, real, w.branch)
   if (stash !== false) return keep(ctx, real, stash === undefined ? 'git cannot read the stash' : 'a stash names its branch')
   const held = (await innerWork(ctx, real)) || (await openHold(ctx, real))
@@ -1910,7 +1918,7 @@ function trialUnits(s: Sweep): Unit[] {
 async function sweepTrial(s: Sweep, dir: string): Promise<void> {
   const ctx = s.ctx
   if (isSymlink(dir) || !isDir(dir)) return
-  const repos = untouched(dir, ctx.deps.now() - TRIAL_IDLE_MS)
+  const repos = untouched(dir, ctx.deps.now() - TRIAL_IDLE_MS, ctx.spent)
   if (repos === null) return
   // A process with a file open in it, or its working directory, keeps it; a table that cannot be read keeps it too.
   const held = repos.length > 0 ? `it holds a git repository: ${repos[0]}` : await openHold(ctx, realOf(dir))
@@ -1995,15 +2003,26 @@ async function sweepScratch(s: Sweep, dir: string): Promise<boolean | 'progress'
   const idle = ctx.deps.now() - SCRATCH_IDLE_MS
   const earlier = s.dry ? undefined : readProgress(s, dir)
   // What an earlier stop found clean holds while nothing was written since that stop began.
-  const repos = untouched(dir, earlier === undefined ? idle : Math.min(idle, earlier.began))
-  if (repos === null) {
+  // One walk tells both ages: a second one over hundreds of thousands of files takes the deadline alone.
+  const walked = walk(dir, earlier === undefined ? idle : Math.min(idle, earlier.began), ctx.spent)
+  if (walked === null) {
+    // A walk the deadline cut says nothing of the scratchpad: what was read stays, and the next sweep takes it again.
+    if (cutShort(ctx)) {
+      sayDeadline(s)
+      return false
+    }
     if (earlier !== undefined) dropProgress(s)
     return true
   }
   const held = await openHold(ctx, realOf(dir))
-  const own = repos.filter(r => !isDependency(relative(dir, r))).sort()
+  // An `lsof` the deadline killed says nothing either.
+  if (cutShort(ctx)) {
+    sayDeadline(s)
+    return false
+  }
+  const own = walked.repos.filter(r => !isDependency(relative(dir, r))).sort()
   const clean = new Set(earlier?.done ?? [])
-  const expired = own.length > 0 && untouched(dir, ctx.deps.now() - SCRATCH_HELD_MS) !== null
+  const expired = own.length > 0 && walked.newest <= ctx.deps.now() - SCRATCH_HELD_MS
   let reason = held
   if (reason === '' && own.length > 0 && !expired) {
     const file = join(s.state, REPOS_FILE)
@@ -2104,8 +2123,8 @@ async function sweepDocker(s: Sweep): Promise<boolean> {
 async function sweepEnded(s: Sweep, real: string, entry: WorkspaceEntry, over: string): Promise<void> {
   const ctx = s.ctx
   const stays = (reason: string): void => {
-    // A git the deadline killed says nothing of the checkout: the next sweep reads it again.
-    if (ctx.signal?.aborted === true) return
+    // A git or a walk the deadline cut says nothing of the checkout: the next sweep reads it again.
+    if (ctx.signal?.aborted === true || reason === CUT) return
     const now = ctx.deps.now()
     const at = iso(now)
     const owners = `(orchestrator ${entry.orchestrator ?? 'unknown'}, worker ${entry.agent ?? 'none'})`
@@ -2201,13 +2220,14 @@ function sweepEmptyDirs(s: Sweep): boolean {
   return true
 }
 
-/** Makes every entry under `path` writable by its owner, so a removal can take it. */
-function ownerWritable(path: string): void {
+/** Makes every entry under `path` writable by its owner, so a removal can take it; no further once `stop` says so. */
+function ownerWritable(path: string, stop: () => boolean): void {
+  if (stop()) return
   try {
     const info = lstatSync(path)
     if (info.isSymbolicLink()) return
     chmodSync(path, info.mode | 0o200)
-    if (info.isDirectory()) for (const n of readdirSync(path)) ownerWritable(join(path, n))
+    if (info.isDirectory()) for (const n of readdirSync(path)) ownerWritable(join(path, n), stop)
   } catch {
     // What cannot be made writable is said by the removal that follows.
   }
@@ -2234,8 +2254,12 @@ async function sweepTrash(s: Sweep): Promise<boolean> {
         continue
       }
       if (ctx.journal?.(t) === false) continue
-      ownerWritable(t)
       await emptyEntry(ctx, t)
+      // Only what `rm` leaves is made writable: a chmod of every entry of a large one outlasts the deadline.
+      if (present(t) && !cutShort(ctx)) {
+        ownerWritable(t, () => cutShort(ctx))
+        await emptyEntry(ctx, t)
+      }
       if (present(t)) keep(ctx, t, 'it could not be removed')
       else out(ctx, `deleted ${t}`)
     }
@@ -2285,7 +2309,8 @@ export async function sweep(ctx: Context, argv: readonly string[]): Promise<void
       return false
     }
   }
-  const sctx: Context = { ...ctx, journal, ...(signal === undefined ? {} : { signal }) }
+  const spentNow = deadline === undefined ? undefined : (): boolean => Math.floor((ctx.deps.now() - t0) / 1000) >= deadline
+  const sctx: Context = { ...ctx, journal, ...(signal === undefined ? {} : { signal }), ...(spentNow === undefined ? {} : { spent: spentNow }) }
   const s: Sweep = { ctx: sctx, state, dry, deadline, t0, file: parsePrFile(readText(prFilePath(state)) ?? ''), wanted: new Set(), prs: new Map(), ledger: new Map(readLedger(ctx.root).map(e => [e.path, e])) }
   // `sweep.at`, two lines: `<when this sweep began> <what it is on, or finished>`, which the module
   // logs, then `<tries> <pass> <item>`, the cursor of the long passes, which the next sweep takes up.
