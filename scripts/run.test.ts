@@ -1,5 +1,6 @@
 // The scripts' `run` functions against real temporary repositories: the file and git paths
 // the pure functions of scripts.test.ts do not reach.
+import '../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'

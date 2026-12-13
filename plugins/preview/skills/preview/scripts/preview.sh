@@ -4,6 +4,10 @@
 #   preview.sh publish --id <id> --checkout <abs path> [--steps <abs path>] [--title <text>] [--config <path>] --json
 #       builds the checkout with the project's build command and serves it at the project's address; stdout, one
 #       JSON object: {"id", "url": "<base>/?poc=<id>", "commit": "<HEAD's sha>", "points": [{"point", "title", "link"}]}
+#   preview.sh follow --id <id> --checkout <abs path> --branch <name> [--steps <abs path>] [--title <text>] [--config <path>]
+#       one look at origin's branch, for a timer: when its head moved since the last look, resets the checkout to it,
+#       runs build.install (cut after 30 minutes) and publishes (a head that does not build is not built again);
+#       else prints nothing
 #   preview.sh steps --id <id> --steps <abs path> [--config <path>]   the entry's steps replaced in the catalogue, no build
 #   preview.sh revert --id <id> [--config <path>]                     the last publication of the id undone, once: the
 #       build and entry it replaced served again (stdout {"id", "url", "commit", "published_at"}), or the id removed
@@ -14,6 +18,9 @@
 #   preview.sh provision | destroy [--config <path>]                  the Access application, the tunnel, the DNS record
 #   preview.sh link --checkout <abs path> --port <n> [--config <path>] | unlink --port <n> --config <path> | links --config <path>
 #       a quick tunnel of its own to the checkout's Vite server, for a change still being made
+#
+# One publication at a time per home: publish, follow, steps, revert, unpublish and up wait for one under way, and
+# fail after 10 minutes.
 #
 # The configuration is <checkout>/.claude/preview.json, or --config; its keys are in the plugin's README. The state
 # (builds, catalogue, router configuration, logs, tunnel token) lives under <config dir>/preview/<host>/, or PREVIEW_HOME.

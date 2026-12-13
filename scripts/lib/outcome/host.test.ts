@@ -1,5 +1,6 @@
 // The real adapters, with a stand-in for the host's binary: the arguments each arm and judge
 // gets, the answers read back, the process group ended at a stop, the deck's sessions metered.
+import '../../../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

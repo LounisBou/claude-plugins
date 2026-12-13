@@ -1,5 +1,6 @@
 // A context for the tests: a state directory of its own, a pinned clock, captured streams and a
 // stand-in for every command the coordinator runs.
+import '../../../core/test-tmp.ts'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

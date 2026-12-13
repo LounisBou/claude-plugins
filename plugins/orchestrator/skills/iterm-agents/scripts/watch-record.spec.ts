@@ -1,6 +1,7 @@
 // What an auditor's spawn records of its watch (iterm_agent.py, `remember_watch`), read by the
 // module's auditor-watch.ts: the whole spawn run with the terminal stubbed under it, the record
 // read on the tty the auditor's host runs on.
+import '../../../core/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'

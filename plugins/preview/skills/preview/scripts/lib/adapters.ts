@@ -35,6 +35,37 @@ function child(argv: readonly string[], cwd: string, env: Readonly<Record<string
   }
 }
 
+const STOPS = ['SIGTERM', 'SIGINT'] as const
+
+async function run(argv: readonly string[], cwd: string, env: Readonly<Record<string, string>>, log: string, seconds?: number): Promise<number> {
+  return await new Promise(resolve => {
+    // A group of its own under a deadline: what the command started is cut with it
+    const started = child(argv, cwd, env, log, seconds !== undefined)
+    let cut = false
+    const stop = (): void => {
+      try {
+        if (started.pid !== undefined) process.kill(-started.pid, 'SIGKILL')
+      } catch {
+        // Already gone
+      }
+    }
+    const timer = seconds === undefined ? undefined : setTimeout(() => ((cut = true), stop()), seconds * 1000)
+    // That group no longer hears what stops this process (launchctl bootout, Ctrl-C): passed on
+    const stopped = (signal: NodeJS.Signals): void => {
+      stop()
+      process.kill(process.pid, signal)
+    }
+    if (seconds !== undefined) for (const signal of STOPS) process.once(signal, stopped)
+    const end = (code: number): void => {
+      clearTimeout(timer)
+      for (const signal of STOPS) process.off(signal, stopped)
+      resolve(code)
+    }
+    started.on('error', () => end(127))
+    started.on('close', code => end(cut ? 124 : (code ?? 1)))
+  })
+}
+
 function cloudflare(config: Config, home: Home): CloudflareDeps {
   const account = (config.access.account ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '_')
   const token = (): string => secret(`${account}_CLOUDFLARE_API_TOKEN`)
@@ -83,13 +114,9 @@ export function processDeps(): Deps {
     web: join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web'),
     out: line => process.stdout.write(`${line}\n`),
     err: line => process.stderr.write(`${line}\n`),
-    run: async (argv, cwd, env, log) =>
-      await new Promise(resolve => {
-        const run = child(argv, cwd, env, log, false)
-        run.on('error', () => resolve(127))
-        run.on('close', code => resolve(code ?? 1))
-      }),
-    git: (checkout, args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8' }).trim(),
+    run,
+    // A deadline: a follower stuck on the network would never look again
+    git: (checkout, args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8', timeout: 600_000 }).trim(),
     start: async (argv, log, env = {}, cwd = process.cwd()) => {
       const run = child(argv, cwd, env, log, true)
       run.unref()
