@@ -36,9 +36,9 @@
 //   environment variables it names): a page that lands elsewhere than the point's path (the sign-in
 //   screen), a blank page, a console error `console_ignore` does not match, a page error or « Failed
 //   to resolve component » fails it; a console error about another origin than the point's (a failed
-//   load, a CORS refusal, a script served elsewhere) does not, and the links are printed only when every screen passed, with
-//   a phone and a desktop capture of each point. A publication that fails this check is unpublished
-//   (also one that replaced an earlier publication of the id): nothing of it stays served.
+//   load, a CORS refusal, a script served elsewhere) does not. The links are printed only when every
+//   screen passed, with a phone and a desktop capture of each point. A publication that fails this
+//   check is unpublished, one that replaced an earlier publication of the id too: none stays served.
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
 //
 // `preview.sh` is the preview plugin's (`ORCHESTRATOR_POC_PREVIEW` names another one), its project
@@ -724,11 +724,11 @@ async function stackHeads(set: PocSet, state: PocState, deps: Deps): Promise<{ n
 
 /** The state with what the open set's variant has served: a publication, or nothing. */
 function withPublication(state: PocState, set: string, id: string, publication: Publication | undefined): PocState {
-  const served = (variant: Variant): Variant => {
+  const changed = (variant: Variant): Variant => {
     const { published: _before, ...bare } = variant
     return publication === undefined ? bare : { ...bare, published: publication }
   }
-  return { ...state, sets: state.sets.map(s => s.name !== set || s.closed_at !== undefined ? s : { ...s, variants: s.variants.map(v => v.id === id ? served(v) : v) }) }
+  return { ...state, sets: state.sets.map(s => s.name !== set || s.closed_at !== undefined ? s : { ...s, variants: s.variants.map(v => v.id === id ? changed(v) : v) }) }
 }
 
 async function publish(args: Args, deps: Deps): Promise<void> {
