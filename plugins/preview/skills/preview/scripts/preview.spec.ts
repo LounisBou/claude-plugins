@@ -1,6 +1,6 @@
 // preview.sh's commands on a fake build, a fake router and a fake Cloudflare: what they print, write and start.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import type { ApiAnswer, CloudflareDeps } from './lib/cloudflare.ts'
 import { parseConfig } from './lib/config.ts'
 import { parseSteps, pointsOf } from './lib/steps.ts'
+import { processDeps } from './lib/adapters.ts'
 import { envValue, main, type Deps } from './preview.ts'
 
 const WEB = join(import.meta.dirname, '..', 'web')
@@ -25,11 +26,12 @@ interface World {
   readonly config: string
   readonly out: string[]
   readonly err: string[]
-  readonly runs: { argv: readonly string[]; env: Readonly<Record<string, string>> }[]
+  readonly runs: { argv: readonly string[]; env: Readonly<Record<string, string>>; seconds: number | undefined }[]
   readonly started: string[]
   readonly killed: number[]
   readonly processes: Map<number, string>
   buildCode: number
+  installCode: number
   reloadCode: number
   listening: boolean
   /** The followed branch's head on origin, and the branch the checkout is on. */
@@ -59,7 +61,7 @@ function world(): World {
   writeFileSync(config, JSON.stringify(CONFIG))
   writeFileSync(join(checkout, '.env.development'), 'VITE_API_BASE_URI=https://api.example.local/\n')
   writeFileSync(join(root, 'steps.md'), STEPS)
-  return { root, checkout, home: join(root, 'home'), config, out: [], err: [], runs: [], started: [], killed: [], processes: new Map(), buildCode: 0, reloadCode: 0, listening: false, head: SHA, branch: 'feat/x' }
+  return { root, checkout, home: join(root, 'home'), config, out: [], err: [], runs: [], started: [], killed: [], processes: new Map(), buildCode: 0, installCode: 0, reloadCode: 0, listening: false, head: SHA, branch: 'feat/x' }
 }
 
 function depsOf(w: World): Deps {
@@ -69,10 +71,10 @@ function depsOf(w: World): Deps {
     web: WEB,
     out: line => w.out.push(line),
     err: line => w.err.push(line),
-    run: async (argv, _cwd, env, log) => {
-      w.runs.push({ argv, env })
+    run: async (argv, _cwd, env, log, seconds) => {
+      w.runs.push({ argv, env, seconds })
       if (argv[0] === 'caddy') return w.reloadCode
-      if (argv[0] === 'fake-install') return 0
+      if (argv[0] === 'fake-install') return w.installCode
       const out = argv.find(word => word.startsWith('--out='))?.slice(6) ?? ''
       writeFileSync(log, 'building\n')
       if (w.buildCode !== 0) return w.buildCode
@@ -315,6 +317,40 @@ describe('publish, steps, unpublish, list', () => {
     assert.equal(await run(w, 'publish', '--id', '185-C', '--checkout', w.checkout, '--json'), 0, w.err.join('\n'))
   })
 
+  it('steps, unpublish and up wait their turn: behind a holder that stays they are refused and write nothing', async () => {
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--steps', join(w.root, 'steps.md'), '--json')
+    writeFileSync(join(w.root, 'fewer.md'), STEPS.split('## A-14')[0] ?? '')
+    writeFileSync(join(w.home, 'run', 'publication.pid'), '7')
+    w.processes.set(7, 'node preview.ts publish')
+    const written = (): string[] => ['catalog.json', 'Caddyfile'].map(name => readFileSync(join(w.home, 'run', name), 'utf8'))
+    const before = written()
+    const started = w.started.length
+    w.runs.length = 0
+    for (const argv of [['steps', '--id', '185-A', '--steps', join(w.root, 'fewer.md')], ['unpublish', '--id', '185-A'], ['up']]) {
+      assert.equal(await run(w, ...argv, '--config', w.config), 1, argv[0])
+      assert.match(w.err.at(-1) ?? '', /another publication still holds/, argv[0])
+    }
+    assert.deepEqual(written(), before)
+    assert.ok(existsSync(join(w.home, 'site', '185-A')))
+    assert.deepEqual(w.runs, [])
+    assert.equal(w.started.length, started)
+  })
+
+  it('steps reads its file once it is its turn, not before the wait', async () => {
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    const file = join(w.root, 'validated.md')
+    writeFileSync(file, STEPS)
+    writeFileSync(join(w.home, 'run', 'publication.pid'), '7')
+    w.processes.set(7, 'node preview.ts publish')
+    // A point is validated while this call waits, then the holder ends
+    const sleep = async (): Promise<void> => {
+      writeFileSync(file, STEPS.split('## A-14')[0] ?? '')
+      w.processes.delete(7)
+    }
+    assert.equal(await main(['steps', '--id', '185-A', '--steps', file, '--config', w.config], { ...depsOf(w), sleep }), 0, w.err.join('\n'))
+    assert.deepEqual(catalog(w)[0]?.steps.map(point => point.title), ["A-11 Fiche d'un dispositif"])
+  })
+
   it('a catalogue entry whose api is no single http(s) address is refused', async () => {
     await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
     const entries = catalog(w)
@@ -402,6 +438,81 @@ describe('follow', () => {
     w.buildCode = 0
     assert.equal(await look(), 0, w.err.join('\n'))
     assert.equal(catalog(w)[0]?.commit, w.head)
+  })
+
+  const look = async (): Promise<number> => await run(w, 'follow', '--id', 'x', '--checkout', w.checkout, '--branch', 'feat/x')
+  const installing = (): void => writeFileSync(w.config, JSON.stringify({ ...CONFIG, build: { ...CONFIG.build, install: ['fake-install'] } }))
+
+  it('leaves the checkout alone while another look runs', async () => {
+    mkdirSync(join(w.home, 'run'), { recursive: true })
+    writeFileSync(join(w.home, 'run', 'follow-x.pid'), '7')
+    w.processes.set(7, 'node preview.ts follow')
+    assert.equal(await look(), 0, w.err.join('\n'))
+    assert.deepEqual([w.runs, w.out], [[], []])
+    assert.equal(readFileSync(join(w.home, 'run', 'follow-x.pid'), 'utf8'), '7')
+  })
+
+  it('gives the install 30 minutes, and tries a failed one again at the next look', async () => {
+    installing()
+    // Under the node .nvmrc pins, the runner is wrapped: the deadline must pass through
+    writeFileSync(join(w.checkout, '.nvmrc'), 'v1.2.3\n')
+    mkdirSync(join(w.root, '.nvm', 'versions', 'node', 'v1.2.3', 'bin'), { recursive: true })
+    const env = { PREVIEW_HOME: w.home, HOME: w.root }
+    w.installCode = 124
+    assert.equal(await runWith(w, env, 'follow', '--id', 'x', '--checkout', w.checkout, '--branch', 'feat/x'), 1)
+    assert.match(w.err.at(-1) ?? '', /the install failed \(exit 124\)/)
+    assert.deepEqual(w.runs.map(entry => [entry.argv[0], entry.seconds]), [['fake-install', 1800]])
+    assert.equal(existsSync(join(w.home, 'run', 'x.sha')), false)
+    w.installCode = 0
+    assert.equal(await look(), 0, w.err.join('\n'))
+    assert.equal(catalog(w)[0]?.commit, SHA)
+  })
+
+  it('publishes an unpublished id again at its next look', async () => {
+    assert.equal(await look(), 0, w.err.join('\n'))
+    assert.equal(await run(w, 'unpublish', '--id', 'x', '--config', w.config), 0, w.err.join('\n'))
+    assert.deepEqual(catalog(w), [])
+    assert.equal(await look(), 0, w.err.join('\n'))
+    assert.equal(catalog(w)[0]?.commit, SHA)
+  })
+})
+
+// The real runner, on real processes: a fake one cannot show a deadline
+describe('a command under a deadline', () => {
+  let dir: string
+  beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'preview-run-'))))
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  // A command whose own child would hang for long, its pid written to `grandchild`
+  const HUNG = ['bash', '-c', 'sleep 30 & echo $! > grandchild; wait']
+  const until = async (done: () => boolean): Promise<boolean> => {
+    for (let at = 0; at < 100 && !done(); at++) await new Promise(resolve => setTimeout(resolve, 50))
+    return done()
+  }
+  const alive = (): boolean => {
+    try {
+      return process.kill(Number(readFileSync(join(dir, 'grandchild'), 'utf8')), 0)
+    } catch {
+      return false
+    }
+  }
+
+  it('is cut past it with what it started, and answers 124', async () => {
+    const begun = Date.now()
+    assert.equal(await processDeps().run(HUNG, dir, {}, join(dir, 'log'), 1), 124)
+    assert.ok(Date.now() - begun < 10_000, 'it ran to its end')
+    assert.ok(await until(() => !alive()), 'its child survived')
+  })
+
+  it('is cut with what it started when this process is told to stop', async () => {
+    const script = `const { processDeps } = await import(${JSON.stringify(join(import.meta.dirname, 'lib', 'adapters.ts'))})
+await processDeps().run(${JSON.stringify(HUNG)}, ${JSON.stringify(dir)}, {}, ${JSON.stringify(join(dir, 'log'))}, 60)`
+    const follower = spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', script], { stdio: 'ignore' })
+    const ended = new Promise(resolve => follower.on('close', (_code, signal) => resolve(signal)))
+    assert.ok(await until(() => existsSync(join(dir, 'grandchild')) && readFileSync(join(dir, 'grandchild'), 'utf8').endsWith('\n')))
+    follower.kill('SIGTERM')
+    assert.equal(await ended, 'SIGTERM')
+    assert.ok(await until(() => !alive()), 'the command survived its follower')
   })
 })
 

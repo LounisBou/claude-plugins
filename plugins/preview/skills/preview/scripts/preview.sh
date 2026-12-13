@@ -6,7 +6,8 @@
 #       JSON object: {"id", "url": "<base>/?poc=<id>", "commit": "<HEAD's sha>", "points": [{"point", "title", "link"}]}
 #   preview.sh follow --id <id> --checkout <abs path> --branch <name> [--steps <abs path>] [--title <text>] [--config <path>]
 #       one look at origin's branch, for a timer: when its head moved since the last look, resets the checkout to it,
-#       runs build.install and publishes (a head that does not build is not built again); else prints nothing
+#       runs build.install (cut after 30 minutes) and publishes (a head that does not build is not built again);
+#       else prints nothing
 #   preview.sh steps --id <id> --steps <abs path> [--config <path>]   the entry's steps replaced in the catalogue, no build
 #   preview.sh unpublish --id <id> [--config <path>]                  the entry and its build removed (exit 0 when absent)
 #   preview.sh list --json [--config <path>]                          [{"id", "url", "commit", "published_at"}]

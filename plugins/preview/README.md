@@ -58,7 +58,8 @@ example, for a Vite project:
   assets are served under) and `{base_url}` are replaced. The build must leave an `index.html` in
   `{out}`; one that points its API at `{base_url}` has its requests relayed.
 - `build.install` (optional): a command `follow` runs in the checkout before the build when the branch
-  moved, for the dependencies the new head adds (`["yarn", "install", "--frozen-lockfile"]`).
+  moved, for the dependencies the new head adds (`["yarn", "install", "--frozen-lockfile"]`). One that
+  fails, or is cut after 30 minutes, is tried again at the next look.
 - `api_relay`: where a request that is no file of the build goes: the value of the variable `from`
   in the checkout's `.env.local`, `.env.development` or `.env`, else the address `to`; either is an
   `http(s)://` address of scheme, host and port only (`https://api.example.com:8443`, no path), the
@@ -75,7 +76,7 @@ else it prints nothing. A head that does not build is not built again: the entry
 until the next head (delete `run/<id>.sha` in the home to try again). The `node` the checkout's `.nvmrc`
 pins is used where nvm holds it. **The checkout belongs to the follower**: `git reset --hard` throws its
 local work away, untracked files aside (its `.claude/preview.json` can be one). Stop the follower before
-`unpublish`ing its id, or the next head publishes it again.
+`unpublish`ing its id, or its next look publishes it again.
 
 On macOS a LaunchAgent does the looking,
 `~/Library/LaunchAgents/<label>.plist`, loaded with `launchctl bootstrap gui/$(id -u) <plist>` and stopped

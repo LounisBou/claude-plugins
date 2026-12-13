@@ -27,8 +27,8 @@ export interface Deps {
   readonly web: string
   readonly out: (line: string) => void
   readonly err: (line: string) => void
-  /** Runs `argv` in `cwd` without a shell, its output appended to `log`; its exit code. */
-  readonly run: (argv: readonly string[], cwd: string, env: Readonly<Record<string, string>>, log: string) => Promise<number>
+  /** Runs `argv` in `cwd` without a shell, its output appended to `log`; its exit code, 124 when cut after `seconds`. */
+  readonly run: (argv: readonly string[], cwd: string, env: Readonly<Record<string, string>>, log: string, seconds?: number) => Promise<number>
   /** Git's answer in `checkout`. */
   readonly git: (checkout: string, args: readonly string[]) => string
   /** Starts a long-lived process detached from this one, its output in `log`; its pid, or an error when it died at once. */
@@ -176,6 +176,8 @@ function claim(deps: Deps, home: Home, name: string): boolean {
 const release = (home: Home, name: string): void => rmSync(join(home.run, `${name}.pid`), { force: true })
 
 const WAIT_SECONDS = 600
+/** A hung install would end the following: launchd starts no second look while one runs. */
+const INSTALL_SECONDS = 1800
 
 /*
  * One publication at a time per home: two together build at once, take the router being started for another
@@ -332,7 +334,7 @@ function pinned(deps: Deps, checkout: string): Deps {
   const bin = join(deps.env['HOME'] ?? homedir(), '.nvm', 'versions', 'node', version.replace(/^v?/, 'v'), 'bin')
   if (!existsSync(bin)) return deps
   const PATH = `${bin}${delimiter}${deps.env['PATH'] ?? ''}`
-  return { ...deps, run: (argv, cwd, env, log) => deps.run(argv, cwd, { PATH, ...env }, log) }
+  return { ...deps, run: (argv, cwd, env, log, seconds) => deps.run(argv, cwd, { PATH, ...env }, log, seconds) }
 }
 
 /*
@@ -365,7 +367,7 @@ async function follow(deps: Deps, flags: Flags): Promise<void> {
     if (install !== undefined) {
       const log = join(home.run, `${id}.install.log`)
       writeAtomic(log, '', 0o644)
-      const code = await own.run(install, checkout, {}, log)
+      const code = await own.run(install, checkout, {}, log, INSTALL_SECONDS)
       if (code !== 0) throw new PreviewError(`the install failed (exit ${code}), see ${log}`)
     }
     const { branch: _, ...publication } = flags
@@ -388,10 +390,12 @@ async function follow(deps: Deps, flags: Flags): Promise<void> {
 async function steps(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'steps', 'config'])
   const id = identifier(flags)
-  const points = parseSteps(readStepsFile(absolute(flags, 'steps')))
+  const path = absolute(flags, 'steps')
   const { home } = resolve(deps, flags)
   // After a publication under way, which would write over these steps those it was given
   await alone(deps, home, async () => {
+    // Read once it is its turn: waiters are served in no order, and an older read would bring a validated point back
+    const points = parseSteps(readStepsFile(path))
     if (!readCatalog(home).some(entry => entry.id === id)) throw new PreviewError(`no entry ${id}`)
     changeCatalog(home, current => current.map(entry => (entry.id === id ? { ...entry, steps: points } : entry)))
   })
@@ -407,6 +411,8 @@ async function unpublish(deps: Deps, flags: Flags): Promise<void> {
       await apply(deps, config, home)
     }
     rmSync(join(home.sites, id), { recursive: true, force: true })
+    // The follower's memory of the head: kept, a follower would not publish this id before its branch moves
+    rmSync(join(home.run, `${id}.sha`), { force: true })
   })
 }
 
