@@ -10,7 +10,7 @@ import {
   PROVEN_FILE,
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
-  syncViews, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
+  syncViews, openView, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
   attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS, PROOF_WINDOW_MS, unproven, forProof,
   CLOSED_FILE, parseClosed, startRead, withClosed,
 } from '../remote-view.ts'
@@ -733,6 +733,19 @@ test('a closed view is opened again once its server ends and a new one starts, a
   gone.world.servers.clear()
   await syncViews(gone.dollar, [row()], kept, { now: NOW + 30000 + LIST_EVERY_MS })
   expect(parseClosed(gone.files.get(CLOSED))).toEqual(new Map())
+})
+
+// The operator, 2026-12-13 (to-do 278): a view marked closed was reopened by view-reopen.sh alone.
+test('« open here » reopens a view he closed, and the next tick does not mark it closed again', async () => {
+  const fx = fake({ opensShow: true, live: [localTab], versions: started(1000) })
+  const memory = newViewsMemory()
+  fx.files.set(CLOSED, withClosed(undefined, `iznoserver|${SOCKET}`, '1000')!)
+  // Its ended view still the last one seen: a tick that has not read it gone.
+  memory.seen!.set('600', { pid: '600', dest: 'izno', socket: SOCKET, tab: true })
+  memory.backoff.set(`izno|${SOCKET}`, { tries: 3, nextAt: NOW + VIEW_RETRY_CAP_MS, opened: VIEW_OPENINGS })
+  expect(await openView(fx.dollar, row(), memory, { now: NOW })).toBe(`opened a view of ${SOCKET} (Orch: far) on izno`)
+  await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 })
+  expect([opens(fx.runs).length, parseClosed(fx.files.get(CLOSED))]).toEqual([1, new Map()])
 })
 
 test('the closed file keeps each close with its start, and refuses what is not one', () => {

@@ -54,7 +54,7 @@ import {
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
-import { newViewsMemory, syncViews } from './remote-view.ts'
+import { newViewsMemory, openView, syncViews, type ViewHome } from './remote-view.ts'
 import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
 import { deckOf, deckText, deckIsNews, DECK_FILE, DECK_VERSION, type Deck, type DeckUsage } from './deck.ts'
 import { newBook, settle, ingest, rewind, forget, usageOf, appendedArgv, consumedOf, COST_RULE, type Price, type Prices, type UsageBook } from './usage.ts'
@@ -319,6 +319,7 @@ const WORDS = {
   nobodyWorks: 'Nobody works — waiting on:',
   notDelivered: 'not delivered',
   clearNotDelivered: 'clear « not delivered »',
+  openHere: 'open here',
   delivering: 'being delivered',
   sentAgain: 'sent again to',
 } as const
@@ -1500,6 +1501,7 @@ async function startRow($: Held): Promise<void> {
 type SessionsRead = {
   blocks: PaneRow[]; fleet: Map<string, string>; owners: Map<string, string>; none: string; prose: { head: string; text: string }[]
   asked: Asked[]; pending: number; failed: { entry: RoundEntry; reason: string }[]; delivering: Asked[]; still: Map<string, string[]>; folds: Map<string, Fold>
+  away: Map<string, ViewHome>
 }
 
 // The pane as the module remembers it: what it was opened to list, and its clock, started by
@@ -1609,6 +1611,18 @@ function paneTick($: Host<'env' | 'fs' | 'ui'>, pane: PaneMemory): void {
 function drawFresh($: Host<'ui'>, pane: PaneMemory): void {
   pane.movedAt = undefined
   $.ui.invalidate('ui.render')
+}
+
+// « open here »: the view of a remote orchestrator opened on this Mac, what came of it said, the pane drawn again. The
+// press does not wait for it: a check over ssh and an opening take longer than a handler may.
+function openHere($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'ui'>, pane: PaneMemory, row: ViewHome): void {
+  void openView($, row, views)
+    .catch((err: unknown) => `the view of ${row.name} could not be opened: ${messageOf(err)}`)
+    .then(async said => {
+      await $.ui.toast(said)
+      drawFresh($, pane)
+    })
+    .catch((err: unknown) => logLine($, 'views', messageOf(err)))
 }
 
 // The round directory's mtime, or null when it cannot be read (never written, or gone).
@@ -3047,6 +3061,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       let still = new Map<string, string[]>()
       // Each orchestrator's workers, folded under its block (agents-fold.ts), by the block's key.
       let folds = new Map<string, Fold>()
+      // The remote orchestrators with a home server and no view the last tick saw, by their block's key: « open here ».
+      let away = new Map<string, ViewHome>()
       const coordinator = pane.opened?.role === 'coordinator'
       const counts = await waitingCounts($)
       const framed = (content: unknown, isWindow = false) => {
@@ -3082,7 +3098,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // with no closure to run for its clicks until it ends, so the click that follows a wheel would be lost (host 2.1.336,
       // 2026-12-09); the pane's clock reads. A reading older than the clock leaves is no screen's.
       if (coordinator && isMove && pane.reading && started - pane.reading.at < 2 * PANE_REFRESH_MS) {
-        ({ blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds } = pane.reading.read)
+        ({ blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds, away } = pane.reading.read)
       } else if (coordinator) {
         const store = await readStore($)
         const local = store.rows
@@ -3106,6 +3122,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           if (fold !== null) folds.set(key, fold)
           return [key, fleetText(read)] as const
         })))
+        const viewed = new Set([...views.seen?.values() ?? []].map(view => view.socket))
+        away = new Map(supervised.flatMap(([key, row]) => {
+          const far = row.role === 'orchestrator' ? remote.find(one => remoteKey(one.name) === key) : undefined
+          return far?.home !== undefined && !viewed.has(far.home) ? [[key, far] as const] : []
+        }))
         // Every session's, the workers' among them.
         prose = proseNotices(Object.values(merged))
         const repo = await (ownRepo.read ??= repoRead($))
@@ -3132,7 +3153,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           .map(entry => ({ entry: askedAsEntry(entry), reason: entry.delivery!.reason ?? 'no answer' }))
         // A replica's answer on its way to its owner's machine, until the owner acknowledges it.
         delivering = localAsked.filter(entry => entry.origin !== undefined && (entry.delivery?.state === 'pending' || entry.delivery?.state === 'sent'))
-        if (!asking) pane.reading = { at: await clockNow($), read: { blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds } }
+        if (!asking) pane.reading = { at: await clockNow($), read: { blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds, away } }
       } else if (pane.opened?.role === 'orchestrator') {
         // Bounded like every side read: an agent list that cannot be read in
         // time draws as none, never a held render.
@@ -3252,10 +3273,13 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const unattendedWidth = width - 2 - UNATTENDED_LABEL_COLUMN
         const waits = still.get(row.key)
         const fold = folds.get(row.key)
-        const workers = fold ? foldDrawn(el, row.key, fold, () => drawFresh($, pane)) : null
+        const far = away.get(row.key)
+        const openButton = far ? el.Button({ key: `open:${row.key}`, label: WORDS.openHere, variant: 'primary', onPress: () => openHere($, pane, far) }) : null
+        const workers = fold ? foldDrawn(el, row.key, fold, () => drawFresh($, pane), openButton) : null
+        // « open here » shares the workers' button's row, the first of their fold, which ends the block; with no worker it is that row.
+        const last = workers ?? (openButton ? { node: el.Box({ paddingLeft: 2, children: [openButton] }), rows: 1, head: undefined } : null)
         return {
-          // The workers' button is the first row of their fold, which ends the block.
-          ...(workers && fold ? { isOpen: fold.open, stop: { keys: [`workers:${row.key}`], fromEnd: workers.rows, node: workers.head } } : {}),
+          ...(last ? { isOpen: fold?.open ?? false, stop: { keys: [...(openButton ? [`open:${row.key}`] : []), ...(fold ? [`workers:${row.key}`] : [])], fromEnd: last.rows, node: last.head ?? last.node } } : {}),
           node: el.Box({
             flexDirection: 'column',
             ...(i > 0 ? { marginTop: 1 } : {}),
@@ -3265,11 +3289,11 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
               ...(row.blocked !== null ? [labelled(WORDS.blocks, rich(row.blocked))] : []),
               ...(waits ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: [stillBox(waits, rich)] })] : []),
               ...(row.unattended !== null ? [el.Box({ paddingLeft: 2, flexDirection: 'column', children: row.unattended.map(said => unattendedRow(said, 2, rich)) })] : []),
-              ...(workers ? [workers.node] : []),
+              ...(last ? [last.node] : []),
             ],
           }),
           rows: (i > 0 ? 1 : 0)
-            + (width > 0 ? workers?.rows ?? 0 : 0)
+            + (width > 0 ? last?.rows ?? 0 : 0)
             + rowsOf(`● ${row.name} · ${head}${row.fill === '' ? '' : ` · ${row.fill}`}${row.age !== null ? ` · ${row.age}` : ''}`, width)
             + (row.status !== null ? rowsOf(row.status, textWidth) : 0)
             + (row.blocked !== null ? rowsOf(takesRows(row.blocked), textWidth) : 0)

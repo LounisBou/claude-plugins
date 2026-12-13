@@ -663,6 +663,33 @@ async function sayOnce($: ViewHost, memory: ViewsMemory, line: string): Promise<
   await logLine($, 'views', line)
 }
 
+function refusedLine(view: Wanted, versions: string | undefined, words: string): string {
+  return `no view of ${view.socket} (${view.name}) is opened on ${view.dest}: ${versions}, and that client cannot attach to it (${words}) until that server starts again`
+}
+
+/*
+ * The operator's « open here » (supervision.ts): one remote orchestrator's view opened at his press. His
+ * close of it and its retry bound are forgotten, its ended view too, so that the next tick does not read
+ * it closed again; then the tick's own check and opening. Answers the sentence to show him. `socketShape`
+ * is a bench's own (ViewsOptions).
+ */
+export async function openView($: ViewHost, row: ViewHome, memory: ViewsMemory, options: Pick<ViewsOptions, 'now' | 'socketShape'> = {}): Promise<string> {
+  const shape = options.socketShape ?? HOME_SHAPE
+  const root = await stateDir($)
+  const file = `${root}/${MACHINES_FILE}`
+  const machines = parseMachines(await $.fs.read(file).then(String, () => ''))
+  const view = typeof machines === 'string' ? undefined : wantedViews([row], machines, shape).wanted[0]
+  if (typeof machines === 'string' || !view) return `the machine ${row.machine} of ${row.name} is not in ${file}: no view of it is opened`
+  const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+  if (!ps || ps.exitCode !== 0) return 'the process table could not be read: no view is opened'
+  const tabs = await tabsOf($, `${root}/views`, machines, String(ps.stdout ?? ''))
+  memory.backoff.delete(viewKey(view))
+  for (const [pid, seen] of memory.seen ?? []) if (viewKey(seen) === viewKey(view)) memory.seen!.delete(pid)
+  const kept: Kept = { closed: new Map(), file: `${root}/${CLOSED_FILE}`, machines, tabsLeft: false }
+  await keepClosed($, kept, homeKey(view.machine, view.socket), undefined)
+  return checkAndOpen($, view, memory, shape, tabs, await voiceFiles($, root), kept, options.now ?? Date.now())
+}
+
 // One tick: the machine file, the rows' home servers, the process table, then the plan run. No file
 // or a refused one opens and closes nothing; a process table that cannot be read neither. Two ticks
 // that overlap, in one module or two, open one view: each opening holds its view's lock and reads
@@ -715,7 +742,7 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     if (plan.reuse.includes(view) || !endsAtOnce(memory.backoff, viewKey(view))) continue
     const { versions, refused } = memory.backoff.get(viewKey(view)) ?? {}
     if (refused !== undefined) {
-      await sayOnce($, memory, `no view of ${view.socket} (${view.name}) is opened on ${view.dest}: ${versions}, and that client cannot attach to it (${refused}) until that server starts again`)
+      await sayOnce($, memory, refusedLine(view, versions, refused))
       continue
     }
     await sayOnce($, memory, `the view of ${view.socket} (${view.name}) on ${view.dest} ended as soon as it opened, ${VIEW_OPENINGS} times${versions ? `: ${versions}, and a client of one cannot attach to the other until that server starts again` : ''}: it is opened no more`)
@@ -833,30 +860,37 @@ async function listHomes($: ViewHost, machines: Machines, memory: ViewsMemory, n
 // reach is said, and tried again after its bound. Under the view's lock, so that another session's
 // module opens none at the same time, the process table is read again first: a view another one
 // opened meanwhile is kept, not doubled.
-async function checkAndOpen($: ViewHost, view: Wanted, memory: ViewsMemory, shape: RegExp, tabs: Tabs, voice: Voice | undefined, kept: Kept, now: number): Promise<void> {
+async function checkAndOpen($: ViewHost, view: Wanted, memory: ViewsMemory, shape: RegExp, tabs: Tabs, voice: Voice | undefined, kept: Kept, now: number): Promise<string> {
   const dir = tabs.dir
   const path = `${dir}/${view.machine}-${view.socket}.sh`
   if (!PATH_SHAPE.test(path)) throw new Error(`the launch file's path ${path} cannot be handed to iTerm2`)
   const made = await $.process.run(['mkdir', '-p', dir], { timeoutMs: PS_TIMEOUT_MS })
   if (made.exitCode !== 0) throw new Error(`${dir} could not be made`)
   let taken = false
+  let said = `the view of ${view.socket} (${view.name}) on ${view.dest} is already open`
   await withLockOver(storeIo($), path, async () => {
     taken = true
     const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
     if (!ps || ps.exitCode !== 0) throw new Error('the process table could not be read again')
     const table = String(ps.stdout ?? '')
     if (liveViews(table, shape, tabs).some(live => viewKey(live) === viewKey(view))) return
-    await openChecked($, path, view, localHomeTtys(table), memory, voice, kept, now)
+    said = await openChecked($, path, view, localHomeTtys(table), memory, voice, kept, now)
   }, { tries: 0, staleMs: LOCK_STALE_MS }).catch((err: unknown) => {
     if (taken) throw err
   })
-  if (!taken) await logLine($, 'views', `the view of ${view.socket} on ${view.dest} is being opened by another session`)
+  if (!taken) {
+    said = `the view of ${view.socket} on ${view.dest} is being opened by another session`
+    await logLine($, 'views', said)
+  }
+  return said
 }
 
 // A server whose view the operator closed is checked once per LIST_EVERY_MS and opens none while it is
 // the server he closed it on; one that ended, or another started under its socket, forgets his close.
-async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: readonly string[], memory: ViewsMemory, voice: Voice | undefined, kept: Kept, now: number): Promise<void> {
+async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: readonly string[], memory: ViewsMemory, voice: Voice | undefined, kept: Kept, now: number): Promise<string> {
   let view = wanted
+  const once = async (line: string): Promise<string> => { await sayOnce($, memory, line); return line }
+  const say = async (line: string): Promise<string> => { await logLine($, 'views', line); return line }
   const key = homeKey(view.machine, view.socket)
   const ended = `the home server ${view.socket} of ${view.name} runs no more on ${view.dest}: no view is opened`
   const closedLine = `the view of ${view.socket} (${view.name}) on ${view.dest} is not opened again: its tab was closed while this server runs (view-reopen.sh ${view.machine} ${view.socket} reopens it)`
@@ -864,29 +898,24 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
   if (checked?.exitCode === 1) {
     memory.homes.delete(key)
     if (kept.closed.has(key)) await keepClosed($, kept, key, undefined)
-    await sayOnce($, memory, ended)
-    return
+    return once(ended)
   }
   if (checked?.exitCode !== 0) {
-    await logLine($, 'views', `${view.dest} could not be reached for ${view.socket} (${checked ? `exit ${checked.exitCode}` : 'no answer'}): tried again later`)
-    return
+    return say(`${view.dest} could not be reached for ${view.socket} (${checked ? `exit ${checked.exitCode}` : 'no answer'}): tried again later`)
   }
   memory.said.delete(ended)
   const closedOn = kept.closed.get(key)
   if (closedOn !== undefined && closedOn === startRead(String(checked.stdout ?? ''))) {
     memory.backoff.set(viewKey(view), { tries: 0, nextAt: now + LIST_EVERY_MS })
-    await sayOnce($, memory, closedLine)
-    return
+    return once(closedLine)
   }
   memory.said.delete(closedLine)
   if (closedOn !== undefined) await keepClosed($, kept, key, undefined)
   if (forProof(String(checked.stdout ?? ''))) {
-    await sayOnce($, memory, `the home server ${view.socket} of ${view.name} on ${view.dest} was launched for a proof: no view of it is opened`)
-    return
+    return once(`the home server ${view.socket} of ${view.name} on ${view.dest} was launched for a proof: no view of it is opened`)
   }
   if (unproven(String(checked.stdout ?? ''))) {
-    await sayOnce($, memory, `the home server ${view.socket} of ${view.name} on ${view.dest} has not yet shown its tab there: no view is opened yet`)
-    return
+    return once(`the home server ${view.socket} of ${view.name} on ${view.dest} has not yet shown its tab there: no view is opened yet`)
   }
   // A home no row names, found by its machine's listing, is known by its socket: its tab and its lines
   // take the name of its window 0, the orchestrator's (seen 2026-12-01: « a view of orch-84a7bd60 (orch-84a7bd60) »).
@@ -901,13 +930,13 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
   if (versions !== undefined) {
     const probed = await $.process.run(attachTryArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
     if (!probed || probed.exitCode === 255) {
-      await logLine($, 'views', `${view.dest} could not be reached to try the attach to ${view.socket} (${probed ? 'exit 255' : 'no answer'}): tried again later`)
-      return
+      return say(`${view.dest} could not be reached to try the attach to ${view.socket} (${probed ? 'exit 255' : 'no answer'}): tried again later`)
     }
     if (probed.exitCode !== 0) {
       const words = `${String(probed.stdout ?? '')}\n${String(probed.stderr ?? '')}`.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '' && !line.startsWith('Connection to '))
-      refusedAttach(memory.backoff, viewKey(view), versions, (words.at(-1) ?? `exit ${probed.exitCode}`).slice(0, 200))
-      return
+      const said = (words.at(-1) ?? `exit ${probed.exitCode}`).slice(0, 200)
+      refusedAttach(memory.backoff, viewKey(view), versions, said)
+      return refusedLine(view, versions, said)
     }
   }
   await writeAtomic($, path, launchScript(view.dest, view.socket, view.name, voice))
@@ -916,7 +945,7 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
   const osascript = (await $.env.get('ORCHESTRATOR_OSASCRIPT')) || 'osascript'
   const opened = await $.process.run([osascript, '-e', openScript(path, homeTtys)], { timeoutMs: OPEN_TIMEOUT_MS }).catch(() => null)
   if (opened?.exitCode === 0) openedOnce(memory.backoff, viewKey(view), versions)
-  await logLine($, 'views', opened?.exitCode === 0
+  return say(opened?.exitCode === 0
     ? `opened a view of ${view.socket} (${view.name}) on ${view.dest}`
     : `iTerm2 did not open the view of ${view.socket} on ${view.dest}${opened?.stderr ? `: ${String(opened.stderr).trim().slice(0, 200)}` : ''}`)
 }
