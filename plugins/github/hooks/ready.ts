@@ -646,10 +646,12 @@ export function missingItems(gate: Gate, files: RecordFile[], sha?: string, excu
 /**
  * The light lane of core's readiness contract: with no check plan, a pull request whose diff changes at most LIGHT_LINES
  * lines outside its tests owes no review and no E2E, its automatic tests alone. None where the repository has no CI, or the
- * size is unread.
+ * size is unread. A stacked head no workflow starts on keeps it: its CI reads NONE only once idle, and no time passed may
+ * change what it owes.
  */
-export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci'>): Excused {
-  if (planned || typeof gate.changed !== 'number' || gate.changed > LIGHT_LINES || gate.ci.result === NO_CI) return {}
+export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci' | 'stacked'>): Excused {
+  const noCi = gate.ci.result === NO_CI && !(gate.stacked === true && gate.ci.unstarted === true)
+  if (planned || typeof gate.changed !== 'number' || gate.changed > LIGHT_LINES || noCi) return {}
   const why = 'light lane: ' + gate.changed + ' changed lines outside tests, at most ' + LIGHT_LINES + ', and no check plan'
   return { review: why, e2e: why }
 }
