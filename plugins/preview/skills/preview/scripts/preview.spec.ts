@@ -370,6 +370,45 @@ describe('publish, steps, unpublish, list', () => {
     assert.equal(w.started.length, started)
   })
 
+  it('revert waits its turn: started with a publication it runs after it, and the catalogue keeps both', async () => {
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    w.processes.set(process.pid, 'node preview.ts publish')
+    const deps = depsOf(w)
+    const events: string[] = []
+    const tick = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 5))
+    const slow: Deps = {
+      ...deps,
+      sleep: tick,
+      out: line => events.push(`answer ${(JSON.parse(line) as { id: string }).id}`),
+      run: async (argv, cwd, env, log) => {
+        if (argv[0] === 'fake-build') {
+          events.push('build starts')
+          await tick()
+          await tick()
+          events.push('build ends')
+        }
+        return await deps.run(argv, cwd, env, log)
+      },
+    }
+    const publication = main(['publish', '--id', '185-B', '--checkout', w.checkout, '--json'], slow)
+    const reversal = main(['revert', '--id', '185-A', '--config', w.config], slow)
+    assert.deepEqual(await Promise.all([publication, reversal]), [0, 0], w.err.join('\n'))
+    assert.deepEqual(events, ['build starts', 'build ends', 'answer 185-B', 'answer 185-A'])
+    assert.deepEqual(catalog(w).map(entry => entry.id).sort(), ['185-A', '185-B'])
+    assert.match(readFileSync(join(w.home, 'run', 'Caddyfile'), 'utf8'), /poc=185-B/)
+
+    // Behind a holder that stays it is refused, and the publication it would undo stays
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    writeFileSync(join(w.home, 'run', 'publication.pid'), '7')
+    w.processes.set(7, 'node preview.ts publish')
+    const before = readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8')
+    assert.equal(await run(w, 'revert', '--id', '185-A', '--config', w.config), 1)
+    assert.match(w.err.at(-1) ?? '', /another publication still holds/)
+    assert.equal(readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8'), before)
+    assert.ok(existsSync(join(w.home, 'site', '.185-A.previous')))
+  })
+
   it('steps reads its file once it is its turn, not before the wait', async () => {
     await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
     const file = join(w.root, 'validated.md')
