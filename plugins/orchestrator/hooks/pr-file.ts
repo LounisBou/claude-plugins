@@ -14,7 +14,7 @@ import { ledgerLines, prKey } from '../core/pr-ledger.ts'
 import { withLockOver } from '../core/store-io.ts'
 import { RECORDS_DIR } from '../core/orchestration.ts'
 import { messageOf, type Host } from './host.ts'
-import { dataDir, logLine, storeIo, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, dataDir, logLine, storeIo, writeAtomic } from './module-io.ts'
 import {
   ENDED_KEPT_MS, filePrOf, isFresh, parsePrFile, prFilePath, prLogPath, prWantedPath, PR_FILE_VERSION, wantedRepos, type FilePr, type PrFile,
 } from './pr-file-format.ts'
@@ -302,7 +302,7 @@ async function refreshUnder($: Held, state: string, before: PrFile | undefined, 
     // the file cannot be written after it, and a file that cannot be written now makes no call.
     await writeAtomic($, prFilePath(state), `${JSON.stringify(before === undefined ? { v: PR_FILE_VERSION, ...kept, tried: at } : { ...before, tried: at })}\n`)
     const started = Date.now()
-    const ran = await $.process.run(prQueryArgv(tracked), { timeoutMs: PR_FILE_CALL_MS }).catch((err: unknown) => {
+    const ran = await $.process.run(prQueryArgv(tracked), { timeoutMs: PR_FILE_CALL_MS, cwd: CHILD_CWD }).catch((err: unknown) => {
       failure = messageOf(err)
       return null
     })

@@ -307,6 +307,19 @@ test('a GitHub origin names its repository in every form; the file answers for a
   expect(prsOfRepo({ ...file, at: null }, 'acme/app', NOW)).toBe(undefined)
 })
 
+test('the forge call starts at the root: a session whose directory was removed reads the file all the same', async () => {
+  const { dollar, file } = world()
+  const run = dollar.process.run
+  // The host's default is the session's directory, where no child starts once it is removed.
+  dollar.process.run = async (argv, init) => {
+    if (argv[0] === 'gh' && init?.cwd !== '/') throw new Error('ENOENT: no such file or directory, posix_spawn \'gh\'')
+    return run(argv, init)
+  }
+  await refreshPrFile(dollar, NOW)
+  expect(file()?.error).toBe(undefined)
+  expect(file()?.at).toBe('2026-11-17T16:00:00Z')
+})
+
 test('a file that cannot be written after the call still holds its try: a reader within the interval makes no second call', async () => {
   const { dollar, calls, file } = world()
   const run = dollar.process.run

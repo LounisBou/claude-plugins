@@ -8,11 +8,12 @@
 // judged too by a review verdict the gate recorded there since (core's pr-record.ts), its row written
 // or not: a row takes only a verdict on a head another session posted one on. So the refusal ends
 // with a verdict, a message or the agent's close; the delivery of a session closed on it ends with a
-// verdict, with its agent's row closed since, or with its head Ready or standing open no longer
-// (closed-delivery.ts). An agent still in the turn that will deliver is not read: only that turn's
-// last text says it delivers, and until then the host's record says `busy`, as for any work. It stops
-// no turn: the gate's reminder goes on, and the hard limit stays the host's. A state
-// that is there and cannot be read holds nothing, said in the log: a succession is never held on it.
+// verdict, with a review record of its own at its head, whenever written, with a row of its agent or
+// listing it closed since, or with its head Ready or standing open no longer (closed-delivery.ts). An
+// agent still in the turn that will deliver is not read: only that turn's last text says it delivers,
+// and until then the host's record says `busy`, as for any work. It stops no turn: the gate's
+// reminder goes on, and the hard limit stays the host's. A state that is there and cannot be read
+// holds nothing, said in the log: a succession is never held on it.
 // Nor does a delivery whose launch script or brief is unread or gone: it may be a review session's.
 import { chainAgents, answerDelivery, parseWaitRecord, readNoted, REFERENCED, selfOf, storeOf, waitKey, type Unread } from './supervision.ts'
 import { closedDeliveries, standsOpen } from './closed-delivery.ts'
@@ -53,16 +54,17 @@ export const isQuietRefusal = (deny: string): boolean => deny.startsWith(REFUSED
 
 /**
  * A delivery waiting: whose, since when (ms), the head it reviewed when it is a review session's, or the one delivered
- * when its session is closed (`gone`).
+ * when its session is closed (`gone`, that session).
  */
-type Delivery = { agent: string; since: number; head?: string | undefined; gone?: boolean }
+type Delivery = { agent: string; since: number; head?: string | undefined; gone?: string }
 
 // One commit named twice, in full or short.
 const sameCommit = (a: string, b: string): boolean => a !== '' && (a.startsWith(b) || b.startsWith(a))
 
 /**
  * Whether a record's text judges the delivery at its instant or after, to the second the record stamps: a dated verdict,
- * or, for a session closed on it, its agent's row closed (a delivery with no pull request takes no verdict).
+ * or, for a session closed on it, a row closed that names its agent or lists the session, a rotation having renamed it
+ * (a delivery with no pull request takes no verdict).
  */
 export function judgedSince(text: string, { agent, since, head, gone }: Delivery): boolean {
   const second = since - (since % 1000)
@@ -74,7 +76,8 @@ export function judgedSince(text: string, { agent, since, head, gone }: Delivery
       return false
     }
     if (row === undefined || isLedgerMarked(row)) return false
-    if (gone && row['state'] === 'closed' && Date.parse(String(row['closed'])) >= second && isAgent(row['agent'], agent)) return true
+    if (gone !== undefined && row['state'] === 'closed' && Date.parse(String(row['closed'])) >= second
+      && (isAgent(row['agent'], agent) || (Array.isArray(row['sessions']) && row['sessions'].includes(gone)))) return true
     const verdict = fieldsOf(fieldsOf(row['review'])?.['verdict'])
     const at = verdict?.['at']
     if (typeof at !== 'string' || !(Date.parse(at) >= second)) return false
@@ -83,8 +86,9 @@ export function judgedSince(text: string, { agent, since, head, gone }: Delivery
 }
 
 // Whether the pull request records hold a review verdict at `head` (either side may abbreviate it), in
-// any repository, written at the delivery's instant or after, to the second a record stamps.
-async function recordedSince($: Held, head: string, since: number): Promise<boolean> {
+// any repository, written at the delivery's instant or after, to the second a record stamps, or by the
+// closed session `own` itself, which records before the turn that delivers ends.
+async function recordedSince($: Held, head: string, since: number, own?: string): Promise<boolean> {
   const names = async (dir: string) => (await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name)
   const root = await prRecordsRoot($, await configDir($))
   for (const owner of await names(root)) {
@@ -98,7 +102,7 @@ async function recordedSince($: Held, head: string, since: number): Promise<bool
           } catch {
             continue
           }
-          if (record?.kind === 'review' && Date.parse(record.at) >= since - (since % 1000)) return true
+          if (record?.kind === 'review' && (record.session === own || Date.parse(record.at) >= since - (since % 1000))) return true
         }
       }
     }
@@ -186,14 +190,14 @@ async function unjudged($: Held, sessionId: string, unread: Unread): Promise<Del
   for (const closed of gone) {
     if (closed.unanswered === null) continue
     const since = Date.parse(closed.unanswered)
-    if (await standsOpen($, closed.head, since)) delivered.push({ agent: closed.agent, since, head: closed.head, gone: true })
+    if (await standsOpen($, closed.head, since)) delivered.push({ agent: closed.agent, since, head: closed.head, gone: closed.session })
   }
   if (delivered.length === 0) return []
   const records = await recordTexts($, sessionId, orchestrationOf(name))
   const waiting: Delivery[] = []
   for (const one of delivered) {
     if (records.some(text => judgedSince(text, one))) continue
-    if (one.head !== undefined && await recordedSince($, one.head, one.since)) continue
+    if (one.head !== undefined && await recordedSince($, one.head, one.since, one.gone)) continue
     waiting.push(one)
   }
   return waiting
