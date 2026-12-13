@@ -15,6 +15,9 @@
 #   preview.sh link --checkout <abs path> --port <n> [--config <path>] | unlink --port <n> --config <path> | links --config <path>
 #       a quick tunnel of its own to the checkout's Vite server, for a change still being made
 #
+# One publication at a time per home: publish, follow, steps, unpublish and up wait for one under way, and fail
+# after 10 minutes.
+#
 # The configuration is <checkout>/.claude/preview.json, or --config; its keys are in the plugin's README. The state
 # (builds, catalogue, router configuration, logs, tunnel token) lives under <config dir>/preview/<host>/, or PREVIEW_HOME.
 # Without --config or --checkout, a command reads the configuration its address's last publication kept: PREVIEW_HOME's,

@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stateDir, type Env } from '../../../core/paths.ts'
-import { createOnly, readText, writeAtomic } from '../../../core/store.ts'
+import { readText, withLock, writeAtomic } from '../../../core/store.ts'
 import { changeCatalog, homeOf, readCatalog, type Entry, type Home } from './lib/catalog.ts'
 import { destroy, provision, type CloudflareDeps } from './lib/cloudflare.ts'
 import { fill, HTTP_ADDRESS, PreviewError, readConfig, type Config } from './lib/config.ts'
@@ -163,6 +163,36 @@ function running(deps: Deps, home: Home, name: string, marker: string): number |
   return deps.commandOf(pid).includes(marker) ? pid : undefined
 }
 
+/** Claims the pid file `run/<name>.pid` for this process, unless a live preview holds it: one that died is taken over. */
+function claim(deps: Deps, home: Home, name: string): boolean {
+  const file = join(home.run, `${name}.pid`)
+  return withLock(file, () => {
+    if (running(deps, home, name, 'preview.ts') !== undefined) return false
+    writeAtomic(file, String(process.pid), 0o644)
+    return true
+  })
+}
+
+const release = (home: Home, name: string): void => rmSync(join(home.run, `${name}.pid`), { force: true })
+
+const WAIT_SECONDS = 600
+
+/*
+ * One publication at a time per home: two together build at once, take the router being started for another
+ * program's, and write its configuration from catalogues read before the other's entry. A second one waits.
+ */
+async function alone(deps: Deps, home: Home, work: () => Promise<void>): Promise<void> {
+  for (let second = 0; !claim(deps, home, 'publication'); second++) {
+    if (second === WAIT_SECONDS) throw new PreviewError(`another publication still holds ${home.root} (run/publication.pid) after ${WAIT_SECONDS / 60} minutes: nothing done, try again when it ends`)
+    await deps.sleep(1000)
+  }
+  try {
+    await work()
+  } finally {
+    release(home, 'publication')
+  }
+}
+
 /** Refuses to go on when `local` is held by a program other than this home's router: it would serve none of this home's builds. */
 async function holdsLocal(deps: Deps, config: Config, home: Home): Promise<void> {
   if (running(deps, home, 'caddy', home.caddyfile) !== undefined) return
@@ -254,36 +284,39 @@ async function publish(deps: Deps, flags: Flags): Promise<void> {
   const stepsPath = typeof flags['steps'] === 'string' ? absolute(flags, 'steps') : undefined
   const resolved = resolve(deps, flags, checkout)
   const { config, home } = resolved
-  const steps = stepsPath === undefined ? undefined : parseSteps(readStepsFile(stepsPath))
   const api = apiOf(config, checkout)
-  // Before anything is written: a build no router serves would be left in the catalogue
-  await holdsLocal(deps, config, home)
-  const commit = deps.git(checkout, ['rev-parse', 'HEAD'])
-  const built = await build(deps, config, home, checkout, id, commit)
-  const site = join(home.sites, id)
-  rmSync(site, { recursive: true, force: true })
-  renameSync(built, site)
-  mkdirSync(home.public, { recursive: true })
-  for (const icon of ICONS) if (existsSync(join(site, icon))) cpSync(join(site, icon), join(home.public, icon))
-  const title = typeof flags['title'] === 'string' ? flags['title'] : undefined
-  const entries = changeCatalog(home, current => {
-    const previous = current.find(other => other.id === id)
-    const entry: Entry = {
-      id,
-      title: title ?? previous?.title ?? deps.git(checkout, ['log', '-1', '--format=%s']),
-      branch: deps.git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']),
-      commit,
-      published: published(deps.now()),
-      steps: steps ?? previous?.steps ?? [],
-      checkout,
-      ...(api === undefined ? {} : { api }),
-    }
-    return [...current.filter(other => other.id !== id), entry]
+  await alone(deps, home, async () => {
+    // Read once it is this publication's turn: the file may have changed while it waited
+    const steps = stepsPath === undefined ? undefined : parseSteps(readStepsFile(stepsPath))
+    // Before anything is written: a build no router serves would be left in the catalogue
+    await holdsLocal(deps, config, home)
+    const commit = deps.git(checkout, ['rev-parse', 'HEAD'])
+    const built = await build(deps, config, home, checkout, id, commit)
+    const site = join(home.sites, id)
+    rmSync(site, { recursive: true, force: true })
+    renameSync(built, site)
+    mkdirSync(home.public, { recursive: true })
+    for (const icon of ICONS) if (existsSync(join(site, icon))) cpSync(join(site, icon), join(home.public, icon))
+    const title = typeof flags['title'] === 'string' ? flags['title'] : undefined
+    const entries = changeCatalog(home, current => {
+      const previous = current.find(other => other.id === id)
+      const entry: Entry = {
+        id,
+        title: title ?? previous?.title ?? deps.git(checkout, ['log', '-1', '--format=%s']),
+        branch: deps.git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']),
+        commit,
+        published: published(deps.now()),
+        steps: steps ?? previous?.steps ?? [],
+        checkout,
+        ...(api === undefined ? {} : { api }),
+      }
+      return [...current.filter(other => other.id !== id), entry]
+    })
+    remember(resolved)
+    await up(deps, config, home)
+    const entry = entries.find(other => other.id === id)
+    deps.out(JSON.stringify({ id, url: urlOf(config, id), commit, points: pointsOf(entry?.steps ?? [], config.baseUrl, id) }))
   })
-  remember(resolved)
-  await up(deps, config, home)
-  const entry = entries.find(other => other.id === id)
-  deps.out(JSON.stringify({ id, url: urlOf(config, id), commit, points: pointsOf(entry?.steps ?? [], config.baseUrl, id) }))
 }
 
 function readStepsFile(path: string): string {
@@ -315,10 +348,7 @@ async function follow(deps: Deps, flags: Flags): Promise<void> {
   mkdirSync(home.run, { recursive: true })
   // One look at a time: a second one would reset the checkout under the first one's build
   const name = `follow-${id}`
-  const lock = join(home.run, `${name}.pid`)
-  if (running(deps, home, name, 'preview.ts') !== undefined) return
-  rmSync(lock, { force: true })
-  if (!createOnly(lock, String(process.pid))) return
+  if (!claim(deps, home, name)) return
   try {
     const memory = join(home.run, `${id}.sha`)
     const head = deps.git(checkout, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`]).split(/\s/)[0] ?? ''
@@ -350,7 +380,7 @@ async function follow(deps: Deps, flags: Flags): Promise<void> {
     const reason = error instanceof Error ? error.message : String(error)
     throw new PreviewError(`${published(deps.now())} ${id}: ${reason}`, error instanceof PreviewError ? error.code : 1)
   } finally {
-    rmSync(lock, { force: true })
+    release(home, name)
   }
 }
 
@@ -360,19 +390,24 @@ async function steps(deps: Deps, flags: Flags): Promise<void> {
   const id = identifier(flags)
   const points = parseSteps(readStepsFile(absolute(flags, 'steps')))
   const { home } = resolve(deps, flags)
-  if (!readCatalog(home).some(entry => entry.id === id)) throw new PreviewError(`no entry ${id}`)
-  changeCatalog(home, current => current.map(entry => (entry.id === id ? { ...entry, steps: points } : entry)))
+  // After a publication under way, which would write over these steps those it was given
+  await alone(deps, home, async () => {
+    if (!readCatalog(home).some(entry => entry.id === id)) throw new PreviewError(`no entry ${id}`)
+    changeCatalog(home, current => current.map(entry => (entry.id === id ? { ...entry, steps: points } : entry)))
+  })
 }
 
 async function unpublish(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'config'])
   const id = identifier(flags)
   const { config, home } = resolve(deps, flags)
-  if (readCatalog(home).some(entry => entry.id === id)) {
-    changeCatalog(home, current => current.filter(entry => entry.id !== id))
-    await apply(deps, config, home)
-  }
-  rmSync(join(home.sites, id), { recursive: true, force: true })
+  await alone(deps, home, async () => {
+    if (readCatalog(home).some(entry => entry.id === id)) {
+      changeCatalog(home, current => current.filter(entry => entry.id !== id))
+      await apply(deps, config, home)
+    }
+    rmSync(join(home.sites, id), { recursive: true, force: true })
+  })
 }
 
 function list(deps: Deps, flags: Flags): void {
@@ -470,7 +505,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
         const resolved = resolve(deps, flags)
         const { config, home } = resolved
         if (command === 'up' || command === 'provision') remember(resolved)
-        if (command === 'up') await up(deps, config, home)
+        if (command === 'up') await alone(deps, home, async () => await up(deps, config, home))
         else if (command === 'down') down(deps, home)
         else if (command === 'provision') await provision(deps.cloudflare(config, home), config)
         else {

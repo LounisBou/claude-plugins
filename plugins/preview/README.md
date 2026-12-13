@@ -19,6 +19,9 @@ JSON object with each point's link. `steps` replaces an entry's steps with no bu
 point leaves the catalogue at once. Publishing an id again replaces its build; its title and steps
 are kept when not given.
 
+A home takes one publication at a time: `publish`, `follow`, `steps`, `unpublish` and `up` wait for
+one under way, and fail after 10 minutes. A holder that died is taken over.
+
 `follow` keeps an entry up to date with a branch of `origin` (below).
 
 `link` gives a change still being made an address of its own: a Cloudflare quick tunnel (a random

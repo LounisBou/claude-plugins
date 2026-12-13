@@ -278,6 +278,43 @@ describe('publish, steps, unpublish, list', () => {
     assert.equal(existsSync(join(w.home, 'site', '185-B')), false)
   })
 
+  it('two publications started together run one after the other, and both ids are served', async () => {
+    // A preview process is alive under its pid, as `ps` shows it
+    w.processes.set(process.pid, 'node preview.ts publish')
+    const deps = depsOf(w)
+    const events: string[] = []
+    const tick = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 5))
+    const slow: Deps = {
+      ...deps,
+      sleep: tick,
+      run: async (argv, cwd, env, log) => {
+        if (argv[0] !== 'fake-build') return await deps.run(argv, cwd, env, log)
+        const id = argv[1]?.split('/')[2]
+        events.push(`start ${id}`)
+        await tick()
+        await tick()
+        events.push(`end ${id}`)
+        return await deps.run(argv, cwd, env, log)
+      },
+    }
+    const publish = async (id: string): Promise<number> => await main(['publish', '--id', id, '--checkout', w.checkout, '--json'], slow)
+    assert.deepEqual(await Promise.all([publish('185-A'), publish('185-B')]), [0, 0], w.err.join('\n'))
+    assert.deepEqual(events, ['start 185-A', 'end 185-A', 'start 185-B', 'end 185-B'])
+    assert.deepEqual(catalog(w).map(entry => entry.id), ['185-A', '185-B'])
+    assert.match(readFileSync(join(w.home, 'run', 'Caddyfile'), 'utf8'), /poc=185-A[\s\S]*poc=185-B/)
+
+    // A holder that stays: refused after the bound, nothing built
+    writeFileSync(join(w.home, 'run', 'publication.pid'), '7')
+    w.processes.set(7, 'node preview.ts publish')
+    w.runs.length = 0
+    assert.equal(await run(w, 'publish', '--id', '185-C', '--checkout', w.checkout, '--json'), 1)
+    assert.match(w.err.at(-1) ?? '', /another publication .* after 10 minutes/)
+    assert.deepEqual(w.runs, [])
+    // A holder that died is taken over
+    w.processes.delete(7)
+    assert.equal(await run(w, 'publish', '--id', '185-C', '--checkout', w.checkout, '--json'), 0, w.err.join('\n'))
+  })
+
   it('a catalogue entry whose api is no single http(s) address is refused', async () => {
     await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
     const entries = catalog(w)
