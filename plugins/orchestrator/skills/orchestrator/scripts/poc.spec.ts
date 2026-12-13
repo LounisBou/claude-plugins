@@ -523,6 +523,27 @@ test('a feedback cited only in B\'s steps passes A\'s publication open, and B\'s
   assert.equal(stateOf(w).feedback[0]?.closed?.variant, '185-B')
 })
 
+test('a variant is served under <set>-<variant>: publish, validate, status and close name that id', async () => {
+  const w = world()
+  const a = checkout('a')
+  const cookies: string[] = []
+  const browse = w.deps.browse
+  w.deps = { ...w.deps, browse: (pages, cookie, route, login) => (cookies.push(cookie.value), browse(pages, cookie, route, login)) }
+  assert.match(await cli(w, 'init', '185', '--variants', 'A,B', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/185'), /^0\|/)
+  writeFileSync(steps('A'), '## P-1 one — /one\n- a : b\n\n## P-2 two — /two\n- a : b\n')
+  assert.match(await cli(w, 'publish', 'A'), /^0\|185-A published/)
+  assert.deepEqual([w.calls.find(c => c[0] === 'publish')?.[2], cookies], ['185-A', ['185-A']])
+  w.calls.length = 0
+  w.prs['o/f'] = [pr(1, 'poc/185', 'p/1')]
+  assert.match(await cli(w, 'validate', 'P-1', '--pr', 'o/f#1'), /^0\|.*removed from 185-A;.*catalogue of 185-A: P-1 removed\n\|$/s)
+  assert.deepEqual(w.calls, [['steps', '--id', '185-A', '--steps', steps('A')]])
+  assert.match(await cli(w, 'status'), /\nA: published .*, preview id 185-A; open points: P-2\nB: not published, preview id 185-B; /)
+  w.calls.length = 0
+  assert.match(await cli(w, 'close', '185'), /^0\|185-A unpublished\n185-B unpublished\n/)
+  assert.deepEqual(w.calls.map(c => c[2]), ['185-A', '185-B'])
+  assert.match(await cli(w, 'init', '186', '--variants', 'A,186-A', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/186'), /^1\|\|ERROR: a variant is named twice/)
+})
+
 const PAGES: Record<string, string> = {
   '/point': `<!doctype html><body><script>
     document.body.textContent = 'w'.repeat(Math.round(innerWidth / 10))
