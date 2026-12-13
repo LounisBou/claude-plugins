@@ -97,8 +97,8 @@ export async function foldOf($: Host<'env' | 'fs'>, key: string, name: string | 
   return { open, waiting: lines.filter(line => line.tone === 'waiting').length, lines, more }
 }
 
-/** The fold as drawn under its block, and the rows it takes: none of its lines wraps. */
-export function foldDrawn(el: UiElements, key: string, fold: Fold, redraw: () => void): { node: unknown; rows: number; head: unknown } {
+/** The fold as drawn under its block, and the rows it takes: none of its lines wraps. `aside` stands before its button. */
+export function foldDrawn(el: UiElements, key: string, fold: Fold, redraw: () => void, aside: unknown = null): { node: unknown; rows: number; head: unknown } {
   const cut = (children: unknown, style: object = {}) => el.Text({ ...style, wrap: 'truncate-end', children })
   const indented = (child: unknown) => el.Box({ paddingLeft: 2, children: [child] })
   const turn = () => {
@@ -108,6 +108,7 @@ export function foldDrawn(el: UiElements, key: string, fold: Fold, redraw: () =>
   const head = el.Box({
     flexDirection: 'row',
     children: [
+      ...(aside ? [aside, el.Text({ children: ' ' })] : []),
       el.Button({ key: `workers:${key}`, label: `${fold.open ? '▾' : '▸'} workers`, variant: 'primary', onPress: turn }),
       ...(fold.waiting > 0 ? [cut(` · ${fold.waiting} waiting for you`, { color: 'warning' })] : []),
     ],
