@@ -2,6 +2,7 @@
 // file placing the data elsewhere, what any session writes (the chains, close.log, the module's
 // store) lands in the data root, and what runs (the venv, the server catalogue, the tier map, the
 // launch files) is read on the protected root alone, whatever the data root holds.
+import '../../../core/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'

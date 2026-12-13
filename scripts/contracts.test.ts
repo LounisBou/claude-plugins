@@ -1,5 +1,6 @@
 // Each contract between plugins, tested across its owner and its readers: what the owner
 // writes, core's reader accepts (docs/contracts.md).
+import '../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

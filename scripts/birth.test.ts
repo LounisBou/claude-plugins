@@ -1,3 +1,4 @@
+import '../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
