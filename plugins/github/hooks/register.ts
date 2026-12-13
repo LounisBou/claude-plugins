@@ -1174,7 +1174,7 @@ async function readPlan($: Mod, repo: string, pr: number): Promise<CheckPlan | u
 async function excusedOf($: Mod, gate: Gate): Promise<Excused> {
   const exempt = await e2eExemptionOf($, gate)
   const plan = await readPlan($, gate.repo, Number(gate.pr))
-  return { ...lightExcuses(plan !== undefined, gate), ...(exempt ? { e2e: exempt } : {}), ...planExcuses(plan) }
+  return { ...lightExcuses(plan !== undefined, gate, await lightCiOffOf($, gate)), ...(exempt ? { e2e: exempt } : {}), ...planExcuses(plan) }
 }
 
 type Readiness = { gate?: Gate; missing: string[]; carried?: Carried[]; error?: string }

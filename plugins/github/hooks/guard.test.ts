@@ -4644,6 +4644,20 @@ test('a record on a light-lane stacked pull request no workflow starts on keeps 
   expect(seen.runs.filter((run) => run.command === 'pr-readiness')).toEqual([])
 })
 
+test('the same record with the repository\'s light CI off still owes the review', async ($, on) => {
+  const seen = await world($, on, {
+    gate: {
+      repo: 'acme/thing', pr: 12, state: 'open', draft: false, head: HEAD, labels: ['Ready'], stacked: true, base: 'feat-a', changed: 130, mine: true,
+      ci: { result: 'NONE', total: 0, running: 0, failed: [], skipped: [], unstarted: true },
+    },
+    tree: { [LIGHT_CI_FILE]: { kind: 'file', mtimeMs: 0, text: JSON.stringify({ off: 'non, pas pour ce projet', at: '2026-11-14T18:30:00Z' }) } },
+    records: Object.fromEntries([record('tests', 'pass', '2026-11-01T10:00:00Z', { producer: 'light-ci' }), record('e2e', 'pass')]),
+    git: CLEAN,
+  })
+  const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', result: 'pass', detail: 'ran the smoke suite' })
+  expect(String(out.result)).toEndWith('back to Not Ready at 0123456. Missing: review: no record at 0123456')
+})
+
 test('a stacked pull request of a repository whose light CI the operator refused is ready on its review when no check runs at its head, the line saying so with its date', async ($, on) => {
   const seen = await world($, on, { stacked: true, ci: { result: 'NONE', total: 0, running: 0 },
     tree: { [LIGHT_CI_FILE]: { kind: 'file', mtimeMs: 0, text: JSON.stringify({ off: 'non, pas pour ce projet', at: '2026-11-14T18:30:00Z' }) } } })
