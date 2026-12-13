@@ -3528,7 +3528,9 @@ lcpull() { printf '%s' '{"number":12,"state":"open","head":{"sha":"'"$1"'","ref"
 lcpull "$LCHEAD"
 printf '%s' '{"id":1}' > "$LC/fix/POST_repos_acme_thing_statuses_$LCHEAD.json"
 lcproject() { printf '%s' "$1" > "$LC/cfg/light-ci/acme-thing.json"; }
-lc() { (cd "$LC/co" && env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" python3 "$LIGHT" "$@"); }
+# The runs' logs, which light CI keeps, and their trees stay under the suite's own temporary directory.
+mkdir -p "$LC/tmp"
+lc() { (cd "$LC/co" && env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" TMPDIR="$LC/tmp" python3 "$LIGHT" "$@"); }
 lcrun() { lc run --pr 12 --repo acme/thing --session s-1; }
 # The newest tests record of the head: its result, producer and detail.
 lcrecord() { python3 -c 'import glob,json,sys; f=sorted(glob.glob(sys.argv[1] + "/tests.*.json")); d=json.load(open(f[-1])) if f else {}; print(d.get("result"), d.get("producer"), d.get("detail"))' "$LC/cfg/pr-records/acme/thing/$LCHEAD"; }
@@ -3714,6 +3716,20 @@ written=$(printf '%s' "$out" | sed -E 's/.*; record (.*)$/\1/')
 check "light_ci run names its output beside its record, where whoever reads a failed record finds it" "$log" \
   "$(cat "${written%.json}.output" 2>/dev/null)"
 rm -f "$log"; rm -rf "$LC/co/tests"
+
+# A run told to end (the host's timeout, a session closing) takes its worktree and its command with it.
+lcproject '{"command": ["python3", "'"$LC"'/spawn.py", "'"$LC"'/ended.pid"], "timeoutSeconds": 60}'
+n=$(lccount)
+(cd "$LC/co" && exec env -u CLAUDE_CODE_SESSION_ID GH_FIXTURES="$LC/fix" GH_TOKEN=x CLAUDE_CONFIG_DIR="$LC/cfg" TMPDIR="$LC/tmp" python3 "$LIGHT" run --pr 12 --repo acme/thing) >/dev/null 2>&1 &
+ended=$!
+for _ in $(seq 100); do [ -s "$LC/ended.pid" ] && break; sleep 0.1; done
+kill -TERM "$ended"; wait "$ended" 2>/dev/null
+grandchild=$(cat "$LC/ended.pid")
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$grandchild" 2>/dev/null || break; sleep 0.3; done
+alive=$(kill -0 "$grandchild" 2>/dev/null && echo alive || echo gone)
+kill "$grandchild" 2>/dev/null
+check "light_ci run ended by SIGTERM removes its worktree, ends the command and records nothing" "gone 0 1 $n" \
+  "$alive $(find "$LC/tmp" -maxdepth 1 -name 'light-ci-tree-*' | wc -l | tr -d ' ') $(lcgit worktree list | wc -l | tr -d ' ') $(lccount)"
 
 # status: what the project file holds.
 lcproject '{"command": ["npx", "jest"], "decided": {"at": "2026-11-14T18:30:00Z", "words": "A"}}'

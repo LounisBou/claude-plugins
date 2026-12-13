@@ -292,6 +292,10 @@ def pull_of(owner, name, number):
 
 
 def run(args):
+    # A run told to end (the host's timeout, a session closing) unwinds instead of dying where it stands: the
+    # command's group is killed and the worktree removed.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda got, _frame: sys.exit(128 + got))
     owner, name = repo.owner_repo()
     nwo = "%s/%s" % (owner, name)
     pull = pull_of(owner, name, args.pr)
