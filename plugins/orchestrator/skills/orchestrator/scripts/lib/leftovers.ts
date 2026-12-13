@@ -66,16 +66,20 @@ export function devArea(env: Env): string | undefined {
 
 /**
  * Walks `top`: null as soon as anything in it changed after `since` or cannot be read, else the git
- * repositories in it, bare ones among them. A `.git` is not walked, since a read of git rewrites its
- * index: only the log of its HEAD says a commit or a switch.
+ * repositories in it, bare ones among them, and when it was last written. A `.git` is not walked, since
+ * a read of git rewrites its index: only the log of its HEAD says a commit or a switch. The walk is
+ * synchronous, so no timer or signal cuts it: `stop`, asked at every entry, does, and it reads null.
  */
-export function untouched(top: string, since: number): string[] | null {
+export function walk(top: string, since: number, stop: () => boolean = () => false): { readonly repos: string[]; readonly newest: number } | null {
   const repos: string[] = []
   const queue = [top]
+  let newest = 0
   try {
     for (let path = queue.pop(); path !== undefined; path = queue.pop()) {
+      if (stop()) return null
       const info = lstatSync(path)
       if (info.mtimeMs > since) return null
+      newest = Math.max(newest, info.mtimeMs)
       if (!info.isDirectory()) continue
       const names = readdirSync(path)
       if (['HEAD', 'objects', 'refs'].every(n => names.includes(n))) repos.push(path)
@@ -87,13 +91,21 @@ export function untouched(top: string, since: number): string[] | null {
         repos.push(path)
         // A pin's `.git` is a file, with no log below it.
         const log = join(path, name, 'logs', 'HEAD')
-        if (existsSync(log) && statSync(log).mtimeMs > since) return null
+        if (!existsSync(log)) continue
+        const written = statSync(log).mtimeMs
+        if (written > since) return null
+        newest = Math.max(newest, written)
       }
     }
   } catch {
     return null
   }
-  return repos
+  return { repos, newest }
+}
+
+/** The repositories of a tree `walk` finds unwritten since `since`; null otherwise. */
+export function untouched(top: string, since: number, stop?: () => boolean): string[] | null {
+  return walk(top, since, stop)?.repos ?? null
 }
 
 /**
