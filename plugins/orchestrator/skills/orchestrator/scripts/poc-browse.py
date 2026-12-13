@@ -122,6 +122,8 @@ def main():  # pragma: no cover - needs a browser; tested by poc.spec.ts when Pl
             fact["console"] = messages
             fact["errors"] = errors
             seen.append(fact)
+            # A request still on its way would fail in the route after the close, and take the next page with it.
+            context.unroute_all(behavior="ignoreErrors")
             context.close()
         browser.close()
     json.dump(seen, sys.stdout)

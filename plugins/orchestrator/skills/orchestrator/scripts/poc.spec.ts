@@ -658,3 +658,24 @@ test('the browser adapter registers no service worker: its script is not routed,
     server.close()
   }
 })
+
+test('the browser adapter closes a page with a request still on its way to the router, and opens the next', { timeout: 180000 }, async t => {
+  const adapter = join(dirname(fileURLToPath(import.meta.url)), 'poc-browse.py')
+  if ((await run(['python3', '-c', 'import playwright'], { stderr: 'pipe' })).status !== 0) return t.skip('no Playwright for python3')
+  const server = createServer((request, response) => {
+    if (request.url === '/slow') return void setTimeout(() => response.end('late'), 8000).unref()
+    response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><body><p>A screen that polls</p><script>fetch('/slow')</script></body>`)
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  try {
+    const origin = 'http://preview.test'
+    const pages = [390, 1280].map(width => ({ key: 'slow', url: `${origin}/`, width, height: 800, capture: join(dir, `slow-${width}.png`) }))
+    const ran = await run(['python3', adapter], { stderr: 'pipe', env: {}, input: JSON.stringify({ pages, cookie: { name: 'poc', value: '185-A', url: origin }, route: { origin, to: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } }) })
+    if (ran.status === 3) return t.skip(`Chromium cannot start: ${ran.stderr.trim()}`)
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.equal(parseSeen(ran.stdout).length, 2)
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+})
