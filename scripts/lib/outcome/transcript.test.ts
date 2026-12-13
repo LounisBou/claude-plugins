@@ -1,5 +1,6 @@
 // The orchestrator session's transcript read for what the harness decides on: the wait its last
 // turn declared, whether the turn has ended, and the decisions it took in place of the operator.
+import '../../../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

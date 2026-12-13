@@ -1,3 +1,4 @@
+import '../../../core/test-tmp.ts'
 import { strict as assert } from 'node:assert'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

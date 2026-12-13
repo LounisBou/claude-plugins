@@ -1,5 +1,6 @@
 // The outcome evals' harness run end to end with no model: real git benches over a small
 // repository whose merged change has a test, stub agents, a stub meter and a stub judge.
+import '../../../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, rmSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'

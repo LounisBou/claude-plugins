@@ -1,6 +1,7 @@
 // The orchestration arm's driver against a fake launcher and a scripted transcript: what it
 // opens, when it decides the orchestration is over, what it counts, and that it closes the home
 // and proves nothing is left. No host session is started.
+import '../../../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
