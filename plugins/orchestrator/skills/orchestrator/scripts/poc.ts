@@ -35,7 +35,8 @@
 //   sign-in `preview.json` describes (`login`: its path and steps, the credentials read from the
 //   environment variables it names): a page that lands elsewhere than the point's path (the sign-in
 //   screen), a blank page, a console error `console_ignore` does not match, a page error or « Failed
-//   to resolve component » fails it, and the links are printed only when every screen passed, with
+//   to resolve component » fails it; a console error about another origin than the point's (a failed
+//   load, a CORS refusal, a script served elsewhere) does not, and the links are printed only when every screen passed, with
 //   a phone and a desktop capture of each point. A publication that fails this check is unpublished
 //   (also one that replaced an earlier publication of the id): nothing of it stays served.
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
@@ -312,13 +313,20 @@ export interface Page {
   readonly capture: string
 }
 
+/** A console message and where Chromium places it: the script that logged it, or the resource whose load failed. */
+export interface ConsoleLine {
+  readonly type: string
+  readonly text: string
+  readonly url?: string
+}
+
 export interface Seen {
   readonly key: string
   readonly width: number
   readonly status: number | null
   readonly text: number
   readonly media: number
-  readonly console: readonly { readonly type: string; readonly text: string }[]
+  readonly console: readonly ConsoleLine[]
   readonly errors: readonly string[]
   readonly capture: string
   /** The address the page ended on. */
@@ -339,6 +347,15 @@ function landedElsewhere(final: string, url: string, login: string | undefined):
   return (login !== undefined && under(at, pathOf(`http://x${login}`))) || !under(at, point)
 }
 
+/** A CORS refusal names the resource it refused; Chromium places the message itself on the page. */
+const CORS_REFUSAL = /^Access to [\w ]+ at '(https?:\/\/[^']+)' from origin /
+
+/** Whether a console error is about another origin than the point's: its failed load, CORS refusal or script says nothing of the build. */
+function aboutAnotherOrigin(line: ConsoleLine, url: string): boolean {
+  const about = CORS_REFUSAL.exec(line.text)?.[1] ?? line.url
+  return about !== undefined && /^https?:/.test(about) && new URL(about).origin !== new URL(url).origin
+}
+
 /**
  * What is wrong with one screen, nothing when it passes: `url` is the point's link, `ignore` the
  * console errors expected, `login` the sign-in path. A page opened without the address it ended on
@@ -353,7 +370,7 @@ export function problemsOf(seen: Seen, url?: string, ignore: readonly RegExp[] =
   if (seen.failure === undefined && seen.text === 0 && seen.media === 0) problems.push('blank page')
   for (const message of seen.console) {
     if (/Failed to resolve component/.test(message.text)) problems.push(`Failed to resolve component: ${message.text.slice(0, 200)}`)
-    else if (message.type === 'error' && !ignore.some(pattern => pattern.test(message.text))) problems.push(`console error: ${message.text.slice(0, 200)}`)
+    else if (message.type === 'error' && !(url !== undefined && aboutAnotherOrigin(message, url)) && !ignore.some(pattern => pattern.test(message.text))) problems.push(`console error: ${message.text.slice(0, 200)}`)
   }
   for (const error of seen.errors) problems.push(`page error: ${error.slice(0, 200)}`)
   return problems
@@ -383,7 +400,7 @@ export function parseSeen(text: string): Seen[] {
   if (!Array.isArray(raw)) throw new Refused('the browser printed no list')
   return raw.map(item => {
     if (!isRecord(item) || !isString(item['key']) || typeof item['width'] !== 'number') throw new Refused('the browser printed a page without key and width')
-    const consoleLines = Array.isArray(item['console']) ? item['console'].filter(isRecord).map(line => ({ type: String(line['type']), text: String(line['text']) })) : []
+    const consoleLines = Array.isArray(item['console']) ? item['console'].filter(isRecord).map(line => ({ type: String(line['type']), text: String(line['text']), ...(isString(line['url']) && line['url'] !== '' ? { url: line['url'] } : {}) })) : []
     return {
       key: item['key'],
       width: item['width'],

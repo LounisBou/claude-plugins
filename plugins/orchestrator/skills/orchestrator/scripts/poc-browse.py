@@ -2,7 +2,7 @@
 
 stdin: {"pages": [{"key", "url", "width", "height", "capture"}], "cookie": {"name", "value", "url"},
         "route": {"origin", "to"}, "login"?: {"path", "steps": [{"fill", "env"} | {"click"}]}}
-stdout: [{"key", "width", "status", "text", "media", "console": [{"type", "text"}], "errors", "final",
+stdout: [{"key", "width", "status", "text", "media", "console": [{"type", "text", "url"}], "errors", "final",
           "capture", "failure"?}]
 
 A thin adapter around Playwright, run by `poc.sh publish` only: what a page means is poc.ts's
@@ -101,7 +101,7 @@ def main():  # pragma: no cover - needs a browser; tested by poc.spec.ts when Pl
             page = context.new_page()
             messages = []
             errors = []
-            page.on("console", lambda message: messages.append({"type": message.type, "text": message.text}))
+            page.on("console", lambda message: messages.append({"type": message.type, "text": message.text, "url": message.location.get("url", "")}))
             page.on("pageerror", lambda error: errors.append(str(error)))
             fact = {"key": page_request["key"], "width": page_request["width"], "capture": page_request["capture"]}
             refused = sign_in(page) if login else None

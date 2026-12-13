@@ -577,6 +577,25 @@ test('a publication that fails its check is unpublished, and the refusal says so
   assert.match(await cli(w, 'publish', '185-A'), /ERROR: 185-A is still served at [0-9a-f]{8}, not announced: preview\.sh unpublish exited 1: router refused\n$/)
 })
 
+test('another origin\'s failed load, CORS refusal or script fails no screen; an error of the point\'s own origin does', () => {
+  const own = 'https://preview.example/devices'
+  const error = (text: string, url: string): { type: string; text: string; url: string } => ({ type: 'error', text, url })
+  const cors = (kind: string, asked: string): { type: string; text: string; url: string } => error(`Access to ${kind} at '${asked}' from origin 'https://preview.example' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.`, own)
+  const seen = (...console: { type: string; text: string; url: string }[]): Seen => parseSeen(JSON.stringify([{ key: 'A-1', width: 390, status: 200, text: 10, media: 1, console, final: own }]))[0]!
+  assert.deepEqual(problemsOf(seen(
+    cors('image', 'https://cdn.example/avatars/1.jpg'),
+    error('Failed to load resource: net::ERR_FAILED', 'https://cdn.example/avatars/1.jpg'),
+    error('third boom', 'https://widgets.example/t.js'),
+  ), own), [])
+  assert.deepEqual(problemsOf(seen(
+    error('Failed to load resource: the server responded with a status of 404 (Not Found)', 'https://preview.example/assets/app.js'),
+    cors('XMLHttpRequest', 'https://preview.example/api/devices'),
+    error('boom', ''),
+  ), own).map(problem => problem.slice(0, 48)), [
+    'console error: Failed to load resource: the serv', 'console error: Access to XMLHttpRequest at \'http', 'console error: boom',
+  ])
+})
+
 const PAGES: Record<string, string> = {
   '/point': `<!doctype html><body><script>
     document.body.textContent = 'w'.repeat(Math.round(innerWidth / 10))
@@ -588,6 +607,7 @@ const PAGES: Record<string, string> = {
     if (document.getElementById('email').value === 'tester') { document.cookie = 'session=1; path=/'; location = '/secret' }
   ">Go</button><script>console.error('Failed to load resource: 403 (Forbidden)')</script></body>`,
   '/secret': '<!doctype html><body><h1>The point behind the sign-in</h1></body>',
+  '/asset': '<!doctype html><body><p>An asset of another origin</p><img src="http://127.0.0.1:1/avatar.png"></body>',
 }
 
 test('the browser adapter: widths, console, page errors, the route, the cookie, the sign-in, the address it ended on', { timeout: 180000 }, async t => {
@@ -621,6 +641,9 @@ test('the browser adapter: widths, console, page errors, the route, the cookie, 
       'console error: boom', 'Failed to resolve component: [Vue warn]: Failed to resolve component: Carte', 'page error: late',
     ])
     assert.equal(existsSync(join(dir, 'point-390.png')) && existsSync(join(dir, 'point-1280.png')), true)
+    const elsewhere = await browse([page('asset', '/asset', 390)])
+    assert.match(elsewhere.seen[0]?.console[0]?.text ?? '', /^Failed to load resource/)
+    assert.deepEqual(problemsOf(elsewhere.seen[0]!, `${origin}/asset`), [])
     assert.deepEqual(problemsOf(secret!, `${origin}/secret`), ['landed on /login, not the point\'s /secret', 'console error: Failed to load resource: 403 (Forbidden)'])
     const login = { path: '/login', steps: [{ fill: '#email', env: 'POC_BROWSE_TEST_LOGIN' }, { click: '#go' }] }
     const signed = await browse([page('secret', '/secret', 390)], login, { POC_BROWSE_TEST_LOGIN: 'tester' })
