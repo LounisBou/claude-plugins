@@ -17,7 +17,8 @@ its exit codes. `publish` builds the checkout, swaps the build in, writes the ca
 router's configuration, starts the router and the tunnel when they are not running, and prints one
 JSON object with each point's link. `steps` replaces an entry's steps with no build, so a validated
 point leaves the catalogue at once. Publishing an id again replaces its build; its title and steps
-are kept when not given.
+are kept when not given. The build and entry it replaces are kept until the next publication, and
+`revert` puts them back, once: what `poc.sh` runs when the screens of a publication fail its check.
 
 `link` gives a change still being made an address of its own: a Cloudflare quick tunnel (a random
 `https://<words>.trycloudflare.com`, new at each start) to the checkout's Vite server, which relays

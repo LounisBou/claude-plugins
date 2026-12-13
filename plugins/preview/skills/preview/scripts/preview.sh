@@ -5,6 +5,9 @@
 #       builds the checkout with the project's build command and serves it at the project's address; stdout, one
 #       JSON object: {"id", "url": "<base>/?poc=<id>", "commit": "<HEAD's sha>", "points": [{"point", "title", "link"}]}
 #   preview.sh steps --id <id> --steps <abs path> [--config <path>]   the entry's steps replaced in the catalogue, no build
+#   preview.sh revert --id <id> [--config <path>]                     the last publication of the id undone, once: the
+#       build and entry it replaced served again (stdout {"id", "url", "commit", "published_at"}), or the id removed
+#       when it served nothing ({"id", "commit": null})
 #   preview.sh unpublish --id <id> [--config <path>]                  the entry and its build removed (exit 0 when absent)
 #   preview.sh list --json [--config <path>]                          [{"id", "url", "commit", "published_at"}]
 #   preview.sh up | down [--config <path>]                            the router and the tunnel, started or stopped

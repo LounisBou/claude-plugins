@@ -206,6 +206,40 @@ describe('publish, steps, unpublish, list', () => {
     assert.equal(await run(w, 'unpublish', '--id', '185-A', '--config', w.config), 0)
   })
 
+  it('revert puts back the build and the entry the id served before its last publication, or removes the id', async () => {
+    const publishAt = (sha: string, id: string, steps: string): Promise<number> => {
+      const deps = depsOf(w)
+      return main(['publish', '--id', id, '--checkout', w.checkout, '--steps', steps, '--json'], { ...deps, git: (at, args) => (args.join(' ') === 'rev-parse HEAD' ? sha : deps.git(at, args)) })
+    }
+    const next = 'b'.repeat(40)
+    const other = join(w.root, 'next.md')
+    writeFileSync(other, '## A-14 Pastilles — /devices?demo=pastilles\n- elle part\n## A-20 Nouveau — /new\n- là\n')
+    const page = (): string => readFileSync(join(w.home, 'site', '185-A', 'index.html'), 'utf8')
+    assert.equal(await publishAt(SHA, '185-A', join(w.root, 'steps.md')), 0, w.err.join('\n'))
+    const before = catalog(w)
+    assert.equal(await publishAt(next, '185-A', other), 0)
+    assert.equal(await run(w, 'revert', '--id', '185-A'), 0, w.err.join('\n'))
+    assert.deepEqual(catalog(w), before)
+    assert.equal(page().includes(SHA) && !page().includes(next), true)
+    assert.match(readFileSync(join(w.home, 'run', 'public', 'catalog.json'), 'utf8'), new RegExp(SHA))
+    assert.deepEqual(JSON.parse(w.out.at(-1) ?? ''), { id: '185-A', url: 'https://preview.example.dev/?poc=185-A', commit: SHA, published_at: (before[0] as unknown as { published: string }).published })
+    assert.equal(await run(w, 'revert', '--id', '185-A'), 1, 'a publication is reverted once')
+    assert.deepEqual(catalog(w), before)
+    // A point validated while the new build was up does not come back with the previous one.
+    assert.equal(await publishAt(next, '185-A', other), 0)
+    assert.equal(await run(w, 'steps', '--id', '185-A', '--steps', other), 0)
+    assert.equal(await run(w, 'revert', '--id', '185-A'), 0)
+    assert.deepEqual(catalog(w)[0]?.steps.map(point => point.title.split(' ')[0]), ['A-14'])
+    assert.equal(await publishAt(next, '185-B', other), 0)
+    assert.equal(await run(w, 'revert', '--id', '185-B'), 0)
+    assert.deepEqual(JSON.parse(w.out.at(-1) ?? ''), { id: '185-B', commit: null })
+    assert.deepEqual([catalog(w).map(entry => entry.id), existsSync(join(w.home, 'site', '185-B'))], [['185-A'], false])
+    assert.equal(await publishAt(next, '185-A', other), 0)
+    assert.equal(await run(w, 'unpublish', '--id', '185-A'), 0)
+    assert.equal(await run(w, 'revert', '--id', '185-A'), 1, 'unpublish keeps nothing to bring back')
+    assert.equal(existsSync(join(w.home, 'site', '.185-A.previous')), false)
+  })
+
   it('after a publication, unpublish, list and steps find its configuration with no --config', async () => {
     await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
     w.out.length = 0
