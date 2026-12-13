@@ -36,7 +36,8 @@
 //   environment variables it names): a page that lands elsewhere than the point's path (the sign-in
 //   screen), a blank page, a console error `console_ignore` does not match, a page error or « Failed
 //   to resolve component » fails it, and the links are printed only when every screen passed, with
-//   a phone and a desktop capture of each point.
+//   a phone and a desktop capture of each point. A publication that fails this check is unpublished
+//   (also one that replaced an earlier publication of the id): nothing of it stays served.
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
 //
 // `preview.sh` is the preview plugin's (`ORCHESTRATOR_POC_PREVIEW` names another one), its project
@@ -704,6 +705,15 @@ async function stackHeads(set: PocSet, state: PocState, deps: Deps): Promise<{ n
   return [...heads].map(([name, sha]) => ({ name, sha }))
 }
 
+/** The state with what the open set's variant has served: a publication, or nothing. */
+function withPublication(state: PocState, set: string, id: string, publication: Publication | undefined): PocState {
+  const served = (variant: Variant): Variant => {
+    const { published: _before, ...bare } = variant
+    return publication === undefined ? bare : { ...bare, published: publication }
+  }
+  return { ...state, sets: state.sets.map(s => s.name !== set || s.closed_at !== undefined ? s : { ...s, variants: s.variants.map(v => v.id === id ? served(v) : v) }) }
+}
+
 async function publish(args: Args, deps: Deps): Promise<void> {
   const [id] = args.positional
   if (id === undefined || args.positional.length > 1) throw new Refused('usage: poc.sh publish <variant>', 2)
@@ -739,37 +749,49 @@ async function publish(args: Args, deps: Deps): Promise<void> {
   }
   if (reasons.length > 0) throw new Refused(reasons)
   const config = parseConfig(readText(configPath(set)), configPath(set))
-  if (config.local === undefined) throw new Refused(`${configPath(set)} has no "local": the local router's address the screens are opened through`)
+  const { local } = config
+  if (local === undefined) throw new Refused(`${configPath(set)} has no "local": the local router's address the screens are opened through`)
   const ran = await deps.preview(['publish', '--id', served, '--checkout', variant.checkout, '--steps', variant.steps, '--json'])
   if (ran.status !== 0) throw new Refused(`preview.sh publish ${served} exited ${ran.status}: ${ran.stderr.trim()}`)
-  const published = parsePublished(ran.stdout)
-  const captures = join(pocRoot(deps.env), project, 'captures', served, short(published.commit))
-  mkdirSync(captures, { recursive: true })
-  const wanted = stepsPoints(mine)
-  for (const point of wanted.filter(p => !published.points.some(q => q.point === p))) reasons.push(`${served} ${point}: preview.sh publish gave no link for it`)
-  for (const point of published.points.filter(q => !wanted.includes(q.point))) reasons.push(`${served} ${point.point}: preview.sh publish gave a link for it, and the steps do not hold it`)
-  if (reasons.length > 0) throw new Refused([...reasons, `${served} is served at ${short(published.commit)} but not announced: fix it, then poc.sh publish ${id}`])
-  const points = wanted.length > 0 ? published.points : [{ point: 'home', title: '', link: published.url }]
-  const pages = points.flatMap(point => WIDTHS.map(w => ({
-    key: point.point, url: point.link, width: w.width, height: w.height, capture: join(captures, `${point.point}-${w.name}.png`),
-  })))
-  const route = routeOf(published.url, config.local)
-  const browsed = await deps.browse(pages, { name: 'poc', value: served, url: route.origin }, route, config.login)
-  if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${browsed.stderr.trim()}`)
-  const seen = parseSeen(browsed.stdout)
-  for (const page of pages) {
-    const found = seen.find(s => s.key === page.key && s.width === page.width)
-    const problems = found === undefined ? ['not opened'] : problemsOf(found, page.url, config.consoleIgnore, config.login?.path)
-    for (const problem of problems) reasons.push(`${served} ${page.key} at ${page.width} px: ${problem}`)
+  const check = async (): Promise<{ published: Published; captures: string }> => {
+    const published = parsePublished(ran.stdout)
+    const captures = join(pocRoot(deps.env), project, 'captures', served, short(published.commit))
+    mkdirSync(captures, { recursive: true })
+    const wanted = stepsPoints(mine)
+    for (const point of wanted.filter(p => !published.points.some(q => q.point === p))) reasons.push(`${served} ${point}: preview.sh publish gave no link for it`)
+    for (const point of published.points.filter(q => !wanted.includes(q.point))) reasons.push(`${served} ${point.point}: preview.sh publish gave a link for it, and the steps do not hold it`)
+    if (reasons.length > 0) throw new Refused(reasons)
+    const points = wanted.length > 0 ? published.points : [{ point: 'home', title: '', link: published.url }]
+    const pages = points.flatMap(point => WIDTHS.map(w => ({
+      key: point.point, url: point.link, width: w.width, height: w.height, capture: join(captures, `${point.point}-${w.name}.png`),
+    })))
+    const route = routeOf(published.url, local)
+    const browsed = await deps.browse(pages, { name: 'poc', value: served, url: route.origin }, route, config.login)
+    if (browsed.status !== 0) throw new Refused(`the browser could not open the screens (exit ${browsed.status}): ${browsed.stderr.trim()}`)
+    const seen = parseSeen(browsed.stdout)
+    for (const page of pages) {
+      const found = seen.find(s => s.key === page.key && s.width === page.width)
+      const problems = found === undefined ? ['not opened'] : problemsOf(found, page.url, config.consoleIgnore, config.login?.path)
+      for (const problem of problems) reasons.push(`${served} ${page.key} at ${page.width} px: ${problem}`)
+    }
+    if (reasons.length > 0) throw new Refused(reasons)
+    return { published, captures }
   }
-  if (reasons.length > 0) throw new Refused([...reasons, `${served} is served at ${short(published.commit)} but not announced: fix it, then poc.sh publish ${id}`])
+  const { published, captures } = await check().catch(async (error: unknown) => {
+    // Nothing of a publication that failed its check stays served: preview.sh publish already replaced what the id held.
+    const gone = await deps.preview(['unpublish', '--id', served, '--config', join(variant.checkout, '.claude', 'preview.json')])
+    const line = gone.status === 0
+      ? `${served} unpublished, nothing of it is served: fix it, then poc.sh publish ${id}`
+      : `${served} is still served at ${short(checkoutHead)}, not announced: preview.sh unpublish exited ${gone.status}: ${gone.stderr.trim()}`
+    if (gone.status === 0) changeState(deps.env, project, current => withPublication(current, set.name, id, undefined))
+    if (error instanceof Refused) throw new Refused([...error.reasons, line], error.code)
+    deps.io.err(`ERROR: ${line}\n`)
+    throw error
+  })
   const at = deps.now().toISOString()
   const closing = open.filter(f => cites(mine, f)).map(f => f.id)
   changeState(deps.env, project, current => ({
-    ...current,
-    sets: current.sets.map(s => s.name !== set.name || s.closed_at !== undefined ? s : {
-      ...s, variants: s.variants.map(v => v.id === id ? { ...v, published: { commit: published.commit, at, url: published.url } } : v),
-    }),
+    ...withPublication(current, set.name, id, { commit: published.commit, at, url: published.url }),
     feedback: current.feedback.map(f => closing.includes(f.id) && f.closed === undefined ? { ...f, closed: { variant: id, commit: published.commit, at } } : f),
   }))
   say(deps, `${served} published at ${short(published.commit)}: ${published.url}`)

@@ -332,7 +332,7 @@ test('publish opens every point at 390 and 1280 px through the local router, and
   w.seen = page => (page.key === 'A-14' && page.width === 390 ? { console: [{ type: 'warning', text: '[Vue warn]: Failed to resolve component: DotBadge' }] } : page.key === 'A-11' && page.width === 1280 ? { text: 0, media: 0 } : {})
   const failed = await cli(w, 'publish', '185-A')
   const sha = sh(a, 'rev-parse', 'HEAD').slice(0, 8)
-  assert.equal(failed, `1||ERROR: 185-A A-11 at 1280 px: blank page\nERROR: 185-A A-14 at 390 px: Failed to resolve component: [Vue warn]: Failed to resolve component: DotBadge\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(failed, `1||ERROR: 185-A A-11 at 1280 px: blank page\nERROR: 185-A A-14 at 390 px: Failed to resolve component: [Vue warn]: Failed to resolve component: DotBadge\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.pages[0]?.map(p => `${p.key} ${p.width}x${p.height} ${p.url}`), [
     'A-11 390x844 https://preview.example/A-11?demo=A-11', 'A-11 1280x800 https://preview.example/A-11?demo=A-11',
     'A-14 390x844 https://preview.example/A-14?demo=A-14', 'A-14 1280x800 https://preview.example/A-14?demo=A-14',
@@ -357,7 +357,7 @@ test('publish: a failed build, a browser that cannot start, a page not seen, a c
   assert.equal(await cli(w, 'publish', '185-A'), '1||ERROR: preview.sh publish 185-A exited 1: build failed\n')
   w.previewStatus = 0
   w.deps = { ...w.deps, browse: async () => ({ status: 3, stdout: '', stderr: 'playwright is not installed' }) }
-  assert.equal(await cli(w, 'publish', '185-A'), '1||ERROR: the browser could not open the screens (exit 3): playwright is not installed\n')
+  assert.equal(await cli(w, 'publish', '185-A'), '1||ERROR: the browser could not open the screens (exit 3): playwright is not installed\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n')
   w.deps = { ...w.deps, browse: async () => ok('[]') }
   assert.match(await cli(w, 'publish', '185-A'), /^1\|\|ERROR: 185-A home at 390 px: not opened\n/)
   writeFileSync(join(a, '.claude', 'preview.json'), '{"sweep":[]}')
@@ -444,7 +444,7 @@ test('publish signs in as preview.json says, and refuses a point that lands on t
   await opened(w, a)
   writeFileSync(steps('185-A'), '## A-11 map — /A-11?demo=A-11\n- open : bigger\n')
   w.seen = page => ({ final: `https://preview.example/login?next=${new URL(page.url).pathname}`, console: [{ type: 'error', text: 'expected 403' }] })
-  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11 at 390 px: landed on /login, not the point's /A-11\nERROR: 185-A A-11 at 1280 px: landed on /login, not the point's /A-11\nERROR: 185-A is served at ${sh(a, 'rev-parse', 'HEAD').slice(0, 8)} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11 at 390 px: landed on /login, not the point's /A-11\nERROR: 185-A A-11 at 1280 px: landed on /login, not the point's /A-11\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.logins[0], { path: '/login', steps: [{ fill: '#email', env: 'POC_LOGIN' }, { click: '#go' }] })
   w.points = points => points.map(point => ({ ...point, link: 'https://preview.example/?demo=A-11' }))
   assert.match(await cli(w, 'publish', '185-A'), /^1\|\|ERROR: 185-A A-11 at 390 px: landed on \/login, not the point's \/\n/)
@@ -459,9 +459,9 @@ test('publish refuses a point of the steps the preview gives no link for, and a 
   writeFileSync(steps('185-A'), '## A-11 map — /map\n- open : bigger\n\n## A-14 dots — /dots\n- see : dots\n')
   const sha = sh(a, 'rev-parse', 'HEAD').slice(0, 8)
   w.points = () => []
-  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-14: preview.sh publish gave no link for it\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-14: preview.sh publish gave no link for it\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   w.points = points => [...points.slice(1), { point: 'A-99', title: '', link: 'https://preview.example/x' }]
-  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-99: preview.sh publish gave a link for it, and the steps do not hold it\nERROR: 185-A is served at ${sha} but not announced: fix it, then poc.sh publish 185-A\n`)
+  assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-99: preview.sh publish gave a link for it, and the steps do not hold it\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   assert.deepEqual(w.pages, [])
 })
 
@@ -542,6 +542,39 @@ test('a variant is served under <set>-<variant>: publish, validate, status and c
   assert.match(await cli(w, 'close', '185'), /^0\|185-A unpublished\n185-B unpublished\n/)
   assert.deepEqual(w.calls.map(c => c[2]), ['185-A', '185-B'])
   assert.match(await cli(w, 'init', '186', '--variants', 'A,186-A', '--checkout', a, '--project', 'p', '--stack', 'o/f:poc/186'), /^1\|\|ERROR: a variant is named twice/)
+})
+
+test('a publication that fails its check is unpublished, and the refusal says so', async () => {
+  const w = world()
+  const a = checkout('a')
+  await opened(w, a)
+  writeFileSync(steps('185-A'), '## A-1 bar — /bar\n- see : bar\n')
+  const config = join(a, '.claude', 'preview.json')
+  const gone = 'ERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n'
+  const withdrawn = async (): Promise<void> => {
+    w.calls.length = 0
+    assert.equal((await cli(w, 'publish', '185-A')).endsWith(gone), true)
+    assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'unpublish'])
+    assert.deepEqual(w.calls[1], ['unpublish', '--id', '185-A', '--config', config])
+  }
+  assert.match(await cli(w, 'publish', '185-A'), /^0\|/)
+  w.seen = () => ({ text: 0, media: 0 })
+  await withdrawn()
+  assert.match(await cli(w, 'status'), /\n185-A: not published; /)
+  w.seen = () => ({})
+  w.points = () => []
+  await withdrawn()
+  w.points = points => points
+  const { browse, preview } = w.deps
+  w.deps = { ...w.deps, browse: async () => ok('not json') }
+  await withdrawn()
+  w.deps = { ...w.deps, browse: async () => { throw new Error('python3 is gone') } }
+  w.calls.length = 0
+  await assert.rejects(cli(w, 'publish', '185-A'), /python3 is gone/)
+  assert.deepEqual(w.calls.map(c => c[0]), ['publish', 'unpublish'])
+  w.seen = () => ({ text: 0, media: 0 })
+  w.deps = { ...w.deps, browse, preview: async args => (args[0] === 'unpublish' ? { status: 1, stdout: '', stderr: 'router refused' } : preview(args)) }
+  assert.match(await cli(w, 'publish', '185-A'), /ERROR: 185-A is still served at [0-9a-f]{8}, not announced: preview\.sh unpublish exited 1: router refused\n$/)
 })
 
 const PAGES: Record<string, string> = {
