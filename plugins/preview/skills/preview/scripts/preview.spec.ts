@@ -300,6 +300,14 @@ describe('publish, steps, unpublish, list', () => {
     assert.deepEqual(w.started, [])
   })
 
+  it('unpublish from a home whose router is not the one on local is refused, and the id stays served', async () => {
+    await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
+    w.listening = true
+    assert.equal(await runWith(w, { CLAUDE_CONFIG_DIR: join(w.root, 'claude') }, 'unpublish', '--id', '185-A', '--config', w.config), 1)
+    assert.match(w.err.at(-1) ?? '', /127\.0\.0\.1:8790 is held by another program than the router of .*: set PREVIEW_HOME/)
+    assert.deepEqual(catalog(w).map(entry => entry.id), ['185-A'])
+  })
+
   it('an API in the checkout\'s env files that is no single http(s) address fails and changes nothing served', async () => {
     await run(w, 'publish', '--id', '185-A', '--checkout', w.checkout, '--json')
     const before = readFileSync(join(w.home, 'run', 'catalog.json'), 'utf8')

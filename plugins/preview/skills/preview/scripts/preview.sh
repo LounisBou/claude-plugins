@@ -12,7 +12,8 @@
 #   preview.sh revert --id <id> [--config <path>]                     the last publication of the id undone, once: the
 #       build and entry it replaced served again (stdout {"id", "url", "commit", "published_at"}), or the id removed
 #       when it served nothing ({"id", "commit": null})
-#   preview.sh unpublish --id <id> [--config <path>]                  the entry and its build removed (exit 0 when absent)
+#   preview.sh unpublish --id <id> [--config <path>]                  the entry and its build removed (exit 0 when absent);
+#       refused, as publish is, while another program than its router holds `local`
 #   preview.sh list --json [--config <path>]                          [{"id", "url", "commit", "published_at"}]
 #   preview.sh up | down [--config <path>]                            the router and the tunnel, started or stopped
 #   preview.sh provision | destroy [--config <path>]                  the Access application, the tunnel, the DNS record

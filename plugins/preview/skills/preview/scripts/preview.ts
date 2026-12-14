@@ -458,7 +458,11 @@ async function unpublish(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['id', 'config'])
   const id = identifier(flags)
   const { config, home } = resolve(deps, flags)
-  await alone(deps, home, async () => await remove(deps, config, home, id))
+  await alone(deps, home, async () => {
+    // Another home's router on local: the id absent from this one says nothing of what is served
+    await holdsLocal(deps, config, home)
+    await remove(deps, config, home, id)
+  })
 }
 
 function list(deps: Deps, flags: Flags): void {
