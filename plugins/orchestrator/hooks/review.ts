@@ -174,7 +174,7 @@ async function writeRow($: Held, input: Record<string, unknown>, target: RowTarg
       '--reviewed',
     ]),
   ]
-  const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS })
+  const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS, cwd: CHILD_CWD })
   // A warning of a write that succeeded (a row no review touched) rides the line.
   // `fixed` writes without a word: its row line is made here, in the form rowWords reads.
   const out = run.stdout.trim() || (sub === 'fixed' && run.exitCode === 0 ? `row ${target.row}: fixed — ${sha.slice(0, 7)}` : '')
