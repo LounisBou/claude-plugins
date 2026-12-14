@@ -20,7 +20,8 @@ const ITERM = { ITERM_SESSION_ID: 'w0t3p0:9A1B2C3D-0000-4E5F-8888-ABCDEF012345' 
 const passed = async (x: unknown) => ({ passed: x })
 const start = { cwd: '/w' }
 
-function fakeDollar(env: Record<string, string>, run: (argv: readonly string[]) => ProcessRunResult = () => OK, taken = false) {
+function fakeDollar(env: Record<string, string>, run: (argv: readonly string[]) => ProcessRunResult = () => OK, taken = false, host: { id?: string; files?: Map<string, string>; submit?: () => void } = {}) {
+  const files = host.files ?? new Map<string, string>()
   const runs: (readonly string[])[] = []
   const registered: unknown[] = []
   const logged: string[] = []
@@ -44,7 +45,16 @@ function fakeDollar(env: Record<string, string>, run: (argv: readonly string[]) 
         registered.push(spec)
       },
     },
-    prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } },
+    prompt: { submit: async ({ text }: { text: string }) => { host.submit?.(); sent.push(text); return {} } },
+    session: { id: async () => host.id ?? '' },
+    fs: {
+      read: async (path: string) => {
+        const text = files.get(path)
+        if (text === undefined) throw new Error(`ENOENT ${path}`)
+        return text
+      },
+      write: async (path: string, text: string) => { files.set(path, text) },
+    },
     clock: {
       sleep: async () => { slept.count += 1 },
       every: (ms: number, fn: () => void) => {
@@ -54,7 +64,7 @@ function fakeDollar(env: Record<string, string>, run: (argv: readonly string[]) 
       },
     },
   })
-  return { dollar, runs, registered, logged, sent, timers, slept }
+  return { dollar, runs, registered, logged, sent, timers, slept, files }
 }
 
 function hooks() {
@@ -406,4 +416,89 @@ test('outside tmux and iTerm2 nothing is run; a name taken elsewhere is left to 
   expect(taken.logged.some(line => line.includes('/terminal not registered'))).toBe(true)
   const e = { command: 'terminal', args: '' }
   expect(await other.run.handler(taken.dollar, e, passed)).toEqual({ passed: e })
+})
+
+// His ggf hotfix, 2026-12-14 16:23Z: two questions answered within 5 s, neither sent.
+test('a question one reading saw is sent at the next, still or not', async () => {
+  let screen = '$ '
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } } })
+  const watch: Watch = { label: '%12', read: async () => screenLines(screen), seen: ['$'], sent: ['$'], movingSince: null, timer: null, running: () => runs('bun') }
+  let now = 0
+  const read = async (shown: string) => { screen = shown; now += WATCH_TICK_MS; return watchTick(dollar, watch, now) }
+  const head = '$ ggf deploy hotfix\n▶ Your answer is needed:\n'
+  const first = `${head}◇  Prepare 1 pull request?\nYes\n`
+  // Asked, and answered before the screen ever stood still.
+  expect([await read(`${head}◆  Prepare 1 pull request?\n│  ● Yes / ○ No\n└`), await read(`${first}⠋ Preparing`)]).toEqual(['quiet', 'sent'])
+  expect(sent[0]).toContain('◇  Prepare 1 pull request?')
+  // The answered question is the one sent: the spinner after it sends nothing.
+  expect([await read(`${first}⠙ Preparing`), await read(`${first}⠹ Preparing`)]).toEqual(['quiet', 'quiet'])
+  // Asked and answered between two readings: its answered form is sent, on its own.
+  const second = `${first}✓ opened\n◇  Merge this pull request?\nYes\n`
+  expect([await read(`${second}⠋ Merging`), await read(`${second}⠙ Merging`)]).toEqual(['quiet', 'sent'])
+  expect(sent[1]).toContain('◇  Merge this pull request?')
+  // A step a spinner leaves behind is no question.
+  expect([await read(`${second}◇  Merged\n⠋ Comparing`), await read(`${second}◇  Merged\n⠙ Comparing`)]).toEqual(['quiet', 'quiet'])
+  expect(sent.length).toBe(2)
+})
+
+const NO_SESSION = '$.prompt.submit is not available in this mode: no session is bound in this process'
+const TRANSCRIPT = '/home/.claude/projects/-w/aaaa-1111.jsonl'
+
+// The same run, 16:24Z: the conversation moved to the background, its watch stayed in the process it
+// left, which could send nothing, and the process it went on in, with no TMUX, armed none.
+test('a conversation moved out of its terminal has its terminal followed where it goes on', async () => {
+  let screen = '$ '
+  let bound = true
+  const files = new Map<string, string>()
+  const env = { ...TMUX, ORCHESTRATOR_MODULE_DIR: '/m' }
+  const left = hooks()
+  const old = fakeDollar(env, tmuxWorld(() => screen, '', () => 'bun'), false, { id: 'aaaa-1111', files, submit: () => { if (!bound) throw new Error(NO_SESSION) } })
+  await left.start.handler(old.dollar, start, passed)
+  await left.run.handler(old.dollar, { command: 'terminal', args: '' }, passed)
+  const fire = async (fx: typeof old) => { fx.timers[0]!.fn(); await settle(); await settle() }
+  // Moved: every send is refused here, said once, and the watch is kept for his return.
+  bound = false
+  for (const line of ['one', 'two', 'three']) {
+    screen += `\n${line}\nContinue? [y/N] `
+    await fire(old)
+    await fire(old)
+  }
+  expect(old.sent).toEqual([])
+  expect(old.logged.filter(line => line.includes('no session is bound')).length).toBe(1)
+  expect(old.timers[0]!.cancelled).toBe(false)
+
+  // Where it goes on: no TMUX, the mark background.ts left names the transcript it continues.
+  files.set('/m/background-kept-bbbb-2222', `${TRANSCRIPT}\n`)
+  screen = '$ ggf\n◆  Update the server files?\n│  ○ Yes / ● No\n└'
+  const went = hooks()
+  const next = fakeDollar({ ORCHESTRATOR_MODULE_DIR: '/m' }, tmuxWorld(() => screen, '%12 %7\n', () => 'bun'), false, { id: 'bbbb-2222', files })
+  await went.start.handler(next.dollar, start, passed)
+  expect(next.runs.filter(argv => argv.includes('capture-pane'))).toEqual([captureArgv('tmux', SOCKET, '%12')])
+  // The question open on the screen is sent: the process it left could not.
+  await fire(next)
+  expect(next.sent.length).toBe(1)
+  expect(next.sent[0]).toContain('◆  Update the server files?')
+  // Moved again, it is found from there too.
+  expect(files.get('/m/terminal-watch-bbbb-2222')).toBe(files.get('/m/terminal-watch-aaaa-1111'))
+
+  // A continuing process that has the pane's environment takes the open question up the same way.
+  const given = hooks()
+  const restored = fakeDollar(env, tmuxWorld(() => screen, '%12 %7\n', () => 'bun'), false, { id: 'bbbb-2222', files })
+  await given.start.handler(restored.dollar, start, passed)
+  await fire(restored)
+  expect(restored.sent.length).toBe(1)
+
+  // His return: the process left sends again, and says a later refusal anew.
+  bound = true
+  screen = '$ ggf\ndone\nAgain? [y/N] '
+  await fire(old)
+  await fire(old)
+  expect(old.sent.length).toBe(1)
+
+  // A session with no TMUX that continues no other follows nothing.
+  const alone = hooks()
+  const none = fakeDollar({ ORCHESTRATOR_MODULE_DIR: '/m' }, tmuxWorld(() => screen, '%12 %7\n'), false, { id: 'cccc-3333', files })
+  await alone.start.handler(none.dollar, start, passed)
+  expect(none.timers).toEqual([])
 })

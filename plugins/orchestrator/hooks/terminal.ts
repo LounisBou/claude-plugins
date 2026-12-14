@@ -18,22 +18,26 @@
 // turn saw none of the questions of his ggf run, 2026-12-14), once the screen has stood still for
 // one reading. A key typed on the cursor's line sends nothing, and in a shell holds nothing back:
 // what stands above it is sent. A screen that never stands still is sent after a bound; a long
-// output keeps its last lines and says how many were cut. In tmux, while a program other than a
+// output keeps its last lines and says how many were cut. A clack question a reading saw is sent
+// at the next one, still or not: he answers some in a few seconds (his hotfix, 2026-12-14). In tmux, while a program other than a
 // shell is in front of the pane (his words: « quand la commande … est terminée »), the session is
 // woken only by a longer stillness or a longer bound, by a screen that asks for an answer at the
 // first still reading, or by the cursor's line come back to one a message already ended on: the
 // prompt of a remote shell or of a REPL. The watch ends with the pane. In tmux the pane carries
-// the mark of the pane that opened it, so the module a reload starts finds it again; iTerm2's split
-// is watched for the life of the module that opened it.
+// the mark of the pane that opened it, so the module a reload starts finds it again; a
+// conversation moved out of its terminal leaves a process that can send nothing, and the one it
+// goes on in, which has no TMUX, finds the pane by what was kept under the session it continues.
+// iTerm2's split is watched for the life of the module that opened it.
 import { targetOf, TMUX_TIMEOUT_MS, type TabTarget } from './tab-state.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { CHILD_CWD, logLine } from './module-io.ts'
+import { CHILD_CWD, logLine, moduleDir } from './module-io.ts'
+import { movedFrom } from './background.ts'
 
 // The host's prompt with `wait` (core types a text alone): `false` enters the running turn at its
 // next step, where the default waits for the session to be idle.
 type Prompting = { prompt: { submit(input: { text: string; wait: false }): Promise<unknown> } }
 // The nouns the command holds.
-type Held = Host<'plugin' | 'env' | 'process' | 'command' | 'clock'> & Prompting
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'command' | 'clock'> & Prompting
 
 export const TERMINAL_COMMAND = 'terminal'
 // An AppleScript to the app: bounded as the launcher bounds its own (PROBE_TIMEOUT, 8 s).
@@ -70,6 +74,8 @@ const ANCHOR_LEAST = 3
 const ASKS_END = /(?:[?:]|[[(]\s*y(?:es)?\s*\/\s*no?\s*[\])])$/i
 const ASKS_BLOCK = /^\s*(?:◆|\? )/
 const ASKING_LINES = 30
+// clack's open question (◆), and its answered form (◇) where it ends on `?`: the ◇ a step or a spinner leaves is none.
+const QUESTION = /^\s*(?:◆\s+(.+)|◇\s+(.+\?))$/
 
 export const OPENED = 'Terminal opened right of this session, in its directory, on its machine. Drag the border to resize it; `exit` closes it and leaves the session. What is typed and printed there is sent to this session.'
 
@@ -188,6 +194,28 @@ export function asks(lines: readonly string[]): boolean {
   return ASKS_END.test(lines.at(-1) ?? '') || lines.slice(-ASKING_LINES).some(line => ASKS_BLOCK.test(line))
 }
 
+const questions = (lines: readonly string[]): string[] => lines.flatMap(line => {
+  const found = QUESTION.exec(line)
+  return found ? [(found[1] ?? found[2])!] : []
+})
+
+// Whether `screen` holds a question, open or answered by now, that the session was not sent.
+function unsentQuestion(sent: readonly string[], screen: readonly string[]): boolean {
+  const left = questions(sent)
+  return questions(screen).some(question => {
+    const at = left.indexOf(question)
+    if (at >= 0) left.splice(at, 1)
+    return at < 0
+  })
+}
+
+// Where what a screen asks starts: its length where it asks nothing.
+function askedAt(lines: readonly string[]): number {
+  if (!asks(lines)) return lines.length
+  for (let i = lines.length - 1; i >= 0 && i >= lines.length - ASKING_LINES; i--) if (ASKS_BLOCK.test(lines[i]!)) return i
+  return lines.length - 1
+}
+
 /**
  * The message one reading sends: the new lines, each cut to WATCH_LINE_CHARS. Past WATCH_LINES, the cut is
  * in the middle: the first WATCH_HEAD_LINES (the typed command) and the end are kept.
@@ -214,6 +242,8 @@ export type Watch = {
   label: string; read: () => Promise<string[] | null>; seen: string[]; sent: string[]; movingSince: number | null; timer: { cancel(): void } | null
   running?: () => boolean; remote?: () => boolean; changedAt?: number; prompts?: string[]
   reading?: boolean; sending?: boolean
+  // What the last failed reading or send said, logged once until a message goes through.
+  failed?: string
 }
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((line, i) => line === b[i])
@@ -242,6 +272,8 @@ export async function watchTick($: Prompting, watch: Watch, now: number): Promis
   const hold = running ? WATCH_RUNNING_HOLD_MS : WATCH_HOLD_MS
   const cursor = cur.at(-1) ?? ''
   const stood = same(cur, watch.seen)
+  // A question the last reading saw goes now, though answered since or the screen moving again.
+  const posed = unsentQuestion(watch.sent, watch.seen)
   if (!stood) {
     // In a remote login, the line the last reading found the cursor on, a command now typed on it, is
     // a prompt: known with no still screen, which a command typed after another may never leave.
@@ -257,12 +289,12 @@ export async function watchTick($: Prompting, watch: Watch, now: number): Promis
     watch.seen = cur
     watch.movingSince ??= now
     watch.changedAt = now
-    if (!over && now - watch.movingSince < hold) return 'quiet'
+    if (!over && !posed && now - watch.movingSince < hold) return 'quiet'
   }
   if (watch.movingSince === null) return 'quiet'
   const held = now - watch.movingSince >= hold
   const fresh = newLines(watch.sent, cur)
-  const asking = running && stood && asks(fresh)
+  const asking = posed || (running && stood && asks(fresh))
   // A program runs there and its screen shows no question and no prompt a message ended on: its command is not known to be over.
   if (running && !held && !asking && !(watch.prompts ?? []).includes(cursor) && now - (watch.changedAt ?? now) < WATCH_RUNNING_STILL_MS) return 'quiet'
   // One message on its way at a time: what comes meanwhile goes with the next.
@@ -321,12 +353,18 @@ async function itermScreen($: Held, id: string): Promise<string[] | null> {
 
 async function tick($: Held, key: string, watch: Watch): Promise<void> {
   try {
-    if ((await watchTick($, watch, Date.now())) === 'gone') {
+    const done = await watchTick($, watch, Date.now())
+    if (done === 'sent') delete watch.failed
+    if (done === 'gone') {
       watch.timer?.cancel()
       memory.watches.delete(key)
     }
   } catch (err) {
-    await logLine($, 'terminal', `the terminal ${watch.label} was not read: ${messageOf(err)}`)
+    // A process the conversation moved out of refuses every send until it comes back: said once.
+    const why = messageOf(err)
+    if (watch.failed === why) return
+    watch.failed = why
+    await logLine($, 'terminal', `the terminal ${watch.label} was not read or sent, said once until a message goes through: ${why}`)
   }
 }
 
@@ -335,18 +373,47 @@ async function tick($: Held, key: string, watch: Watch): Promise<void> {
 const PROMPT_TRIES = 6
 const PROMPT_WAIT_MS = 300
 
-// One watch per terminal, one reading at a time. `fresh`: the pane was made just now.
-async function arm($: Held, key: string, label: string, reader: { read: Read; running?: () => boolean; remote?: () => boolean }, fresh = false): Promise<void> {
+// One watch per terminal, one reading at a time. `how`: the pane was made just now, or was followed
+// by a process the conversation moved out of, so that what it asks was maybe never sent.
+async function arm($: Held, key: string, label: string, reader: { read: Read; running?: () => boolean; remote?: () => boolean }, how?: 'made' | 'moved'): Promise<void> {
   const { read } = reader
   if (memory.watches.has(key)) return
   let first = (await read().catch(() => null)) ?? []
-  for (let i = 0; fresh && first.length === 0 && i < PROMPT_TRIES; i++) {
+  for (let i = 0; how === 'made' && first.length === 0 && i < PROMPT_TRIES; i++) {
     await $.clock.sleep(PROMPT_WAIT_MS)
     first = (await read().catch(() => null)) ?? []
   }
-  const watch: Watch = { label, read, seen: first, sent: first, movingSince: null, timer: null, ...(reader.running ? { running: reader.running } : {}), ...(reader.remote ? { remote: reader.remote } : {}) }
+  const taken = how === 'moved' ? askedAt(first) : first.length
+  const watch: Watch = { label, read, seen: first, sent: first.slice(0, taken), movingSince: taken < first.length ? Date.now() : null, timer: null, ...(reader.running ? { running: reader.running } : {}), ...(reader.remote ? { remote: reader.remote } : {}) }
   memory.watches.set(key, watch)
   watch.timer = $.clock.every(WATCH_TICK_MS, () => { void tick($, key, watch) })
+}
+
+// Where a session's terminals are, kept under its id for the one that continues it elsewhere.
+const keptPath = async ($: Held, id: string): Promise<string> => `${await moduleDir($)}/terminal-watch-${id}`
+
+async function keepTarget($: Held, target: TabTarget): Promise<void> {
+  try {
+    const id = await $.session.id()
+    if (id) await $.fs.write(await keptPath($, id), JSON.stringify(target))
+  } catch (err) {
+    await logLine($, 'terminal', `the terminals of this session are not kept for a move to the background: ${messageOf(err)}`)
+  }
+}
+
+/** A kept target, null for anything else. */
+function keptTarget(text: string): TabTarget | null {
+  try {
+    const { socket, pane } = JSON.parse(text) as { socket?: unknown; pane?: unknown }
+    return typeof socket === 'string' && socket !== '' && typeof pane === 'string' && /^%\d+$/.test(pane) ? { socket, pane } : null
+  } catch {
+    return null
+  }
+}
+
+async function movedTarget($: Held, source: string | null): Promise<TabTarget | null> {
+  if (source === null) return null
+  return keptTarget(String(await $.fs.read(await keptPath($, source)).catch(() => '')))
 }
 
 async function open($: Held): Promise<string> {
@@ -357,7 +424,8 @@ async function open($: Held): Promise<string> {
     const pane = lastLine(done.stdout)
     if (done.exitCode !== 0 || !/^%\d+$/.test(pane)) return `No terminal opened: tmux refused the pane (${lastLine(done.stderr) || `exit ${done.exitCode}`}).`
     await $.process.run(markArgv(bin, target, pane), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
-    await arm($, pane, pane, tmuxReader($, bin, target.socket, pane), true)
+    await arm($, pane, pane, tmuxReader($, bin, target.socket, pane), 'made')
+    await keepTarget($, target)
     return OPENED
   }
   const id = itermSessionOf(await $.env.get('ITERM_SESSION_ID'))
@@ -366,18 +434,22 @@ async function open($: Held): Promise<string> {
   if (done.exitCode !== 0) return `No terminal opened: iTerm2 refused the split (${lastLine(done.stderr) || `exit ${done.exitCode}`}).`
   const made = /^made (\S+)$/.exec(lastLine(done.stdout))?.[1]
   if (made === undefined) return 'No terminal opened: iTerm2 lists no session of this tab.'
-  await arm($, made, 'of this tab', { read: () => itermScreen($, made) }, true)
+  await arm($, made, 'of this tab', { read: () => itermScreen($, made) }, 'made')
   return OPENED
 }
 
-// The terminals this pane opened before this module started (a reload of the plugins): watched again.
+// The terminals this session's pane opened before this module started (a reload of the plugins, a
+// move to the background): watched again.
 async function watchAgain($: Held): Promise<void> {
-  const target = targetOf(await $.env.get('TMUX'), await $.env.get('TMUX_PANE'))
+  const source = await movedFrom($)
+  const target = targetOf(await $.env.get('TMUX'), await $.env.get('TMUX_PANE')) ?? await movedTarget($, source)
   if (!target) return
   const bin = (await $.env.get('ORCHESTRATOR_TMUX')) || 'tmux'
   const listed = await $.process.run(marksArgv(bin, target.socket), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
   if (listed.exitCode !== 0) return
-  for (const pane of ownedPanes(String(listed.stdout ?? ''), target.pane)) await arm($, pane, pane, tmuxReader($, bin, target.socket, pane))
+  const panes = ownedPanes(String(listed.stdout ?? ''), target.pane)
+  for (const pane of panes) await arm($, pane, pane, tmuxReader($, bin, target.socket, pane), source === null ? undefined : 'moved')
+  if (panes.length > 0) await keepTarget($, target)
 }
 
 export function register(on: On<Held>): void {
