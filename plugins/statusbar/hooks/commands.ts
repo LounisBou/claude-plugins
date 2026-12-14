@@ -5,7 +5,7 @@
 // run through to the markdown body, so the command still works, with a turn, as
 // it did before this module. The markdown files stay the commands' public face
 // and the whole path under a non-interactive run and on a host that does not load modules.
-import type { On } from '../core/host.ts'
+import { CHILD_CWD, type On } from '../core/host.ts'
 import { KEYS, type StatusbarHost } from './config-sync.ts'
 
 // The restart line the install command ends on, as the markdown body says it.
@@ -46,7 +46,7 @@ async function configPath($: StatusbarHost): Promise<string> {
 
 // Runs one of the plugin's two scripts and answers its output.
 async function runScript($: StatusbarHost, script: string, tail: string): Promise<{ text: string }> {
-  const run = await $.process.run(['bash', `${$.plugin.root}/${script}`], { timeoutMs: 60000 })
+  const run = await $.process.run(['bash', `${$.plugin.root}/${script}`], { timeoutMs: 60000, cwd: CHILD_CWD })
   return { text: scriptText(run, tail) }
 }
 

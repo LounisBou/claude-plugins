@@ -48,3 +48,9 @@ test('a script that cannot start is said in a line, and never thrown into the ho
   const answer = await mounted()(host(async () => { throw new Error('spawn node ENOENT') }), {})
   assert.deepEqual(answer, { text: 'learning: the health report did not run: spawn node ENOENT' })
 })
+
+test('the health script starts in the root, the session\'s working directory perhaps removed', async () => {
+  const at: (string | undefined)[] = []
+  await mounted()(host(async (_argv, init) => (at.push(init?.cwd), { exitCode: 0, stdout: 'ok', stderr: '' })), {})
+  assert.deepEqual(at, ['/'])
+})

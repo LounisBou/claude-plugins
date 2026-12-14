@@ -5,7 +5,7 @@
 // script writes through journal-sync.ts. Writing is an observation: the caller catches what this
 // throws, logs it, and lets its own decision stand.
 import { foldDropped, journalEntryOf, journalFileOf, JOURNAL_FOLD_FILE, prunable } from './learning.ts'
-import { reasonOf, type Host } from './host.ts'
+import { CHILD_CWD, reasonOf, type Host } from './host.ts'
 import { removeArgv, withLockOver, writeAtomicOver, type StoreIo } from './store-io.ts'
 
 export interface JournalIo extends StoreIo {
@@ -24,7 +24,7 @@ export function journalIoOf($: Host<'fs' | 'process'> & { readonly clock: Host<'
       if (/ENOENT|no such/i.test(reasonOf(err))) return undefined
       throw err
     }),
-    run: (argv) => $.process.run(argv, { timeoutMs: 5000 }),
+    run: (argv) => $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }),
     mtimeMs: (path) => $.fs.stat(path).then((stat) => stat.mtimeMs, () => undefined),
     sleep: (ms) => $.clock.sleep(ms),
     now: Date.now,

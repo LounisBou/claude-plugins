@@ -102,6 +102,16 @@ test('doctor answers with install.sh --check output and the remedy for its exit 
   expect(runs[0]?.argv[2]).toBe('--check')
 })
 
+test('doctor starts in the root, the session\'s working directory perhaps removed', async ($, on) => {
+  const at: (string | undefined)[] = []
+  on('process.run', (_$, e) => {
+    at.push(e.init?.cwd)
+    return { value: ok }
+  })
+  await $.command.run({ command: 'pr-review:doctor', args: '' })
+  expect(at).toEqual(['/'])
+})
+
 test('install runs the login step and waits for the browser', async ($, on) => {
   const runs: NounEvents['process.run'][] = []
   on('process.run', (_$, e) => {

@@ -23,6 +23,7 @@ export function world(on: TestOn, opts: FakeOptions = {}) {
   const files = new Map<string, string>(Object.entries(opts.files ?? {}))
   const env: Record<string, string> = { HOME: '/home/u', ...(opts.env ?? {}) }
   const ran: (readonly string[])[] = []
+  const at: (string | undefined)[] = []
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('config.set', (_$, e) => ({ value: e.value }))
   on('command.run', (_$, e) => ({ text: markdown(e.command, e.args) }))
@@ -43,7 +44,8 @@ export function world(on: TestOn, opts: FakeOptions = {}) {
   on('process.run', (_$, e) => {
     if (opts.failRun) throw new Error(opts.failRun)
     ran.push(e.argv)
+    at.push(e.init?.cwd)
     return { value: opts.run ?? { exitCode: 0, stdout: '', stderr: '' } }
   })
-  return { files, ran }
+  return { files, ran, at }
 }

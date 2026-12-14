@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 
 import type { GithubPane, GithubPaneRow } from '../types/index.d.ts'
-import { reasonOf, type Events, type FsEntry, type Host, type On } from '../core/host.ts'
+import { CHILD_CWD, reasonOf, type Events, type FsEntry, type Host, type On } from '../core/host.ts'
 import {
   AUTO_DEPLOY_FILE, bashDeploys, DEPLOY_ENVS, type DeployEnv, firstRefusal, parseDeclared, parseDeployList, skillDeploys, type Declared, type Deploy, type DeployList,
 } from './deploy.ts'
@@ -130,6 +130,14 @@ export function ghRequest(raw: ToolInput): GhRequest | string {
 // whether one was refused by an unreachable GitHub with no answer of GitHub since (an engine call of gh.py going through).
 const ownCalls = { inFlight: 0, refused: false }
 
+// Whether gh.py reads the session's directory for this call: its origin where no repository is named, the checkout's
+// branch where pr-create names no head or pr-get neither a pull request nor a branch, image-upload's relative paths.
+function readsDirectory(command: string, args: Record<string, unknown>, repo: string | undefined): boolean {
+  if (!repo || command === 'image-upload') return true
+  if (command === 'pr-create') return !args['head']
+  return command === 'pr-get' && !args['pr'] && !args['branch']
+}
+
 // The request travels as JSON on stdin: gh.py maps it onto its own parser,
 // refuses what that parser does not declare, and writes the bodies to a
 // private directory it removes. No argv is built and no file written here.
@@ -140,7 +148,7 @@ async function runGhRaw(
 ): Promise<{ out: string; err: string }> {
   const r = await $.process.run(
     ['python3', $.plugin.root + '/engine/gh.py', '--stdin-json'],
-    { stdin: JSON.stringify({ command, args, repo, ...(full ? { full: true } : {}) }), timeoutMs: 120_000 },
+    { stdin: JSON.stringify({ command, args, repo, ...(full ? { full: true } : {}) }), timeoutMs: 120_000, ...(readsDirectory(command, args, repo) ? {} : { cwd: CHILD_CWD }) },
   )
   if (r.exitCode !== 0) throw new Error(r.stderr || 'gh.py exited ' + r.exitCode)
   ownCalls.refused = false
@@ -705,12 +713,12 @@ export const DIAGNOSTIC: Record<number, string> = {
   14: 'GitHub sign-in started: enter the code above in the browser, then run /github:doctor',
 }
 
-// install.sh run in the session's directory, its output verbatim and its exit
+// install.sh, which reads no directory: its output verbatim and its exit
 // code named. /github:install lets it install gh and start the browser
 // sign-in, which can take minutes; /github:doctor only checks (--check).
 export async function diagnose($: Mod, check = false): Promise<string> {
   const argv = ['bash', $.plugin.root + '/install.sh', ...(check ? ['--check'] : [])]
-  const r = await $.process.run(argv, { timeoutMs: check ? 60_000 : 600_000 })
+  const r = await $.process.run(argv, { timeoutMs: check ? 60_000 : 600_000, cwd: CHILD_CWD })
   const out = [r.stdout, r.stderr].map((t: string) => (t ?? '').trimEnd()).filter(Boolean).join('\n')
   const meaning = DIAGNOSTIC[r.exitCode] ?? 'an unexpected failure'
   return out + '\n\nExit code ' + r.exitCode + ': ' + meaning + '.'
@@ -1740,7 +1748,7 @@ async function dropClosed($: Mod, rec: Reconciler, config: string, repo: string,
   // What the machine saw of their labels goes with the readings.
   const data = await dataDir($)
   const forgotten = data ? gone.map((name) => seenPath(data, repo, Number(name.slice(0, -'.json'.length)))) : []
-  const ran = await $.process.run(['rm', '-f', '--', ...gone.map((name) => dir + '/' + name), ...forgotten], { timeoutMs: 10_000 })
+  const ran = await $.process.run(['rm', '-f', '--', ...gone.map((name) => dir + '/' + name), ...forgotten], { timeoutMs: 10_000, cwd: CHILD_CWD })
   if (ran.exitCode !== 0) sayOnce($, rec, 'github: the reconciler could not remove the readings of closed pull requests of ' + repo + ': ' + (String(ran.stderr ?? '').trim() || 'exit ' + ran.exitCode))
 }
 
@@ -1899,7 +1907,7 @@ async function reconcilePr(
 async function postForge($: Mod, repo: string, head: string, post: ForgePost): Promise<string | undefined> {
   const run = await $.process.run([
     'python3', $.plugin.root + '/engine/forge_status.py', '--repo', repo, '--head', head, '--what', post.name, '--state', post.state, '--description', post.description,
-  ], { timeoutMs: 30_000 })
+  ], { timeoutMs: 30_000, cwd: CHILD_CWD })
   return run.exitCode === 0 ? undefined : String(run.stderr || 'forge_status.py exited ' + run.exitCode).trim()
 }
 
@@ -2037,7 +2045,7 @@ async function syncForge(
       'python3', $.plugin.root + '/engine/record.py', '--repo', repo, '--pr', String(row.number), '--head', row.head, '--kind', copy.kind,
       '--result', copy.result, '--producer', copy.producer, '--detail', 'copied from the forge, ' + forgeContext(copy.kind) + ' posted by ' + viewer,
       '--session', FORGE_SESSION, '--at', copy.at, '--copy',
-    ], { timeoutMs: 30_000 })
+    ], { timeoutMs: 30_000, cwd: CHILD_CWD })
     if (run.exitCode !== 0) {
       ok = false
       imported = false
@@ -2178,7 +2186,7 @@ async function reconcileTick($: Mod): Promise<void> {
         if (await carriedElsewhere($, rec, root, repo, row)) {
           // The commit count a gate would have kept: without it a later head carries none of this one's records.
           await keepCount($, { state: 'open', repo, pr: row.number, head: row.head, ...(row.commits === undefined ? {} : { commits: row.commits }) })
-          const removed = await $.process.run(['rm', '-f', '--', reconcilePath(config, repo, row.number)], { timeoutMs: 10_000 })
+          const removed = await $.process.run(['rm', '-f', '--', reconcilePath(config, repo, row.number)], { timeoutMs: 10_000, cwd: CHILD_CWD })
           if (removed.exitCode === 0) rec.kept.set(key, fingerprint)
           rec.held.delete(flapKey(repo, row.number))
           continue
@@ -2876,10 +2884,10 @@ const LOCK_STALE_MS = 30_000
 
 async function withListLock<T>($: Mod, path: string, work: () => Promise<T>): Promise<T> {
   const lock = path + '.lock'
-  const made = await $.process.run(['mkdir', '-p', '--', path.slice(0, path.lastIndexOf('/'))], { timeoutMs: 10_000 })
+  const made = await $.process.run(['mkdir', '-p', '--', path.slice(0, path.lastIndexOf('/'))], { timeoutMs: 10_000, cwd: CHILD_CWD })
   if (made.exitCode !== 0) throw new Error(made.stderr || 'mkdir exited ' + made.exitCode)
   for (let tries = 0; ; tries++) {
-    const taken = await $.process.run(['sh', '-c', 'set -C; echo "$$" > "$1"', 'sh', lock], { timeoutMs: 10_000 })
+    const taken = await $.process.run(['sh', '-c', 'set -C; echo "$$" > "$1"', 'sh', lock], { timeoutMs: 10_000, cwd: CHILD_CWD })
     if (taken.exitCode === 0) break
     let mtimeMs: number
     try {
@@ -2888,16 +2896,16 @@ async function withListLock<T>($: Mod, path: string, work: () => Promise<T>): Pr
       throw new Error(taken.stderr || lock + ' could not be taken')
     }
     if (Date.now() - mtimeMs > LOCK_STALE_MS) {
-      await $.process.run(['rm', '-f', '--', lock], { timeoutMs: 10_000 })
+      await $.process.run(['rm', '-f', '--', lock], { timeoutMs: 10_000, cwd: CHILD_CWD })
       continue
     }
     if (tries >= LOCK_TRIES) throw new Error(path + ' stays locked by another session; try again')
-    await $.process.run(['sleep', LOCK_POLL], { timeoutMs: 10_000 })
+    await $.process.run(['sleep', LOCK_POLL], { timeoutMs: 10_000, cwd: CHILD_CWD })
   }
   try {
     return await work()
   } finally {
-    await $.process.run(['rm', '-f', '--', lock], { timeoutMs: 10_000 }).catch(() => undefined)
+    await $.process.run(['rm', '-f', '--', lock], { timeoutMs: 10_000, cwd: CHILD_CWD }).catch(() => undefined)
   }
 }
 
@@ -2908,10 +2916,10 @@ async function writeAutoMerge($: Mod, path: string, text: string): Promise<void>
   const temp = path + '.' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.tmp'
   try {
     await $.fs.write(temp, text)
-    const moved = await $.process.run(['mv', '-f', '--', temp, path], { timeoutMs: 10_000 })
+    const moved = await $.process.run(['mv', '-f', '--', temp, path], { timeoutMs: 10_000, cwd: CHILD_CWD })
     if (moved.exitCode !== 0) throw new Error(moved.stderr || 'mv exited ' + moved.exitCode)
   } catch (err) {
-    await $.process.run(['rm', '-f', '--', temp], { timeoutMs: 10_000 }).catch(() => undefined)
+    await $.process.run(['rm', '-f', '--', temp], { timeoutMs: 10_000, cwd: CHILD_CWD }).catch(() => undefined)
     throw err
   }
 }
@@ -3415,7 +3423,7 @@ async function writeRecord($: Mod, e: ToolInput, origin: string): Promise<Answer
   ]
   // The record is checked and its status read first: the status reaches the forge, where the other machine's gate reads it,
   // before the record is written here at the status's instant, and a status the forge refuses writes nothing.
-  const checked = await $.process.run([...argv, '--status'], { timeoutMs: 30_000 })
+  const checked = await $.process.run([...argv, '--status'], { timeoutMs: 30_000, cwd: CHILD_CWD })
   if (checked.exitCode !== 0) return { result: String(checked.stderr || 'record.py exited ' + checked.exitCode).trim(), isError: true }
   const copy = recordStatusOf(String(checked.stdout))
   if (!copy) return { result: 'github: record.py --status gave no status to post: ' + String(checked.stdout).trim(), isError: true }
@@ -3428,7 +3436,7 @@ async function writeRecord($: Mod, e: ToolInput, origin: string): Promise<Answer
       isError: true,
     }
   }
-  const run = await $.process.run([...argv, '--at', copy.at], { timeoutMs: 30_000 })
+  const run = await $.process.run([...argv, '--at', copy.at], { timeoutMs: 30_000, cwd: CHILD_CWD })
   if (run.exitCode !== 0) {
     return { result: String(run.stderr || 'record.py exited ' + run.exitCode).trim() + ' (its status is on the forge: the reconciler copies it here)', isError: true }
   }
@@ -3526,7 +3534,7 @@ async function pruneRecords($: Mod): Promise<void> {
       if (SHA.test(name) && Number((await $.fs.stat(pushed + '/' + name)).mtimeMs) < cut) stale.push(pushed + '/' + name)
     }
   }
-  if (stale.length > 0) await $.process.run(['rm', '-rf', '--', ...stale], { timeoutMs: 60_000 })
+  if (stale.length > 0) await $.process.run(['rm', '-rf', '--', ...stale], { timeoutMs: 60_000, cwd: CHILD_CWD })
   await $.fs.write(stamp, new Date().toISOString() + '\n')
 }
 

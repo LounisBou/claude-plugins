@@ -26,6 +26,7 @@ type World = {
   logged?: string[]                   // the lines the module logs
   exists?: string[]                   // the paths that exist, beside the files
   runs?: string[][]                   // every command line run
+  at?: (string | undefined)[]        // where a node script was started from
   node?: { exitCode: number; stdout: string; stderr: string }   // what a node script answers
 }
 
@@ -43,6 +44,7 @@ async function world(on: TestOn, w: World = {}, specs: ToolSpec[] = []) {
     const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     const no = { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     w.runs?.push([...e.argv])
+    if (e.argv[0] === 'node') w.at?.push(e.init?.cwd)
     if (e.argv[0] === 'mv') return ok()
     if (e.argv[0] === 'node') return { value: { isStdoutTruncated: false, isStderrTruncated: false, ...(w.node ?? { exitCode: 0, stdout: '', stderr: '' }) } }
     if (args === 'rev-parse --is-inside-work-tree') return w.inside === false ? no : ok('true')
@@ -384,6 +386,15 @@ test('the turn that ran implement:close ends on the learning plugin\'s start com
   expect(logged).toEqual(['implement: learning retrospective: not started, 0 candidates wait and it starts at 3'])
   await turnEnd($, false)
   expect(started(runs).length).toBe(1)
+})
+
+test('the retrospective starts in the root, the session\'s working directory perhaps removed', async ($, on) => {
+  const at: (string | undefined)[] = []
+  await world(on, { ...WITH_LEARNING, at })
+  await start($)
+  await skill($, 'close')
+  await turnEnd($, false)
+  expect(at).toEqual(['/'])
 })
 
 test('no other skill\'s turn, and no aborted close, starts the retrospective', async ($, on) => {

@@ -1,5 +1,5 @@
 // The cloudflare mod: a thin facade over the engine.
-import { fieldsOf, reasonOf, type Bytes, type Events, type Host, type On } from '../core/host.ts'
+import { CHILD_CWD, fieldsOf, reasonOf, type Bytes, type Events, type Host, type On } from '../core/host.ts'
 
 // What the module reads of the host.
 type CfHost = Host<'plugin' | 'process' | 'session' | 'tool' | 'ui'> & Bytes
@@ -62,9 +62,11 @@ export function entryFor(command: string): string {
 // from the input, and the token never leaves the engine.
 async function runCf($: CfHost, command: string, args: Record<string, unknown> = {}, account?: string): Promise<string> {
   const entry = entryFor(command)
+  // An argument that names a file (--file, --extra-file, --body-file, restore's path) is read from the session's directory.
+  const namesFile = Object.keys(args).some((key) => key === 'path' || key.endsWith('file'))
   const r = await $.process.run(
     ['python3', $.plugin.root + '/engine/' + entry, '--stdin-json'],
-    { stdin: JSON.stringify({ command, args, account }), timeoutMs: 120_000 },
+    { stdin: JSON.stringify({ command, args, account }), timeoutMs: 120_000, ...(namesFile ? {} : { cwd: CHILD_CWD }) },
   )
   if (r.exitCode !== 0) throw new Error(r.stderr || entry + ' exited ' + r.exitCode)
   return r.isStdoutTruncated ? r.stdout + '\n[output cut at 4 MiB]' : r.stdout
@@ -219,11 +221,11 @@ export const DIAGNOSTIC: Record<number, string> = {
   15: 'the local Caddy is not ready: fix what is named, then run /cloudflare:doctor',
 }
 
-// install.sh run in the session's directory, its output verbatim and its exit
+// install.sh, which reads no directory: its output verbatim and its exit
 // code named. Both commands only check; install also says how to set up.
 export async function diagnose($: CfHost, check = false): Promise<string> {
   const argv = ['bash', $.plugin.root + '/install.sh', ...(check ? ['--check'] : [])]
-  const r = await $.process.run(argv, { timeoutMs: 120_000 })
+  const r = await $.process.run(argv, { timeoutMs: 120_000, cwd: CHILD_CWD })
   const out = [r.stdout, r.stderr].map((t) => (t ?? '').trimEnd()).filter(Boolean).join('\n')
   const meaning = DIAGNOSTIC[r.exitCode] ?? 'an unexpected failure'
   return out + '\n\nExit code ' + r.exitCode + ': ' + meaning + '.'

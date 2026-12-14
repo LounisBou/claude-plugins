@@ -8,7 +8,7 @@
 // Never a trap: any prompt the user types, an interrupted turn or a /clear releases the loop.
 import { loop, resetLoop, GH_TOOL, MAX_PASSES } from './state.ts'
 import { isSpawned } from '../core/env.ts'
-import { answerOf, fieldsOf, reasonOf, type Host, type Events, type On } from '../core/host.ts'
+import { answerOf, CHILD_CWD, fieldsOf, reasonOf, type Host, type Events, type On } from '../core/host.ts'
 import { findingEvent } from '../core/learning.ts'
 import { REVIEW_ROUNDS, reviewRounds } from '../core/readiness.ts'
 import { wakeReconciler } from '../core/reconcile-wake.ts'
@@ -276,7 +276,7 @@ async function github($: Host<'tool' | 'process'>, call: ToolCall): Promise<unkn
       if (thrown !== undefined) throw thrown
       return answer
     }
-    await $.process.run(['sleep', pause], { timeoutMs: 10_000 })
+    await $.process.run(['sleep', pause], { timeoutMs: 10_000, cwd: CHILD_CWD })
   }
 }
 

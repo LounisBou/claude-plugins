@@ -8,7 +8,7 @@
 // handler that fails passes the run on, and the markdown spends a turn running
 // install.sh as it always did. The preflight is the same scripts/preflight.sh
 // the skills run, so the two routes cannot disagree on what is missing.
-import type { Host, On, ProcessRunResult } from '../core/host.ts'
+import { CHILD_CWD, type Host, type On, type ProcessRunResult } from '../core/host.ts'
 
 // The exit codes of install.sh and of a skill's preflight, the remedy rows
 // commands/doctor.md prints. 13 comes only from a skill's preflight.
@@ -42,7 +42,7 @@ export const CHECK_TIMEOUT_MS = 60_000
 
 async function install($: Host<'plugin' | 'process'>, check: boolean): Promise<ProcessRunResult> {
   const argv = ['bash', $.plugin.root + '/install.sh', ...(check ? ['--check'] : [])]
-  return $.process.run(argv, { timeoutMs: check ? CHECK_TIMEOUT_MS : INSTALL_TIMEOUT_MS })
+  return $.process.run(argv, { timeoutMs: check ? CHECK_TIMEOUT_MS : INSTALL_TIMEOUT_MS, cwd: CHILD_CWD })
 }
 
 // A passing install does not stand for a skill's preflight: install checks only

@@ -92,6 +92,20 @@ test('a write goes to cf-write.py, the same request on stdin', async ($, on) => 
   expect(runs[0]?.['account']).toBeUndefined()
 })
 
+test('a call that names no file starts in the root, one naming a file keeps the session\'s directory', async ($, on) => {
+  const at: (string | undefined)[] = []
+  await stubMod(on, [], e => {
+    at.push(e.init?.cwd)
+    return { exitCode: 0, stdout: 'ok', stderr: '' }
+  })
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+
+  await call($, 'dns-get', { zone: 'example.com', record: 'www' })
+  await call($, 'restore', { path: 'backups/example.json' })
+
+  expect(at).toEqual(['/', undefined])
+})
+
 test('a command missing from READS is sent as a write', async ($, on) => {
   const runs: CfRun[] = []
   await stubMod(on, runs)

@@ -3,6 +3,7 @@
 // `next` first and returns what it resolved to; its own bookkeeping runs in a try of its own, so
 // a failure here never changes, delays past its bound, or repeats the call it observed (an
 // observer fails open). The events are built in collect.ts; this file only reads the host.
+import { CHILD_CWD } from '../core/host.ts'
 import {
   agentClosed, agentSpawned, askOf, checkOf, Collector, firstRepository, firstTurn, mcpOf, originOf, permissionAsk, remoteUrlsArgv, renamedTo, repositoryOf, sessionEnd, sessionStart, sessionTitleOf, titleFromTranscriptHead, toolEvents, TRANSCRIPT_HEAD_BYTES, transcriptCallIds, transcriptToolEvents,
   turnEnd, usageFacts, type Event,
@@ -17,7 +18,7 @@ export interface Host {
   readonly plugin: { readonly root: string }
   readonly env: { get(name: string): Promise<string | undefined> }
   readonly clock: { now(): Promise<number> }
-  readonly process: { run(argv: readonly string[], init?: { stdin?: string; timeoutMs?: number }): Promise<{ exitCode: number; stdout: string; stderr: string }> }
+  readonly process: { run(argv: readonly string[], init?: { cwd?: string; stdin?: string; timeoutMs?: number }): Promise<{ exitCode: number; stdout: string; stderr: string }> }
   readonly session: {
     id(): Promise<string>
     model(): Promise<string>
@@ -70,7 +71,7 @@ export function register(on: On): void {
 async function flush($: Host, collector: Collector): Promise<void> {
   const lines = collector.drain()
   if (lines === '') return
-  const run = await $.process.run(scriptArgv($.plugin.root, 'append', await configDir($)), { stdin: lines, timeoutMs: WRITE_TIMEOUT_MS })
+  const run = await $.process.run(scriptArgv($.plugin.root, 'append', await configDir($)), { stdin: lines, timeoutMs: WRITE_TIMEOUT_MS, cwd: CHILD_CWD })
   if (run.exitCode !== 0) throw new Error(`append exited ${run.exitCode}: ${run.stderr.trim().split('\n').pop() ?? ''}`)
   // The writer speaks only to say what the operator should know once (the export has no repository to push to).
   const said = run.stdout.trim()
@@ -87,7 +88,7 @@ async function readTitle($: Host, collector: Collector): Promise<void> {
     const info = await $.session.info()
     const path = typeof info === 'object' && info !== null ? (info as Record<string, unknown>)['transcriptPath'] : undefined
     if (typeof path !== 'string' || path === '') return
-    const run = await $.process.run(['head', '-c', String(TRANSCRIPT_HEAD_BYTES), '--', path], { timeoutMs: HEAD_READ_TIMEOUT_MS })
+    const run = await $.process.run(['head', '-c', String(TRANSCRIPT_HEAD_BYTES), '--', path], { timeoutMs: HEAD_READ_TIMEOUT_MS, cwd: CHILD_CWD })
     if (run.exitCode === 0) collector.setTitle(titleFromTranscriptHead(run.stdout))
   } catch { /* the title stays unknown */ }
 }
@@ -105,7 +106,7 @@ async function readRepository($: Host): Promise<string | undefined> {
     const named = typeof remote === 'string' ? repositoryOf(remote) : undefined
     if (named !== undefined) return named
     if (typeof root !== 'string' || root === '') return undefined
-    const run = await $.process.run(remoteUrlsArgv(root), { timeoutMs: REMOTES_READ_TIMEOUT_MS })
+    const run = await $.process.run(remoteUrlsArgv(root), { timeoutMs: REMOTES_READ_TIMEOUT_MS, cwd: CHILD_CWD })
     return run.exitCode === 0 ? firstRepository(run.stdout) : undefined
   } catch {
     return undefined
@@ -259,7 +260,7 @@ export function mount(on: On, collector: Collector): void {
       const argv = scriptArgv($.plugin.root, 'export', await configDir($))
       const started = await $.clock.now()
       try {
-        const run = await $.process.run(argv, { timeoutMs: EXPORT_TIMEOUT_MS })
+        const run = await $.process.run(argv, { timeoutMs: EXPORT_TIMEOUT_MS, cwd: CHILD_CWD })
         return { text: `${run.stdout}${run.stderr}`.trim() || `export exited ${run.exitCode}` }
       } catch (error) {
         // The host rejects alike for a command that did not start and one it killed: only the time tells.
