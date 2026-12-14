@@ -3,7 +3,7 @@
 import '../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -461,7 +461,11 @@ describe('learning events: the orchestrator\'s scripts write, core reads', () =>
   it('reads every event the dispatch record writes through its own entry point, into the configuration directory\'s journal', () => {
     const config = mkdtempSync(join(tmpdir(), 'journal-'))
     const record = join(config, 'claude-orchestrator', 'briefs', 'p', 'dispatch.jsonl')
-    const env = { ...process.env, CLAUDE_CONFIG_DIR: config, HOME: config, CLAUDE_CODE_SESSION_ID: 'orch-1' }
+    // A gh that reads no forge: `close` asks it for the merged pull request's files.
+    const bin = join(config, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const env = { ...process.env, PATH: `${bin}:${process.env['PATH']}`, CLAUDE_CONFIG_DIR: config, HOME: config, CLAUDE_CODE_SESSION_ID: 'orch-1' }
     const run = (...args: string[]): string => execFileSync('plugins/orchestrator/skills/orchestrator/scripts/dispatch-record.sh', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     run('goals', record, 'init', '--spec', 'none')
     const id = run('open', record, '--class', 'feature', '--tier', 'deep').trim()
@@ -477,6 +481,8 @@ describe('learning events: the orchestrator\'s scripts write, core reads', () =>
     assert.ok(events.every(event => event !== undefined))
     // Each of the eight writes is published as a dispatch event beside its step, link or escape.
     assert.deepEqual(events.map(event => event?.kind).sort(), [...Array(8).fill('dispatch'), 'escape', 'link', 'link', 'step', 'step', 'step', 'step'])
+    // gh keeps its state under HOME: the real one has run here, and its detached telemetry child can write after the removal starts.
+    assert.equal(existsSync(join(config, '.local')), false)
     rmSync(config, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
 })
