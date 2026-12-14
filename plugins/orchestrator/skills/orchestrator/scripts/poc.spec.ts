@@ -509,6 +509,20 @@ test('close unpublishes first, and stays open to be run again when an unpublish 
   assert.equal(stateOf(w).sets[0]?.closed_at, NOW.toISOString())
 })
 
+test('close names each variant\'s preview configuration while its checkout holds one, and the takeover names PREVIEW_HOME', async () => {
+  const w = world()
+  const a = checkout('a')
+  const b = checkout('b')
+  await opened(w, a, b)
+  writeFileSync(steps('185-A'), '## A-1 bar — /bar\n- see : bar\n')
+  assert.match(await cli(w, 'publish', '185-A'), /^0\|/)
+  assert.match(takeoverLines(w.deps.env, w.deps).join('\n'), /PREVIEW_HOME/)
+  rmSync(join(b, '.claude', 'preview.json'))
+  w.calls.length = 0
+  assert.match(await cli(w, 'close', '185'), /^0\|/)
+  assert.deepEqual(w.calls, [['unpublish', '--id', '185-A', '--config', join(a, '.claude', 'preview.json')], ['unpublish', '--id', '185-B']])
+})
+
 test('with one checkout for both, B is refused when A\'s published commit is not its ancestor', async () => {
   const w = world()
   const a = checkout('a')
