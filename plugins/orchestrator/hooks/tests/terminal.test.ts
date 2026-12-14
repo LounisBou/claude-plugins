@@ -7,7 +7,7 @@
 import { expect, test } from 'claude-code/testing'
 import {
   register, splitArgv, markArgv, marksArgv, ownedPanes, captureArgv, itermSessionOf, itermScript, itermReadScript, screenLines, newLines, watchText,
-  watchTick, runs, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_RUNNING_STILL_MS, WATCH_RUNNING_HOLD_MS, WATCH_LINES, WATCH_HEAD_LINES, type Watch,
+  watchTick, runs, asks, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_RUNNING_STILL_MS, WATCH_RUNNING_HOLD_MS, WATCH_LINES, WATCH_HEAD_LINES, type Watch,
 } from '../terminal.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
@@ -237,6 +237,78 @@ test('a dropped message is sent again with what follows it', async () => {
   await watchTick(dollar, watch, 6000)
   expect(await watchTick(dollar, watch, 9000)).toBe('sent')
   expect(sent.at(-1)!.split('\n').slice(1)).toEqual(['$ ls', 'f1', '$ pwd', '/w', '$'])
+})
+
+// His ggf run, 2026-12-14: a question he answered after 13 s was never sent, under a program.
+test('a program that asks is sent at the first still reading, a pause in its output is not', async () => {
+  expect(['Merge it? ', 'Delete? [y/N]', 'Password:', 'Continue (yes/no)'].map(line => asks(screenLines(line)))).toEqual([true, true, true, true])
+  expect(asks(['◆  Prepare 3 pull requests?', '│  ● Yes / ○ No', '└'])).toBe(true)
+  expect(asks(['? Pick a version', '❯ 1.2.3'])).toBe(true)
+  expect([asks(['compiling module 1']), asks(['◇  Prepare?', 'Yes']), asks([])]).toEqual([false, false, false])
+  let screen = '$ '
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } } })
+  const watch: Watch = { label: '%12', read: async () => screenLines(screen), seen: ['$'], sent: ['$'], movingSince: null, timer: null, running: () => runs('bun') }
+  let now = 0
+  const read = async (shown = screen) => { screen = shown; now += WATCH_TICK_MS; return watchTick(dollar, watch, now) }
+  const head = '$ ggf deploy staging\nReading the branches\n▶ Your answer is needed:\n'
+  expect([await read(`${head}◆  Prepare?\n│  ● Yes / ○ No\n└`), await read()]).toEqual(['quiet', 'sent'])
+  // He moves between the answers: the question was sent, the choice is no new one.
+  expect([await read(`${head}◆  Prepare?\n│  ○ Yes / ● No\n└`), await read()]).toEqual(['quiet', 'quiet'])
+  // Answered, the block redrawn, and a pause under the program: not sent before the long stillness.
+  const answered = `${head}◇  Prepare?\nNo\nPreparing module 1\n`
+  expect([await read(answered), await read(), await read()]).toEqual(['quiet', 'quiet', 'quiet'])
+  const asked = `${answered}Merge it? [y/N] `
+  expect([await read(asked), await read()]).toEqual(['quiet', 'sent'])
+  // Only the redrawn block and what follows it, not the screen above.
+  expect(sent[1]!.split('\n').slice(1)).toEqual(['◇  Prepare?', 'No', 'Preparing module 1', 'Merge it? [y/N]'])
+})
+
+test('a question written over the cursor line is sent, what he types at it is not', async () => {
+  let screen = '$ ggf\n⠧ Opening'
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } } })
+  const watch: Watch = { label: '%12', read: async () => screenLines(screen), seen: screenLines(screen), sent: screenLines(screen), movingSince: null, timer: null, running: () => true }
+  screen = '$ ggf\nContinue? [y/N] '
+  expect([await watchTick(dollar, watch, 3000), await watchTick(dollar, watch, 6000)]).toEqual(['quiet', 'sent'])
+  screen = '$ ggf\nContinue? [y/N] y'
+  expect([await watchTick(dollar, watch, 9000), await watchTick(dollar, watch, 12000)]).toEqual(['quiet', 'quiet'])
+  expect(sent.length).toBe(1)
+})
+
+// The same run: the session was in a turn for a quarter of an hour, and the message that waited
+// for its end held back every reading behind it.
+test('a message enters a running turn, and the screen is read while it is on its way', async () => {
+  let screen: string | null = '$ '
+  const sent: { text: string; wait?: boolean }[] = []
+  const entered: (() => void)[] = []
+  const dollar = hostOf({ prompt: { submit: (input: { text: string; wait?: boolean }) => new Promise<unknown>(resolve => { sent.push(input); entered.push(() => resolve({})) }) } })
+  const watch: Watch = { label: '%12', read: async () => (screen === null ? null : screenLines(screen)), seen: ['$'], sent: ['$'], movingSince: null, timer: null }
+  screen = '$ make\none\n$ '
+  await watchTick(dollar, watch, 0)
+  const first = watchTick(dollar, watch, 3000)
+  await settle()
+  expect(sent.map(one => one.wait)).toEqual([false])
+  // Still on its way: the screen is read, and one message only waits.
+  screen = '$ make\none\n$ make two\ntwo\n$ '
+  expect([await watchTick(dollar, watch, 6000), await watchTick(dollar, watch, 9000)]).toEqual(['quiet', 'quiet'])
+  expect(watch.seen).toEqual(screenLines(screen))
+  expect(sent.length).toBe(1)
+  entered[0]!()
+  expect(await first).toBe('sent')
+  const second = watchTick(dollar, watch, 12000)
+  await settle()
+  expect(sent[1]!.text.split('\n').slice(1)).toEqual(['$ make two', 'two', '$'])
+  entered[1]!()
+  expect(await second).toBe('sent')
+  // The pane closed: said once, however long that message takes to enter.
+  screen = null
+  const closed = watchTick(dollar, watch, 15000)
+  await settle()
+  expect(await watchTick(dollar, watch, 18000)).toBe('quiet')
+  entered[2]!()
+  expect(await closed).toBe('gone')
+  expect(sent.length).toBe(3)
 })
 
 test('a pane just made is given the time to print its prompt, which is where the watch starts', async () => {
