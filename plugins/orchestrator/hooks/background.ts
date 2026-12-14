@@ -177,6 +177,7 @@ async function takeHomeAgain($: Held): Promise<void> {
       await logLine($, 'background', refused === undefined ? `home taken again from the terminal the conversation was moved out of: pane ${pane}` : `home not taken again: ${refused}`)
       return
     }
+    await logLine($, 'background', `home not taken again: no process parked on job ${job} runs in a tmux pane`)
   } catch (err) {
     await logLine($, 'background', `home not taken again: ${reasonOf(err)}`)
   }
