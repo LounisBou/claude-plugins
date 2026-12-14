@@ -59,7 +59,7 @@ import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfter
 import { deckOf, deckText, deckIsNews, DECK_FILE, DECK_VERSION, type Deck, type DeckUsage } from './deck.ts'
 import { newBook, settle, ingest, rewind, forget, usageOf, appendedArgv, consumedOf, COST_RULE, type Price, type Prices, type UsageBook } from './usage.ts'
 import { heldSuccessions, landFlightsOf, standingDown } from './succession-standing.ts'
-import { configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
 import { isDeckUsage, parseDeck } from '../core/deck.ts'
@@ -822,7 +822,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
     read.push([entry.name, text, row && await withShown($, entry.name, withWait(row, String(await $.fs.read(waits).catch(() => ''))))])
   }
   const argv = livePidsArgv(read.map(([, , row]) => String(row?.pid ?? '')))
-  const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null)) : undefined
+  const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)) : undefined
   const rows: Record<string, SessionRow> = {}
   const dropped = new Map<string, string>()
   const dead: string[] = []
@@ -849,7 +849,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   // whole store at every render the pane drew.
   // A temporary file a dead writer left is removed whatever the liveness read gave.
   const removed = [...stale, ...(alive !== null ? dead : [])]
-  if (removed.length > 0) await $.process.run(removeArgv(...removed), { timeoutMs: 5000 }).catch(() => undefined)
+  if (removed.length > 0) await $.process.run(removeArgv(...removed), { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => undefined)
   if (alive !== null && gone.size > 0) await sweepGoneSenders($, gone)
   return { rows, dropped, alive }
 }
@@ -886,7 +886,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -1076,7 +1076,7 @@ export async function readNoted($: Host<'fs'>, path: string, unread?: Unread): P
 // Asked of ps, one listing a tty. A tty with no process exits non-zero and says nothing; a tty gone says so.
 export function pidsAsked($: Host<'process'>, unread?: Unread): PidsOn {
   return async tty => {
-    const ps = await $.process.run(['ps', '-t', tty, '-o', 'pid='])
+    const ps = await $.process.run(['ps', '-t', tty, '-o', 'pid='], { cwd: CHILD_CWD })
     if (ps.exitCode !== 0) {
       const said = String(ps.stderr ?? '').trim()
       if (said !== '' && !said.includes('No such file or directory')) unread?.(`ps -t ${tty}: ${said}`)
@@ -1162,7 +1162,7 @@ async function envConfigOf($: Host<'process'>, row: SessionRow, home: string): P
 
 // The command line a `ps` listing shows, trimmed; null when the listing failed or did not answer.
 async function commandLineOf($: Host<'process'>, argv: string[]): Promise<string | null> {
-  const listed = await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null)
+  const listed = await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (!isRecord(listed) || listed['exitCode'] !== 0) return null
   return String(listed['stdout'] ?? '').trim()
 }
@@ -1253,7 +1253,7 @@ export async function takeBack($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proc
   const store = await storeOf($)
   const name = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? first.flight.name
   if (await readSuccessor($, sessionId)) {
-    await $.process.run(['rm', '-f', `${store}/${successorKey(sessionId)}`], { timeoutMs: 5000 })
+    await $.process.run(['rm', '-f', `${store}/${successorKey(sessionId)}`], { timeoutMs: 5000, cwd: CHILD_CWD })
     await logLine($, 'supervision', 'succession held: the successor learnt is forgotten')
   }
   for (const { path, entry } of await readRound($)) {
@@ -1387,7 +1387,7 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
     const host = (await $.env.get('ORCHESTRATOR_HOST_CLI')) ?? 'claude'
     let resolved: string | null = null
     try {
-      const found = await $.process.run(['sh', '-c', 'command -v -- "$1"', 'sh', host], { timeoutMs: left() }).catch((err: unknown) => {
+      const found = await $.process.run(['sh', '-c', 'command -v -- "$1"', 'sh', host], { timeoutMs: left(), cwd: CHILD_CWD }).catch((err: unknown) => {
         refused = true
         throw err
       })
@@ -1397,7 +1397,7 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
     return hostBasenames(host, resolved)
   }
   const walked = await withDeadline(walkName(
-    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left() }).catch((err: unknown) => {
+    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left(), cwd: CHILD_CWD }).catch((err: unknown) => {
       refused = true
       throw err
     }),
@@ -1741,7 +1741,7 @@ async function keepPaneState($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   try {
     if (open) await writeAtomic($, path, 'open\n')
     else {
-      const done = await $.process.run(removeArgv(path), { timeoutMs: 5000 })
+      const done = await $.process.run(removeArgv(path), { timeoutMs: 5000, cwd: CHILD_CWD })
       if (done.exitCode !== 0) throw new Error(`${path} was not removed`)
     }
   } catch (err) {
@@ -1814,7 +1814,7 @@ async function readPaneRecord($: Host<'env' | 'fs' | 'session'>): Promise<PaneRe
 
 async function recordPaneClosed($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>): Promise<void> {
   if (!(await readPaneRecord($))) return
-  const done = await $.process.run(['rm', '-f', await panePath($)], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', await panePath($)], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (!done || done.exitCode !== 0) await logLine($, 'supervision', `pane: the record ${await panePath($)} could not be removed`)
   else await logLine($, 'supervision', 'pane: the record removed with this session\'s pane')
 }
@@ -1836,7 +1836,7 @@ async function paneRecordState($: Host<'env' | 'fs' | 'process'>): Promise<'live
   }
   const argv = livePidsArgv([pid])
   if (!argv) return 'dead'
-  const alive = livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null))
+  const alive = livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
   if (alive === null) return 'unknown'
   return runsLive(alive, pid, tty) ? 'live' : 'dead'
 }
@@ -1867,7 +1867,7 @@ export async function coordinatorRuns($: Host<'env' | 'fs' | 'process'>): Promis
   const tty = isText(record['tty']) ? record['tty'] : null
   const argv = livePidsArgv([pid])
   if (!argv) return true
-  const alive = livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null))
+  const alive = livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
   return alive === null || runsLive(alive, pid, tty)
 }
 
@@ -1911,7 +1911,7 @@ async function reconcilePaneRecord($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     if (!own) return
     // An open that finished while this ran wrote a new record: it is the pane's, not removed.
     if (String(await $.fs.read(await panePath($)).catch(() => '')) !== text) return
-    const done = await $.process.run(['rm', '-f', await panePath($)], { timeoutMs: 5000 }).catch(() => null)
+    const done = await $.process.run(['rm', '-f', await panePath($)], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
     if (!done || done.exitCode !== 0) await logLine($, 'supervision', `pane: the record ${await panePath($)} could not be removed`)
     else await logLine($, 'supervision', 'pane: the record said open while the host shows no pane; removed')
   } catch (err) {
@@ -2227,7 +2227,7 @@ export async function hostsOf($: Host<'env' | 'fs' | 'process'>, wanted: readonl
   const argv = livePidsArgv([...pids.keys()])
   const table = alive !== undefined ? alive
     : argv === null ? new Map<string, ProcessState>()
-    : livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null))
+    : livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
   for (const [pid, ids] of pids) if (table === null || runsLive(table, pid)) for (const id of ids) hosted.add(id)
   return { hosted, sessionOf, pausedAt, listed }
 }
@@ -2452,7 +2452,7 @@ export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promi
   for (const dir of new Set([...WRITTEN_DIRS.map(name => `${store}/${name}`), store, await stateDir($), state, `${state}/${ROUND_DIR}`])) {
     stale.push(...staleTemporaries(dir, await $.fs.list(dir).catch(() => []), now))
   }
-  if (stale.length > 0) await $.process.run(removeArgv(...stale), { timeoutMs: 5000 })
+  if (stale.length > 0) await $.process.run(removeArgv(...stale), { timeoutMs: 5000, cwd: CHILD_CWD })
   return stale
 }
 
@@ -2591,7 +2591,7 @@ export function registerStartState(on: On<Held>): void {
 async function showStartState($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>): Promise<void> {
   const tab = await tabOf($)
   if (!tab) return
-  const listed = await $.process.run(panesArgv(tab.bin, tab.target.socket), { timeoutMs: TMUX_TIMEOUT_MS })
+  const listed = await $.process.run(panesArgv(tab.bin, tab.target.socket), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
   if (!listed || listed.exitCode !== 0) throw new Error(`tmux exited ${listed?.exitCode ?? 'without answer'} listing the panes`)
   if (panesOf(String(listed.stdout ?? '')).some(pane => pane.pane === tab.target.pane && pane.shown !== '')) return
   await showTurnEnd($)
@@ -3657,7 +3657,7 @@ const CALL_TAIL_BYTES = 524288
 async function lastCallAt($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<number | undefined> {
   const path = await transcriptPathOf($, sessionId)
   if (path === '') return undefined
-  const tail = await $.process.run(['tail', '-c', String(CALL_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS }).catch(() => null)
+  const tail = await $.process.run(['tail', '-c', String(CALL_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS, cwd: CHILD_CWD }).catch(() => null)
   for (const text of tail?.exitCode === 0 ? String(tail.stdout ?? '').split('\n').reverse() : []) {
     try {
       const line = JSON.parse(text) as { type?: unknown; isSidechain?: unknown; timestamp?: unknown; message?: { model?: unknown } } | null
@@ -3853,7 +3853,7 @@ const STOP_TAIL_BYTES = 65536
 async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null | undefined> {
   const path = await transcriptPathOf($, sessionId)
   if (path === '') return undefined
-  const tail = await $.process.run(['tail', '-c', String(STOP_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS }).catch(() => null)
+  const tail = await $.process.run(['tail', '-c', String(STOP_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS, cwd: CHILD_CWD }).catch(() => null)
   return tail && tail.exitCode === 0 ? stopInTail(String(tail.stdout ?? '')) : undefined
 }
 
@@ -4018,7 +4018,7 @@ export async function readRound($: Host<'env' | 'fs' | 'plugin' | 'process'>): P
     return []
   }
   const stale = staleTemporaries(dir, listed, Date.now())
-  if (stale.length > 0) await $.process.run(removeArgv(...stale), { timeoutMs: 5000 }).catch(() => undefined)
+  if (stale.length > 0) await $.process.run(removeArgv(...stale), { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => undefined)
   const read: { path: string; entry: RoundEntry }[] = []
   for (const file of listed) {
     if (!file || file.kind !== 'file' || !file.name.endsWith('.json') || isTemporary(file.name)) continue
@@ -4245,7 +4245,7 @@ async function moveToSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proc
 let machine: string | null = null
 export async function machineOf($: Host<'process'>): Promise<string> {
   if (machine === null) {
-    const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000 }).catch(() => null)
+    const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000, cwd: CHILD_CWD }).catch(() => null)
     machine = machineLabel(run?.exitCode === 0 ? String(run.stdout ?? '') : '')
   }
   return machine
@@ -4292,7 +4292,7 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
   const read = await withShown($, sessionId, stored)
   if ((await coordinatorAddress($))?.local) return
   const prs = await pullRequestsOf($, sessionId, read)
-  const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
+  const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
   const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
   const waitText = String(await $.fs.read(`${store}/${waitKey(sessionId)}`).catch(() => ''))
   const fill = await hostFill($)
@@ -4316,7 +4316,7 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
 async function refreshLeftWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, own: SessionRow, name: string): Promise<void> {
   if ((await coordinatorAddress($))?.local) return
   const read = await withShown($, sessionId, own)
-  const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
+  const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
   const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
   const standing = fleet.views !== undefined && !fleet.views.some(agent => agent.status === 'busy')
   await leaveWorkers($, name, workersOf(fleet.views ?? [], standing))
@@ -4327,7 +4327,7 @@ async function refreshLeftWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
 async function leaveWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, name: string, workers: readonly RemoteWorker[]): Promise<void> {
   const path = `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`
   if (workers.length === 0) {
-    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000 }).catch(() => null)
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
     return
   }
   await writeAtomic($, path, leftWorkersText(name, workers)).catch((err: unknown) => logLine($, 'supervision', `row: what its workers show not left for the pull: ${messageOf(err)}`))
@@ -4338,7 +4338,7 @@ async function leaveWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process
 export async function keepRemoteWorkers($: Host<'clock' | 'env' | 'fs' | 'process'>, name: string, workers: readonly RemoteWorker[] | null): Promise<void> {
   const path = `${await storeOf($)}/${remoteWorkersKey(name)}`
   if (workers === null) {
-    if (await $.fs.exists(path).catch(() => false)) await $.process.run(removeArgv(path), { timeoutMs: 5000 }).catch(() => null)
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(removeArgv(path), { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
     return
   }
   await writeAtomic($, path, JSON.stringify({ workers }) + '\n')
@@ -4356,7 +4356,7 @@ async function leaveShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>
 async function leaveShownFile($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, file: string, name: string, shown: Shown | null): Promise<void> {
   const path = `${await dataDir($)}/${SHOWN_LEFT_DIR}/${file}`
   if (shown === null) {
-    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000 }).catch(() => null)
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
     return
   }
   await writeAtomic($, path, leftShownText(name, shown)).catch((err: unknown) => logLine($, 'supervision', `row: what it shows not left for the pull: ${messageOf(err)}`))
@@ -4367,7 +4367,7 @@ async function leaveShownFile($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
 export async function keepRemoteShown($: Host<'clock' | 'env' | 'fs' | 'process'>, name: string, shown: Shown | null): Promise<void> {
   const path = `${await storeOf($)}/${remoteShownKey(name)}`
   if (shown === null) {
-    if (await $.fs.exists(path).catch(() => false)) await $.process.run(removeArgv(path), { timeoutMs: 5000 }).catch(() => null)
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(removeArgv(path), { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
     return
   }
   await writeAtomic($, path, JSON.stringify(shown) + '\n')
@@ -4414,7 +4414,7 @@ async function leaveProposal($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   const kept = entry === null ? null : `${entry.id}.json`
   for (const file of await $.fs.list(dir).catch((): FsEntry[] => [])) {
     if (file.kind !== 'file' || !file.name.startsWith(own) || file.name === kept) continue
-    await $.process.run(['rm', '-f', `${dir}/${file.name}`], { timeoutMs: 5000 }).catch(() => null)
+    await $.process.run(['rm', '-f', `${dir}/${file.name}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   }
   if (entry === null) return
   await writeAtomic($, `${dir}/${kept}`, JSON.stringify(leftEntry(entry, await machineOf($))) + '\n')
@@ -4476,7 +4476,7 @@ export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin
 // name still runs here: a later session of an older module would be written requests it drops.
 async function forgetLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, name: string | null | undefined): Promise<void> {
   if (!name || Object.values(await readSessions($)).some(row => row.name === name)) return
-  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${fastLeftName(name)}`, `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000 })
+  await $.process.run(['rm', '-f', `${await dataDir($)}/${ROWS_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${rowLeftName(name)}`, `${await dataDir($)}/${SHOWN_LEFT_DIR}/${fastLeftName(name)}`, `${await dataDir($)}/${WORKERS_LEFT_DIR}/${rowLeftName(name)}`], { timeoutMs: 5000, cwd: CHILD_CWD })
 }
 
 // A remote row written into the store under its lock. `onlyNewer`: kept only when no row of that
@@ -4759,7 +4759,7 @@ async function readAppended($: Host<'fs' | 'process'>, book: UsageBook, path: st
   if (size < (book.files.get(path)?.offset ?? 0)) rewind(book, path)
   const offset = book.files.get(path)?.offset ?? 0
   if (size === offset) return
-  const run = await $.process.run(appendedArgv(path, offset, size - offset), { timeoutMs: USAGE_READ_MS })
+  const run = await $.process.run(appendedArgv(path, offset, size - offset), { timeoutMs: USAGE_READ_MS, cwd: CHILD_CWD })
   const read = run?.exitCode === 0 ? consumedOf(String(run.stdout ?? '')) : null
   if (!read) throw new Error(`the reader exited ${run?.exitCode}`)
   ingest(book, path, offset, read.text, read.consumed)
@@ -4808,7 +4808,7 @@ export async function orchestratorOn($: Host<'env' | 'fs' | 'plugin' | 'process'
   let alive: ReturnType<typeof livePids> | undefined
   const live = async (pid: unknown): Promise<boolean> => {
     if (pid === null || pid === undefined || !/^\d+$/.test(String(pid))) return true
-    if (alive === undefined) alive = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000 }).catch(() => null))
+    if (alive === undefined) alive = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
     return alive === null || runsLive(alive, String(pid))
   }
   const recorded = String((await $.env.get('ORCHESTRATOR_REPORTS_TO')) ?? '').trim()
@@ -4930,7 +4930,7 @@ async function tabOf($: Host<'env' | 'plugin' | 'process'>): Promise<{ target: T
   }
   if (memory.home === null) {
     try {
-      const read = await $.process.run(homeArgv(bin, target), { timeoutMs: TMUX_TIMEOUT_MS })
+      const read = await $.process.run(homeArgv(bin, target), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
       if (!read || read.exitCode !== 0) throw new Error(`tmux exited ${read?.exitCode ?? 'without answer'} reading the home mark`)
       memory.window = windowOf(String(read.stdout ?? ''))
       memory.home = memory.window !== null
@@ -4956,7 +4956,7 @@ async function showTabState($: Host<'env' | 'plugin' | 'process'>, state: TabSta
   const tab = await tabOf($).catch(() => null)
   if (!tab || tab.memory.shown === state) return
   try {
-    const set = await $.process.run(stateArgv(tab.bin, tab.target, state), { timeoutMs: TMUX_TIMEOUT_MS })
+    const set = await $.process.run(stateArgv(tab.bin, tab.target, state), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
     if (!set || set.exitCode !== 0) throw new Error(`tmux exited ${set?.exitCode ?? 'without answer'} writing ${state}`)
     tab.memory.shown = state
     tab.memory.said = false
@@ -4979,7 +4979,7 @@ export async function showPrStates($: Host<'env' | 'plugin' | 'process'>, reads:
   try {
     const tab = await tabOf($)
     if (!tab) return
-    const listed = await $.process.run(panesArgv(tab.bin, tab.target.socket), { timeoutMs: TMUX_TIMEOUT_MS })
+    const listed = await $.process.run(panesArgv(tab.bin, tab.target.socket), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
     if (!listed || listed.exitCode !== 0) throw new Error(`tmux exited ${listed?.exitCode ?? 'without answer'} listing the panes`)
     const panes = panesOf(String(listed.stdout ?? ''))
     for (const { tty, pr } of reads) {
@@ -4988,7 +4988,7 @@ export async function showPrStates($: Host<'env' | 'plugin' | 'process'>, reads:
       if (!window || !next) continue
       // One window that cannot be written (its pane closed since the list) leaves the others to be.
       try {
-        const set = await $.process.run(stateArgv(tab.bin, { socket: tab.target.socket, pane: window.pane }, next), { timeoutMs: TMUX_TIMEOUT_MS })
+        const set = await $.process.run(stateArgv(tab.bin, { socket: tab.target.socket, pane: window.pane }, next), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
         if (!set || set.exitCode !== 0) throw new Error(`tmux exited ${set?.exitCode ?? 'without answer'} writing ${next} on ${window.pane}`)
       } catch (err) {
         await tabFailure($, tab.memory, messageOf(err))
@@ -5030,7 +5030,7 @@ export async function setSessionWindow($: Host<'env' | 'fs' | 'plugin' | 'proces
   const tab = await tabOf($).catch(() => null)
   const address = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.tmux
   if (!tab || !address) return
-  await $.process.run(stateArgv(tab.bin, { socket: tab.target.socket, pane: address }, state), { timeoutMs: TMUX_TIMEOUT_MS }).catch(() => undefined)
+  await $.process.run(stateArgv(tab.bin, { socket: tab.target.socket, pane: address }, state), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => undefined)
 }
 
 // A measure: the gate's side remembered for the turn's end, and shown at once on a window at rest.
@@ -5057,7 +5057,7 @@ async function showGate($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>
 // own over its own $. A caller in another file hands its $ in as an argument,
 // as it does to every other function of this file it calls.
 export async function readBlock($: Host<'process'>, path: string, index: number, timeoutMs: number): Promise<Uint8Array> {
-  const { exitCode, stdout } = await $.process.run(blockArgv(path, index), { timeoutMs })
+  const { exitCode, stdout } = await $.process.run(blockArgv(path, index), { timeoutMs, cwd: CHILD_CWD })
   if (exitCode !== 0) throw new Error(`dd exited ${exitCode} on ${path}`)
   return bytesOfBase64(String(stdout ?? ''))
 }

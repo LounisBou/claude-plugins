@@ -15,7 +15,7 @@ import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
 import { beatReload, type Ticking } from './guards.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
-import { configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { readPrFile } from './pr-file.ts'
 import { releasedText } from './ready-agent.ts'
 import { chainOwnerTty } from './relay.ts'
@@ -70,7 +70,7 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
     if (row) rows.push([entry.name, row])
   }
   const argv = livePidsArgv(rows.map(([, row]) => String(row.pid ?? '')))
-  const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000 }).catch(() => null)) : null
+  const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)) : null
   return rows.filter(([, row]) => !isStale(row, now, alive))
 }
 
@@ -129,7 +129,7 @@ async function claim($: Held, path: string, mark: string): Promise<boolean> {
 // The claims of a reading that did not tell, given back: acted on again at the next one.
 async function giveBack($: Held, claims: readonly string[]): Promise<void> {
   if (claims.length === 0) return
-  const done = await $.process.run(['rm', '-f', ...claims], { timeoutMs: 5000 }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', ...claims], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (done?.exitCode !== 0) await logLine($, 'resting', `claims not given back: ${claims.join(', ')}`)
 }
 

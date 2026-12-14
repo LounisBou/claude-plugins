@@ -3,7 +3,7 @@
 // elsewhere, and after its notice the host retries no more by itself. The host's notice is in the
 // transcript only: each beat reads the session's own record, and the notice confirms a lost connection.
 import { transcriptPathOf } from './guards.ts'
-import { configDir, logLine } from './module-io.ts'
+import { CHILD_CWD, configDir, logLine } from './module-io.ts'
 import { hostRecordOf } from './session-name.ts'
 import { messageOf, type Host, type On } from './host.ts'
 
@@ -43,7 +43,7 @@ function noticeAt(line: string): number {
 async function givenUpAt($: Held): Promise<number> {
   const path = await transcriptPathOf($, await $.session.id())
   if (path === '') return 0
-  const found = await $.process.run(['grep', '-F', '"subtype":"informational"', path], { timeoutMs: GREP_MS })
+  const found = await $.process.run(['grep', '-F', '"subtype":"informational"', path], { timeoutMs: GREP_MS, cwd: CHILD_CWD })
   return Math.max(0, ...found.stdout.split('\n').map(noticeAt))
 }
 

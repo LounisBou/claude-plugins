@@ -6,7 +6,7 @@
 // host's own class of it, never its words. An agent's dead turn is its orchestrator's to take up (the
 // stop the relay reports). A session stopped on his order, and the successor of a succession he holds,
 // are sent nothing, both read when the relaunch is due.
-import { logLine, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, logLine, writeAtomic } from './module-io.ts'
 import { resumeKey, storeOf } from './supervision.ts'
 import { standingDown } from './succession-standing.ts'
 import { whoAmI } from './todo.ts'
@@ -40,7 +40,7 @@ async function keep($: Held, memory: Memory, sessionId: string, due: number, arm
 // The file of a relaunch removed; a removal that fails is said, the file then stays for the next start to judge.
 async function forget($: Held, sessionId: string): Promise<void> {
   try {
-    const done = await $.process.run(['rm', '-f', `${await storeOf($)}/${resumeKey(sessionId)}`], { timeoutMs: 5000 })
+    const done = await $.process.run(['rm', '-f', `${await storeOf($)}/${resumeKey(sessionId)}`], { timeoutMs: 5000, cwd: CHILD_CWD })
     if (done.exitCode !== 0) await logLine($, 'resume', `the relaunch owed is not cleared: rm exited ${done.exitCode}`)
   } catch (err) {
     await logLine($, 'resume', `the relaunch owed is not cleared: ${messageOf(err)}`)

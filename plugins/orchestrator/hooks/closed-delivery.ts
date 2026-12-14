@@ -6,7 +6,7 @@
 import { READY_LABEL } from '../core/pr-ledger.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import type { FsEntry, Host } from './host.ts'
-import { storeIo } from './module-io.ts'
+import { CHILD_CWD, storeIo } from './module-io.ts'
 import { readPrFile } from './pr-file.ts'
 import { storeOf } from './supervision.ts'
 
@@ -64,5 +64,5 @@ export async function standsOpen($: Host<'env' | 'fs'>, head: string, since: num
 
 export async function forgetClosed($: Host<'env' | 'fs' | 'process'>, session: string): Promise<void> {
   const path = `${await dirOf($)}/${session}`
-  if (await $.fs.exists(path)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000 })
+  if (await $.fs.exists(path)) await $.process.run(['rm', '-f', path], { timeoutMs: 5000, cwd: CHILD_CWD })
 }

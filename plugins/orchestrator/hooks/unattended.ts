@@ -16,7 +16,7 @@ import { tabsOf, isDegradedPass, isOwnRecord, listing, liveNames, orchestrationO
 import { parseSessionRow, publishUnattended, sessionKey, sessionNameOf, storeOf } from './supervision.ts'
 import { standingDown } from './succession-standing.ts'
 import { fieldsOf, messageOf, type FsEntry, type Host, type On } from './host.ts'
-import { dataDir, logLine, storeIo } from './module-io.ts'
+import { CHILD_CWD, dataDir, logLine, storeIo } from './module-io.ts'
 import { fileWanted, readPrFile, refreshPrFile } from './pr-file.ts'
 import { prsOfRepo, repoGone, type FilePr, type PrFile } from './pr-file-format.ts'
 import { readyHeadsOf } from './ready-agent.ts'
@@ -269,7 +269,7 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   let listed = false
   const running = async (): Promise<ReadonlySet<string> | null> => {
     if (seen !== undefined) return seen
-    const launched = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: UNATTENDED_BOUND_MS }).catch(() => null)
+    const launched = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: UNATTENDED_BOUND_MS, cwd: CHILD_CWD }).catch(() => null)
     const rows = launched && launched.exitCode === 0 ? listing(String(launched.stdout ?? '')) : null
     seen = rows === null ? null : liveNames(rows)
     if (rows !== null) tabs = tabsOf(rows)

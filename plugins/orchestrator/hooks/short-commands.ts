@@ -16,7 +16,7 @@ import { DEPLOYS_DIR } from '../core/deploy-state.ts'
 import { commandsDirOf } from './short-names.ts'
 import { withDeadline, isDegradedPass } from './stop-gate.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { configDir, logLine } from './module-io.ts'
+import { CHILD_CWD, configDir, logLine } from './module-io.ts'
 
 // The nouns the sync holds.
 type Held = Host<'plugin' | 'env' | 'process'>
@@ -58,7 +58,7 @@ export function register(on: On<Held>): void {
 async function sync($: Held, signal: AbortSignal): Promise<void> {
   const argv = syncArgv($.plugin.root, await configDir($), await $.env.get('ORCHESTRATOR_COMMANDS_DIR'))
   if (!argv || signal.aborted) return
-  const done = await $.process.run(argv, { timeoutMs: SYNC_TIMEOUT_MS })
+  const done = await $.process.run(argv, { timeoutMs: SYNC_TIMEOUT_MS, cwd: CHILD_CWD })
   if (signal.aborted) return
   if (done.exitCode !== 0) await logLine($, 'short-commands', `short commands not synced (exit ${done.exitCode}): ${String(done.stderr ?? '').trim()}`)
 }

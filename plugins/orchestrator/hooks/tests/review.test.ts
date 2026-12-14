@@ -505,8 +505,21 @@ test('given its record and row, the verdict writes the gate\'s record, then leve
   expect(record.init).toEqual({
     env: { CLAUDE_CODE_SESSION_ID: 's-one', HOME, PATH: '/usr/bin:/bin', CLAUDE_CONFIG_DIR: '/cfg', ORCHESTRATOR_STATE_DIR: '/state' },
     timeoutMs: 10000,
+    cwd: '/',
   })
   // The row's line is said in the gate's line, once: the verdict it took, never its words or its findings path.
+  expect(out).toEqual({ result: `${WRITTEN} · row 4: fail\n${ROUNDS}` })
+})
+
+test('the verdict\'s row is written though the session\'s working directory is removed', async () => {
+  const fx = rowFake()
+  const run = fx.dollar.process.run
+  // The host's default is the session's directory, where no child starts once it is removed.
+  fx.dollar.process.run = async (argv, init) => {
+    if (init?.cwd === undefined) throw new Error('spawn bash ENOENT')
+    return run(argv, init)
+  }
+  const out = await handler()(fx.dollar, { ...FAILED, record: '/b/record.jsonl', row: 4, findings: '/b/review-128.md' })
   expect(out).toEqual({ result: `${WRITTEN} · row 4: fail\n${ROUNDS}` })
 })
 

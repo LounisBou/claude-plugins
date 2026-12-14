@@ -7,7 +7,7 @@
 // lists beside the name (« Coord: general [a1b2c3] »), which the session's own name never has and which changes with the
 // process: the names are compared without it.
 import { readName } from './guards.ts'
-import { logLine, stateDir } from './module-io.ts'
+import { CHILD_CWD, logLine, stateDir } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { REFERENCED } from './supervision.ts'
 
@@ -40,7 +40,7 @@ export async function refreshRecord($: Host<'plugin' | 'env' | 'fs' | 'process'>
   if (String(fields['pid'] ?? '') === own.pid && bareTty(String(fields['tty'] ?? '')) === bareTty(own.tty)) return 'current'
   const done = await $.process.run(
     ['bash', `${$.plugin.root}/skills/coordinator/scripts/coordinator.sh`, 'register', '--name', own.name, '--tty', own.tty],
-    { timeoutMs: REGISTER_BOUND_MS },
+    { timeoutMs: REGISTER_BOUND_MS, cwd: CHILD_CWD },
   )
   if (done.exitCode !== 0) throw new Error(`coordinator.sh register exited ${done.exitCode}: ${done.stderr.trim()}`)
   return 'registered'

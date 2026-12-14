@@ -4,7 +4,7 @@ import { gateTokensOf, MEASURE_DIR, MEASURE_VERSION } from '../core/orchestratio
 import { measureFilePath, hasFigures, keptBriefPath, parseMeasure, startOf, type MeasureReading, type MeasureStart } from './gauge-core.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { removeArgv } from '../core/store-io.ts'
-import { configDir, logLine, moduleDir, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, logLine, moduleDir, writeAtomic } from './module-io.ts'
 
 // The nouns the gauge holds.
 type Gauge = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui'>
@@ -63,7 +63,7 @@ export async function writeMeasure(
 // failure. A session's end does not come here: its last figures stay as the series the method is judged on.
 async function removeMeasure($: Host<'env' | 'process'>, sessionId: string): Promise<void> {
   const path = measureFilePath(await configDir($), sessionId, await moduleDir($))
-  const removed = await $.process.run(removeArgv(path), { timeoutMs: 5000 })
+  const removed = await $.process.run(removeArgv(path), { timeoutMs: 5000, cwd: CHILD_CWD })
   if (removed.exitCode !== 0) throw new Error(`the measure file ${path} could not be removed${removed.stderr ? `: ${removed.stderr.trim()}` : ''}`)
 }
 
@@ -77,7 +77,7 @@ async function sweepEmptyMeasures($: Host<'env' | 'fs' | 'process'>): Promise<vo
   const stale = (await $.fs.list(dir))
     .filter(entry => entry.kind === 'file' && entry.size === 0 && entry.name.endsWith('.json') && now - (entry.mtimeMs ?? now) > EMPTY_MEASURE_AGE_MS)
     .map(entry => `${dir}/${entry.name}`)
-  if (stale.length > 0) await $.process.run(removeArgv(...stale), { timeoutMs: 5000 })
+  if (stale.length > 0) await $.process.run(removeArgv(...stale), { timeoutMs: 5000, cwd: CHILD_CWD })
 }
 
 export function register(on: On<Gauge>): void {

@@ -20,7 +20,7 @@ import { launcherOf } from '../core/orchestration.ts'
 import { listing, liveNames, orchestrationOf, watchedIn, watchRecordPath } from './stop-gate.ts'
 import { chainAgents, parseSessionRow, parseWaitRecord, pidsAsked, readNoted, sessionKey, sessionRole, storeOf, waitKey, watchedKey, type SessionRow } from './supervision.ts'
 import { linesOf, projectRecords } from './unattended.ts'
-import { configDir, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
 
 // The nouns the wake holds.
@@ -122,7 +122,7 @@ async function recordsOf($: Held, orchestrators: readonly Orchestrator[], own: s
 // The defect rows nobody is on, the launcher's listing read only when a row may be one; null when it is unread.
 async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[] }, now: number): Promise<ReadyRow[] | null> {
   if (unstaffedDefects({ ...records, live: new Set(), now }).length === 0) return []
-  const listed = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: LIST_MS }).catch(() => null)
+  const listed = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: LIST_MS, cwd: CHILD_CWD }).catch(() => null)
   if (listed?.exitCode === 0) return unstaffedDefects({ ...records, live: liveNames(listing(String(listed.stdout ?? ''))), now })
   await logLine($, 'auditor-wake', "defects not read: the launcher's listing unread")
   return null
@@ -130,7 +130,7 @@ async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[
 
 // This machine and the remote ones the machine file names, where a fix is proved; null when unread.
 async function machinesOf($: Held): Promise<string[] | null> {
-  const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000 }).catch(() => null)
+  const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000, cwd: CHILD_CWD }).catch(() => null)
   const here = run?.exitCode === 0 ? String(run.stdout ?? '').trim() : ''
   const text = await read($, `${await stateDir($)}/${MACHINES_FILE}`)
   const remote = text === '' ? new Map<string, string>() : parseMachines(text)
