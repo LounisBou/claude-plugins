@@ -10,7 +10,7 @@
 // themselves; the CLI goes by the basenames ORCHESTRATOR_HOST_CLI spells, as the launcher's.
 import { innerLine, readCommands, stdinLines, unwrapPath, type ShellCommand } from '../core/shell.ts'
 import type { Host, On } from './host.ts'
-import { configDir, logLine, moduleDir } from './module-io.ts'
+import { CHILD_CWD, configDir, logLine, moduleDir } from './module-io.ts'
 import { hostBasenames, hostRecordOf } from './session-name.ts'
 
 // The nouns the guards hold.
@@ -143,7 +143,7 @@ async function movedFromTerminal($: Held): Promise<boolean> {
   try {
     if (await $.fs.exists(await keptMark($, id))) return true
     const found = await $.process.run(['find', '-H', `${await configDir($)}/projects`, '-name', '*.jsonl', '-mmin', `-${MOVED_WITHIN_MIN}`,
-      '-exec', 'sh', '-c', GREP_EACH, 'sh', `"continuedInSessionId":"${id}"`, '{}', '+'], { timeoutMs: 10_000 })
+      '-exec', 'sh', '-c', GREP_EACH, 'sh', `"continuedInSessionId":"${id}"`, '{}', '+'], { timeoutMs: 10_000, cwd: CHILD_CWD })
     if (found.exitCode === 0 && found.stdout.trim() !== '') await $.fs.write(await keptMark($, id), `${found.stdout.trim().split('\n')[0]}\n`).catch(() => undefined)
     return found.exitCode !== 0 || found.stdout.trim() !== ''
   } catch {
@@ -161,7 +161,7 @@ const ANCESTORS = 6
 async function ownPid($: Held): Promise<string | null> {
   const records = `${await configDir($)}/sessions`
   const sessionId = await $.session.id()
-  let out = await $.process.run(['sh', '-c', 'echo $PPID'], { timeoutMs: 5_000 })
+  let out = await $.process.run(['sh', '-c', 'echo $PPID'], { timeoutMs: 5_000, cwd: CHILD_CWD })
   for (let i = 0; i < ANCESTORS; i++) {
     const pid = out.stdout.trim()
     if (out.exitCode !== 0 || !/^\d+$/.test(pid) || Number(pid) <= 1) return null
@@ -169,7 +169,7 @@ async function ownPid($: Held): Promise<string | null> {
       const record = hostRecordOf(String(await $.fs.read(`${records}/${pid}.json`).catch(() => '')))
       return record !== null && (record.sessionId === null || record.sessionId === sessionId) ? pid : null
     }
-    out = await $.process.run(['ps', '-o', 'ppid=', '-p', pid], { timeoutMs: 5_000 })
+    out = await $.process.run(['ps', '-o', 'ppid=', '-p', pid], { timeoutMs: 5_000, cwd: CHILD_CWD })
   }
   return null
 }
@@ -208,6 +208,6 @@ export async function endIfBackground($: Held): Promise<void> {
     await logLine($, 'background', 'the background session could not be ended: its own process was not proved')
     return
   }
-  const killed = await $.process.run(['kill', '-TERM', pid], { timeoutMs: 5_000 })
+  const killed = await $.process.run(['kill', '-TERM', pid], { timeoutMs: 5_000, cwd: CHILD_CWD })
   if (killed.exitCode !== 0) await logLine($, 'background', `the background session could not be ended: kill ${pid} answered ${killed.exitCode}`)
 }

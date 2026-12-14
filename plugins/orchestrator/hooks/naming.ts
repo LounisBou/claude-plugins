@@ -11,7 +11,7 @@
 import { launcherOf } from '../core/orchestration.ts'
 import { answerOf, messageOf, reasonOf, type Host, type On } from './host.ts'
 import { currentSessionName, parseSessionName } from '../core/names.ts'
-import { logLine, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, logLine, writeAtomic } from './module-io.ts'
 import { pausedKey, sessionNameOf, sessionRole, storeOf } from './supervision.ts'
 import { typedByOperator } from './models-guard.ts'
 import { keepingOn, standingDown } from './succession-standing.ts'
@@ -441,7 +441,7 @@ async function keptHere($: Held, hold: HomeHold, mine: Left, why: string): Promi
   } catch (err) {
     await logLine($, 'naming', `the ended move could not be said in the session: ${reasonOf(err)}`)
   }
-  const closed = await $.process.run([launcherOf($.plugin.root), 'home-release', '--abandon', mine.server], { timeoutMs: HOME_MOVE_MS })
+  const closed = await $.process.run([launcherOf($.plugin.root), 'home-release', '--abandon', mine.server], { timeoutMs: HOME_MOVE_MS, cwd: CHILD_CWD })
   if (closed?.exitCode !== 0) await logLine($, 'naming', `the home server ${mine.server} could not be closed: ${String(closed?.stderr ?? '').trim().split('\n').pop()}`)
 }
 

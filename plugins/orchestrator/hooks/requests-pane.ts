@@ -5,7 +5,7 @@
 // « Abandonner », each request's list written by todo.ts, the proof on its rows by the dispatch record. Nothing is read while
 // the tab is not drawn: its clock starts with its first draw and stops with its close. Drawn in a window the module keeps
 // itself (window.ts), from its top.
-import { dataDir, logLine } from './module-io.ts'
+import { CHILD_CWD, dataDir, logLine } from './module-io.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { readRequests, shortRef, type Request, type Requests, type RequestRow, type State } from './requests.ts'
 import { machineOf, TRACK_COLUMNS, wrapWords } from './supervision.ts'
@@ -70,7 +70,7 @@ async function prove($: Held, row: RequestRow, machine: string, now: number): Pr
   const script = `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`
   const line = `proof ${machine} ${new Date(now).toISOString().slice(0, 19)}Z: son regard, depuis le volet`
   try {
-    const ran = await $.process.run(['env', '-u', 'CLAUDE_CODE_SESSION_ID', 'bash', script, 'proof', row.record, String(row.id), line], { timeoutMs: PROOF_BOUND_MS })
+    const ran = await $.process.run(['env', '-u', 'CLAUDE_CODE_SESSION_ID', 'bash', script, 'proof', row.record, String(row.id), line], { timeoutMs: PROOF_BOUND_MS, cwd: CHILD_CWD })
     return ran.exitCode === 0 ? null : String(ran.stderr ?? '').trim().split('\n').at(-1) || `dispatch-record.sh exited ${ran.exitCode}`
   } catch (err) {
     return messageOf(err)

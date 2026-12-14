@@ -227,6 +227,21 @@ test('a call the machine slept through marks no failure and says nothing: the ne
   expect(isFresh(file(), clock)).toBe(false)
 })
 
+test('a call that never started leaves no try: the next reader calls at once', async () => {
+  const { dollar, calls, file } = world()
+  const run = dollar.process.run
+  // This session cannot start the call; the next one can.
+  dollar.process.run = async (argv, init) => {
+    if (argv[0] === 'gh') throw new Error('ENOENT: no such file or directory, posix_spawn \'gh\'')
+    return run(argv, init)
+  }
+  await refreshPrFile(dollar, NOW)
+  dollar.process.run = run
+  await refreshPrFile(dollar, NOW + 1000)
+  expect(calls.length).toBe(1)
+  expect(file()?.at).toBe('2026-11-17T16:00:01Z')
+})
+
 test('a lock another session holds is its refresh: this one makes no call and logs nothing', async () => {
   const { dollar, calls, files, logs } = world()
   files.set(`${prFilePath(STATE)}.lock`, '1\n')

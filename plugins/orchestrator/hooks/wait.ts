@@ -18,7 +18,7 @@ import {
 } from './stop-gate.ts'
 import { recordsRegistryPath, WAIT_KINDS, WAIT_TOOL, type WaitKind } from '../core/orchestration.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
-import { configDir, dataDir, logLine } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine } from './module-io.ts'
 import { recordedInstallPaths } from '../core/install-record.ts'
 import { RETROSPECTIVE_CONTRACT, retrospectiveStartArgv } from '../core/learning.ts'
 import { boundedReading, holdsDone, projectRecords, readyRefusal, waitingOnMerge } from './unattended.ts'
@@ -246,7 +246,7 @@ export async function holdsRecord($: Held, wait: DeclaredWait): Promise<string |
   const goals: GoalsReading[] = []
   for (const path of goalsPaths(records)) {
     if (await read(() => $.fs.exists(path), false) !== true) continue
-    const done = await read(() => $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/goals.sh`, 'check', path, '--json'], { timeoutMs: Math.max(1, until - Date.now()) }), null)
+    const done = await read(() => $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/goals.sh`, 'check', path, '--json'], { timeoutMs: Math.max(1, until - Date.now()), cwd: CHILD_CWD }), null)
     const reading = done && (done.exitCode === 0 || done.exitCode === 1) ? parseGoalsCheck(path, String(done.stdout ?? '')) : null
     if (reading) goals.push(reading)
     else await logLine($, 'wait', `goals unread at the declaration: ${path}`)
@@ -284,7 +284,7 @@ export async function startRetrospective($: Held): Promise<void> {
     const recorded = recordedInstallPaths(await $.fs.read(`${config}/plugins/installed_plugins.json`), 'learning', ['lounisbou'])
     for (const root of 'problem' in recorded ? [] : recorded.paths) {
       if (!(await $.fs.exists(`${root}/${RETROSPECTIVE_CONTRACT.script}`))) continue
-      const run = await $.process.run(retrospectiveStartArgv(root, config), { timeoutMs: RETROSPECTIVE_TIMEOUT_MS })
+      const run = await $.process.run(retrospectiveStartArgv(root, config), { timeoutMs: RETROSPECTIVE_TIMEOUT_MS, cwd: CHILD_CWD })
       await logLine($, 'wait', lastLine(run.stdout) || lastLine(run.stderr) || `the learning retrospective's start exited ${run.exitCode}`)
       return
     }

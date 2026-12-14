@@ -60,8 +60,8 @@ export async function moduleDir($: Host<'env'> & Partial<Host<'fs'>>): Promise<s
 }
 
 /*
- * Where a child that reads no directory starts (the log's, the store's, the forge call): the session's directory, the
- * host's default, may be removed under it, which no child then starts in.
+ * Where a child that reads no directory starts: the session's directory, the host's default, may be removed under it,
+ * which no child then starts in.
  */
 export const CHILD_CWD = '/'
 

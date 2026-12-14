@@ -25,7 +25,7 @@
 // again; iTerm2's split is watched for the life of the module that opened it.
 import { targetOf, TMUX_TIMEOUT_MS, type TabTarget } from './tab-state.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { logLine } from './module-io.ts'
+import { CHILD_CWD, logLine } from './module-io.ts'
 
 // The nouns the command holds.
 type Held = Host<'plugin' | 'env' | 'process' | 'command' | 'prompt' | 'clock'>
@@ -254,7 +254,7 @@ function tmuxReader($: Held, bin: string, socket: string, pane: string): { read:
   let command = ''
   return {
     read: async () => {
-      const done = await $.process.run(captureArgv(bin, socket, pane), { timeoutMs: TMUX_TIMEOUT_MS })
+      const done = await $.process.run(captureArgv(bin, socket, pane), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
       if (done.exitCode !== 0) return null
       const [first = '', ...screen] = String(done.stdout ?? '').split('\n')
       command = first
@@ -266,7 +266,7 @@ function tmuxReader($: Held, bin: string, socket: string, pane: string): { read:
 }
 
 async function itermScreen($: Held, id: string): Promise<string[] | null> {
-  const done = await $.process.run(['osascript', '-e', itermReadScript(id)], { timeoutMs: ITERM_TIMEOUT_MS })
+  const done = await $.process.run(['osascript', '-e', itermReadScript(id)], { timeoutMs: ITERM_TIMEOUT_MS, cwd: CHILD_CWD })
   // An app that does not answer is no closed pane: the last screen stands until it answers.
   if (done.exitCode !== 0) throw new Error(lastLine(done.stderr) || `osascript exited ${done.exitCode}`)
   const text = String(done.stdout ?? '')
@@ -312,16 +312,16 @@ async function open($: Held): Promise<string> {
   const target = targetOf(await $.env.get('TMUX'), await $.env.get('TMUX_PANE'))
   if (target) {
     const bin = (await $.env.get('ORCHESTRATOR_TMUX')) || 'tmux'
-    const done = await $.process.run(splitArgv(bin, target, await paneEnv($)), { timeoutMs: TMUX_TIMEOUT_MS })
+    const done = await $.process.run(splitArgv(bin, target, await paneEnv($)), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
     const pane = lastLine(done.stdout)
     if (done.exitCode !== 0 || !/^%\d+$/.test(pane)) return `No terminal opened: tmux refused the pane (${lastLine(done.stderr) || `exit ${done.exitCode}`}).`
-    await $.process.run(markArgv(bin, target, pane), { timeoutMs: TMUX_TIMEOUT_MS })
+    await $.process.run(markArgv(bin, target, pane), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
     await arm($, pane, pane, tmuxReader($, bin, target.socket, pane), true)
     return OPENED
   }
   const id = itermSessionOf(await $.env.get('ITERM_SESSION_ID'))
   if (id === null) return 'No terminal opened: this session runs in no tmux window and no iTerm2 tab, so there is no pane to split.'
-  const done = await $.process.run(['osascript', '-e', itermScript(id, memory.cwd)], { timeoutMs: ITERM_TIMEOUT_MS })
+  const done = await $.process.run(['osascript', '-e', itermScript(id, memory.cwd)], { timeoutMs: ITERM_TIMEOUT_MS, cwd: CHILD_CWD })
   if (done.exitCode !== 0) return `No terminal opened: iTerm2 refused the split (${lastLine(done.stderr) || `exit ${done.exitCode}`}).`
   const made = /^made (\S+)$/.exec(lastLine(done.stdout))?.[1]
   if (made === undefined) return 'No terminal opened: iTerm2 lists no session of this tab.'
@@ -334,7 +334,7 @@ async function watchAgain($: Held): Promise<void> {
   const target = targetOf(await $.env.get('TMUX'), await $.env.get('TMUX_PANE'))
   if (!target) return
   const bin = (await $.env.get('ORCHESTRATOR_TMUX')) || 'tmux'
-  const listed = await $.process.run(marksArgv(bin, target.socket), { timeoutMs: TMUX_TIMEOUT_MS })
+  const listed = await $.process.run(marksArgv(bin, target.socket), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD })
   if (listed.exitCode !== 0) return
   for (const pane of ownedPanes(String(listed.stdout ?? ''), target.pane)) await arm($, pane, pane, tmuxReader($, bin, target.socket, pane))
 }

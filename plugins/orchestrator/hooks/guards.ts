@@ -41,7 +41,7 @@ import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
 import { fieldsOf, messageOf, reasonOf, type Host, type On, type ProcessRunResult } from './host.ts'
 import { MODELS_DENY, namesTheMap, typedByOperator, mapPaths, bashWritesTheMap } from './models-guard.ts'
-import { configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, writeAtomic } from './module-io.ts'
 import { onClosedRow, prWake } from './ledger.ts'
 import type { RecordText } from './row-owner.ts'
 import { hasOwed } from './review-close.ts'
@@ -187,7 +187,7 @@ function joinContext(existing: readonly string[] | undefined, line: string): rea
 // carries its own timeout: a read the caller stopped waiting for never outlives
 // the bound it was given.
 async function readBlock($: Held, path: string, index: number, timeoutMs: number): Promise<Uint8Array> {
-  const { exitCode, stdout } = await $.process.run(blockArgv(path, index), { timeoutMs })
+  const { exitCode, stdout } = await $.process.run(blockArgv(path, index), { timeoutMs, cwd: CHILD_CWD })
   if (exitCode !== 0) throw new Error(`dd exited ${exitCode} on ${path}`)
   return bytesOfBase64(String(stdout ?? ''))
 }
@@ -216,7 +216,7 @@ function hostNamesReader($: Held, timeoutMs: () => number): HostNames {
     const host = (await $.env.get('ORCHESTRATOR_HOST_CLI')) ?? 'claude'
     let resolved: string | null = null
     try {
-      const found = await $.process.run(['sh', '-c', 'command -v -- "$1"', 'sh', host], { timeoutMs: timeoutMs() })
+      const found = await $.process.run(['sh', '-c', 'command -v -- "$1"', 'sh', host], { timeoutMs: timeoutMs(), cwd: CHILD_CWD })
       const path = found.exitCode === 0 ? String(found.stdout ?? '').trim() : ''
       if (path.startsWith('/')) resolved = (await $.fs.stat(path, { resolve: true })).realPath ?? path
     } catch { /* unresolved: the spelled name alone */ }
@@ -234,7 +234,7 @@ export async function readName($: Held, transcriptPath: string, sessionId = '', 
 Promise<{ tty: string | null; name: string | null; pid: string | null; known: boolean }> {
   const left = () => Math.max(1, until - Date.now())
   return walkName(
-    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left() }),
+    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left(), cwd: CHILD_CWD }),
     async (path: string) => (await $.fs.stat(path)).size,
     (path: string, index: number) => readBlock($, path, index, left()),
     transcriptPath,
@@ -304,14 +304,14 @@ async function loadedPlugins($: Held): Promise<ReadonlySet<string> | null> {
 // Every live home server reads the installed commit's tmux conf, with no restart; a reload that fails is
 // said in the log and changes nothing else.
 async function reloadHomes($: Held, newer: Newer): Promise<void> {
-  const run = await $.process.run(homeReloadArgv(newer), { timeoutMs: HOME_RELOAD_MS }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
+  const run = await $.process.run(homeReloadArgv(newer), { timeoutMs: HOME_RELOAD_MS, cwd: CHILD_CWD }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
   if (run.exitCode !== 0) await logLine($, 'guards', `the home servers did not all reload ${newer.installed.slice(0, 7)}'s conf: ${String(run.stderr || run.stdout || `exit ${run.exitCode}`).trim().split('\n').pop()}`)
 }
 
 // Whether the installed commit changes a runtime file of a plugin the session loaded. A comparison
 // that cannot be made says yes: the notice is then given as before the comparison existed.
 async function changesRuntime($: Held, newer: Newer): Promise<boolean> {
-  const run = await $.process.run(runtimeDiffArgv(newer), { timeoutMs: RUNTIME_DIFF_MS }).catch(() => null)
+  const run = await $.process.run(runtimeDiffArgv(newer), { timeoutMs: RUNTIME_DIFF_MS, cwd: CHILD_CWD }).catch(() => null)
   if (run === null || (run.exitCode !== 0 && run.exitCode !== 1)) return true
   return run.exitCode === 1 && runtimeChanges(String(run.stdout ?? ''), newer, await loadedPlugins($)).length > 0
 }
@@ -855,7 +855,7 @@ async function runSweep($: Held, stateRoot: string, root: string, keptSaid: Set<
       outcome = await withDeadline(
         $.process.run(
           ['bash', `${root}/skills/orchestrator/scripts/workspace.sh`, 'sweep', '--deadline', String(Math.floor(left))],
-          { timeoutMs: ms },
+          { timeoutMs: ms, cwd: CHILD_CWD },
         ),
         ms,
       )
@@ -915,7 +915,7 @@ async function tellOfWork($: Held, root: string, owner: string, path: string, li
     const kept = await newsPath($, owner)
     const held = String(await $.fs.read(kept).catch(() => '')).split('\n').filter(l => l !== '')
     if (!held.includes(line)) await writeAtomic($, kept, [...held, line].join('\n'))
-    const marked = await $.process.run(['bash', `${root}/skills/orchestrator/scripts/workspace.sh`, 'told', path], { timeoutMs: TOLD_TIMEOUT_MS })
+    const marked = await $.process.run(['bash', `${root}/skills/orchestrator/scripts/workspace.sh`, 'told', path], { timeoutMs: TOLD_TIMEOUT_MS, cwd: CHILD_CWD })
     if (marked.exitCode !== 0) throw new Error(`told exit ${marked.exitCode}`)
   } catch (err) {
     await logLine($, 'guards', `stop gate: sweep could not tell of ${path}: ${reasonOf(err)}`)
@@ -1192,7 +1192,7 @@ async function busyAgents($: Held, agents: readonly OwnAgent[]): Promise<BusyAge
   const config = await configDir($)
   const found: BusyAgent[] = []
   for (const agent of agents) {
-    const ps = await $.process.run(['ps', '-t', agent.tty.replace(/^\/dev\//, ''), '-o', 'pid='], { timeoutMs: BUSY_READ_MS }).catch(() => null)
+    const ps = await $.process.run(['ps', '-t', agent.tty.replace(/^\/dev\//, ''), '-o', 'pid='], { timeoutMs: BUSY_READ_MS, cwd: CHILD_CWD }).catch(() => null)
     if (!ps || ps.exitCode !== 0) continue
     for (const pid of String(ps.stdout ?? '').split('\n').map(line => line.trim().split(/\s+/)[0] ?? '').filter(pid => /^\d+$/.test(pid))) {
       const record = hostRecordOf(String(await $.fs.read(`${config}/sessions/${pid}.json`).catch(() => '')))
@@ -1232,7 +1232,7 @@ async function hostStatuses($: Held, ttys: readonly string[], until: number): Pr
 // it was made for.
 function runUntil($: Held, argv: readonly string[], until: number, cwd?: string): Promise<ProcessRunResult> {
   const timeoutMs = Math.max(1, until - Date.now())
-  return $.process.run(argv, cwd ? { timeoutMs, cwd } : { timeoutMs })
+  return $.process.run(argv, { timeoutMs, cwd: cwd ?? CHILD_CWD })
 }
 
 // A quiet read's fallback shape.
@@ -1274,7 +1274,7 @@ async function pullRequestRead($: Held, tty: string, until: number): Promise<{ o
   const left = () => Math.max(1, until - Date.now())
   const config = await configDir($)
   const host = await inTime($, () => hostOn(
-    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left() }),
+    (argv: readonly string[]) => $.process.run(argv, { timeoutMs: left(), cwd: CHILD_CWD }),
     recordReader($, config, left),
     hostNamesReader($, left),
     tty,
