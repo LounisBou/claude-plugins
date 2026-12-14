@@ -7,7 +7,9 @@
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=$(mktemp -d)
+# A template, for macOS's mktemp ignores TMPDIR without one: the engine takes a body file from TMPDIR.
+TEMP=${TMPDIR:-/tmp}
+WORK=$(mktemp -d "${TEMP%/}/tmp.XXXXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 pass=0
