@@ -8,7 +8,7 @@
 // handler that fails passes the run on, and the markdown spends a turn running
 // install.sh as it always did. The preflight is the same scripts/preflight.sh
 // the skills run, so the two routes cannot disagree on what is missing.
-import { CHILD_CWD, type Host, type On, type ProcessRunResult } from '../core/host.ts'
+import type { Host, On, ProcessRunResult } from '../core/host.ts'
 
 // The exit codes of install.sh and of a skill's preflight, the remedy rows
 // commands/doctor.md prints. 13 comes only from a skill's preflight.
@@ -40,19 +40,28 @@ export function failedText(run: { exitCode: number; stdout: string; stderr: stri
 export const INSTALL_TIMEOUT_MS = 600_000
 export const CHECK_TIMEOUT_MS = 60_000
 
+type CommandHost = Host<'plugin' | 'process' | 'session' | 'fs'>
+
+// No CHILD_CWD: preflight.sh reads the enabled plugins from the project of the session's directory.
 async function install($: Host<'plugin' | 'process'>, check: boolean): Promise<ProcessRunResult> {
   const argv = ['bash', $.plugin.root + '/install.sh', ...(check ? ['--check'] : [])]
-  return $.process.run(argv, { timeoutMs: check ? CHECK_TIMEOUT_MS : INSTALL_TIMEOUT_MS, cwd: CHILD_CWD })
+  return $.process.run(argv, { timeoutMs: check ? CHECK_TIMEOUT_MS : INSTALL_TIMEOUT_MS })
 }
 
 // A passing install does not stand for a skill's preflight: install checks only
 // what installing needs, and never the repository a skill will work on.
-async function answer($: Host<'plugin' | 'process'>, check: boolean): Promise<{ text: string }> {
-  const run = await install($, check)
-  return { text: report(run) }
+async function answer($: CommandHost, check: boolean): Promise<{ text: string }> {
+  try {
+    return { text: report(await install($, check)) }
+  } catch (err) {
+    // The markdown command would fail the same way in a removed directory: say why instead.
+    const cwd = await $.session.cwd()
+    if (await $.fs.exists(cwd)) throw err
+    return { text: `pr-review: not run, the session's directory ${cwd} no longer exists, and this command reads that project's settings. Run it from an existing directory.` }
+  }
 }
 
-export function register(on: On<Host<'plugin' | 'process'>>): void {
+export function register(on: On<CommandHost>): void {
   on('command.run', { command: 'pr-review:doctor' }, async ($) => answer($, true))
     .catch(async (_$, e, next) => next(e))
   on('command.run', { command: 'pr-review:install' }, async ($) => answer($, false))

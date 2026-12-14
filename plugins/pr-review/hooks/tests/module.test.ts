@@ -102,14 +102,29 @@ test('doctor answers with install.sh --check output and the remedy for its exit 
   expect(runs[0]?.argv[2]).toBe('--check')
 })
 
-test('doctor starts in the root, the session\'s working directory perhaps removed', async ($, on) => {
+test('doctor and install read the project\'s settings: they keep the session\'s directory', async ($, on) => {
   const at: (string | undefined)[] = []
   on('process.run', (_$, e) => {
     at.push(e.init?.cwd)
     return { value: ok }
   })
   await $.command.run({ command: 'pr-review:doctor', args: '' })
-  expect(at).toEqual(['/'])
+  await $.command.run({ command: 'pr-review:install', args: '' })
+  expect(at).toEqual([undefined, undefined])
+})
+
+test('with the session\'s directory removed, doctor says so rather than check another one', async ($, on) => {
+  const at: (string | undefined)[] = []
+  on('session.cwd', () => ({ value: '/gone' }))
+  on('fs.exists', () => ({ value: false }))
+  on('process.run', (_$, e) => {
+    at.push(e.init?.cwd)
+    return e.init?.cwd === undefined ? { deny: 'ENOENT: no such file or directory, posix_spawn' } : { value: ok }
+  })
+  on('command.run', () => ({ text: 'MARKDOWN RAN' }))
+  const out = await $.command.run({ command: 'pr-review:doctor', args: '' })
+  expect(out.text).toContain('/gone no longer exists')
+  expect(at).toEqual([undefined])
 })
 
 test('install runs the login step and waits for the browser', async ($, on) => {
@@ -193,6 +208,17 @@ test('open_comments reads through the github tool and hands the bundle to triage
   expect(runs[0]?.argv[1]?.endsWith('/skills/process-comments/scripts/triage.py')).toBe(true)
   const bundle = JSON.parse(String(runs[0]?.stdin))
   expect(Object.keys(bundle).sort()).toEqual(['issue_comments', 'issue_resolved', 'pr', 'reviews', 'reviews_resolved', 'threads'])
+})
+
+test('the triage reads its input on stdin alone: it starts in the root', async ($, on) => {
+  const at: (string | undefined)[] = []
+  github(on, [])
+  on('process.run', (_$, e) => {
+    at.push(e.init?.cwd)
+    return { value: { ...ok, stdout: '{}' } }
+  })
+  await $.tool.call({ tool: 'mcp__pr-review__open_comments' })
+  expect(at).toEqual(['/'])
 })
 
 test('open_comments with a PR number reads that PR', async ($, on) => {
