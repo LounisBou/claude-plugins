@@ -582,6 +582,8 @@ const isConflicting = (gate: Gate): boolean => gate.mergeable === false || gate.
 // The item a gate names while GitHub computes mergeability; an act (merge, leaving draft) does not wait for it.
 export const COMPUTING_ITEM = 'mergeability unknown: GitHub is computing it, read again'
 const isComputing = (gate: Gate): boolean => gate.mergeable === null || gate.mergeable_state === 'unknown'
+// Whether a pull request misses nothing but that: unknown is no failure, so it takes no Ready off.
+export const onlyComputing = (missing: readonly string[]): boolean => missing.length > 0 && missing.every((item) => item === COMPUTING_ITEM)
 
 // What a pull request misses to be ready at its head, as core's readiness contract defines it
 // (readiness.ts), and before that an act that cannot be ready at all (closed, moved head).
@@ -728,12 +730,14 @@ export function carriesReady(gate: Gate): boolean {
 }
 
 // The label the gate puts on an open pull request, or undefined to leave it: Ready when nothing is
-// missing and it does not carry Ready alone, Not Ready when it carries Ready and something is, or
-// carries neither label and `unlabelled` asks it (the reconciler's). A closed or merged one keeps its labels.
+// missing and it does not carry Ready alone, Not Ready when it carries Ready and something is (a mergeability
+// still computing apart), or carries neither label and `unlabelled` asks it (the reconciler's). A closed or
+// merged one keeps its labels.
 export function labelMove(gate: Gate, missing: string[], unlabelled = false): 'ready' | 'not-ready' | undefined {
   if (gate.state !== 'open') return undefined
   const notReady = gate.labels.some((label) => label.toLowerCase() === NOT_READY)
   if (missing.length === 0) return carriesReady(gate) && !notReady ? undefined : 'ready'
+  if (carriesReady(gate) && !notReady && onlyComputing(missing)) return undefined
   return carriesReady(gate) || (unlabelled && !notReady) ? 'not-ready' : undefined
 }
 
@@ -884,6 +888,11 @@ function heldWhy(until: number | undefined, now: number, failing = false): strin
       + String(IDLE_MAX_MS / 60_000) + ' minutes at the latest while it runs: try again after it'
   }
   return set + 'the forge is read again first, in ' + String(Math.max(1, Math.ceil((until - now) / 1000))) + ' s at the earliest'
+}
+
+// What a bare pr-readiness adds to « the gate reads it ready » when Ready is held the same way.
+export function bareHeldText(until: number | undefined, now: number, failing = false): string {
+  return ', Ready held: ' + heldWhy(until, now, failing)
 }
 
 // The gate's line when Ready is held over a Not Ready this machine did not set.

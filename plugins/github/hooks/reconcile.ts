@@ -283,6 +283,14 @@ export function listedPath(data: string, repo: string): string {
   return data + '/label-seen/' + repo.toLowerCase() + '/.listed'
 }
 
+/** The labels the module wrote, a line each: by which path, at which head, missing what. It names the author of a label nobody owns. */
+export function labelLogPath(data: string): string {
+  return data + '/label-seen/.writes.log'
+}
+
+/** The lines the log keeps, the newest. */
+export const LABEL_LOG_LINES = 2000
+
 /** A sighting as its file's text. */
 export function seenText(seen: Seen): string {
   return JSON.stringify({ v: 1, head: seen.head, label: seen.label ?? null, own: seen.own, since: seen.since }) + '\n'

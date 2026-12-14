@@ -120,7 +120,7 @@ it. `/github:doctor` then confirms everything is ready.
   names no account, or whose statuses cannot be copied, does not. Ten minutes after the first sighting the label alone goes,
   with a line, and only on a stale listing whose import succeeded: never while the import of the other machine's statuses
   fails, never with no import known, and never for `pr-readiness ready`, `pr-ready` or `pr-merge`. What the machine saw of each label is kept in `label-seen/` of the plugin's data
-  directory, shared by its sessions; the Not Ready its own tools put is noted there as its own.
+  directory, shared by its sessions; the Not Ready its own tools put is noted there as its own, and `label-seen/.writes.log` names who wrote each label.
 - **Auto-merge list** — `auto-merge-set` puts a repository in auto-merge or
   takes it out, on the operator's quoted, dated words, and `auto-merge-list`
   prints the list (below).

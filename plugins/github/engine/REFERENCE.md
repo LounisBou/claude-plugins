@@ -281,8 +281,8 @@ question, naming what is missing. Refused too: a shell merge or undraft naming n
 
 **The gate puts `Ready`**, unasked writes only on a `mine` PR. After a record is written, or a `pr-gate` or `pr-checks` read through
 the tool, the module rereads readiness at the open PR's head just before writing and
-puts `Ready` when nothing is missing, `Not Ready` back otherwise. A head in conflict with its base is missing (`conflict with base`); on the Ready path so is an
-unknown mergeability, read again by the next gate. It never redrafts a PR.
+puts `Ready` when nothing is missing, `Not Ready` back otherwise. A head in conflict with its base is missing (`conflict with base`); so is an
+unknown mergeability, read again, which alone keeps `Ready`. It never redrafts a PR.
 
 A `Not Ready` PR with no passed check, or `ci.draft_skipped`, leaves draft for its CI, still `Not Ready`: by the gate when only CI is
 missing and no check ran, it is `draft_skipped` or every failure is the draft's (`ci.draft_failed`), else unasked by `pr-ready --for-ci` or `gh pr ready`. Back to draft (`pr-draft`, `gh pr ready

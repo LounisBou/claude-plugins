@@ -22,7 +22,7 @@ import { guardsRepo, MAIN_HEAD_RULE, mainHeadRefusal } from './main-head.ts'
 import { holdsStack, mergeOrder, parseStackPlan, stackLeftLine, stackMergedLine, stackStoppedLine, walkedHead, type StackPlan } from './stack.ts'
 import {
   failingPath, fingerprintOf, FLAP_UNDONE, flapCheck, flapWrote, FOREIGN_CEILING_MS, foreignGivenUp, foreignHold, GATES_PER_TICK, labelOf, LEASE_FILE, leaseDue, leaseOf, nextListing, OUTAGE_OVER_MS, parseLease, parseListing, PUBLISH_WAIT_MS, QUOTA_LOW, QUOTA_WAIT_MS, reconciledRepos, RETRY_MS,
-  listedPath, parseSeen, seenLabel, seenPath, seenText, seenWrote, sortedStatuses, takenLease, TICK_MS,
+  LABEL_LOG_LINES, labelLogPath, listedPath, parseSeen, seenLabel, seenPath, seenText, seenWrote, sortedStatuses, takenLease, TICK_MS,
   type Counts, type Flap, type LabelMove, type ListedPr, type Listing, type Local, type Runs, type Schedule, type Seen,
 } from './reconcile.ts'
 import { deployedAt, parseDeployState } from '../core/deploy-state.ts'
@@ -39,7 +39,7 @@ import {
   gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, lightExcuses, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
   kindRefusal, recordKindFor, toolAct, unnamedRepoRefusal, unreadablePrRefusal, unverifiedRefusal,
-  COMPUTING_ITEM, LIGHT_CI_ABSENT, computesRepo, namesGhRepo,
+  COMPUTING_ITEM, LIGHT_CI_ABSENT, bareHeldText, computesRepo, namesGhRepo, onlyComputing,
   type Act, type Carried, type Gate, type HeadRead, type RecordFile,
 } from './ready.ts'
 
@@ -1264,6 +1264,24 @@ async function changeSeen($: Mod, repo: string, pr: number, change: (current: Se
   return next ?? change(undefined)
 }
 
+// One line of the label log per label the module writes (reconcile.ts labelLogPath). `missing`: what the gate read as
+// missing when it decided; undefined, none was read. A line that cannot be written is the debug log's: the label stands.
+async function logLabel($: Mod, repo: string, pr: number, head: string, move: LabelMove, path: string, missing?: readonly string[]): Promise<void> {
+  try {
+    const data = await dataDir($)
+    if (!data) throw new Error('no data directory')
+    const now = await nowMs($)
+    const session = String(await Promise.resolve().then(() => $.session.id()).catch(() => ''))
+    const line = [Number.isFinite(now) ? new Date(now).toISOString() : '-', repo + '#' + pr, head ? head.slice(0, 7) : '-', move,
+      'by ' + path + ', session ' + (session || '-') + ':',
+      missing === undefined ? 'missing not read' : missing.length === 0 ? 'nothing missing' : 'missing ' + missing.join(', ')].join(' ')
+    await updateOver(journalIoOf($), labelLogPath(data), (current) =>
+      [...(current ?? '').split('\n').filter(Boolean), line.replace(/\s+/g, ' ')].slice(-LABEL_LOG_LINES).join('\n') + '\n')
+  } catch (err: unknown) {
+    note($, 'github: the label written on ' + repo + '#' + pr + ' is not logged: ' + reasonOf(err).trim(), 'debug')
+  }
+}
+
 // What the reconciler tells the tools of the machine's sessions about the forge, a file each in the data directory (listedPath, failingPath):
 // 'listed' when it last listed a repository and imported its statuses, 'failing' the last listing whose statuses it could not import (ms).
 // The file, or what this instance holds when it cannot be written. Undefined when it is not known.
@@ -1385,9 +1403,34 @@ async function undraftForCi($: Mod, repo: string, pr: number, followed: Followed
     note($, 'github: ' + repo + '#' + pr + ' not taken out of draft for its CI: ' + reasonOf(err).trim(), await sinkOf($, watch, gate.head))
     return followed
   }
+  await logLabel($, repo, pr, gate.head, 'not-ready', 'the CI undraft', missing)
   // Done, nothing asked: the reconciler's own undraft is the debug log's.
   note($, ciUndraftLine(repo, pr), watch ? 'debug' : 'transcript')
   return { ...followed, draft: false }
+}
+
+// The hold on a move over a Not Ready this machine did not set, as it stands at `readAt`; `givenUp`: its ceiling let it go.
+async function holdOn($: Mod, repo: string, pr: number, head: string, seen: Seen | undefined, move: LabelMove, readAt: number, act: boolean,
+  watched: boolean): Promise<{ held?: { until: number; failing: boolean }; givenUp: boolean }> {
+  const listedAt = await markerAt($, 'listed', repo)
+  // The ceiling is for the label alone, and not while the import of the other machine's statuses fails.
+  const failing = ((await markerAt($, 'failing', repo)) ?? 0) > (listedAt ?? 0)
+  const ceiling = act || failing ? undefined : readAt
+  const until = foreignHold(seen, move, listedAt, ceiling)
+  // A tool reads the forge itself once the wait is over, when the reconciler's listing is not there to wait for: a Not Ready no
+  // record holds up goes. Inside the wait the other machine's reconciler may still be posting what justifies it.
+  if (until !== undefined && (watched || until > readAt || !(await forgeBringsNothing($, repo, pr, head)))) return { held: { until, failing }, givenUp: false }
+  return { givenUp: ceiling !== undefined && foreignGivenUp(seen, move, listedAt, ceiling) }
+}
+
+// What a bare read adds when the gate reads ready: the hold readGate would meet, none otherwise. The sighting is noted, so
+// the wait it names runs from now at the latest; no label is written.
+async function bareHold($: Mod, repo: string, pr: number, gate: Gate | undefined): Promise<string> {
+  if (!gate || labelMove(gate, []) !== 'ready') return ''
+  const now = await nowMs($)
+  if (!Number.isFinite(now)) return gate.labels.some((label) => label.toLowerCase() === NOT_READY) ? bareHeldText(undefined, now) : ''
+  const { held } = await holdOn($, repo, pr, gate.head, await noteSeen($, repo, pr, gate, now), 'ready', now, false, false)
+  return held ? bareHeldText(held.until, now, held.failing) : ''
 }
 
 async function readGate($: Mod, repo: string, pr: number, known?: Gate, always = false, unlabelled = false, watch?: Watch, act = false): Promise<Followed> {
@@ -1423,17 +1466,9 @@ async function readGate($: Mod, repo: string, pr: number, known?: Gate, always =
     // ceiling: it needs the time too, and a host that cannot tell it is broken, not slow).
     if (move === 'ready' && gate.labels.some((label) => label.toLowerCase() === NOT_READY)) return { line: gateHeldLine(repo, pr, gate.head, undefined, readAt), missing, gate, held: { until: undefined } }
   } else {
-    const listedAt = await markerAt($, 'listed', repo)
-    // The ceiling is for the label alone, and not while the import of the other machine's statuses fails.
-    const failing = ((await markerAt($, 'failing', repo)) ?? 0) > (listedAt ?? 0)
-    const ceiling = act || failing ? undefined : readAt
-    const until = foreignHold(seen, move, listedAt, ceiling)
-    // A tool reads the forge itself once the wait is over, when the reconciler's listing is not there to wait for: a Not Ready no
-    // record holds up goes. Inside the wait the other machine's reconciler may still be posting what justifies it.
-    if (until !== undefined && (watch !== undefined || until > readAt || !(await forgeBringsNothing($, repo, pr, gate.head)))) {
-      return { line: gateHeldLine(repo, pr, gate.head, until, readAt, failing), missing, gate, held: { until, failing } }
-    }
-    if (ceiling !== undefined && foreignGivenUp(seen, move, listedAt, ceiling)) note($, gateHeldGivenUpLine(repo, pr, gate.head, FOREIGN_CEILING_MS / 60_000), watch ? 'debug' : 'transcript')
+    const { held, givenUp } = await holdOn($, repo, pr, gate.head, seen, move, readAt, act, watch !== undefined)
+    if (held) return { line: gateHeldLine(repo, pr, gate.head, held.until, readAt, held.failing), missing, gate, held }
+    if (givenUp) note($, gateHeldGivenUpLine(repo, pr, gate.head, FOREIGN_CEILING_MS / 60_000), watch ? 'debug' : 'transcript')
   }
   if (watch && (await watch.flap(gate, move))) return { missing, gate }
   if (!ownedBy(gate, watch)) return { missing, gate }
@@ -1449,6 +1484,7 @@ async function readGate($: Mod, repo: string, pr: number, known?: Gate, always =
   } catch (err: unknown) {
     return { line: gateUnwrittenLine(repo, pr, reasonOf(err).trim()), unwritten: { gate, missing } }
   }
+  await logLabel($, repo, pr, gate.head, move, watch ? 'the reconciler' : act ? 'an act' : 'gate read', missing)
   // Every write is noted, the tool's too: only the same label put again counts as undone by another machine.
   if (reconciler) {
     reconciler.flaps.set(flapKey(repo, pr), flapWrote(reconciler.flaps.get(flapKey(repo, pr)), gate.head, move))
@@ -2213,8 +2249,9 @@ async function afterRead($: Mod, e: GhCall, output: string): Promise<string> {
 
 // Puts Not Ready, which this machine then keeps as its own (at the head the gate read; with none, at the next head the gate reads):
 // Ready goes back over it as soon as the gate allows, with no wait for another machine's records.
-async function labelNotReady($: Mod, repo: string, pr: number, head?: string): Promise<void> {
+async function labelNotReady($: Mod, repo: string, pr: number, path: string, head?: string, missing?: readonly string[]): Promise<void> {
   await runGh($, 'pr-readiness', { pr, state: 'not-ready' }, repo)
+  await logLabel($, repo, pr, head ?? '', 'not-ready', path, missing)
   const now = await nowMs($)
   // A write the clock cannot date is not noted, as followGate's.
   if (!Number.isFinite(now)) return
@@ -2230,6 +2267,7 @@ async function labelNotReady($: Mod, repo: string, pr: number, head?: string): P
 async function noteCreated($: Mod, output: string): Promise<void> {
   const made = createdPr(output)
   if (!made || !/\blabels Not Ready\b/.test(output)) return
+  await logLabel($, made.repo, made.pr, '', 'not-ready', 'pr-create')
   const now = await nowMs($)
   if (!Number.isFinite(now)) return
   try {
@@ -2237,6 +2275,12 @@ async function noteCreated($: Mod, output: string): Promise<void> {
   } catch (err: unknown) {
     note($, 'github: the Not Ready put on ' + made.repo + '#' + made.pr + ' is not kept as this machine\'s, Ready waits for the forge to be read: ' + reasonOf(err).trim())
   }
+}
+
+// The Not Ready a CI undraft asked through the tool leaves (--for-ci), in the label log.
+async function logForCiCall($: Mod, e: GhCall): Promise<void> {
+  const repo = await targetRepo($, e).catch(() => undefined)
+  if (repo) await logLabel($, repo, Number(prNumber(e.args['pr'])), '', 'not-ready', 'a CI undraft call')
 }
 
 // The number of the open pull request of a branch, the current one when none
@@ -2272,9 +2316,9 @@ async function heldNotReady($: Mod, name: string, repo: string, pr: number, r: R
   const gate = r.gate
   if (!gate) throw new Error('the gate of ' + repo + '#' + pr + ' was not read')
   let labels = gate.labels
-  if (carriesReady(gate) && ownedBy(gate)) {
+  if (carriesReady(gate) && ownedBy(gate) && !onlyComputing(r.missing)) {
     try {
-      await labelNotReady($, repo, pr, gate.head)
+      await labelNotReady($, repo, pr, 'the refused ' + name, gate.head, r.missing)
       labels = [...labels.filter((label) => ![READY, NOT_READY].includes(label.toLowerCase())), 'Not Ready']
     } catch (err: unknown) {
       note($, 'github: ' + repo + '#' + pr + ' keeps Ready, the label could not be changed: ' + reasonOf(err))
@@ -2361,7 +2405,7 @@ async function bareReadiness($: Mod, e: GhCall, state: string): Promise<string> 
   try {
     const r = await readiness($, repo, pr, undefined, false)
     if (r.error) return state + '; readiness unverified: ' + r.error
-    return r.missing.length > 0 ? state + '; ' + tail(r.missing, r.carried) : state + '; the gate reads it ready'
+    return r.missing.length > 0 ? state + '; ' + tail(r.missing, r.carried) : state + '; the gate reads it ready' + await bareHold($, repo, pr, r.gate)
   } catch (err: unknown) {
     return state + '; readiness unverified: ' + reasonOf(err).trim()
   }
@@ -2635,7 +2679,7 @@ async function bashReady($: Mod, act: Act, after: Array<(result: unknown) => Pro
     if (act.kind === 'create-draft' && engineName(act)) return undefined
     after.push(async (result) => {
       const made = createdPr(stdoutOf(result))
-      if (made) await labelNotReady($, made.repo, made.pr)
+      if (made) await labelNotReady($, made.repo, made.pr, 'a pull request opened')
       else note($, 'github: the new draft keeps its labels: gh pr create printed no pull request URL')
     })
     return undefined
@@ -2792,7 +2836,7 @@ async function followPushes($: Mod, line: string): Promise<void> {
         for (const pull of parsePulls(await runGh($, 'pr-get', { branch }, repo))) {
           // Unasked, so on the account's own pull request only, as the gate's writes.
           if (!pull.labels.includes('ready') || !ownedBy(parseGate(await runGh($, 'pr-gate', { pr: pull.number }, repo)))) continue
-          await labelNotReady($, repo, pull.number)
+          await labelNotReady($, repo, pull.number, 'a push')
           note($, 'github: ' + repo + '#' + pull.number + ' back to Not Ready after the push to ' + branch)
         }
       }
@@ -3544,6 +3588,7 @@ async function ghTool($: Mod, input: Events['tool.call']) {
     if (left) result = withNote(result, left)
     if (ready) await ready.ran()
     if (e.command === 'pr-create') await noteCreated($, ran.out)
+    if (e.command === 'pr-ready' && e.args['for-ci']) await logForCiCall($, e)
     result = await afterRead($, e, result)
     if (GATE_READS.has(e.command)) result = withNote(result, ran.err)
     // A write changes what the open pane shows: its rows are stale, read again at once when the

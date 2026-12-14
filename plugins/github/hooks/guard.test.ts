@@ -843,6 +843,13 @@ test('a Not Ready pull request whose CI is not green leaves draft through the to
   expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
 })
 
+test('the Not Ready a CI undraft through the tool leaves is logged', async ($, on) => {
+  mock.clock(on, { now: RECEIVED })
+  const seen = await world($, on, { ...NO_RECORDS, autoMerge: ['acme/thing'], ci: { result: 'PENDING', skipped: ['test'] } })
+  await $.tool.call(gh('pr-ready', { pr: 12 }))
+  expect(seen.files['/data/label-seen/.writes.log']).toContain('acme/thing#12 - not-ready by a CI undraft call')
+})
+
 test('a CI undraft through the tool passes outside auto-merge too, with no question', async ($, on) => {
   const seen = await world($, on, { ...NO_RECORDS, verdict: { decision: 'ask' }, answer: 'Deny', ci: { result: 'PENDING', skipped: ['test'] } })
   const out = await $.tool.call(gh('pr-ready', { pr: 12 }))
@@ -3305,6 +3312,34 @@ test('a Not Ready another session of this machine wrote is undone by a pr-gate r
   const seen = await world($, on, { ownLabel: true })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'ready' }]])
+})
+
+test('a bare pr-readiness names the hold of a Ready held over a Not Ready this machine did not set, and writes no label', async ($, on) => {
+  mock.clock(on, { now: RECEIVED })
+  const seen = await world($, on, {})
+  const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
+  expect(String(out.result)).toStartWith('not-ready; the gate reads it ready, Ready held: the Not Ready it carries was not set by this machine')
+  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12 }]])
+  expect(seen.pull?.labels).toEqual(['Not Ready'])
+})
+
+test('a mergeability GitHub is still computing takes no Ready off, on a gate read nor on pr-readiness ready', async ($, on) => {
+  mock.clock(on, { now: RECEIVED })
+  const seen = await world($, on, { labels: ['Ready'], mergeable: null, mergeable_state: 'unknown' })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  await $.tool.call(gh('pr-readiness', { pr: 12, state: 'ready' }))
+  expect(readinessRuns(seen)).toEqual([])
+  expect(seen.pull?.labels).toEqual(['Ready'])
+})
+
+test('each label the module writes is logged with its path, its head and what was missing', async ($, on) => {
+  mock.clock(on, { now: RECEIVED })
+  const seen = await world($, on, { labels: ['Ready'], records: TWO })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  const log = seen.files['/data/label-seen/.writes.log'] ?? ''
+  expect(log).toContain(new Date(RECEIVED).toISOString() + ' acme/thing#12 ' + HEAD.slice(0, 7) + ' not-ready by gate read, session guard-session-')
+  expect(log).toContain(': missing ')
+  expect(log.trimEnd().split('\n')).toHaveLength(1)
 })
 
 test('pr-readiness ready, pr-ready and pr-merge are held over a Not Ready this machine did not set, and go once the forge was listed after the wait', async ($, on) => {
