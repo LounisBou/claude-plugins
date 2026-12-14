@@ -40,6 +40,9 @@ type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clo
 // Why an operator wait is refused with no question of the session's open.
 export const ASK_FIRST = 'An operator wait waits on the questions this session asked with `ask`, and none is open: ask the question first with `ask`, then declare the wait. If you ask him nothing, declare another kind.'
 
+// Why an operator wait with no question of the session's open is refused the blocks it names.
+export const MERGES_ONLY = 'An operator wait with no question of yours open is the pull requests waiting on his merge, which the module names itself: declare it without blocks. Anything else you need from him is a question he must see: ask it with `ask` first.'
+
 // Whether blocks names a pull request, as `owner/name#n` or `name#n`, not followed by another digit.
 export const namesPr = (blocks: string, u: Unattended): boolean =>
   [prKey(u.repo, u.pr), `${u.repo.slice(u.repo.indexOf('/') + 1)}#${u.pr}`].some(ref => new RegExp(`(?<![\\w./-])${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\d)`, 'i').test(blocks))
@@ -57,7 +60,7 @@ const KIND_NEEDS: Record<WaitKind, string> = {
 // The tool's input, validated: the declaration, or why it is none. `asked` holds the session's own
 // open questions asked with `ask` (question.ts): an operator wait waits on them, its blocks theirs
 // when it names none, and is refused with none open, unless pull requests of the record wait on his merge
-// (`merging`): the wait then names them, in blocks or, when it names none, by itself.
+// (`merging`): the wait is then those, said by the module alone, and takes no blocks of the session's.
 export function parseDeclaration(input: unknown, asked: readonly { id: string; blocks: string }[] = [], merging: readonly Unattended[] = []): { wait: DeclaredWait } | { error: string } {
   const e = (input ?? {}) as { kind?: unknown; blocks?: unknown; urgent?: unknown }
   if (typeof e.kind !== 'string' || !(WAIT_KINDS as readonly string[]).includes(e.kind)) {
@@ -69,12 +72,11 @@ export function parseDeclaration(input: unknown, asked: readonly { id: string; b
   if (e.urgent === true && kind !== 'operator') return { error: 'only an operator wait is urgent' }
   if (kind === 'operator' && asked.length === 0 && merging.length === 0) return { error: ASK_FIRST }
   const named = String(e.blocks ?? '').replace(/\s+/g, ' ').trim()
-  // With no question of the session's open, an operator wait waits on the pull requests that wait on his merge: it names every one, or none and says them itself.
-  const unnamed = named === '' ? [] : merging.filter(u => !namesPr(named, u))
-  if (kind === 'operator' && asked.length === 0 && unnamed.length > 0) {
-    return { error: `An operator wait with no question of yours open names in blocks every pull request waiting on his merge: ${unattendedLine(unnamed, []) ?? ''}` }
-  }
-  const standing = kind === 'operator' && asked.length === 0 && named === '' ? (unattendedLine(merging, []) ?? '').slice(0, BLOCKS_MAX) : ''
+  // With no question of the session's open, an operator wait is the pull requests that wait on his merge, in the module's
+  // own words: words of the session beside them were a request he never saw as a question (2026-12-14: « Accord tapé ici
+  // pour le rebase hotfix (ligne 11) ; merge : … », 70 minutes parked, the pull requests offered to his merge).
+  if (kind === 'operator' && asked.length === 0 && named !== '') return { error: MERGES_ONLY }
+  const standing = kind === 'operator' && asked.length === 0 ? (unattendedLine(merging, []) ?? '').slice(0, BLOCKS_MAX) : ''
   const blocks = named === '' && kind === 'operator' ? standing || asked.map(question => question.blocks).join('; ').slice(0, BLOCKS_MAX) : named
   if (kind === 'done') return { wait: { kind, blocks: '' } }
   if (blocks === '') return { error: `a ${kind} wait names in blocks ${KIND_NEEDS[kind]}` }

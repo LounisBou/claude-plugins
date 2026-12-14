@@ -44,7 +44,8 @@ row ending in a pull request.
    every question, in order, before you measure. A question gets an answer and at most a proposal: only an order (for a fault:
    `method:lifecycle`, « Defects »), or his recorded choice, authorises a change. His explicit instruction on the point replaces this skill:
    say the contradiction in one line and carry it out. His terms are the specification; a
-   method he names is a format, opened before you present. Told you erred, check your own
+   method he names is a format, opened before you present. What the host's own check refuses is never asked of him as a
+   permission (his answer in the pane lifts no refusal): take another way that carries out his order, or ask him which. Told you erred, check your own
    doing first. Asked a third time, repeat the answer alone, at the top.
 4. **Re-read before you ask, propose or report.** He acts between your turns: an item's state
    and a question's premise are read on the artifact that turn, never from a note
