@@ -921,7 +921,8 @@ async function close(args: Args, deps: Deps): Promise<void> {
   const failed: string[] = []
   for (const variant of set.variants) {
     const served = servedId(set.name, variant.id)
-    const ran = await deps.preview(['unpublish', '--id', served])
+    const config = join(variant.checkout, '.claude', 'preview.json')
+    const ran = await deps.preview(['unpublish', '--id', served, ...(existsSync(config) ? ['--config', config] : [])])
     if (ran.status === 0) say(deps, `${served} unpublished`)
     else failed.push(`${served} is still served: preview.sh unpublish exited ${ran.status}: ${ran.stderr.trim()}`)
   }
@@ -930,6 +931,8 @@ async function close(args: Args, deps: Deps): Promise<void> {
   changeState(deps.env, project, state => ({ ...state, sets: state.sets.map(s => s.name === name && s.closed_at === undefined ? { ...s, closed_at: deps.now().toISOString() } : s) }))
   say(deps, `poc set ${name} closed`)
 }
+
+const PREVIEW_HOME_NOTE = 'preview: poc.sh publish and close work in PREVIEW_HOME when set, else in the preview plugin\'s own home; when another home\'s router serves the address, set PREVIEW_HOME to it'
 
 /**
  * What a takeover prints of the PoC sets: each open set's status, after its sweep. Never throws:
@@ -943,6 +946,7 @@ export function takeoverLines(env: Env, deps: Pick<Deps, 'ps' | 'kill' | 'pid'>)
       const state = readState(env, project)
       if (state === undefined || openSet(state) === undefined) continue
       lines.push(...statusLines(state), ...sweepProject(state, deps))
+      if (openSet(state)?.variants.some(v => v.published !== undefined)) lines.push(PREVIEW_HOME_NOTE)
     } catch (error) {
       lines.push(`${project}: ${(error as Error).message}`)
     }
