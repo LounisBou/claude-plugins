@@ -444,3 +444,17 @@ test('two concurrent prompts of one tool each take their own ask: the lines carr
   const calls = (runs.at(-1)?.stdin ?? '').trim().split('\n').map(l => JSON.parse(l) as Record<string, unknown>).filter(e => e['event'] === 'tool_call')
   assert.deepEqual(calls.map(c => [c['tool_use_id'], typeof c['ask_ms']]), [['toolu_01A', 'number'], ['toolu_01B', 'number']])
 })
+
+test('the writer, the title\'s and the remotes\' reads and the export start in the root, the session\'s working directory perhaps removed', async () => {
+  const { $ } = host({ transcript: '/t/s.jsonl', repo: { root: '/w', remote: undefined } })
+  const at: [string, string | undefined][] = []
+  const run = $.process.run
+  const watched: Host = { ...$, process: { run: (argv, init) => (at.push([argv[0] === 'node' ? String(argv[4]) : String(argv[0]), (init as { cwd?: string } | undefined)?.cwd]), run(argv, init)) } }
+  const { hook } = hooks()
+  await hook('session.start')(watched, F('session.start'), through({ cwd: '/w' }))
+  await hook('turn.complete')(watched, F('turn.complete'), through({ text: '' }))
+  await hook('command.run:telemetry:export')(watched, { command: 'telemetry:export', args: '' }, through({}))
+  await written()
+  assert.deepEqual([...new Set(at.map(([program]) => program))].sort(), ['append', 'export', 'git', 'head'])
+  assert.deepEqual(at.filter(([, cwd]) => cwd !== '/'), [])
+})

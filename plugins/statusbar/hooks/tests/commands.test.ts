@@ -28,6 +28,13 @@ test('uninstall runs its script; a failing script is still an answer that says s
   expect(scriptText({ exitCode: 0, stdout: 'ok\n', stderr: '' }, '')).toBe('ok')
 })
 
+test('the scripts start in the root, the session\'s working directory perhaps removed', async ($, on) => {
+  const fx = world(on)
+  await $.command.run({ command: 'statusbar:install', args: '' })
+  await $.command.run({ command: 'statusbar:uninstall', args: '' })
+  expect(fx.at).toEqual(['/', '/'])
+})
+
 test('config with no request shows the settings, a missing key as shown', async ($, on) => {
   world(on, { files: { '/home/u/.claude/statusline-config.txt': 'SHOW_PR=0\n' } })
   const answer = await $.command.run({ command: 'statusbar:config', args: '  ' })

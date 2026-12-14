@@ -10,7 +10,7 @@ import {
   preflightLines, silencesAttribution, skillOf, skillText, stateLine,
   type Band, type Guard, type Snapshot,
 } from './core.ts'
-import { fieldsOf, reasonOf, type Host, type On, type OnStream } from '../core/host.ts'
+import { CHILD_CWD, fieldsOf, reasonOf, type Host, type On, type OnStream } from '../core/host.ts'
 import { SPAWN_TIMEOUT_MS, spawnArgv } from '../core/orchestration.ts'
 import { startRetrospective } from './retrospective.ts'
 import { candidateLaunchers, headlessArgv, lastLine, reviewerPrompt, reviewerTitle } from './review.ts'
@@ -146,7 +146,7 @@ async function launchReviewer($: ImplementHost): Promise<string> {
   if (branch.code !== 0 || !branch.out || top.code !== 0) return 'implement:review needs a git repository on a branch: nothing was launched.'
   const prompt = reviewerPrompt(branch.out)
   const config = String((await $.env.get('CLAUDE_CONFIG_DIR')) || `${String((await $.env.get('HOME')) ?? '')}/.claude`)
-  const uname = await $.process.run(['uname', '-s'], { timeoutMs: 10_000 })
+  const uname = await $.process.run(['uname', '-s'], { timeoutMs: 10_000, cwd: CHILD_CWD })
   let launcher: string | null = null
   if (String(uname.stdout ?? '').trim() === 'Darwin') {
     const record = await readText($, `${config}/plugins/installed_plugins.json`)

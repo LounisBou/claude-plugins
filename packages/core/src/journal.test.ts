@@ -188,6 +188,17 @@ describe("the journal's I/O over a hooks module's host", () => {
     assert.equal(typeof io.now(), 'number')
   })
 
+  it('starts its children in the root, the session\'s working directory perhaps removed', async () => {
+    const at: (string | undefined)[] = []
+    const io = journalIoOf({
+      fs: { write: async () => undefined, read: async () => '', list: async () => [], exists: async () => false, stat: async () => ({ kind: 'file' as const, size: 1, isLink: false, mtimeMs: 0 }) },
+      process: { run: async (_argv, init) => { at.push(init?.cwd); return { exitCode: 0, stdout: '', stderr: '' } } },
+      clock: { sleep: async () => undefined, after: () => undefined, now: async () => 0, every: () => ({ cancel: () => undefined }) },
+    })
+    await io.run(['mv', '/j/a.tmp', '/j/a.json'])
+    assert.deepEqual(at, ['/'])
+  })
+
   it('writes over no fold it cannot read, and drops no event it could not count', async () => {
     const dir = join(scratch(), 'journal')
     mkdirSync(dir, { recursive: true })

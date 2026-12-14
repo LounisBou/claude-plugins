@@ -153,9 +153,10 @@ export function repoOf(url: string): string | undefined {
 // repository, or when the host cannot answer: git then runs in the session's directory and says why.
 export async function repositoryDir($: Host<'process' | 'session'>): Promise<string | undefined> {
   try {
-    const here = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { timeoutMs: GIT_TIMEOUT_MS })
-    const top = String(here.stdout).trim()
-    if (here.exitCode === 0 && top !== '') return top
+    // No child starts in a session directory that is removed: the project root's repository is read then too.
+    const here = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { timeoutMs: GIT_TIMEOUT_MS }).catch(() => undefined)
+    const top = String(here?.stdout ?? '').trim()
+    if (here?.exitCode === 0 && top !== '') return top
     const root = String(await $.session.root())
     const there = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: root, timeoutMs: GIT_TIMEOUT_MS })
     const rootTop = String(there.stdout).trim()

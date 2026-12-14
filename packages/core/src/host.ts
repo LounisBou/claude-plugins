@@ -5,6 +5,12 @@
 // host's own `$` and events are wider, never narrower, than what is named here. A file names
 // the nouns it holds (`Host<'env' | 'fs'>`), so a test's fake carries only those.
 
+/*
+ * Where a child that reads no directory starts: the session's directory, the host's default, may be removed under it,
+ * which no child then starts in.
+ */
+export const CHILD_CWD = '/'
+
 export type ProcessRunInit = { cwd?: string; env?: Record<string, string>; stdin?: string; timeoutMs?: number }
 // `isStdoutTruncated`: the output was cut at the host's limit.
 export type ProcessRunResult = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated?: boolean }

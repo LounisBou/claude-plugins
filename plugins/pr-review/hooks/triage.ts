@@ -4,7 +4,7 @@
 // its permission check applies), then triaged by the same script the Bash
 // route runs. One call answers the open items, the counts, the tier and the
 // line to announce, where the skill used to spend a dozen shell blocks.
-import { answerOf, fieldsOf, reasonOf, type Host, type On } from '../core/host.ts'
+import { answerOf, CHILD_CWD, fieldsOf, reasonOf, type Host, type On } from '../core/host.ts'
 import { GH_TOOL } from './state.ts'
 
 type TriageHost = Host<'tool' | 'process' | 'plugin'>
@@ -74,7 +74,7 @@ export function register(on: On<TriageHost>): void {
       const data = await fetchAll($, typeof pr === 'number' ? pr : undefined)
       const run = await $.process.run(
         ['python3', $.plugin.root + '/skills/process-comments/scripts/triage.py', '--stdin'],
-        { stdin: JSON.stringify(data), timeoutMs: 60_000 },
+        { stdin: JSON.stringify(data), timeoutMs: 60_000, cwd: CHILD_CWD },
       )
       if (run.exitCode !== 0) return { result: (run.stderr || 'triage.py exited ' + run.exitCode).trim(), isError: true }
       return { result: run.stdout }

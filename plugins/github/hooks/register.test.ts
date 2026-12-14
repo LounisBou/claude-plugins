@@ -196,6 +196,22 @@ test('the gh tool hands the request to gh.py on stdin, body bytes intact', async
   expect(runs[0]?.repo).toBe('acme/thing')
 })
 
+test('a call that reads no directory starts in the root, one that reads the checkout keeps the session\'s directory', async ($, on) => {
+  const at: [string, string | undefined][] = []
+  await stubMod(on, [], [], (e) => {
+    at.push([runOf(e).command, e.init?.cwd])
+    return { exitCode: 0, stdout: 'ok', stderr: '' }
+  })
+  await startSession($)
+
+  await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-comment', args: { pr: 12, body: 'b' }, repo: 'acme/thing' })
+  await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-get', args: { branch: 'feat' }, repo: 'acme/thing' })
+  await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-get', args: {}, repo: 'acme/thing' })
+  await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-comment', args: { pr: 12, body: 'b' } })
+
+  expect(at).toEqual([['pr-comment', '/'], ['pr-get', '/'], ['pr-get', undefined], ['pr-comment', undefined]])
+})
+
 test('a non-zero gh.py exit returns isError with stderr', async ($, on) => {
   const runs: GhRun[] = []
   const writes: Write[] = []

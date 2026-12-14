@@ -8,7 +8,7 @@
 // that cannot be written is one line in the log, and the call goes on.
 import { appendEventOver, randomPart, type JournalIo } from '../core/journal.ts'
 import { journalDir, learningEvent, subjectOf } from '../core/learning.ts'
-import { reasonOf, type Host } from '../core/host.ts'
+import { CHILD_CWD, reasonOf, type Host } from '../core/host.ts'
 
 export const PLUGIN = 'github'
 
@@ -76,7 +76,7 @@ function ioOf($: Host<'fs' | 'process' | 'clock'>): JournalIo {
       if (ABSENT.test(String(codeOf(err) ?? '') + ' ' + reasonOf(err))) return undefined
       throw err
     }),
-    run: (argv) => $.process.run(argv, { timeoutMs: 5000 }),
+    run: (argv) => $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }),
     mtimeMs: (path) => $.fs.stat(path).then((stat) => Number(stat.mtimeMs), () => undefined),
     sleep: (ms) => $.clock.sleep(ms),
     now: Date.now,

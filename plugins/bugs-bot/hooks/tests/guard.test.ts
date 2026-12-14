@@ -259,3 +259,10 @@ test('a journal that cannot be written leaves the refusal standing and one line 
   expect(String(out.deny)).toContain('#680')
   expect(logs.some(line => line.startsWith('bugs-bot: the journal could not be written'))).toBe(true)
 })
+
+test('a refusal is journaled though the session\'s working directory is removed', async ($, on) => {
+  const { logs } = mount(on, { files: PROJECT, cwdRemoved: true })
+  await begin($)
+  await $.tool.call({ tool: 'Read', file_path: '/home/op/.bugs-bot/.env' })
+  expect(logs.filter(line => line.startsWith('bugs-bot: the journal could not be written'))).toEqual([])
+})

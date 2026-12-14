@@ -742,6 +742,15 @@ test('a host that cannot say where the repository is leaves the session\'s direc
   expect(await repositoryDir(hostOf({ process: { run: async () => outside }, session: { root: async () => { throw new Error('no root') } } }))).toBeUndefined()
 })
 
+test('the session\'s working directory removed, the check reads the repository of the project root', async () => {
+  const run = async (_argv: readonly string[], init?: { cwd?: string }) => {
+    // The host's default is the session's directory, where no child starts once it is removed.
+    if (init?.cwd === undefined) throw new Error('spawn git ENOENT')
+    return { exitCode: 0, stdout: '/repo\n', stderr: '' }
+  }
+  expect(await repositoryDir(hostOf({ process: { run }, session: { root: async () => '/repo' } }))).toBe('/repo')
+})
+
 test('in a session the orchestrator spawned, the answer ends on the verdict line naming the record', async () => {
   resetCache()
   const { $ } = setup({}, {}, [], { ORCHESTRATOR_SPAWNED: '1' })

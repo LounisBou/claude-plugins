@@ -29,6 +29,8 @@ export type Machine = {
   cwdFails?: boolean
   // Every file write fails with this message.
   writeFails?: string
+  // The session's directory is removed: a child that would start there, the host's default, does not start.
+  cwdRemoved?: boolean
 }
 
 // Where the fake host keeps the module's journal: its home, then the plugin's directory.
@@ -73,6 +75,7 @@ export function mount(on: TestOn, m: Machine = {}): { runs: Run[]; asked: string
   on('clock.sleep', () => ({ value: undefined }))
   on('ui.log', (_$, e) => { logs.push(String(e.text)); return { value: undefined } })
   on('process.run', (_$, e) => {
+    if (m.cwdRemoved && e.init?.cwd === undefined) return { deny: 'ENOENT: no such file or directory, posix_spawn' }
     if (e.argv.some((arg: string) => String(arg).includes(JOURNAL_DIR))) return { value: { exitCode: 0, stdout: '', stderr: '' } }
     runs.push({ argv: [...e.argv], cwd: e.init?.cwd, timeoutMs: e.init?.timeoutMs })
     return { value: (m.run ?? (() => ({ exitCode: 0, stdout: '', stderr: '' })))([...e.argv]) }
