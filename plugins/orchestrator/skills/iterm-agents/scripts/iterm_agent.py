@@ -7208,13 +7208,20 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         # tabs the move left behind; refused here, before anything is read or made.
         outside = orchestrator_outside_home(own, args.orchestrator)
         if outside:
+            # A session the launcher opened has no rename_session (naming.ts): the end of its
+            # takeover's turn is all that moves it.
+            remedy = ("the launcher opened this session, which has no rename_session: if you "
+                      "ran takeover in this turn, end the turn: its end moves you into your "
+                      "home session; spawn from there; else"
+                      if os.environ.get("ORCHESTRATOR_SPAWNED") else
+                      "if mcp__orchestrator__rename_session was not called in this turn, call "
+                      "it with your name, then end the turn: its end moves you into your home "
+                      "session; spawn from there; if you are still here after that turn, the "
+                      "move failed:")
             die("spawn: refused: this session is an orchestrator ('%s') outside its home "
-                "session, and its workers are windows there, never iTerm2 tabs: if "
-                "mcp__orchestrator__rename_session was not called in this turn, call it with "
-                "your name, then end the turn: its end moves you into your home session; "
-                "spawn from there; if you are still here after that turn, the move failed: "
-                "report this refusal to the operator and spawn nothing until he answers"
-                % outside[:40])
+                "session, and its workers are windows there, never iTerm2 tabs: %s report "
+                "this refusal to the operator and spawn nothing until he answers"
+                % (outside[:40], remedy))
     if auditor_successor:
         for flag, given in (("--tier", args.tier), ("--model", args.model),
                             ("--effort", args.effort),
