@@ -14,21 +14,26 @@
 //
 // The watch is the module's, started with the pane: its screen is read every few seconds, and what
 // came since the last message (the commands typed and their output) is sent to the session as a
-// prompt, which wakes it, once the screen has stood still for one reading. A key typed on the
-// cursor's line sends nothing, and in a shell holds nothing back: what stands above it is sent. A
-// screen that never stands still is sent after a bound; a long
+// prompt, which wakes it or enters its running turn at that turn's next step (a session in a long
+// turn saw none of the questions of his ggf run, 2026-12-14), once the screen has stood still for
+// one reading. A key typed on the cursor's line sends nothing, and in a shell holds nothing back:
+// what stands above it is sent. A screen that never stands still is sent after a bound; a long
 // output keeps its last lines and says how many were cut. In tmux, while a program other than a
 // shell is in front of the pane (his words: « quand la commande … est terminée »), the session is
-// woken only by a longer stillness or a longer bound, or by the cursor's line come back to one a
-// message already ended on: the prompt of a remote shell or of a REPL. The watch ends with the pane. In tmux
-// the pane carries the mark of the pane that opened it, so the module a reload starts finds it
-// again; iTerm2's split is watched for the life of the module that opened it.
+// woken only by a longer stillness or a longer bound, by a screen that asks for an answer at the
+// first still reading, or by the cursor's line come back to one a message already ended on: the
+// prompt of a remote shell or of a REPL. The watch ends with the pane. In tmux the pane carries
+// the mark of the pane that opened it, so the module a reload starts finds it again; iTerm2's split
+// is watched for the life of the module that opened it.
 import { targetOf, TMUX_TIMEOUT_MS, type TabTarget } from './tab-state.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { CHILD_CWD, logLine } from './module-io.ts'
 
+// The host's prompt with `wait` (core types a text alone): `false` enters the running turn at its
+// next step, where the default waits for the session to be idle.
+type Prompting = { prompt: { submit(input: { text: string; wait: false }): Promise<unknown> } }
 // The nouns the command holds.
-type Held = Host<'plugin' | 'env' | 'process' | 'command' | 'prompt' | 'clock'>
+type Held = Host<'plugin' | 'env' | 'process' | 'command' | 'clock'> & Prompting
 
 export const TERMINAL_COMMAND = 'terminal'
 // An AppleScript to the app: bounded as the launcher bounds its own (PROBE_TIMEOUT, 8 s).
@@ -36,7 +41,7 @@ export const ITERM_TIMEOUT_MS = 8000
 // The pane option that names the pane whose session opened this terminal.
 export const OWNER_OPTION = '@orchestrator-terminal'
 // How often a terminal's screen is read, and how long a screen that keeps moving is held back.
-export const WATCH_TICK_MS = 3000
+export const WATCH_TICK_MS = 2000
 export const WATCH_HOLD_MS = 30000
 // The same two while a program runs in the pane: how long its screen must stand still, and how
 // long one that keeps moving (a build, `top`, a followed log) is held back.
@@ -55,8 +60,16 @@ export const WATCH_LINES = 60
 // Of a long output, the lines kept from its start: where the typed command is (his row 653 trial, 2026-12-03).
 export const WATCH_HEAD_LINES = 20
 export const WATCH_LINE_CHARS = 400
-// How many lines above the cursor's place the last screen in the new one.
+// How many lines above the cursor's place the last screen in the new one; how many of them a
+// program may have redrawn, and the fewest that still place it.
 const ANCHOR_LINES = 12
+const REDRAWN_LINES = 40
+const ANCHOR_LEAST = 3
+// What a program stops on to be answered: a last line left open on `?` or `:` or on a `[y/N]`, or
+// among its last lines an open question of clack (◆, his ggf) or of inquirer (`? `).
+const ASKS_END = /(?:[?:]|[[(]\s*y(?:es)?\s*\/\s*no?\s*[\])])$/i
+const ASKS_BLOCK = /^\s*(?:◆|\? )/
+const ASKING_LINES = 30
 
 export const OPENED = 'Terminal opened right of this session, in its directory, on its machine. Drag the border to resize it; `exit` closes it and leaves the session. What is typed and printed there is sent to this session.'
 
@@ -146,15 +159,33 @@ export function screenLines(stdout: string): string[] {
 /**
  * The lines of `cur` that came after `prev`: what follows the last place where the lines above
  * `prev`'s cursor line stand in `cur`. The cursor's own line comes again, since a command typed on
- * it is part of what came. A screen that kept nothing of `prev` (cleared) is new as a whole.
+ * it is part of what came. A program that redrew its last block (a question answered, a spinner
+ * turned to a tick) leaves those lines nowhere: the place is then taken above the block, so that
+ * the screen over it is not sent again. A screen that kept nothing of `prev` is new as a whole.
  */
 export function newLines(prev: readonly string[], cur: readonly string[]): string[] {
-  const anchor = prev.slice(0, -1).slice(-ANCHOR_LINES)
-  if (anchor.length === 0) return [...cur]
-  for (let end = cur.length; end >= anchor.length; end--) {
-    if (anchor.every((line, i) => cur[end - anchor.length + i] === line)) return cur.slice(end)
+  const whole = prev.length - 1
+  for (let above = whole; above > 0 && above >= whole - REDRAWN_LINES; above--) {
+    const anchor = prev.slice(0, above).slice(-ANCHOR_LINES)
+    if (above < whole && (anchor.length < ANCHOR_LEAST || anchor.every(line => line === ''))) continue
+    for (let end = cur.length; end >= anchor.length; end--) {
+      if (anchor.every((line, i) => cur[end - anchor.length + i] === line)) return cur.slice(end)
+    }
   }
   return [...cur]
+}
+
+// A shell draws its prompt again when its pane is resized: a narrower one leaves a cut copy of it
+// above, a wider one takes that copy away. Neither is something typed or printed.
+function promptRedrawn(sent: readonly string[], fresh: readonly string[]): boolean {
+  const prompt = sent.at(-1) ?? ''
+  const cut = (line: string): boolean => line !== '' && line.length < prompt.length && prompt.startsWith(line)
+  return fresh.every(line => prompt.startsWith(line)) && (fresh.some(cut) || cut(sent.at(-2) ?? ''))
+}
+
+/** Whether these lines end on something that waits for an answer. */
+export function asks(lines: readonly string[]): boolean {
+  return ASKS_END.test(lines.at(-1) ?? '') || lines.slice(-ASKING_LINES).some(line => ASKS_BLOCK.test(line))
 }
 
 /**
@@ -178,10 +209,11 @@ export function watchText(label: string, lines: readonly string[]): string {
 // was last sent, and since when the screen moves. `running`: whether the last reading found a
 // program in front of the pane, `remote`: a remote login; `changedAt`: when the screen last changed;
 // `prompts`: the cursor lines the messages sent at a standstill ended on, and in a remote login those
-// a command was typed on.
+// a command was typed on; `reading`, `sending`: a reading is under way, a message is on its way.
 export type Watch = {
   label: string; read: () => Promise<string[] | null>; seen: string[]; sent: string[]; movingSince: number | null; timer: { cancel(): void } | null
   running?: () => boolean; remote?: () => boolean; changedAt?: number; prompts?: string[]
+  reading?: boolean; sending?: boolean
 }
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((line, i) => line === b[i])
@@ -192,12 +224,20 @@ const withPrompt = (kept: readonly string[], line: string): string[] => [...kept
 const typedOn = (prompts: readonly string[], line: string): boolean => prompts.some(prompt => line.startsWith(`${prompt} `))
 
 /** One reading of a watched terminal: `gone`, `sent`, or nothing to say. Exported for its tests. */
-export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): Promise<'gone' | 'sent' | 'quiet'> {
-  const cur = await watch.read()
+export async function watchTick($: Prompting, watch: Watch, now: number): Promise<'gone' | 'sent' | 'quiet'> {
+  // One reading at a time. A message on its way holds none back, and a closed pane is read no more.
+  if (watch.reading) return 'quiet'
+  watch.reading = true
+  const release = (err: unknown): never => {
+    watch.reading = false
+    throw err
+  }
+  const cur = await watch.read().catch(release)
   if (cur === null) {
-    await $.prompt.submit({ text: `TERMINAL ${watch.label}: the terminal the operator opened beside you is closed.` })
+    await $.prompt.submit({ text: `TERMINAL ${watch.label}: the terminal the operator opened beside you is closed.`, wait: false }).catch(release)
     return 'gone'
   }
+  watch.reading = false
   const running = watch.running?.() ?? false
   const hold = running ? WATCH_RUNNING_HOLD_MS : WATCH_HOLD_MS
   const cursor = cur.at(-1) ?? ''
@@ -221,25 +261,31 @@ export async function watchTick($: Host<'prompt'>, watch: Watch, now: number): P
   }
   if (watch.movingSince === null) return 'quiet'
   const held = now - watch.movingSince >= hold
-  // A program runs there and its screen shows no prompt a message ended on: its command is not known to be over.
-  if (running && !held && !(watch.prompts ?? []).includes(cursor) && now - (watch.changedAt ?? now) < WATCH_RUNNING_STILL_MS) return 'quiet'
-  watch.movingSince = null
-  // Only the cursor's line differs: he is typing a command, and its line comes with its output.
-  if (same(cur.slice(0, -1), watch.sent.slice(0, -1))) return 'quiet'
   const fresh = newLines(watch.sent, cur)
-  if (fresh.length === 0) {
+  const asking = running && stood && asks(fresh)
+  // A program runs there and its screen shows no question and no prompt a message ended on: its command is not known to be over.
+  if (running && !held && !asking && !(watch.prompts ?? []).includes(cursor) && now - (watch.changedAt ?? now) < WATCH_RUNNING_STILL_MS) return 'quiet'
+  // One message on its way at a time: what comes meanwhile goes with the next.
+  if (watch.sending) return 'quiet'
+  watch.movingSince = null
+  // Only the cursor's line differs: he is typing, a command or an answer, and it comes with what
+  // follows. A question the program wrote over that line is not his typing.
+  if (same(cur.slice(0, -1), watch.sent.slice(0, -1)) && !(asking && !cursor.startsWith(watch.sent.at(-1) ?? ''))) return 'quiet'
+  if (fresh.length === 0 || (!running && promptRedrawn(watch.sent, fresh))) {
     watch.sent = cur
     return 'quiet'
   }
-  const taken: unknown = await $.prompt.submit({ text: watchText(watch.label, fresh) })
+  watch.sending = true
+  const taken: unknown = await $.prompt.submit({ text: watchText(watch.label, fresh), wait: false }).finally(() => { watch.sending = false })
   // A message the host dropped is sent again with what follows it.
   if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) {
     watch.movingSince = now
     return 'quiet'
   }
   watch.sent = cur
-  // A line he is still typing is no prompt: only a screen that stood still teaches one.
-  if (!held && stood) watch.prompts = withPrompt(watch.prompts ?? [], cursor)
+  // A line he is still typing is no prompt, nor is a question's: only a screen that stood still on
+  // no question teaches one.
+  if (!held && stood && !asking) watch.prompts = withPrompt(watch.prompts ?? [], cursor)
   return 'sent'
 }
 
@@ -300,12 +346,7 @@ async function arm($: Held, key: string, label: string, reader: { read: Read; ru
   }
   const watch: Watch = { label, read, seen: first, sent: first, movingSince: null, timer: null, ...(reader.running ? { running: reader.running } : {}), ...(reader.remote ? { remote: reader.remote } : {}) }
   memory.watches.set(key, watch)
-  let busy = false
-  watch.timer = $.clock.every(WATCH_TICK_MS, () => {
-    if (busy) return
-    busy = true
-    void tick($, key, watch).finally(() => { busy = false })
-  })
+  watch.timer = $.clock.every(WATCH_TICK_MS, () => { void tick($, key, watch) })
 }
 
 async function open($: Held): Promise<string> {
