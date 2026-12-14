@@ -1992,6 +1992,35 @@ test('an E2E "ran" of "cd /work && SDKROOT=/x npm run e2e" is observed after the
   expect(recordRun(seen)![13]).toContain('observed `SDKROOT=/x npm run e2e` at 0123456, run by this session')
 })
 
+test('an E2E run under a Node env prefix or an nvm preamble is observed as its command, given bare or as typed', async ($, on) => {
+  const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+  const seen = await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })
+  for (const [line, ran] of [
+    ['PATH=/n/v22.18.0/bin:$PATH E2E_PORT=4191 npm run a', 'npm run a'],
+    ['PATH="$HOME/n/bin:$PATH" npm run b', 'PATH="$HOME/n/bin:$PATH" npm run b'],
+    ['source ~/.nvm/nvm.sh && nvm use 22.18.0 >/dev/null && E2E_PORT=4191 npm run c', 'npm run c'],
+    ['export PATH="$HOME/n/bin:$PATH" && export E2E_PORT=4191 && npm run d', 'export PATH="$HOME/n/bin:$PATH" && export E2E_PORT=4191 && npm run d'],
+    ['set -o pipefail; source "$NVM_DIR/nvm.sh" && nvm use >/dev/null 2>&1 && npm run e 2>&1 | tail -8', 'npm run e'],
+    ['cd /work && . ~/.nvm/nvm.sh && set -o pipefail && npm run f 2>&1 | tail -8', 'npm run f'],
+  ] as const) {
+    await $.tool.call({ tool: 'Bash', command: line })
+    const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran })
+    expect(out.deny).toBeUndefined()
+  }
+  // A preamble joined otherwise than `&&`, or one that is not of these steps, leaves the line unobserved.
+  for (const [line, ran] of [
+    ['source ~/.nvm/nvm.sh && set -o pipefail; npm run g 2>&1 | tail -8', 'npm run g'],
+    ['cd /work && source ~/.nvm/nvm.sh; npm run h', 'npm run h'],
+    ['source ./setup.sh && npm run i', 'npm run i'],
+    ['export X=$(cmd) && npm run j', 'npm run j'],
+    ['nvm use\ncd /x && npm run k', 'npm run k'],
+  ] as const) {
+    await $.tool.call({ tool: 'Bash', command: line })
+    const refused = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran })
+    expect(refused.deny).toContain('this session ran no `')
+  }
+})
+
 for (const line of ['FOO=1', 'FOO=1 time npm run e2e', 'FOO=1 ! npm run e2e', 'FOO=$(cmd) npm run e2e', 'FOO=1 coproc npm run e2e']) {
   test('an E2E "ran" of "' + line + '" is not observed: no plain command word follows its assignments', async ($, on) => {
     const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }

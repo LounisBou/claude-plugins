@@ -3083,11 +3083,20 @@ async function notDirectory($: Mod, path: string): Promise<string | undefined> {
 const OBSERVED_RUNS_MAX = 50
 // The words a line may start with and still not be one plain command: their exit code is not the command's.
 const SHELL_WORDS = new Set(['coproc', 'time', 'exec', 'eval', 'command', 'builtin', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'case', 'esac', 'function', 'select', 'in'])
-// Leading `NAME=value` words, set for the command after them: no expansion, quote, separator or space in the value.
-const LEADING_ASSIGNMENTS = /^(?:[A-Za-z_][A-Za-z0-9_]*=[^$`'"\\()\s;|&<>]*\s+)+/
+// `NAME=value`: the value may expand a variable (`$PATH`, `${HOME}`) and be quoted, but substitutes no command.
+const VARIABLE = String.raw`\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})`
+const ASSIGNMENT = String.raw`[A-Za-z_]\w*=(?:${VARIABLE}|[^$\x60'"\\()\s;|&<>]|'[^']*'|"(?:${VARIABLE}|[^$\x60"\\])*")*`
+// Leading `NAME=value` words, set for the command after them.
+const LEADING_ASSIGNMENTS = new RegExp(String.raw`^(?:${ASSIGNMENT}\s+)+`)
+// The Node environment set before a command, each step joined to it by `&&` alone: `source …/nvm.sh`, `nvm use`,
+// `export NAME=value`. A step that fails fails the line, so an exit 0 is still the command's.
+// Within a step, words are parted by blanks only: a newline ends a command.
+const PREAMBLE_STEP = String.raw`(?:(?:source|\.)[ \t]+"?(?:${VARIABLE}|[^$\x60'"\\()\s;|&<>])*nvm\.sh"?|nvm[ \t]+use(?:[ \t]+[\w./*-]+)*|export(?:[ \t]+${ASSIGNMENT})+)`
+const PREAMBLE = new RegExp(String.raw`^(?:${PREAMBLE_STEP}(?:[ \t]+(?:\d*>\s*/dev/null|\d+>&\d+))*[ \t]*&&\s*)+`)
 // `alone`: the line is one command, not a pipe, a chain or a second line; only such a run can be the one a `ran` names.
 // `ended`: false for a run gone to the background, whose exit this module never sees; `ok` then says nothing.
-const observedRuns: Array<{ line: string; cwd: string; ok: boolean; ended: boolean; at: number; alone: boolean }> = []
+// `preamble` and `command`: the line split at the end of its Node environment preamble.
+const observedRuns: Array<{ line: string; preamble: string; command: string; cwd: string; ok: boolean; ended: boolean; at: number; alone: boolean }> = []
 // A command line that starts in another directory: `cd <absolute path> && …`. The `;` form is not read: when its `cd`
 // fails, the command runs in the old directory and its exit code still reads as a pass.
 const CD_FIRST = /^\s*cd\s+(\/[^\s;&|]+)\s*&&\s*/
@@ -3096,6 +3105,13 @@ const PIPEFAIL_TAIL = /^set\s+-o\s+pipefail\s*(?:;|&&)\s*(\S.*?)\s+2>&1\s*\|\s*t
 // `N>&M`, as a word: its `&` copies a descriptor, and chains nothing.
 const FD_COPY = /(?<!\S)\d+>&\d+(?![^\s;|&])/g
 const commandOf = (line: string): string => PIPEFAIL_TAIL.exec(line.trim())?.[1] ?? line
+// A line's preamble and the command after it. `set -o pipefail … | tail` after a preamble is read only when joined by
+// `&&`: after a `;`, a preamble that fails would leave pipefail off and the exit code the tail's.
+function splitPreamble(line: string): { preamble: string; command: string } {
+  const preamble = PREAMBLE.exec(line)?.[0] ?? ''
+  const rest = line.slice(preamble.length)
+  return { preamble, command: preamble && /^set\s+-o\s+pipefail\s*&&/.test(rest) ? commandOf(rest) : rest }
+}
 
 // A Bash call, kept with the directory it ran in, whether it ran to its end, succeeded, and when it started. A line
 // that starts with a `cd` is kept as the command after it, in that directory. A line that still pipes, chains,
@@ -3107,7 +3123,8 @@ async function noteRun($: Mod, line: string, started: number, result: unknown, e
     const cwd = cd ? String(cd[1]) : String(await $.session.cwd())
     // The pipefail form is read only as the whole line: after a `cd … &&` the `;` splits it, so a cd that fails leaves
     // pipefail off and the command in the wrong directory, and the exit code is the tail's.
-    const command = cd ? line.slice(cd[0].length) : commandOf(line)
+    const typed = (cd ? line.slice(cd[0].length) : commandOf(line)).trim()
+    const { preamble, command } = splitPreamble(typed)
     // A backslash, or a quote left unbalanced once its pairs are removed, may hide a separator from this reading: not alone.
     const bare = command.replace(/'[^']*'|"[^"]*"/g, '').replace(FD_COPY, '')
     // Only a plain command word first, after any leading `NAME=value`: `!`, `coproc`, `time`, `exec` and the like change
@@ -3117,7 +3134,7 @@ async function noteRun($: Mod, line: string, started: number, result: unknown, e
     const first = rest.split(/\s+/)[0] ?? ''
     const plain = /^[A-Za-z0-9_./~+-]+$/.test(first) && !SHELL_WORDS.has(first)
     const alone = plain && !command.includes('\\') && !/['"|;&\n]/.test(bare)
-    observedRuns.push({ line: command.trim(), cwd: cwd.replace(/\/+$/, ''), ok: !failed(result), ended, at: started, alone })
+    observedRuns.push({ line: typed, preamble, command: command.trim(), cwd: cwd.replace(/\/+$/, ''), ok: !failed(result), ended, at: started, alone })
     if (observedRuns.length > OBSERVED_RUNS_MAX) observedRuns.splice(0, observedRuns.length - OBSERVED_RUNS_MAX)
   } catch {
     // An unread directory leaves the run unobserved: the record asks for it again.
@@ -3163,7 +3180,13 @@ async function e2eOutcome($: Mod, run: E2eRun, dir: string | undefined, head: st
   }
   const moved = await headMovedAt($, inDir)
   if (moved === undefined) return { deny: 'github: when the checkout ' + cwd + ' last moved cannot be read from its reflog: leave "ran" out and give "result" to record it as stated.' }
-  const seen = observedRuns.filter((r) => r.alone && r.line === run.ran && r.cwd === cwd && r.at >= moved).pop()
+  // A `ran` with its preamble names a run of that same preamble; without one, a run of its command, under any
+  // preamble, and with or without the command's leading assignments.
+  const want = splitPreamble(run.ran)
+  const isRan = (r: (typeof observedRuns)[number]): boolean => want.preamble === ''
+    ? r.command === want.command || r.command.replace(LEADING_ASSIGNMENTS, '') === want.command
+    : r.preamble === want.preamble && r.command === want.command
+  const seen = observedRuns.filter((r) => r.alone && isRan(r) && r.cwd === cwd && r.at >= moved).pop()
   // The line's last run decides: no earlier run, and no word of the session's, stands in for one that has not ended.
   if (seen && !seen.ended) {
     return {
