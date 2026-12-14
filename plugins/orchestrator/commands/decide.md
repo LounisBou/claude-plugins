@@ -19,7 +19,7 @@ The first says in three to five sentences what you work on, for its round of its
 your questions come together.
 Its pane shows each one, the coordinator's tab when the pane is closed;
 declare it with `declare_wait` and `urgent: true` only for what step 1 calls urgent.
-His answer there is his ruling (step 4). Each question is also written in full in your chat.
+His answer there is his ruling (step 4).
 
 ## 1. Collect first, then announce the count
 
@@ -34,7 +34,7 @@ written; the user's own merge or close most often settles a question behind it. 
 he answers them now. Every goal
 `dispatch-record.sh goals <record> status` lists in `no phase` is a question of the wave:
 plan it, or rule it out? Order the list in asking order: the urgent first (a production fault, a detected
-regression, a decision under a real deadline), then the oldest first. Each question is held in the state's `round/` by the module, which survives a compaction. An item found settled is recorded as « already done: <evidence> »,
+regression, a decision under a real deadline), then the oldest first. An item found settled is recorded as « already done: <evidence> »,
 dropped from the count, and not asked. Announce it in one line,
 « N questions, back to back. », then the goals line of the same `goals status`. A question that arises mid-round is appended as N + 1, announced in one line, and
 taken in order; the count in the header moves with it.
@@ -53,8 +53,7 @@ reported in one line, and the next question is presented instead: a settled item
 
 The shape is the method's question (`method:lifecycle`, « Questions to the operator »), in the user's
 language, one field per line: the operator's pane draws these fields alone. The context names
-the goal of `goals.md` the question serves. Close with « You decide: », the letters offered,
-« or your own words ». Launch first, in this turn, what the question does not block; then ask it
+the goal of `goals.md` the question serves. Launch first, in this turn, what the question does not block; then ask it
 with one `ask` call and
 `declare_wait({kind: "operator"})`, without `question`. Split references in `blocks` by `, `, never `/`.
 

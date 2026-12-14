@@ -7,7 +7,7 @@ import { expect, test } from 'claude-code/testing'
 import { readUnattended, register as registerUnattended, unattendedRefusal } from '../unattended.ts'
 import { forgetClosed, RESUMABLE_MS } from '../closed-delivery.ts'
 import { openOf, readOr, republish } from '../unattended.ts'
-import { register as registerWait, Declarations, ASK_FIRST, BLOCKS_MAX, parseDeclaration } from '../wait.ts'
+import { register as registerWait, Declarations, ASK_FIRST, MERGES_ONLY, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
 import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
 import type { Reply } from 'claude-code/testing'
@@ -224,7 +224,7 @@ test('the turn end says both lines, publishes the kind of each pull request, and
   expect(pending.isError).toBe(true)
   expect(pending.result).toContain('Not done: Attend ton geste : acme/app#9 (Ready)')
   expect(pending.result).not.toContain('acme/app#8')
-  expect((await declare(waitsOnly.dollar, { kind: 'operator', blocks: 'acme/app#9' })).isError).toBe(undefined)
+  expect((await declare(waitsOnly.dollar, { kind: 'operator' })).isError).toBe(undefined)
   // The same with one pull request in anomaly: the refusal names it alone.
   const withAnomaly = world({ forge: labelled({ 8: ['On Hold'], 9: ['Ready'] }, [7, 8, 6, 9, 10, 11]), extra: [ELEVEN] })
   withAnomaly.files.set(RECORD, (withAnomaly.files.get(RECORD) ?? '').replace('"state":"open"', '"state":"closed"'))
@@ -613,32 +613,22 @@ test('declare_wait refuses a done while a Ready pull request or a wait on the op
   expect((await declare(ready.dollar, { kind: 'deferred', blocks: '1 items' })).result).not.toContain('Attend ton geste')
 })
 
-test('an operator wait with no question asked is taken when its blocks name every pull request waiting on his merge, and says them itself when it names none', async () => {
+// The incident of 2026-12-14 (Orch: Correction MCP): « Accord tapé ici pour le rebase hotfix (ligne 11) ; merge : … » named every
+// pull request and passed; his pane showed nine merges to make, against his order, and no question for 70 minutes.
+test('an operator wait with no question asked takes no blocks of the session\'s: the module says the pull requests waiting on his merge itself', async () => {
   const declarations = new Declarations()
   const declare = declaring(declarations)
   const { dollar, files } = world({ forge: labelled({ 8: ['Ready'], 9: ['Ready'] }) })
   closedRows(files)
-  // No pull request named: refused, with the ones that wait.
-  const none = await declare(dollar, { kind: 'operator', blocks: 'the schema' })
-  expect(none.isError).toBe(true)
-  expect(none.result).toContain('acme/app#8 (Ready), acme/app#9 (Ready)')
-  expect(declarations.current()).toBe(null)
-  // One of two named: refused, naming the other; a number another pull request starts with names none.
-  const one = await declare(dollar, { kind: 'operator', blocks: 'merge app#9 please' })
-  expect(one.isError).toBe(true)
-  expect(one.result).toContain('acme/app#8')
-  expect(one.result).not.toContain('acme/app#9')
-  expect((await declare(dollar, { kind: 'operator', blocks: 'acme/app#80, acme/app#90' })).isError).toBe(true)
-  // Another owner's `app#9`, or a word that ends like the name, is not the name.
-  expect((await declare(dollar, { kind: 'operator', blocks: 'other/app#9 and xapp#8' })).isError).toBe(true)
-  // Every one named, by its full name or its short one; its wait carries no question, and his urgency stays.
-  expect((await declare(dollar, { kind: 'operator', blocks: 'merge app#9 and acme/app#8, ACME/APP#9', urgent: true })).isError).toBe(undefined)
-  expect(declarations.current()).toEqual({ kind: 'operator', blocks: 'merge app#9 and acme/app#8, ACME/APP#9', urgent: true, asked: [] })
-  // Blocks left out: the wait is the pull requests' line.
-  expect((await declare(dollar, { kind: 'operator' })).isError).toBe(undefined)
-  expect(declarations.current()?.blocks).toBe('Attend ton geste : acme/app#8 (Ready), acme/app#9 (Ready)')
-  // Blocks past their bound are refused as every operator wait's are.
-  expect((await declare(dollar, { kind: 'operator', blocks: `acme/app#8 acme/app#9 ${'x'.repeat(BLOCKS_MAX)}` })).result).toBe(`blocks holds at most ${BLOCKS_MAX} characters`)
+  // Words of its own are refused, whether they name no pull request, one, or every one beside a request.
+  for (const blocks of ['the schema', 'merge app#9 please', 'Accord tapé ici pour le rebase (ligne 11) ; merge : app#8, acme/app#9']) {
+    const refused = await declare(dollar, { kind: 'operator', blocks })
+    expect([blocks, refused.isError, refused.result]).toEqual([blocks, true, MERGES_ONLY])
+    expect(declarations.current()).toBe(null)
+  }
+  // Blocks left out: the wait is the pull requests' line, its wait carries no question, and his urgency stays.
+  expect((await declare(dollar, { kind: 'operator', urgent: true })).isError).toBe(undefined)
+  expect(declarations.current()).toEqual({ kind: 'operator', blocks: 'Attend ton geste : acme/app#8 (Ready), acme/app#9 (Ready)', urgent: true, asked: [] })
   // Nothing waits on his merge (Not Ready): an operator wait still needs a question asked with `ask`.
   const idle = world()
   closedRows(idle.files)
@@ -759,7 +749,7 @@ test('a successor that never read or wrote the record, a session id it has regis
   const refused = await declare(dollar, { kind: 'done' })
   expect(refused.isError).toBe(true)
   expect(refused.result).toContain('acme/app#9 (Ready)')
-  expect((await declare(dollar, { kind: 'operator', blocks: 'acme/app#9' })).isError).toBe(undefined)
+  expect((await declare(dollar, { kind: 'operator' })).isError).toBe(undefined)
   // Another orchestration's record, or one no owner file names, is not the project's: pull request 10 is nobody's here.
   expect(reading?.list.some(u => u.pr === 10)).toBe(false)
 })
