@@ -93,15 +93,16 @@ test('a background session is the one the host marks with its kind or its job di
   expect(isBackgroundSession('interactive', undefined)).toBe(false)
 })
 
-type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string; findFails?: boolean }
+type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string; findFails?: boolean; parked?: string; command?: string }
 
 function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; toasts: string[]; written: string[] } {
   const runs: string[][] = []
   const written: string[] = []
   const logs: string[] = []
   const toasts: string[] = []
+  const env: Record<string, string | undefined> = { CLAUDE_CONFIG_DIR: '/u/cfg', ORCHESTRATOR_HOST_CLI: 'hostcli', ...fake.env }
   const dollar = hostOf({
-    env: { get: async (name: string) => ({ CLAUDE_CONFIG_DIR: '/u/cfg', ORCHESTRATOR_HOST_CLI: 'hostcli', ...fake.env })[name] },
+    env: { get: async (name: string) => env[name], set: async (name: string, value: string) => { env[name] = value; return {} } },
     fs: {
       exists: async (path: string) => (fake.records ?? []).includes(path) || written.includes(path),
       read: async (path: string) => fake.texts?.[path] ?? '{}',
@@ -115,6 +116,8 @@ function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; t
         if (fake.failRun) throw new Error('no process')
         runs.push([...argv])
         if (argv[0] === 'sh' && argv[2] === 'echo $PPID') return { exitCode: 0, stdout: `${fake.ppid ?? ''}\n`, stderr: '' }
+        if (argv[0] === 'ps' && argv[1] === 'eww') return { exitCode: 0, stdout: `${fake.command ?? ''}\n`, stderr: '' }
+        if (argv[0] === 'find' && argv[2] === '/u/cfg/sessions') return { exitCode: 0, stdout: fake.parked ?? '', stderr: '' }
         if (argv[0] === 'find') {
           if (fake.findFails) return { exitCode: 1, stdout: '', stderr: 'timed out' }
           return { exitCode: 0, stdout: fake.moved ?? '', stderr: '' }
@@ -204,6 +207,25 @@ test('a background session that continues a conversation moved out of its termin
   expect(logs.some(line => line.endsWith(`| background | ${BACKGROUND_KEPT}`))).toBe(true)
   expect(toasts).toEqual([BACKGROUND_KEPT])
   expect(passedThrough).toBe(e)
+})
+
+// The daemon starts the moved conversation without the terminal's TMUX and TMUX_PANE: every hook and
+// shell after the guard took it for outside its home, and the launcher refused its spawns.
+test('a kept session takes the home of the terminal it was moved out of: TMUX and TMUX_PANE, read on the process parked on its job, are what the hooks that follow read', async () => {
+  const w = world({
+    env: { CLAUDE_CODE_SESSION_KIND: 'bg', CLAUDE_JOB_DIR: '/u/cfg/jobs/e830a86e' },
+    moved: '/u/cfg/projects/-w/e2532da6.jsonl\n',
+    parked: '/u/cfg/sessions/89187.json\n',
+    command: 'hostcli --settings {"env":{}} -- TMUX=quoted TERM_PROGRAM=tmux TMUX=/private/tmp/tmux-501/orch-d5,6655,0 TMUX_PANE=%27 SHELL=/bin/zsh',
+  })
+  const read: (string | undefined)[] = []
+  await hookOf(capture<World>(on => registerModule(on)), 'session.start').handler(w.dollar, { cwd: '/w' }, async (x: unknown) => {
+    read.push(await w.dollar.env.get('TMUX'), await w.dollar.env.get('TMUX_PANE'))
+    return x
+  })
+  expect(read).toEqual(['/private/tmp/tmux-501/orch-d5,6655,0', '%27'])
+  expect(w.runs).toContainEqual(['find', '-H', '/u/cfg/sessions', '-name', '*.json', '-exec', 'sh', '-c', expect.stringContaining('grep -qF'), 'sh', '"parkedJobId":"e830a86e"', '{}', '+'])
+  expect(w.runs).toContainEqual(['ps', 'eww', '-o', 'command=', '-p', '89187'])
 })
 
 test('a session once found moved stays kept at its later starts, its source transcript past the search: the mark answers, no search runs', async () => {
