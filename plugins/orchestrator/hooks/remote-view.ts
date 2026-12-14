@@ -23,7 +23,7 @@
 // a guess. The home servers of every machine the file maps are listed over ssh, so a view rests on
 // its server, not on a fresh row.
 import { HOME_SHAPE, machineLabel, type RemoteRow } from './remote-row.ts'
-import { logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { updateOver, withLockOver } from '../core/store-io.ts'
 import { messageOf, type Host } from './host.ts'
 import { VIEW_RELAY } from './view-relay.ts'
@@ -327,12 +327,12 @@ async function voiceFiles($: ViewHost, root: string): Promise<Voice | undefined>
     const source = await $.fs.read(`${$.plugin.root}/hooks/voice_view.py`).then(String, () => undefined)
     if (source === undefined) return undefined
     const host = (await $.env.get('ORCHESTRATOR_HOST_CLI')) || 'claude' // ORCHESTRATOR_HOST_CLI's default
-    const found = await $.process.run(['/bin/sh', '-c', 'command -v tmux && command -v "$1"', 'sh', host], { timeoutMs: PS_TIMEOUT_MS })
+    const found = await $.process.run(['/bin/sh', '-c', 'command -v tmux && command -v "$1"', 'sh', host], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD })
     const [tmux, cli] = String(found.stdout ?? '').trim().split('\n')
     const tools = found.exitCode === 0 && tmux?.startsWith('/') && cli?.startsWith('/')
     const voice = { program: `${root}/views/voice_view.py`, config: `${root}/views/voice.json` }
     if (!PATH_SHAPE.test(voice.program) || !PATH_SHAPE.test(voice.config)) return undefined
-    await $.process.run(['mkdir', '-p', `${root}/views`], { timeoutMs: PS_TIMEOUT_MS })
+    await $.process.run(['mkdir', '-p', `${root}/views`], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD })
     await writeAtomic($, voice.program, source)
     await writeAtomic($, voice.config, JSON.stringify({
       version: 1, tmux: tools ? tmux : null, cli: tools ? cli : null, dir: `${root}/voice`, off: `${root}/views/voice-off`, socket: 'voice-relay',
@@ -422,7 +422,7 @@ export async function tabsOf($: Host<'process'>, dir: string, machines: Machines
     if (at && at[1] !== dir) others.add(at[1]!)
   }
   if (others.size === 0) return { dir, machines }
-  const real = (path: string) => $.process.run(['realpath', path], { timeoutMs: PS_TIMEOUT_MS }).then(
+  const real = (path: string) => $.process.run(['realpath', path], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD }).then(
     run => run.exitCode === 0 ? String(run.stdout ?? '').trim() : undefined, () => undefined)
   const own = await real(dir)
   const aliases: string[] = []
@@ -610,7 +610,7 @@ async function sayEnded($: ViewHost, memory: ViewsMemory, live: readonly LiveVie
   const now = new Map(live.map(view => [view.pid, view]))
   for (const [pid, view] of memory.seen ?? []) {
     if (now.has(pid)) continue
-    const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
+    const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
     const label = view.tab && checked?.exitCode === 0 && kept.tabsLeft ? [...kept.machines].find(([, dest]) => dest === view.dest)?.[0] : undefined
     if (label !== undefined) await keepClosed($, kept, homeKey(label, view.socket), startRead(String(checked?.stdout ?? '')))
     const cause = checked?.exitCode === 1 ? 'its home server ended'
@@ -680,7 +680,7 @@ export async function openView($: ViewHost, row: ViewHome, memory: ViewsMemory, 
   const machines = parseMachines(await $.fs.read(file).then(String, () => ''))
   const view = typeof machines === 'string' ? undefined : wantedViews([row], machines, shape).wanted[0]
   if (typeof machines === 'string' || !view) return `the machine ${row.machine} of ${row.name} is not in ${file}: no view of it is opened`
-  const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+  const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
   if (!ps || ps.exitCode !== 0) return 'the process table could not be read: no view is opened'
   const tabs = await tabsOf($, `${root}/views`, machines, String(ps.stdout ?? ''))
   memory.backoff.delete(viewKey(view))
@@ -724,7 +724,7 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
   if (options.listHomes) await listHomes($, machines, memory, now, shape)
   const { wanted, unmapped } = wantedViews([...memory.homes.values()], machines, shape)
   for (const row of unmapped) await sayOnce($, memory, `the machine ${row.machine} of ${row.name} is not in ${file}: no view of it is opened`)
-  const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+  const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
   if (!ps || ps.exitCode !== 0) {
     await logLine($, 'views', 'the process table could not be read: no view is opened or closed')
     return
@@ -753,7 +753,7 @@ export async function syncViews($: ViewHost, rows: readonly RemoteRow[], memory:
     // The view's tab and ssh end, and the client with them: the remote session is detached, never ended.
     // An ssh alone ends with the loop that runs it, else that loop runs it again 5 s later and it is
     // closed again at each tick, its tab flashing.
-    const killed = await $.process.run(['kill', '-TERM', view.pid, ...[view.ssh, view.loop].filter(pid => pid !== undefined)], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+    const killed = await $.process.run(['kill', '-TERM', view.pid, ...[view.ssh, view.loop].filter(pid => pid !== undefined)], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
     if (killed?.exitCode === 0) memory.seen?.delete(view.pid)
     await logLine($, 'views', killed?.exitCode === 0
       ? `closed a second view of ${view.socket} on ${view.dest}`
@@ -805,7 +805,7 @@ async function discoverMachines($: ViewHost, file: string, rows: readonly Remote
     const answers: string[] = []
     let found: string | null = null
     for (const dest of candidates) {
-      const probed = await $.process.run(probeArgv(dest), { timeoutMs: PROBE_TIMEOUT_MS }).catch(() => null)
+      const probed = await $.process.run(probeArgv(dest), { timeoutMs: PROBE_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
       const answered = probed?.exitCode === 0 ? machineLabel(String(probed.stdout ?? '')) : null
       if (answered !== null && answered.toLowerCase() === key) {
         found = dest
@@ -845,7 +845,7 @@ async function listHomes($: ViewHost, machines: Machines, memory: ViewsMemory, n
   for (const [label, dest] of machines) {
     const key = `list|${dest}`
     if ((memory.backoff.get(key)?.nextAt ?? 0) > now) continue
-    const listed = await $.process.run(listArgv(dest), { timeoutMs: LIST_TIMEOUT_MS }).catch(() => null)
+    const listed = await $.process.run(listArgv(dest), { timeoutMs: LIST_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
     if (listed?.exitCode !== 0) {
       tried(memory.backoff, key, now)
       await logLine($, 'views', `the home servers of ${label} could not be listed on ${dest} (${causeOf(listed)}): tried again later`)
@@ -866,13 +866,13 @@ async function checkAndOpen($: ViewHost, view: Wanted, memory: ViewsMemory, shap
   const dir = tabs.dir
   const path = `${dir}/${view.machine}-${view.socket}.sh`
   if (!PATH_SHAPE.test(path)) throw new Error(`the launch file's path ${path} cannot be handed to iTerm2`)
-  const made = await $.process.run(['mkdir', '-p', dir], { timeoutMs: PS_TIMEOUT_MS })
+  const made = await $.process.run(['mkdir', '-p', dir], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD })
   if (made.exitCode !== 0) throw new Error(`${dir} could not be made`)
   let taken = false
   let said = `the view of ${view.socket} (${view.name}) on ${view.dest} is already open`
   await withLockOver(storeIo($), path, async () => {
     taken = true
-    const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS }).catch(() => null)
+    const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
     if (!ps || ps.exitCode !== 0) throw new Error('the process table could not be read again')
     const table = String(ps.stdout ?? '')
     if (liveViews(table, shape, tabs).some(live => viewKey(live) === viewKey(view))) return
@@ -896,7 +896,7 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
   const key = homeKey(view.machine, view.socket)
   const ended = `the home server ${view.socket} of ${view.name} runs no more on ${view.dest}: no view is opened`
   const closedLine = `the view of ${view.socket} (${view.name}) on ${view.dest} is not opened again: its tab was closed while this server runs (view-reopen.sh ${view.machine} ${view.socket} reopens it)`
-  const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
+  const checked = await $.process.run(checkArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
   if (checked?.exitCode === 1) {
     memory.homes.delete(key)
     if (kept.closed.has(key)) await keepClosed($, kept, key, undefined)
@@ -930,7 +930,7 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
   // Two versions apart: the attach is tried with no tab first, so a server no client can attach to opens none.
   const versions = versionsApart(String(checked.stdout ?? ''))
   if (versions !== undefined) {
-    const probed = await $.process.run(attachTryArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS }).catch(() => null)
+    const probed = await $.process.run(attachTryArgv(view.dest, view.socket), { timeoutMs: CHECK_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
     if (!probed || probed.exitCode === 255) {
       return say(`${view.dest} could not be reached to try the attach to ${view.socket} (${probed ? 'exit 255' : 'no answer'}): tried again later`)
     }
@@ -945,7 +945,7 @@ async function openChecked($: ViewHost, path: string, wanted: Wanted, homeTtys: 
   // ORCHESTRATOR_OSASCRIPT, the launcher's own stand-in (iterm_agent.py OSASCRIPT): a run that must
   // never move the operator's screen names one that opens nothing.
   const osascript = (await $.env.get('ORCHESTRATOR_OSASCRIPT')) || 'osascript'
-  const opened = await $.process.run([osascript, '-e', openScript(path, homeTtys)], { timeoutMs: OPEN_TIMEOUT_MS }).catch(() => null)
+  const opened = await $.process.run([osascript, '-e', openScript(path, homeTtys)], { timeoutMs: OPEN_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
   if (opened?.exitCode === 0) openedOnce(memory.backoff, viewKey(view), versions)
   return say(opened?.exitCode === 0
     ? `opened a view of ${view.socket} (${view.name}) on ${view.dest}`

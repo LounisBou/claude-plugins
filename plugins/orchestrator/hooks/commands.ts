@@ -30,7 +30,7 @@ import { recordsRegistryPath } from '../core/orchestration.ts'
 import { subjectOf } from '../core/pr-ledger.ts'
 import { commandForms, commandsDirOf, isBare, isOwnCopy } from './short-names.ts'
 import { messageOf, type CatchHook, type Events, type Host, type On } from './host.ts'
-import { configDir, dataDir, logLine, moduleDir, stateDir } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, moduleDir, stateDir } from './module-io.ts'
 import { END_TODO_OPEN_CODE, observed } from './observe.ts'
 import { openFor, todoCounts, whoAmI } from './todo.ts'
 import { todoFile, todoName } from './todo-format.ts'
@@ -70,7 +70,7 @@ async function readRows($: Held): Promise<Record<string, SessionRow>> {
     if (row) read.push([entry.name, withWait(row, String(await $.fs.read(`${dir.replace(/\/sessions$/, '/waits')}/${entry.name}`).catch(() => '')))])
   }
   const argv = livePidsArgv(read.map(([, row]) => String(row.pid ?? '')))
-  const ps = argv ? await withDeadline(async () => $.process.run(argv, { timeoutMs: await readBoundMs($) }), await readBoundMs($)).catch(() => null) : null
+  const ps = argv ? await withDeadline(async () => $.process.run(argv, { timeoutMs: await readBoundMs($), cwd: CHILD_CWD }), await readBoundMs($)).catch(() => null) : null
   // A liveness read that failed (null) keeps every row: it knows of no death.
   const alive: ProcessTable | null = argv ? livePids(ps) : new Map()
   const rows: Record<string, SessionRow> = {}
@@ -177,7 +177,7 @@ async function unmeasuredAgents($: Held, rows: Record<string, SessionRow>): Prom
     records.push([pid, hostRecordOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))])
   }
   const argv = livePidsArgv(records.map(([pid]) => pid))
-  const ps = argv ? await withDeadline(async () => $.process.run(argv, { timeoutMs: await readBoundMs($) }), await readBoundMs($)).catch(() => null) : null
+  const ps = argv ? await withDeadline(async () => $.process.run(argv, { timeoutMs: await readBoundMs($), cwd: CHILD_CWD }), await readBoundMs($)).catch(() => null) : null
   // A liveness read that failed (null) keeps every record: an agent in its
   // first turn listed beside a stale record beats one hidden by a failed ps.
   const alive: ProcessTable | null = argv ? livePids(ps) : new Map()
@@ -358,7 +358,7 @@ async function goalsLine($: Held, goalsFile: string, bound: number): Promise<str
   const exists = await withDeadline(() => Promise.resolve($.fs.exists(goalsFile)).catch(() => false), bound)
   if (exists !== true) return null
   const done = await withDeadline(
-    () => $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/goals.sh`, 'line', goalsFile], { timeoutMs: bound }),
+    () => $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/goals.sh`, 'line', goalsFile], { timeoutMs: bound, cwd: CHILD_CWD }),
     bound,
   ).catch(() => null)
   if (!done || isDegradedPass(done) || done.exitCode !== 0) {

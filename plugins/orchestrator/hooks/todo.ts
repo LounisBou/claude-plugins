@@ -22,7 +22,7 @@ import { coordinatorAddress, machineOf, parseSessionRow, publishShown, readOldRe
 import { roleOf } from './session-name.ts'
 import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
 import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
-import { dataDir, logLine, storeIo } from './module-io.ts'
+import { CHILD_CWD, dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
 import { fieldsOf, messageOf, type Host, type On, type Timer } from './host.ts'
 
@@ -335,7 +335,7 @@ async function carryTo($: Host<'process'>, machine: string, at: { dest: string; 
   const files: InboxFile[] = []
   const stamp = Date.now()
   for (const [i, image] of (set.images ?? []).entries()) {
-    const read = await $.process.run(['base64', '-i', image], { timeoutMs: 20_000 }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
+    const read = await $.process.run(['base64', '-i', image], { timeoutMs: 20_000, cwd: CHILD_CWD }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
     const base64 = String(read.stdout ?? '').replace(/\s/g, '')
     if (read.exitCode !== 0 || base64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return `the image ${image} could not be read`
     files.push({ path: `${inboxFilesDir(at.root, TODO_INBOX_DIR)}/${stamp}-${i}-${image.slice(image.lastIndexOf('/') + 1).replace(/[^A-Za-z0-9._-]/g, '_')}`, base64 })

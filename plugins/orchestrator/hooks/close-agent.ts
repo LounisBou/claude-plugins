@@ -8,7 +8,7 @@
 // later tick; one they refuse is told once.
 import { launcherOf } from '../core/orchestration.ts'
 import { messageOf, type FsEntry, type Host } from './host.ts'
-import { configDir, logLine } from './module-io.ts'
+import { CHILD_CWD, configDir, logLine } from './module-io.ts'
 import { parseWaitRecord, storeOf, waitKey } from './supervision.ts'
 import { readOr } from './unattended.ts'
 import { unpushedOf } from './unpushed.ts'
@@ -92,7 +92,7 @@ export const UNSENT_EXIT = 3
  * what he sends is the agent's to answer, never killed while it starts on it.
  */
 export async function closeAgent($: Held, a: ToClose): Promise<{ closed: boolean; why: string | null; later?: true }> {
-  const closed = await $.process.run(['bash', launcherOf($.plugin.root), 'close', '--tty', a.tty, '--expect-title', a.agent], { timeoutMs: CLOSE_BOUND_MS, env: { ORCHESTRATOR_INPUT_WAIT: '0' } })
+  const closed = await $.process.run(['bash', launcherOf($.plugin.root), 'close', '--tty', a.tty, '--expect-title', a.agent], { timeoutMs: CLOSE_BOUND_MS, env: { ORCHESTRATOR_INPUT_WAIT: '0' }, cwd: CHILD_CWD })
     .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
   if (closed.exitCode === UNSENT_EXIT) return { closed: false, why: `left open: ${lastLine(closed) || 'its prompt holds text the operator typed'}`, later: true }
   if (closed.exitCode !== 0) return { closed: false, why: `the launcher's close failed: ${lastLine(closed) || `exit ${closed.exitCode}`}` }
@@ -101,7 +101,7 @@ export async function closeAgent($: Held, a: ToClose): Promise<{ closed: boolean
     await logLine($, 'ledger', `the cost of ${a.agent} (session ${a.session}) not recorded: no row of its brief found`)
     return { closed: true, why: null }
   }
-  const cost = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'cost', a.cost.record, String(a.cost.row), '--session', a.session], { timeoutMs: READ_BOUND_MS * 6 })
+  const cost = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'cost', a.cost.record, String(a.cost.row), '--session', a.session], { timeoutMs: READ_BOUND_MS * 6, cwd: CHILD_CWD })
     .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
   return { closed: true, why: cost.exitCode === 0 ? null : `its cost not recorded: ${lastLine(cost) || `dispatch-record.sh exited ${cost.exitCode}`}` }
 }

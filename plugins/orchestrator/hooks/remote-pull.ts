@@ -16,7 +16,7 @@
 // sessions left for this machine (`left-lines/`, leaveLine), taken by their holder here.
 // The handlers' `$` is the supervision's.
 import { ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
-import { dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type ProcessRunResult } from './host.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { OPQ_DIR, parseRemoteCopy, remoteCopyFile } from './op-question-format.ts'
@@ -228,7 +228,7 @@ async function machinesOf($: Host<'env' | 'fs'>): Promise<ReadonlyMap<string, st
 // One read of a machine's round over ssh: its output, or why there is none (the first line ssh or
 // the shell said).
 async function readRound($: Host<'process'>, dest: string): Promise<{ stdout: string } | { cause: string }> {
-  const run: ProcessRunResult | { thrown: string } = await $.process.run(sshArgv(dest), { stdin: PULL_COMMAND, timeoutMs: SSH_TIMEOUT_MS })
+  const run: ProcessRunResult | { thrown: string } = await $.process.run(sshArgv(dest), { stdin: PULL_COMMAND, timeoutMs: SSH_TIMEOUT_MS, cwd: CHILD_CWD })
     .catch((err: unknown) => ({ thrown: messageOf(err) }))
   if ('thrown' in run) return { cause: `no answer: ${run.thrown}` }
   if (run.exitCode !== 0) {
@@ -407,7 +407,7 @@ async function takeLines($: Pulling, machine: string, dest: string, lines: reado
     taken.push(`${root}/${LINES_LEFT_DIR}/${name}`)
   }
   if (taken.length === 0) return
-  const run = await $.process.run(sshArgv(dest), { stdin: `rm -f ${taken.map(quoted).join(' ')}\n`, timeoutMs: SSH_TIMEOUT_MS })
+  const run = await $.process.run(sshArgv(dest), { stdin: `rm -f ${taken.map(quoted).join(' ')}\n`, timeoutMs: SSH_TIMEOUT_MS, cwd: CHILD_CWD })
     .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
   if (run.exitCode !== 0) await logLine($, 'todo', `${taken.length} line(s) taken from ${machine} not removed there (exit ${run.exitCode}): read again, recorded once`)
 }
@@ -480,7 +480,7 @@ export function inboxFilesDir(root: string, sub = INBOX_DIR): string {
 export async function writeOver($: Host<'process'>, machine: string, at: { dest: string; root: string }, line: string, files: readonly InboxFile[] = [], sub = INBOX_DIR): Promise<string | null> {
   const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${INBOX_SUFFIX}`
   const script = files.length === 0 ? inboxScript(at.root, name, line, sub) : `set -e\n${files.map(fileScript).join('')}${inboxScript(at.root, name, line, sub)}`
-  const run = await $.process.run(sshArgv(at.dest), { stdin: script, timeoutMs: SSH_TIMEOUT_MS })
+  const run = await $.process.run(sshArgv(at.dest), { stdin: script, timeoutMs: SSH_TIMEOUT_MS, cwd: CHILD_CWD })
     .catch((err: unknown) => ({ exitCode: -1, stderr: messageOf(err) }))
   return run.exitCode === 0 ? null : `the inbox of ${machine} could not be written (exit ${run.exitCode}${String(run.stderr ?? '').trim() ? `: ${String(run.stderr).trim().split('\n')[0]!.slice(0, 200)}` : ''})`
 }
@@ -502,7 +502,7 @@ function fileScript(file: InboxFile): string {
  */
 export async function readInboxLines($: Host<'plugin' | 'env' | 'fs' | 'process' | 'clock'>, take: (line: string) => Promise<boolean>, now: number = Date.now(), sub = INBOX_DIR): Promise<void> {
   const dir = `${await dataDir($)}/${ROUND_DIR}/${sub}`
-  const mv = (from: string, to: string) => $.process.run(['mv', '-f', from, to], { timeoutMs: 5000 }).then(run => run.exitCode === 0, () => false)
+  const mv = (from: string, to: string) => $.process.run(['mv', '-f', from, to], { timeoutMs: 5000, cwd: CHILD_CWD }).then(run => run.exitCode === 0, () => false)
   const files = await $.fs.list(dir).catch(() => [])
   const names: string[] = []
   for (const file of files) {
@@ -531,7 +531,7 @@ export async function readInboxLines($: Host<'plugin' | 'env' | 'fs' | 'process'
         taken = true
       } else taken = await take(read.text)
     } finally {
-      const done = taken ? await $.process.run(['rm', '-f', mine], { timeoutMs: 5000 }).then(run => run.exitCode === 0, () => false) : await mv(mine, path)
+      const done = taken ? await $.process.run(['rm', '-f', mine], { timeoutMs: 5000, cwd: CHILD_CWD }).then(run => run.exitCode === 0, () => false) : await mv(mine, path)
       if (!done) await logLine($, 'question', `inbox: ${name} could not be ${taken ? 'removed' : 'put back'}`)
     }
   }

@@ -18,7 +18,7 @@ import { PLAN_NEEDS, REVIEW_ROUNDS, reviewNeed } from '../core/readiness.ts'
 import { isOrchestratorSession, sessionNameOf } from './supervision.ts'
 import { roleOf } from '../core/names.ts'
 import { messageOf, type FsEntry, type Host, type On } from './host.ts'
-import { configDir, dataDir, logLine, prRecordsRoot, storeIo } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, prRecordsRoot, storeIo } from './module-io.ts'
 import { reviewsIn } from './delivered.ts'
 import { updateOver } from '../core/store-io.ts'
 import { planNotePath } from '../skills/orchestrator/scripts/lib/record-paths.ts'
@@ -203,7 +203,7 @@ async function writeFacts($: Held, input: Record<string, unknown>, target: RowTa
     ...severities('kept').flatMap(severity => ['--kept', severity]),
     ...severities('set_asides').flatMap(severity => ['--set-aside', severity]),
   ]
-  const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS })
+  const run = await $.process.run(argv, { env, timeoutMs: ROW_RUN_MS, cwd: CHILD_CWD })
   if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `dispatch-record.sh exited ${run.exitCode}`)
 }
 

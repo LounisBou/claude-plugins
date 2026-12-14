@@ -30,7 +30,7 @@ import { askedKey } from './asked-key.ts'
 import { callTodo, whoAmI } from './todo.ts'
 import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionRole, tellSettled } from './supervision.ts'
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Fields, type Me, type Plan, type SettleRequest } from './settle.ts'
-import { configDir, dataDir, logLine, storeIo } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { armInboxDue, awaitAnswer, readInbox, sendReply } from './remote-asked.ts'
 
@@ -558,7 +558,7 @@ export function askedLook(look: AskedLine['look']): Record<string, unknown> {
 let machine: string | null = null
 async function machineOf($: Host<'process'>): Promise<string> {
   if (machine === null) {
-    const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000 }).catch(() => null)
+    const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000, cwd: CHILD_CWD }).catch(() => null)
     machine = machineLabel(run?.exitCode === 0 ? String(run.stdout ?? '') : '')
   }
   return machine

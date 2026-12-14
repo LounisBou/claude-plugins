@@ -18,7 +18,7 @@ import { chainOwner, isDegradedPass, listing, orchestrationOf, ownerOf, tabsOf, 
 import { orchestratorOn, parseSessionRow, recordedName, REFERENCED, sessionKey, storeOf, successorKey } from './supervision.ts'
 import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
-import { configDir, dataDir, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { briefOfLaunch, dirOf, isAgent, newestLaunch, recordNaming, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
 import { agentLine, closeFailedLine, holdsOf, mergeNowLine, releasedText } from './ready-agent.ts'
 import { closeAgent, closeFacts, startedOf, type CloseFacts as CloseNow, type ToClose } from './close-agent.ts'
@@ -390,7 +390,7 @@ export async function releaseRows($: Held, agent: string, rows: readonly HeldRow
   const released: HeldRow[] = []
   const failed: string[] = []
   for (const row of rows) {
-    const ran = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'agent', row.path, String(row.id), '', agent], { timeoutMs: LEDGER_BOUND_MS })
+    const ran = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'agent', row.path, String(row.id), '', agent], { timeoutMs: LEDGER_BOUND_MS, cwd: CHILD_CWD })
       .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
     if (ran.exitCode !== 0) failed.push(`${rowName(row)} (${String(ran.stderr ?? '').trim().split('\n').at(-1) || `exit ${ran.exitCode}`})`)
     else if (!String(ran.stdout ?? '').startsWith('kept')) {
@@ -428,7 +428,7 @@ async function heldMerge($: Held, pk: string, agent: string, named: boolean): Pr
 async function forgetHeldMerges($: Held, line: LedgerLine): Promise<void> {
   for (const agent of everyAgentOf(line)) {
     const path = await heldMergePath($, prKey(line.repo, line.pr), agent)
-    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: LEDGER_BOUND_MS }).catch(() => undefined)
+    if (await $.fs.exists(path).catch(() => false)) await $.process.run(['rm', '-f', path], { timeoutMs: LEDGER_BOUND_MS, cwd: CHILD_CWD }).catch(() => undefined)
   }
 }
 
@@ -647,7 +647,7 @@ async function closeOf($: Held, agent: string, records: readonly RecordText[], t
 
 // Whether the launcher's listing, read, no longer shows the agent on its tab: closed already, by hand or otherwise. Unread, it is not.
 async function goneFromListing($: Held, target: ToClose): Promise<boolean> {
-  const launched = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: UNATTENDED_BOUND_MS }).catch(() => null)
+  const launched = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: UNATTENDED_BOUND_MS, cwd: CHILD_CWD }).catch(() => null)
   if (launched === null || launched.exitCode !== 0) return false
   return !(tabsOf(listing(String(launched.stdout ?? ''))).get(target.agent) ?? []).some(tab => tab.tty === target.tty)
 }
@@ -739,7 +739,7 @@ const CI_GUARD_MS = 30_000
 // a red is reported, never lost.
 async function withoutGuards($: Held, gate: GateCi, pr: FilePr): Promise<readonly string[]> {
   try {
-    const ran = await $.process.run(draftGuardArgv($.plugin.root, pr.repo, String(pr.pr)), { stdin: gate.raw, timeoutMs: CI_GUARD_MS })
+    const ran = await $.process.run(draftGuardArgv($.plugin.root, pr.repo, String(pr.pr)), { stdin: gate.raw, timeoutMs: CI_GUARD_MS, cwd: CHILD_CWD })
     if (ran.exitCode !== 0) throw new Error(ran.stderr.trim().split('\n')[0] || `exit ${ran.exitCode}`)
     return ran.stdout.split('\n').map(name => name.trim()).filter(name => name !== '')
   } catch (err) {

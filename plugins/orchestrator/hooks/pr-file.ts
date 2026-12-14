@@ -299,13 +299,21 @@ async function refreshUnder($: Held, state: string, before: PrFile | undefined, 
   let failure = ''
   if (tracked.size > 0) {
     // The try is on the file before the call: a reader of any session waits the interval even when
-    // the file cannot be written after it, and a file that cannot be written now makes no call.
+    // the file cannot be written after it, and a file that cannot be written now makes no call. A
+    // call that never started takes its try back: this session's failure spends no other's turn.
     await writeAtomic($, prFilePath(state), `${JSON.stringify(before === undefined ? { v: PR_FILE_VERSION, ...kept, tried: at } : { ...before, tried: at })}\n`)
     const started = Date.now()
     const ran = await $.process.run(prQueryArgv(tracked), { timeoutMs: PR_FILE_CALL_MS, cwd: CHILD_CWD }).catch((err: unknown) => {
       failure = messageOf(err)
       return null
     })
+    // `process.run` rejects a call that cannot start or one still running at its bound: a rejection well
+    // inside the bound is one that never started.
+    if (ran === null && Date.now() - started < PR_FILE_CALL_MS / 2) {
+      await writeAtomic($, prFilePath(state), `${JSON.stringify(before ?? { v: PR_FILE_VERSION, ...kept, tried: '' })}\n`)
+      await logLine($, 'prs', `refresh not started: ${failure}`)
+      return
+    }
     // A query some of whose parts the forge cannot resolve (a repository gone, a number that never
     // was) exits 1 with the rest of its data: the data is read, its errors said once on the log.
     if (ran !== null) answer = parsePrAnswer(tracked, String(ran.stdout ?? ''))

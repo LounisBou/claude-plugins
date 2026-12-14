@@ -16,7 +16,7 @@ import {
   culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, steadyOf, targetsText,
   type Ended, type Probe, type State, type Target,
 } from './mem-watch.ts'
-import { configDir, logLine, moduleDir, storeIo, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, logLine, moduleDir, storeIo, writeAtomic } from './module-io.ts'
 import { atRestPastCache, sessionKey, sessionNameOf } from './supervision.ts'
 
 /** About a minute; not 60 s exactly, the period of the module's other timers, which their tests pick by it. */
@@ -96,7 +96,7 @@ async function readKept($: Held, path: string) {
 function probeOf($: Held, config: string, machine: string): Probe {
   return {
     config, machine,
-    run: argv => $.process.run(argv, { timeoutMs: 10_000 }).then(done => ({ code: done.exitCode, stdout: String(done.stdout) })),
+    run: argv => $.process.run(argv, { timeoutMs: 10_000, cwd: CHILD_CWD }).then(done => ({ code: done.exitCode, stdout: String(done.stdout) })),
     read: path => $.fs.read(path).then(text => String(text), () => null),
   }
 }
@@ -123,7 +123,7 @@ function submitLine($: Held, memory: Memory, previous: Told, text: string): void
  * calm, the operator's push when the machine's is due, the coordinator's own line when its state changed.
  */
 export async function memTick($: Held, memory: Memory, now: number = Date.now()): Promise<void> {
-  const host = await $.process.run(['hostname', '-s'], { timeoutMs: 5_000 }).catch(() => null)
+  const host = await $.process.run(['hostname', '-s'], { timeoutMs: 5_000, cwd: CHILD_CWD }).catch(() => null)
   const probe = probeOf($, await configDir($), String(host?.stdout ?? '').trim() || 'this machine')
   const reading = await readReading(probe)
   const dir = await moduleDir($)

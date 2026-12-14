@@ -5,7 +5,7 @@
 // prompt's context and the session's row; and the one refusal of a done or a deferred wait.
 import { expect, test } from 'claude-code/testing'
 import { readUnattended, register as registerUnattended, unattendedRefusal } from '../unattended.ts'
-import { RESUMABLE_MS } from '../closed-delivery.ts'
+import { forgetClosed, RESUMABLE_MS } from '../closed-delivery.ts'
 import { openOf, readOr, republish } from '../unattended.ts'
 import { register as registerWait, Declarations, ASK_FIRST, BLOCKS_MAX, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -852,4 +852,17 @@ test('a pull request whose worker was closed on its delivery is not in anomaly w
   expect(await listed('a'.repeat(40), NOW - 60_000)).toEqual([])
   expect(await listed('a'.repeat(40), NOW - RESUMABLE_MS)).toEqual([8, 9])
   expect(await listed('d'.repeat(40), NOW - 60_000)).toEqual([8, 9])
+})
+
+test('a closed delivery is forgotten though the session\'s working directory is removed', async () => {
+  const { dollar, files } = world()
+  const run = dollar.process.run
+  // The host's default is the session's directory, where no child starts once it is removed.
+  dollar.process.run = async (argv, init) => {
+    if (init?.cwd === undefined) throw new Error('spawn rm ENOENT')
+    return run(argv, init)
+  }
+  files.set(`${MODULE}/store/closed-delivered/s-nine`, '{}')
+  await forgetClosed(dollar, 's-nine')
+  expect(files.has(`${MODULE}/store/closed-delivered/s-nine`)).toBe(false)
 })
