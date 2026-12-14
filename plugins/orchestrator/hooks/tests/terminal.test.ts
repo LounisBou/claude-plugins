@@ -276,6 +276,27 @@ test('a question written over the cursor line is sent, what he types at it is no
   expect(sent.length).toBe(1)
 })
 
+// The same session, 08:41Z: a resized pane cut a copy of the shell's prompt, then took it away, and
+// the whole screen was sent again as new.
+test('a pane resized under a waiting shell sends nothing, nor replays what was sent', async () => {
+  const prompt = 'me@box:~/dev/www/geo-git-flow git:(main)  $'
+  const above = ['$ ggf deploy staging', ...Array.from({ length: 30 }, (_, i) => `step ${i}`), 'ERROR: services failed']
+  const wide = [...above, prompt]
+  const narrow = [...above, 'me@box:~/dev/www/', prompt]
+  let screen = wide
+  const sent: string[] = []
+  const dollar = hostOf({ prompt: { submit: async ({ text }: { text: string }) => { sent.push(text); return {} } } })
+  const watch: Watch = { label: '%12', read: async () => screen, seen: wide, sent: wide, movingSince: null, timer: null }
+  let now = 0
+  const read = async (shown: string[]) => { screen = shown; now += WATCH_TICK_MS; return watchTick(dollar, watch, now) }
+  expect([await read(narrow), await read(narrow), await read(wide), await read(wide)]).toEqual(['quiet', 'quiet', 'quiet', 'quiet'])
+  expect(sent).toEqual([])
+  // What he runs next is sent alone.
+  const ran = [...above, `${prompt} date`, 'Mon 14 Dec', prompt]
+  expect([await read(ran), await read(ran)]).toEqual(['quiet', 'sent'])
+  expect(sent[0]!.split('\n').slice(1)).toEqual([`${prompt} date`, 'Mon 14 Dec', prompt])
+})
+
 // The same run: the session was in a turn for a quarter of an hour, and the message that waited
 // for its end held back every reading behind it.
 test('a message enters a running turn, and the screen is read while it is on its way', async () => {

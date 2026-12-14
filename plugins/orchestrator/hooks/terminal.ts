@@ -175,6 +175,14 @@ export function newLines(prev: readonly string[], cur: readonly string[]): strin
   return [...cur]
 }
 
+// A shell draws its prompt again when its pane is resized: a narrower one leaves a cut copy of it
+// above, a wider one takes that copy away. Neither is something typed or printed.
+function promptRedrawn(sent: readonly string[], fresh: readonly string[]): boolean {
+  const prompt = sent.at(-1) ?? ''
+  const cut = (line: string): boolean => line !== '' && line.length < prompt.length && prompt.startsWith(line)
+  return fresh.every(line => prompt.startsWith(line)) && (fresh.some(cut) || cut(sent.at(-2) ?? ''))
+}
+
 /** Whether these lines end on something that waits for an answer. */
 export function asks(lines: readonly string[]): boolean {
   return ASKS_END.test(lines.at(-1) ?? '') || lines.slice(-ASKING_LINES).some(line => ASKS_BLOCK.test(line))
@@ -263,7 +271,7 @@ export async function watchTick($: Prompting, watch: Watch, now: number): Promis
   // Only the cursor's line differs: he is typing, a command or an answer, and it comes with what
   // follows. A question the program wrote over that line is not his typing.
   if (same(cur.slice(0, -1), watch.sent.slice(0, -1)) && !(asking && !cursor.startsWith(watch.sent.at(-1) ?? ''))) return 'quiet'
-  if (fresh.length === 0) {
+  if (fresh.length === 0 || (!running && promptRedrawn(watch.sent, fresh))) {
     watch.sent = cur
     return 'quiet'
   }
