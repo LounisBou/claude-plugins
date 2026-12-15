@@ -339,6 +339,24 @@ elif case == "server-error":
         except errors.GhError:
             pass
     print(len(calls), sleeps)
+elif case == "budget":
+    # A call has a budget the hooks module's 120 s outlasts: a wait it cannot hold is refused naming the retry,
+    # a request starts with the time left at most, and none starts once the budget is spent.
+    try:
+        http.begin(30)
+        result, calls, sleeps = run([refusal(429, "wait", **{"retry-after": "60"}), Ok(b'{"ok": 1}')])
+        print(result[0], result[1], calls, sleeps)
+        timeouts = []
+        http.begin(7)
+        with patch("urllib.request.urlopen", lambda req, **kw: timeouts.append(kw["timeout"]) or Ok(b"{}")), \
+                patch.dict("os.environ", {"GH_TOKEN": "x", "GH_FIXTURES": ""}):
+            http.rest("GET", "/repos/a/b")
+        print(0 < timeouts[0] <= 7)
+        http.begin(0.5)
+        result, calls, sleeps = run([Ok(b"{}")])
+        print(result[0], calls)
+    finally:
+        http._end = None
 elif case == "permission":
     headers = {"x-ratelimit-remaining": "4000"}
     result, calls, sleeps = run([refusal(403, "Resource not accessible by integration", **headers), Ok(b"{}")])
@@ -355,6 +373,8 @@ check "graphql fails at once on a spent primary quota too" "5 1 []" "$(rl spent-
 check "a secondary limit waits Retry-After, then asks again" "{'ok': 1} 2 [7]" "$(rl secondary)"
 check "a Retry-After beyond a minute waits a minute" "{'ok': 1} 2 [60]" "$(rl secondary-capped)"
 check "a limit with no Retry-After backs off 1 s, 2 s, then fails" "5 3 [1, 2]" "$(rl backoff)"
+check "a call's budget refuses a wait it cannot hold with the retry time, bounds each request and starts none past it" \
+  "$(printf '5 rate limit, retry in 60 s: waiting for it would pass the 90 s a call has 1 []\nTrue\n3 0')" "$(rl budget)"
 check "a permission 403 is asked once" "2 1 []" "$(rl permission)"
 check "a read GitHub fails on its side (5xx) is asked again after 1 s then 2 s, a GraphQL query too; a mutation is asked once" \
   "$(printf "{'ok': 1} 2 [1]\n3 3 [1, 2]\n2 [1]\n1 []")" "$(rl server-error)"

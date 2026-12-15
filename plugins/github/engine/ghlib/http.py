@@ -27,6 +27,31 @@ RESET_WAIT = _MAX_WAIT
 # Seconds GitHub gets to answer one attempt: under the 30 s the hooks module gives a status post, so a hang
 # comes back as a refusal the caller reports, with the run's outcome still in hand.
 REQUEST_TIMEOUT = 20
+# Seconds a whole call of gh.py has, under the 120 s the hooks module gives it: the waits and the attempts of every
+# request of the call spend it, so a call that cannot finish says why itself instead of being killed unexplained.
+CALL_BUDGET = 90
+_end = None
+
+
+def begin(budget=CALL_BUDGET):
+    """Starts the call's clock: no wait or attempt of the process goes past `budget` seconds from now."""
+    global _end
+    _end = time.monotonic() + budget
+
+
+def _left():
+    """Seconds left of the call's budget, None when no clock was started."""
+    return None if _end is None else _end - time.monotonic()
+
+
+def _wait(seconds):
+    """Sleeps `seconds` of a rate limit, or refuses when the call's budget cannot hold them."""
+    left = _left()
+    if left is not None and seconds > left:
+        raise errors.RateLimited(
+            "rate limit, retry in %d s: waiting for it would pass the %d s a call has" % (seconds, CALL_BUDGET)
+        )
+    time.sleep(seconds)
 
 
 def token():
@@ -105,8 +130,14 @@ def _send(method, url, body, headers):
     """One attempt: (status, parsed body, response headers). A 304 comes back as a refusal."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    timeout = REQUEST_TIMEOUT
+    left = _left()
+    if left is not None:
+        if left < 1:
+            raise errors.ApiError("the %d s a call has are spent: GitHub did not answer in time" % CALL_BUDGET)
+        timeout = min(REQUEST_TIMEOUT, left)
     try:
-        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode()
             if not raw:
                 return resp.status, {}, resp.headers
@@ -129,7 +160,7 @@ def _send(method, url, body, headers):
         if not isinstance(reason, socket.timeout):
             raise
         raise errors.ApiError(
-            "GitHub gave no answer within %d s: the request may still have been applied" % REQUEST_TIMEOUT
+            "GitHub gave no answer within %d s: the request may still have been applied" % timeout
         )
 
 
@@ -196,7 +227,7 @@ def _request(method, url, body, headers, seen=None):
             # abs: a reset just past is this machine's clock ahead; one long past is not to be trusted.
             if not waited_reset and attempt < _MAX_RETRIES - 1 and wait is not None and abs(wait) < RESET_WAIT:
                 waited_reset = True
-                time.sleep(max(0, wait) + 1)
+                _wait(max(0, wait) + 1)
                 continue
             message = (data.get("message") if isinstance(data, dict) else None) or "rate limit exceeded"
             raise errors.RateLimited("rate limit, %s (%s)" % (_reset_message(received), message))
@@ -205,7 +236,7 @@ def _request(method, url, body, headers, seen=None):
                 wait = max(0, min(int(received.get("retry-after")), _MAX_WAIT))
             except (TypeError, ValueError):
                 wait = 2 ** attempt
-            time.sleep(wait)
+            _wait(wait)
     return status, data
 
 

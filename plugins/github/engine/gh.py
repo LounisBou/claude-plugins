@@ -141,4 +141,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    transport.begin()
     sys.exit(main(sys.argv[1:]))
