@@ -6490,6 +6490,11 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     # A settings file the caller gives (a bench opening's) comes first: every key the launcher
     # sets below replaces the file's.
     settings = dict(extra_settings or {})
+    # The host's ← on an empty prompt moves a busy session to the background once its tool ends,
+    # as a fork that loses its name and the message he had just typed (mini-tech2, 2026-12-11 to
+    # 12-15: he typed, then switched panes, and a bare ← reached the session). Agent view off
+    # for every launched session, as the operator asked on 2026-12-11; his own sessions keep it.
+    settings["disableAgentView"] = True
     if not remote_control:
         settings["remoteControlAtStartup"] = False
     # Dropping strict reopens the project's own "enable these MCP servers?" dialog that

@@ -2917,7 +2917,7 @@ check "--account-connectors pre-answers the project's own server dialog" "1" \
   "$(mcpd --account-connectors | sed -n 's/^launch=//p' | grep -Fc -- '"enableAllProjectMcpServers":true')"
 # These read the settings with no install record: a role's plugin cuts are checked in the lean section.
 check "--account-connectors merges into the one --settings JSON already on the launch" "1" \
-  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" mcpd --account-connectors | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"remoteControlAtStartup\":false,\"enableAllProjectMcpServers\":true,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\",\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\":\"300000\"}}'")"
+  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" mcpd --account-connectors | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"disableAgentView\":true,\"remoteControlAtStartup\":false,\"enableAllProjectMcpServers\":true,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\",\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\":\"300000\"}}'")"
 check "the dry run says the option is on, and off by default" "1|1" \
   "$(mcpd --account-connectors | grep -c '^account_connectors=yes$')|$(mcpd | grep -c '^account_connectors=no$')"
 # No catalogue at all: still drops strict and still pre-answers, and still writes no file —
@@ -2955,11 +2955,11 @@ check "a plain spawn never carries remote control" "0" \
 # up with the setting that turns that default off; only a successor carries the flag
 # instead, never both.
 check "a plain spawn carries the setting off, and no --remote-control" "1|0" \
-  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"remoteControlAtStartup\":false,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\",\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\":\"300000\"}}'")|$(shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -c -- '--remote-control')"
+  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"disableAgentView\":true,\"remoteControlAtStartup\":false,\"syncClaudeAiSkills\":false,\"awaySummaryEnabled\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\",\"CLAUDE_CODE_SILENT_TURN_REMINDER\":\"0\",\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\":\"300000\"}}'")|$(shaped --title 'Agent: x' | sed -n 's/^launch=//p' | grep -c -- '--remote-control')"
 check "a successor carries the flag, and not the setting" "1|0" \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- "--remote-control 'Orch: f'")|$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- 'remoteControlAtStartup')"
 check "--successor --no-remote-control carries the setting" "1" \
-  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" succ "$PSTAB" --successor --no-remote-control | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"remoteControlAtStartup\":false,\"syncClaudeAiSkills\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\"}}'")"
+  "$(CLAUDE_CONFIG_DIR="$WORK/no-install-record" succ "$PSTAB" --successor --no-remote-control | sed -n 's/^launch=//p' | grep -Fc -- "--settings '{\"disableAgentView\":true,\"remoteControlAtStartup\":false,\"syncClaudeAiSkills\":false,\"env\":{\"CLAUDE_CODE_TOTAL_TOKENS_REMINDER\":\"off\"}}'")"
 check "a caller launched without a name cannot derive one" "1|1" \
   "$(succ "$PSNONAME" --successor >/dev/null 2>&1; echo $?)|$(succ "$PSNONAME" --successor | grep -c "needs the caller's session name")"
 # The derived name is held to the SAME shape as a typed one (§42), which retires the
@@ -16238,7 +16238,7 @@ check "rotate reads a padded name without its padding" "SendFeedback Workflow Sc
 
 # The host cuts, in the one --settings the launch carries. A cut a probe did not prove is not
 # listed here (§65).
-check "an agent's settings cut the synced skills, the pr-review plugins, the recap, the countdown and the silent-turn reminder" '{"remoteControlAtStartup":false,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' \
+check "an agent's settings cut the synced skills, the pr-review plugins, the recap, the countdown and the silent-turn reminder" '{"disableAgentView":true,"remoteControlAtStartup":false,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' \
   "$(leanl --title 'Agent: x' | leansettings)"
 check "an agent's settings carry the 300000 compaction window, and no switch for the 1M window" "1|0" \
   "$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW":"300000"')|$(leanl --title 'Agent: x' | grep -c 'DISABLE_1M_CONTEXT')"
@@ -16252,14 +16252,18 @@ check "of the roles' settings only a worker's carry a compaction window by defau
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c 'AUTO_COMPACT_WINDOW')|$(succ "$PSTAB" --successor | grep -c 'AUTO_COMPACT_WINDOW')|$(audl --auditor --title 'Audit: tm' | grep -c 'AUTO_COMPACT_WINDOW')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')"
 check "no role exports a percentage gate: the gate is a token count" "0|0|0|0|0" \
   "$(orchv gspawn --title 'Orch: gate' --successor --no-remote-control --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(gspawn --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(gspawn --title 'Audit: gate' --auditor --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(succ "$PSTAB" --successor | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')"
-check "an orchestrator's settings cut the synced skills, the plugins it never uses and the countdown" '{"remoteControlAtStartup":false,"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \
+check "an orchestrator's settings cut the synced skills, the plugins it never uses and the countdown" '{"disableAgentView":true,"remoteControlAtStartup":false,"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leansettings)"
-check "a successor, an auditor and the coordinator's successor carry the cuts and no setting for remote control" '{"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \
+check "a successor, an auditor and the coordinator's successor carry the cuts and no setting for remote control" '{"disableAgentView":true,"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"disableAgentView":true,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"disableAgentView":true,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | leansettings)|$(audl --auditor --title 'Audit: tm' | leansettings)|$(crdl --coordinator-successor --title 'Coord: ops' | leansettings)"
+# The host's ← on an empty prompt moved a busy session to the background as a fork that lost
+# his message (mini-tech2, 2026-12-15): every launch turns agent view off.
+check "every launch path turns agent view off: spawn, successor, wake, open, auditor, coordinator-successor, rotate" "1|1|1|1|1|1|1" \
+  "$(leanl --title 'Agent: x' | leansettings | grep -c '"disableAgentView":true')|$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | leansettings | grep -c '"disableAgentView":true')|$(crdl --wake --title 'Orch: alpha' --model a-model --effort high | leansettings | grep -c '"disableAgentView":true')|$(opn 'Coord: ops' --open --title 'Orch: sync logs' | sed -n 's/^launch=//p' | leansettings | grep -c '"disableAgentView":true')|$(audl --auditor --title 'Audit: tm' | leansettings | grep -c '"disableAgentView":true')|$(crdl --coordinator-successor --title 'Coord: ops' | leansettings | grep -c '"disableAgentView":true')|$(leanrot --old-tty /dev/ttys901 | sed -n 's/^launch=//p' | leansettings | grep -c '"disableAgentView":true')"
 # The coordinator's bar every 2 s: the user's whole statusLine copied, its interval alone changed,
 # and no other role's launch carries it.
 printf '{"model":"m","statusLine":{"type":"command","command":"/x/bar.sh","padding":0,"refreshInterval":30}}\n' > "$CRDCFG/settings.json"
-check "the coordinator's launch carries the user's statusLine at 2 s, another role's none" '{"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"},"statusLine":{"type":"command","command":"/x/bar.sh","padding":0,"refreshInterval":2}}|0' \
+check "the coordinator's launch carries the user's statusLine at 2 s, another role's none" '{"disableAgentView":true,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"},"statusLine":{"type":"command","command":"/x/bar.sh","padding":0,"refreshInterval":2}}|0' \
   "$(crdl --coordinator-successor --title 'Coord: ops' | leansettings)|$(crdl --wake --title 'Orch: alpha' --model a-model --effort high | grep -c statusLine)"
 rm -f "$CRDCFG/settings.json"
 check "--keep-tool mcp__pr-review keeps the pr-review plugins too; a coordinator and an auditor turn no plugin off" "0|0|0|0" \
@@ -16293,10 +16297,10 @@ check "no role leaves on a plugin whose dependency it turns off: orchestrator, a
   "$(rolledeps "$(CLAUDE_CONFIG_DIR="$DEPCONF" orchv leanl --title 'Orch: x' --successor --no-remote-control | leansettings)")|$(rolledeps "$(CLAUDE_CONFIG_DIR="$DEPCONF" leanl --title 'Agent: x' | leansettings)")"
 check "the settings key for the host's own artifact switch is never passed, whatever the role" "0|0|0" \
   "$(leanl --title 'Agent: x' --keep-tool Artifact | grep -c enableArtifact)|$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c enableArtifact)|$(audl --auditor --title 'Audit: tm' | grep -c enableArtifact)"
-check "--account-connectors still merges into the same JSON, before the cuts" '{"remoteControlAtStartup":false,"enableAllProjectMcpServers":true,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' \
+check "--account-connectors still merges into the same JSON, before the cuts" '{"disableAgentView":true,"remoteControlAtStartup":false,"enableAllProjectMcpServers":true,"syncClaudeAiSkills":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' \
   "$(mcpd --account-connectors | sed -n 's/^launch=//p' | leansettings)"
 
-check "--keep-synced-skills leaves the synced skills in, for any role, and the dry run says which" '{"remoteControlAtStartup":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}|{"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|kept|removed' \
+check "--keep-synced-skills leaves the synced skills in, for any role, and the dry run says which" '{"disableAgentView":true,"remoteControlAtStartup":false,'"$LEANOFFAGENT"',"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}|{"disableAgentView":true,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|kept|removed' \
   "$(leanl --title 'Agent: x' --keep-synced-skills | leansettings)|$(audl --auditor --title 'Audit: tm' --keep-synced-skills | leansettings)|$(lean --title 'Agent: x' --keep-synced-skills | sed -n 's/^synced_skills=//p')|$(lean --title 'Agent: x' | sed -n 's/^synced_skills=//p')"
 # The launch line first: a rotation that refused the option prints none, and a count of
 # zero on an empty output would pass.
