@@ -39,6 +39,12 @@ export const OPQ_DESCRIPTION = "The operator's questions to you, kept in his sto
 /** What the model reads beside each prompt he types: the rule, never a test of the words. */
 export const OPQ_REMINDER = '[orchestrator module] The operator typed this. If it asks you something (your judgment; a « ? » proves nothing), call op_question open first, before seeking the answer, then answer.'
 
+/*
+ * His answer A of 2026-12-15 (q-f0db3044-9fd-mxosgetc-fg36): sessions ran tools 1 to 7 minutes before their first
+ * word to him, which he lived as « no session answers me ». Every role but a worker writes its first line first.
+ */
+export const FIRST_WORD = '[orchestrator module] Before any tool call, write one line telling him what you are about to do; then work.'
+
 type Answer = { result: string; isError?: true }
 const refuse = (result: string): Answer => ({ result, isError: true })
 
@@ -414,7 +420,8 @@ export function register(on: On<Held>): void {
       const fields = e as Record<string, unknown>
       if (e.agentId === undefined && typedByOperator(String(e.origin?.kind ?? '')) && fields['command'] === undefined && fields['isMeta'] !== true) {
         noteTyped(await $.session.id(), String(e.text ?? ''), (await nowOf($)).toISOString(), turnOf(e))
-        return next({ ...e, context: [...(e.context ?? []), OPQ_REMINDER] })
+        const firstWord = roleOf(await nameOf($, await $.session.id())) === 'worker' ? [] : [FIRST_WORD]
+        return next({ ...e, context: [...(e.context ?? []), OPQ_REMINDER, ...firstWord] })
       }
     } catch (err) {
       await logLine($, 'op-question', `prompt: ${messageOf(err)}`)

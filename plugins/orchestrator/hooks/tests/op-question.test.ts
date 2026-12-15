@@ -3,7 +3,7 @@
 // model's and spent at the end of the turn that takes them, opened in his store before the answer is
 // sought, answered with the turn's visible text or a given one, withdrawn with a reason.
 import { expect, test } from 'claude-code/testing'
-import { OPQ_DESCRIPTION, OPQ_REMINDER, OPQ_TOOL, forgetOpQuestions, keepStepText, register as registerOpQuestion } from '../op-question.ts'
+import { FIRST_WORD, OPQ_DESCRIPTION, OPQ_REMINDER, OPQ_TOOL, forgetOpQuestions, keepStepText, register as registerOpQuestion } from '../op-question.ts'
 import { OPQ_DIR, excerptIn, keptWords, monthFile, opQuestionsOf, orchestrationFor, parseOpQuestion, previousMonth, OPQ_WORDS_MAX, type OpQuestion } from '../op-question-format.ts'
 import { register as registerModule } from '../register.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -134,9 +134,18 @@ test('each prompt he types carries the rule beside it, unseen by him; a peer\'s 
   forgetOpQuestions()
   const { dollar } = world({ name: 'Orch: billing' })
   const m = mounted()
-  expect(await m.typed(dollar, 'go on', { context: ['kept'] })).toMatchObject({ text: 'go on', context: ['kept', OPQ_REMINDER] })
+  expect(await m.typed(dollar, 'go on', { context: ['kept'] })).toMatchObject({ text: 'go on', context: ['kept', OPQ_REMINDER, FIRST_WORD] })
   expect(await m.typed(dollar, 'a peer', { origin: { kind: 'peer' } })).not.toHaveProperty('context')
   expect(await m.typed(dollar, '/x', { command: { name: 'x' } })).not.toHaveProperty('context')
+})
+
+test('a worker is not told to write its first word first; every other role is', async () => {
+  forgetOpQuestions()
+  const worker = world({ name: 'Work: billing' })
+  expect(await mounted().typed(worker.dollar, 'go on')).toMatchObject({ context: [OPQ_REMINDER] })
+  forgetOpQuestions()
+  const auditor = world({ name: 'Audit: billing' })
+  expect(await mounted().typed(auditor.dollar, 'go on')).toMatchObject({ context: [OPQ_REMINDER, FIRST_WORD] })
 })
 
 test('open takes the excerpt from the latest prompt holding it, refuses one he never typed, and keeps one entry per question', async () => {
