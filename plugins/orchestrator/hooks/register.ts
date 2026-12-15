@@ -16,7 +16,7 @@ import { register as registerDelivered } from './delivered.ts'
 import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
 import { register as registerSuccessionQuiet } from './succession-quiet.ts'
-import { endIfBackground, register as registerBackground } from './background.ts'
+import { endIfBackground, warnOfTwin, register as registerBackground } from './background.ts'
 import { register as registerWait } from './wait.ts'
 import { register as registerWaitDeadline } from './wait-deadline.ts'
 import { register as registerProse } from './prose.ts'
@@ -48,7 +48,7 @@ export function register(on: On<Mod>): void {
   // domains below already carry: the net names what the bare handler cannot
   // catch itself, the start is let through, and the state dir says why. A
   // background session ends here, before anything else starts (background.ts).
-  on('session.start', async ($, e, next) => { await endIfBackground($); return next(e) })
+  on('session.start', async ($, e, next) => { await endIfBackground($); await warnOfTwin($); return next(e) })
     .catch(async ($, e, next) => {
       await logLine($, 'register', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
       return next(e)

@@ -93,7 +93,7 @@ test('a background session is the one the host marks with its kind or its job di
   expect(isBackgroundSession('interactive', undefined)).toBe(false)
 })
 
-type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string; findFails?: boolean; parked?: string; command?: string }
+type Fake = { env?: Record<string, string>; records?: readonly string[]; texts?: Record<string, string>; parents?: Record<string, string>; ppid?: string; failRun?: boolean; moved?: string; findFails?: boolean; parked?: string; command?: string; sessions?: Record<string, string>; live?: string }
 
 function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; toasts: string[]; written: string[] } {
   const runs: string[][] = []
@@ -105,8 +105,9 @@ function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; t
     env: { get: async (name: string) => env[name], set: async (name: string, value: string) => { env[name] = value; return {} } },
     fs: {
       exists: async (path: string) => (fake.records ?? []).includes(path) || written.includes(path),
-      read: async (path: string) => fake.texts?.[path] ?? '{}',
+      read: async (path: string) => fake.texts?.[path] ?? fake.sessions?.[path.replace(/^.*\//, '')] ?? '{}',
       write: async (path: string) => { written.push(path) },
+      list: async () => Object.keys(fake.sessions ?? {}).map(name => ({ name, kind: 'file' as const, size: 1, isLink: false })),
     },
     session: { id: async () => 'S1' },
     process: {
@@ -122,6 +123,7 @@ function world(fake: Fake): { dollar: World; runs: string[][]; logs: string[]; t
           if (fake.findFails) return { exitCode: 1, stdout: '', stderr: 'timed out' }
           return { exitCode: 0, stdout: fake.moved ?? '', stderr: '' }
         }
+        if (argv[0] === 'ps' && argv[2] === 'pid=') return { exitCode: 0, stdout: fake.live ?? '', stderr: '' }
         if (argv[0] === 'ps') return { exitCode: 0, stdout: `${fake.parents?.[String(argv[4])] ?? ''}\n`, stderr: '' }
         return { exitCode: 0, stdout: '', stderr: '' }
       },
@@ -289,4 +291,38 @@ test('a start the guard could not read goes on, and the log says why', async () 
   const again = { cwd: '/w' }
   expect(await net(dollar, again, failed)).toBe(again)
   expect(logs.some(line => line.endsWith('| register | unhandled (failure): no process'))).toBe(true)
+})
+
+// Measured 2026-12-15 on a throwaway session: the move leaves the terminal and a forked job (another session id,
+// the same name) as two live records; once the terminal exits and the source is resumed in a tab, or the
+// terminal's `parkedJobId` names an older job, two processes answer under one name and nothing said so.
+test('a second live process under one name or one session id is told to the operator and the orchestrator, naming the stale one; a terminal parked on its job is no twin', async () => {
+  const record = (pid: number, id: string, extra: Record<string, unknown>) => JSON.stringify({ pid, sessionId: id, name: 'Orch: x', kind: 'interactive', status: 'idle', statusUpdatedAt: 1797327000000, ...extra })
+  const prompt = async (dollar: World) => {
+    let seen: unknown = null
+    await hookOf(hooks(), 'prompt.submit', {}).handler(dollar, { text: 'go' }, async (x: unknown) => { seen = x; return x })
+    return fieldsOf(seen)?.['context']
+  }
+  const twin = world({
+    env: { CLAUDE_CODE_SESSION_KIND: 'bg' }, moved: '/u/cfg/projects/-w/405827ac.jsonl\n', live: '7152\n',
+    sessions: { '194.json': record(194, 'S1', { kind: 'bg', status: 'busy', jobId: 'S1job' }), '7152.json': record(7152, 'e2532da6-0000', { parkedJobId: 'older-job' }) },
+  })
+  await start(twin.dollar)
+  expect(twin.toasts.at(-1)).toContain('twin: another live process answers as "Orch: x": pid 7152, interactive, id e2532da6, idle')
+  expect(twin.toasts.at(-1)).toContain('The stale one is pid 7152; ending it is the operator\'s word')
+  expect(twin.logs.some(line => line.includes('| background | twin: '))).toBe(true)
+  expect(twin.runs.filter(argv => argv[0] === 'kill')).toEqual([])
+  expect(await prompt(twin.dollar)).toEqual([twin.toasts.at(-1)])
+  expect(await prompt(twin.dollar)).toBeUndefined()
+
+  const sameId = world({ live: '7152\n300\n', sessions: { '7152.json': record(7152, 'S1', { name: 'a' }), '300.json': record(300, 'S1', { name: 'b' }) } })
+  await start(sameId.dollar)
+  expect(sameId.toasts.at(-1)).toContain('one session id runs in several live processes')
+
+  const parked = world({ live: '7152\n', sessions: { '194.json': record(194, 'S1', { kind: 'bg', jobId: 'S1job' }), '7152.json': record(7152, 'e2532da6-0000', { parkedJobId: 'S1job' }) } })
+  await start(parked.dollar)
+  expect(parked.toasts).toEqual([])
+  const gone = world({ live: '', sessions: { '194.json': record(194, 'S1', {}), '7152.json': record(7152, 'e2532da6-0000', {}) } })
+  await start(gone.dollar)
+  expect(gone.toasts).toEqual([])
 })

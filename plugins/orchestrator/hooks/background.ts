@@ -214,7 +214,93 @@ async function ownPid($: Held): Promise<string | null> {
   return null
 }
 
+// The host's record of a live process, as far as the twin check reads it.
+export type Seen = { pid: string; id: string; name: string | null; kind: string; status: string; since: number; job: string | null; parked: string | null }
+
+export function seenOf(text: string): Seen | null {
+  try {
+    const r: unknown = JSON.parse(text)
+    if (!r || typeof r !== 'object') return null
+    const f = r as Record<string, unknown>
+    if (typeof f['sessionId'] !== 'string' || (typeof f['pid'] !== 'number' && typeof f['pid'] !== 'string')) return null
+    const name = typeof f['name'] === 'string' ? f['name'].trim() : ''
+    return {
+      pid: String(f['pid']), id: f['sessionId'], name: name === '' ? null : name, kind: String(f['kind'] ?? ''), status: String(f['status'] ?? ''),
+      since: typeof f['statusUpdatedAt'] === 'number' ? f['statusUpdatedAt'] : 0,
+      job: typeof f['jobId'] === 'string' ? f['jobId'] : null, parked: typeof f['parkedJobId'] === 'string' ? f['parkedJobId'] : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+// The records, other than the session's own, that run its conversation twice: one name or one session id
+// beside it. A terminal parked on a background job (`parkedJobId` is that job's id) and the job are one
+// conversation, never a twin (measured 2026-12-15: after the move the terminal is a viewer of the job).
+// A process that carries the session's id with another process carrying it too cannot tell which is its own:
+// all of them are named.
+export function twinsOf(records: readonly Seen[], ownId: string): { own: Seen | null; twins: Seen[] } {
+  const same = records.filter(r => r.id === ownId)
+  if (same.length !== 1) return { own: null, twins: same.length > 1 ? same : [] }
+  const own = same[0]!
+  const pair = (r: Seen): boolean => (own.job !== null && r.parked === own.job) || (r.job !== null && own.parked === r.job)
+  return { own, twins: records.filter(r => r !== own && own.name !== null && r.name === own.name && !pair(r)) }
+}
+
+const parisTime = (ms: number): string => new Date(ms).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+const describe = (r: Seen): string => `pid ${r.pid}, ${r.kind || 'session'}, id ${r.id.slice(0, 8)}, ${r.status || 'status unknown'}${r.since > 0 ? ` since ${parisTime(r.since)} Paris` : ''}`
+
+/** The line that tells a twin: who runs beside this session, and which one is stale; ending one is the operator's word. */
+export function twinLine(own: Seen | null, twins: readonly Seen[]): string {
+  const name = own?.name ?? twins[0]?.name ?? null
+  const head = `twin: ${own === null ? 'one session id runs in several live processes' : `another live process answers as ${name === null ? 'this conversation' : `"${name}"`}`}`
+  const others = twins.map(describe).join('; ')
+  const rest = own === null ? [...twins] : [own, ...twins]
+  // Only an idle process beside a busy one is named stale: two idle or two busy are the operator's to tell apart.
+  const idle = rest.filter(r => r.status === 'idle')
+  const stale = rest.length === 2 && idle.length === 1 ? idle[0]! : rest.length === 2 && idle.length === 2 ? [...rest].sort((a, b) => a.since - b.since)[0]! : null
+  const verdict = stale === null ? 'Which one to end is the operator\'s word.' : `The stale one is pid ${stale.pid}${stale === own ? ' (this session)' : ''}; ending it is the operator's word, nothing is ended automatically.`
+  return `${head}: ${others}${own === null ? '' : `. This session: ${describe(own)}`}. ${verdict}`
+}
+
+// The line a twin start left, owed to the model at its next prompt: the orchestrator reads it, then tells the operator.
+let owedTwin: string | null = null
+
+/** At a session start: tells (the log, a toast, the next prompt) when another live process runs this conversation. Never ends one. */
+export async function warnOfTwin($: Held): Promise<void> {
+  try {
+    const id = await $.session.id()
+    if (!id) return
+    const dir = `${await configDir($)}/sessions`
+    const seen: Seen[] = []
+    for (const entry of await $.fs.list(dir)) {
+      if (!/^\d+\.json$/.test(entry.name)) continue
+      const record = seenOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
+      if (record !== null) seen.push(record)
+    }
+    const { own, twins } = twinsOf(seen, id)
+    if (twins.length === 0) return
+    // A record outlives a process that crashed: only a live pid counts.
+    const alive = await $.process.run(['ps', '-o', 'pid=', '-p', twins.map(r => r.pid).join(',')], { timeoutMs: 5_000, cwd: CHILD_CWD })
+    const live = new Set(alive.stdout.split('\n').map(line => line.trim()).filter(Boolean))
+    const running = twins.filter(r => live.has(r.pid))
+    if (running.length === 0 || (own === null && running.length < 2)) return
+    owedTwin = twinLine(own, running)
+    await logLine($, 'background', owedTwin)
+    $.ui.toast(owedTwin)
+  } catch (err) {
+    await logLine($, 'background', `twin check not made: ${reasonOf(err)}`)
+  }
+}
+
 export function register(on: On<Held>): void {
+  // The twin's line, owed once, reaches the session at its next prompt.
+  on('prompt.submit', {}, async (_$, e, next) => {
+    if (owedTwin === null) return next(e)
+    const said = owedTwin
+    owedTwin = null
+    return next({ ...e, context: [...(e.context ?? []), said] })
+  })
   // The launch guard, in every session: the operator's own as much as a launched one.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const launches = backgroundLaunches(String(e['command'] ?? ''), await hostNames($))
