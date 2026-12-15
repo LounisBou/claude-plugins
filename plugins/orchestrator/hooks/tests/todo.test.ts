@@ -121,6 +121,17 @@ test('his voie rapide, marked on its to-do, shows on the orchestrator\'s line un
   expect([head(), shown().includes('fast')]).toEqual(['orchestrator', false])
 })
 
+test('his voie rapide shows on the status line of an auditor and of a coordinator too, until the to-do is done', async () => {
+  for (const me of [['auditor', 'Audit: deployments'], ['coordinator', 'Coord: general']] as const) {
+    const { dollar, files } = world({ me: [me[0], me[1]] })
+    const shown = () => files.get(`${MODULE}/store/shown/s-me`) ?? ''
+    expect((await bare(dollar, { action: 'add', words: 'on passe en voie rapide', said_at: SAID, fast: true })).isError).toBe(undefined)
+    expect([me[0], shown().includes('"fast":true')]).toEqual([me[0], true])
+    await call(dollar, { action: 'done', id: 1, outcome: 'fin de la voie rapide' })
+    expect([me[0], shown().includes('fast')]).toEqual([me[0], false])
+  }
+})
+
 test('his voie rapide is a state in force, not work due: it holds no done, no deferred, and is never surfaced', async () => {
   const { dollar, files } = world()
   await bare(dollar, { action: 'add', words: 'on passe en voie rapide', fast: true })

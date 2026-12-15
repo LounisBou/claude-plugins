@@ -570,10 +570,10 @@ export async function callTodo($: Held, e: Record<string, unknown>, now: Date = 
   return answer
 }
 
-// Whether an open to-do of an orchestrator's list is marked `fast`, copied into what its session shows (the
-// shown file: the pane, the status line, the other machine), the field dropped, never false, once none is.
-async function showFast($: Shows, me: { name: string; role: string }): Promise<void> {
-  if (me.role !== 'orchestrator') return
+// Whether an open to-do of the holder's list (an orchestrator's, a coordinator's, an auditor's) is marked `fast`,
+// copied into what its session shows (the shown file: the pane, the status line, the other machine), the field
+// dropped, never false, once none is.
+async function showFast($: Shows, me: { name: string }): Promise<void> {
   try {
     const fast = openTodos(await readTodos($, me.name)).some(item => item.fast)
     await publishShown($, await $.session.id(), shown => ((shown.fast ?? false) === fast ? null : { fast: fast || undefined }))

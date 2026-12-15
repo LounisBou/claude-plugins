@@ -25,7 +25,7 @@ export interface TodoItem {
   readonly state: 'open' | 'closed'
   /** The operator's ruling that put the item off; absent while it is pending. */
   readonly deferred?: string
-  /** The to-do of his « voie rapide »: shown on the orchestrator's pane line and status line while open. Written only when true. */
+  /** The to-do of his « voie rapide »: shown on its holder's pane line and status line while open. Written only when true. */
   readonly fast?: true
   /** What closed it: its proof, or the words that dropped it; empty while open. */
   readonly verdict: string
