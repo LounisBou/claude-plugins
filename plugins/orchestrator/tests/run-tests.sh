@@ -5104,6 +5104,29 @@ check "an explicit --plan wins and says the cache is lost" "0|1|1" \
   "$(rsl "$BIS" --resume s-rs-two --tier light --plan 1 | grep -cF 'export CLAUDE_CONFIG_DIR')|$(rsm "$BIS" --resume s-rs-two --tier light --plan 1 | grep -c "spawn: --plan 1 is not the plan session s-rs-two lived on (2): its cache is lost")|$(rsl "$BIS" --resume s-rs-two --tier light --plan 1 | grep -cE "'--resume' s-rs-two ")"
 check "an explicit --plan that is the plan it lived on says nothing" "0" \
   "$(rsm "$BIS" --resume s-rs-two --tier light --plan 2 | grep -c 'cache is lost')"
+# A session of the other plan resumed on this one stops at the host's « This session belongs to
+# another account » dialog, nobody answers it, and its « Copy to … and continue » makes a new
+# session named « <first prompt> (Branch) », without the id or the name of the role (measured
+# 2026-12-15, row 948). The launcher writes the record the host writes itself at every start,
+# ahead, for the account the resume runs on; only between the two plans' accounts.
+OWHOME="$WORK/owhome"; mkdir -p "$OWHOME/.claude-bis"
+printf '{"oauthAccount":{"accountUuid":"acc-one","organizationUuid":"org-one"}}' > "$OWHOME/.claude.json"
+printf '{"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"}}' > "$OWHOME/.claude-bis/.claude.json"
+owner_transcript() { # <session> <account>: a session the host last wrote for that account
+  pair_transcript "$1" r-model high
+  printf '{"type":"session-owner","accountUuid":"%s","organizationUuid":"org-x","via":"login","sessionId":"%s"}\n' "$2" "$1" \
+    >> "$ORCHESTRATOR_PROJECTS_DIR/p/$1.jsonl"
+}
+owner_move() { # <session> <configuration directory of the plan it resumes on>
+  HOME="$OWHOME" "$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+print(m.move_session_owner(sys.argv[1], sys.argv[2]))" "$@" 2>&1; }
+owner_last() { grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/$1.jsonl" | tail -1 | sed -n 's/.*"accountUuid": *"\([^"]*\)".*/\1/p'; }
+owner_transcript s-ow-one acc-one; owner_transcript s-ow-two acc-two; owner_transcript s-ow-other acc-stranger
+check "a session of the other plan's account is handed to the account it resumes on, once; its own and a stranger's are left" "1|acc-two|None|acc-two|None|acc-stranger" \
+  "$(owner_move s-ow-one "$OWHOME/.claude-bis")|$(owner_last s-ow-one)|$(owner_move s-ow-one "$OWHOME/.claude-bis")|$(owner_last s-ow-two)|$(owner_move s-ow-other "$OWHOME/.claude-bis")|$(owner_last s-ow-other)"
+
 plq acc2 "$BIS" 100 10 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cp "$PLST/quota/acc2.json" "$RSSTATE/quota/acc2.json"
 check "a plan with no room left is refused for a resume that would move to it, the fresh agent named" "1|1|0" \
   "$(rsm '' --resume s-rs-two >/dev/null 2>&1; echo $?)|$(rsm '' --resume s-rs-two | grep -c 'plan 2, where session s-rs-two lived, has no room left.*a fresh worker from `brief.sh rotation`')|$(rsm '' --resume s-rs-two | grep -c '^launch=')"
