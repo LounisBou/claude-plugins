@@ -5126,6 +5126,15 @@ owner_last() { grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/$1.jsonl" | 
 owner_transcript s-ow-one acc-one; owner_transcript s-ow-two acc-two; owner_transcript s-ow-other acc-stranger
 check "a session of the other plan's account is handed to the account it resumes on, once; its own and a stranger's are left" "1|acc-two|None|acc-two|None|acc-stranger" \
   "$(owner_move s-ow-one "$OWHOME/.claude-bis")|$(owner_last s-ow-one)|$(owner_move s-ow-one "$OWHOME/.claude-bis")|$(owner_last s-ow-two)|$(owner_move s-ow-other "$OWHOME/.claude-bis")|$(owner_last s-ow-other)"
+# The spawn itself calls it: the dry run says what the launch moves.
+owner_note() { # <session>: the dry run of a resume on plan 2 of the home above, its session_owner line
+  ( export CLAUDE_CONFIG_DIR="$OWHOME/.claude-bis"
+    HOME="$OWHOME" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$RSSTATE" ORCHESTRATOR_SELF_TTY=/dev/ttys900 \
+    ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" ORCHESTRATOR_MODELS_MAP="$WORK/e7-no-map.json" \
+    bash "$AGENT" spawn --dir "$WORK" --prompt p --title 'Agent: x' --resume "$1" --plan 2 2>&1 | sed -n 's/^session_owner=//p' ); }
+owner_transcript s-ow-dry-one acc-one; owner_transcript s-ow-dry-two acc-two
+check "a spawn resuming a session of the other plan's account says its owner is moved, one of its own account says nothing" "moved from plan 1|" \
+  "$(owner_note s-ow-dry-one)|$(owner_note s-ow-dry-two)"
 
 plq acc2 "$BIS" 100 10 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cp "$PLST/quota/acc2.json" "$RSSTATE/quota/acc2.json"
 check "a plan with no room left is refused for a resume that would move to it, the fresh agent named" "1|1|0" \

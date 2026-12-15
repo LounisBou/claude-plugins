@@ -7390,7 +7390,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         print("anchor=%s" % ("self" if anchor == own else anchor))
         print("side=%s" % side)
         print("trust=%s" % trust_state)
-        print("session_owner=%s" % ("moved from plan %s" % owner_moved if owner_moved else "kept"))
+        if owner_moved:
+            print("session_owner=moved from plan %s" % owner_moved)
         print("successor=%s" % ("yes" if args.successor else "no"))
         print("auditor=%s" % ("yes" if args.auditor else "no"))
         print("coordinator_successor=%s" % ("yes" if args.coordinator_successor else "no"))
