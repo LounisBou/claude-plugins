@@ -11,7 +11,7 @@ import {
   checkWakeDone, chainEntries, isSuccessorSpawn, hostTasks,
   NOTICE_TTL_MS, busyWake, parseGoalsCheck, goalsPaths, NOTHING_WAKES, type DeclaredWait,
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
-  waitLine, unansweredQuestions, questionsLeft,
+  waitLine, unansweredQuestions, questionsLeft, launchRefusal, refusedLaunchLeft,
 } from '../stop-gate.ts'
 import { gateAnnouncement, register as registerGuards } from '../guards.ts'
 import { deleteSession } from '../supervision.ts'
@@ -2036,6 +2036,41 @@ test('the successor spawn run without error hands over, one that failed hands no
   expect(declarations.handedOver('a1b2c3')).toBe(false)
   await handlers['tool.call'](fx.dollar, spawn, async () => ({ result: { stdout: 'spawned' } }))
   expect(declarations.handedOver('a1b2c3')).toBe(true)
+})
+
+// Seen 2026-12-15: an orchestrator whose auditor launch the launcher refused did the audit by a read-only subagent and
+// told the operator it was done. A refusal in its Bash output holds its turn end once, until it asks him with `ask`.
+test("a launch the launcher refused holds an orchestrator's or a coordinator's turn end once, until it asks the operator", async () => {
+  const refusal = 'ERROR: spawn: no free window for an auditor'
+  const refused = { isError: true, text: 'Exit code 1', result: { stderr: `Tell the operator now, quoting the refusal.\n${refusal}` } }
+  const launch = { tool: 'Bash', tool_use_id: 't1', command: 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --title "Audit: x"' }
+  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  const end = async (launchName: string, run: (handlers: Guards, dollar: World) => Promise<void>, round: Record<string, string> = {}) => {
+    const { dollar } = fakeDollar({ launchName, round })
+    const { handlers } = mounted()
+    await run(handlers, dollar)
+    return (await endTurn(handlers, dollar, working)).block
+  }
+  const fails = async (handlers: Guards, dollar: World) => { await handlers['tool.call'](dollar, launch, async () => refused) }
+  for (const launchName of ['Orch: belt', 'Coord: general']) {
+    expect(await end(launchName, fails)).toBe(refusedLaunchLeft(refusal))
+  }
+  // Told once: the next turn end passes.
+  const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+  const { handlers } = mounted()
+  await fails(handlers, dollar)
+  expect((await endTurn(handlers, dollar, working)).block).toBe(refusedLaunchLeft(refusal))
+  expect((await endTurn(handlers, dollar, working)).block).toBeUndefined()
+  // Asked the operator after the refusal: nothing held. An `ask` of before it carries nothing.
+  const later = askedHere({ at: new Date(Date.now() + 60_000).toISOString() })
+  expect(await end('Orch: belt', fails, { 'q-a1b2c3-1.json': later })).toBeUndefined()
+  expect(await end('Orch: belt', fails, { 'q-a1b2c3-1.json': ASKED_HERE })).toBe(refusedLaunchLeft(refusal))
+  // A launch that went through, or a refusal in a worker's session, holds nothing.
+  expect(await end('Orch: belt', async (h, d) => { await h['tool.call'](d, launch, async () => ({ result: { stdout: '/dev/ttys010' } })) })).toBeUndefined()
+  expect(await end('Agent: p1', fails)).toBeUndefined()
+  // Only the launcher's own refusal counts: a file that quotes it is no refusal.
+  expect(launchRefusal('grep -rn "ERROR: spawn:" docs', refused)).toBeNull()
+  expect(launchRefusal(launch.command, refused)).toBe(refusal)
 })
 
 test('the successor spawn is the launcher\'s spawn with --successor alone', () => {

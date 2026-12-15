@@ -356,7 +356,15 @@ COORD_BAR_SECONDS = 2
 TOKENS_PER_CHAR = 0.2215
 
 
+# Said where the session reads it, just before the refusal, which stays the last line: an orchestrator
+# refused every launch did the auditor's work by a read-only subagent and told the operator the audit was done.
+REFUSED_LAUNCH_TOLD = ("The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the "
+                       "session it was to open (auditor, worker, review) with a subagent or your own reading without his word.")
+
+
 def die(msg):
+    if msg.startswith(("spawn:", "bench-open:", "rotate:", "takeover:")):
+        print(REFUSED_LAUNCH_TOLD, file=sys.stderr)
     print("ERROR: " + msg, file=sys.stderr)
     sys.exit(1)
 

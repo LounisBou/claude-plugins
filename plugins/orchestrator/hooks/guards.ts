@@ -28,7 +28,7 @@ import { readAsked } from './question.ts'
 import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
-  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn,
+  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, launchRefusal, refusedLaunchLeft,
   orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft, willWake,
   type AgentWait, type BusyAgent, type HostStatus, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
@@ -361,6 +361,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   mounted = tick
   // The session whose turn end this module refused, until the host fires its stop again: one refusal a turn.
   let refused: string | null = null
+  // A launch the launcher refused in a session's Bash call, with its instant, until the turn end that tells it to ask.
+  const refusedLaunches = new Map<string, { line: string; at: number }>()
   on('prompt.submit', async ($, e, next) => {
     if (typedByOperator(String(e.origin?.kind ?? ''))) {
       try {
@@ -549,6 +551,14 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         await logLine($, 'guards', `the hand-over could not be kept: ${messageOf(err)}`)
       }
     }
+    const refusal = e.agentId ? null : launchRefusal(command, out)
+    if (refusal !== null) {
+      try {
+        refusedLaunches.set(await $.session.id(), { line: refusal, at: Date.now() })
+      } catch (err) {
+        await logLine($, 'guards', `the refused launch could not be kept: ${messageOf(err)}`)
+      }
+    }
     // His hold just recorded: a predecessor takes back what it handed over before anything else.
     if (!e.agentId && runsHold(command) && out && !answered(out).isError && !answered(out).deny) {
       try {
@@ -626,6 +636,19 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         }
       }
       if (!role || role === 'worker') return next(e)
+      // A launch the launcher refused, not put to the operator since, holds an orchestrator's or a coordinator's turn end once.
+      const refusal = role === 'orchestrator' || role === 'coordinator' ? refusedLaunches.get(sessionId) : undefined
+      if (refusal !== undefined && !refired) {
+        refusedLaunches.delete(sessionId)
+        const told = (await quietly($, () => readAsked($), until, [])).some(entry => entry.sender.session === sessionId && Date.parse(entry.at) >= refusal.at)
+        if (!told) {
+          refused = sessionId
+          const below = await next(e)
+          const theirs = fieldsOf(below)?.['block']
+          const line = refusedLaunchLeft(refusal.line)
+          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
+        }
+      }
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
       // An operator wait on its questions, unchanged, is this turn's own: published again, nothing to declare.

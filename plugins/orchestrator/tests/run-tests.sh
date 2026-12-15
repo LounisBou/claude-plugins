@@ -11597,7 +11597,7 @@ except SystemExit:
 print('|'.join(said))" "$ROOT/skills/iterm-agents/scripts" "$1" 2>&1 | tr '\n' '#'
 }
 check "a --no-tab orchestrator gets its tab from the graphic session, armed; with none its server is ended" \
-  "/dev/ttys950#/usr/bin/open -a iTerm attach|arm /dev/ttys950#|ERROR: spawn: no tab of this machine shows the home server orch-suite (nobody is logged in at this machine's screen): an orchestrator nobody can see here is not left running; the server was ended#died#/usr/bin/open -a iTerm attach|kill orch-suite#" \
+  "/dev/ttys950#/usr/bin/open -a iTerm attach|arm /dev/ttys950#|The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word.#ERROR: spawn: no tab of this machine shows the home server orch-suite (nobody is logged in at this machine's screen): an orchestrator nobody can see here is not left running; the server was ended#died#/usr/bin/open -a iTerm attach|kill orch-suite#" \
   "$(notab_tab tab)|$(notab_tab none)"
 # Seen 2026-12-02 on mini-tech2: `open -a iTerm` of the file ran nothing, iTerm2 waiting for its
 # « Run? » confirmation at a screen nobody sits at, and the orchestrator could not be woken. Where
@@ -14357,6 +14357,8 @@ printf '{"projects":{}}' > "$BTRUST"
 out=$(btrust_open; echo "exit=$?")
 check "a directory the host has not been told to trust is refused before anything is made" "1|1|1|0|0|{\"projects\":{}}" \
   "$(sfield "$out" exit)|$(printf '%s' "$out" | grep -c 'has not been told to trust')|$(printf '%s' "$out" | grep -c -- '--trust')|$(hcalls | wc -l | tr -d ' ')|$(find "$WORK/benchstate/prompts" -type f 2>/dev/null | wc -l | tr -d ' ')|$(cat "$BTRUST")"
+check "a refused launch tells the session to say it to the operator, and to stand in for it with nothing" "1|1" \
+  "$(printf '%s' "$out" | grep -c 'Tell the operator now, quoting the refusal')|$(printf '%s' "$out" | grep -c 'never stand in for the session it was to open')"
 compact="{\"projects\":{\"$BENCH_REAL/clone\":{\"hasTrustDialogAccepted\":true}}}"
 printf '%s' "$compact" > "$BTRUST"; rm -f "$BTRUST.orchestrator-bak"
 out=$(btrust_open; echo "exit=$?")

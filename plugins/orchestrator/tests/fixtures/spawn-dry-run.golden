@@ -282,6 +282,7 @@ mode_check=skipped
 program=/bin/sh -l <launch-file>
 exit=0
 ### agent, bad title refused
+The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word.
 ERROR: spawn: refused: a title reads "Orch: <subject>" or "Work: <subject>", the subject at most 25 characters and neither starting nor ending with a space, got 'odd' (pass --title-free for a tab named otherwise)
 exit=1
 ### agent, tier
@@ -795,6 +796,7 @@ home_window0=Orch: w
 home_tab=right of self
 exit=0
 ### resume of a session with no transcript refused
+The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word.
 ERROR: spawn: refused: no transcript for session abcdef12 under @WORK@/projects: nothing to resume, start a fresh worker from `brief.sh rotation`
 exit=1
 ### open
@@ -980,6 +982,7 @@ program=/bin/sh -l <launch-file>
 close=/dev/ttys901 expect_title=Agent: x
 exit=0
 ### rotate, auditor refused
+The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word.
 ERROR: rotate: refused: /dev/ttys950 is an auditor's tab ('Audit: tm'): an auditor is not a worker and is not rotated (pass --force to rotate it anyway)
 exit=1
 ### rotate, auditor forced
@@ -1012,6 +1015,7 @@ program=/bin/sh -l <launch-file>
 close=/dev/ttys950 expect_title=
 exit=0
 ### rotate, coordinator refused
+The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word.
 ERROR: rotate: refused: /dev/ttys951 is the coordinator's tab ('Coord: c'): the coordinator is not a worker and is not rotated (pass --force to rotate it anyway)
 exit=1
 ### rotate, successor refused
