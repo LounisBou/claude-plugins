@@ -29,7 +29,7 @@
 // - publish: an id outside the set; a steps file holding a validated point; an open feedback no
 //   steps line of the set cites; an open pull request head of the stack (the open pull requests on
 //   the set's branch and on each other, and those of the validated points) that is not an ancestor
-//   of the variant's checkout; A not an ancestor of the variant. Then `preview.sh publish --json`:
+//   of the variant's checkout; A not an ancestor of the variant, or the very commit A serves. Then `preview.sh publish --json`:
 //   a point of the steps it gives no link for, or a point it adds, is refused. Every point's screen
 //   is opened at its public address, served by the local router, at 390 px and 1280 px, after the
 //   sign-in `preview.json` describes (`login`: its path and steps, the credentials read from the
@@ -787,6 +787,8 @@ async function publish(args: Args, deps: Deps): Promise<void> {
     if (first.checkout !== variant.checkout) await git(deps, variant.checkout, ['fetch', '-q', first.checkout, 'HEAD'])
     const under = servedId(set.name, first.id)
     if (base === undefined) reasons.push(`${served} is built on ${under}: publish ${under} first`)
+    // The same commit is the same code: a checkout shared with A, still on what A serves, would publish A again as B.
+    else if (base === checkoutHead) reasons.push(`${served} would serve the code of ${under}: ${variant.checkout} stands on ${short(base)}, the commit ${under} serves; check out ${served}'s own commit there, then publish again`)
     else if (!(await contains(deps, variant.checkout, base))) reasons.push(`${under} (${short(base)}) is not an ancestor of ${served} (${short(checkoutHead)}): merge ${under} into ${served} first`)
   }
   if (reasons.length > 0) throw new Refused(reasons)
