@@ -11498,6 +11498,10 @@ check "a host session with no role name and no orchestrator named keeps its tab"
 out=$(outside '/dev/ttys800 claude' --orchestrator "geonative-api-41 [3de2bd]")
 check "a session with no role naming itself without one is refused, and iTerm2 is never asked" "1|1|none" \
   "$(printf '%s' "$out" | grep -c "this session is an orchestrator ('geonative-api-41') outside its home session")|$(printf '%s' "$out" | grep -c 'end the turn: its end moves you into your home session')|$(asked)"
+# A session the launcher opened has no rename_session (naming.ts): its refusal names none.
+out=$(ORCHESTRATOR_SPAWNED=1 outside '/dev/ttys800 claude --name Orch: rev')
+check "an orchestrator the launcher opened is refused without being sent to rename_session" "1|0|1|none" \
+  "$(printf '%s' "$out" | grep -c "$OUTREFUSED")|$(printf '%s' "$out" | grep -c 'rename_session was not called')|$(printf '%s' "$out" | grep -c 'if you ran takeover in this turn, end the turn')|$(asked)"
 # A coordinator opened by hand, with no --name, is known by its own record.
 out=$(OUT_COORD='{"name":"Coord: machine","tty":"/dev/ttys800"}' outside '/dev/ttys800 claude' --orchestrator "Orch: rev [52cb36]")
 check "a coordinator opened by hand without a name, known by its record, keeps its tab" "0|iterm" \

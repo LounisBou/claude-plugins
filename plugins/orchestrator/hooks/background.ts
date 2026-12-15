@@ -9,12 +9,14 @@
 // strings a shell runs with -c, eval runs or a shell reads on its standard input read as lines
 // themselves; the CLI goes by the basenames ORCHESTRATOR_HOST_CLI spells, as the launcher's.
 import { innerLine, readCommands, stdinLines, unwrapPath, type ShellCommand } from '../core/shell.ts'
-import type { Host, On } from './host.ts'
+import { reasonOf, type Host, type On } from './host.ts'
 import { CHILD_CWD, configDir, logLine, moduleDir } from './module-io.ts'
 import { hostBasenames, hostRecordOf } from './session-name.ts'
 
-// The nouns the guards hold.
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui'>
+// The nouns the guards hold; `env.set` is the host's, which core does not type.
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui'> & {
+  env: { set?(name: string, value: string): Promise<{ deny?: string }> }
+}
 
 // The refusal of a background launch, and the end of a background session: one line, why, and
 // what to do instead.
@@ -159,6 +161,36 @@ async function movedFromTerminal($: Held): Promise<boolean> {
   }
 }
 
+// The daemon starts a moved conversation without its terminal's TMUX and TMUX_PANE, so every reader of
+// its home (the launcher, the hooks, its shells) took it for outside it. The terminal it was moved out of
+// still shows it, and that process's host record names this job (`parkedJobId`): its two variables are
+// set again here, before any later hook reads them. A failure is logged and leaves the session as it is.
+async function takeHomeAgain($: Held): Promise<void> {
+  try {
+    if (await $.env.get('TMUX')) return
+    const job = baseName((await $.env.get('CLAUDE_JOB_DIR'))?.trim().replace(/\/+$/, '') ?? '')
+    if (job === '') return
+    const found = await $.process.run(['find', '-H', `${await configDir($)}/sessions`, '-name', '*.json',
+      '-exec', 'sh', '-c', GREP_EACH, 'sh', `"parkedJobId":"${job}"`, '{}', '+'], { timeoutMs: 10_000, cwd: CHILD_CWD })
+    for (const record of found.stdout.split('\n')) {
+      const pid = /\/(\d+)\.json$/.exec(record)?.[1]
+      if (pid === undefined) continue
+      // The environment follows the command's words: the last occurrence is the variable.
+      const words = (await $.process.run(['ps', 'eww', '-o', 'command=', '-p', pid], { timeoutMs: 5_000, cwd: CHILD_CWD })).stdout.trim().split(/\s+/)
+      const last = (name: string): string | undefined => words.findLast(word => word.startsWith(`${name}=`))?.slice(name.length + 1)
+      const tmux = last('TMUX')
+      const pane = last('TMUX_PANE')
+      if (!tmux || !pane) continue
+      const refused = (await $.env.set!('TMUX', tmux)).deny ?? (await $.env.set!('TMUX_PANE', pane)).deny
+      await logLine($, 'background', refused === undefined ? `home taken again from the terminal the conversation was moved out of: pane ${pane}` : `home not taken again: ${refused}`)
+      return
+    }
+    await logLine($, 'background', `home not taken again: no process parked on job ${job} runs in a tmux pane`)
+  } catch (err) {
+    await logLine($, 'background', `home not taken again: ${reasonOf(err)}`)
+  }
+}
+
 // How many parents the walk climbs from a shell of this session to the session's own process.
 const ANCESTORS = 6
 
@@ -205,6 +237,7 @@ export function register(on: On<Held>): void {
 export async function endIfBackground($: Held): Promise<void> {
   if (!isBackgroundSession(await $.env.get('CLAUDE_CODE_SESSION_KIND'), await $.env.get('CLAUDE_JOB_DIR'))) return
   if (await movedFromTerminal($)) {
+    await takeHomeAgain($)
     await logLine($, 'background', BACKGROUND_KEPT)
     $.ui.toast(BACKGROUND_KEPT)
     return
