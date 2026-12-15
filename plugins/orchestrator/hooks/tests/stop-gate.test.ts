@@ -2042,7 +2042,7 @@ test('the successor spawn run without error hands over, one that failed hands no
 // told the operator it was done. A refusal in its Bash output holds its turn end once, until it asks him with `ask`.
 test("a launch the launcher refused holds an orchestrator's or a coordinator's turn end once, until it asks the operator", async () => {
   const refusal = 'ERROR: spawn: no free window for an auditor'
-  const refused = { isError: true, text: 'Exit code 1', result: { stderr: `${refusal}\nTell the operator now.` } }
+  const refused = { isError: true, text: 'Exit code 1', result: { stderr: `Tell the operator now, quoting the refusal.\n${refusal}` } }
   const launch = { tool: 'Bash', tool_use_id: 't1', command: 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --title "Audit: x"' }
   const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
   const end = async (launchName: string, run: (handlers: Guards, dollar: World) => Promise<void>, round: Record<string, string> = {}) => {
