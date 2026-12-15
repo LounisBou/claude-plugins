@@ -459,6 +459,34 @@ export function isSuccessorSpawn(command: string): boolean {
   return /\biterm[-_]agent\.(?:sh|py)\b[^\n]*\bspawn\b[^\n]*(?:^|\s)--successor(?:\s|=|$)/m.test(flags)
 }
 
+// A launch the launcher refused, as the session's Bash call read it: the launcher's own `ERROR: spawn:` (or
+// `bench-open:`, `rotate:`, `takeover:`) line on the output of a call that ran it. Seen 2026-12-15: an orchestrator
+// refused its auditor did the audit by a read-only subagent and told the operator it was done.
+const LAUNCH_REFUSAL = /^ERROR: (?:spawn|bench-open|rotate|takeover):.*$/m
+const LAUNCHER = /\biterm[-_]agent\.(?:sh|py)\b/
+
+// Every string a tool's answer holds, whatever its shape.
+function textsOf(value: unknown, depth = 0): string[] {
+  if (typeof value === 'string') return [value]
+  if (depth > 4 || typeof value !== 'object' || value === null) return []
+  return Object.values(value).flatMap(inner => textsOf(inner, depth + 1))
+}
+
+/** The refusal line of a launcher call's output, or null: the call is not the launcher's, or it was not refused. */
+export function launchRefusal(command: string, out: unknown): string | null {
+  if (!LAUNCHER.test(command)) return null
+  for (const text of textsOf(out)) {
+    const line = LAUNCH_REFUSAL.exec(text)?.[0]
+    if (line !== undefined) return line.trim()
+  }
+  return null
+}
+
+/** The refusal of a turn end after a refused launch the operator was not asked about. */
+export const refusedLaunchLeft = (refusal: string): string =>
+  `The launcher refused a launch: ${refusal}\nTell the operator now with \`ask\`, quoting this refusal, then call \`declare_wait\` operator. `
+  + 'Never do the work that session was to do (an auditor\'s, a worker\'s, a review) with a subagent or your own reading without his word.'
+
 // A declared done or deferred wait, over the facts wait.ts read: the rows still open. None
 // open: the declaration is taken.
 //
