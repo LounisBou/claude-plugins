@@ -65,7 +65,7 @@
 // killed at its deadline leaves its trace; a line that cannot be written removes nothing.
 //
 // Root: ORCHESTRATOR_WORKSPACES, else ~/dev/workspaces. A checkout lives at
-// <root>/<basename of the source>/<name>.
+// <root>/<basename of the source>/<name>; a source that is itself a checkout of the root gives its project.
 //
 // Host temporary area: ORCHESTRATOR_HOST_TMP, else /private/tmp/claude-<uid>. The host keeps
 // one directory per working directory a session ran in, named after that path with every
@@ -969,6 +969,16 @@ async function topLevel(ctx: Context, cmd: string, src: string): Promise<string>
   return top
 }
 
+/**
+ * The project directory a checkout made from `src` goes under: the source's own name, or, when the
+ * source is itself a checkout of the root (`<root>/<project>/<name>`), its project, so that a pin
+ * or a clone made from a checkout sits beside it and not in a directory named after it.
+ */
+function projectOf(ctx: Context, src: string): string {
+  const real = realOf(src)
+  return underRoot(real, realOf(ctx.root)) ? basename(dirname(real)) : basename(src)
+}
+
 function makeParent(cmd: string, target: string): void {
   if (present(target)) throw new Refused(`${cmd}: already exists, delete it first: ${target}`)
   try {
@@ -1019,7 +1029,7 @@ export async function create(ctx: Context, argv: readonly string[]): Promise<voi
   } else if (!local) {
     throw unknown
   }
-  const target = `${ctx.root}/${basename(src)}/${name}`
+  const target = `${ctx.root}/${projectOf(ctx, src)}/${name}`
   makeParent('create', target)
   const fail = (text: string): never => {
     rmTree(target)
@@ -1173,7 +1183,7 @@ export async function pin(ctx: Context, argv: readonly string[]): Promise<void> 
       throw new Refused(`pin: the source does not know ${ref}; ${why}`)
     }
   }
-  const target = `${ctx.root}/${basename(src)}/${name}`
+  const target = `${ctx.root}/${projectOf(ctx, src)}/${name}`
   makeParent('pin', target)
   // A detached worktree: a reader's copy carries the code at the head and none of the
   // orchestrator's local material — its settings directory, what the source's own exclude file
