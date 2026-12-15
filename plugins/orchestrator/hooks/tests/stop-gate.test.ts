@@ -11,7 +11,7 @@ import {
   checkWakeDone, chainEntries, isSuccessorSpawn, hostTasks,
   NOTICE_TTL_MS, busyWake, parseGoalsCheck, goalsPaths, NOTHING_WAKES, type DeclaredWait,
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
-  waitLine, unansweredQuestions, questionsLeft, launchRefusal, refusedLaunchLeft,
+  waitLine, unansweredQuestions, questionsLeft, launchRefusal, refusedLaunchLeft, proseQuestionLeft,
 } from '../stop-gate.ts'
 import { gateAnnouncement, register as registerGuards } from '../guards.ts'
 import { deleteSession } from '../supervision.ts'
@@ -2071,6 +2071,33 @@ test("a launch the launcher refused holds an orchestrator's or a coordinator's t
   // Only the launcher's own refusal counts: a file that quotes it is no refusal.
   expect(launchRefusal('grep -rn "ERROR: spawn:" docs', refused)).toBeNull()
   expect(launchRefusal(launch.command, refused)).toBe(refusal)
+})
+
+// Seen 2026-12-15: an orchestrator ended its turn with « Voulez-vous autoriser ce réveil unique ? » in prose; the gate let it
+// pass (it rested on a to-do dated ahead) and only the pane flagged it. The gate now holds that turn end once.
+test("a question put to the operator in prose holds an orchestrator's, a coordinator's or an auditor's turn end once, a worker's never", async () => {
+  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  const prose = 'Le réveil est prêt.\n\nVoulez-vous autoriser ce réveil unique ?'
+  const question = 'Voulez-vous autoriser ce réveil unique ?'
+  const end = async (launchName: string, message: string, round: Record<string, string> = {}) => {
+    const { dollar } = fakeDollar({ launchName, round })
+    return (await endTurn(mounted().handlers, dollar, { ...working, last_assistant_message: message })).block
+  }
+  for (const launchName of ['Orch: belt', 'Coord: general', 'Audit: belt']) expect(await end(launchName, prose)).toBe(proseQuestionLeft([question]))
+  // A worker's answer goes to its launcher, never to the operator.
+  expect(await end('Agent: p1', prose)).toBeUndefined()
+  // No question, or a question asked with `ask` whose block the message shows or restates: nothing held.
+  expect(await end('Orch: belt', 'Le réveil est prêt.')).toBeUndefined()
+  const stored = askedHere({ ask: question })
+  expect(await end('Orch: belt', prose, { 'q-a1b2c3-1.json': stored })).toBeUndefined()
+  expect(await end('Orch: belt', 'Ma question reste ouverte : voulez-vous autoriser ce réveil unique ?', { 'q-a1b2c3-1.json': stored })).toBeUndefined()
+  // Once: the stop after the refusal passes, the next turn's end is held again.
+  const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+  const { handlers } = mounted()
+  const over = { ...working, last_assistant_message: prose }
+  expect((await endTurn(handlers, dollar, over)).block).toBe(proseQuestionLeft([question]))
+  expect((await endTurn(handlers, dollar, { ...over, stop_hook_active: true })).block).toBeUndefined()
+  expect((await endTurn(handlers, dollar, over)).block).toBe(proseQuestionLeft([question]))
 })
 
 test('the successor spawn is the launcher\'s spawn with --successor alone', () => {

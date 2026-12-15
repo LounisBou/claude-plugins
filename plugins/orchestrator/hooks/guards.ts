@@ -25,10 +25,11 @@ import { tripGate, parseMeasure, measureFilePath, newerInstalled, generationLive
 import { takeDrift } from './gauge.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import { readAsked } from './question.ts'
+import { proseQuestionsOf } from './prose.ts'
 import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
-  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, launchRefusal, refusedLaunchLeft,
+  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, launchRefusal, refusedLaunchLeft, proseQuestionLeft,
   orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft, willWake,
   type AgentWait, type BusyAgent, type HostStatus, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
@@ -646,6 +647,17 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           const below = await next(e)
           const theirs = fieldsOf(below)?.['block']
           const line = refusedLaunchLeft(refusal.line)
+          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
+        }
+      }
+      // A question put to the operator in prose, not asked with `ask`, holds the turn's end once, whatever else would let it pass.
+      if (!refired) {
+        const prose = await quietly($, () => proseQuestionsOf($, sessionId, String(e.last_assistant_message ?? '')), until, [])
+        if (prose.length > 0) {
+          refused = sessionId
+          const below = await next(e)
+          const theirs = fieldsOf(below)?.['block']
+          const line = proseQuestionLeft(prose)
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
         }
       }

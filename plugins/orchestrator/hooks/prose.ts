@@ -71,6 +71,16 @@ export function proseQuestions(answer: string, asked: readonly string[] = [], ow
 // The questions the session asked with `ask`, whatever their state: a restatement after the answer is no new one.
 const ownAsks = (entries: readonly Asked[], sessionId: string): string[] => entries.filter(entry => entry.sender.session === sessionId).map(entry => entry.ask)
 
+// Every text of the stored questions a message may rightly show: their fields and their block.
+const askedTexts = (entries: readonly Asked[]): string[] =>
+  entries.flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
+
+/** The questions the last paragraph of `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries one. */
+export async function proseQuestionsOf($: Held, sessionId: string, message: string): Promise<string[]> {
+  const entries = await readAsked($)
+  return proseQuestions(message, askedTexts(entries), ownAsks(entries, sessionId))
+}
+
 // The notices kept but those that restate a question of the session's.
 const unrestated = (prose: readonly ProseQuestion[], own: readonly string[]): ProseQuestion[] => prose.filter(one => !own.some(ask => restates(one.text, ask)))
 
@@ -82,7 +92,7 @@ async function note($: Held, answer: string, carried: readonly string[], askedBy
   const role = roleOf((await selfOf($, sessionId)).name)
   if (role === null || role === 'worker') return
   const entries = await readAsked($)
-  const asked = entries.flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
+  const asked = askedTexts(entries)
   const own = ownAsks(entries, sessionId)
   const at = new Date().toISOString()
   const found: ProseQuestion[] = [...new Set(proseQuestions([...carried, answer].join('\n'), asked, own))].map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
