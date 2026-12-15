@@ -49,7 +49,7 @@ import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeld
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
-  remoteKey, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
+  remoteKey, replicaDrawn, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
   ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
@@ -3137,11 +3137,12 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         pane.roundSeen = await roundMtime($)
         // A question asked with `ask` is drawn while its asker has a live row on this machine, as an entry is.
         // One moved to a successor by its name alone is drawn while a live record of that name hosts it.
-        // A replica of one asked on another machine, while a live remote row of its asker's name was measured there.
+        // A replica of one asked on another machine, while a live remote row of its asker's name was measured there
+        // (an auditor's or a coordinator's, whose row does not travel: one of that machine's).
         const allAsked = await readAsked($)
         const hostedAsked = await hostedSuccessors($, allAsked.map(askedAsEntry), local, store.alive, new Set(allAsked.map(entry => entry.id)))
         const localAsked = allAsked.filter(entry => entry.origin !== undefined
-          ? merged[remoteKey(entry.sender.name)]?.machine === entry.origin.machine
+          ? replicaDrawn(entry.sender, entry.origin.machine, merged)
           : sessionKey(entry.sender.session) in local || hostedAsked.has(entry.id))
         asked = askedGroups(localAsked).flat()
         pending = asked.length
@@ -5024,13 +5025,15 @@ async function showTurnEnd($: Host<'env' | 'fs' | 'plugin' | 'process' | 'sessio
   }
 }
 
-// Writes the state of another session's window: its address is its session row's, the server the caller's
-// (a home session's processes share one). A session with no window, or no server here, is left as it is.
+// Writes the state of another session's window, on the server that session runs in: its row's pane
+// address (`tmux:<socket path>:<pane id>`, chainOwner). Each orchestration has a home server of its own and pane
+// ids repeat between servers, so the caller's server is never used. A session with no window is left as it is.
 export async function setSessionWindow($: Host<'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, state: TabState): Promise<void> {
-  const tab = await tabOf($).catch(() => null)
-  const address = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.tmux
-  if (!tab || !address) return
-  await $.process.run(stateArgv(tab.bin, { socket: tab.target.socket, pane: address }, state), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => undefined)
+  const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
+  const pane = /^tmux:(.+):(%\d+)$/.exec(row?.chain_owner ?? '')
+  if (!row?.tmux || !pane) return
+  const bin = (await $.env.get('ORCHESTRATOR_TMUX')) || 'tmux'
+  await $.process.run(stateArgv(bin, { socket: pane[1]!, pane: pane[2]! }, state), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => undefined)
 }
 
 // A measure: the gate's side remembered for the turn's end, and shown at once on a window at rest.

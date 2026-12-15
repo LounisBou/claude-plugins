@@ -274,6 +274,15 @@ export function withRemoteWorkers(rows: Record<string, SessionRow>, remote: read
   return out
 }
 
+// Whether the replica of a question asked on another machine is drawn: while a live remote row of its
+// asker's name was measured there, and, for an asker no row travels for (only an orchestrator's does:
+// an auditor, a coordinator), while a live row of that machine was.
+export function replicaDrawn(asker: { name: string; role: string }, machine: string, rows: Readonly<Record<string, SessionRow | undefined>>): boolean {
+  const own = rows[remoteKey(asker.name)]
+  if (own !== undefined || asker.role === 'orchestrator') return own?.machine === machine
+  return Object.values(rows).some(row => row?.role === 'orchestrator' && row.machine === machine)
+}
+
 // A machine label as the pane shows it: the host name's own letters, cut, never empty.
 export function machineLabel(raw: string): string {
   const label = (raw.trim().split('.')[0] ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, MACHINE_CAP)

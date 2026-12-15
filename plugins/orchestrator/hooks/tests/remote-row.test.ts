@@ -8,7 +8,7 @@ import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
   ROW_MARKER, ROW_REFRESH_MS, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
-  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, withRemoteWorkers, type RemoteWorker, type RemoteRow,
+  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, withRemoteWorkers, replicaDrawn, type RemoteWorker, type RemoteRow,
 } from '../remote-row.ts'
 import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
@@ -886,4 +886,14 @@ test('the workers file never passes 16 KiB: the sender drops the last workers, a
   expect(JSON.stringify(over).length).toBeGreaterThan(16 * 1024)
   expect(parseLeftWorkers(over)).toBeNull()
   expect(parseLeftWorkers({ ...over, workers: all.slice(0, 2) })).not.toBeNull()
+})
+
+// Only an orchestrator's row travels: an auditor's question asked on another machine is drawn while
+// that machine is heard from, an orchestrator's while its own row is.
+test('a replica is drawn while its asker\'s row lives there, or, for an auditor, while a row of its machine does', () => {
+  const rows = withRemote({}, [remote()], Date.now(), REMOTE_STALE_AFTER_MS)
+  expect(replicaDrawn({ name: 'Audit: far', role: 'auditor' }, 'bench-mac', rows)).toBe(true)
+  expect(replicaDrawn({ name: 'Audit: far', role: 'auditor' }, 'other-mac', rows)).toBe(false)
+  expect(replicaDrawn({ name: 'Orch: far', role: 'orchestrator' }, 'bench-mac', rows)).toBe(true)
+  expect(replicaDrawn({ name: 'Orch: gone', role: 'orchestrator' }, 'bench-mac', rows)).toBe(false)
 })
