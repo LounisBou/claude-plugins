@@ -14325,6 +14325,8 @@ printf '{"projects":{}}' > "$BTRUST"
 out=$(btrust_open; echo "exit=$?")
 check "a directory the host has not been told to trust is refused before anything is made" "1|1|1|0|0|{\"projects\":{}}" \
   "$(sfield "$out" exit)|$(printf '%s' "$out" | grep -c 'has not been told to trust')|$(printf '%s' "$out" | grep -c -- '--trust')|$(hcalls | wc -l | tr -d ' ')|$(find "$WORK/benchstate/prompts" -type f 2>/dev/null | wc -l | tr -d ' ')|$(cat "$BTRUST")"
+check "a refused launch tells the session to say it to the operator, and to stand in for it with nothing" "1|1" \
+  "$(printf '%s' "$out" | grep -c 'Tell the operator now, quoting this refusal')|$(printf '%s' "$out" | grep -c 'never stand in for the session it was to open')"
 compact="{\"projects\":{\"$BENCH_REAL/clone\":{\"hasTrustDialogAccepted\":true}}}"
 printf '%s' "$compact" > "$BTRUST"; rm -f "$BTRUST.orchestrator-bak"
 out=$(btrust_open; echo "exit=$?")
