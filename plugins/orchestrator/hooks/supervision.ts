@@ -45,7 +45,7 @@ import {
 import { armInboxDue, closedWithOwnAnswer, resendReplies } from './remote-asked.ts'
 import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
-import { answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
+import { SESSION_ENDED, answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, reopenAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
@@ -872,7 +872,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
       const successor = removed.get(sessionKey(sessionId)) ?? null
       const settled = successor
         ? await moveToSuccessor($, sessionId, successor)
-        : await withdrawStale($, sessionId, null, "the sender's session ended")
+        : await withdrawStale($, sessionId, null, SESSION_ENDED)
       await tellSettled($, settled, Date.now() + RELAY_BOUND_MS)
     }
   } catch (err) {
@@ -1988,7 +1988,7 @@ export function settledText(entry: RoundEntry, answer: RoundAnswer): string {
     : answer.by === 'pane' ? ['in the pane', `answered at ${answer.at}`]
     : answer.by === 'tab' || reason === TAB_ANSWER ? [`in ${entry.from}'s tab`, answer.typed ? `answered there: "${answer.typed.replace(/\s*\n\s*/g, ' ')}"` : 'answered there']
     : reason.startsWith('superseded by ') ? ['superseded', `by ${reason.slice('superseded by '.length)}, present that one`]
-    : reason === "the sender's session ended" ? ['', 'session ended']
+    : reason === SESSION_ENDED ? ['', 'session ended']
     : ['', reason.replace(/\s*\n\s*/g, ' ').trim() || 'withdrawn by its sender']
   return `[module] Settled${where ? ` ${where}` : ''}: ${entry.from}'s question since ${entry.since} (entry ${entry.id}) — ${how}. `
     + 'Already closed: drop it, never ask or relay it again, present the next.'
@@ -2270,7 +2270,7 @@ async function closeUnhosted($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   if (orphans.length === 0) return
   try {
     const ids = new Set(orphans.map(entry => entry.id))
-    const why = "the sender's session ended"
+    const why = SESSION_ENDED
     const settled = await withdrawStale($, '', null, why, entry => !ids.has(entry.id))
     const gone = await withdrawAskedIds($, orphans.filter(entry => asked.has(entry.id)).map(entry => entry.id), why)
     await tellSettled($, [...settled, ...await shownAsked($, gone, why)], Date.now() + RELAY_BOUND_MS)
@@ -2559,6 +2559,13 @@ export function registerPaneTool(on: On<Held>): void {
 // nothing is written, and a failure is logged and never fails the start.
 export function registerStartState(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
+    // A resume of the same id: the end of the process it replaces withdrew the questions it had open.
+    try {
+      const reopened = await withDeadline(reopenAsked($, await $.session.id()), RELAY_BOUND_MS)
+      if (isDegradedPass(reopened)) await logLine($, 'supervision', `reopen: did not finish within ${RELAY_BOUND_MS} ms`)
+    } catch (err) {
+      await logLine($, 'supervision', `reopen: ${messageOf(err)}`)
+    }
     try {
       const shown = await withDeadline(showStartState($), RELAY_BOUND_MS)
       if (isDegradedPass(shown)) await logLine($, 'supervision', `tab-state: did not finish within ${RELAY_BOUND_MS} ms`)
@@ -2720,9 +2727,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ? moveToSuccessor($, sessionId, successor)
         : named
         ? moveToSuccessor($, sessionId, named, true)
-        : withdrawStale($, sessionId, null, "the sender's session ended").then(async settled => {
-          const asked = await withdrawAsked($, sessionId, "the sender's session ended")
-          return [...settled, ...await shownAsked($, asked, "the sender's session ended")]
+        : withdrawStale($, sessionId, null, SESSION_ENDED).then(async settled => {
+          const asked = await withdrawAsked($, sessionId, SESSION_ENDED)
+          return [...settled, ...await shownAsked($, asked, SESSION_ENDED)]
         }), bound)
       if (isDegradedPass(done)) await logLine($, 'supervision', `round: did not finish within ${bound} ms`)
       else await tellSettled($, done, until)
