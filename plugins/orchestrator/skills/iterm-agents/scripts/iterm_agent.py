@@ -7287,6 +7287,11 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     if routed is not None or not same_plan(caller_config, config):
         refuse_unpassed_account(config, args.mode)
     model, effort, pair_source = pair_of_launch(args, auditor_successor, pair_from)
+    owner_moved = move_session_owner(args.resume, config, write=not DRY_RUN) if args.resume else None
+    if owner_moved and not DRY_RUN:
+        print("spawn: session %s belonged to the account of plan %s: its owner record is moved to the "
+              "account it resumes on, so the host asks no question and the session keeps its id and "
+              "its name" % (args.resume, owner_moved), file=sys.stderr)
     if anchor == "self" and defaulted and not own and not DRY_RUN:
         # The default must not turn a spawn that worked into a refusal: a caller with no
         # readable tty (a plain shell) gets the old placement, and is told why. An explicit
@@ -7385,6 +7390,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         print("anchor=%s" % ("self" if anchor == own else anchor))
         print("side=%s" % side)
         print("trust=%s" % trust_state)
+        if owner_moved:
+            print("session_owner=moved from plan %s" % owner_moved)
         print("successor=%s" % ("yes" if args.successor else "no"))
         print("auditor=%s" % ("yes" if args.auditor else "no"))
         print("coordinator_successor=%s" % ("yes" if args.coordinator_successor else "no"))
@@ -10260,6 +10267,72 @@ def plan_of_organization(organization):
         if organization_of_config(config_of_plan(plan)) == organization:
             return plan
     return None
+
+
+def account_of_config(config):
+    """`(accountUuid, organizationUuid)` of the account of configuration directory `config` ("" is
+    plan 1's, the home's), read in its `.claude.json`, or None."""
+    try:
+        with open(os.path.join(config or os.path.expanduser("~"), ".claude.json")) as fh:
+            account = json.load(fh)["oauthAccount"]
+        pair = (account["accountUuid"], account["organizationUuid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return pair if all(isinstance(part, str) and part for part in pair) else None
+
+
+def owner_of_transcript(path):
+    """The last `session-owner` record a transcript holds (the account the host last wrote it for),
+    or None."""
+    found = None
+    try:
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                if '"session-owner"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("type") == "session-owner":
+                    found = entry
+    except OSError:
+        return None
+    return found
+
+
+def move_session_owner(session_id, config, write=True):
+    """Hand a session of the operator's other plan to the account of `config`, which resumes it:
+    the host stops a resume on a session another account started at a dialog (« This session
+    belongs to another account ») that nobody answers, and its « Copy to … and continue » makes a
+    new session, named after its first prompt, which loses `--name` and the session's id (measured
+    2026-12-15: the copy of a role's session came back as « <first prompt> (Branch) »). The record
+    the host writes itself at every start is written ahead, once: the resume then runs in the
+    same session under its own name. Only between the two plans' accounts, whose operator is the
+    same one; a session of any other account keeps the host's dialog. Returns the plan the session
+    belonged to when it moved, else None."""
+    path = transcript_of_session(session_id, any_plan=True)
+    owner = owner_of_transcript(path) if path else None
+    target = account_of_config(config)
+    if not owner or not target or owner.get("via") != "login" or owner.get("accountUuid") == target[0]:
+        return None
+    plan = next((p for p in ("1", "2")
+                 if (account_of_config(config_of_plan(p)) or ("",))[0] == owner.get("accountUuid")), None)
+    if plan is None:
+        return None
+    if write:
+        record = {"type": "session-owner", "accountUuid": target[0], "organizationUuid": target[1],
+                  "via": "login", "sessionId": session_id}
+        with open(path, "rb+") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            if size:
+                fh.seek(size - 1)
+                lead = b"" if fh.read(1) == b"\n" else b"\n"
+            else:
+                lead = b""
+            fh.seek(0, os.SEEK_END)
+            fh.write(lead + json.dumps(record).encode() + b"\n")
+    return plan
 
 
 def settle_resume_plan(session_id, explicit):
