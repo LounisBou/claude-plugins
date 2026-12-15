@@ -5,6 +5,7 @@
 import { expect, test } from 'claude-code/testing'
 import { homeArgv, stateArgv, windowOf, panesArgv, panesOf, pullRequestsRead, stateAfterPr, stateAfterTurn, stateAfterMeasure, targetOf } from '../tab-state.ts'
 import { register } from '../register.ts'
+import { setSessionWindow } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
 import type { Events, Host, Noun } from '../../core/host.ts'
@@ -474,4 +475,17 @@ test('a measure past the gate with the memory empty, as after a reload, keeps as
   fx.files.set(`${STATE}/round/q-s-one-1.json`, askedFile('s-one', 'open'))
   await drive(chains, 'session.measure', fx.dollar, measured)
   expect(fx.states()).toEqual(['asks'])
+})
+
+// Each orchestration has its own home server, every one with a session named `home`, and pane ids
+// repeat from one server to the next: the session that settles another's question writes that
+// window on the asker's own server, the one its row's pane address names, never on its own.
+test('another session\'s window is written on the server it runs in, not on the writer\'s', async () => {
+  const fx = fake({ pane: '%38' })
+  const asker = '/private/tmp/tmux-501/orch-asker'
+  fx.files.set(`${STATE}/store/sessions/s-asker`, JSON.stringify({
+    role: 'orchestrator', name: 'Orch: belt', updated_at: '2026-12-15T13:35:00.000Z', tmux: 'home:@38.%38', chain_owner: `tmux:${asker}:%38`,
+  }) + '\n')
+  await setSessionWindow(fx.dollar, 's-asker', 'idle')
+  expect(fx.calls.filter(c => c[3] === 'set-option')).toEqual([['tmux', '-S', asker, 'set-option', '-w', '-t', '%38', '@state', 'idle']])
 })

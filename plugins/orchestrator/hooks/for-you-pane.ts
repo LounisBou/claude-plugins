@@ -17,7 +17,7 @@ import { prFilePath } from '../core/pr-file.ts'
 import { when } from './op-question-pane.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
-import { REMOTE_STALE_AFTER_MS, remoteKey, withRemote, withRemoteWorkers } from './remote-row.ts'
+import { REMOTE_STALE_AFTER_MS, replicaDrawn, withRemote, withRemoteWorkers } from './remote-row.ts'
 import { openTodos, todoItems, TODO_CONTRACT } from './todo-format.ts'
 import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { prKey, WAITS_HEAD } from '../core/pr-ledger.ts'
@@ -128,7 +128,7 @@ export async function readWaiting($: Held): Promise<ForYou> {
     const ids = new Set(moved.map(asked => asked.id))
     const hosted = moved.length === 0 ? new Set<string>() : (await hostsOf($, moved.map(askedAsEntry), undefined, ids)).hosted
     const there = open.filter(asked => asked.origin !== undefined
-      ? rows[remoteKey(asked.sender.name)]?.machine === asked.origin.machine
+      ? replicaDrawn(asked.sender, asked.origin.machine, rows)
       : sessionKey(asked.sender.session) in local || hosted.has(asked.id))
     for (const asked of askedGroups(there).flat()) {
       entries.push({ kind: 'question', what: asked.subject, blocks: asked.blocks, since: asked.at, tab: asked.sender.name, machine: asked.origin?.machine ?? null, answerable: true })
