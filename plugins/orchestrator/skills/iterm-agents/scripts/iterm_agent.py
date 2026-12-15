@@ -2336,9 +2336,10 @@ def watch_link(of, own, successor):
     return {"audited": re.sub(r" \[[0-9A-Za-z]+\]\Z", "", current_name(name.strip()))}
 
 
-def stopped_before(auditor, audited):
-    """The operator's stop of the watch `auditor` held on `audited`, as the newest record of the
-    two says it: a session resumed, on whatever tty, keeps it. None when it was never stopped."""
+def watch_before(auditor, audited=None):
+    """The newest earlier watch record of the auditor `auditor` (on `audited`, when named), on
+    whatever tty: a session resumed keeps its watch, and the operator's stop of it. None when
+    there is none."""
     newest = None
     try:
         names = os.listdir(AUDITORS_DIR)
@@ -2354,23 +2355,28 @@ def stopped_before(auditor, audited):
             written = os.path.getmtime(path)
         except (OSError, ValueError):
             continue
-        if isinstance(record, dict) and record.get("auditor") == auditor \
-                and record.get("audited") == audited and (newest is None or written > newest[0]):
-            newest = (written, record.get("stopped"))
-    return newest[1] if newest and isinstance(newest[1], str) and newest[1] else None
+        if isinstance(record, dict) and record.get("auditor") == auditor and record.get("audited") \
+                and (audited is None or record.get("audited") == audited) \
+                and (newest is None or written > newest[0]):
+            newest = (written, record)
+    return newest[1] if newest else None
 
 
 def remember_watch(tty, of, own, successor, auditor="", resumed=False):
     """Write the watch of the auditor just made on `tty`, under its name `auditor`. Every auditor
     spawn writes it, an empty one too, so a recycled tty never keeps an earlier audit's; a session
-    resumed keeps the stop he gave it. Nothing here ends the launch."""
+    resumed keeps what it watched and the stop he gave it, even when its orchestrator's name is
+    not read yet. Nothing here ends the launch."""
     try:
         link = watch_link(of, own, successor)
-        if link.get("audited") and not successor and auditor:
-            link["auditor"] = auditor
-            stopped = stopped_before(auditor, link["audited"]) if resumed else None
-            if stopped:
-                link["stopped"] = stopped
+        if not successor and auditor:
+            earlier = watch_before(auditor, link.get("audited")) if resumed else None
+            if earlier and not link.get("audited"):
+                link = {"audited": earlier["audited"]}
+            if link.get("audited"):
+                link["auditor"] = auditor
+                if earlier and isinstance(earlier.get("stopped"), str) and earlier["stopped"]:
+                    link["stopped"] = earlier["stopped"]
         write_json(watch_record_path(tty), {"tty": tty, **link})
     except Exception as exc:
         print("spawn: the watch of the auditor on %s could not be recorded: %s"
