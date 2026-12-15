@@ -135,8 +135,16 @@ const GREP_EACH = 'p=$1; shift; for f in "$@"; do grep -qF -- "$p" "$f" && print
 // A session found moved is marked by its id under the module's directory: the host starts it again on a
 // resume and after each compaction, maybe hours after the move, when its source transcript is past the
 // search's two hours; the mark keeps it kept for good.
-async function keptMark($: Held, id: string): Promise<string> {
+async function keptMark($: Host<'env' | 'fs'>, id: string): Promise<string> {
   return `${await moduleDir($)}/background-kept-${id}`
+}
+
+/** The session this one continues, by the transcript its mark names; null where no move was marked. */
+export async function movedFrom($: Host<'env' | 'fs' | 'session'>): Promise<string | null> {
+  const id = await $.session.id()
+  if (!id) return null
+  const mark = String(await $.fs.read(await keptMark($, id)).catch(() => ''))
+  return /([^/]+)\.jsonl\s*$/.exec(mark)?.[1] ?? null
 }
 
 async function movedFromTerminal($: Held): Promise<boolean> {
