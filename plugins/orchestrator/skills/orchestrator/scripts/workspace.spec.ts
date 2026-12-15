@@ -650,6 +650,18 @@ test('create: a copy that fails removes the checkout and names the step', async 
   assert.ok(!existsSync(join(dir, 'root', 'few', 'locked')))
 })
 
+test('create and pin: made from a checkout of the root, they land beside it under its project, not under its name', async () => {
+  const src = pushed('proj')
+  const w = world()
+  const c = await ws(w, 'create', src, 'work')
+  const clone = join(dir, 'root', 'proj', 'work')
+  assert.deepEqual([c.code, c.out], [0, `${clone}\n`], c.err)
+  const p = await ws(w, 'pin', clone, 'round-1', 'main')
+  assert.deepEqual([p.code, p.out], [0, `${join(dir, 'root', 'proj', 'round-1')}\n`], p.err)
+  const d = await ws(w, 'create', clone, 'second')
+  assert.deepEqual([d.code, d.out], [0, `${join(dir, 'root', 'proj', 'second')}\n`], d.err)
+})
+
 test('pin: a detached worktree with the global excludes only, its pull request recorded; delete makes the source forget it', async () => {
   const src = pushed('proj')
   writeFileSync(join(src, 'LOCAL.md'), 'local')
@@ -1446,7 +1458,7 @@ test('a clone with a pin open on it is kept by delete and by the sweep, whoever 
   const root = join(dir, 'root')
   const c = await clone(w, src, 'c', 'feat/c')
   assert.equal((await bare(w, 'pin', c, 'p', 'feat/c')).code, 0)
-  const p = join(root, 'c', 'p')
+  const p = join(root, 'aproj', 'p')
   assert.equal((await bare(w, 'delete', c)).err, `workspace: delete: a pin is open on it: ${p} (pass --discard to remove it anyway): ${c}\n`)
   assert.ok(existsSync(c) && existsSync(p))
   // Its owners gone, an agent still working in the pin: the pin stays, so does the clone, and the clone says why.
@@ -1479,7 +1491,7 @@ test('a pin whose clone is gone is ended whoever owns it: directory removed, lin
   registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
   const root = join(dir, 'root')
   const c = await clone(w, src, 'c', 'feat/c')
-  const [p, q, r, h] = ['p', 'q', 'r', 'h'].map(n => join(root, 'c', n)) as [string, string, string, string]
+  const [p, q, r, h] = ['p', 'q', 'r', 'h'].map(n => join(root, 'proj', n)) as [string, string, string, string]
   for (const n of ['p', 'q', 'r', 'h']) assert.equal((await bare(w, 'pin', c, n, 'feat/c')).code, 0)
   // What the sweep once did to a clone with pins open on it (and what a hand does still with --discard).
   assert.equal((await bare(w, 'delete', c, '--discard')).code, 0)
@@ -1488,7 +1500,7 @@ test('a pin whose clone is gone is ended whoever owns it: directory removed, lin
   w.clock += 2 * HOUR
   registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }, { pid: 52, name: 'Agent: reader', cwd: q }], new Set([41, 52]))
   w.cwds = lsofOf(r)
-  const files = (): string => readdirSync(join(root, 'c')).sort().join()
+  const files = (): string => readdirSync(join(root, 'proj')).sort().join()
   const dry = await bare(w, 'sweep', '--dry-run')
   assert.deepEqual(dry.out.split('\n').filter(l => l !== '' && !l.startsWith('would delete ' + join(dir, 'host')) && !l.endsWith(': empty')), [
     `would delete ${h}: its clone is gone`,
@@ -1534,8 +1546,8 @@ test('a pin is taken as orphan only once its clone is shown removed by workspace
   assert.equal((await bare(w, 'pin', src, 'c', 'main')).code, 0)
   const unknown = join(root, 'proj', 'c')
   writeFileSync(join(unknown, '.git'), `gitdir: ${join(dir, 'unmounted', 'clone', '.git', 'worktrees', 'c')}\n`)
-  const a = join(root, 'moved', 'a')
-  const b = join(root, 'gone', 'b')
+  const a = join(root, 'proj', 'a')
+  const b = join(root, 'proj', 'b')
   w.cwds = lsofOf('/elsewhere')
   // Within its first hour a pin is left alone, whatever it is.
   const first = await bare(w, 'sweep')
@@ -1558,7 +1570,7 @@ test('a pin is taken as orphan only once its clone is shown removed by workspace
   assert.equal((await bare(w, 'pin', reborn, 'd', 'feat/reborn')).code, 0)
   assert.equal((await bare(w, 'delete', reborn, '--discard')).code, 0)
   mkdirSync(reborn)
-  const d = join(root, 'reborn', 'd')
+  const d = join(root, 'proj', 'd')
   const again = (await bare(w, 'sweep')).out.split('\n')
   assert.ok(again.some(l => l.startsWith(`kept ${d}: its source worktree entry is gone, but its clone ${reborn} is still there or out of reach`)), again.join('\n'))
   assert.ok(existsSync(d))
@@ -2434,10 +2446,10 @@ test('sweep: given a workspaces root alone, no trial sandbox is taken; the area 
 })
 
 test('sweep: a pin whose clone is gone waits its 48 h too under a settings source', async () => {
-  const src = pushed('proj')
+  const src = pushed('.claude')
   const w = world({ CLAUDE_CODE_SESSION_ID: 's41' })
   registry(w, [{ pid: 41, name: 'Orch: Maker', cwd: src }], new Set([41]))
-  const source = await clone(w, src, '.claude', 'feat/settings')
+  const source = await clone(w, src, 'source', 'feat/settings')
   assert.equal((await bare(w, 'pin', source, 'p', 'feat/settings')).code, 0)
   assert.equal((await bare(w, 'delete', source, '--discard')).code, 0)
   const pin = join(dir, 'root', '.claude', 'p')
