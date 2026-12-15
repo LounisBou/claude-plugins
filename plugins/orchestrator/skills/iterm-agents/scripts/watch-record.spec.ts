@@ -97,6 +97,17 @@ describe('the watch an auditor\'s spawn records', () => {
     assert.deepEqual(spawnAuditor('window', resumed, woken, others)(HOST), { tty: HOST, audited: 'Orch: belt', auditor: 'Audit: tm' })
   })
 
+  it('keeps whom a resumed auditor audited, its name and the operator\'s stop, when its orchestrator\'s name is not read yet', () => {
+    // After a restart the orchestrator --of names is not up, or not named yet: no orchestrator is read on its tty.
+    const resumed = [...AUDITOR, '--of', '/dev/ttys555', '--resume', 's-aud']
+    const coordinator = [orchestrator(CALLER, 'Coord: general')]
+    const stop = '2026-12-01T09:00:00.000Z'
+    const earlier = { ttys930: { tty: '/dev/ttys930', audited: 'Orch: belt', auditor: 'Audit: tm', stopped: stop }, ttys931: { tty: '/dev/ttys931', audited: 'Orch: hull', auditor: 'Audit: other' } }
+    assert.deepEqual(spawnAuditor('window', resumed, coordinator, earlier)(HOST), { tty: HOST, audited: 'Orch: belt', auditor: 'Audit: tm', stopped: stop })
+    // A fresh audit of the same name, with no orchestrator to read, watches nothing.
+    assert.deepEqual(spawnAuditor('window', AUDITOR, [orchestrator(CALLER, 'Agent: belt-p3')], earlier)(HOST), { tty: HOST })
+  })
+
   it('goes to an auditor\'s successor from its predecessor\'s record, the operator\'s stop with it', () => {
     const successor = ['--successor', '--trust']
     const watching = spawnAuditor('home', successor, [orchestrator(CALLER, 'Audit: tm')], { ttys900: { tty: CALLER, audited: 'Orch: belt' } })
