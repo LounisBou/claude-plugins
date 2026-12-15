@@ -359,6 +359,47 @@ export async function withdrawAskedIds($: Host<'clock' | 'env' | 'fs' | 'plugin'
   return ids.length === 0 ? [] : withdrawWhere($, entry => entry.sender.session === '' && ids.includes(entry.id), why, now)
 }
 
+/** The words a session's end writes as the answer of the questions it withdraws. */
+export const SESSION_ENDED = "the sender's session ended"
+
+/**
+ * Its session resumed under the same id: the questions its end withdrew (SESSION_ENDED, by its own
+ * sender, so nobody answered since) are open again, their asker's window shows the ✋ again. The end
+ * of the process a resume replaces runs before the new one starts and cannot know one follows. One
+ * asked again meanwhile (an open question of the same key) is not doubled, its withdrawn twin left
+ * as it is. Answers the objects reopened.
+ */
+export async function reopenAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, session: string): Promise<Asked[]> {
+  if (session === '') return []
+  const all = await readAsked($)
+  const open = new Set(all.filter(entry => entry.status === 'open' && entry.sender.session === session).map(entry => askedKey(entry)))
+  const dir = `${await dataDir($)}/${ROUND_DIR}`
+  const reopened: Asked[] = []
+  for (const entry of all) {
+    if (entry.status !== 'withdrawn' || entry.origin !== undefined || entry.sender.session !== session || entry.answer?.by !== 'sender' || entry.answer.text !== SESSION_ENDED) continue
+    const key = askedKey(entry)
+    if (open.has(key)) continue
+    try {
+      await updateOver(storeIo($), `${dir}/${entry.id}.json`, current => {
+        const fresh = current === undefined ? null : parseAsked(current)
+        if (fresh === null || fresh.status !== 'withdrawn' || fresh.answer?.by !== 'sender' || fresh.answer.text !== SESSION_ENDED || fresh.sender.session !== session) return undefined
+        const next: Asked = { ...fresh, status: 'open', answer: null, seq: fresh.seq + 1 }
+        reopened.push(next)
+        return `${JSON.stringify(next)}\n`
+      })
+      open.add(key)
+    } catch (err) {
+      await logLine($, 'question', `${entry.id} not reopened: ${messageOf(err)}`)
+    }
+  }
+  for (const entry of reopened) {
+    await logLine($, 'question', `${entry.id} reopened: its session resumed`)
+    await awaitAnswer($, entry)
+  }
+  if (reopened.length > 0) await setSessionWindow($, session, 'asks')
+  return reopened
+}
+
 async function withdrawWhere($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, takes: (entry: Asked) => boolean, why: string, now: Date): Promise<Asked[]> {
   const at = now.toISOString()
   const withdrawn: Asked[] = []

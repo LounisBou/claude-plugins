@@ -721,6 +721,40 @@ for (const [label, end, why] of [
   })
 }
 
+// The end of the process a resume replaces runs before the new one starts, and cannot know one follows
+// (the audit of 2026-12-15: a question withdrawn two seconds before its session was resumed): the start of
+// the same id opens again what that end withdrew, and only that.
+test('a session resumed under the same id has the questions its end withdrew open again, and only those', async () => {
+  const chains = mounted()
+  const fx = fake()
+  const { theirs, done, read } = withAsked(fx)
+  const again = askedObject('q-again', 's-one', { subject: 'rebase', ask: 'Rebase first?' })
+  fx.files.set(`${ROUND}/${again.id}.json`, JSON.stringify(again) + '\n')
+  await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+  expect([read('q-mine').status, read('q-again').status]).toEqual(['withdrawn', 'withdrawn'])
+  // One of them asked anew meanwhile: its twin is not doubled.
+  const twin = askedObject('q-twin', 's-one', { subject: 'rebase', ask: 'Rebase first?' })
+  fx.files.set(`${ROUND}/${twin.id}.json`, JSON.stringify(twin) + '\n')
+  await drive(chains, 'session.start', fx.dollar, { cwd: '/w' })
+  expect([read('q-mine').status, read('q-mine').answer, read('q-mine').seq]).toEqual(['open', null, 3])
+  expect(read('q-again').status).toBe('withdrawn')
+  expect(read('q-twin').status).toBe('open')
+  expect(read('q-theirs')).toEqual(theirs)
+  expect(read('q-done')).toEqual(done)
+})
+
+test('a question answered or withdrawn by another hand is not reopened by a start of its session', async () => {
+  const chains = mounted()
+  const fx = fake()
+  for (const [id, over] of [
+    ['q-pane', { status: 'answered', answer: { text: 'A', by: 'pane', at: 'T', settler: 'Coord: ops' } }],
+    ['q-handed', { status: 'withdrawn', answer: { text: 'its sender handed over: the successor works on', by: 'sender', at: 'T', settler: 'Orch: belt' } }],
+  ] as const) fx.files.set(`${ROUND}/${id}.json`, JSON.stringify(askedObject(id, 's-one', over)) + '\n')
+  const before = [...fx.files.entries()].filter(([path]) => path.startsWith(ROUND))
+  await drive(chains, 'session.start', fx.dollar, { cwd: '/w' })
+  expect([...fx.files.entries()].filter(([path]) => path.startsWith(ROUND))).toEqual(before)
+})
+
 // The operator's report of 2026-12-02: an auditor's question withdrawn « the sender's session ended »
 // at its succession (no « takeover confirmed » is learnt but an orchestrator's) and at a pause: both
 // leave a session of the same name, which takes the question over. Ended for good, it still withdraws.
