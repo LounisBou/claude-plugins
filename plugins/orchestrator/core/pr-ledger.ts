@@ -521,6 +521,9 @@ const SAID_MERGED = /[A-Za-z0-9._-]+#\d+ merged\b|\bmerged (?:[A-Za-z0-9._-]+\/)
 /** The classes of a row whose work is a reading planned at an instant: a measure, an investigation, a proof. */
 const READING_CLASSES: ReadonlySet<unknown> = new Set(['measure', 'investigation', 'proof'])
 
+/** A row whose class is a reading planned at an instant (measure, investigation, proof), not work to launch. */
+export const isReadingClass = (klass: unknown): boolean => READING_CLASSES.has(klass)
+
 /**
  * Whether the date of an open row's `until` blocker, still to come, holds it. A row nobody launched (no agent,
  * not put off by the operator), of whatever class, is held by no date, unless its note or verdict says its fix

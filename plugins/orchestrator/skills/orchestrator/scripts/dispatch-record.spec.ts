@@ -244,14 +244,14 @@ test('blocker and note: set at open or later on an open row, checked against the
   assert.equal(await cli(['note', r, '2', 'x']), '1||ERROR: note: row 2 is not open\n')
 })
 
-test('a defect row with no agent takes no measure blocker and no date, at open or later; with an agent or an artifact it is taken', async () => {
+test('a row with no agent takes no measure blocker and no date, whatever its class but a planned reading, at open or later; with an agent or an artifact it is taken', async () => {
   await withGoals()
   const r = rec()
   const refusal = /a defect row with no worker takes no `measure` blocker and no date.*got: measure p95/
-  for (const klass of ['defect', 'fix', 'bugfix']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'measure p95']), refusal, klass)
+  for (const klass of ['defect', 'fix', 'bugfix', 'module', 'feature']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'measure p95']), refusal, klass)
   // A refused open writes no row.
   assert.equal(existsSync(r), false)
-  assert.equal(await cli(['open', r, '--class', 'feature', '--tier', 'deep', '--blocker', 'measure p95']), '0|1\n|')
+  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'measure p95']), '0|1\n|')
   assert.equal(await cli(['open', r, '--class', 'defect', '--tier', 'deep', '--blocker', 'none']), '0|2\n|')
   assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'deep', '--blocker', 'row 1 closed']), '0|3\n|')
   assert.equal(await cli(['blocker', r, '1', 'measure p99']), '0||')
