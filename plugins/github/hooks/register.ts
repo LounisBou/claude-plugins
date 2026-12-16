@@ -2500,7 +2500,8 @@ function toolReady($: Mod, e: GhCall, act: Act) {
  * member meets its own ready gate first, and every gap is said at once, nothing merged if one misses; the git-flow rule
  * and a deny rule on the top's merge refuse it the same way. Then the merge of the top is asked as a merge alone is
  * (the named one is asked already), and the engine lands the stack (pr-merge --land-stack): it checks the top's head
- * holds every member's, makes the chain one of GitHub's stacks, and merges its top, which lands every member at once.
+ * holds every member's, retargets the top onto the stack's base (unless the stack is wholly one of GitHub's), merges it
+ * once, and waits for GitHub to mark the members below merged.
  *
  * `pin`: the head the caller named for their pull request, which that one is gated at.
  * `note`: what the engine said on stderr reading the stack (a branch it could not tell long-lived).

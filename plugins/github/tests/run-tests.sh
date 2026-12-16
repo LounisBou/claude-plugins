@@ -4201,7 +4201,7 @@ check "the stack is the same whichever member is named" "main 10 11 12|main 10 1
   "$(plan 10)|$(plan 11)|$(plan 12)"
 check "a pull request in no stack is no plan" "none" "$(plan 20)"
 
-# A stack lands in one merge of GitHub's, which holds one chain whose members in one of its stacks are the bottom ones:
+# A stack lands in one merge, its top's: one chain, whose members in one of GitHub's stacks are the bottom ones:
 # any other is refused whole, nothing merged; a merge alone (--stack-above) is still planned.
 stacknative 11:7
 refused=$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null)
@@ -4214,42 +4214,54 @@ stacknative 10:7 11:8
 check "members in two stacks of GitHub's are refused whole" "1" "$(ghs pr-merge 12 --stack --format raw 2>&1 >/dev/null | grep -c 'in 2 stacks of GitHub')"
 stackfix "$SF" main
 stacknative 10:7 11:7
-check "a stack whose bottom members are in a stack of GitHub's is planned, the others to add on top" "main 10 11 12" "$(plan 12)"
+check "a stack whose bottom members are in a stack of GitHub's is planned" "main 10 11 12" "$(plan 12)"
 
-# land <pr> [args] : the landing's stderr, GH_MERGE_WAIT 0 so a merge GitHub has not done is read at once.
-land() { env GH_MERGE_WAIT=0 GH_FIXTURES="$SF" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" pr-merge "$@" --land-stack --format raw 2>&1 >/dev/null; }
+# land <pr> [args] : the landing's stderr, GH_STACK_WAIT 0 so the members below are read once.
+land() { env GH_STACK_WAIT=0 GH_FIXTURES="$SF" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" pr-merge "$@" --land-stack --format raw 2>&1 >/dev/null; }
 compared() { printf '{"status":"%s","behind_by":%s}' "$3" "$4" > "$SF/GET_repos_acme_thing_compare_$1...$2.json"; }
 TOP12=$(printf '12%.0s' {1..20})
+# writes : "<retargets> <merges of the top> <merges below> <stacks made>" the landing sent.
+writes() {
+  echo "$(sent_rows "$SF" PATCH /pulls/12) $(sent_rows "$SF" PUT /pulls/12/merge) $(( $(sent_rows "$SF" PUT /pulls/10/merge) + $(sent_rows "$SF" PUT /pulls/11/merge) )) $(sent_rows "$SF" POST /stacks)"
+}
 stackfix "$SF" main
 compared "$(printf '10%.0s' {1..20})" "$TOP12" behind 1
 compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
 out=$(land 12 --sha "$TOP12")
-check "a member the top's head does not hold refuses the landing, naming it, before any stack is made" "1 0 0" \
-  "$(printf '%s' "$out" | grep -c 'does not hold #10, pushed after it') $(sent_rows "$SF" POST /stacks) $(sent_rows "$SF" PUT /merge-async)"
+check "a member the top's head does not hold refuses the landing, naming it, before any write" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c 'does not hold #10, pushed after it') $(writes)"
 compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
-printf '%s' '{"number":7}' > "$SF/POST_repos_acme_thing_stacks.json"
-printf '%s' '{"status":"pending","details":{"uuid":"u-7"}}' > "$SF/PUT_repos_acme_thing_pulls_12_merge-async.json"
+printf '%s' '{"merged":true,"sha":"abcdef0123456789abcdef0123456789abcdef01","message":"ok"}' > "$SF/PUT_repos_acme_thing_pulls_12_merge.json"
 out=$(land 12 --sha "$TOP12" --method merge)
-check "the chain is made one stack of GitHub's, bottom first, and its top merged once, at the head given" "[10, 11, 12] merge $TOP12" \
-  "$(python3 -c "
+check "the top is retargeted onto the stack's base and merged once, at the head given; nothing below merged, no stack made" "1 1 0 0 main merge $TOP12" \
+  "$(writes) $(python3 -c "
 import json
 for line in open('$SF/sent.jsonl'):
     row = json.loads(line)
-    if row['method'] == 'POST' and row['path'].endswith('/stacks'):
-        print(row['body']['pull_requests'], end=' ')
-    if row['method'] == 'PUT' and row['path'].endswith('/merge-async'):
+    if row['method'] == 'PATCH':
+        print(row['body']['base'], end=' ')
+    if row['method'] == 'PUT' and row['path'].endswith('/pulls/12/merge'):
         print(row['body']['merge_method'], row['body']['sha'])
 ")"
-check "a landing GitHub did not finish names what it merged and what it did not" "1" \
-  "$(printf '%s' "$out" | grep -c "stack 7 of GitHub's did not land whole: merged none; not merged #10, #11, #12")"
+check "members GitHub has not marked merged are named, the top's merge with them" "1" \
+  "$(printf '%s' "$out" | grep -c "top merged (abcdef0), but GitHub left #10, #11 open")"
 stackfix "$SF" main
-stacknative 10:7 11:7
+stacknative 10:7 11:7 12:7
 compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
 compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
-printf '%s' '{"number":7}' > "$SF/POST_repos_acme_thing_stacks_7_add.json"
+printf '%s' '{"merged":true,"sha":"abcdef0123456789abcdef0123456789abcdef01","message":"ok"}' > "$SF/PUT_repos_acme_thing_pulls_12_merge.json"
 land 12 >/dev/null
-check "a stack whose bottom is in a stack of GitHub's is completed on its top, no new stack made" "1 0" \
-  "$(sent_rows "$SF" POST /stacks/7/add) $(sent_rows "$SF" POST /stacks)"
+check "a stack wholly one of GitHub's is merged by its top as it is: no retarget, no stack made" "0 1 0 0" "$(writes)"
+stackfix "$SF" main
+compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
+compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
+printf '%s' '{"allow_merge_commit":false,"allow_squash_merge":true,"allow_rebase_merge":false}' > "$SF/GET_repos_acme_thing.json"
+out=$(land 12)
+check "a repository that allows no merge commit refuses the landing before any write, saying why" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c "top's squash would bring none of the members' commits") $(writes)"
+out=$(land 12 --method rebase)
+check "a rebase asked refuses the landing before any write" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c "top's rebase would bring none") $(writes)"
 
 # Without the stack named (--stack-above), the stack is the pull request and what stands on it: a pull request open
 # from the base of another (an integration one) is no part of merging into that base.

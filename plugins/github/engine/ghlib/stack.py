@@ -5,9 +5,9 @@ the repository) and the open pull requests based on its head, transitively. A lo
 (the default branch, a protected one, one under a ruleset) is no stack base: a release pull request's
 head is not.
 
-A stack lands in one merge, GitHub's own: the chain is made one of GitHub's stacks (or the one its
-bottom is in is completed with the members above it), and the asynchronous merge of its top lands
-every member at once, all or none. GitHub starts the full CI of each pull request it adds to a stack.
+A stack lands in one merge, its top's: the top is retargeted onto the stack's base and merged, and
+GitHub marks each member below merged, its head reachable from the base. A stack that is wholly one of
+GitHub's is merged by its top as it is, GitHub's asynchronous merge landing every member at once.
 """
 
 import sys
@@ -115,8 +115,8 @@ def members(owner, name, number, below=True):
 
 
 def _whole(found):
-    """Why the stack cannot land in one merge of GitHub's, or None: it must be one chain (one member per depth), and the
-    members already in one of GitHub's stacks must be its bottom ones, in one stack, which then takes the others on top."""
+    """Why the stack cannot land in one merge, or None: it must be one chain (one member per depth), and the members in
+    one of GitHub's stacks must be its bottom ones, in one stack: GitHub rewrites and retargets those itself."""
     depths = {}
     for member in found:
         depths.setdefault(member["depth"], []).append(member["pr"])
@@ -129,7 +129,7 @@ def _whole(found):
     natives = [m["native"] is not None for m in found]
     if True in natives and False in natives[: len(natives) - natives[::-1].index(True)]:
         outside = next(m for m in found if m["native"] is None)
-        return "#%s, below members of a stack of GitHub's, is in none, and GitHub adds pull requests on a stack's top only" % outside["pr"]
+        return "#%s, below members of a stack of GitHub's, is in none, and the top of a stack of GitHub's is retargeted by GitHub alone" % outside["pr"]
     return None
 
 
@@ -146,24 +146,6 @@ def plan(owner, name, number, below=True, whole=False):
             raise errors.UsageError("the stack cannot be landed whole, nothing merged: " + why)
     bottom = min(found, key=lambda m: m["depth"])
     return {"stack": {"base": bottom["base"], "members": found}}
-
-
-def make_native(owner, name, found):
-    """Make the chain one of GitHub's stacks: create it, or add the members above the bottom ones already in one.
-    Its number. GitHub starts the full CI of each pull request added."""
-    chain = sorted(found, key=lambda m: m["depth"])
-    numbers = [m["native"] for m in chain if m["native"] is not None]
-    added = [m["pr"] for m in chain if m["native"] is None]
-    if not numbers:
-        made = http.rest("POST", "/repos/%s/%s/stacks" % (owner, name), {"pull_requests": added})
-    elif added:
-        made = http.rest("POST", "/repos/%s/%s/stacks/%s/add" % (owner, name, numbers[0]), {"pull_requests": added})
-    else:
-        return numbers[0]
-    number = made.get("number") if isinstance(made, dict) else None
-    if number is None:
-        raise errors.ApiError("GitHub answered no stack number making %s a stack" % ", ".join("#%s" % pr for pr in added))
-    return number
 
 
 def late(owner, name, found, top_sha):

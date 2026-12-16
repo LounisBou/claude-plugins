@@ -1,6 +1,6 @@
 // The merge of a stack of pull requests: the plan the engine reads from the repository (engine/ghlib/stack.py) and
 // what the landing says. Pure functions only: register.ts gates every member, then the engine lands the stack in one
-// merge of GitHub's (pr-merge --land-stack).
+// merge, its top's (pr-merge --land-stack).
 
 // head and base: the branch names of the pull request.
 export type StackMember = { pr: number; depth: number; head: string; base: string }

@@ -1813,16 +1813,16 @@ test('a deny rule on the merge of the top refuses the stack before anything', as
   expect(walked(runs)).toEqual([])
 })
 
-test('a landing the engine says did not land whole is an error naming what GitHub did', async ($, on) => {
+test('a landing that leaves members open is an error naming them', async ($, on) => {
   const runs: GhRun[] = []
-  const half = 'error: the stack 7 of GitHub\'s did not land whole: merged #1; not merged #2, #3: the asynchronous merge failed'
+  const half = 'error: the stack\'s top merged (abcdef0), but GitHub left #1, #2 open: read them with pr-status'
   await stubMod(on, runs, [], stackReply(stackPlan([1, 2, 3]), (run) => run.args['land-stack'] === true ? half : undefined), undefined, stackGate)
   stubAutoMerge(on, DATA, LISTED, [], [], stackRecords)
   await startSession($)
 
   const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-merge', args: { pr: 3, method: 'squash', stack: true }, repo: 'acme/thing' })
   expect(out.isError).toBe(true)
-  expect(String(out.result)).toContain('merged #1; not merged #2, #3')
+  expect(String(out.result)).toContain('GitHub left #1, #2 open')
   expect(runs.find((r) => r.args['land-stack'] === true)?.args['method']).toBe('squash')
 })
 

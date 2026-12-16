@@ -305,14 +305,15 @@ and answers `place taken, seen at <time>: « <line> », nothing recorded: run it
 
 ### Stacks
 
-`pr-merge` with `stack: true` lands the stack the pull request is in, in one merge. Every member meets its
-ready gate first, and every gap is said at once, nothing merged if one misses. The engine then checks that
-the top's head holds every member's head (else it names the late one), makes the chain one of GitHub's stacks
-(or adds the members above to the stack its bottom ones are in), and merges the top through GitHub's
-asynchronous merge, which lands every member at once, all or none: one merge commit, no retarget, no
-merge below. GitHub starts the full CI of each pull request it adds to a stack. A stack GitHub cannot hold
-(two pull requests on one branch, members in two of its stacks, a member in none below one in a stack) is
-refused before anything. A landing GitHub did not finish names the members it merged and the others.
+`pr-merge` with `stack: true` lands the stack the pull request is in, in one merge, its top's. Every member
+meets its ready gate first, and every gap is said at once, nothing written if one misses. The engine then
+checks that the top's head holds every member's head (else it names the late one), retargets the top onto
+the stack's base and merges it once, with a merge commit; GitHub marks each member below merged,
+its head reachable from the base, and the engine waits for it (`GH_STACK_WAIT`, 300 s) and names any left
+open. A stack that is wholly one of GitHub's is merged by its top as it is: GitHub's merge lands every
+member. A repository without merge commits, or a squash or rebase asked, refuses the retarget landing: only a
+merge commit brings the members' commits onto the base. A stack that is no chain, or whose members in one of GitHub's stacks are not its bottom ones, is
+refused before anything.
 
 ## Guards
 
