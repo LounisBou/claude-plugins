@@ -681,10 +681,6 @@ function lightCiMissing(gate: Gate): string {
     + ', run ' + SCRIPTED.tool + ' {"action": "run", "pr": ' + gate.pr + '} from a clean checkout of its head'
 }
 
-// That item of missingItems: the light CI has not run at the head. A head the walk of a stack moved by merging a member it gated
-// into it holds the reviewed head and that member, whose run proved them: the item is then an absent record, as the others are.
-export const LIGHT_CI_ABSENT = new RegExp('^' + SCRIPTED.kind + ': no record at [0-9a-f]+' + LIGHT_CI_STACKED)
-
 // The CI result of a repository with no CI configured (engine's gate_ci): no workflow, no required check, no check on
 // its default branch. It holds the place of green CI, named as such in the Ready line.
 // The same result with `unstarted` is a head no workflow of the repository starts on (engine's _unstarted), named for what it is.

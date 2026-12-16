@@ -954,9 +954,10 @@ def _check_sha(args):
 def pr_merge(args):
     owner, name = repo.owner_repo()
     if getattr(args, "stack", False) or getattr(args, "stack_above", False):
-        # The pull request is in a stack of several: the plan, nothing merged (the caller merges each member under its own gate).
+        # The pull request is in a stack of several: the plan, nothing merged (the caller gates each member, then lands it).
         # --stack-above: only the pull request and what stands on it, none below.
-        planned = stack.plan(owner, name, args.pr, below=not getattr(args, "stack_above", False))
+        above = getattr(args, "stack_above", False)
+        planned = stack.plan(owner, name, args.pr, below=not above, whole=not above)
         if planned is not None:
             return planned
     _check_sha(args)
@@ -985,22 +986,193 @@ def pr_merge(args):
     return result
 
 
+def _land_prepare(owner, name, args):
+    """Make `args.pr`, the top of a stack, the one merge that lands it, writing nothing before every check holds: the top's
+    head holds every member's and the stack's base, then the top is retargeted onto the stack's base, unless the whole
+    stack is already one of GitHub's, whose own merge lands every member. Answers {"below": the members below, bottom
+    first, "onto": the base retargeted onto or None, "sha": the top's head, "seen": the newest check run it had before}."""
+    planned = stack.plan(owner, name, args.pr, whole=True)
+    found = planned["stack"]["members"] if planned else []
+    top = max(found, key=lambda m: m["depth"]) if found else None
+    if top is None or top["pr"] != args.pr:
+        raise errors.UsageError("pull request %s tops no stack of several, nothing merged" % args.pr)
+    if args.sha and top["sha"] != args.sha:
+        raise errors.UsageError("the head of #%s moved: %s given, %s now, nothing merged" % (args.pr, args.sha[:7], (top["sha"] or "")[:7]))
+    behind = stack.late(owner, name, found, top["sha"])
+    if behind:
+        raise errors.UsageError(
+            "the stack cannot be landed whole, nothing merged: the head of #%s does not hold %s, pushed after it"
+            % (args.pr, ", ".join("#%s" % pr for pr in behind))
+        )
+    base = planned["stack"]["base"]
+    if stack.behind_base(owner, name, base, top["sha"]):
+        raise errors.UsageError(
+            "the stack cannot be landed whole, nothing merged: %s holds commits the head of #%s does not, pushed after it; "
+            "bring the top up to date with %s first" % (base, args.pr, base)
+        )
+    below = [m["pr"] for m in sorted(found, key=lambda m: m["depth"]) if m is not top]
+    landing = {"below": below, "onto": None, "sha": top["sha"], "seen": 0}
+    if any(m["native"] is None for m in found):
+        # Only a merge commit brings the members' own commits onto the base, by which GitHub marks them merged.
+        method = args.method or _repo_method(owner, name)
+        if method != "merge":
+            raise errors.UsageError(
+                "the stack cannot be landed in one merge, nothing merged: its top's %s would bring none of the members' "
+                "commits onto %s, so GitHub would mark none merged; a merge commit does" % (method, base)
+            )
+        args.method = "merge"
+        # GitHub marks a member below merged once its base branch is gone and it is retargeted onto the base: that
+        # cascade runs only where a merged pull request's head branch is deleted.
+        info = http.rest("GET", "/repos/%s/%s" % (owner, name))
+        if not (isinstance(info, dict) and info.get("delete_branch_on_merge") is True):
+            raise errors.UsageError(
+                "the stack cannot be landed in one merge, nothing merged: %s/%s keeps the head branches of merged pull "
+                "requests (delete_branch_on_merge off), so GitHub would mark none of the members below merged" % (owner, name)
+            )
+        landing["seen"] = _newest_check_run(owner, name, top["sha"])
+        try:
+            http.rest("PATCH", "/repos/%s/%s/pulls/%s" % (owner, name, args.pr), {"base": base})
+        except errors.GhError as exc:
+            raise errors.ApiError("#%s cannot be retargeted onto %s, nothing merged: %s" % (args.pr, base, exc.message))
+        landing["onto"] = base
+    return landing
+
+
+def _seconds(variable, default):
+    raw = os.environ.get(variable, default)
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = -1
+    if seconds < 0:
+        raise errors.UsageError("%s must be a number of seconds, got %r" % (variable, raw))
+    return seconds
+
+
+def _stack_wait():
+    return _seconds("GH_STACK_WAIT", "45")
+
+
+def _newest_check_run(owner, name, sha):
+    """The id of the newest check run a head has, 0 when it has none: what runs after it are the ones a trigger started."""
+    return max([run.get("id") or 0 for run in _check_runs(owner, name, sha).get("check_runs") or []] or [0])
+
+
+_CI_GREEN = ("success", "neutral", "skipped")
+_CLOSE = "mutation($id:ID!) { closePullRequest(input: {pullRequestId: $id}) { pullRequest { state } } }"
+_REOPEN = "mutation($id:ID!) { reopenPullRequest(input: {pullRequestId: $id}) { pullRequest { state } } }"
+
+
+def _land_ci(owner, name, pr, landing):
+    """The full CI of the top's head on the stack's base, run once before the merge: a base change starts no pull_request
+    run, so the top is closed and opened again (its head unchanged, so its gate and its records hold), which starts one
+    against the base it now has. Waits GH_STACK_CI_START seconds (default 45) for the first check run, and GH_STACK_CI_WAIT
+    (default 300, from the reopening) for them all, and refuses a red one. A head no check starts on is merged on GitHub's own rules. Answers
+    how many check runs ran."""
+    start = _seconds("GH_STACK_CI_START", "45")
+    wait = _seconds("GH_STACK_CI_WAIT", "300")
+    # The call's own clock: the wait is longer than the merge's budget, which restarts after it.
+    http.begin(wait + http.CALL_BUDGET)
+    node = (http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, pr)) or {}).get("node_id")
+    http.graphql(_CLOSE, {"id": node})
+    try:
+        http.graphql(_REOPEN, {"id": node})
+    except errors.GhError as exc:
+        raise errors.ApiError("#%s is CLOSED and must be opened again by hand: %s" % (pr, exc.message))
+    began = time.monotonic()
+    settled = 0
+    while True:
+        runs = [r for r in _check_runs(owner, name, landing["sha"]).get("check_runs") or [] if (r.get("id") or 0) > landing["seen"]]
+        red = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") not in _CI_GREEN]
+        if red:
+            raise errors.ApiError(
+                "the CI of #%s at %s on %s is red (%s)"
+                % (pr, landing["sha"][:7], landing["onto"], ", ".join("%s: %s" % (r.get("name"), r.get("conclusion")) for r in red))
+            )
+        running = [r for r in runs if r.get("status") != "completed"]
+        elapsed = time.monotonic() - began
+        if runs and not running:
+            # Settled when two reads in a row see them all finished: a run may start another.
+            settled += 1
+            if settled >= 2:
+                return len(runs)
+        else:
+            settled = 0
+            if not runs and elapsed >= start:
+                return 0
+            if runs and elapsed >= wait:
+                raise errors.ApiError(
+                    "the CI of #%s at %s on %s is not done after %g s (%s still running)"
+                    % (pr, landing["sha"][:7], landing["onto"], wait, ", ".join(str(r.get("name")) for r in running))
+                )
+        time.sleep(_MERGE_POLL)
+
+
+def _land_wait(owner, name, top, merged, below):
+    """The merge of the top, once GitHub marked each member below merged (their heads reachable from the base), at most
+    GH_STACK_WAIT seconds (default 45) and what is left of the call's budget. A member left open is an error naming it,
+    the top's merge named too; so is any failure of the reads, the top having merged."""
+    sha = merged.get("sha") if isinstance(merged, dict) else None
+    spent = http.left()
+    wait = _stack_wait() if spent is None else min(_stack_wait(), max(spent - 5, 0))
+    deadline = time.monotonic() + wait
+    left = list(below)
+    try:
+        while True:
+            for pr in list(left):
+                pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, pr))
+                if isinstance(pull, dict) and pull.get("merged_at"):
+                    left.remove(pr)
+            remaining = deadline - time.monotonic()
+            if not left or remaining <= 0:
+                break
+            time.sleep(min(_MERGE_POLL, remaining))
+    except (errors.GhError, OSError) as exc:
+        raise errors.ApiError(
+            "the stack's top #%s merged (%s), but the members below are unverified, read them with pr-status: %s"
+            % (top, (sha or "no sha")[:7], exc.message if isinstance(exc, errors.GhError) else exc)
+        )
+    if left:
+        raise errors.ApiError(
+            "the stack's top merged (%s), but GitHub left %s open: read them with pr-status"
+            % ((sha or "no sha")[:7], ", ".join("#%s" % pr for pr in left))
+        )
+    if isinstance(merged, dict):
+        merged["members"] = below
+    return merged
+
+
 def merge_command(args):
     """pr-merge as the command line runs it. A squash's message is GitHub's default, built from the pull request's
     commits: when they carry Claude or Anthropic lines it is built here without them, and sent instead."""
     _check_sha(args)
     owner, name = repo.owner_repo()
-    commits = _pull_commits(owner, name, args.pr)
-    # A listing at GitHub's cap may leave commits out: the pull request's own count says, and a merge that cannot read
-    # them all would copy their lines unseen.
-    if attribution.found(commits) or len(commits) >= _COMMITS_LISTED_MAX:
-        pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, args.pr))
-        if _unread_commits(commits, pull):
-            raise errors.ApiError("pull request %s has commits GitHub does not list: their attribution is unverified" % args.pr)
-    if attribution.found(commits):
-        args.commit_title = "%s (#%s)" % ((pull.get("title") if isinstance(pull, dict) else None) or "", args.pr)
-        args.commit_message = attribution.squash_message(commits)
-    return pr_merge(args)
+    # A stack's top is made the merge that lands it first: its commits are then the stack's.
+    landing = _land_prepare(owner, name, args) if getattr(args, "land_stack", False) else None
+    onto = landing["onto"] if landing else None
+    try:
+        if onto is not None:
+            _land_ci(owner, name, args.pr, landing)
+            # The merge has a call budget of its own after a wait that spent the first.
+            http.begin()
+        commits = _pull_commits(owner, name, args.pr)
+        # A listing at GitHub's cap may leave commits out: the pull request's own count says, and a merge that cannot read
+        # them all would copy their lines unseen.
+        if attribution.found(commits) or len(commits) >= _COMMITS_LISTED_MAX:
+            pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, args.pr))
+            if _unread_commits(commits, pull):
+                raise errors.ApiError("pull request %s has commits GitHub does not list: their attribution is unverified" % args.pr)
+        if attribution.found(commits):
+            args.commit_title = "%s (#%s)" % ((pull.get("title") if isinstance(pull, dict) else None) or "", args.pr)
+            args.commit_message = attribution.squash_message(commits)
+        merged = pr_merge(args)
+    except errors.GhError as exc:
+        if onto is not None:
+            # The retarget stands: the top, now on the base, merges alone on its CI there, and GitHub marks the members below.
+            exc.message += "; #%s stays retargeted onto %s, nothing else merged: merge it once its CI there is green" % (args.pr, onto)
+            exc.args = (exc.message,)
+        raise
+    return merged if landing is None else _land_wait(owner, name, args.pr, merged, landing["below"])
 
 
 def _merge(owner, name, number, payload):
@@ -1145,4 +1317,5 @@ def register(subparsers):
     )
     parser.add_argument("--stack", action="store_true", help="answer the plan of the stack the PR is in, merging nothing, when it is in one of several")
     parser.add_argument("--stack-above", dest="stack_above", action="store_true", help="with --stack: the stack is the PR and what stands on it, none below")
+    parser.add_argument("--land-stack", dest="land_stack", action="store_true", help="the PR tops a stack: retarget it onto the stack's base (unless the stack is one of GitHub's) and land it in one merge")
     parser.set_defaults(handler=merge_command)

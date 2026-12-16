@@ -4148,101 +4148,370 @@ check "--json after the subcommand is read as before it" "7" \
 check "a format named beside --json wins" "7" "$(gh9 pr-get --branch feat --json --format pr-number)"
 
 
-echo "== pr-merge --stack: the stack a pull request is in, and its order =="
+echo "== pr-merge --stack: the stack a pull request is in, and its landing =="
 
-# stackfix <dir> <default-branch> <workflow text|-> : acme/thing with pull requests 10 (feat/a on main),
-# 11 (feat/b on feat/a), 12 (feat/c on feat/b), 20 (feat/z on main); a workflow file at main, or none for "-".
+# stackfix <dir> <default-branch> : acme/thing with pull requests 10 (feat/a on main), 11 (feat/b on feat/a),
+# 12 (feat/c on feat/b), 20 (feat/z on main), each head sha its number repeated.
 stackfix() {
-  python3 - "$1" "$2" "$3" <<'PY'
-import base64, json, os, sys
-d, default, wf = sys.argv[1:4]
+  python3 - "$1" "$2" <<'PY'
+import json, os, sys
+d, default = sys.argv[1:3]
 os.makedirs(d, exist_ok=True)
 for name in os.listdir(d):
     os.remove(os.path.join(d, name))
 def pull(n, head, base):
-    return {"number": n, "state": "open", "head": {"ref": head, "repo": {"full_name": "acme/thing"}},
+    return {"number": n, "state": "open", "head": {"ref": head, "sha": str(n) * 20, "repo": {"full_name": "acme/thing"}},
             "base": {"ref": base, "repo": {"default_branch": default}}}
 pulls = [pull(10, "feat/a", "main"), pull(11, "feat/b", "feat/a"), pull(12, "feat/c", "feat/b"), pull(20, "feat/z", "main")]
 for p in pulls:
     json.dump(p, open("%s/GET_repos_acme_thing_pulls_%d.json" % (d, p["number"]), "w"))
+    json.dump({"total_count": 0, "check_runs": []}, open("%s/GET_repos_acme_thing_commits_%s_check-runs__per_page=100.json" % (d, p["head"]["sha"]), "w"))
+    json.dump({"status": "ahead", "behind_by": 0}, open("%s/GET_repos_acme_thing_compare_main...%s.json" % (d, p["head"]["sha"]), "w"))
 json.dump(pulls, open("%s/GET_repos_acme_thing_pulls__state=open&per_page=100.json" % d, "w"))
-if wf == "-":
-    json.dump({"__status": 404, "message": "Not Found"}, open("%s/GET_repos_acme_thing_contents_.github_workflows__ref=main.json" % d, "w"))
-else:
-    json.dump([{"path": ".github/workflows/ci.yml", "type": "file"}], open("%s/GET_repos_acme_thing_contents_.github_workflows__ref=main.json" % d, "w"))
-    json.dump({"content": base64.b64encode(wf.encode()).decode(), "encoding": "base64"}, open("%s/GET_repos_acme_thing_contents_.github_workflows_ci.yml__ref=main.json" % d, "w"))
+PY
+}
+# stacknative <pr:stack-number>... : those pull requests in that stack of GitHub's.
+stacknative() {
+  python3 - "$SF" "$@" <<'PY'
+import json, sys
+d, marks = sys.argv[1], dict(m.split(":") for m in sys.argv[2:])
+name = d + "/GET_repos_acme_thing_pulls__state=open&per_page=100.json"
+pulls = json.load(open(name))
+for p in pulls:
+    if str(p["number"]) in marks:
+        p["stack"] = {"id": 1, "number": int(marks[str(p["number"])]), "position": 1, "size": 3}
+    json.dump(p, open("%s/GET_repos_acme_thing_pulls_%d.json" % (d, p["number"]), "w"))
+json.dump(pulls, open(name, "w"))
 PY
 }
 SF="$WORK/stackfix"
 ghs() { env GH_FIXTURES="$SF" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" "$@"; }
-# plan <pr> : "<order> <members in order>" of the stack plan, or "none" when the pull request merges alone.
+# plan <pr> : "<base> <members in order>" of the stack plan, or "none" when the pull request merges alone.
 plan() {
   ghs pr-merge "$1" --stack --format raw 2>/dev/null | python3 -c '
 import json, sys
 text = sys.stdin.read()
 try:
     s = json.loads(text)["stack"]
-    print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))
+    print(s["base"], " ".join(str(m["pr"]) for m in s["members"]))
 except (KeyError, ValueError):
     print("none")'
 }
 
-stackfix "$SF" main $'on:\n  pull_request:\n  push:\n    branches: [main]\njobs: {}\n'
-check "stacked pull requests with CI merge bottom-up, whichever member is named" "bottom-up main 10 11 12|bottom-up main 10 11 12|bottom-up main 10 11 12" \
+stackfix "$SF" main
+check "the stack is the same whichever member is named" "main 10 11 12|main 10 11 12|main 10 11 12" \
   "$(plan 10)|$(plan 11)|$(plan 12)"
 check "a pull request in no stack is no plan" "none" "$(plan 20)"
 
+# A stack lands in one merge, its top's: one chain, whose members in one of GitHub's stacks are the bottom ones:
+# any other is refused whole, nothing merged; a merge alone (--stack-above) is still planned.
+stacknative 11:7
+refused=$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null)
+check "a member of a GitHub stack above one in none is refused whole, nothing merged, the one in none named" "1 1" \
+  "$(printf '%s' "$refused" | grep -c 'cannot be landed whole, nothing merged') $(printf '%s' "$refused" | grep -c '#10, below members')"
+check "the same stack read for a merge alone (--stack-above) is still planned" "main 10 11 12" \
+  "$(ghs pr-merge 10 --stack --stack-above --format raw | python3 -c 'import json,sys; s=json.load(sys.stdin)["stack"]; print(s["base"], " ".join(str(m["pr"]) for m in s["members"]))')"
+stackfix "$SF" main
+stacknative 10:7 11:8
+check "members in two stacks of GitHub's are refused whole" "1" "$(ghs pr-merge 12 --stack --format raw 2>&1 >/dev/null | grep -c 'in 2 stacks of GitHub')"
+stackfix "$SF" main
+stacknative 10:7 11:7
+check "a stack whose bottom members are in a stack of GitHub's is planned" "main 10 11 12" "$(plan 12)"
+
+# land <pr> [args] : the landing's stderr, GH_STACK_WAIT 0 so the members below are read once, GH_STACK_CI_START 0 so a
+# head no check starts on is not waited for.
+land() { env GH_STACK_WAIT=0 GH_STACK_CI_START=0 GH_FIXTURES="$SF" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" pr-merge "$@" --land-stack --format raw 2>&1 >/dev/null; }
+compared() { printf '{"status":"%s","behind_by":%s}' "$3" "$4" > "$SF/GET_repos_acme_thing_compare_$1...$2.json"; }
+TOP12=$(printf '12%.0s' {1..20})
+# writes : "<retargets> <merges of the top> <merges below> <stacks made>" the landing sent.
+writes() {
+  echo "$(sent_rows "$SF" PATCH /pulls/12) $(sent_rows "$SF" PUT /pulls/12/merge) $(( $(sent_rows "$SF" PUT /pulls/10/merge) + $(sent_rows "$SF" PUT /pulls/11/merge) )) $(sent_rows "$SF" POST /stacks)"
+}
+stackfix "$SF" main
+compared "$(printf '10%.0s' {1..20})" "$TOP12" behind 1
+compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
+out=$(land 12 --sha "$TOP12")
+check "a member the top's head does not hold refuses the landing, naming it, before any write" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c 'does not hold #10, pushed after it') $(writes)"
+compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
+printf '%s' '{"merged":true,"sha":"abcdef0123456789abcdef0123456789abcdef01","message":"ok"}' > "$SF/PUT_repos_acme_thing_pulls_12_merge.json"
+out=$(land 12 --sha "$TOP12" --method merge)
+check "a repository that keeps merged head branches refuses the landing before any write, saying why" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c 'delete_branch_on_merge off') $(writes)"
+printf '%s' '{"allow_merge_commit":true,"delete_branch_on_merge":true}' > "$SF/GET_repos_acme_thing.json"
+out=$(land 12 --sha "$TOP12" --method merge)
+check "the top is retargeted onto the stack's base and merged once, at the head given; nothing below merged, no stack made" "1 1 0 0 main merge $TOP12" \
+  "$(writes) $(python3 -c "
+import json
+for line in open('$SF/sent.jsonl'):
+    row = json.loads(line)
+    if row['method'] == 'PATCH':
+        print(row['body']['base'], end=' ')
+    if row['method'] == 'PUT' and row['path'].endswith('/pulls/12/merge'):
+        print(row['body']['merge_method'], row['body']['sha'])
+")"
+check "members GitHub has not marked merged are named, the top's merge with them" "1" \
+  "$(printf '%s' "$out" | grep -c "top merged (abcdef0), but GitHub left #10, #11 open")"
+stackfix "$SF" main
+stacknative 10:7 11:7 12:7
+compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
+compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
+printf '%s' '{"merged":true,"sha":"abcdef0123456789abcdef0123456789abcdef01","message":"ok"}' > "$SF/PUT_repos_acme_thing_pulls_12_merge.json"
+land 12 >/dev/null
+check "a stack wholly one of GitHub's is merged by its top as it is: no retarget, no stack made" "0 1 0 0" "$(writes)"
+stackfix "$SF" main
+compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
+compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
+printf '%s' '{"allow_merge_commit":false,"allow_squash_merge":true,"allow_rebase_merge":false}' > "$SF/GET_repos_acme_thing.json"
+out=$(land 12)
+check "a repository that allows no merge commit refuses the landing before any write, saying why" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c "top's squash would bring none of the members' commits") $(writes)"
+out=$(land 12 --method rebase)
+check "a rebase asked refuses the landing before any write" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c "top's rebase would bring none") $(writes)"
+
+# The landing's waits and failures, on a scripted GitHub (landpy.py: <scenario> prints the calls and the outcome), a clock
+# only its sleeps advance.
+cat > "$WORK/landpy.py" <<'PY'
+"""Scenarios of pr.merge_command --land-stack on a scripted GitHub: python3 landpy.py <ghdir> <scenario>.
+Prints one line: the calls made, then the outcome."""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from ghlib import errors, http, pr, repo, stack  # noqa: E402
+
+scenario = sys.argv[2]
+TOP = "c" * 40
+LOW = "a" * 40
+MID = "b" * 40
+MERGED = "abcdef0123456789abcdef0123456789abcdef01"
+
+
+class Clock:
+    """A clock that only the sleeps advance."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+clock = Clock()
+pr.time = clock
+calls = []
+state = {"polls": {}, "ci": [], "ci_reads": 0, "native": False, "behind_base": 0, "fail": {}, "left": None}
+
+
+def member(number, native=None):
+    return {"pr": number, "head": "feat/%d" % number, "base": "main" if number == 10 else "feat/%d" % (number - 1),
+            "sha": {10: LOW, 11: MID, 12: TOP}[number], "depth": number - 10, "native": native}
+
+
+def fake_plan(owner, name, number, below=True, whole=False):
+    native = 7 if state["native"] else None
+    found = [member(10, native), member(11, native), member(12, native)]
+    return {"stack": {"base": "main", "members": found}}
+
+
+def fake_rest(method, path, body=None, paginate=False, **kw):
+    calls.append("%s %s%s" % (method, path.split("/thing/")[-1], " " + str(body) if body else ""))
+    for key, exc in state["fail"].items():
+        if calls[-1] == key:
+            raise exc
+    if method == "GET" and path.endswith("/thing"):
+        return {"delete_branch_on_merge": True, "allow_merge_commit": True}
+    if method == "GET" and "/compare/" in path:
+        return {"behind_by": state["behind_base"] if "/compare/main..." in path else 0}
+    if method == "GET" and "/check-runs" in path:
+        state["ci_reads"] += 1
+        return {"total_count": 0, "check_runs": state["ci"](state["ci_reads"], clock.now)}
+    if method == "GET" and "/pulls/" in path and path.endswith(("/10", "/11")):
+        number = int(path.rsplit("/", 1)[1])
+        state["polls"][number] = state["polls"].get(number, 0) + 1
+        return {"merged_at": "t" if state["polls"][number] >= state["merge_on_poll"] else None}
+    if method == "GET" and path.endswith("/commits?per_page=100"):
+        return []
+    return {}
+
+
+def fake_graphql(query, variables):
+    calls.append("GQL close" if "closePullRequest" in query else "GQL reopen")
+    for key, exc in state["fail"].items():
+        if calls[-1] == key:
+            raise exc
+    return {}
+
+
+http.graphql = fake_graphql
+
+
+def run_args(**extra):
+    base = dict(pr=12, sha=TOP, method=None, land_stack=True, commit_title=None, commit_message=None)
+    base.update(extra)
+    return argparse.Namespace(**base)
+
+
+def fake_pr_merge(args):
+    calls.append("MERGE %s" % args.method)
+    if "merge" in state["fail"]:
+        raise state["fail"]["merge"]
+    return {"merged": True, "sha": MERGED}
+
+
+stack.plan = fake_plan
+stack.late = lambda owner, name, found, sha: []
+stack.behind_base = lambda owner, name, base, sha: state["behind_base"] > 0
+http.rest = fake_rest
+repo.owner_repo = lambda: ("acme", "thing")
+pr._pull_commits = lambda owner, name, number: state.get("commits", lambda: [])()
+pr.pr_merge = fake_pr_merge
+pr._check_runs = lambda owner, name, sha: fake_rest("GET", "/repos/acme/thing/commits/%s/check-runs" % sha)
+os.environ.update(GH_STACK_WAIT="30", GH_STACK_CI_START="45", GH_STACK_CI_WAIT="300")
+state["merge_on_poll"] = 1
+state["ci"] = lambda reads, now: []
+
+
+def run(args=None):
+    http.begin()
+    try:
+        out = pr.merge_command(args or run_args())
+        return "ok " + str(out)
+    except errors.GhError as exc:
+        return "%s %s" % (type(exc).__name__, exc.message)
+
+
+def check_run(id, status, conclusion=None, name="test"):
+    return {"id": id, "name": name, "status": status, "conclusion": conclusion}
+
+
+writes = lambda: [c for c in calls if not c.startswith("GET")]
+result = None
+
+if scenario == "wait_ok":
+    state["merge_on_poll"] = 3
+    result = run()
+    print("polls=%s %s" % (state["polls"], result))
+elif scenario == "wait_budget":
+    state["merge_on_poll"] = 99
+    http.left = lambda: 10
+    result = run()
+    print("polls=%s %s" % (state["polls"], result))
+elif scenario == "wait_read_fails":
+    state["fail"]["GET pulls/11"] = errors.ApiError("boom (HTTP 502)")
+    result = run()
+    print(result)
+elif scenario == "retarget_fails":
+    state["fail"]["PATCH pulls/12 {'base': 'main'}"] = errors.ApiError("Validation Failed (HTTP 422)")
+    result = run()
+    print("%s | writes=%s" % (result, len(writes())))
+elif scenario == "merge_fails":
+    state["fail"]["merge"] = errors.ApiError("Base branch was modified (HTTP 405)")
+    result = run()
+    print(result)
+elif scenario == "commits_unread":
+    state["commits"] = lambda: (_ for _ in ()).throw(errors.ApiError("read failed (HTTP 502)"))
+    result = run()
+    print(result)
+elif scenario == "moved":
+    result = run(run_args(sha="d" * 40))
+    print("%s | writes=%s" % (result, len(writes())))
+elif scenario == "not_top":
+    result = run(run_args(pr=11))
+    print("%s | writes=%s" % (result, len(writes())))
+elif scenario == "bad_wait":
+    os.environ["GH_STACK_WAIT"] = "soon"
+    result = run()
+    print(result)
+elif scenario == "base_moved":
+    state["behind_base"] = 1
+    result = run()
+    print("%s | writes=%s" % (result, len(writes())))
+elif scenario == "ci_green":
+    state["ci"] = lambda reads, now: [check_run(5, "completed", "success")] + (
+        [] if now < 10 else [check_run(6, "in_progress" if now < 20 else "completed", None if now < 20 else "success")]
+    )
+    state["seen_ci"] = 5
+    result = run()
+    order = [c.split(" {")[0] for c in writes()]
+    print("%s | %s | clock=%s" % (result, order, clock.now >= 20))
+elif scenario == "ci_red":
+    state["ci"] = lambda reads, now: [check_run(5, "completed", "success")] + (
+        [] if now < 5 else [check_run(6, "completed", "failure", "test")]
+    )
+    result = run()
+    print("%s | %s" % (result, [c.split(" {")[0] for c in writes()]))
+elif scenario == "ci_none":
+    state["ci"] = lambda reads, now: [check_run(5, "completed", "success")]
+    result = run()
+    print("%s | %s | clock=%s" % (result, [c.split(" {")[0] for c in writes()], clock.now))
+elif scenario == "ci_slow":
+    state["ci"] = lambda reads, now: [check_run(5, "completed", "success")] + ([check_run(6, "in_progress")] if now > 0 else [])
+    result = run()
+    print("%s | %s" % (result, [c.split(" {")[0] for c in writes()]))
+elif scenario == "reopen_fails":
+    state["fail"]["GQL reopen"] = errors.ApiError("boom (HTTP 502)")
+    result = run()
+    print(result)
+elif scenario == "native_whole":
+    state["native"] = True
+    result = run()
+    print("%s | %s" % (result, writes()))
+else:
+    raise SystemExit("no scenario " + scenario)
+PY
+lp() { python3 -I "$WORK/landpy.py" "$GHDIR" "$1" 2>&1; }
+check "the members below are polled until GitHub marks them merged, and named in the answer" "polls={10: 3, 11: 3} ok {'merged': True, 'sha': 'abcdef0123456789abcdef0123456789abcdef01', 'members': [10, 11]}" "$(lp wait_ok)"
+check "the wait is cut to what is left of the call's budget" "polls={10: 3, 11: 3} ApiError the stack's top merged (abcdef0), but GitHub left #10, #11 open: read them with pr-status" "$(lp wait_budget)"
+check "a failed read after the top merged says the top merged and the members are unverified" "ApiError the stack's top #12 merged (abcdef0), but the members below are unverified, read them with pr-status: boom (HTTP 502)" "$(lp wait_read_fails)"
+check "a retarget GitHub refuses says so, nothing merged" "ApiError #12 cannot be retargeted onto main, nothing merged: Validation Failed (HTTP 422) | writes=1" "$(lp retarget_fails)"
+check "a merge GitHub refuses after the retarget says the top stays retargeted" "ApiError Base branch was modified (HTTP 405); #12 stays retargeted onto main, nothing else merged: merge it once its CI there is green" "$(lp merge_fails)"
+check "a failed read of the commits after the retarget says the top stays retargeted" "ApiError read failed (HTTP 502); #12 stays retargeted onto main, nothing else merged: merge it once its CI there is green" "$(lp commits_unread)"
+check "a head that moved since the gate refuses the landing before any write" "UsageError the head of #12 moved: ddddddd given, ccccccc now, nothing merged | writes=0" "$(lp moved)"
+check "a pull request that is not the top of its stack refuses the landing before any write" "UsageError pull request 11 tops no stack of several, nothing merged | writes=0" "$(lp not_top)"
+check "a GH_STACK_WAIT that is no number is refused" "UsageError GH_STACK_WAIT must be a number of seconds, got 'soon'" "$(lp bad_wait)"
+check "a base that holds commits the top's head does not refuses the landing before any write, naming the base" "UsageError the stack cannot be landed whole, nothing merged: main holds commits the head of #12 does not, pushed after it; bring the top up to date with main first | writes=0" "$(lp base_moved)"
+check "the top is merged once the full CI of its head on the base is green: closed and opened again (GraphQL, the head unchanged), then merged" "ok {'merged': True, 'sha': 'abcdef0123456789abcdef0123456789abcdef01', 'members': [10, 11]} | ['PATCH pulls/12', 'GQL close', 'GQL reopen', 'MERGE merge'] | clock=True" "$(lp ci_green)"
+check "a red CI of the top's head on the base stops the landing before the merge, the top left retargeted" "ApiError the CI of #12 at ccccccc on main is red (test: failure); #12 stays retargeted onto main, nothing else merged: merge it once its CI there is green | ['PATCH pulls/12', 'GQL close', 'GQL reopen']" "$(lp ci_red)"
+check "a CI still running when GH_STACK_CI_WAIT ends stops the landing before the merge" "ApiError the CI of #12 at ccccccc on main is not done after 300 s (test still running); #12 stays retargeted onto main, nothing else merged: merge it once its CI there is green | ['PATCH pulls/12', 'GQL close', 'GQL reopen']" "$(lp ci_slow)"
+check "a head no check starts on after GH_STACK_CI_START is merged on GitHub's own rules" "ok {'merged': True, 'sha': 'abcdef0123456789abcdef0123456789abcdef01', 'members': [10, 11]} | ['PATCH pulls/12', 'GQL close', 'GQL reopen', 'MERGE merge'] | clock=45.0" "$(lp ci_none)"
+check "a top that cannot be opened again says it is closed" "ApiError #12 is CLOSED and must be opened again by hand: boom (HTTP 502); #12 stays retargeted onto main, nothing else merged: merge it once its CI there is green" "$(lp reopen_fails)"
+check "a stack wholly one of GitHub's is merged as it is, no retarget, no CI wait" "ok {'merged': True, 'sha': 'abcdef0123456789abcdef0123456789abcdef01', 'members': [10, 11]} | ['MERGE None']" "$(lp native_whole)"
+
 # Without the stack named (--stack-above), the stack is the pull request and what stands on it: a pull request open
 # from the base of another (an integration one) is no part of merging into that base.
+stackfix "$SF" main
 planabove() {
   ghs pr-merge "$1" --stack --stack-above --format raw 2>/dev/null | python3 -c '
 import json, sys
 text = sys.stdin.read()
 try:
     s = json.loads(text)["stack"]
-    print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))
+    print(s["base"], " ".join(str(m["pr"]) for m in s["members"]))
 except (KeyError, ValueError):
     print("none")'
 }
-check "above only: a pull request takes what stands on it, never what is below" "bottom-up main 10 11 12|bottom-up feat/a 11 12|none" \
+check "above only: a pull request takes what stands on it, never what is below" "main 10 11 12|feat/a 11 12|none" \
   "$(planabove 10)|$(planabove 11)|$(planabove 12)"
 
-stackfix "$SF" main $'on:\n  pull_request:\n    branches:\n      - develop\n      - staging\n      - main\n    types: [opened, synchronize, reopened, ready_for_review]\n'
-check "CI only on pull requests to the base merges top-down" "top-down main 10 11 12" "$(plan 11)"
-
-stackfix "$SF" main $'on:\n  pull_request:\n    branches-ignore:\n      - "feat/**"\n'
-check "a branches-ignore filter that spares the base but not the stacked branches reads top-down" "top-down main 10 11 12" "$(plan 12)"
-
-stackfix "$SF" main $'on: [push, pull_request]\n'
-check "a pull_request in a list of events runs on every base: bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
-
-stackfix "$SF" main $'on: {pull_request: {branches: [main]}}\n'
-check "a filter this reader cannot read falls back to bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
-check "the plan says why it fell back" "a pull_request filter of main cannot be read" \
-  "$(ghs pr-merge 10 --stack --format raw | python3 -c 'import json,sys; print(json.load(sys.stdin)["stack"]["why"])')"
-
-stackfix "$SF" main $'on:\n  push:\n    branches: [main]\n'
-check "no workflow runs for a pull request: bottom-up, nothing to wait" "bottom-up main 10 11 12" "$(plan 10)"
-
-stackfix "$SF" main -
-check "no workflow files: bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
-
-stackfix "$SF" main $'on:\n  pull_request:\n    types: [closed]\n'
-check "a pull_request workflow that never runs on open or push is no CI" "bottom-up main 10 11 12" "$(plan 12)"
-
 # A protected branch is no stack base: a release pull request's head is not one.
-stackfix "$SF" main $'on: pull_request\n'
+stackfix "$SF" main
 printf '%s' '{"protected":true}' > "$SF/GET_repos_acme_thing_branches_feat%2Fa.json"
-check "a protected head is no stacked base: 10 is alone, 11 and 12 stack on it" "none|bottom-up feat/a 11 12" "$(plan 10)|$(plan 11)"
+check "a protected head is no stacked base: 10 is alone, 11 and 12 stack on it" "none|feat/a 11 12" "$(plan 10)|$(plan 11)"
 
 # The rules of a base a free plan refuses as no rules (403 « Upgrade to GitHub Pro », or 404) are none: feat/a
 # stacks as before, silently. Any other error of that read is named, and feat/a reads as long-lived.
-stackfix "$SF" main $'on: pull_request\n'
+stackfix "$SF" main
 printf '%s' '{"protected":false}' > "$SF/GET_repos_acme_thing_branches_feat%2Fa.json"
 printf '%s' '{"__status":403,"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
-check "a base whose rules a free plan refuses is no protected branch: 11 and 12 stack on feat/a, so 10 stacks them" "bottom-up main 10 11 12" "$(plan 10)"
+check "a base whose rules a free plan refuses is no protected branch: 11 and 12 stack on feat/a, so 10 stacks them" "main 10 11 12" "$(plan 10)"
 printf '%s' '{"__status":404,"message":"Not Found"}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
-check "a base whose rules answer 404 is no protected branch either: 10 stacks 11 and 12 on feat/a" "bottom-up main 10 11 12" "$(plan 10)"
+check "a base whose rules answer 404 is no protected branch either: 10 stacks 11 and 12 on feat/a" "main 10 11 12" "$(plan 10)"
 check "a 404 of the rules is said nowhere" "0" "$(ghs pr-merge 11 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
 check "the free plan's refusal of the rules is said nowhere" "0" "$(ghs pr-merge 11 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
 printf '%s' '{"__status":500,"message":"boom"}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
@@ -4254,7 +4523,7 @@ check "the failed rules read is named on stderr" "1" "$(ghs pr-merge 11 --stack 
 # stackdraft <drafts> <sibling> : the stack above, the pull requests numbered <drafts> (space separated) drafts,
 # and with <sibling> 1 a pull request 13 (feat/d on feat/a, a sibling of 11).
 stackdraft() {
-  stackfix "$SF" main $'on: pull_request\n'
+  stackfix "$SF" main
   python3 - "$SF" "$1" "$2" <<'PY'
 import json, sys
 d, drafts, sibling = sys.argv[1], [int(n) for n in sys.argv[2].split()], sys.argv[3] == "1"
@@ -4272,24 +4541,26 @@ PY
 stackdraft "11" 0
 check "a draft above is left out with what stands on it: the bottom merges alone" "none" "$(plan 10)"
 stackdraft "11" 1
-check "a draft above is left out and its non-draft sibling stays" "bottom-up main 10 13" "$(plan 10)"
+check "a draft above is left out and its non-draft sibling stays" "main 10 13" "$(plan 10)"
 stackdraft "12" 0
-check "a draft on top of the stack is left out, the rest stays" "bottom-up main 10 11" "$(plan 10)"
+check "a draft on top of the stack is left out, the rest stays" "main 10 11" "$(plan 10)"
 stackdraft "11 12" 1
-check "a draft above and its draft descendant are left out together" "bottom-up main 10 13" "$(plan 10)"
+check "a draft above and its draft descendant are left out together" "main 10 13" "$(plan 10)"
 stackdraft "10" 0
-check "a draft below the asked pull request stays a member, the walk refuses on it" "bottom-up main 10 11 12" "$(plan 11)"
+check "a draft below the asked pull request stays a member, the walk refuses on it" "main 10 11 12" "$(plan 11)"
 stackdraft "11" 0
-check "the asked pull request itself a draft: the stack is as before" "bottom-up main 10 11 12" "$(plan 11)"
+check "the asked pull request itself a draft: the stack is as before" "main 10 11 12" "$(plan 11)"
 stackdraft "" 0
-check "no draft: the whole stack" "bottom-up main 10 11 12" "$(plan 10)"
+check "no draft: the whole stack" "main 10 11 12" "$(plan 10)"
+stackdraft "" 1
+check "two pull requests on one branch are no chain: the stack is refused whole" "1" "$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null | grep -c '#11, #13 stand on the same branch')"
 
 # Without --stack the merge goes through whatever the stack, as it always did.
-stackfix "$SF" main $'on: pull_request\n'
+stackfix "$SF" main
 printf '%s' '{"merged":true,"message":"ok"}' > "$SF/PUT_repos_acme_thing_pulls_10_merge.json"
 check "pr-merge without --stack merges the pull request itself" "True" \
   "$(ghs pr-merge 10 --format raw | python3 -c 'import json,sys; print(json.load(sys.stdin)["merged"])')"
-check "and reads no stack" "0" "$(grep -c 'contents' "$SF/sent.jsonl" || true)"
+check "and reads no stack" "0" "$(grep -c 'state=open' "$SF/sent.jsonl" || true)"
 
 echo "== the hooks module's tests =="
 

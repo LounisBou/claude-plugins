@@ -303,6 +303,22 @@ leaves them ready on their review. The `Ready` line says so. The gate reads that
 another run for instance. At that line the tool ends the run and its process group, records nothing,
 and answers `place taken, seen at <time>: « <line> », nothing recorded: run it again later`.
 
+### Stacks
+
+`pr-merge` with `stack: true` lands the stack the pull request is in, in one merge, its top's. Every member
+meets its ready gate first, and every gap is said at once, nothing written if one misses. The engine then
+checks that the top's head holds every member's head and the base (else it names the late one, or the base),
+retargets the top onto the stack's base, runs the full CI of its head there (a base change starts none, so the
+top is closed and opened again, its head unchanged: `GH_STACK_CI_START`, 45 s for the first check run, and
+`GH_STACK_CI_WAIT`, 300 s from the reopening for them all; a red or unfinished one stops there, the top left retargeted and
+said so), and merges it once, with a merge commit; GitHub marks each member below merged,
+its head reachable from the base, and the engine waits for it (`GH_STACK_WAIT`, 45 s) and names any left
+open. A failure after the top merged says it merged. A stack that is wholly one of GitHub's is merged by its top as it is: GitHub's merge lands every
+member. The retarget landing needs merge commits and head branches deleted on merge: GitHub then deletes
+each member's branch, retargets the next onto the base and marks it merged. A repository without either, or a
+squash or rebase asked, is refused before anything. A stack that is no chain, or whose members in one of GitHub's stacks are not its bottom ones, is
+refused before anything.
+
 ## Guards
 
 **Ready.** Taking a pull request out of draft and merging it
