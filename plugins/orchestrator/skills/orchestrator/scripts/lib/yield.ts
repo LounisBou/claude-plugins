@@ -201,18 +201,22 @@ export function mergedLines(all: readonly Row[], repo: string, merged: readonly 
 
 /**
  * The light-lane trial's two halves over a repository's merged pull requests of at most LIGHT_LINES lines (with tests, as the table above counts
- * them): those the draw gave one review and those it left unreviewed, each with its defects per 1000 lines. The draw is core's `trialDrawn`,
+ * them): those the draw owes one review and those it owes none, each with its defects per 1000 lines. The draw is core's `trialDrawn`,
  * recomputed from the reference at the trial's start, so no record of it is read.
  */
-export function trialLines(all: readonly Row[], repo: string, merged: readonly MergedPr[]): string[] {
-  const { from } = READINESS_CONTRACT.light.trial
+export function trialLines(all: readonly Row[], repo: string, merged: readonly MergedPr[], since: string | undefined, until: string | undefined): string[] {
+  const { from, until: end } = READINESS_CONTRACT.light.trial
+  // The merged list is the period's: read only inside the trial's window, else a pull request merged before the draw counts in a half.
+  if (since === undefined || until === undefined || Date.parse(since) < Date.parse(from) || Date.parse(until) > Date.parse(end)) {
+    return [`light-lane trial of ${repo}: read it with --since and --until inside its window, ${from} to ${end}`]
+  }
   const defects = new Map<number, number>()
   for (const row of all) {
     const ref = fromPr(row)?.toLowerCase()
     if (ref?.startsWith(`${repo.toLowerCase()}#`)) defects.set(Number(ref.split('#')[1]), (defects.get(Number(ref.split('#')[1])) ?? 0) + 1)
   }
   const out = [
-    `light-lane trial of ${repo}: merged pull requests of up to ${LIGHT_LINES} lines, drawn (one review) or not (none)`,
+    `light-lane trial of ${repo}: merged pull requests of up to ${LIGHT_LINES} lines, drawn (one review owed) or not (none owed)`,
     '| half | pull requests | lines | with a defect | defects | defects per 1000 lines |',
     '|---|---|---|---|---|---|',
   ]
@@ -220,7 +224,7 @@ export function trialLines(all: readonly Row[], repo: string, merged: readonly M
     const group = merged.filter(pr => pr.lines <= LIGHT_LINES && trialDrawn(repo, pr.number, Date.parse(from)) === drawn)
     const lines = group.reduce((n, pr) => n + pr.lines, 0)
     const found = group.reduce((n, pr) => n + (defects.get(pr.number) ?? 0), 0)
-    out.push(`| ${drawn ? 'drawn, reviewed' : 'not drawn, unreviewed'} | ${group.length} | ${lines} | ${group.filter(pr => defects.has(pr.number)).length} | ${found} | ${lines === 0 ? '-' : ((1000 * found) / lines).toFixed(2)} |`)
+    out.push(`| ${drawn ? 'drawn, review owed' : 'not drawn, none owed'} | ${group.length} | ${lines} | ${group.filter(pr => defects.has(pr.number)).length} | ${found} | ${lines === 0 ? '-' : ((1000 * found) / lines).toFixed(2)} |`)
   }
   return out
 }
