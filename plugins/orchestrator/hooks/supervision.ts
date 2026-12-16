@@ -541,6 +541,13 @@ export function resumeKey(id: string): string {
   return `resume/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// The launch the launcher refused and the operator was not asked about yet (`refused/<session>`, a JSON
+// `{line, at, dir}`, guards.ts): kept so a reload of the module, which empties its memory, still holds the turn end.
+// It goes with the session's row.
+export function refusedKey(id: string): string {
+  return `refused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 // What an auditor's watch already told it and first saw (`watched/<session>`, auditor-causes.ts's memory),
 // kept as `woken/` is; it goes with the session's row.
 export function watchedKey(id: string): string {
@@ -886,7 +893,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${refusedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 

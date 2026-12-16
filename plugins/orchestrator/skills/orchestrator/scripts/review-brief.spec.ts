@@ -413,3 +413,46 @@ test('a project with a build whose package.json or commits cannot be read is sai
   assert.match(done.err, /^review-brief: no drift step: the commits of main\.\.0123456789abcdef0123456789abcdef01234567 cannot be read/)
   assert.doesNotMatch(done.text, DRIFT_STEP)
 })
+
+test('the readers are sized by the lines outside tests: free up to 200, two lenses to 600, three above, none on a control round, and a lens list against the band refused', () => {
+  const git = (...args: string[]): void => { execFileSync('git', ['-C', checkout, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]) }
+  const checkout = join(dir, 'banded')
+  mkdirSync(checkout)
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(checkout, 'a.txt'), 'a')
+  git('add', '.')
+  git('commit', '-q', '-m', 'base')
+  git('checkout', '-q', '-b', 'work')
+  const head = (): string => execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const grow = (code: number, tests: number): void => {
+    writeFileSync(join(checkout, 'code.ts'), 'x\n'.repeat(code))
+    writeFileSync(join(checkout, 'code.test.ts'), 'x\n'.repeat(tests))
+    git('add', '.')
+    git('commit', '-q', '-m', 'grow')
+  }
+  let n = 0
+  const brief = (extra: string[]): { code: number; err: string; text: string } => {
+    const out = join(dir, `banded-${n++}.md`)
+    const args = [...FIELDS().map(value => value === '/w/review-12' ? checkout : value === join(dir, 'review-12.md') ? out : value), '--base', 'main', '--head', head(), ...extra]
+    const done = run(args)
+    return { code: done.code, err: done.err, text: done.code === 0 ? readFileSync(out, 'utf8') : '' }
+  }
+  // 200 lines of code, however many of tests: the orchestrator's choice, as before.
+  grow(200, 900)
+  assert.match(brief([]).text, /a single reading by you/)
+  assert.match(brief(['--lens', 'security']).text, /1 read-only lenses \(security\)/)
+  // 201 to 600: correctness and tests, taken when no lens is given, and only those accepted.
+  grow(201, 0)
+  assert.match(brief([]).text, /2 read-only lenses \(correctness, tests\)/)
+  assert.match(brief(['--lens', 'tests', '--lens', 'correctness']).text, /2 read-only lenses \(tests, correctness\)/)
+  assert.match(brief(['--lens', 'security']).err, /201 lines outside tests: the band decides the readers, correctness, tests/)
+  // Above 600: silent failures too.
+  grow(601, 0)
+  assert.match(brief([]).text, /3 read-only lenses \(correctness, tests, silent failures\)/)
+  assert.match(brief(['--lens', 'correctness', '--lens', 'tests']).err, /601 lines outside tests: the band decides/)
+  // A control round after a correction has no lens whatever the size, and refuses one.
+  const control = brief(['--control'])
+  assert.equal(control.code, 0, control.err)
+  assert.match(control.text, /a single reading by you/)
+  assert.match(brief(['--control', '--lens', 'tests']).err, /--control .* no lens/)
+})

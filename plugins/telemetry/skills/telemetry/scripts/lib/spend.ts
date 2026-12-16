@@ -2,11 +2,8 @@
 // each Paris day with their share over 300 000 of context, by role and by model; the turns a plugin's
 // message opened, by cause; the turns' ends a stop hook refused; and the `declare_wait` calls that
 // repeated the session's previous one. Read from the store's events alone, this machine's. Pure.
-import { recordOfEntry } from '../../../../core/usage-cost.ts'
+import { BIG_CONTEXT, weightedOf } from '../../../../core/usage-cost.ts'
 import { num, record, text } from './manifest.ts'
-
-/** A call reading more context than this is counted apart. */
-export const BIG_CONTEXT = 300_000
 
 interface Call {
   day: string
@@ -15,14 +12,6 @@ interface Call {
   model: string
   weighted: number
   context: number
-}
-
-/** What a call costs in input-token equivalents: the one weighting of the machine's spend. */
-export function weightedOf(e: Record<string, unknown>): { weighted: number; context: number; model: string } | undefined {
-  const read = recordOfEntry({ type: 'assistant', timestamp: text(e['ts']), message: { id: text(e['message']), model: text(e['model']), usage: e['usage'] } })
-  if (read === null) return undefined
-  const { input, output, cache_read, cache_write, hour, model } = read.record
-  return { weighted: input + 0.1 * cache_read + 1.25 * (cache_write - hour) + 2 * hour + 5 * output, context: input + cache_read + cache_write, model: model.replace(/^claude-/, '') }
 }
 
 const NA = (why: string): string => `n/a — ${why}`

@@ -1,11 +1,13 @@
 // hooks/auditor-causes.ts
 // What wakes a watching auditor, over plain values (auditor-tick.ts reads them): a question of the
 // orchestrator it audits left open, that whole orchestration at rest with open work, a defect with
-// no agent nor date, a merged fix with no proof in real use, a launched session at rest. Each is
-// said once by its key, then again at each REMIND_MS while it stands, but a merged fix and a rest,
-// said once, and a defect, said again only once it was gone for REMIND_MS and came back. Every wake
+// no agent nor date, a merged fix with no proof in real use, a launched session at rest, the cost
+// per call or the share of calls over BIG_CONTEXT of the day before above the 7 days' level. Each is
+// said once by its key, then again at each REMIND_MS while it stands, but a merged fix, a rest and a
+// cost drift, said once, and a defect, said again only once it was gone for REMIND_MS and came back. Every wake
 // ends with the state of each session of the audited orchestration.
-import { atWord, isDefectClass, isLedgerMarked, prKey, untilOf, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+import { BIG_CONTEXT } from '../core/usage-cost.ts'
+import { atWord, heldByDate, isDefectClass, isLedgerMarked, prKey, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { instantOf, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
@@ -21,8 +23,9 @@ const DEFECT_KEY = 'defect:'
 const REST_KEY = 'rest:'
 const QUESTION_KEY = 'question:'
 const QUESTION_WAIT_KEY = 'question-wait:'
+const COST_KEY = 'cost:'
 // The keys told for good, never by the hour.
-const ONCE = [PROOF_KEY, REST_KEY, QUESTION_WAIT_KEY]
+const ONCE = [PROOF_KEY, REST_KEY, QUESTION_WAIT_KEY, COST_KEY]
 
 /** `told`: what a reading is told by when that is not its key: the same finding whose key moved says nothing new. */
 export type Finding = { key: string; text: string; told?: string }
@@ -76,17 +79,15 @@ function rowsOf(texts: readonly string[]): Record<string, unknown>[] {
   })
 }
 
-// An open row the operator did not put off and that waits on no date still to come.
+// An open row the operator did not put off and that no date still to come holds (a defect nobody launched is held by none).
 function isDue(row: Record<string, unknown>, now: number): boolean {
-  if (row['state'] !== 'open' || row['deferred']) return false
-  const until = typeof row['blocker'] === 'string' ? untilOf(row['blocker']) : undefined
-  return until === undefined || until <= now
+  return row['state'] === 'open' && !row['deferred'] && !heldByDate(row, now)
 }
 
-/** The open rows that name an agent and the pull request lines, but those the operator put off or that wait on a date still to come. */
+/** The open rows that name an agent, the open defect rows nobody launched and the pull request lines, but those the operator put off or that wait on a date still to come. */
 export function openWork(texts: readonly string[], lines: readonly LedgerLine[], now: number = Date.now()): string[] {
   const rows = rowsOf(texts).flatMap(row => (
-    isDue(row, now) && typeof row['agent'] === 'string' && row['agent'].trim() !== '' ? [`row ${String(row['id'])}`] : []))
+    isDue(row, now) && ((typeof row['agent'] === 'string' && row['agent'].trim() !== '') || isDefectClass(row['class'])) ? [`row ${String(row['id'])}`] : []))
   return [...rows, ...lines.filter(line => line.status !== 'parked').map(line => prKey(line.repo, line.pr))]
 }
 
@@ -150,6 +151,46 @@ export function toSay(findings: readonly Finding[], told: Readonly<Record<string
   return { due, told: { ...kept, ...Object.fromEntries(due.map(finding => [toldBy(finding), now])) } }
 }
 
+/** The days compared, and how far above the level of the 7 days before a figure must stand to be told. */
+export const COST_LEVEL_DAYS = 7
+export const COST_DRIFT = 1.2
+/** Fewer calls than this on the day read, or in the 7 days before it, is no figure to compare. */
+export const COST_MIN_CALLS = 100
+
+/** One Paris day of this machine's calls: their count, their weighted tokens (core's `weightedOf`) and the calls over BIG_CONTEXT. */
+export type DayFigures = { day: string; calls: number; weighted: number; big: number }
+
+const PARIS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' })
+
+/** The Paris day (`YYYY-MM-DD`) of an instant, `days` days later when given. */
+export function parisDay(at: number, days = 0): string {
+  const day = PARIS.format(new Date(at))
+  return days === 0 ? day : new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+}
+
+const thousands = (n: number): string => `${Math.round(n / 1000)}k`
+const percent = (part: number, whole: number): string => `${(100 * part / whole).toFixed(1)} %`
+
+/*
+ * The morning reading of the spend: the cost per call (weighted tokens over calls) and the share of
+ * calls over BIG_CONTEXT of `day`, each against the same figure over the COST_LEVEL_DAYS days before
+ * it taken together. Told once for the day, when either stands COST_DRIFT times above its level; no
+ * figure is compared on fewer than COST_MIN_CALLS calls at either end.
+ */
+export function costFindings(days: readonly DayFigures[], day: string, machine: string): Finding[] {
+  const read = days.find(one => one.day === day)
+  const before = new Set(Array.from({ length: COST_LEVEL_DAYS }, (_, i) => parisDay(Date.parse(`${day}T12:00:00Z`), -1 - i)))
+  const level = days.filter(one => before.has(one.day)).reduce((sum, one) => ({ calls: sum.calls + one.calls, weighted: sum.weighted + one.weighted, big: sum.big + one.big }), { calls: 0, weighted: 0, big: 0 })
+  if (read === undefined || read.calls < COST_MIN_CALLS || level.calls < COST_MIN_CALLS) return []
+  const per = { read: read.weighted / read.calls, level: level.weighted / level.calls }
+  const big = { read: read.big / read.calls, level: level.big / level.calls }
+  const drifts: string[] = []
+  if (per.read > COST_DRIFT * per.level) drifts.push(`cost per call ${thousands(per.read)} weighted tokens against ${thousands(per.level)}`)
+  if (big.read > COST_DRIFT * big.level) drifts.push(`calls over ${thousands(BIG_CONTEXT)} of context ${percent(read.big, read.calls)} against ${percent(level.big, level.calls)}`)
+  if (drifts.length === 0) return []
+  return [{ key: `${COST_KEY}${day}`, text: `spend drift on ${machine}, ${day} (${read.calls} calls) above the level of the ${COST_LEVEL_DAYS} days before it (${level.calls} calls): ${drifts.join('; ')}` }]
+}
+
 /** A session of the orchestration at a wake: its rest, the wait its own file declares, and whether it is at rest past the bound. */
 export type SessionState = Rest & {
   name: string; resting?: boolean; waiting?: string | null | undefined; blocks?: string | null | undefined; waiting_since?: string | null | undefined
@@ -189,8 +230,8 @@ export function wakeText(audited: string, findings: readonly Finding[], sessions
     ...(sessions === null ? ['Its sessions: not read.'] : ['Its sessions on this machine now:', ...sessions.map(session => stateLine(session, now))])].join('\n')
 }
 
-/** What was told and first seen, each an instant by key; `none`, the findings last said as none due. */
-export type Memory = { told: Record<string, number>; seen: Record<string, number>; none?: string }
+/** What was told and first seen, each an instant by key; `none`, the findings last said as none due; `cost`, the last Paris day whose spend was read. */
+export type Memory = { told: Record<string, number>; seen: Record<string, number>; none?: string; cost?: string }
 
 export function parseMemory(text: string): Memory {
   let read: Record<string, unknown> | undefined
@@ -200,5 +241,6 @@ export function parseMemory(text: string): Memory {
   const instants = (value: unknown): Record<string, number> => Object.fromEntries(Object.entries(fieldsOf(value) ?? {})
     .flatMap(([key, at]): [string, number][] => (typeof at === 'number' ? [[key, at]] : [])))
   const none = read?.['none']
-  return { told: instants(read?.['told']), seen: instants(read?.['seen']), ...(typeof none === 'string' ? { none } : {}) }
+  const cost = read?.['cost']
+  return { told: instants(read?.['told']), seen: instants(read?.['seen']), ...(typeof none === 'string' ? { none } : {}), ...(typeof cost === 'string' ? { cost } : {}) }
 }

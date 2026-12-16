@@ -303,6 +303,20 @@ test('a file whose last refresh failed says its repositories unknown, even after
   expect(reading?.list).toEqual([])
 })
 
+test('a file whose last refresh failed names no head Ready: the label it holds is an earlier read, never a Ready to announce or to merge on', async () => {
+  // geo-git-flow#151, 2026-12-16: Ready read at 08:09Z, Not Ready since 08:43Z, the refresh failing; the module said Ready at 08:51Z.
+  const forge: Record<string, string | null> = labelled({ 7: ['Ready'] })
+  const { dollar } = world({ forge })
+  const read = await readUnattended(dollar, 's-orch', NOW)
+  expect([...read?.readyHeads.keys() ?? []]).toEqual(['acme/app#7'])
+  expect(read?.atReady.map(l => l.pr)).toEqual([7])
+  forge['acme/app'] = null
+  const failed = await readUnattended(dollar, 's-orch', NOW + 60_000)
+  expect(failed?.unread).toEqual(['acme/app'])
+  expect([...failed?.readyHeads.keys() ?? []]).toEqual([])
+  expect(failed?.atReady).toEqual([])
+})
+
 test('a launcher listing that cannot be read takes every agent a line names for running', async () => {
   // Unread listing: the agents of 7 and 9 are taken for running, only 8 (a stale wait) is left.
   const { dollar } = world({ launcher: null })
@@ -350,13 +364,16 @@ const DEFECT = (id: number, label: string, more: Record<string, unknown> = {}) =
 const DEFECTS_SAID = 'Défauts sans worker ni date : '
 
 test('the reading names the open defect rows with no live agent and no date, whatever blocker parks them', async () => {
-  const rows = [DEFECT(41, 'PARKED: nobody on it'), DEFECT(42, 'HELD: its worker runs', { agent: 'Agent: held' }), DEFECT(43, 'DATED: in service', { blocker: 'until 2026-11-14T12:00:00Z' }), ROW(44, 'FEATURE: no defect', { blocker: 'measure the load' })]
+  const rows = [DEFECT(41, 'PARKED: nobody on it'), DEFECT(42, 'HELD: its worker runs', { agent: 'Agent: held' }), DEFECT(43, 'DATED: in service', { blocker: 'until 2026-11-14T12:00:00Z', note: 'acme/app#9 merged' }), ROW(44, 'FEATURE: no defect', { blocker: 'measure the load' })]
   // No row is ready here: the launcher's listing is read for the defect rows alone.
   const { dollar, files } = world({ launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: held | Agent: held' })
   files.set(RECORD, readyRecord(rows))
   const reading = await readUnattended(dollar, 's-orch', NOW)
   expect(reading?.ready).toEqual([])
   expect(reading?.defectLine?.startsWith(`${DEFECTS_SAID}PARKED (ligne 41) — `)).toBe(true)
+  // A date alone hides a defect nobody launched from none: only a delivered row awaiting its proof is held by it.
+  files.set(RECORD, readyRecord([DEFECT(45, 'LATER: waits for tomorrow', { blocker: 'until 2999-01-01T00:00:00Z' })]))
+  expect((await readUnattended(dollar, 's-orch', NOW))?.defectLine?.startsWith(`${DEFECTS_SAID}LATER (ligne 45) — `)).toBe(true)
   // A listing that cannot be read names none: an agent may be on each.
   const unread = world({ launcher: null })
   unread.files.set(RECORD, readyRecord(rows))
@@ -380,9 +397,10 @@ test('every turn end says the defect line again, until each row has an agent, a 
   // Two turn ends with no prompt between them leave it once.
   await handlers['turn.complete'](dollar, { reason: 'answer' })
   expect(await turn(parked)).toEqual(all)
-  // An agent on the second, a date on the first, his ruling on the third: each leaves the line, then the line goes.
+  // An agent on the second, a delivered row's date on the first, his ruling on the third: each leaves the line, then the line goes.
   expect(await turn([parked[0]!, DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['FIRST (ligne 41) ; THIRD (ligne 43)'])
-  expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['THIRD (ligne 43)'])
+  expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['FIRST (ligne 41) ; THIRD (ligne 43)'])
+  expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['THIRD (ligne 43)'])
   expect(await turn([DEFECT(43, 'THIRD: parked', { blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' })])).toEqual([])
 })
 

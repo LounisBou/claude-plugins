@@ -364,3 +364,37 @@ test('a reading with nothing due is one log line, written again only once the fi
     `1 findings, none due: question:q-orch-1 told at ${new Date(NOW).toISOString()}`, '0 findings, none due',
   ])
 })
+
+// The spend's morning reading: one api_call event per call, `big` of them reading 400 000 of context.
+const calls = (day: string, count: number, big: number, tag: string) => `${Array.from({ length: count }, (_, i) => JSON.stringify({
+  v: 1, ts: `${day}T12:00:00.000Z`, event: 'api_call', session: 's-x', message: `msg-${tag}-${i}`, model: 'model-x',
+  usage: { input_tokens: 4, cache_creation_input_tokens: 100, cache_read_input_tokens: i < big ? 400_000 : 10_000, output_tokens: 100 },
+})).join('\n')}\n`
+const EVENTS = `${HOME}/.claude/telemetry/events`
+const level = (files: Map<string, string>) => {
+  for (let d = 23; d <= 29; d++) files.set(`${EVENTS}/2026-11-${d}.jsonl`, calls(`2026-11-${d}`, 20, 2, String(d)))
+}
+
+test('the spend of the day before well above the 7 days\' level wakes the auditor once, and is read once a day', async () => {
+  const { dollar, files, prompts } = world()
+  level(files)
+  files.set(`${EVENTS}/2026-11-30.jsonl`, calls('2026-11-30', 120, 100, 'day'))
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const part of ['spend drift on box', '2026-11-30', 'cost per call', 'calls over 300k of context 83.3 % against 10.0 %']) expect(prompts[0]).toContain(part)
+  await watchTick(dollar, NOW + REMIND_MS)
+  expect(prompts).toHaveLength(1)
+})
+
+test('a day at the 7 days\' level, or too few calls to compare, tells nothing', async () => {
+  const same = world()
+  level(same.files)
+  same.files.set(`${EVENTS}/2026-11-30.jsonl`, calls('2026-11-30', 120, 12, 'day'))
+  await watchTick(same.dollar, NOW)
+  expect(same.prompts).toHaveLength(0)
+  const few = world()
+  level(few.files)
+  few.files.set(`${EVENTS}/2026-11-30.jsonl`, calls('2026-11-30', 10, 10, 'day'))
+  await watchTick(few.dollar, NOW)
+  expect(few.prompts).toHaveLength(0)
+})

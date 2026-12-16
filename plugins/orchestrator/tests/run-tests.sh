@@ -4553,11 +4553,20 @@ check_status "an untrusted directory is refused before a tab is made" 1 \
 check "the refusal says how to proceed" "1" \
   "$(env ORCHESTRATOR_TRUST_FILE="$TRUSTF" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" \
      CLAUDE_CODE_SESSION_ID=s-suite bash "$AGENT" spawn --dir "$UNTRUSTED" --title "Agent: trust" --tier deep --prompt p 2>&1 | grep -c -- '--trust')"
-check_status "--trust records it and proceeds" 0 \
+# A dry run writes nothing: --trust under it proceeds and says it would record, the record is
+# left as it was. The record is written by the launch itself, reached here through settle_trust.
+real_trust() { # <record> <dir> [--trust]: the launch's own trust step, outside any dry run
+  env -u ORCHESTRATOR_DRY_RUN ORCHESTRATOR_TRUST_FILE="$1" "$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as ia
+print(ia.settle_trust(sys.argv[1], len(sys.argv) > 2, 'spawn'))" "$2" ${3:+x}
+}
+check_status "--trust proceeds in a dry run" 0 \
   env ORCHESTRATOR_TRUST_FILE="$TRUSTF" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" \
   CLAUDE_CODE_SESSION_ID=s-suite bash "$AGENT" spawn --dir "$UNTRUSTED" --title "Agent: trust" --tier deep --trust --prompt p
-check "the record now holds the directory" "true" \
-  "$("$py" -c "import json,os,sys; d=json.load(open(sys.argv[1])); print(str(d['projects'].get(os.path.realpath(sys.argv[2]),{}).get('hasTrustDialogAccepted')).lower())" "$TRUSTF" "$UNTRUSTED")"
+check "and the dry run leaves the record as it was" '{"projects":{}}' "$(cat "$TRUSTF")"
+check "the launch's own trust step records the directory" "recorded|true" \
+  "$(real_trust "$TRUSTF" "$UNTRUSTED" --trust)|$("$py" -c "import json,os,sys; d=json.load(open(sys.argv[1])); print(str(d['projects'].get(os.path.realpath(sys.argv[2]),{}).get('hasTrustDialogAccepted')).lower())" "$TRUSTF" "$UNTRUSTED")"
 check_status "a directory already recorded needs no flag" 0 \
   env ORCHESTRATOR_TRUST_FILE="$TRUSTF" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" \
   CLAUDE_CODE_SESSION_ID=s-suite bash "$AGENT" spawn --dir "$UNTRUSTED" --title "Agent: trust" --tier deep --prompt p
@@ -4604,8 +4613,14 @@ mkdir -p "$WORK/trust-fresh" "$WORK/trust-acct2"
 printf '{"projects":{}}' > "$WORK/trust-acct2/.claude.json"
 out=$(env -u ORCHESTRATOR_TRUST_FILE CLAUDE_CONFIG_DIR="$WORK/trust-acct2" HOME="$WORK/trust-home" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" \
       CLAUDE_CODE_SESSION_ID=s-suite bash "$AGENT" spawn --dir "$WORK/trust-fresh" --title "Agent: trust" --tier deep --trust --prompt p 2>&1)
-check "a spawn under a plan 2 configuration directory trusts the checkout in that directory's record" "recorded|true|1" \
-  "$(printf '%s\n' "$out" | sed -n 's/^trust=//p')|$("$py" -c "import json,os,sys; print(str(json.load(open(sys.argv[1]))['projects'].get(os.path.realpath(sys.argv[2]),{}).get('hasTrustDialogAccepted')).lower())" "$WORK/trust-acct2/.claude.json" "$WORK/trust-fresh")|$(printf '%s\n' "$out" | grep -c "^launch=.*export CLAUDE_CONFIG_DIR=$WORK/trust-acct2 ")"
+# The dry run says it would record and writes nothing; the launch's own step, under the same plan,
+# writes that plan's record.
+real_plan2=$(env -u ORCHESTRATOR_TRUST_FILE -u ORCHESTRATOR_DRY_RUN CLAUDE_CONFIG_DIR="$WORK/trust-acct2" HOME="$WORK/trust-home" "$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as ia
+print(ia.settle_trust(sys.argv[1], True, 'spawn'))" "$WORK/trust-fresh")
+check "a spawn under a plan 2 configuration directory trusts the checkout in that directory's record" "recorded|recorded|true|1" \
+  "$(printf '%s\n' "$out" | sed -n 's/^trust=//p')|$real_plan2|$("$py" -c "import json,os,sys; print(str(json.load(open(sys.argv[1]))['projects'].get(os.path.realpath(sys.argv[2]),{}).get('hasTrustDialogAccepted')).lower())" "$WORK/trust-acct2/.claude.json" "$WORK/trust-fresh")|$(printf '%s\n' "$out" | grep -c "^launch=.*export CLAUDE_CONFIG_DIR=$WORK/trust-acct2 ")"
 # What a plan names, as the launcher reads it: its record, its transcripts' folder and the variable.
 plan_probe() { # <config dir or empty> <HOME>: TRUST_FILE, PROJECTS_DIR and the variable after use_config
   env -u ORCHESTRATOR_TRUST_FILE -u ORCHESTRATOR_PROJECTS_DIR -u CLAUDE_CONFIG_DIR HOME="$2" CLAUDE_CONFIG_DIR="$WORK/trust-acct" "$py" -c "
@@ -5135,6 +5150,24 @@ owner_note() { # <session>: the dry run of a resume on plan 2 of the home above,
 owner_transcript s-ow-dry-one acc-one; owner_transcript s-ow-dry-two acc-two
 check "a spawn resuming a session of the other plan's account says its owner is moved, one of its own account says nothing" "moved from plan 1|" \
   "$(owner_note s-ow-dry-one)|$(owner_note s-ow-dry-two)"
+# Both plans' .claude.json can name one account (measured 2026-12-16, row 967: the same oauthAccount
+# in both, the resume announced plan 1 and stopped at the host's owner dialog on plan 2's session).
+# The organization a plan really runs on is its stored login's, which the host's `auth status`
+# reports; the file is only the fallback.
+SLHOME="$WORK/slhome"; mkdir -p "$SLHOME/.claude-bis"
+printf '{"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"}}' > "$SLHOME/.claude.json"
+printf '{"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"}}' > "$SLHOME/.claude-bis/.claude.json"
+cat > "$WORK/stored-login-host" <<'HOST'
+#!/bin/sh
+if [ -z "$CLAUDE_CONFIG_DIR" ]; then echo '{"storedLoginOrganizationUuid":"org-one"}'; else echo '{"storedLoginOrganizationUuid":"org-two"}'; fi
+HOST
+chmod +x "$WORK/stored-login-host"
+resume_transcript s-sl-two r-model high org-two
+sl() { ( unset CLAUDE_CONFIG_DIR; HOME="$SLHOME" ORCHESTRATOR_HOST_CLI="$WORK/stored-login-host" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$RSSTATE" \
+    ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" \
+    ORCHESTRATOR_MODELS_MAP="$WORK/e7-no-map.json" bash "$AGENT" spawn --dir "$WORK" --prompt p --title 'Agent: x' --resume s-sl-two "$@" 2>&1 ); }
+check "two plans whose files name one account: the resume runs on the plan the stored login says, not on plan 1" "1|0" \
+  "$(sl | grep -cF "export CLAUDE_CONFIG_DIR=$SLHOME/.claude-bis &&")|$(sl | grep -c 'the resume runs on plan 1')"
 
 plq acc2 "$BIS" 100 10 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cp "$PLST/quota/acc2.json" "$RSSTATE/quota/acc2.json"
 check "a plan with no room left is refused for a resume that would move to it, the fresh agent named" "1|1|0" \
@@ -5252,14 +5285,13 @@ check "a main-thread request with no effort is refused, naming what was missing"
   "$(CLAUDE_CODE_SESSION_ID=s-e7-noeffort bash "$AGENT" pair 2>&1 | grep -c 'names no effort')"
 # The rotation's spawn receives every argument the rotation does not consume, --trust
 # included — but the tab skill's line never said so, and a live rotation into a fresh
-# checkout was refused on the trust question and redone by hand (§39). Read on the record
-# the spawn writes, which is the only artifact that says the flag arrived.
+# checkout was refused on the trust question and redone by hand (§39). Read on the spawn's own
+# line: a dry run writes no record, and says it would record.
 ROTDIR="$WORK/rot-untrusted"; mkdir -p "$ROTDIR"
 printf '{"projects":{}}' > "$TRUSTF"
-check "rotate forwards --trust to the spawn, which records it" "true" \
+check "rotate forwards --trust to the spawn, which says it records it" "1" \
   "$(env ORCHESTRATOR_TRUST_FILE="$TRUSTF" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" \
-      CLAUDE_CODE_SESSION_ID=s-suite bash "$AGENT" rotate --old-tty /dev/ttys999 --dir "$ROTDIR" --title "Agent: rotated" --tier deep --trust --prompt p >/dev/null 2>&1; \
-     "$py" -c "import json,os,sys; d=json.load(open(sys.argv[1])); print(str(d['projects'].get(os.path.realpath(sys.argv[2]),{}).get('hasTrustDialogAccepted')).lower())" "$TRUSTF" "$ROTDIR")"
+      CLAUDE_CODE_SESSION_ID=s-suite bash "$AGENT" rotate --old-tty /dev/ttys999 --dir "$ROTDIR" --title "Agent: rotated" --tier deep --trust --prompt p 2>&1 | grep -c '^trust=recorded$')"
 # The rotation forwards --mcp too: an agent that needed a server is replaced by one that
 # still has it. It is not in the refused list below, and the dry run is where the
 # forwarding is read (§42) — with the name, since the flag carries one now.
@@ -9486,6 +9518,11 @@ PN=$(wcpin "$WCSRC" cl-pin main --pr 7); printf '/dev/ttys901 %s\n' "$PN" > "$CT
 res=$(cprobe close --expect-title 'Agent: review cl-pin')
 check "a close of a review session deletes its pin" "exit=0|0|1" \
   "$(printf '%s\n' "$res" | head -1)|$(exists "$PN")|$(field "$res" ERR | grep -c "^close: deleted checkout $PN\$")"
+PN=$(wcpin "$WCSRC" cl-pinleave main --pr 8); printf '/dev/ttys901 %s\n' "$PN" > "$CT_TABLE"
+res=$(ORCHESTRATOR_LEAVE_PIN=1 cprobe close --expect-title 'Agent: review cl-pinleave')
+check "a close the module makes of a review session leaves its pin, for the round's other records" "exit=0|1|1" \
+  "$(printf '%s\n' "$res" | head -1)|$(exists "$PN")|$(field "$res" ERR | grep -c "^close: left pin $PN: ")"
+bash "$WS" delete "$PN" --discard >/dev/null 2>&1
 CL=$(mkclone "$WCSRC" cl-agkeep feat/cl-agkeep); printf '/dev/ttys901 %s\n' "$CL" > "$CT_TABLE"
 res=$(cprobe close --expect-title 'Agent: cl-agkeep' --keep-checkout)
 check "--keep-checkout of an agent still marks its clone kept" "1|1" \
@@ -14378,8 +14415,11 @@ check "a record locked by another process is not written, and the opening is ref
 rm -f "$BTRUST.lock" "$BTRUST.orchestrator-bak"
 # The spawn calls the same writer: its record is kept the same way.
 printf '{"projects":{"/elsewhere":{"hasTrustDialogAccepted":true}}}' > "$BTRUST"; before=$(cat "$BTRUST")
-env ORCHESTRATOR_TRUST_FILE="$BTRUST" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" CLAUDE_CODE_SESSION_ID=s-suite \
-  bash "$AGENT" spawn --dir "$UNTRUSTED" --title "Agent: trust" --tier deep --trust --prompt p >/dev/null 2>&1
+# Reached through settle_trust, the step a spawn runs: a dry run writes nothing.
+env -u ORCHESTRATOR_DRY_RUN ORCHESTRATOR_TRUST_FILE="$BTRUST" "$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as ia
+ia.settle_trust(sys.argv[1], True, 'spawn')" "$UNTRUSTED" >/dev/null 2>&1
 check "and so is a spawn's, which records the directory the same way" "$before|1" \
   "$(cat "$BTRUST.orchestrator-bak" 2>/dev/null)|$("$py" -c "import json,sys,os; print(int(json.load(open(sys.argv[1]))['projects'][os.path.realpath(sys.argv[2])]['hasTrustDialogAccepted'] is True))" "$BTRUST" "$UNTRUSTED")"
 rm -f "$BTRUST" "$BTRUST.orchestrator-bak"

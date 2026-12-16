@@ -10,7 +10,7 @@ import { parseLauncherArgs } from '../../../core/launcher.ts'
 import { DATA_ROOT_FILE, DATA_ROOT_VERSION } from '../../../core/orchestration.ts'
 import type { RowDeps } from './agent-row.ts'
 import { spawnRefusal } from '../../../hooks/mem-watch.ts'
-import { adapterNode, main, prepDeps, requestOf, rowDeps, runAdapter } from './launcher.ts'
+import { adapterDir, adapterNode, main, prepDeps, requestOf, rowDeps, runAdapter } from './launcher.ts'
 
 const io = (): { out: string[]; err: string[]; io: { out: (t: string) => void; err: (t: string) => void } } => {
   const out: string[] = []
@@ -77,6 +77,15 @@ describe('the launcher entry', () => {
     assert.equal(adapterNode('/opt/node/26.8/bin/node', '/self/node', exists), '/self/node')
     assert.equal(adapterNode(undefined, '/self/node', exists), '/self/node')
     assert.equal(adapterNode('', '/self/node', exists), '/self/node')
+  })
+
+  // Seen 2026-12-14: a session carrying the deployed copy's ORCHESTRATOR_ADAPTER_DIR ran the specs on the deployed scripts.
+  it('takes the adapter directory the caller names only when it is this very directory', () => {
+    const real = (path: string): string => (path === '/link/scripts' ? '/repo/scripts' : path)
+    assert.equal(adapterDir('/link/scripts', '/repo/scripts', real), '/link/scripts')
+    assert.equal(adapterDir('/deployed/scripts', '/repo/scripts', real), '/repo/scripts')
+    assert.equal(adapterDir(undefined, '/repo/scripts', real), '/repo/scripts')
+    assert.equal(adapterDir('', '/repo/scripts', real), '/repo/scripts')
   })
 
   it('puts the agent a spawn launched on its row once the adapter succeeded, and only then', async () => {

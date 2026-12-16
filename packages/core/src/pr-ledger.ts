@@ -487,7 +487,8 @@ export function readyRows(input: RowsRead): ReadyRow[] {
   const now = input.now ?? Date.now()
   return unheldRows(input).flatMap(row => {
     const { blocker } = row
-    if (!blockerFallen(blocker, now)) return []
+    // A date still to come holds the row, but a defect nobody launched (`heldByDate`).
+    if (!blockerFallen(blocker, now) && (typeof blocker !== 'string' || untilOf(blocker) === undefined || heldByDate(row, now))) return []
     // A deferred row comes back on its date, an `until`: any other blocker is no date.
     if (isPutOff(row) && (typeof blocker !== 'string' || untilOf(blocker) === undefined)) return []
     return [namedRow(row)]
@@ -504,7 +505,23 @@ export interface RowsRead {
 
 type OpenRow = Record<string, unknown> & { readonly id: number }
 
-const isPutOff = (row: OpenRow): boolean => typeof row['deferred'] === 'string' && row['deferred'].trim() !== ''
+const isPutOff = (row: Record<string, unknown>): boolean => typeof row['deferred'] === 'string' && row['deferred'].trim() !== ''
+
+// The words that say a pull request merged on a row's note or verdict: `<repo>#<n> merged`, `merged <repo>#<n>`.
+const SAID_MERGED = /[A-Za-z0-9._-]+#\d+ merged\b|\bmerged (?:[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+#\d+/
+
+/**
+ * Whether the date of an open row's `until` blocker, still to come, holds it. A defect nobody launched (no agent,
+ * not put off by the operator) is held by no date, unless its note or verdict says its fix merged and the date
+ * waits on the proof of it; a row with any other blocker is held by none.
+ */
+export function heldByDate(row: Record<string, unknown>, now: number): boolean {
+  const until = typeof row['blocker'] === 'string' ? untilOf(row['blocker']) : undefined
+  if (until === undefined || until <= now) return false
+  const launched = typeof row['agent'] === 'string' && row['agent'].trim() !== ''
+  const delivered = SAID_MERGED.test([row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n'))
+  return !isDefectClass(row['class']) || launched || isPutOff(row) || delivered
+}
 
 // The open rows of the records that neither a live agent nor an open pull request holds.
 function unheldRows(input: RowsRead): OpenRow[] {
@@ -545,15 +562,13 @@ export const isDefectClass = (klass: unknown): boolean => DEFECT_CLASSES.has(kla
 
 /**
  * The open defect rows nobody is on and that wait on no date: neither a live agent nor an open pull request
- * holds the row (as `readyRows` reads it), its blocker is no `until` still to come, and the operator has not
- * deferred it. Any other blocker holds none of them: a defect is fixed, never parked.
+ * holds the row (as `readyRows` reads it), no date still to come holds it (`heldByDate`: a defect nobody launched
+ * takes none), and the operator has not deferred it. Any other blocker holds none of them: a defect is fixed, never parked.
  */
 export function unstaffedDefects(input: RowsRead): ReadyRow[] {
   const now = input.now ?? Date.now()
   return unheldRows(input).flatMap(row => {
-    const { blocker } = row
-    const until = typeof blocker === 'string' ? untilOf(blocker) : undefined
-    return !isDefectClass(row['class']) || isPutOff(row) || (until !== undefined && until > now) ? [] : [namedRow(row)]
+    return !isDefectClass(row['class']) || isPutOff(row) || heldByDate(row, now) ? [] : [namedRow(row)]
   })
 }
 
@@ -564,7 +579,7 @@ export function unstaffedDefects(input: RowsRead): ReadyRow[] {
 export function defectRowsLine(list: readonly ReadyRow[]): string | null {
   if (list.length === 0) return null
   return `Défauts sans worker ni date : ${list.map(row => `${row.keyword} (ligne ${row.id})`).join(' ; ')} — `
-    + 'mets un worker sur chacun dans ce tour (une mesure est sa première phase), ou une date `until` (machine trop chargée, mesure en service)'
+    + 'mets un worker sur chacun dans ce tour (une mesure est sa première phase) : un défaut sans worker ne prend pas de date'
 }
 
 /**

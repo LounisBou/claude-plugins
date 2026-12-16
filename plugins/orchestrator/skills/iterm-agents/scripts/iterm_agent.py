@@ -6934,7 +6934,9 @@ def settle_trust(path, grant, what):
         # a rewrite for nothing is a window in which one of the two loses an entry.
         return "already"
     if grant:
-        grant_directory_trust(path, what)
+        # A dry run names what a real launch would record and writes nothing.
+        if not DRY_RUN:
+            grant_directory_trust(path, what)
         return "recorded"
     real = os.path.realpath(path)
     if trusted is None:
@@ -9227,6 +9229,12 @@ def cmd_close(args):
         elif keeps_clone(checkout, args.expect):
             print("close: left checkout %s: a resume finds it within the hour, then the sweep ends it"
                   % checkout, file=sys.stderr)
+        elif os.environ.get("ORCHESTRATOR_LEAVE_PIN") and os.path.isfile(os.path.join(checkout, ".git")):
+            # The module closes a review session once its verdict is recorded, and the orchestrator
+            # then records the round's other results in this pin: the sweep ends it when its pull
+            # request ends or its head moves.
+            print("close: left pin %s: the round's records still name it, then the sweep ends it"
+                  % checkout, file=sys.stderr)
         else:
             delete_checkout(checkout)
 
@@ -10263,15 +10271,41 @@ def organization_of_transcript(path):
     return found
 
 
-def organization_of_config(config):
-    """The organization the account of configuration directory `config` ("" is plan 1's, the
-    home's) belongs to, read in its `.claude.json`, or None."""
+def stored_login_organization(config):
+    """The organization of the login the host itself holds for configuration directory `config`
+    ("" is plan 1's, the home's): `storedLoginOrganizationUuid` of its `auth status`, which reads the
+    stored credential the host checks a session against, or None when it says none."""
+    env = dict(os.environ)
+    if config:
+        env["CLAUDE_CONFIG_DIR"] = config
+    else:
+        env.pop("CLAUDE_CONFIG_DIR", None)
+    try:
+        done = subprocess.run([HOST_CLI, "auth", "status", "--json"], env=env, capture_output=True,
+                              text=True, timeout=15, stdin=subprocess.DEVNULL)
+        organization = json.loads(done.stdout).get("storedLoginOrganizationUuid")
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return None
+    return organization if isinstance(organization, str) and organization else None
+
+
+def file_organization_of_config(config):
+    """The organization the `oauthAccount` of configuration directory `config`'s `.claude.json`
+    names, or None. The file is the host's cache of the last profile it fetched: it can be a
+    stale copy of another plan's (measured 2026-12-16: both plans' files named one account while
+    the plans' logins were two)."""
     try:
         with open(os.path.join(config or os.path.expanduser("~"), ".claude.json")) as fh:
             organization = json.load(fh)["oauthAccount"]["organizationUuid"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return organization if isinstance(organization, str) and organization else None
+
+
+def organization_of_config(config):
+    """The organization the account of configuration directory `config` really runs on: its stored
+    login's, which the host checks a session's owner against, else what its `.claude.json` names."""
+    return stored_login_organization(config) or file_organization_of_config(config)
 
 
 def plan_of_organization(organization):
@@ -10284,14 +10318,19 @@ def plan_of_organization(organization):
 
 def account_of_config(config):
     """`(accountUuid, organizationUuid)` of the account of configuration directory `config` ("" is
-    plan 1's, the home's), read in its `.claude.json`, or None."""
+    plan 1's, the home's), read in its `.claude.json`, or None: also None when the stored login
+    is of another organization than the file names, the file being then a stale copy whose
+    account is not the one the host runs."""
     try:
         with open(os.path.join(config or os.path.expanduser("~"), ".claude.json")) as fh:
             account = json.load(fh)["oauthAccount"]
         pair = (account["accountUuid"], account["organizationUuid"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return pair if all(isinstance(part, str) and part for part in pair) else None
+    if not all(isinstance(part, str) and part for part in pair):
+        return None
+    stored = stored_login_organization(config)
+    return pair if stored in (None, pair[1]) else None
 
 
 def owner_of_transcript(path):

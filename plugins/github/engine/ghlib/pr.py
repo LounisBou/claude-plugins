@@ -12,7 +12,7 @@ import sys
 import time
 from urllib.parse import quote
 
-from . import bodies, cache, errors, fmt, forge, http, meta, related, repo, stack, writing
+from . import attribution, bodies, cache, errors, fmt, forge, http, meta, related, repo, stack, writing
 
 
 def _current_branch():
@@ -650,6 +650,20 @@ def _viewer():
     return login
 
 
+# GitHub lists at most this many commits of a pull request.
+_COMMITS_LISTED_MAX = 250
+
+
+def _pull_commits(owner, name, number):
+    return http.rest("GET", "/repos/%s/%s/pulls/%s/commits" % (owner, name, number), paginate=True)
+
+
+def _unread_commits(listed, pull):
+    """How many commits of the pull request the listing leaves out: GitHub lists at most 250 of them."""
+    total = pull.get("commits") if isinstance(pull, dict) else None
+    return total - len(listed) if isinstance(total, int) and total > len(listed) else 0
+
+
 def pr_gate(args):
     owner, name = repo.owner_repo()
     try:
@@ -677,6 +691,8 @@ def pr_gate(args):
         {
             # The pull request's commit count at this head, read in the same answer as the head.
             "commits": pull.get("commits"),
+            # The title, whose type a feature is told by: the light lane's `except`.
+            "title": pull.get("title") or "",
             "base": _base(pull),
             "stacked": _stacked(owner, name, pull, reads),
             "ci": _gate_ci(owner, name, pull, sha, statuses, (runs or {}).get("check_runs") or [], reads),
@@ -685,6 +701,15 @@ def pr_gate(args):
     changed = _light_changed(owner, name, pull)
     if changed is not None:
         gate["changed"] = changed
+    # The commits of base..head that carry a Claude or Anthropic author, committer or trailer: a pull request owes none.
+    # Commits the listing leaves out cannot be read: the gate names them unverified, never clean.
+    commits = _pull_commits(owner, name, args.pr)
+    listed = attribution.found(commits)
+    unread = _unread_commits(commits, pull)
+    if unread:
+        listed.append("unverified: %d of %d commits not listed" % (unread, pull["commits"]))
+    if listed:
+        gate["attribution"] = listed
     # Whether the pull request is the reader's own, which the module's unasked writes need: absent when unread.
     author = (pull.get("user") or {}).get("login")
     viewer = _viewer() if author else ""
@@ -919,6 +944,13 @@ def _repo_method(owner, name):
     return "merge"
 
 
+def _check_sha(args):
+    # A short or malformed sha would come back from GitHub as a moved head,
+    # which reads as a race rather than as a typo.
+    if args.sha and not _MERGE_SHA.fullmatch(args.sha):
+        raise errors.UsageError("--sha must be the full 40-character head sha")
+
+
 def pr_merge(args):
     owner, name = repo.owner_repo()
     if getattr(args, "stack", False) or getattr(args, "stack_above", False):
@@ -928,11 +960,7 @@ def pr_merge(args):
         planned = stack.plan(owner, name, args.pr, below=not above, whole=not above)
         if planned is not None:
             return planned
-    if args.sha:
-        # A short or malformed sha would come back from GitHub as a moved head,
-        # which reads as a race rather than as a typo.
-        if not _MERGE_SHA.fullmatch(args.sha):
-            raise errors.UsageError("--sha must be the full 40-character head sha")
+    _check_sha(args)
     if getattr(args, "land_stack", False):
         return _land_stack(owner, name, args)
     method = args.method or _repo_method(owner, name)
@@ -945,6 +973,9 @@ def pr_merge(args):
         payload = {"merge_method": method}
         if args.sha:
             payload["sha"] = args.sha
+        if method == "squash" and getattr(args, "commit_message", None) is not None:
+            payload["commit_title"] = args.commit_title
+            payload["commit_message"] = args.commit_message
         try:
             result = _merge(owner, name, args.pr, payload)
             break
@@ -997,6 +1028,24 @@ def _land_stack(owner, name, args):
                (": " + failure.message) if failure is not None else "")
         )
     return {"merged": True, "sha": merged.get("sha"), "merge_method": method, "stack": number, "members": states}
+
+
+def merge_command(args):
+    """pr-merge as the command line runs it. A squash's message is GitHub's default, built from the pull request's
+    commits: when they carry Claude or Anthropic lines it is built here without them, and sent instead."""
+    _check_sha(args)
+    owner, name = repo.owner_repo()
+    commits = _pull_commits(owner, name, args.pr)
+    # A listing at GitHub's cap may leave commits out: the pull request's own count says, and a merge that cannot read
+    # them all would copy their lines unseen.
+    if attribution.found(commits) or len(commits) >= _COMMITS_LISTED_MAX:
+        pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, args.pr))
+        if _unread_commits(commits, pull):
+            raise errors.ApiError("pull request %s has commits GitHub does not list: their attribution is unverified" % args.pr)
+    if attribution.found(commits):
+        args.commit_title = "%s (#%s)" % ((pull.get("title") if isinstance(pull, dict) else None) or "", args.pr)
+        args.commit_message = attribution.squash_message(commits)
+    return pr_merge(args)
 
 
 def _merge(owner, name, number, payload):
@@ -1142,4 +1191,4 @@ def register(subparsers):
     parser.add_argument("--stack", action="store_true", help="answer the plan of the stack the PR is in, merging nothing, when it is in one of several")
     parser.add_argument("--stack-above", dest="stack_above", action="store_true", help="with --stack: the stack is the PR and what stands on it, none below")
     parser.add_argument("--land-stack", dest="land_stack", action="store_true", help="the PR tops a stack: make it one of GitHub's stacks and land it in one merge")
-    parser.set_defaults(handler=pr_merge)
+    parser.set_defaults(handler=merge_command)
