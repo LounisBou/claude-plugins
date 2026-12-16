@@ -536,11 +536,17 @@ describe('an open defect row nobody is on', () => {
     assert.deepEqual(named(rowText({ id: 1 }) + rowText({ id: 2, class: 'fix' }) + rowText({ id: 3, class: 'bugfix' }) + rowText({ id: 4, class: 'feature' }) + rowText({ id: 5, class: undefined })), [1, 2, 3])
   })
 
-  it('is named whatever its blocker holds, but a date still to come', () => {
+  it('is named whatever its blocker holds, a date included, but for the operator\'s deferral and a delivered row awaiting its proof', () => {
     for (const blocker of ['measure p95', 'none', 'row 4 closed', 'PR acme/app#9 merged', 'release installed', undefined]) {
       assert.deepEqual(named(rowText({ blocker })), [12], String(blocker))
     }
-    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z' })), [])
+    // A date holds a defect nobody launched in none: it is named, and ready, as a row with no date.
+    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z' })), [12])
+    assert.deepEqual(readyRows({ texts: [rowText({ blocker: 'until 2999-01-01T00:00:00Z' })], lines: [], live: new Set(), now: NOW }).map(r => r.id), [12])
+    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' })), [])
+    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' })), [])
+    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', class: 'feature' })), [])
+    assert.deepEqual(readyRows({ texts: [rowText({ blocker: 'until 2999-01-01T00:00:00Z', class: 'feature' })], lines: [], live: new Set(), now: NOW }), [])
     // A date that has come is no date it waits on.
     assert.deepEqual(named(rowText({ blocker: 'until 2026-11-14T11:00:00Z' })), [12])
   })
