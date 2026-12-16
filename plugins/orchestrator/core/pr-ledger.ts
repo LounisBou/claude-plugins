@@ -511,17 +511,21 @@ const isPutOff = (row: Record<string, unknown>): boolean => typeof row['deferred
 // The words that say a pull request merged on a row's note or verdict: `<repo>#<n> merged`, `merged <repo>#<n>`.
 const SAID_MERGED = /[A-Za-z0-9._-]+#\d+ merged\b|\bmerged (?:[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+#\d+/
 
+/** The classes of a row whose work is a reading planned at an instant: a measure, an investigation, a proof. */
+const READING_CLASSES: ReadonlySet<unknown> = new Set(['measure', 'investigation', 'proof'])
+
 /**
- * Whether the date of an open row's `until` blocker, still to come, holds it. A defect nobody launched (no agent,
- * not put off by the operator) is held by no date, unless its note or verdict says its fix merged and the date
- * waits on the proof of it; a row with any other blocker is held by none.
+ * Whether the date of an open row's `until` blocker, still to come, holds it. A row nobody launched (no agent,
+ * not put off by the operator), of whatever class, is held by no date, unless its note or verdict says its fix
+ * merged and the date waits on the proof of it, or it is a reading planned at an instant (class measure,
+ * investigation or proof); a row with any other blocker is held by none.
  */
 export function heldByDate(row: Record<string, unknown>, now: number): boolean {
   const until = typeof row['blocker'] === 'string' ? untilOf(row['blocker']) : undefined
   if (until === undefined || until <= now) return false
   const launched = typeof row['agent'] === 'string' && row['agent'].trim() !== ''
   const delivered = SAID_MERGED.test([row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n'))
-  return !isDefectClass(row['class']) || launched || isPutOff(row) || delivered
+  return READING_CLASSES.has(row['class']) || launched || isPutOff(row) || delivered
 }
 
 // The open rows of the records that neither a live agent nor an open pull request holds.

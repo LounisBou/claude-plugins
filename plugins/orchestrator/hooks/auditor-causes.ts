@@ -76,7 +76,7 @@ function rowsOf(texts: readonly string[]): Record<string, unknown>[] {
   })
 }
 
-// An open row the operator did not put off and that no date still to come holds (a defect nobody launched is held by none).
+// An open row the operator did not put off and that no date still to come holds (a row nobody launched is held by none).
 function isDue(row: Record<string, unknown>, now: number): boolean {
   return row['state'] === 'open' && !row['deferred'] && !heldByDate(row, now)
 }
