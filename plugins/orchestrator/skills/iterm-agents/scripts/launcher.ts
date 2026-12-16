@@ -16,7 +16,7 @@
 // SIGTERM and SIGHUP sent to this process are passed on; SIGINT is not, since the terminal sends
 // it to the whole group and the adapter handles its own.
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -35,8 +35,19 @@ import { modelsMapOf, Refused, resolveTier } from './tier.ts'
 /*
  * The directory as `iterm-agent.sh` names it (ORCHESTRATOR_ADAPTER_DIR): node resolves a module's
  * links, and the adapter builds the paths it prints and runs from its own, as the caller spells them.
+ * Only a spelling of this very directory counts: a variable inherited from a session that runs
+ * another copy (the deployed one) would send this copy's scripts, and its specs, to that copy.
  */
-const HERE = process.env['ORCHESTRATOR_ADAPTER_DIR'] || dirname(fileURLToPath(import.meta.url))
+export function adapterDir(named: string | undefined, own: string, real: (path: string) => string = realpathSync): string {
+  if (named === undefined || named === '') return own
+  try {
+    return real(named) === real(own) ? named : own
+  } catch {
+    return own
+  }
+}
+
+const HERE = adapterDir(process.env['ORCHESTRATOR_ADAPTER_DIR'], dirname(fileURLToPath(import.meta.url)))
 const ADAPTER = join(HERE, 'iterm_agent.py')
 const LINT = join(HERE, '..', '..', 'orchestrator', 'scripts', 'brief-lint.sh')
 const DISPATCH_RECORD = join(HERE, '..', '..', 'orchestrator', 'scripts', 'dispatch-record.sh')
