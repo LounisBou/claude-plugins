@@ -1626,6 +1626,23 @@ test('an orchestrator on another account, every send to its coordinator refused,
   expect(parseRemoteRow(`${ROW_MARKER}${coordinator.files.get(PULLED_ROW) ?? ''}`)).toMatchObject({ name: 'Orch: belt', role: 'orchestrator' })
 })
 
+// Row 986: a remote close or pause removes the row its orchestrator left on its own machine (session end), and nothing
+// ended the copy held here, drawn live until the stale bound, a day.
+test('a row its machine no longer leaves ends here with what it showed', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const home = `${HOME}/.claude/claude-orchestrator`
+  sender.files.set(`${home}/store/shown/s-one`, JSON.stringify({ prose: [{ at: '2026-12-02T15:26:00.000Z', text: 'On merge acme/app#816 ?' }] }) + '\n')
+  await leaveOwnRow(sender.dollar, 's-one')
+  await pullRemoteAsked(coordinator.dollar)
+  const shownHere = `${HOME}/.claude/claude-orchestrator/store/remote-shown/Orch__belt`
+  expect([coordinator.files.has(PULLED_ROW), coordinator.files.has(shownHere)]).toEqual([true, true])
+  // The session ended there: its left files went with it (supervision.ts forgetLeftRow).
+  for (const path of [...sender.files.keys()]) if (path.startsWith(`${home}/left-`)) sender.files.delete(path)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect([coordinator.files.has(PULLED_ROW), coordinator.files.has(shownHere)]).toEqual([false, false])
+  expect(await readRemoteRows(coordinator.dollar)).toEqual([])
+})
+
 // Row 704: a prose question and an idle wait of an orchestrator on another machine reached the sender's pane only.
 test('a question an orchestrator wrote in prose, and what its orchestration waits on, reach a coordinator on another machine through its row', async () => {
   const { sender, coordinator } = acrossAccounts()

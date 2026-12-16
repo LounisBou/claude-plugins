@@ -50,7 +50,7 @@ import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textS
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
   remoteKey, replicaDrawn, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
-  ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
+  seenKey, ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
@@ -4506,6 +4506,31 @@ export async function keepRemoteRow($: Host<'clock' | 'env' | 'fs' | 'process'>,
     }
     await writeAtomicOver(io, path, JSON.stringify(row) + '\n')
   })
+}
+
+/*
+ * The rows read on `machine` that its orchestrators no longer leave there: a session that ends
+ * there takes its left files with it (forgetLeftRow), so a close or a pause on that machine writes
+ * no end here but this one, which the pull's whole reading says. Only a row first read over this
+ * machine's pull (seenOn) is ended, with what it showed: one written here by other means is not
+ * this reading's to judge. `left` holds every name read there, stale or not.
+ */
+export async function endGoneRows($: Host<'clock' | 'env' | 'fs' | 'process' | 'ui'>, machine: string, left: ReadonlySet<string>): Promise<void> {
+  const store = await storeOf($)
+  const entries: { name: string; kind: string }[] = await $.fs.list(`${store}/${REMOTE_ROWS_DIR}`).catch(() => [])
+  const io = storeIo($)
+  let ended = 0
+  for (const entry of entries.slice(0, REMOTE_READ_CAP)) {
+    if (!entry || entry.kind !== 'file' || isTemporary(entry.name) || entry.name.endsWith(STORE_CONTRACT.lock_suffix)) continue
+    const path = `${store}/${REMOTE_ROWS_DIR}/${entry.name}`
+    const row = parseRemoteRow(`${ROW_MARKER}${String(await $.fs.read(path).catch(() => ''))}`)
+    if (row === null || left.has(row.name)) continue
+    const seen: unknown = await $.fs.read(`${store}/${seenKey(row.name)}`).then(text => JSON.parse(String(text)), () => null)
+    if (!isRecord(seen) || seen['machine'] !== machine) continue
+    await withLockOver(io, path, () => io.run(removeArgv(path, `${store}/${remoteShownKey(row.name)}`, `${store}/${remoteWorkersKey(row.name)}`))).catch(() => null)
+    ended++
+  }
+  if (ended > 0) $.ui.invalidate('ui.render')
 }
 
 // The context fill as the host states it at this instant, none when it states none.

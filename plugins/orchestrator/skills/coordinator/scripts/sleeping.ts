@@ -1,5 +1,5 @@
 // The sleeping orchestrators: <state>/sleeping.json, an array of {"name","brief","dir","model",
-// "effort","slept","prs","checkouts"[,"session"][,"config"][,"auditors"]}, its "brief" the dispatch record a wake
+// "effort","slept","prs","checkouts"[,"session"][,"config"][,"machine"][,"auditors"]}, its "brief" the dispatch record a wake
 // runs the takeover on, written in one rename under the coordinator's
 // lock and kept apart from its own record, so it outlives a succession. A sleeping orchestrator
 // is the operator's to wake or drop: nothing here acts on its own.
@@ -71,11 +71,12 @@ export function sleepingLine(one: Sleeper): string {
   const effort = isNone(one['effort']) ? 'none' : shown(one['effort'])
   const session = isNone(one['session']) ? '' : ` | session ${shown(one['session'])}`
   const config = isNone(one['config']) ? '' : ` | config ${shown(one['config'])}`
+  const machine = isNone(one['machine']) ? '' : ` | machine ${shown(one['machine'])}`
   const auditors = (Array.isArray(one['auditors']) ? one['auditors'] : []).map(fieldsOf)
     .map(a => ` | auditor ${shown(a['name'])} session ${shown(a['session'])} dir ${shown(a['dir'])}`).join('')
   return `sleeping ${shown(one['name'])} | since ${shown(one['slept'])} | ${shown(one['dir'])}`
     + ` | prs ${prs.length > 0 ? prs.join(', ') : 'none'} | checkouts ${checkouts.length > 0 ? checkouts.join(', ') : 'none'}`
-    + ` | brief ${shown(one['brief'])} | model ${shown(one['model'])} | effort ${effort}${session}${config}${auditors}`
+    + ` | brief ${shown(one['brief'])} | model ${shown(one['model'])} | effort ${effort}${session}${config}${machine}${auditors}`
 }
 
 /** Whether `name` is the launcher's shape for an orchestrator's title, without its reference. */
@@ -136,7 +137,7 @@ export function sleep(ctx: Context, args: readonly string[]): number {
       const read = AUDITOR_LINE.exec(value ?? '')
       if (read === null) die(`sleep: refused: --auditor reads "<name> | session <id> | dir <absolute path>", as the close printed it, got '${value ?? ''}'`)
       auditors.push({ name: read[1] ?? '', session: read[2] ?? '', dir: read[3] ?? '' })
-    } else if (['--name', '--brief', '--dir', '--model', '--effort', '--session', '--mode', '--config'].includes(option)) {
+    } else if (['--name', '--brief', '--dir', '--model', '--effort', '--session', '--mode', '--config', '--machine'].includes(option)) {
       if (value === undefined) die(`sleep: ${option} needs a value`)
       single.set(option, value)
     } else {
@@ -151,12 +152,14 @@ export function sleep(ctx: Context, args: readonly string[]): number {
   const effort = get('--effort')
   const session = get('--session')
   const config = get('--config')
+  // An orchestrator of another machine: its brief and its directory are files of that machine, which a wake reads there.
+  const machine = get('--machine')
   if (name === '' || brief === '' || dir === '' || model === '') die(SLEEP_USAGE)
   if (!isSleeperName(name)) die(`sleep: refused: the name reads "Orch: <subject>", without its reference, the subject at most 25 characters, got '${name}'`)
   if (!brief.startsWith('/')) die(`sleep: refused: the brief's path must be absolute, got ${brief}`)
-  if (!isReadableFile(brief)) die(`sleep: refused: the brief ${brief} cannot be read: a wake starts on it`)
+  if (machine === '' && !isReadableFile(brief)) die(`sleep: refused: the brief ${brief} cannot be read: a wake starts on it`)
   if (!dir.startsWith('/')) die(`sleep: refused: the directory must be absolute, got ${dir}`)
-  if (!isDirectory(dir)) die(`sleep: refused: the directory ${dir} does not exist: a wake starts in it`)
+  if (machine === '' && !isDirectory(dir)) die(`sleep: refused: the directory ${dir} does not exist: a wake starts in it`)
   // The effort travels with the model: a pause recorded without it would wake its orchestrator
   // at an effort nobody chose.
   if (effort === '') die('sleep: refused: no effort: a pause records the model with its effort, --effort <level> (the paused orchestrator reads both with iterm-agent.sh pair)')
@@ -168,7 +171,7 @@ export function sleep(ctx: Context, args: readonly string[]): number {
   withCoordinatorLock(ctx, 'sleep', () => {
     const all = readSleeping(state)
     if (all.some(one => named(one, name))) die(`sleep: refused: ${name} is already sleeping`)
-    const record = { name, brief, dir, model, effort, slept: utc(ctx.now()), prs, checkouts, ...(session === '' ? {} : { session }), ...(config === '' ? {} : { config }), ...(auditors.length === 0 ? {} : { auditors }) }
+    const record = { name, brief, dir, model, effort, slept: utc(ctx.now()), prs, checkouts, ...(session === '' ? {} : { session }), ...(config === '' ? {} : { config }), ...(machine === '' ? {} : { machine }), ...(auditors.length === 0 ? {} : { auditors }) }
     writeWhole(sleepingPath(state), JSON.stringify([...all, record]))
   })
   ctx.out(`sleeping ${name}`)

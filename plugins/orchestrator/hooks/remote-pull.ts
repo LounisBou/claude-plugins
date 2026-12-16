@@ -23,7 +23,7 @@ import { OPQ_DIR, parseRemoteCopy, remoteCopyFile } from './op-question-format.t
 import { parseAsked, type Asked } from './question.ts'
 import { readdressReplica, receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseLeftShown, parseLeftWorkers, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey, SHOWN_LEFT_DIR, WORKERS_LEFT_DIR } from './remote-row.ts'
-import { enterLeftEntry, keepRemoteRow, keepRemoteShown, keepRemoteWorkers, storeOf, withdrawTakenBack } from './supervision.ts'
+import { endGoneRows, enterLeftEntry, keepRemoteRow, keepRemoteShown, keepRemoteWorkers, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId, SSH_ADDRESS } from './remote-round.ts'
 import { carryWaiting, parseTodoLine, rowHere, takeTodoLine } from './todo.ts'
 
@@ -314,7 +314,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
   rememberRoots(machine, pulled)
   if (pulled.opq !== null) await keepQuestions($, machine, now, null, pulled.opq)
-  await keepRows($, machine, pulled.rows, pulled.shown, pulled.workers, now)
+  await keepRows($, machine, pulled.rows, pulled.shown, pulled.workers, now, pulled.unreadable === 0)
   await takeLines($, machine, dest, pulled.lines, signal)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
   else pulls.cause.delete(`${machine}:unreadable`)
@@ -355,7 +355,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
 // The rows orchestrators left on a machine, each stored as a row received when it passes the
 // receiver's checks, is within the stale bound and is newer than the one held; then the requests
 // kept waiting for those sessions are written into their inbox (todo.ts carryWaiting).
-async function keepRows($: Pulling, machine: string, rows: readonly Read[], shown: readonly Read[], workers: readonly Read[], now: number): Promise<void> {
+async function keepRows($: Pulling, machine: string, rows: readonly Read[], shown: readonly Read[], workers: readonly Read[], now: number, whole: boolean): Promise<void> {
   const fresh: string[] = []
   for (const { object } of rows) {
     const row = parseRemoteRow(`${ROW_MARKER}${JSON.stringify(object)}`)
@@ -374,6 +374,8 @@ async function keepRows($: Pulling, machine: string, rows: readonly Read[], show
     await keepRemoteWorkers($, row.name, workers.map(one => parseLeftWorkers(one.object)).find(one => one?.name === row.name)?.workers ?? null)
       .catch((err: unknown) => logLine($, 'supervision', `what the workers of ${row.name} show, read on ${machine}, was not kept: ${messageOf(err)}`))
   }
+  // A reading cut short may lack a row that is there: only a whole one says a row is gone.
+  if (whole) await endGoneRows($, machine, new Set(rows.map(({ object }) => String(object['name'])))).catch((err: unknown) => logLine($, 'supervision', `the rows gone from ${machine} were not ended: ${messageOf(err)}`))
   await carryWaiting($, machine, fresh).catch((err: unknown) => logLine($, 'todo', `the requests waiting on ${machine}: ${messageOf(err)}`))
 }
 
