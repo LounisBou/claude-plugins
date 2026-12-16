@@ -148,7 +148,10 @@ export async function readInbox($: Inboxing): Promise<void> {
       const received = await receiveReply($, q.id, q.event.reply)
       // Not applied (its question's file locked or not written): left for the next reading.
       if ('unapplied' in received) return false
-      if ('readable' in received) await $.prompt.submit({ text: received.readable })
+      // Not awaited: the host holds a prompt submitted over a running turn until that turn ends, and
+      // this reading, the timer's, would stay under it with its line claimed, the next answers unread
+      // and their questions open on this machine (their asker's ✋ kept) for the turn's length.
+      if ('readable' in received) void Promise.resolve($.prompt.submit({ text: received.readable })).catch((err: unknown) => logLine($, 'question', `the answer to ${q.id} not submitted: ${messageOf(err)}`))
       return true
     })
     // The requests carried with `todo`, in a directory of their own (TODO_INBOX_DIR).
