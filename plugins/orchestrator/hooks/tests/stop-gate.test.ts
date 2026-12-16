@@ -301,6 +301,8 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
         }
         if (p === `${HOME}/.claude/sessions/77.json` && setup.hostRecord !== undefined) return setup.hostRecord
         if (setup.files?.[p] !== undefined) return setup.files[p]
+        // The refused launch the module keeps in the session's store file, as it was written.
+        if (p.startsWith(`${S.root}/store/refused/`) && wrote[p] !== undefined) return wrote[p]!
         if (setup.forge !== undefined && wrote[p] !== undefined) return wrote[p]!
         if (p === `${S.root}/stop-gate/a1b2c3.goals` && setup.goalsShown !== undefined) return setup.goalsShown
         if (p.startsWith(`${S.root}/store/sessions/`) && setup.sessions?.[p.slice(`${S.root}/store/sessions/`.length)] !== undefined) return setup.sessions[p.slice(`${S.root}/store/sessions/`.length)]!
@@ -2071,6 +2073,38 @@ test("a launch the launcher refused holds an orchestrator's or a coordinator's t
   // Only the launcher's own refusal counts: a file that quotes it is no refusal.
   expect(launchRefusal('grep -rn "ERROR: spawn:" docs', refused)).toBeNull()
   expect(launchRefusal(launch.command, refused)).toBe(refusal)
+})
+
+// Seen 2026-12-15 (the reading of the guard's first fix): the refusal was kept in memory, so a /reload-plugins between it and the turn end
+// forgot it; only calls naming the launcher were read; and a refusal the same spawn then went through (rerun with --trust) still held.
+test('a refused launch survives a reload of the module, is read from any script, and is cleared by the same spawn gone through', async () => {
+  const refusal = 'ERROR: spawn: refused: the directory is not trusted; pass --trust'
+  const refused = { isError: true, text: 'Exit code 1', result: { stderr: refusal } }
+  const spawn = 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --dir /w/prose --title "Work: prose"'
+  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  const call = (command: string) => ({ tool: 'Bash', tool_use_id: 't1', command })
+  const run = async (handlers: Guards, dollar: World, command: string, out: object) => { await handlers['tool.call'](dollar, call(command), async () => out) }
+  // A reload between the refusal and the turn end: a fresh module over the same store.
+  const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
+  await run(mounted().handlers, dollar, spawn, refused)
+  expect((await endTurn(mounted().handlers, dollar, working)).block).toBe(refusedLaunchLeft(refusal))
+  // The refusal another script surfaced is read too; a script that quotes it in a clean output is not.
+  expect(launchRefusal('bash /p/scripts/brief.sh send --row 3', refused)).toBe(refusal)
+  expect(launchRefusal('bash /p/scripts/succession.sh start', { result: { stdout: 'done' } })).toBeNull()
+  const other = fakeDollar({ launchName: 'Orch: belt' })
+  await run(mounted().handlers, other.dollar, 'bash /p/scripts/workspace.sh open', refused)
+  expect((await endTurn(mounted().handlers, other.dollar, working)).block).toBe(refusedLaunchLeft(refusal))
+  // The same --dir spawned again and gone through clears it; another --dir does not.
+  const rerun = fakeDollar({ launchName: 'Orch: belt' })
+  const { handlers } = mounted()
+  await run(handlers, rerun.dollar, spawn, refused)
+  await run(handlers, rerun.dollar, spawn.replace('/w/prose', '/w/elsewhere'), { result: { stdout: '/dev/ttys021' } })
+  await run(handlers, rerun.dollar, `${spawn} --trust`, { result: { stdout: '/dev/ttys021' } })
+  expect((await endTurn(handlers, rerun.dollar, working)).block).toBeUndefined()
+  const kept = fakeDollar({ launchName: 'Orch: belt' })
+  await run(handlers, kept.dollar, spawn, refused)
+  await run(handlers, kept.dollar, spawn.replace('/w/prose', '/w/elsewhere'), { result: { stdout: '/dev/ttys021' } })
+  expect((await endTurn(handlers, kept.dollar, working)).block).toBe(refusedLaunchLeft(refusal))
 })
 
 // Seen 2026-12-15: an orchestrator ended its turn with « Voulez-vous autoriser ce réveil unique ? » in prose; the gate let it

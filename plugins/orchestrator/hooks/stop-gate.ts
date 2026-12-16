@@ -463,7 +463,9 @@ export function isSuccessorSpawn(command: string): boolean {
 // `bench-open:`, `rotate:`, `takeover:`) line on the output of a call that ran it. Seen 2026-12-15: an orchestrator
 // refused its auditor did the audit by a read-only subagent and told the operator it was done.
 const LAUNCH_REFUSAL = /^ERROR: (?:spawn|bench-open|rotate|takeover):.*$/m
-const LAUNCHER = /\biterm[-_]agent\.(?:sh|py)\b/
+// Any script of the plugin's may surface the launcher's refusal (iterm-agent.sh, brief.sh, succession.sh, workspace.sh): a
+// call that runs a script file is read, not only the launcher's own.
+const SCRIPT = /\.(?:sh|py)\b/
 
 // Every string a tool's answer holds, whatever its shape.
 function textsOf(value: unknown, depth = 0): string[] {
@@ -472,14 +474,20 @@ function textsOf(value: unknown, depth = 0): string[] {
   return Object.values(value).flatMap(inner => textsOf(inner, depth + 1))
 }
 
-/** The refusal line of a launcher call's output, or null: the call is not the launcher's, or it was not refused. */
+/** The refusal line of a script call's output, or null: the call runs no script, or it was not refused. */
 export function launchRefusal(command: string, out: unknown): string | null {
-  if (!LAUNCHER.test(command)) return null
+  if (!SCRIPT.test(command)) return null
   for (const text of textsOf(out)) {
     const line = LAUNCH_REFUSAL.exec(text)?.[0]
     if (line !== undefined) return line.trim()
   }
   return null
+}
+
+// The directory a launch is given (`--dir <path>`), or null: a refusal is cleared by the same spawn that went through.
+export function launchDir(command: string): string | null {
+  const given = /(?:^|\s)--dir(?:\s+|=)("[^"]*"|'[^']*'|[^\s"']+)/.exec(command.replace(/\\\r?\n/g, ' '))?.[1]
+  return given === undefined ? null : given.replace(/^(["'])(.*)\1$/, '$2')
 }
 
 /** The refusal of a turn end after a refused launch the operator was not asked about. */
