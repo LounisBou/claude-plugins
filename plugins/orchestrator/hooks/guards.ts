@@ -29,14 +29,14 @@ import { proseQuestionsOf } from './prose.ts'
 import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
-  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, launchRefusal, refusedLaunchLeft, proseQuestionLeft,
+  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, launchRefusal, launchDir, refusedLaunchLeft, proseQuestionLeft,
   orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft, willWake,
   type AgentWait, type BusyAgent, type HostStatus, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, refusedKey, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -328,6 +328,23 @@ async function stillWaits($: Held, wait: DeclaredWait | null, sessionId: string)
   return open.size === asked.length && asked.every(id => open.has(id)) && readyRefusal(await boundedReading($, sessionId)) === null
 }
 
+// A launch the launcher refused in a session's Bash call, with its instant and its --dir, kept in the session's store file
+// until the turn end that tells it to ask: a reload of the module between the two forgets nothing. `null` clears it.
+type Refusal = { line: string; at: number; dir: string | null }
+async function keepRefusal($: Held, sessionId: string, refusal: Refusal | null): Promise<void> {
+  await writeAtomic($, `${await storeOf($)}/${refusedKey(sessionId)}`, refusal === null ? '' : `${JSON.stringify(refusal)}\n`)
+}
+async function recallRefusal($: Held, sessionId: string): Promise<Refusal | null> {
+  try {
+    const kept = fieldsOf(JSON.parse(String(await $.fs.read(`${await storeOf($)}/${refusedKey(sessionId)}`))))
+    return typeof kept?.['line'] === 'string' && typeof kept['at'] === 'number'
+      ? { line: kept['line'], at: kept['at'], dir: typeof kept['dir'] === 'string' ? kept['dir'] : null }
+      : null
+  } catch {
+    return null
+  }
+}
+
 // The standing wait taken for this turn's own, said in the log: no call declares it.
 async function keepWait($: Held, declarations: Declarations): Promise<void> {
   const wait = declarations.standing()
@@ -362,8 +379,6 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
   mounted = tick
   // The session whose turn end this module refused, until the host fires its stop again: one refusal a turn.
   let refused: string | null = null
-  // A launch the launcher refused in a session's Bash call, with its instant, until the turn end that tells it to ask.
-  const refusedLaunches = new Map<string, { line: string; at: number }>()
   on('prompt.submit', async ($, e, next) => {
     if (typedByOperator(String(e.origin?.kind ?? ''))) {
       try {
@@ -555,9 +570,18 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
     const refusal = e.agentId ? null : launchRefusal(command, out)
     if (refusal !== null) {
       try {
-        refusedLaunches.set(await $.session.id(), { line: refusal, at: Date.now() })
+        await keepRefusal($, await $.session.id(), { line: refusal, at: Date.now(), dir: launchDir(command) })
       } catch (err) {
         await logLine($, 'guards', `the refused launch could not be kept: ${messageOf(err)}`)
+      }
+    } else if (!e.agentId && /\bspawn\b/.test(command) && out && !answered(out).isError && !answered(out).deny) {
+      // The same spawn, run again and gone through (with --trust, say): the refusal it answers no longer holds the turn end.
+      try {
+        const dir = launchDir(command)
+        const kept = dir === null ? null : await recallRefusal($, await $.session.id())
+        if (kept !== null && kept.dir === dir) await keepRefusal($, await $.session.id(), null)
+      } catch (err) {
+        await logLine($, 'guards', `the refused launch could not be cleared: ${messageOf(err)}`)
       }
     }
     // His hold just recorded: a predecessor takes back what it handed over before anything else.
@@ -638,9 +662,9 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       }
       if (!role || role === 'worker') return next(e)
       // A launch the launcher refused, not put to the operator since, holds an orchestrator's or a coordinator's turn end once.
-      const refusal = role === 'orchestrator' || role === 'coordinator' ? refusedLaunches.get(sessionId) : undefined
-      if (refusal !== undefined && !refired) {
-        refusedLaunches.delete(sessionId)
+      const refusal = role === 'orchestrator' || role === 'coordinator' ? await quietly($, () => recallRefusal($, sessionId), until, null) : null
+      if (refusal !== null && !refired) {
+        await quietly($, () => keepRefusal($, sessionId, null), until, undefined)
         const told = (await quietly($, () => readAsked($), until, [])).some(entry => entry.sender.session === sessionId && Date.parse(entry.at) >= refusal.at)
         if (!told) {
           refused = sessionId
