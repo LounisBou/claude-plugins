@@ -303,6 +303,17 @@ leaves them ready on their review. The `Ready` line says so. The gate reads that
 another run for instance. At that line the tool ends the run and its process group, records nothing,
 and answers `place taken, seen at <time>: « <line> », nothing recorded: run it again later`.
 
+### Stacks
+
+`pr-merge` with `stack: true` lands the stack the pull request is in, in one merge. Every member meets its
+ready gate first, and every gap is said at once, nothing merged if one misses. The engine then checks that
+the top's head holds every member's head (else it names the late one), makes the chain one of GitHub's stacks
+(or adds the members above to the stack its bottom ones are in), and merges the top through GitHub's
+asynchronous merge, which lands every member at once, all or none: one merge commit, no retarget, no
+merge below. GitHub starts the full CI of each pull request it adds to a stack. A stack GitHub cannot hold
+(two pull requests on one branch, members in two of its stacks, a member in none below one in a stack) is
+refused before anything. A landing GitHub did not finish names the members it merged and the others.
+
 ## Guards
 
 **Ready.** Taking a pull request out of draft and merging it

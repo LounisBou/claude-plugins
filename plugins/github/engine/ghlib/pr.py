@@ -922,10 +922,10 @@ def _repo_method(owner, name):
 def pr_merge(args):
     owner, name = repo.owner_repo()
     if getattr(args, "stack", False) or getattr(args, "stack_above", False):
-        # The pull request is in a stack of several: the plan, nothing merged (the caller merges each member under its own gate).
+        # The pull request is in a stack of several: the plan, nothing merged (the caller gates each member, then lands it).
         # --stack-above: only the pull request and what stands on it, none below.
         above = getattr(args, "stack_above", False)
-        planned = stack.plan(owner, name, args.pr, below=not above, walk=not above)
+        planned = stack.plan(owner, name, args.pr, below=not above, whole=not above)
         if planned is not None:
             return planned
     if args.sha:
@@ -933,6 +933,8 @@ def pr_merge(args):
         # which reads as a race rather than as a typo.
         if not _MERGE_SHA.fullmatch(args.sha):
             raise errors.UsageError("--sha must be the full 40-character head sha")
+    if getattr(args, "land_stack", False):
+        return _land_stack(owner, name, args)
     method = args.method or _repo_method(owner, name)
     methods = [method]
     if not args.method:
@@ -953,6 +955,48 @@ def pr_merge(args):
     if isinstance(result, dict):
         result["merge_method"] = method
     return result
+
+
+def _land_stack(owner, name, args):
+    """Land the stack `args.pr` tops in one merge: the top's head holds every member's, the chain is made one of GitHub's
+    stacks, and the asynchronous merge of the top lands them all. What GitHub did is read back from each member."""
+    planned = stack.plan(owner, name, args.pr, whole=True)
+    found = planned["stack"]["members"] if planned else []
+    top = max(found, key=lambda m: m["depth"]) if found else None
+    if top is None or top["pr"] != args.pr:
+        raise errors.UsageError("pull request %s tops no stack of several, nothing merged" % args.pr)
+    if args.sha and top["sha"] != args.sha:
+        raise errors.UsageError("the head of #%s moved: %s given, %s now, nothing merged" % (args.pr, args.sha[:7], (top["sha"] or "")[:7]))
+    behind = stack.late(owner, name, found, top["sha"])
+    if behind:
+        raise errors.UsageError(
+            "the stack cannot be landed whole, nothing merged: the head of #%s does not hold %s, pushed after it"
+            % (args.pr, ", ".join("#%s" % pr for pr in behind))
+        )
+    try:
+        number = stack.make_native(owner, name, found)
+    except errors.GhError as exc:
+        raise errors.ApiError("the stack cannot be made one of GitHub's, nothing merged: %s" % exc.message)
+    method = args.method or _repo_method(owner, name)
+    payload = {"merge_method": method, "sha": top["sha"]}
+    try:
+        merged = _merge_async(owner, name, args.pr, payload)
+        failure = None
+    except errors.GhError as exc:
+        merged, failure = {}, exc
+    states = []
+    for member in sorted(found, key=lambda m: m["depth"]):
+        pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, member["pr"]))
+        states.append({"pr": member["pr"], "merged": bool(isinstance(pull, dict) and pull.get("merged_at")), "state": pull.get("state") if isinstance(pull, dict) else None})
+    left = [s["pr"] for s in states if not s["merged"]]
+    if failure is not None or left:
+        done = [s["pr"] for s in states if s["merged"]]
+        raise errors.ApiError(
+            "the stack %s of GitHub's did not land whole: merged %s; not merged %s%s"
+            % (number, ", ".join("#%s" % pr for pr in done) or "none", ", ".join("#%s" % pr for pr in left) or "none",
+               (": " + failure.message) if failure is not None else "")
+        )
+    return {"merged": True, "sha": merged.get("sha"), "merge_method": method, "stack": number, "members": states}
 
 
 def _merge(owner, name, number, payload):
@@ -1097,4 +1141,5 @@ def register(subparsers):
     )
     parser.add_argument("--stack", action="store_true", help="answer the plan of the stack the PR is in, merging nothing, when it is in one of several")
     parser.add_argument("--stack-above", dest="stack_above", action="store_true", help="with --stack: the stack is the PR and what stands on it, none below")
+    parser.add_argument("--land-stack", dest="land_stack", action="store_true", help="the PR tops a stack: make it one of GitHub's stacks and land it in one merge")
     parser.set_defaults(handler=pr_merge)

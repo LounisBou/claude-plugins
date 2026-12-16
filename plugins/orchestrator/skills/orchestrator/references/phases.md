@@ -19,4 +19,4 @@ A defect he reports needs none of this: its row is dispatched at once, the defec
 ### Stacks
 
 - **Stack the dependent pull requests**, 2 to 4 per stack, each on the previous branch head; an independent phase takes the main branch. Re-merge the base into a stacked branch only on a conflict or when the files overlap (CI runs on the merge ref). Ready: the bottom one on full green CI; a stacked one as the github ready gate reads it (README « Stacked pull requests »).
-- **A stack lands whole**: one `pr-merge` with `stack: true`, full CI once. Where the merge is the operator's, tell him so once, by its bottom one: a member merged alone from the forge's page puts those above it in conflict.
+- **A stack lands whole**: one `pr-merge` with `stack: true`, one merge of GitHub's (README « Stacks »). Where the merge is the operator's, tell him so once: a member merged alone puts those above it in conflict.

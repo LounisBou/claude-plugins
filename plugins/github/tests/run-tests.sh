@@ -4069,119 +4069,138 @@ check "--json after the subcommand is read as before it" "7" \
 check "a format named beside --json wins" "7" "$(gh9 pr-get --branch feat --json --format pr-number)"
 
 
-echo "== pr-merge --stack: the stack a pull request is in, and its order =="
+echo "== pr-merge --stack: the stack a pull request is in, and its landing =="
 
-# stackfix <dir> <default-branch> <workflow text|-> : acme/thing with pull requests 10 (feat/a on main),
-# 11 (feat/b on feat/a), 12 (feat/c on feat/b), 20 (feat/z on main); a workflow file at main, or none for "-".
+# stackfix <dir> <default-branch> : acme/thing with pull requests 10 (feat/a on main), 11 (feat/b on feat/a),
+# 12 (feat/c on feat/b), 20 (feat/z on main), each head sha its number repeated.
 stackfix() {
-  python3 - "$1" "$2" "$3" <<'PY'
-import base64, json, os, sys
-d, default, wf = sys.argv[1:4]
+  python3 - "$1" "$2" <<'PY'
+import json, os, sys
+d, default = sys.argv[1:3]
 os.makedirs(d, exist_ok=True)
 for name in os.listdir(d):
     os.remove(os.path.join(d, name))
 def pull(n, head, base):
-    return {"number": n, "state": "open", "head": {"ref": head, "repo": {"full_name": "acme/thing"}},
+    return {"number": n, "state": "open", "head": {"ref": head, "sha": str(n) * 20, "repo": {"full_name": "acme/thing"}},
             "base": {"ref": base, "repo": {"default_branch": default}}}
 pulls = [pull(10, "feat/a", "main"), pull(11, "feat/b", "feat/a"), pull(12, "feat/c", "feat/b"), pull(20, "feat/z", "main")]
 for p in pulls:
     json.dump(p, open("%s/GET_repos_acme_thing_pulls_%d.json" % (d, p["number"]), "w"))
 json.dump(pulls, open("%s/GET_repos_acme_thing_pulls__state=open&per_page=100.json" % d, "w"))
-if wf == "-":
-    json.dump({"__status": 404, "message": "Not Found"}, open("%s/GET_repos_acme_thing_contents_.github_workflows__ref=main.json" % d, "w"))
-else:
-    json.dump([{"path": ".github/workflows/ci.yml", "type": "file"}], open("%s/GET_repos_acme_thing_contents_.github_workflows__ref=main.json" % d, "w"))
-    json.dump({"content": base64.b64encode(wf.encode()).decode(), "encoding": "base64"}, open("%s/GET_repos_acme_thing_contents_.github_workflows_ci.yml__ref=main.json" % d, "w"))
+PY
+}
+# stacknative <pr:stack-number>... : those pull requests in that stack of GitHub's.
+stacknative() {
+  python3 - "$SF" "$@" <<'PY'
+import json, sys
+d, marks = sys.argv[1], dict(m.split(":") for m in sys.argv[2:])
+name = d + "/GET_repos_acme_thing_pulls__state=open&per_page=100.json"
+pulls = json.load(open(name))
+for p in pulls:
+    if str(p["number"]) in marks:
+        p["stack"] = {"id": 1, "number": int(marks[str(p["number"])]), "position": 1, "size": 3}
+    json.dump(p, open("%s/GET_repos_acme_thing_pulls_%d.json" % (d, p["number"]), "w"))
+json.dump(pulls, open(name, "w"))
 PY
 }
 SF="$WORK/stackfix"
 ghs() { env GH_FIXTURES="$SF" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" "$@"; }
-# plan <pr> : "<order> <members in order>" of the stack plan, or "none" when the pull request merges alone.
+# plan <pr> : "<base> <members in order>" of the stack plan, or "none" when the pull request merges alone.
 plan() {
   ghs pr-merge "$1" --stack --format raw 2>/dev/null | python3 -c '
 import json, sys
 text = sys.stdin.read()
 try:
     s = json.loads(text)["stack"]
-    print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))
+    print(s["base"], " ".join(str(m["pr"]) for m in s["members"]))
 except (KeyError, ValueError):
     print("none")'
 }
 
-stackfix "$SF" main $'on:\n  pull_request:\n  push:\n    branches: [main]\njobs: {}\n'
-check "stacked pull requests with CI merge bottom-up, whichever member is named" "bottom-up main 10 11 12|bottom-up main 10 11 12|bottom-up main 10 11 12" \
+stackfix "$SF" main
+check "the stack is the same whichever member is named" "main 10 11 12|main 10 11 12|main 10 11 12" \
   "$(plan 10)|$(plan 11)|$(plan 12)"
 check "a pull request in no stack is no plan" "none" "$(plan 20)"
 
-# A member of one of GitHub's own stacks (its pull request carries `stack`) is rewritten and retargeted by GitHub when the
-# one below merges: a walk of the whole stack that holds one is refused, nothing merged; a merge alone (--stack-above) is not.
-python3 - "$SF" <<'PY'
-import json, sys
-d = sys.argv[1]
-name = d + "/GET_repos_acme_thing_pulls__state=open&per_page=100.json"
-pulls = json.load(open(name))
-for p in pulls:
-    if p["number"] == 11:
-        p["stack"] = {"id": 1, "number": 11, "position": 2, "size": 3}
-json.dump(pulls, open(name, "w"))
-PY
+# A stack lands in one merge of GitHub's, which holds one chain whose members in one of its stacks are the bottom ones:
+# any other is refused whole, nothing merged; a merge alone (--stack-above) is still planned.
+stacknative 11:7
 refused=$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null)
-check "a stack holding a member of a GitHub stack is refused whole, nothing merged, the member named" "1 1" \
-  "$(printf '%s' "$refused" | grep -c 'cannot be landed whole, nothing merged') $(printf '%s' "$refused" | grep -c '#11 of its 3')"
-check "the same stack read for a merge alone (--stack-above) is still planned" "bottom-up main 10 11 12" \
-  "$(ghs pr-merge 10 --stack --stack-above --format raw | python3 -c 'import json,sys; s=json.load(sys.stdin)["stack"]; print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))')"
+check "a member of a GitHub stack above one in none is refused whole, nothing merged, the one in none named" "1 1" \
+  "$(printf '%s' "$refused" | grep -c 'cannot be landed whole, nothing merged') $(printf '%s' "$refused" | grep -c '#10, below members')"
+check "the same stack read for a merge alone (--stack-above) is still planned" "main 10 11 12" \
+  "$(ghs pr-merge 10 --stack --stack-above --format raw | python3 -c 'import json,sys; s=json.load(sys.stdin)["stack"]; print(s["base"], " ".join(str(m["pr"]) for m in s["members"]))')"
+stackfix "$SF" main
+stacknative 10:7 11:8
+check "members in two stacks of GitHub's are refused whole" "1" "$(ghs pr-merge 12 --stack --format raw 2>&1 >/dev/null | grep -c 'in 2 stacks of GitHub')"
+stackfix "$SF" main
+stacknative 10:7 11:7
+check "a stack whose bottom members are in a stack of GitHub's is planned, the others to add on top" "main 10 11 12" "$(plan 12)"
+
+# land <pr> [args] : the landing's stderr, GH_MERGE_WAIT 0 so a merge GitHub has not done is read at once.
+land() { env GH_MERGE_WAIT=0 GH_FIXTURES="$SF" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" pr-merge "$@" --land-stack --format raw 2>&1 >/dev/null; }
+compared() { printf '{"status":"%s","behind_by":%s}' "$3" "$4" > "$SF/GET_repos_acme_thing_compare_$1...$2.json"; }
+TOP12=$(printf '12%.0s' {1..20})
+stackfix "$SF" main
+compared "$(printf '10%.0s' {1..20})" "$TOP12" behind 1
+compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
+out=$(land 12 --sha "$TOP12")
+check "a member the top's head does not hold refuses the landing, naming it, before any stack is made" "1 0 0" \
+  "$(printf '%s' "$out" | grep -c 'does not hold #10, pushed after it') $(sent_rows "$SF" POST /stacks) $(sent_rows "$SF" PUT /merge-async)"
+compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
+printf '%s' '{"number":7}' > "$SF/POST_repos_acme_thing_stacks.json"
+printf '%s' '{"status":"pending","details":{"uuid":"u-7"}}' > "$SF/PUT_repos_acme_thing_pulls_12_merge-async.json"
+out=$(land 12 --sha "$TOP12" --method merge)
+check "the chain is made one stack of GitHub's, bottom first, and its top merged once, at the head given" "[10, 11, 12] merge $TOP12" \
+  "$(python3 -c "
+import json
+for line in open('$SF/sent.jsonl'):
+    row = json.loads(line)
+    if row['method'] == 'POST' and row['path'].endswith('/stacks'):
+        print(row['body']['pull_requests'], end=' ')
+    if row['method'] == 'PUT' and row['path'].endswith('/merge-async'):
+        print(row['body']['merge_method'], row['body']['sha'])
+")"
+check "a landing GitHub did not finish names what it merged and what it did not" "1" \
+  "$(printf '%s' "$out" | grep -c "stack 7 of GitHub's did not land whole: merged none; not merged #10, #11, #12")"
+stackfix "$SF" main
+stacknative 10:7 11:7
+compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
+compared "$(printf '11%.0s' {1..20})" "$TOP12" ahead 0
+printf '%s' '{"number":7}' > "$SF/POST_repos_acme_thing_stacks_7_add.json"
+land 12 >/dev/null
+check "a stack whose bottom is in a stack of GitHub's is completed on its top, no new stack made" "1 0" \
+  "$(sent_rows "$SF" POST /stacks/7/add) $(sent_rows "$SF" POST /stacks)"
 
 # Without the stack named (--stack-above), the stack is the pull request and what stands on it: a pull request open
 # from the base of another (an integration one) is no part of merging into that base.
+stackfix "$SF" main
 planabove() {
   ghs pr-merge "$1" --stack --stack-above --format raw 2>/dev/null | python3 -c '
 import json, sys
 text = sys.stdin.read()
 try:
     s = json.loads(text)["stack"]
-    print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))
+    print(s["base"], " ".join(str(m["pr"]) for m in s["members"]))
 except (KeyError, ValueError):
     print("none")'
 }
-check "above only: a pull request takes what stands on it, never what is below" "bottom-up main 10 11 12|bottom-up feat/a 11 12|none" \
+check "above only: a pull request takes what stands on it, never what is below" "main 10 11 12|feat/a 11 12|none" \
   "$(planabove 10)|$(planabove 11)|$(planabove 12)"
 
-stackfix "$SF" main $'on:\n  pull_request:\n    branches:\n      - develop\n      - staging\n      - main\n    types: [opened, synchronize, reopened, ready_for_review]\n'
-check "CI only on pull requests to the base merges top-down" "top-down main 10 11 12" "$(plan 11)"
-
-stackfix "$SF" main $'on:\n  pull_request:\n    branches-ignore:\n      - "feat/**"\n'
-check "a branches-ignore filter that spares the base but not the stacked branches reads top-down" "top-down main 10 11 12" "$(plan 12)"
-
-stackfix "$SF" main $'on: [push, pull_request]\n'
-check "a pull_request in a list of events runs on every base: bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
-
-stackfix "$SF" main $'on: {pull_request: {branches: [main]}}\n'
-check "a filter this reader cannot read falls back to bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
-check "the plan says why it fell back" "a pull_request filter of main cannot be read" \
-  "$(ghs pr-merge 10 --stack --format raw | python3 -c 'import json,sys; print(json.load(sys.stdin)["stack"]["why"])')"
-
-stackfix "$SF" main $'on:\n  push:\n    branches: [main]\n'
-check "no workflow runs for a pull request: bottom-up, nothing to wait" "bottom-up main 10 11 12" "$(plan 10)"
-
-stackfix "$SF" main -
-check "no workflow files: bottom-up" "bottom-up main 10 11 12" "$(plan 10)"
-
-stackfix "$SF" main $'on:\n  pull_request:\n    types: [closed]\n'
-check "a pull_request workflow that never runs on open or push is no CI" "bottom-up main 10 11 12" "$(plan 12)"
-
 # A protected branch is no stack base: a release pull request's head is not one.
-stackfix "$SF" main $'on: pull_request\n'
+stackfix "$SF" main
 printf '%s' '{"protected":true}' > "$SF/GET_repos_acme_thing_branches_feat%2Fa.json"
-check "a protected head is no stacked base: 10 is alone, 11 and 12 stack on it" "none|bottom-up feat/a 11 12" "$(plan 10)|$(plan 11)"
+check "a protected head is no stacked base: 10 is alone, 11 and 12 stack on it" "none|feat/a 11 12" "$(plan 10)|$(plan 11)"
 
 # The rules of a base a free plan refuses as no rules (403 « Upgrade to GitHub Pro », or 404) are none: feat/a
 # stacks as before, silently. Any other error of that read is named, and feat/a reads as long-lived.
-stackfix "$SF" main $'on: pull_request\n'
+stackfix "$SF" main
 printf '%s' '{"protected":false}' > "$SF/GET_repos_acme_thing_branches_feat%2Fa.json"
 printf '%s' '{"__status":403,"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
-check "a base whose rules a free plan refuses is no protected branch: 11 and 12 stack on feat/a, so 10 stacks them" "bottom-up main 10 11 12" "$(plan 10)"
+check "a base whose rules a free plan refuses is no protected branch: 11 and 12 stack on feat/a, so 10 stacks them" "main 10 11 12" "$(plan 10)"
 printf '%s' '{"__status":404,"message":"Not Found"}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
-check "a base whose rules answer 404 is no protected branch either: 10 stacks 11 and 12 on feat/a" "bottom-up main 10 11 12" "$(plan 10)"
+check "a base whose rules answer 404 is no protected branch either: 10 stacks 11 and 12 on feat/a" "main 10 11 12" "$(plan 10)"
 check "a 404 of the rules is said nowhere" "0" "$(ghs pr-merge 11 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
 check "the free plan's refusal of the rules is said nowhere" "0" "$(ghs pr-merge 11 --stack --format raw 2>&1 >/dev/null | grep -c 'cannot read whether' || true)"
 printf '%s' '{"__status":500,"message":"boom"}' > "$SF/GET_repos_acme_thing_rules_branches_feat%2Fa__per_page=100.json"
@@ -4193,7 +4212,7 @@ check "the failed rules read is named on stderr" "1" "$(ghs pr-merge 11 --stack 
 # stackdraft <drafts> <sibling> : the stack above, the pull requests numbered <drafts> (space separated) drafts,
 # and with <sibling> 1 a pull request 13 (feat/d on feat/a, a sibling of 11).
 stackdraft() {
-  stackfix "$SF" main $'on: pull_request\n'
+  stackfix "$SF" main
   python3 - "$SF" "$1" "$2" <<'PY'
 import json, sys
 d, drafts, sibling = sys.argv[1], [int(n) for n in sys.argv[2].split()], sys.argv[3] == "1"
@@ -4211,24 +4230,26 @@ PY
 stackdraft "11" 0
 check "a draft above is left out with what stands on it: the bottom merges alone" "none" "$(plan 10)"
 stackdraft "11" 1
-check "a draft above is left out and its non-draft sibling stays" "bottom-up main 10 13" "$(plan 10)"
+check "a draft above is left out and its non-draft sibling stays" "main 10 13" "$(plan 10)"
 stackdraft "12" 0
-check "a draft on top of the stack is left out, the rest stays" "bottom-up main 10 11" "$(plan 10)"
+check "a draft on top of the stack is left out, the rest stays" "main 10 11" "$(plan 10)"
 stackdraft "11 12" 1
-check "a draft above and its draft descendant are left out together" "bottom-up main 10 13" "$(plan 10)"
+check "a draft above and its draft descendant are left out together" "main 10 13" "$(plan 10)"
 stackdraft "10" 0
-check "a draft below the asked pull request stays a member, the walk refuses on it" "bottom-up main 10 11 12" "$(plan 11)"
+check "a draft below the asked pull request stays a member, the walk refuses on it" "main 10 11 12" "$(plan 11)"
 stackdraft "11" 0
-check "the asked pull request itself a draft: the stack is as before" "bottom-up main 10 11 12" "$(plan 11)"
+check "the asked pull request itself a draft: the stack is as before" "main 10 11 12" "$(plan 11)"
 stackdraft "" 0
-check "no draft: the whole stack" "bottom-up main 10 11 12" "$(plan 10)"
+check "no draft: the whole stack" "main 10 11 12" "$(plan 10)"
+stackdraft "" 1
+check "two pull requests on one branch are no chain: the stack is refused whole" "1" "$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null | grep -c '#11, #13 stand on the same branch')"
 
 # Without --stack the merge goes through whatever the stack, as it always did.
-stackfix "$SF" main $'on: pull_request\n'
+stackfix "$SF" main
 printf '%s' '{"merged":true,"message":"ok"}' > "$SF/PUT_repos_acme_thing_pulls_10_merge.json"
 check "pr-merge without --stack merges the pull request itself" "True" \
   "$(ghs pr-merge 10 --format raw | python3 -c 'import json,sys; print(json.load(sys.stdin)["merged"])')"
-check "and reads no stack" "0" "$(grep -c 'contents' "$SF/sent.jsonl" || true)"
+check "and reads no stack" "0" "$(grep -c 'state=open' "$SF/sent.jsonl" || true)"
 
 echo "== the hooks module's tests =="
 
