@@ -525,8 +525,12 @@ const READING_CLASSES: ReadonlySet<unknown> = new Set(['measure', 'investigation
 /** A row whose class is a reading planned at an instant (measure, investigation, proof), not work to launch. */
 export const isReadingClass = (klass: unknown): boolean => READING_CLASSES.has(klass)
 
-// The same said in French, a merge a row's note, verdict or why states: « fusionnée », not « non fusionnée ».
-const SAID_FUSIONNE = /(?<!\bnon[ -])\bfusionn[ée]e?s?\b/i
+/*
+ * The same said in French, a merge a row's note, verdict or why states: « fusionné », « fusionnée » and their
+ * plurals, not « fusionne » nor « non fusionnée » nor « pas encore fusionnée ». Letter bounds are Unicode ones:
+ * an ASCII \b does not hold after « é ».
+ */
+const SAID_FUSIONNE = /(?<!\p{L})(?<!\b(?:non|pas)(?: encore)?[ -])fusionn(?:é|ée)s?(?!\p{L})/iu
 const PR_NAMED = /(?:[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+#\d+/g
 
 /** The state (`OPEN`, `MERGED`, `CLOSED`) of pull requests by `<owner/name>#<n>`, lower case: what the machine's pull request file reads. */

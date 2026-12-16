@@ -579,6 +579,9 @@ describe('an open defect row nobody is on', () => {
     // Without the file, the words say it, French too, but « non fusionnée » does not.
     assert.equal(held({ why: 'fusionnée (front-office#2067) ; preuve' }, new Map()), true)
     assert.equal(held({ why: 'non fusionnée (front-office#2067)' }, new Map()), false)
+    assert.equal(held({ why: 'le correctif est fusionné ; preuve plus tard' }, new Map()), true)
+    assert.equal(held({ why: 'pas encore fusionnée' }, new Map()), false)
+    assert.equal(held({ why: 'ne fusionne pas encore' }, new Map()), false)
     // A row never launched, whose fix no state nor word says merged, is held by no date.
     assert.equal(held({ why: 'à corriger (front-office#2100)' }), false)
     assert.equal(held({ why: 'une date choisie' }), false)
