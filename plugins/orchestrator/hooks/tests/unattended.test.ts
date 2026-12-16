@@ -303,6 +303,20 @@ test('a file whose last refresh failed says its repositories unknown, even after
   expect(reading?.list).toEqual([])
 })
 
+test('a file whose last refresh failed names no head Ready: the label it holds is an earlier read, never a Ready to announce or to merge on', async () => {
+  // geo-git-flow#151, 2026-12-16: Ready read at 08:09Z, Not Ready since 08:43Z, the refresh failing; the module said Ready at 08:51Z.
+  const forge: Record<string, string | null> = labelled({ 7: ['Ready'] })
+  const { dollar } = world({ forge })
+  const read = await readUnattended(dollar, 's-orch', NOW)
+  expect([...read?.readyHeads.keys() ?? []]).toEqual(['acme/app#7'])
+  expect(read?.atReady.map(l => l.pr)).toEqual([7])
+  forge['acme/app'] = null
+  const failed = await readUnattended(dollar, 's-orch', NOW + 60_000)
+  expect(failed?.unread).toEqual(['acme/app'])
+  expect([...failed?.readyHeads.keys() ?? []]).toEqual([])
+  expect(failed?.atReady).toEqual([])
+})
+
 test('a launcher listing that cannot be read takes every agent a line names for running', async () => {
   // Unread listing: the agents of 7 and 9 are taken for running, only 8 (a stale wait) is left.
   const { dollar } = world({ launcher: null })
