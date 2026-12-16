@@ -76,6 +76,18 @@ test('open work is an open row with an agent and an open pull request line; a de
   expect(openWork([`${rows}\nnot json`], lines)).toEqual(['row 1', 'acme/app#5'])
 })
 
+test('an open defect row nobody launched is open work, dated or not, but for a delivered row awaiting its proof and the operator\'s deferral', () => {
+  const later = 'until 2999-01-01T00:00:00Z'
+  const rows = [
+    { id: 1, state: 'open', class: 'defect' },
+    { id: 2, state: 'open', class: 'fix', blocker: later },
+    { id: 3, state: 'open', class: 'defect', blocker: later, note: 'acme/app#9 merged' },
+    { id: 4, state: 'open', class: 'defect', blocker: later, deferred: 'later, 2026-11-30' },
+    { id: 5, state: 'open', class: 'feature', blocker: later },
+  ].map(row => JSON.stringify(row)).join('\n')
+  expect(openWork([rows], [], NOW)).toEqual(['row 1', 'row 2'])
+})
+
 // --- a defect nobody is on ------------------------------------------------------------------
 
 const DEFECT = { id: 12, keyword: 'LOSTWAKE', subject: 'a wake is lost' }
