@@ -9,19 +9,20 @@
 // launcher's listing, read for a defect alone, is the same rule the orchestrator's own turn end
 // names its defects by.
 import { unstaffedDefects, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
-import { defectFindings, idleFinding, openWork, parseMemory, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
+import { costFindings, defectFindings, idleFinding, parisDay, COST_LEVEL_DAYS, type DayFigures, openWork, parseMemory, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
 import { beatReload, readName, type Ticking } from './guards.ts'
 import { readAsked } from './question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { restingSessions, type Resting } from './resting.ts'
 import { hostRecordOf, roleOf } from './session-name.ts'
 import { parseSessionName } from '../core/names.ts'
+import { BIG_CONTEXT, weightedOf } from '../core/usage-cost.ts'
 import { launcherOf } from '../core/orchestration.ts'
 import { listing, liveNames, orchestrationOf, watchedIn, watchRecordPath } from './stop-gate.ts'
 import { chainAgents, parseSessionRow, parseWaitRecord, pidsAsked, readNoted, sessionKey, sessionRole, storeOf, waitKey, watchedKey, type SessionRow } from './supervision.ts'
 import { linesOf, projectRecords } from './unattended.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
-import { messageOf, type Host, type On } from './host.ts'
+import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 
 // The nouns the wake holds.
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool' | 'ui' | 'settings'>
@@ -139,6 +140,56 @@ async function machinesOf($: Held): Promise<string[] | null> {
   return null
 }
 
+/*
+ * The calls of each Paris day, `day` and the COST_LEVEL_DAYS before it, from the telemetry events of
+ * this machine's host configuration directories (each holds the calls of its own
+ * sessions): a call read twice is one, by its message. Null when a day file is there and unread.
+ */
+async function callsOf($: Held, day: string): Promise<DayFigures[] | null> {
+  const home = (await $.env.get('HOME')) ?? ''
+  const configs = [...new Set([await configDir($), [home, '.claude'].join('/'), `${home}/.claude-bis`])]
+  const first = parisDay(Date.parse(`${day}T12:00:00Z`), -COST_LEVEL_DAYS - 1)
+  const last = parisDay(Date.parse(`${day}T12:00:00Z`), 1)
+  const seen = new Set<string>()
+  const figures = new Map<string, DayFigures>()
+  for (const config of configs) {
+    const dir = `${config}/telemetry/events`
+    for (const file of await $.fs.list(dir).catch(() => [])) {
+      const utc = /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(file.name)?.[1]
+      if (file.kind !== 'file' || utc === undefined || utc < first || utc > last) continue
+      let text: string
+      try {
+        text = String(await $.fs.read(`${dir}/${file.name}`))
+      } catch (err) {
+        await logLine($, 'auditor-wake', `spend not judged: ${dir}/${file.name}: ${messageOf(err)}`)
+        return null
+      }
+      for (const line of text.split('\n')) {
+        if (!line.includes('"event":"api_call"')) continue
+        let event: unknown
+        try {
+          event = JSON.parse(line)
+        } catch {
+          continue
+        }
+        const fields = fieldsOf(event)
+        const cost = fields === undefined ? undefined : weightedOf(fields)
+        const message = fields?.['message']
+        const at = Date.parse(String(fields?.['ts']))
+        if (fields === undefined || cost === undefined || typeof message !== 'string' || seen.has(message) || Number.isNaN(at)) continue
+        seen.add(message)
+        const own = parisDay(at)
+        const figure = figures.get(own) ?? { day: own, calls: 0, weighted: 0, big: 0 }
+        figure.calls += 1
+        figure.weighted += cost.weighted
+        if (cost.context > BIG_CONTEXT) figure.big += 1
+        figures.set(own, figure)
+      }
+    }
+  }
+  return [...figures.values()]
+}
+
 // The auditor's own rank after its subject (« Audit: billing 3 »), and the reference a tab shows after a name.
 const RANK = / \d+$/
 const SHOWN_REFERENCE = / \[[^\]\s]+\]$/
@@ -184,6 +235,7 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   const waiting = await waitsOnOperator($, orchestrators)
   const findings = questionFindings(await readAsked($), audited, now, waiting)
   let seen = memory.seen
+  let cost = memory.cost
   let rests: SessionRest[] | null = null
   let resting: Resting[] = []
   if (orchestrators.length === 0) await logLine($, 'auditor-wake', `${audited}: no live session read here, its rest and defects not judged`)
@@ -200,6 +252,15 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
     }
     const machines = await machinesOf($)
     if (machines !== null) findings.push(...proofFindings(records.texts, machines, now))
+    // The morning reading: the day before, once for each Paris day.
+    const yesterday = parisDay(now, -1)
+    if (cost !== yesterday) {
+      const days = await callsOf($, yesterday)
+      if (days !== null) {
+        findings.push(...costFindings(days, yesterday, machines?.[0] ?? 'this machine'))
+        cost = yesterday
+      }
+    }
     resting = await restingOf($, own, now)
     findings.push(...restingFindings(resting, now))
   }
@@ -216,7 +277,7 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
     const each = findings.map(finding => `${finding.key} told at ${new Date(memory.told[finding.told ?? finding.key] ?? now).toISOString()}`)
     await logLine($, 'auditor-wake', `${findings.length} findings, none due${each.length === 0 ? '' : `: ${each.join(', ')}`}`)
   }
-  await writeAtomic($, path, `${JSON.stringify({ told, seen, none })}\n`)
+  await writeAtomic($, path, `${JSON.stringify({ told, seen, none, cost })}\n`)
   return WATCH_TICK_MS
 }
 
