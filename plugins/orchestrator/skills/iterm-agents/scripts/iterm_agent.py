@@ -6934,7 +6934,9 @@ def settle_trust(path, grant, what):
         # a rewrite for nothing is a window in which one of the two loses an entry.
         return "already"
     if grant:
-        grant_directory_trust(path, what)
+        # A dry run names what a real launch would record and writes nothing.
+        if not DRY_RUN:
+            grant_directory_trust(path, what)
         return "recorded"
     real = os.path.realpath(path)
     if trusted is None:
