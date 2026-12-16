@@ -309,10 +309,11 @@ and answers `place taken, seen at <time>: « <line> », nothing recorded: run it
 meets its ready gate first, and every gap is said at once, nothing written if one misses. The engine then
 checks that the top's head holds every member's head (else it names the late one), retargets the top onto
 the stack's base and merges it once, with a merge commit; GitHub marks each member below merged,
-its head reachable from the base, and the engine waits for it (`GH_STACK_WAIT`, 300 s) and names any left
+its head reachable from the base, and the engine waits for it (`GH_STACK_WAIT`, 45 s) and names any left
 open. A stack that is wholly one of GitHub's is merged by its top as it is: GitHub's merge lands every
-member. A repository without merge commits, or a squash or rebase asked, refuses the retarget landing: only a
-merge commit brings the members' commits onto the base. A stack that is no chain, or whose members in one of GitHub's stacks are not its bottom ones, is
+member. The retarget landing needs merge commits and head branches deleted on merge: GitHub then deletes
+each member's branch, retargets the next onto the base and marks it merged. A repository without either, or a
+squash or rebase asked, is refused before anything. A stack that is no chain, or whose members in one of GitHub's stacks are not its bottom ones, is
 refused before anything.
 
 ## Guards

@@ -4233,6 +4233,10 @@ check "a member the top's head does not hold refuses the landing, naming it, bef
 compared "$(printf '10%.0s' {1..20})" "$TOP12" ahead 0
 printf '%s' '{"merged":true,"sha":"abcdef0123456789abcdef0123456789abcdef01","message":"ok"}' > "$SF/PUT_repos_acme_thing_pulls_12_merge.json"
 out=$(land 12 --sha "$TOP12" --method merge)
+check "a repository that keeps merged head branches refuses the landing before any write, saying why" "1 0 0 0 0" \
+  "$(printf '%s' "$out" | grep -c 'delete_branch_on_merge off') $(writes)"
+printf '%s' '{"allow_merge_commit":true,"delete_branch_on_merge":true}' > "$SF/GET_repos_acme_thing.json"
+out=$(land 12 --sha "$TOP12" --method merge)
 check "the top is retargeted onto the stack's base and merged once, at the head given; nothing below merged, no stack made" "1 1 0 0 main merge $TOP12" \
   "$(writes) $(python3 -c "
 import json

@@ -1013,6 +1013,14 @@ def _land_prepare(owner, name, args):
                 "commits onto %s, so GitHub would mark none merged; a merge commit does" % (method, base)
             )
         args.method = "merge"
+        # GitHub marks a member below merged once its base branch is gone and it is retargeted onto the base: that
+        # cascade runs only where a merged pull request's head branch is deleted.
+        info = http.rest("GET", "/repos/%s/%s" % (owner, name))
+        if not (isinstance(info, dict) and info.get("delete_branch_on_merge") is True):
+            raise errors.UsageError(
+                "the stack cannot be landed in one merge, nothing merged: %s/%s keeps the head branches of merged pull "
+                "requests (delete_branch_on_merge off), so GitHub would mark none of the members below merged" % (owner, name)
+            )
         try:
             http.rest("PATCH", "/repos/%s/%s/pulls/%s" % (owner, name, args.pr), {"base": base})
         except errors.GhError as exc:
@@ -1021,7 +1029,7 @@ def _land_prepare(owner, name, args):
 
 
 def _stack_wait():
-    raw = os.environ.get("GH_STACK_WAIT", "300")
+    raw = os.environ.get("GH_STACK_WAIT", "45")
     try:
         seconds = float(raw)
     except ValueError:
@@ -1033,7 +1041,7 @@ def _stack_wait():
 
 def _land_wait(owner, name, merged, below):
     """The merge of the top, once GitHub marked each member below merged (their heads reachable from the base), at most
-    GH_STACK_WAIT seconds (default 300). A member left open is an error naming it, the top's merge named too."""
+    GH_STACK_WAIT seconds (default 45, inside the call's budget). A member left open is an error naming it, the top's merge named too."""
     deadline = time.monotonic() + _stack_wait()
     left = list(below)
     while True:
