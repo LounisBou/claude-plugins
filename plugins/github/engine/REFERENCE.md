@@ -52,8 +52,6 @@ a prefix of it (7 hex or more); without one it pins the head the gate checked.
 A PR in a stack refuses the synchronous merge (403): `pr-merge` then uses the
 asynchronous merge endpoint, same method and `--sha`, and waits for the merge at most `GH_MERGE_WAIT` seconds
 (default 60), printing the merge commit sha, or exiting 3 with the request's uuid.
-`pr-merge --stack` on a stack with a member of a GitHub stack (its pull request carries `stack`) merges nothing and
-refuses, naming the members: GitHub rewrites and retargets them when the one below merges, so the walk cannot land the stack whole.
 
 ### Review threads and comments
 
