@@ -4094,6 +4094,25 @@ check "--plan 3 is refused, and so is --plan on an agent, while an orchestrator'
   "$(plopn --plan 3 | grep -c -- '--plan is 1, 2 or auto')|$(opn 'Orch: gateway' --title 'Agent: a' --plan 2 | grep -c -- '--plan routes an orchestrator at its birth')|$(opn 'Orch: gateway' --successor --plan 2 | grep -c -- '--plan routes an orchestrator at its birth')|$(opn 'Orch: gateway' --title 'Agent: a' --plan 2 >/dev/null 2>&1; echo $?)"
 plrole() { HOME="$PLHOME" OPST="$PLST" opn "$@" --plan 2; }
 plon() { sed -n 's/^launch=//p' | grep -cF "export CLAUDE_CONFIG_DIR=$PLHOME/.claude-bis &&"; }
+# A fresh worker or reviewer leaves its caller's plan for the other when the caller's pace is short
+# (its quota gone before its reset, as the status line reads it) and the other plan's is not. A
+# window half gone at 90 % projects 180 %; at 10 % it projects 20 %.
+rm -f "$PLST/quota/"*.json
+RESET=$(( $(date +%s) + 9000 ))
+pcq() { printf '{"version":1,"account":"%s","config":"%s","five_hour":{"used_percentage":%s,"resets_at":%s},"at":"%s"}' "$1" "$2" "$3" "$RESET" "$NOW" > "$PLST/quota/$1.json"; }
+pwk() { OPCFG="$PLHOME/.claude" HOME="$PLHOME" OPST="$PLST" opn 'Orch: gateway' "$@"; }
+pcq acc1 "$PLHOME/.claude" 90; pcq acc2 "$PLHOME/.claude-bis" 10
+check "a worker whose plan's pace is short is launched on the other plan, a reviewer too, and the move is said" "1|1|1" \
+  "$(pwk --title 'Work: a' | plon)|$(pwk --title 'Review: a' | plon)|$(pwk --title 'Work: a' | grep -c 'the pace of plan 1 is short and plan 2 is not')"
+check "a resumed worker, whose cache lives on its plan, stays" "0" \
+  "$(pwk --title 'Work: a' --resume abc-1 | sed -n 's/^launch=//p' | grep -cF "export CLAUDE_CONFIG_DIR=$PLHOME/.claude-bis")"
+pcq acc2 "$PLHOME/.claude-bis" 60
+check "a worker stays where it is when the other plan is projected to run out too" "0" \
+  "$(pwk --title 'Work: a' | plon)"
+pcq acc1 "$PLHOME/.claude" 50; pcq acc2 "$PLHOME/.claude-bis" 10
+check "a worker stays where it is when its plan's pace is not short" "0" \
+  "$(pwk --title 'Work: a' | plon)"
+rm -f "$PLST/quota/"*.json
 check "--plan 2 routes an auditor, still left of its orchestrator, the coordinator's successor and an auditor's own" \
   "1|left|1|1" \
   "$(plrole 'Orch: gateway' --auditor --title 'Audit: a' | plon)|$(plrole 'Orch: gateway' --auditor --title 'Audit: a' | sed -n 's/^side=//p')|$(plrole 'Coord: ops' --coordinator-successor --title 'Coord: ops' | plon)|$(ORCHESTRATOR_AUDITOR=1 plrole 'Audit: a' --successor | plon)"
