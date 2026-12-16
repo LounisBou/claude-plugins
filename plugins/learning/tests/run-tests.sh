@@ -27,8 +27,11 @@ health() { "${NODE[@]}" "$SCRIPTS/health.ts" --config "$CONFIG"; }
 check "no journal is said in one line" "learning health: no journal found, no plugin writes learning events yet." "$(health)"
 
 mkdir -p "$CONFIG/github/journal"
-EVENT='{"v":1,"id":"20261114T101500Z-0a1b2c3d","at":"2026-11-14T10:15:00Z","kind":"refusal","source":{"plugin":"github","code":"github.ready.missing-review"},"subject":{"repo":null,"pr":null,"head":null},"context":{"role":null,"mode":null,"paths":[],"languages":[],"session":null},"evidence":[],"trust":"computed"}'
-printf '%s\n' "$EVENT" > "$CONFIG/github/journal/20261114T101500Z-0a1b2c3d.json"
+# The window is 30 days: the base event is one day old, whatever the day the suite runs.
+EVENT_AT=$("${NODE[@]}" -e 'console.log(new Date(Date.now() - 864e5).toISOString().slice(0, 19) + "Z")')
+EVENT_ID="$(printf '%s' "$EVENT_AT" | tr -d ':-')-0a1b2c3d"
+EVENT='{"v":1,"id":"'"$EVENT_ID"'","at":"'"$EVENT_AT"'","kind":"refusal","source":{"plugin":"github","code":"github.ready.missing-review"},"subject":{"repo":null,"pr":null,"head":null},"context":{"role":null,"mode":null,"paths":[],"languages":[],"session":null},"evidence":[],"trust":"computed"}'
+printf '%s\n' "$EVENT" > "$CONFIG/github/journal/$EVENT_ID.json"
 out=$(health)
 check "a journal's refusal is counted by its code" "1" "$(printf '%s\n' "$out" | grep -c 'github.ready.missing-review  *1$')"
 check "no file is called unreadable" "0" "$(printf '%s\n' "$out" | grep -c 'of the contract')"
@@ -38,7 +41,7 @@ check "a file that is not an event is counted" "1" "$(health | grep -c '1 file i
 
 OLD_AT=$("${NODE[@]}" -e 'console.log(new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 19) + "Z")')
 OLD_ID="$(printf '%s' "$OLD_AT" | tr -d ':-')-0a1b2c3e"
-printf '%s\n' "$EVENT" | sed -e "s/20261114T101500Z-0a1b2c3d/$OLD_ID/" -e "s/2026-11-14T10:15:00Z/$OLD_AT/" -e 's/github.ready.missing-review/github.ready.old-guard/' > "$CONFIG/github/journal/$OLD_ID.json"
+printf '%s\n' "$EVENT" | sed -e "s/$EVENT_ID/$OLD_ID/" -e "s/$EVENT_AT/$OLD_AT/" -e 's/github.ready.missing-review/github.ready.old-guard/' > "$CONFIG/github/journal/$OLD_ID.json"
 check "a guard code silent over the window is listed with its days" "1" "$(health | grep -c 'github.ready.old-guard  *github 45 days silent$')"
 
 distil() { "${NODE[@]}" "$SCRIPTS/distil.ts" --config "$CONFIG"; }
@@ -48,7 +51,7 @@ n=0
 for pr in 1 1 2; do
   n=$((n + 1))
   ID="$(printf '%s' "$NOW_AT" | tr -d ':-')-0000000$n"
-  printf '%s\n' "$EVENT" | sed -e "s/20261114T101500Z-0a1b2c3d/$ID/" -e "s/2026-11-14T10:15:00Z/$NOW_AT/" -e 's/github.ready.missing-review/github.writing.rule/' -e "s|\"repo\":null,\"pr\":null|\"repo\":\"acme/app\",\"pr\":$pr|" > "$CONFIG/github/journal/$ID.json"
+  printf '%s\n' "$EVENT" | sed -e "s/$EVENT_ID/$ID/" -e "s/$EVENT_AT/$NOW_AT/" -e 's/github.ready.missing-review/github.writing.rule/' -e "s|\"repo\":null,\"pr\":null|\"repo\":\"acme/app\",\"pr\":$pr|" > "$CONFIG/github/journal/$ID.json"
 done
 check "three events from two pull requests are one candidate" '"refusal:github.writing.rule" ["acme/app#1","acme/app#2"]' "$(distil | "${NODE[@]}" -e 'const c = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(JSON.stringify(c.signature), JSON.stringify(c.prs))')"
 "${NODE[@]}" "$SCRIPTS/distil.ts" >/dev/null 2>&1; code=$?
