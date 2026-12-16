@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   agentsOf, archiveOf, carriesReady, endedLines, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
-  blockerFallen, defectRowsLine, heldByDate, isDefectClass, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
+  blockerFallen, defectRowsLine, heldByDate, isDefectClass, prStatesOf, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
 } from './pr-ledger.ts'
 
 const AT = '2026-11-14T10:00:00Z'
@@ -557,6 +557,34 @@ describe('an open defect row nobody is on', () => {
     }
     // A date that has come is no date it waits on.
     assert.deepEqual(named(rowText({ blocker: 'until 2026-11-14T11:00:00Z' })), [12])
+  })
+
+  it('is held by a date while a delivered row awaits its proof, by its pull request\'s state first, then by its words in any language', () => {
+    const DATE = 'until 2999-01-01T00:00:00Z'
+    const states = prStatesOf([
+      { repo: 'LounisBou/claude-plugins', pr: 1059, state: 'MERGED' }, { repo: 'geonativefr/front-office', pr: 2043, state: 'MERGED' },
+      { repo: 'geonativefr/front-office', pr: 2067, state: 'MERGED' }, { repo: 'geonativefr/front-office', pr: 2100, state: 'OPEN' },
+    ])
+    const held = (change: Record<string, unknown>, known: typeof states = states): boolean => heldByDate({ class: 'defect', blocker: DATE, ...change }, NOW, known)
+    // Row 981: the recorded pull request (prs) is merged, its note says nothing of it in the words the module reads.
+    assert.equal(held({ prs: [{ pr: 'LounisBou/claude-plugins#1059', lines: 31, lane: 'light' }], note: 'In service on the three machines; left: the real-use reading' }), true)
+    // Row 313: « fusionnée » names no pull request; the row's own is its surface's.
+    assert.equal(held({ surface: { kind: 'ui', pr: 'geonativefr/front-office#2043' }, why: 'fusionnée ; preuve en usage réel après la prochaine mise en staging (front-office#2028 dans develop)' }), true)
+    // Row 341: no prs, its why names the merged pull request by its short name.
+    assert.equal(held({ why: 'fusionnée (front-office#2067) ; preuve en usage réel après la prochaine mise en staging' }), true)
+    assert.equal(held({ why: 'à reprendre (front-office#2067) ; preuve plus tard' }), true)
+    // The recorded pull request's real state wins over words: open, or closed unmerged, holds nothing.
+    assert.equal(held({ prs: [{ pr: 'geonativefr/front-office#2100' }], note: 'front-office#2100 merged', why: 'fusionnée' }), false)
+    assert.equal(held({ prs: [{ pr: 'geonativefr/front-office#2100' }, { pr: 'geonativefr/front-office#2067' }] }), false)
+    // Without the file, the words say it, French too, but « non fusionnée » does not.
+    assert.equal(held({ why: 'fusionnée (front-office#2067) ; preuve' }, new Map()), true)
+    assert.equal(held({ why: 'non fusionnée (front-office#2067)' }, new Map()), false)
+    assert.equal(held({ why: 'le correctif est fusionné ; preuve plus tard' }, new Map()), true)
+    assert.equal(held({ why: 'pas encore fusionnée' }, new Map()), false)
+    assert.equal(held({ why: 'ne fusionne pas encore' }, new Map()), false)
+    // A row never launched, whose fix no state nor word says merged, is held by no date.
+    assert.equal(held({ why: 'à corriger (front-office#2100)' }), false)
+    assert.equal(held({ why: 'une date choisie' }), false)
   })
 
   it('is left out once a live agent or an open pull request holds it, the operator ruled it later, or it is closed', () => {

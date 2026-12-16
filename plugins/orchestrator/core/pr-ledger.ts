@@ -496,7 +496,7 @@ export function readyRows(input: RowsRead): ReadyRow[] {
   return unheldRows(input).flatMap(row => {
     const { blocker } = row
     // A date still to come holds the row, but a defect nobody launched (`heldByDate`).
-    if (!blockerFallen(blocker, now) && (typeof blocker !== 'string' || untilOf(blocker) === undefined || heldByDate(row, now))) return []
+    if (!blockerFallen(blocker, now) && (typeof blocker !== 'string' || untilOf(blocker) === undefined || heldByDate(row, now, input.states))) return []
     // A deferred row comes back on its date, an `until`: any other blocker is no date.
     if (isPutOff(row) && (typeof blocker !== 'string' || untilOf(blocker) === undefined)) return []
     return [namedRow(row)]
@@ -509,6 +509,8 @@ export interface RowsRead {
   readonly lines: readonly LedgerLine[]
   readonly live: ReadonlySet<string>
   readonly now?: number
+  /** The pull requests' states the machine's file reads (`heldByDate`): without them a row's delivery is read in its words. */
+  readonly states?: PrStates
 }
 
 type OpenRow = Record<string, unknown> & { readonly id: number }
@@ -524,18 +526,63 @@ const READING_CLASSES: ReadonlySet<unknown> = new Set(['measure', 'investigation
 /** A row whose class is a reading planned at an instant (measure, investigation, proof), not work to launch. */
 export const isReadingClass = (klass: unknown): boolean => READING_CLASSES.has(klass)
 
+/*
+ * The same said in French, a merge a row's note, verdict or why states: « fusionné », « fusionnée » and their
+ * plurals, not « fusionne » nor « non fusionnée » nor « pas encore fusionnée ». Letter bounds are Unicode ones:
+ * an ASCII \b does not hold after « é ».
+ */
+const SAID_FUSIONNE = /(?<!\p{L})(?<!\b(?:non|pas)(?: encore)?[ -])fusionn(?:é|ée)s?(?!\p{L})/iu
+const PR_NAMED = /(?:[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+#\d+/g
+
+/** The state (`OPEN`, `MERGED`, `CLOSED`) of pull requests by `<owner/name>#<n>`, lower case: what the machine's pull request file reads. */
+export type PrStates = ReadonlyMap<string, string>
+
+/** The states of the pull requests a pull request file lists. */
+export function prStatesOf(prs: readonly { readonly repo: string; readonly pr: number; readonly state: string }[]): PrStates {
+  return new Map(prs.map(one => [prKey(one.repo, one.pr).toLowerCase(), one.state]))
+}
+
+// A reference as a row writes it, the owner left out or not, read in `states`; undefined when the file does not hold it.
+function stateOfRef(ref: string, states: PrStates): string | undefined {
+  const key = ref.toLowerCase()
+  if (states.has(key)) return states.get(key)
+  if (key.includes('/')) return undefined
+  const found = [...states].filter(([name]) => name.slice(name.indexOf('/') + 1) === key)
+  return found.length === 1 ? found[0]?.[1] : undefined
+}
+
+/**
+ * Whether the fix of a row is merged, so that a date waits on the proof of it. The pull requests the row records
+ * (`prs`, `surface`) say it by their real state in `states`: delivered when none of them is open and one is merged
+ * (a closed one is no part of it), whatever the row's words. A row whose recorded pull requests the file does not
+ * hold, or that records none, says it in words, in English or French, in its note, verdict or why; and a why that
+ * names a merged pull request says it too.
+ */
+function isDelivered(row: Record<string, unknown>, states: PrStates): boolean {
+  const refs = [...(Array.isArray(row['prs']) ? row['prs'] : []).map(one => (typeof one === 'object' && one !== null ? (one as Record<string, unknown>)['pr'] : undefined)),
+    typeof row['surface'] === 'object' && row['surface'] !== null ? (row['surface'] as Record<string, unknown>)['pr'] : undefined].filter(filled)
+  const known = refs.flatMap(ref => stateOfRef(ref, states) ?? [])
+  if (known.length > 0) {
+    const standing = known.filter(state => state !== 'CLOSED')
+    return standing.length > 0 && standing.every(state => state === 'MERGED')
+  }
+  const words = [row['note'], row['verdict'], row['why']].filter(filled).join('\n')
+  if (SAID_MERGED.test(words) || SAID_FUSIONNE.test(words)) return true
+  return refs.length === 0 && (words.match(PR_NAMED) ?? []).some(ref => stateOfRef(ref, states) === 'MERGED')
+}
+
 /**
  * Whether the date of an open row's `until` blocker, still to come, holds it. A row nobody launched (no agent,
- * not put off by the operator), of whatever class, is held by no date, unless its note or verdict says its fix
- * merged and the date waits on the proof of it, or it is a reading planned at an instant (class measure,
- * investigation or proof); a row with any other blocker is held by none.
+ * not put off by the operator), of whatever class, is held by no date, unless its fix is merged and the date waits
+ * on the proof of it (`isDelivered`: by the pull request's state in `states`, else by its words, whatever their
+ * language), or it is a reading planned at an instant (class measure, investigation or proof); a row with any
+ * other blocker is held by none.
  */
-export function heldByDate(row: Record<string, unknown>, now: number): boolean {
+export function heldByDate(row: Record<string, unknown>, now: number, states: PrStates = new Map()): boolean {
   const until = typeof row['blocker'] === 'string' ? untilOf(row['blocker']) : undefined
   if (until === undefined || until <= now) return false
   const launched = typeof row['agent'] === 'string' && row['agent'].trim() !== ''
-  const delivered = SAID_MERGED.test([row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n'))
-  return READING_CLASSES.has(row['class']) || launched || isPutOff(row) || delivered
+  return READING_CLASSES.has(row['class']) || launched || isPutOff(row) || isDelivered(row, states)
 }
 
 // The open rows of the records that neither a live agent nor an open pull request holds.
@@ -583,7 +630,7 @@ export const isDefectClass = (klass: unknown): boolean => DEFECT_CLASSES.has(kla
 export function unstaffedDefects(input: RowsRead): ReadyRow[] {
   const now = input.now ?? Date.now()
   return unheldRows(input).flatMap(row => {
-    return !isDefectClass(row['class']) || isPutOff(row) || heldByDate(row, now) ? [] : [namedRow(row)]
+    return !isDefectClass(row['class']) || isPutOff(row) || heldByDate(row, now, input.states) ? [] : [namedRow(row)]
   })
 }
 

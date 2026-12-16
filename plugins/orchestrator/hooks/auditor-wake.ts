@@ -8,7 +8,8 @@
 // state of each of those sessions, and what was told is kept in the store with the session. The
 // launcher's listing, read for a defect alone, is the same rule the orchestrator's own turn end
 // names its defects by.
-import { unstaffedDefects, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+import { prStatesOf, unstaffedDefects, type LedgerLine, type PrStates, type ReadyRow } from '../core/pr-ledger.ts'
+import { readPrFile } from './pr-file.ts'
 import { costFindings, defectFindings, idleFinding, parisDay, COST_LEVEL_DAYS, type DayFigures, openWork, parseMemory, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
 import { beatReload, readName, type Ticking } from './guards.ts'
 import { readAsked } from './question.ts'
@@ -110,18 +111,18 @@ async function waitsOnOperator($: Held, orchestrators: readonly Orchestrator[]):
   return false
 }
 
-async function recordsOf($: Held, orchestrators: readonly Orchestrator[], own: string): Promise<{ texts: string[]; lines: LedgerLine[] }> {
+async function recordsOf($: Held, orchestrators: readonly Orchestrator[], own: string): Promise<{ texts: string[]; lines: LedgerLine[]; states: PrStates }> {
   const state = await dataDir($)
   const records = new Map<string, { text: string; lines: LedgerLine[] }>()
   for (const one of orchestrators) {
     for (const record of await linesOf($, await projectRecords($, state, one.sessionId, own), own)) records.set(record.path, record)
   }
   const all = [...records.values()]
-  return { texts: all.map(record => record.text), lines: all.flatMap(record => record.lines) }
+  return { texts: all.map(record => record.text), lines: all.flatMap(record => record.lines), states: prStatesOf((await readPrFile($))?.prs ?? []) }
 }
 
 // The defect rows nobody is on, the launcher's listing read only when a row may be one; null when it is unread.
-async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[] }, now: number): Promise<ReadyRow[] | null> {
+async function defectsOf($: Held, records: { texts: string[]; lines: LedgerLine[]; states: PrStates }, now: number): Promise<ReadyRow[] | null> {
   if (unstaffedDefects({ ...records, live: new Set(), now }).length === 0) return []
   const listed = await $.process.run(['bash', launcherOf($.plugin.root), 'list'], { timeoutMs: LIST_MS, cwd: CHILD_CWD }).catch(() => null)
   if (listed?.exitCode === 0) return unstaffedDefects({ ...records, live: liveNames(listing(String(listed.stdout ?? ''))), now })
@@ -242,7 +243,7 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   else {
     const records = await recordsOf($, orchestrators, own)
     rests = await restsOf($, orchestrators)
-    const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines, now), now, waiting)
+    const rest = rests === null ? null : idleFinding(rests, openWork(records.texts, records.lines, now, records.states), now, waiting)
     if (rest !== null) findings.push(rest)
     const defects = await defectsOf($, records, now)
     if (defects !== null) {
