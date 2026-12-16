@@ -734,11 +734,12 @@ export function carriesReady(gate: Gate): boolean {
 // The label the gate puts on an open pull request, or undefined to leave it: Ready when nothing is
 // missing and it does not carry Ready alone, Not Ready when it carries Ready and something is (a mergeability
 // still computing apart), or carries neither label and `unlabelled` asks it (the reconciler's). A closed or
-// merged one keeps its labels.
-export function labelMove(gate: Gate, missing: string[], unlabelled = false): 'ready' | 'not-ready' | undefined {
+// merged one keeps its labels. A draft is never put Ready (a Not Ready on it stays), but for the act that
+// takes it out of draft (`act`), which puts Ready just before.
+export function labelMove(gate: Gate, missing: string[], unlabelled = false, act = false): 'ready' | 'not-ready' | undefined {
   if (gate.state !== 'open') return undefined
   const notReady = gate.labels.some((label) => label.toLowerCase() === NOT_READY)
-  if (missing.length === 0) return carriesReady(gate) && !notReady ? undefined : 'ready'
+  if (missing.length === 0) return (carriesReady(gate) && !notReady) || (gate.draft && !act) ? undefined : 'ready'
   if (carriesReady(gate) && !notReady && onlyComputing(missing)) return undefined
   return carriesReady(gate) || (unlabelled && !notReady) ? 'not-ready' : undefined
 }

@@ -524,6 +524,11 @@ test('the gate moves the label: Ready when the three hold, Not Ready back when R
   expect(labelMove(gate({ labels: ['bug'] }), ['CI still running'], true)).toBe('not-ready')
   expect(labelMove(gate(), ['CI still running'], true)).toBeUndefined()
   expect(labelMove(gate({ state: 'closed', labels: [] }), ['the pull request is closed'], true)).toBeUndefined()
+  // A draft is never put Ready, whatever it carries (speculoos#67: a Not Ready left on a draft), but for the act that leaves draft.
+  expect(labelMove(gate({ draft: true }), [])).toBeUndefined()
+  expect(labelMove(gate({ draft: true, labels: [] }), [])).toBeUndefined()
+  expect(labelMove(gate({ draft: true }), [], false, true)).toBe('ready')
+  expect(labelMove(gate({ draft: true, labels: ['Ready'] }), ['CI still running'])).toBe('not-ready')
   // A closed or merged pull request keeps its labels.
   expect(labelMove(gate({ state: 'merged' }), [])).toBeUndefined()
   expect(labelMove(gate({ state: 'closed', labels: ['Ready'] }), ['the pull request is closed'])).toBeUndefined()

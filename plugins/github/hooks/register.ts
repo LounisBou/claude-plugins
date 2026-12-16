@@ -1463,7 +1463,7 @@ async function readGate($: Mod, repo: string, pr: number, known?: Gate, always =
   }
   const readAt = await nowMs($)
   const seen = Number.isFinite(readAt) ? await noteSeen($, repo, pr, gate, readAt) : undefined
-  const move = labelMove(gate, missing, unlabelled)
+  const move = labelMove(gate, missing, unlabelled, act)
   if (!move) {
     if (always && gate.state === 'open' && missing.length > 0) return { line: gateMissingLine(repo, pr, gate.head, missing, accepted, carried), missing, gate }
     return { missing, gate }
