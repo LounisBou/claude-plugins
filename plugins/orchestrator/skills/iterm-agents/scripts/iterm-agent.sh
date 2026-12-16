@@ -119,7 +119,10 @@
 #   iterm-agent.sh pair
 #     the calling session's model and effort now, read on its transcript:
 #     `model=<model> effort=<level>`, or exit 1 and the reason
-#   iterm-agent.sh close --tty /dev/ttysNNN [--expect-title <substring>] [--keep-checkout] [--end-agents]
+#   iterm-agent.sh close --tty /dev/ttysNNN [--expect-title <substring>] [--keep-checkout] [--end-agents] [--discard-typed "<his words>"]
+#     --discard-typed: his order to close past the text he typed in the prompt and has not sent, his
+#     words as he said them (refused empty): the text is saved in a file of the data root, its path
+#     printed before the close; without it the guard waits for his text and refuses (exit 3)
 #     a tab that shows a home session closes window 0 and keeps the server for the agents still
 #     running (`home: kept the server <name> …`); with none, or with --end-agents, the whole server
 #     ends first, every window of it proved gone (`home: ended the server <name> …, session <id>`)
