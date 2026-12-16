@@ -9227,6 +9227,12 @@ def cmd_close(args):
         elif keeps_clone(checkout, args.expect):
             print("close: left checkout %s: a resume finds it within the hour, then the sweep ends it"
                   % checkout, file=sys.stderr)
+        elif os.environ.get("ORCHESTRATOR_LEAVE_PIN") and os.path.isfile(os.path.join(checkout, ".git")):
+            # The module closes a review session once its verdict is recorded, and the orchestrator
+            # then records the round's other results in this pin: the sweep ends it when its pull
+            # request ends or its head moves.
+            print("close: left pin %s: the round's records still name it, then the sweep ends it"
+                  % checkout, file=sys.stderr)
         else:
             delete_checkout(checkout)
 

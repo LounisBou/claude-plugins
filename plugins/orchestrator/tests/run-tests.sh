@@ -9486,6 +9486,11 @@ PN=$(wcpin "$WCSRC" cl-pin main --pr 7); printf '/dev/ttys901 %s\n' "$PN" > "$CT
 res=$(cprobe close --expect-title 'Agent: review cl-pin')
 check "a close of a review session deletes its pin" "exit=0|0|1" \
   "$(printf '%s\n' "$res" | head -1)|$(exists "$PN")|$(field "$res" ERR | grep -c "^close: deleted checkout $PN\$")"
+PN=$(wcpin "$WCSRC" cl-pinleave main --pr 8); printf '/dev/ttys901 %s\n' "$PN" > "$CT_TABLE"
+res=$(ORCHESTRATOR_LEAVE_PIN=1 cprobe close --expect-title 'Agent: review cl-pinleave')
+check "a close the module makes of a review session leaves its pin, for the round's other records" "exit=0|1|1" \
+  "$(printf '%s\n' "$res" | head -1)|$(exists "$PN")|$(field "$res" ERR | grep -c "^close: left pin $PN: ")"
+bash "$WS" delete "$PN" --discard >/dev/null 2>&1
 CL=$(mkclone "$WCSRC" cl-agkeep feat/cl-agkeep); printf '/dev/ttys901 %s\n' "$CL" > "$CT_TABLE"
 res=$(cprobe close --expect-title 'Agent: cl-agkeep' --keep-checkout)
 check "--keep-checkout of an agent still marks its clone kept" "1|1" \

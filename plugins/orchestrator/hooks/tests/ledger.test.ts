@@ -51,6 +51,8 @@ type Over = {
   closeFails?: boolean
   // Its `close` refuses on the agent's prompt (exit 3) while this holds the operator's text, its bound of the wait recorded in `inputWaits`.
   unsent?: { text: string | null; inputWaits: (string | undefined)[] }
+  // The environment each `close` was run with.
+  closeEnvs?: (Record<string, string> | undefined)[]
   // Whether `dispatch-record.sh cost` fails.
   costFails?: boolean
   // The rows `dispatch-record.sh agent` answers `kept` for: they name another by then.
@@ -141,6 +143,7 @@ function fake(over: Over = {}) {
         if (argv[0] === 'bash' && argv[2] === 'list') return listed === null ? { exitCode: 1, stdout: '', stderr: 'no terminal' } : { exitCode: 0, stdout: listed ?? '', stderr: '' }
         if (argv[0] === 'bash' && argv[2] === 'close') {
           over.unsent?.inputWaits.push(init?.env?.['ORCHESTRATOR_INPUT_WAIT'])
+          over.closeEnvs?.push(init?.env)
           if (over.unsent?.text != null) return { exitCode: 3, stdout: '', stderr: `close: the prompt on ${argv[4]} holds text the operator typed and has not sent: waiting up to 0s for it to be sent or cleared\nERROR: close: refused: the prompt on ${argv[4]} still holds text the operator typed and has not sent, after 0s: the tab is kept, nothing was closed. His text: «${over.unsent.text}»` }
           if (over.closeFails) return { exitCode: 1, stdout: '', stderr: `ERROR: close: refused: the window on ${argv[4]} is named 'Other'` }
           listed = (listed ?? '').split('\n').filter(line => !line.includes(` | ${argv[4]} | `)).join('\n')
@@ -1861,6 +1864,15 @@ test('a review session whose round\'s verdict is recorded is closed by the modul
   expect(world.runs.filter(argv => argv[2] === 'cost')).toEqual([['bash', '/plugins/orch/skills/orchestrator/scripts/dispatch-record.sh', 'cost', RECORD, '4', '--session', 's-rev']])
   expect(owedOf('s-orch')).toEqual([])
   expect((await prWake(world.dollar, new Set())).lines).toEqual([])
+})
+
+test('a review session closed after its verdict leaves its pin for the round\'s other records', async () => {
+  drainOwed()
+  const closeEnvs: (Record<string, string> | undefined)[] = []
+  const world = reviewWorld({ closeEnvs })
+  await owe(world)
+  await (await prWake(world.dollar, new Set())).settle()
+  expect(closeEnvs.map(env => env?.['ORCHESTRATOR_LEAVE_PIN'])).toEqual(['1'])
 })
 
 test('a review session still busy when the verdict lands is closed at the end of its turn, never mid-turn: the owed close waits, silent, for the tick that finds it idle', async () => {

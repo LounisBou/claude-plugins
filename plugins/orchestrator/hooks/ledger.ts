@@ -640,7 +640,7 @@ async function closeOf($: Held, agent: string, records: readonly RecordText[], t
   if (session === undefined) return { kind: 'later', why: `no session row of it on ${tty}`, stuck: true }
   // A review session's cost goes on the row its verdict counted (review-close.ts); its brief names no row.
   const cost = review !== undefined ? review.cost : await costRowOf($, agent, records, session)
-  const target = { agent, tty, session, ended, cost }
+  const target = { agent, tty, session, ended, cost, ...(review !== undefined ? { review: true as const } : {}) }
   const facts = await closeFacts($, target)
   return facts.kind === 'close' ? { kind: 'close', session, target } : { ...facts, session }
 }
