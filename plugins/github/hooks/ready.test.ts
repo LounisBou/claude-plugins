@@ -7,6 +7,7 @@ import {
   type Gate, type RecordFile,
 } from './ready.ts'
 import { acceptanceDetail, producersOf } from '../core/pr-record.ts'
+import { trialDrawn } from '../core/readiness.ts'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const OTHER = 'fedcba9876543210fedcba9876543210fedcba98'
@@ -186,6 +187,24 @@ test('the light lane: with no check plan, a diff within the contract\'s lines is
   }
   expect(lightExcuses(false, gate({ changed: 107, title: 'fix(front): filter items' }))).not.toEqual({})
   expect(lightExcuses(false, gate({ changed: 3 }, { result: 'NONE', total: 0 }))).toEqual({})
+})
+
+// His B of 2026-12-16: for one week, half of the light lane's pull requests, drawn, owe one review.
+test('the light-lane trial: a drawn pull request owes its review in the window, and none after it', () => {
+  const inside = Date.parse('2026-12-17T00:00:00Z')
+  const drawn = gate({ changed: 50, pr: 1 })
+  expect(lightExcuses(false, drawn, undefined, inside)).toEqual({ e2e: 'light lane: 50 changed lines outside tests, at most 200, and no check plan; drawn for the trial, one review owed' })
+  expect(missingItems(drawn, [], undefined, lightExcuses(false, drawn, undefined, inside))).toEqual(['review: no record at 0123456'])
+  // Not drawn, or outside the window, or planned: the lane as it was.
+  expect(Object.keys(lightExcuses(false, gate({ changed: 50, pr: 2 }), undefined, inside))).toEqual(['review', 'e2e'])
+  expect(Object.keys(lightExcuses(false, drawn, undefined, Date.parse('2026-12-23T08:42:00Z')))).toEqual(['review', 'e2e'])
+  expect(Object.keys(lightExcuses(false, drawn, undefined, Date.parse('2026-12-16T08:41:59Z')))).toEqual(['review', 'e2e'])
+  expect(lightExcuses(true, drawn, undefined, inside)).toEqual({})
+  // The draw is the pull request's alone: the same at every moment of the window and in any case of the name, and about half.
+  expect(trialDrawn('ACME/Thing', 1, inside + 86_400_000)).toBe(trialDrawn('acme/thing', 1, inside))
+  const share = Array.from({ length: 1000 }, (_, i) => trialDrawn('acme/thing', i + 1, inside)).filter(Boolean).length
+  expect(share).toBeGreaterThan(450)
+  expect(share).toBeLessThan(550)
 })
 
 test('a repository with no CI configured is ready on its other conditions, and the Ready line says so', () => {

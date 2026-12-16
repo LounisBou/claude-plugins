@@ -18,7 +18,7 @@ import { claimOwner, createOnly, firstLineOf, readText, releaseOwner, update } f
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 import { goalsFileOf, ownerFileOf, planNotePath } from './lib/record-paths.ts'
 import { openWait, settleWait } from './lib/row-wait.ts'
-import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
+import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, trialLines, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
 import { archiveOf, everyAgentOf, heldByDate, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
@@ -1091,7 +1091,7 @@ async function yieldReport(ctx: Context, args: readonly string[]): Promise<void>
   for (const repo of repos) {
     const merged = await mergedPrs(ctx, repo, since, until)
     if (merged === null) say(ctx, `merged pull requests of ${repo}: the forge could not be read`)
-    else for (const line of mergedLines(rows, repo, merged, reviewedPrs(ctx, repo), since, until)) say(ctx, line)
+    else for (const line of [...mergedLines(rows, repo, merged, reviewedPrs(ctx, repo), since, until), ...trialLines(rows, repo, merged)]) say(ctx, line)
   }
 }
 
