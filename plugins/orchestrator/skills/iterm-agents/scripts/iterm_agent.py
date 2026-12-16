@@ -8206,6 +8206,34 @@ def refuse_unsent(msg, text=None):
     sys.exit(UNSENT_EXIT)
 
 
+def discard_typed(what, tty, read, words):
+    """His explicit order to close past his unsent text: `words` are his, quoted word for word.
+    Reads the prompt once; text there is copied to a file of the data root, headed by his words
+    and the time, and the path is printed before the close goes on. Answers whether text was
+    saved. A prompt that holds nothing, shows no box or cannot be read saves nothing and answers
+    False: the guard (await_unsent) then runs as it does without the order."""
+    try:
+        text = read()
+    except Exception:
+        return False
+    if not text:
+        return False
+    now = time.gmtime()
+    directory = os.path.join(DATA_DIR, "discarded-text")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    path = os.path.join(directory, "%s-%s.txt" % (time.strftime("%Y%m%dT%H%M%SZ", now),
+                                                  os.path.basename(tty)))
+    fd = open_data_file(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("%s: the operator's order to close %s past the text he typed there, at %s:\n"
+                 "« %s »\n\nThe text, as it stood in the prompt:\n%s\n"
+                 % (what, tty, time.strftime("%Y-%m-%dT%H:%M:%SZ", now), words, text))
+    print("%s: his text typed on %s and not sent is lost by his order, « %s »: it is saved in %s"
+          % (what, tty, words, path), file=sys.stderr)
+    sys.stderr.flush()
+    return True
+
+
 def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time, hold=None):
     """Wait, before a close kills the session on `tty`, until `read()` says its prompt holds
     nothing the operator typed: what he typed is sent or cleared, never destroyed. Answers
@@ -9165,6 +9193,11 @@ def cmd_close(args):
         die("close: refused: --expect-title is empty: give the title `list` printed for %s"
             % args.tty)
     args.expect = args.expect or ""
+    # An argument set built by hand (the suite's) may carry no such option: no order.
+    discarding = getattr(args, "discard_typed", None)
+    if discarding is not None and not discarding.strip():
+        die("close: refused: --discard-typed is empty: give the operator's order to close past his "
+            "unsent text, his words as he said them")
     if DRY_RUN:
         print("close=%s expect_title=%s" % (args.tty, args.expect))
         return
@@ -9190,6 +9223,9 @@ def cmd_close(args):
                         and os.path.basename(flying["flight"]["to"]) == os.path.basename(own))
                        or succession_role(own, host_tty, args.expect)))
     if succeeding:
+        if discarding is not None:
+            die("close: refused: --discard-typed does not apply to a succession's close, which "
+                "waits for his text and his schedule; nothing was closed")
         watch_own_tab("close")
     cancelled = flying["side"] == "successor" and bool(flying["hold"] or flying["flight"].get("cancelled"))
     if not tabless and (socket or terminal_for(args.tty) is ITERM):
@@ -9237,6 +9273,9 @@ def cmd_close(args):
             banner = badge_banner(args.tty)
         typed, last_look = await_leave("close", host_tty, watched(lines_of),
                                        live_name_on(host_tty) or stable_title(args.expect), banner)
+    elif guarded and discarding is not None and discard_typed(
+            "close", args.tty, watched(lines_of), discarding):
+        typed = False
     else:
         typed = guarded and await_unsent("close", args.tty, watched(lines_of))
     if succeeding and own:

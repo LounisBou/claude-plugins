@@ -9418,6 +9418,16 @@ if os.environ.get('CONV_TRANSCRIPT'):
         return '' if closed else 's-pred'
     ia.rotated_session = sid
     ia.transcript_of_session = lambda s: os.environ['CONV_TRANSCRIPT']
+# AT_KILL: the files of that directory holding that text, counted at the moment of the kill.
+if os.environ.get('AT_KILL'):
+    _kill = ia.close_tab
+    def close_tab(tty, expect):
+        directory, text = os.environ['AT_KILL'].split('|', 1)
+        found = [n for n in (os.listdir(directory) if os.path.isdir(directory) else [])
+                 if text in open(os.path.join(directory, n), encoding='utf-8').read()]
+        print('AT-KILL:%d' % len(found))
+        return _kill(tty, expect)
+    ia.close_tab = close_tab
 out, err = io.StringIO(), io.StringIO()
 code = 0
 try:
@@ -9572,6 +9582,22 @@ check "a close whose prompt holds his text waits, then closes once he sends it, 
 res=$(ORCHESTRATOR_INPUT_WAIT=0 PS_FAIL=1 PROMPT_SEQ='mon texte' cprobe close --keep-checkout --expect-title 'Agent: x')
 check "a close whose process table cannot be read still reads the prompt: his text there refuses it, nothing closed" "exit=3|1|0" \
   "$(printf '%s\n' "$res" | head -1)|$(printf '%s\n' "$res" | grep -c 'refused: the prompt on /dev/ttys901 still holds text .*His text: «mon texte»')|$(printf '%s\n' "$res" | grep -c '^OUT:closed')"
+# His order to close past his unsent text, quoted: refused without words; with them the text is saved in a
+# file whose path is printed, then the tab closes; the words and their time head the file.
+DT="$WORK/discard-typed"; mkdir -p "$DT"
+res=$(ORCHESTRATOR_STATE_DIR="$DT" PROMPT_SEQ='mon texte' cprobe close --keep-checkout --expect-title 'Agent: x' --discard-typed '')
+check "--discard-typed without his words is refused, nothing closed" "exit=1|0" \
+  "$(printf '%s\n' "$res" | head -1)|$(printf '%s\n' "$res" | grep -c '^OUT:closed')"
+res=$(ORCHESTRATOR_STATE_DIR="$DT" PROMPT_SEQ='mon texte' cprobe close --keep-checkout --expect-title 'Agent: x' --discard-typed 'ferme quand même, 16 déc 15:02')
+saved=$(printf '%s\n' "$res" | sed -n 's/^.*it is saved in \(.*\.txt\)$/\1/p')
+check "--discard-typed with his words closes past his text, saves it in a file named before the close" "exit=0|1|1|1|1" \
+  "$(printf '%s\n' "$res" | head -1)|$(printf '%s\n' "$res" | grep -c '^OUT:closed 1 session on /dev/ttys901')|$(printf '%s\n' "$res" | grep -c 'close: his text typed on /dev/ttys901 and not sent is lost by his order, « ferme quand même, 16 déc 15:02 »: it is saved in ')|$(grep -c 'mon texte' "$saved")|$(grep -c '« ferme quand même, 16 déc 15:02 »' "$saved")"
+res=$(ORCHESTRATOR_STATE_DIR="$DT/atkill" AT_KILL="$DT/atkill/discarded-text|mon texte" PROMPT_SEQ='mon texte' cprobe close --keep-checkout --expect-title 'Agent: x' --discard-typed 'ferme quand même, 16 déc 15:02')
+check "--discard-typed saves his text before the tab is killed: the file holds it at the moment of the kill" "1" \
+  "$(printf '%s\n' "$res" | grep -c '^OUT:AT-KILL:1')"
+res=$(ORCHESTRATOR_STATE_DIR="$DT" ORCHESTRATOR_INPUT_WAIT=0 PROMPT_SEQ='mon texte' cprobe close --keep-checkout --expect-title 'Agent: x')
+check "without --discard-typed the guard is unchanged: his text refuses the close" "exit=3|0" \
+  "$(printf '%s\n' "$res" | head -1)|$(printf '%s\n' "$res" | grep -c '^OUT:closed')"
 res=$(cprobe rotate)
 check "a rotation deletes nothing: its replacement works in the same checkout" "1|0" \
   "$(exists "$CL")|$(field "$res" ERR | grep -c 'deleted')"

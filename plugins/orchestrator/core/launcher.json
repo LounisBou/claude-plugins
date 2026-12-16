@@ -239,6 +239,12 @@
           "flag": "--socket",
           "dest": "socket",
           "kind": "value"
+        },
+        {
+          "flag": "--discard-typed",
+          "dest": "discard_typed",
+          "kind": "value",
+          "default": null
         }
       ],
       "unknown": "ignore"
