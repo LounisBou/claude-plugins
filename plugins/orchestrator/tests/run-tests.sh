@@ -5150,6 +5150,24 @@ owner_note() { # <session>: the dry run of a resume on plan 2 of the home above,
 owner_transcript s-ow-dry-one acc-one; owner_transcript s-ow-dry-two acc-two
 check "a spawn resuming a session of the other plan's account says its owner is moved, one of its own account says nothing" "moved from plan 1|" \
   "$(owner_note s-ow-dry-one)|$(owner_note s-ow-dry-two)"
+# Both plans' .claude.json can name one account (measured 2026-12-16, row 967: the same oauthAccount
+# in both, the resume announced plan 1 and stopped at the host's owner dialog on plan 2's session).
+# The organization a plan really runs on is its stored login's, which the host's `auth status`
+# reports; the file is only the fallback.
+SLHOME="$WORK/slhome"; mkdir -p "$SLHOME/.claude-bis"
+printf '{"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"}}' > "$SLHOME/.claude.json"
+printf '{"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"}}' > "$SLHOME/.claude-bis/.claude.json"
+cat > "$WORK/stored-login-host" <<'HOST'
+#!/bin/sh
+if [ -z "$CLAUDE_CONFIG_DIR" ]; then echo '{"storedLoginOrganizationUuid":"org-one"}'; else echo '{"storedLoginOrganizationUuid":"org-two"}'; fi
+HOST
+chmod +x "$WORK/stored-login-host"
+resume_transcript s-sl-two r-model high org-two
+sl() { ( unset CLAUDE_CONFIG_DIR; HOME="$SLHOME" ORCHESTRATOR_HOST_CLI="$WORK/stored-login-host" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$RSSTATE" \
+    ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" \
+    ORCHESTRATOR_MODELS_MAP="$WORK/e7-no-map.json" bash "$AGENT" spawn --dir "$WORK" --prompt p --title 'Agent: x' --resume s-sl-two "$@" 2>&1 ); }
+check "two plans whose files name one account: the resume runs on the plan the stored login says, not on plan 1" "1|0" \
+  "$(sl | grep -cF "export CLAUDE_CONFIG_DIR=$SLHOME/.claude-bis &&")|$(sl | grep -c 'the resume runs on plan 1')"
 
 plq acc2 "$BIS" 100 10 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cp "$PLST/quota/acc2.json" "$RSSTATE/quota/acc2.json"
 check "a plan with no room left is refused for a resume that would move to it, the fresh agent named" "1|1|0" \
