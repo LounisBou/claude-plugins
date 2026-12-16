@@ -592,6 +592,12 @@ try:
 except errors.UsageError as e:
     print('exit 1', str(e)[str(e).index('pass'):])
 \"")"
+check "the configuration directory itself is still a project" "acme/private" \
+  "$(sh -c "cd '$WORK/home/.claude' && env -u GH_REPO HOME='$WORK/home' python3 -c \"
+import sys; sys.path.insert(0, '$GHDIR')
+from ghlib import repo
+print(repo.nwo())
+\"")"
 
 check_status "an unknown subcommand exits 1" 1 \
   env GH_TOKEN=x python3 "$GHDIR/gh.py" no-such-command

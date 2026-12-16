@@ -16,14 +16,18 @@ def set_override(value):
 
 
 def _inside_config_dir():
-    """The configuration directory the cwd is in: where the plugins are installed, not a project."""
+    """The plugins' install tree the cwd is in (`deploys/`, `plugins/` of a configuration
+    directory), whose origin is the configuration's repository, not a project's. The
+    configuration directory itself stays a project a session may work on.
+    """
     here = os.path.realpath(os.getcwd())
-    for root in (os.path.expanduser("~/.claude"), os.environ.get("CLAUDE_CONFIG_DIR")):
-        if not root:
+    for config in (os.path.expanduser("~/.claude"), os.environ.get("CLAUDE_CONFIG_DIR")):
+        if not config:
             continue
-        root = os.path.realpath(root)
-        if here == root or here.startswith(root + os.sep):
-            return root
+        for tree in ("deploys", "plugins"):
+            root = os.path.realpath(os.path.join(config, tree))
+            if here == root or here.startswith(root + os.sep):
+                return root
     return None
 
 
@@ -38,7 +42,7 @@ def owner_repo():
     config = _inside_config_dir()
     if config:
         raise errors.UsageError(
-            "the shell is in %s, the configuration directory, whose origin is not the project's: "
+            "the shell is in %s, where the plugins are installed, whose origin is not the project's: "
             "pass --repo owner/name" % config
         )
 
