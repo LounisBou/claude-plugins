@@ -6650,6 +6650,8 @@ def switched_plan():
 PLAN1_DIRNAME, PLAN2_DIRNAME = RESUME["CLAUDE_CONFIG_DIR_of_plans"]
 # A quota reading older than this is no reading (core's QUOTA_STALE_AFTER_MS).
 QUOTA_STALE_AFTER = 30 * 60
+# The length of each quota window, in seconds.
+WINDOW_SPANS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
 
 
 def plan_of_config(config):
@@ -6685,11 +6687,11 @@ def quota_window(value):
     return float(used)
 
 
-def quota_room(now=None):
-    """`{plan: percent left}` of each plan whose quota file under `<state>/quota/` is a fresh
-    reading: the room of a plan is what its fuller window leaves. A file core's parseQuota
-    refuses (another version, a missing field, a window that is no window, no window at all), a
-    stale one and an account of no known plan are skipped; the newest reading of a plan counts."""
+def quota_readings(now=None):
+    """`{plan: [(used, resets_at, span)]}` of each plan whose quota file under `<state>/quota/` is a
+    fresh reading, `span` the window's length in seconds. A file core's parseQuota refuses (another
+    version, a missing field, a window that is no window, no window at all), a stale one and an
+    account of no known plan are skipped; the newest reading of a plan counts."""
     now = time.time() if now is None else now
     newest = {}
     directory = os.path.join(STATE_DIR, "quota")
@@ -6706,10 +6708,10 @@ def quota_room(now=None):
             at = datetime.datetime.strptime(record["at"], "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=datetime.timezone.utc).timestamp()
             version, account, config = record["version"], record["account"], record["config"]
-            windows = [record[w] for w in ("five_hour", "seven_day") if w in record]
+            windows = [(w, record[w]) for w in ("five_hour", "seven_day") if w in record]
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        used = [quota_window(value) for value in windows]
+        used = [quota_window(value) for _, value in windows]
         if isinstance(version, bool) or version != 1 or not windows or None in used \
                 or not isinstance(account, str) or not re.match(r"^[A-Za-z0-9-]{1,64}\Z", account) \
                 or not isinstance(config, str) or not config or now - at > QUOTA_STALE_AFTER:
@@ -6718,8 +6720,55 @@ def quota_room(now=None):
         if plan is None:
             continue
         if plan not in newest or at > newest[plan][0]:
-            newest[plan] = (at, 100 - max(used))
-    return {plan: left for plan, (_, left) in newest.items()}
+            newest[plan] = (at, [(u, float(value["resets_at"]), WINDOW_SPANS[label])
+                                 for u, (label, value) in zip(used, windows)])
+    return {plan: readings for plan, (_, readings) in newest.items()}
+
+
+def quota_room(now=None):
+    """`{plan: percent left}` of each plan whose quota file is a fresh reading: the room of a plan
+    is what its fuller window leaves."""
+    return {plan: 100 - max(used for used, _, _ in readings)
+            for plan, readings in quota_readings(now).items()}
+
+
+# The pace of a window is read as the status line reads it (statusline.sh `window_pace`): once a
+# tenth of the window has gone, its projected use at the reset is used * span / elapsed, and it is
+# « short » from 105 % on, the quota gone before the reset.
+PACE_SHORT_FROM = 105
+
+
+def projected_use(reading, now):
+    """The use, in %, a window `(used, resets_at, span)` reaches at its reset at its pace so far, and
+    whether that pace could be read: not before a tenth of the window has gone, nor with a reset
+    outside the window, where the use as it stands is given instead."""
+    used, resets, span = reading
+    remaining = resets - now
+    if not 0 < remaining <= span or (span - remaining) * 10 < span:
+        return used, False
+    return used * span / (span - remaining), True
+
+
+def pace_plan(config, now=None):
+    """The configuration directory a fresh worker or reviewer is launched on, instead of its
+    caller's `config`, or None to leave it there: its plan's pace is « short » in either window,
+    and the other plan's windows are all projected under 100 % at their reset. Both plans need a
+    fresh reading; one missing, or a caller on no known plan, leaves the session where it is."""
+    mine = plan_of_config(config)
+    if mine is None:
+        return None
+    now = time.time() if now is None else now
+    readings = quota_readings(now)
+    other = "2" if mine == "1" else "1"
+    if mine not in readings or other not in readings:
+        return None
+    mine_pace = [projected_use(r, now) for r in readings[mine]]
+    # A pace not readable yet is short only when the window is already used up.
+    if not any(projected >= (PACE_SHORT_FROM if read else 100) for projected, read in mine_pace):
+        return None
+    if any(projected >= 100 for projected, _ in (projected_use(r, now) for r in readings[other])):
+        return None
+    return config_of_plan(other)
 
 
 def route_plan(choice):
@@ -7266,6 +7315,16 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     plugin_dirs, caller_plugins = caller_plugin_launch(auditor_successor)
     caller_config = os.environ.get("CLAUDE_CONFIG_DIR", "")
     routed = route_plan(args.plan) if args.plan else None
+    # A fresh worker or reviewer, asked for no plan, leaves its caller's account when that one's pace
+    # is short and the other is not: a resume keeps the plan its cache lives on.
+    fresh = not (args.plan or args.resume or args.wake or args.open_ or args.auditor
+                 or args.successor or args.coordinator_successor)
+    if fresh and title_role(args.title or "") == WORKER:
+        routed = pace_plan(caller_config)
+        if routed is not None:
+            print("spawn: the pace of plan %s is short and plan %s is not: this session is "
+                  "launched on plan %s" % (plan_of_config(caller_config), plan_of_config(routed),
+                                           plan_of_config(routed)), file=sys.stderr)
     if args.wake:
         # A woken orchestrator runs on the plan it slept on, whoever wakes it: its transcripts
         # (the pair is read there), its trust record and every window of its home server follow.
@@ -7410,7 +7469,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         print("coordinator_successor=%s" % ("yes" if args.coordinator_successor else "no"))
         print("wake=%s" % ("yes" if args.wake else "no"))
         print("open=%s" % ("yes" if args.open_ else "no"))
-        if args.plan:
+        if args.plan or (routed is not None and fresh):
             print("plan=%s" % (os.environ.get("CLAUDE_CONFIG_DIR") or "default"))
         print("chain=%s" % effect)
         if effect != "none" and tmux_owner():
