@@ -179,6 +179,12 @@ test('the light lane: with no check plan, a diff within the contract\'s lines is
   expect(lightExcuses(false, gate({ changed: 201 }))).toEqual({})
   expect(lightExcuses(false, gate())).toEqual({})
   expect(lightExcuses(true, small)).toEqual({})
+  // A feature is no small correction: with no plan its review and E2E are owed, whatever its size.
+  for (const title of ['feat: filter items', 'feat(front): filter items', 'feat(front)!: filter items']) {
+    expect(lightExcuses(false, gate({ changed: 107, title }))).toEqual({})
+    expect(missingItems(gate({ changed: 107, title }), [], undefined, lightExcuses(false, gate({ changed: 107, title })))).toEqual(['review: no record at 0123456', 'e2e: no record at 0123456'])
+  }
+  expect(lightExcuses(false, gate({ changed: 107, title: 'fix(front): filter items' }))).not.toEqual({})
   expect(lightExcuses(false, gate({ changed: 3 }, { result: 'NONE', total: 0 }))).toEqual({})
 })
 

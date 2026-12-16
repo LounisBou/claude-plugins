@@ -63,6 +63,7 @@
   },
   "light": {
     "lines": 200,
+    "except": "^feat(\\([^)]*\\))?!?:",
     "apart": [
       "(^|/)(tests?|__tests__|specs?|e2e|fixtures)/",
       "\\.(test|spec)\\.[A-Za-z]+$",
