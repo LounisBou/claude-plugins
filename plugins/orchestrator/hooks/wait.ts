@@ -60,8 +60,9 @@ const KIND_NEEDS: Record<WaitKind, string> = {
 // The tool's input, validated: the declaration, or why it is none. `asked` holds the session's own
 // open questions asked with `ask` (question.ts): an operator wait waits on them, its blocks theirs
 // when it names none, and is refused with none open, unless pull requests of the record wait on his merge
-// (`merging`): the wait is then those, said by the module alone, and takes no blocks of the session's.
-export function parseDeclaration(input: unknown, asked: readonly { id: string; blocks: string }[] = [], merging: readonly Unattended[] = []): { wait: DeclaredWait } | { error: string } {
+// (`merging`), or a to-do of its own list waits on a trial or gesture of his (`trials`, `him: true`): the wait is then those, said by the
+// module alone, and takes no blocks of the session's.
+export function parseDeclaration(input: unknown, asked: readonly { id: string; blocks: string }[] = [], merging: readonly Unattended[] = [], trials: readonly string[] = []): { wait: DeclaredWait } | { error: string } {
   const e = (input ?? {}) as { kind?: unknown; blocks?: unknown; urgent?: unknown }
   if (typeof e.kind !== 'string' || !(WAIT_KINDS as readonly string[]).includes(e.kind)) {
     return { error: `kind is one of ${WAIT_KINDS.join(', ')}` }
@@ -70,13 +71,15 @@ export function parseDeclaration(input: unknown, asked: readonly { id: string; b
   if (e.blocks !== undefined && typeof e.blocks !== 'string') return { error: 'blocks is a string' }
   if (e.urgent !== undefined && typeof e.urgent !== 'boolean') return { error: 'urgent is true or false' }
   if (e.urgent === true && kind !== 'operator') return { error: 'only an operator wait is urgent' }
-  if (kind === 'operator' && asked.length === 0 && merging.length === 0) return { error: ASK_FIRST }
+  if (kind === 'operator' && asked.length === 0 && merging.length === 0 && trials.length === 0) return { error: ASK_FIRST }
   const named = String(e.blocks ?? '').replace(/\s+/g, ' ').trim()
   // With no question of the session's open, an operator wait is the pull requests that wait on his merge, in the module's
   // own words: words of the session beside them were a request he never saw as a question (2026-12-14: « Accord tapé ici
   // pour le rebase hotfix (ligne 11) ; merge : … », 70 minutes parked, the pull requests offered to his merge).
   if (kind === 'operator' && asked.length === 0 && named !== '') return { error: MERGES_ONLY }
-  const standing = kind === 'operator' && asked.length === 0 ? (unattendedLine(merging, []) ?? '').slice(0, BLOCKS_MAX) : ''
+  const standing = kind === 'operator' && asked.length === 0
+    ? [unattendedLine(merging, []), trials.length > 0 ? `Attend ton essai : to-do ${trials.join(', ')}` : null].filter(Boolean).join(' ; ').slice(0, BLOCKS_MAX)
+    : ''
   const blocks = named === '' && kind === 'operator' ? standing || asked.map(question => question.blocks).join('; ').slice(0, BLOCKS_MAX) : named
   if (kind === 'done') return { wait: { kind, blocks: '' } }
   if (blocks === '') return { error: `a ${kind} wait names in blocks ${KIND_NEEDS[kind]}` }
@@ -196,6 +199,19 @@ async function openAsked($: Held): Promise<{ id: string; blocks: string }[]> {
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map(entry => ({ id: entry.id, blocks: entry.blocks }))
   } catch (err) {
     await logLine($, 'wait', `the questions asked here not read: ${messageOf(err)}`)
+    return []
+  }
+}
+
+// The open to-dos of the session's own list that wait on a trial or gesture of his (`him: true`), the ones he did not put off:
+// an operator wait with no question open rests on them as on a Ready pull request. None when the list cannot be read.
+async function waitingOnHim($: Held): Promise<string[]> {
+  try {
+    const me = await whoAmI($)
+    if (me === null) return []
+    return (await openFor($, me.name)).pending.filter(item => item.waits?.him !== undefined).map(todoName)
+  } catch (err) {
+    await logLine($, 'wait', `the to-dos waiting on him not read: ${messageOf(err)}`)
     return []
   }
 }
@@ -389,7 +405,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     // Nor does it wait over a light CI that failed, until the failure is replayed, left behind or asked of him.
     const red = away || e['kind'] !== 'operator' ? null : await redRefusal($, reading)
     if (red !== null) return { result: red, isError: true }
-    const parsed = parseDeclaration(e, asked, merging)
+    const trials = e['kind'] === 'operator' && asked.length === 0 ? await waitingOnHim($) : []
+    const parsed = parseDeclaration(e, asked, merging, trials)
     if ('error' in parsed) return { result: parsed.error, isError: true }
     // A done or a deferred wait is held while a pull request is unattended (unattended.ts).
     // The pull requests are the successor's once the session handed over: it is not held on them.
