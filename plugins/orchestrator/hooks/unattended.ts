@@ -6,7 +6,7 @@
 // the orchestrator on a pull request merged, closed or entering the anomaly. Every read is bounded;
 // one that fails is said, never a refusal.
 import {
-  archiveOf, defectRowsLine, everyAgentOf, isLedgerMarked, ledgerLines, prKey, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
+  archiveOf, defectRowsLine, everyAgentOf, isLedgerMarked, ledgerLines, prKey, prStatesOf, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
   withArchived, withoutLines, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
 } from '../core/pr-ledger.ts'
 import { isTemporary, updateOver } from '../core/store-io.ts'
@@ -290,11 +290,13 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
     .filter(u => u.waits !== undefined || u.conflict === true || !delivered.has(states.get(prKey(u.repo, u.pr))?.sha ?? ''))
   const toMerge = autoMerge.size === 0 ? [] : unattended({ open, lines: kept, live, now }).filter(u => u.waits?.why === 'ready' && autoMerge.has(u.repo.toLowerCase()))
   const texts = own.map(record => record.text)
+  // The pull requests' states the machine's file reads, for a row whose fix merged and whose date waits on its proof.
+  const prStates = prStatesOf((file ?? await readPrFile($))?.prs ?? [])
   // The rows a reading names with nobody on them: none when no row could be, none when the listing is unread.
   const nobodyOn = async (read: typeof readyRows): Promise<ReadyRow[]> => {
-    if (read({ texts, lines: kept, live: new Set(), now }).length === 0) return []
+    if (read({ texts, lines: kept, live: new Set(), now, states: prStates }).length === 0) return []
     const agents = await running()
-    return agents === null ? [] : read({ texts, lines: kept, live: agents, now })
+    return agents === null ? [] : read({ texts, lines: kept, live: agents, now, states: prStates })
   }
   const ready = await nobodyOn(readyRows)
   const defectLine = defectRowsLine(await nobodyOn(unstaffedDefects))
