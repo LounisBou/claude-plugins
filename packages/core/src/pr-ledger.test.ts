@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  agentsOf, archiveOf, endedLines, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
+  agentsOf, archiveOf, carriesReady, endedLines, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
   blockerFallen, defectRowsLine, heldByDate, isDefectClass, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
 } from './pr-ledger.ts'
 
@@ -576,5 +576,15 @@ describe('an open defect row nobody is on', () => {
     const said = defectRowsLine(rows) ?? ''
     assert.equal(said.split('\n').length, 1)
     assert.ok(said.startsWith('Défauts sans worker ni date : ORPHANTEST (ligne 12) ; E2EBG (ligne 13) — '), said)
+  })
+})
+
+describe('a pull request carrying Ready', () => {
+  it('reads Ready only when Not Ready is not beside it, the gate swapping the two', () => {
+    assert.equal(carriesReady(['Ready']), true)
+    assert.equal(carriesReady([' ready ', 'bug']), true)
+    assert.equal(carriesReady(['Ready', 'Not Ready']), false)
+    assert.equal(carriesReady(['Not Ready']), false)
+    assert.equal(carriesReady(undefined), false)
   })
 })

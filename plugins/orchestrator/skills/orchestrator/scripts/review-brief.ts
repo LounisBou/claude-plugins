@@ -3,7 +3,7 @@
 //   review-brief.sh --out <path> --repo <owner/name> --pr <n> --title "<delivery>" --spec <path> --index <path>
 //     --delivery-report <path> --branch <b> --head <sha> --worktree <dir> --orchestrator "<exact name and reference>" --reason "<why this size>" --row <id>|none
 //     [--size "<round size>"] [--lens <name>]... [--tier deep|standard|light] [--scope "<text>"]
-//     [--plan <path>] [--norms <path>] [--base <ref>] [--envelope "<text>"]
+//     [--plan <path>] [--norms <path>] [--base <ref>] [--envelope "<text>"] [--control]
 //
 // `templates/agent-review-brief.md` is fixed text; what changes from a round to the next is a few
 // fields, and the orchestrator that retyped the template inline (a copy, a hand-made replacement of
@@ -28,6 +28,12 @@
 // Each lens's method (`hooks/lens-method.ts`: its pr-review-toolkit agent's file, or generic, or generic
 // because the toolkit is missing here) is said in the brief, which the review index carries; the
 // review session writes a toolkit method's file into that reader's launch prompt.
+// The readers are sized by the pull request's lines outside tests (`base...head`, the readiness contract's own
+// count), the band deciding where the orchestrator would otherwise choose: up to 200, the orchestrator's choice as
+// before; 201 to 600, two lenses (correctness, tests); above 600, three (correctness, tests, silent failures).
+// In a band, no `--lens` takes the band's lenses and a `--lens` list that is not the band's is refused. `--control`
+// marks the round that reads a correction (the repair, over the kept items): it has no lens, and a `--lens` is
+// refused. A diff that cannot be read leaves the choice free.
 // A refactor (`base..head` holds a `refactor` commit and no `feat` one; a rename or a move
 // is typed so) in a project with a build (a `build` script in the worktree's `package.json`) gets one
 // more check: `drift build` and `drift shots`, and `drift svg` when an SVG file changes, from the
@@ -41,6 +47,7 @@ import { isEntry, processIo, type Io } from './lib/process.ts'
 import { fill } from './succession.ts'
 import { diffFiles, modelOf, tierOf, type Tier } from './lens-model.ts'
 import { typeOf } from './rhythm.ts'
+import { linesOutsideTests } from './lib/yield.ts'
 import { Refused } from '../../iterm-agents/scripts/tier.ts'
 import { LENS_HEAD_CHARS } from '../../../core/lens.ts'
 import { configDirOf } from '../../../core/env.ts'
@@ -49,7 +56,7 @@ import { lensMethod, methodWords } from '../../../hooks/lens-method.ts'
 export const USAGE =
   'usage: review-brief.sh --out <path> --repo <owner/name> --pr <n> --title "<delivery>" --spec <path> --index <path> --delivery-report <path> --branch <b> --head <sha> '
   + '--worktree <dir> --orchestrator "<name [ref]>" --reason "<why this size>" --row <id>|none [--size "<text>"] [--lens <name>]... [--tier deep|standard|light] '
-  + '[--scope "<text>"] [--plan <path>] [--norms <path>] [--base <ref>] [--envelope "<text>"]'
+  + '[--scope "<text>"] [--plan <path>] [--norms <path>] [--base <ref>] [--envelope "<text>"] [--control]'
 
 const here = dirname(fileURLToPath(import.meta.url))
 /** The fixed text of a review round's brief, in the plugin. */
@@ -83,12 +90,47 @@ export interface Fields {
   readonly norms: string
   readonly base: string
   readonly envelope: string
+  readonly control: boolean
+}
+
+/** The lenses a pull request's lines outside tests call for, the largest band first; none up to 200, where the orchestrator chooses. */
+const BANDS: readonly { readonly above: number; readonly lenses: readonly string[] }[] = [
+  { above: 600, lenses: ['correctness', 'tests', 'silent failures'] },
+  { above: 200, lenses: ['correctness', 'tests'] },
+]
+
+/** The lenses `lines` decide, or undefined where the choice is free (up to 200 lines, or lines unread). */
+export function bandLenses(lines: number | null): readonly string[] | undefined {
+  return lines === null ? undefined : BANDS.find(band => lines > band.above)?.lenses
+}
+
+/** The pull request's lines outside tests, from the diff `base...head` in the worktree; null when git cannot say. */
+function codeLines(f: Fields): number | null {
+  try {
+    return linesOutsideTests(execFileSync('git', ['-C', f.worktree, 'diff', '--numstat', `${f.base}...${f.head}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
+  } catch {
+    return null
+  }
+}
+
+/** The fields with the readers the band or the control round decides, or the refusal that names why. */
+export function sized(f: Fields): Fields | { readonly error: string } {
+  const given = f.lenses.map(lens => lens.trim().toLowerCase()).sort()
+  if (f.control) return given.length > 0 ? { error: '--control is the round that reads a correction: it has no lens, and --lens is refused' } : f
+  const lines = codeLines(f)
+  const band = bandLenses(lines)
+  if (band === undefined) return f
+  if (given.length === 0) return { ...f, lenses: band }
+  if (given.join() !== [...band].sort().join()) return { error: `${lines} lines outside tests: the band decides the readers, ${band.join(', ')} (--lens ${f.lenses.join(', ')} is refused)` }
+  return f
 }
 
 /** The fields the command line gives, or the line that says what it lacks. */
-export function parseArgs(argv: readonly string[]): Fields | { readonly error: string } {
+export function parseArgs(args: readonly string[]): Fields | { readonly error: string } {
   const values = new Map<string, string>()
   const lenses: string[] = []
+  const control = args.includes('--control')
+  const argv = args.filter(arg => arg !== '--control')
   for (let k = 0; k < argv.length; k += 2) {
     const flag = argv[k] ?? ''
     const name = flag.slice(2)
@@ -114,7 +156,7 @@ export function parseArgs(argv: readonly string[]): Fields | { readonly error: s
   return {
     out: get('out'), repo: get('repo'), pr: get('pr'), title: get('title'), spec: get('spec'), index: get('index'), deliveryReport: get('delivery-report'), branch: get('branch'),
     head: get('head'), worktree: get('worktree'), orchestrator: get('orchestrator'), reason: get('reason'), row: get('row'), size: get('size'), lenses, tier,
-    scope: get('scope'), plan: get('plan', get('spec')), norms: get('norms', existsSync(join(get('worktree'), 'CONTRIBUTING.md')) ? 'CONTRIBUTING.md' : 'none'), base: get('base', 'origin/main'), envelope: get('envelope', 'none'),
+    scope: get('scope'), plan: get('plan', get('spec')), norms: get('norms', existsSync(join(get('worktree'), 'CONTRIBUTING.md')) ? 'CONTRIBUTING.md' : 'none'), base: get('base', 'origin/main'), envelope: get('envelope', 'none'), control,
   }
 }
 
@@ -228,7 +270,8 @@ function values(f: Fields, drift: string): Record<string, string> {
  * plugin's own when omitted), read from `templatePath`.
  */
 export function main(argv: readonly string[], io: Io, template?: string, templatePath: string = TEMPLATE): number {
-  const parsed = parseArgs(argv)
+  const given = parseArgs(argv)
+  const parsed = 'error' in given ? given : sized(given)
   if ('error' in parsed) {
     io.err(`review-brief: ${parsed.error}\n`)
     return 2

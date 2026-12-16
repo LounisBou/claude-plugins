@@ -301,7 +301,9 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   // The head each of the session's open lines carries Ready at, whoever runs on it: acted on once per head, so an agent resumed
   // for a fix on a pull request still Ready is not closed mid-fix. Running agents are read on the launcher's own
   // listing only: one that failed names no agent to close.
-  const readyHeads = readyHeadsOf(file?.prs ?? [])
+  // Only a current reading names a head Ready: a file whose refresh failed, or that is older than READING_KEPT_MS, keeps the labels of an
+  // earlier read, and a Ready the gate took off since is no Ready to announce, nor a merge to order.
+  const readyHeads = readyHeadsOf(repos.flatMap(repo => prsOfRepo(file, repo, now) ?? []))
   const agents = kept.some(line => readyHeads.has(prKey(line.repo, line.pr))) ? await running() : null
   const atReady = kept.filter(line => everyAgentOf(line).some(name => agents?.has(name) === true) && readyHeads.has(prKey(line.repo, line.pr)))
   // A repository the forge did not list is unknown, not closed: its lines stay listed until the file reads them merged or closed.

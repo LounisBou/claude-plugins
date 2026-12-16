@@ -2,14 +2,14 @@
 // What says an agent is done with a Ready pull request, read from the artifact (the label at the pull
 // request's head), so any reader that learns of it late, the module's tick of a fresh session or the
 // takeover's print, names the same agents done. Pure: the reading of the files is the caller's.
-import { everyAgentOf, prKey, READY_LABEL, type LedgerLine } from '../core/pr-ledger.ts'
+import { carriesReady, everyAgentOf, prKey, type LedgerLine } from '../core/pr-ledger.ts'
 import type { FilePr } from './pr-file-format.ts'
 
 /** The head (sha) each open pull request carries Ready at, by `<repo>#<n>`. */
 export function readyHeadsOf(prs: readonly FilePr[]): Map<string, string> {
   const heads = new Map<string, string>()
   for (const pr of prs) {
-    if (pr.state === 'OPEN' && pr.labels.some(name => name.trim().toLowerCase() === READY_LABEL.toLowerCase())) heads.set(prKey(pr.repo, pr.pr), pr.sha)
+    if (pr.state === 'OPEN' && carriesReady(pr.labels)) heads.set(prKey(pr.repo, pr.pr), pr.sha)
   }
   return heads
 }
