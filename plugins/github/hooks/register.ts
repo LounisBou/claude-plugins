@@ -143,12 +143,15 @@ function readsDirectory(command: string, args: Record<string, unknown>, repo: st
 // private directory it removes. No argv is built and no file written here.
 //
 // full: the module parses the answer, so it asks the full object where a read has a short default.
+// timeoutMs: the call's time, 600 s at most for the host; a stack's landing waits for a full CI, its engine budgets (90 s
+// to prepare, 300 s for the CI, 90 s to merge) fit in LANDING_TIMEOUT_MS.
+const LANDING_TIMEOUT_MS = 600_000
 async function runGhRaw(
-  $: Mod, command: string, args: Record<string, unknown> = {}, repo?: string, full = false,
+  $: Mod, command: string, args: Record<string, unknown> = {}, repo?: string, full = false, timeoutMs = 120_000,
 ): Promise<{ out: string; err: string }> {
   const r = await $.process.run(
     ['python3', $.plugin.root + '/engine/gh.py', '--stdin-json'],
-    { stdin: JSON.stringify({ command, args, repo, ...(full ? { full: true } : {}) }), timeoutMs: 120_000, ...(readsDirectory(command, args, repo) ? {} : { cwd: CHILD_CWD }) },
+    { stdin: JSON.stringify({ command, args, repo, ...(full ? { full: true } : {}) }), timeoutMs, ...(readsDirectory(command, args, repo) ? {} : { cwd: CHILD_CWD }) },
   )
   if (r.exitCode !== 0) throw new Error(r.stderr || 'gh.py exited ' + r.exitCode)
   ownCalls.refused = false
@@ -2500,8 +2503,8 @@ function toolReady($: Mod, e: GhCall, act: Act) {
  * member meets its own ready gate first, and every gap is said at once, nothing merged if one misses; the git-flow rule
  * and a deny rule on the top's merge refuse it the same way. Then the merge of the top is asked as a merge alone is
  * (the named one is asked already), and the engine lands the stack (pr-merge --land-stack): it checks the top's head
- * holds every member's, retargets the top onto the stack's base (unless the stack is wholly one of GitHub's), merges it
- * once, and waits for GitHub to mark the members below merged.
+ * holds every member's and the base, retargets the top onto the stack's base (unless the stack is wholly one of GitHub's)
+ * and waits for the full CI of its head there, merges it once, and waits for GitHub to mark the members below merged.
  *
  * `pin`: the head the caller named for their pull request, which that one is gated at.
  * `note`: what the engine said on stderr reading the stack (a branch it could not tell long-lived).
@@ -2540,7 +2543,7 @@ async function mergeStack($: Mod, e: GhCall, plan: StackPlan, note: string, pin?
     if (refused) return { deny: said(stackRefusedLine(repo, [{ pr: top, why: refused }])) }
   }
   try {
-    const ran = await runGhRaw($, 'pr-merge', { ...landing.args, 'land-stack': true }, e.repo)
+    const ran = await runGhRaw($, 'pr-merge', { ...landing.args, 'land-stack': true }, e.repo, false, LANDING_TIMEOUT_MS)
     return { result: said(stackMergedLine(repo, plan, top, withNote(ran.out, ran.err).trim())) }
   } catch (err: unknown) {
     return { result: said('github: the stack of ' + repo + ' by ' + repo + '#' + top + ': ' + reasonOf(err).trim()), isError: true }

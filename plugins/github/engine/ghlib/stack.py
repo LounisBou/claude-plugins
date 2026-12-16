@@ -158,3 +158,9 @@ def late(owner, name, found, top_sha):
         if not isinstance(compared, dict) or compared.get("behind_by") != 0:
             missing.append(member["pr"])
     return missing
+
+
+def behind_base(owner, name, base, top_sha):
+    """Whether the stack's base holds commits the top's head does not: a base that moved after the top's last push."""
+    compared = http.rest("GET", "/repos/%s/%s/compare/%s...%s" % (owner, name, quote(base, safe="/"), top_sha))
+    return not isinstance(compared, dict) or compared.get("behind_by") != 0

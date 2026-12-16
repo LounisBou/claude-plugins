@@ -44,6 +44,11 @@ def _left():
     return None if _end is None else _end - time.monotonic()
 
 
+def left():
+    """Seconds left of the call's budget, None when no clock was started."""
+    return _left()
+
+
 def _wait(seconds):
     """Sleeps `seconds` of a rate limit, or refuses when the call's budget cannot hold them."""
     left = _left()
