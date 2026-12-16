@@ -250,6 +250,13 @@ export function statusText(line: LedgerLine, at: (iso: string | null) => string 
 
 /** The label of a pull request the operator may merge, and the one he puts to pause it. */
 export const READY_LABEL = 'Ready'
+export const NOT_READY_LABEL = 'Not Ready'
+
+/** Ready read from a pull request's labels: `Not Ready` beside it (the gate swapping them) wins. */
+export function carriesReady(labels: readonly string[] | undefined): boolean {
+  const has = (label: string) => (labels ?? []).some(name => name.trim().toLowerCase() === label.toLowerCase())
+  return has(READY_LABEL) && !has(NOT_READY_LABEL)
+}
 export const HOLD_LABEL = 'On Hold'
 
 const hasLabel = (open: OpenPr, label: string): boolean => (open.labels ?? []).some(name => name.trim().toLowerCase() === label.toLowerCase())
@@ -305,7 +312,7 @@ export function unattended(input: {
     const conflict = open.mergeable === 'CONFLICTING'
     const why: WaitsOnOperator | undefined = conflict ? undefined : onHim ? { why: 'record', ...(line.on === undefined ? {} : { on: line.on }) }
       : hasLabel(open, HOLD_LABEL) ? { why: 'hold' }
-        : hasLabel(open, READY_LABEL) ? { why: 'ready' }
+        : carriesReady(open.labels) ? { why: 'ready' }
           : undefined
     if (why?.why === 'ready' && input.autoMerge?.has(line.repo.toLowerCase()) === true) continue
     left.push({ repo: line.repo, pr: line.pr, since: onHim ? line.since : line.updated, ...(why === undefined ? {} : { waits: why }), ...(conflict ? { conflict } : {}) })
