@@ -7,7 +7,7 @@
 // cost drift, said once, and a defect, said again only once it was gone for REMIND_MS and came back. Every wake
 // ends with the state of each session of the audited orchestration.
 import { BIG_CONTEXT } from '../core/usage-cost.ts'
-import { atWord, heldByDate, isDefectClass, isLedgerMarked, prKey, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
+import { atWord, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, prKey, type LedgerLine, type ReadyRow } from '../core/pr-ledger.ts'
 import { instantOf, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
@@ -79,15 +79,15 @@ function rowsOf(texts: readonly string[]): Record<string, unknown>[] {
   })
 }
 
-// An open row the operator did not put off and that no date still to come holds (a defect nobody launched is held by none).
+// An open row the operator did not put off and that no date still to come holds (a row nobody launched is held by none).
 function isDue(row: Record<string, unknown>, now: number): boolean {
   return row['state'] === 'open' && !row['deferred'] && !heldByDate(row, now)
 }
 
-/** The open rows that name an agent, the open defect rows nobody launched and the pull request lines, but those the operator put off or that wait on a date still to come. */
+/** The open rows that name an agent, the open rows nobody launched but planned readings, and the pull request lines, but those the operator put off or that wait on a date still to come. */
 export function openWork(texts: readonly string[], lines: readonly LedgerLine[], now: number = Date.now()): string[] {
   const rows = rowsOf(texts).flatMap(row => (
-    isDue(row, now) && ((typeof row['agent'] === 'string' && row['agent'].trim() !== '') || isDefectClass(row['class'])) ? [`row ${String(row['id'])}`] : []))
+    isDue(row, now) && ((typeof row['agent'] === 'string' && row['agent'].trim() !== '') || !isReadingClass(row['class'])) ? [`row ${String(row['id'])}`] : []))
   return [...rows, ...lines.filter(line => line.status !== 'parked').map(line => prKey(line.repo, line.pr))]
 }
 

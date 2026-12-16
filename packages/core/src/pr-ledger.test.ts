@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   agentsOf, archiveOf, carriesReady, endedLines, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
-  blockerFallen, defectRowsLine, isDefectClass, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
+  blockerFallen, defectRowsLine, heldByDate, isDefectClass, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
 } from './pr-ledger.ts'
 
 const AT = '2026-11-14T10:00:00Z'
@@ -203,7 +203,7 @@ describe('an unattended pull request', () => {
   describe('a ready row nobody is on', () => {
     // A dispatch row, open and ready unless changed; a field changed to undefined is left out.
     const rowText = (change: Record<string, unknown> = {}): string => {
-      const all: Record<string, unknown> = { id: 12, state: 'open', label: 'TOKENDRIFT: the context fills', blocker: 'none', ...change }
+      const all: Record<string, unknown> = { id: 12, class: 'investigation', state: 'open', label: 'TOKENDRIFT: the context fills', blocker: 'none', ...change }
       for (const key of Object.keys(all)) if (all[key] === undefined) delete all[key]
       return `${JSON.stringify(all)}\n`
     }
@@ -546,7 +546,15 @@ describe('an open defect row nobody is on', () => {
     assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' })), [])
     assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' })), [])
     assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', class: 'feature' })), [])
-    assert.deepEqual(readyRows({ texts: [rowText({ blocker: 'until 2999-01-01T00:00:00Z', class: 'feature' })], lines: [], live: new Set(), now: NOW }), [])
+    // A reading planned at an instant keeps its date; any other class, a row never launched, takes none.
+    for (const klass of ['measure', 'investigation', 'proof']) assert.deepEqual(readyRows({ texts: [rowText({ blocker: 'until 2999-01-01T00:00:00Z', class: klass })], lines: [], live: new Set(), now: NOW }), [], klass)
+    for (const klass of ['module', 'correction', 'behaviour', 'feature', 'tooling', undefined]) {
+      assert.deepEqual(readyRows({ texts: [rowText({ blocker: 'until 2999-01-01T00:00:00Z', class: klass })], lines: [], live: new Set(), now: NOW }).map(r => r.id), [12], String(klass))
+      assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z' }, NOW), false, String(klass))
+      assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z', agent: 'Agent: one' }, NOW), true, String(klass))
+      assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' }, NOW), true, String(klass))
+      assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' }, NOW), true, String(klass))
+    }
     // A date that has come is no date it waits on.
     assert.deepEqual(named(rowText({ blocker: 'until 2026-11-14T11:00:00Z' })), [12])
   })

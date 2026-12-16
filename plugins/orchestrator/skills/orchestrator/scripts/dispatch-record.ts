@@ -21,7 +21,7 @@ import { openWait, settleWait } from './lib/row-wait.ts'
 import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, trialLines, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
-import { archiveOf, everyAgentOf, heldByDate, isDefectClass, isLedgerMarked, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
+import { archiveOf, everyAgentOf, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
 import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
@@ -43,9 +43,9 @@ const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `
 // The blocker as the record takes it: a form of BLOCKER, and for `until` a time that exists.
 const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ') ? BLOCKER.test(blocker) && untilOf(blocker) !== undefined : BLOCKER.test(blocker))
 // A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
-const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && isDefectClass(klass) && (typeof agent !== 'string' || agent === '')
+const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && !isReadingClass(klass) && (typeof agent !== 'string' || agent === '')
 const PARKED_DEFECT = 'a defect row with no worker takes no `measure` blocker and no date: put a worker on it in this turn, the measure its first phase (its blocker `none`); it waits only on an artifact the module reads, `PR <owner/repo>#<n> merged`, `row <n> closed` or `release installed`'
-// A defect nobody launched takes no date: only the operator's deferral (`defer`) and a delivered row awaiting its proof do.
+// A row nobody launched takes no date, whatever its class: only the operator's deferral (`defer`), a delivered row awaiting its proof and a reading planned at an instant do.
 const isDatedDefect = (blocker: string, row: Record<string, unknown>): boolean =>
   untilOf(blocker) !== undefined && !heldByDate({ ...row, blocker: 'until 2999-01-01T00:00:00Z' }, 0)
 // A date is written with why it was chosen, `until <ISO UTC time> — <reason>`: the reason is recorded apart, in `why`.

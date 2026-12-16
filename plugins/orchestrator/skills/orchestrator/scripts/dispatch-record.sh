@@ -61,7 +61,8 @@
 # (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row. A
 # defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, and no date either, at `open` or
 # `blocker`: it gets an agent, whose first phase is the measure, or waits on an artifact the module reads (`PR … merged`,
-# `row … closed`, `release installed`). A date alone is the operator's deferral (`defer`) and a delivered row
+# `row … closed`, `release installed`). No row with no agent takes a date, whatever its class, but a reading planned at an instant
+# (class `measure`, `investigation` or `proof`): a date alone is that, the operator's deferral (`defer`) and a delivered row
 # (its note says its fix merged) awaiting its proof. A row parked before keeps its blocker; the module names it,
 # dated or not, at each turn end (« Défauts sans worker ni date ») and to the watch.
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time> — <reason>`: `defer` refuses a row

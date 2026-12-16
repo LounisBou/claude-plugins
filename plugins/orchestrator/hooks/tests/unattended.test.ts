@@ -352,8 +352,8 @@ test('an open row with blocker none, no live agent and no open pull request is r
 test('a row whose until time has passed is ready, one before it is not; a measure is never ready', async () => {
   const { dollar, files } = world()
   files.set(RECORD, readyRecord([
-    ROW(31, 'WAKEUP: at ten', { blocker: 'until 2026-11-14T10:00:00Z' }),
-    ROW(32, 'LATEWAKE: at noon', { blocker: 'until 2026-11-14T12:00:00Z' }),
+    ROW(31, 'WAKEUP: at ten', { class: 'investigation', blocker: 'until 2026-11-14T10:00:00Z' }),
+    ROW(32, 'LATEWAKE: at noon', { class: 'investigation', blocker: 'until 2026-11-14T12:00:00Z' }),
     ROW(33, 'SPEED: p95', { blocker: 'measure p95 under 300 ms' }),
   ]))
   expect((await readUnattended(dollar, 's-orch', NOW))?.ready).toEqual([{ id: 31, keyword: 'WAKEUP', subject: 'at ten' }])
@@ -730,8 +730,8 @@ test('an operator wait is taken once no row is ready: an agent runs on it, a mea
   expect(await taken([ROW(6, 'SIX: its worker runs', { agent: 'Agent: six' })], 'w1/t1 | /dev/ttys001 | ✳ Agent: six | Agent: six')).toBe(true)
   // A blocker the row carries: a measure never falls, an until still to come, a row another closes.
   expect(await taken([ROW(6, 'SIX: waits on a measure', { blocker: 'measure p95 under 300 ms' })])).toBe(true)
-  expect(await taken([ROW(6, 'SIX: waits on a date', { blocker: 'until 2999-01-01T00:00:00Z' })])).toBe(true)
-  expect(await taken([ROW(6, 'SIX: its date has passed', { blocker: 'until 2026-11-14T12:00:00Z' })])).toBe(false)
+  expect(await taken([ROW(6, 'SIX: waits on a date', { class: 'investigation', blocker: 'until 2999-01-01T00:00:00Z' })])).toBe(true)
+  expect(await taken([ROW(6, 'SIX: its date has passed', { class: 'investigation', blocker: 'until 2026-11-14T12:00:00Z' })])).toBe(false)
   expect(await taken([ROW(6, 'SIX: waits on a row', { blocker: 'row 4 closed' })])).toBe(true)
   // A row the operator put off, its date not come, or any row closed.
   expect(await taken([ROW(6, 'SIX: put off', { deferred: 'later', blocker: 'until 2999-01-01T00:00:00Z' })])).toBe(true)
