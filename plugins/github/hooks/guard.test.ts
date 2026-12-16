@@ -1925,6 +1925,47 @@ test('an E2E "ran" of a compound line is not observed: the refusal names the lin
   expect(recordRun(seen)![13]).toMatch(/^stated, not computed: `npm run e2e` at 0123456 not observed in \/work/)
 })
 
+// The refusal names, in one word, why the closest run did not match: sessions kept writing such lines for want of it.
+const MISMATCHES: Array<[string, string, string, string]> = [
+  ['pipe', 'npm run e2e 2>&1 | tee /tmp/f | tail -40', 'npm run e2e', 'pipe'],
+  ['chain', 'npm run e2e > /tmp/f 2>&1; echo "exit=$?"', 'npm run e2e', 'chain'],
+  ['chain', 'ln -s /a /b && git status -sb && timeout 300 npm run e2e > /tmp/f 2>&1; echo done', 'npm run e2e', 'chain'],
+  ['text', 'npm run e2e > /tmp/f 2>&1', 'npm run e2e', 'text'],
+  ['directory', 'cd /other && npm run e2e', 'npm run e2e', 'directory'],
+]
+
+for (const [word, line, ran, why] of MISMATCHES) {
+  test('an E2E "ran" refusal names the closest run\'s mismatch in one word: ' + word + ' of `' + line + '`', async ($, on) => {
+    const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+    const seen = await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })
+    await $.tool.call({ tool: 'Bash', command: line })
+    const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran })
+    expect(out.deny).toContain('the closest run seen was `' + line.replace(/^cd \/other && /, '') + '` (' + why + ')')
+    expect(out.deny).not.toContain('a background run is not observed')
+    expect(out.deny).toContain('its env as leading NAME=value')
+    expect(recordRun(seen)).toBeUndefined()
+  })
+}
+
+test('an E2E "ran" refusal names a background run and a run from before the head moved', async ($, on) => {
+  const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+  const w: World = { git: { ...CLEAN, ...moved }, tree: SESSION_DIR }
+  await world($, on, w)
+  w.bashResult = { result: BASH_MOVED }
+  await $.tool.call({ tool: 'Bash', command: 'npm run e2e 2>&1 | tail -3 &' })
+  const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e' })
+  expect(out.deny).toContain('the closest run seen was `npm run e2e 2>&1 | tail -3 &` (background)')
+})
+
+test('an E2E "ran" refusal says `moved` for a run from before the head moved', async ($, on) => {
+  const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{' + (Math.floor(Date.now() / 1000) + 3600) + '}\n' } }
+  await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })
+  await $.tool.call({ tool: 'Bash', command: 'npm run e2e' })
+  const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: 'npm run e2e' })
+  expect(out.deny).toContain('the only run of it came before its head moved (moved)')
+  expect(out.deny).not.toContain('closest run seen')
+})
+
 test('an E2E "ran" naming a whole compound line is refused: the line is not observed, its exit code is not the command\'s', async ($, on) => {
   const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
   const seen = await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })

@@ -233,7 +233,9 @@ records are small JSON files under
 directory itself: a trial host's, with `GH_TOKEN` set to a non-credential), written by the producers
 core's `pr-record.ts` declares; a review record written by the session that pushed the head is
 refused (the pushed heads are kept on disk, `pushed-heads/`); an E2E pass or fail is computed from a
-run observed in the session's Bash calls (`ran`); with none, or a `ran` not seen,
+run observed in the session's Bash calls (`ran`): the E2E command alone, one foreground line (a leading
+`cd <checkout> &&`, its env as leading `NAME=value`, no pipe, no `; echo`, no `&&` chain); a refusal names in one word
+why the closest run did not match (`pipe`, `chain`, `background`, `text`, `directory`, `moved`). With none, or a `ran` not seen,
 it is written marked `stated, not computed`, and observed. `engine/REFERENCE.md` « Records » holds the record contract.
 
 The module puts `Ready` itself: after a record is written, and after a

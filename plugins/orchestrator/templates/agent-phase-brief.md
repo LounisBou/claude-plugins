@@ -19,7 +19,7 @@ Read {{READ}}, the repository's own instructions (its quality gate, its workflow
 - Never edit an existing test's assertion to make it pass: a test or the spec that looks wrong is reported, and you STOP.
 {{CHECK_RULES}}
 - On the final head, run the tests of the files you touched, their exit code read: the full suite is CI's, and yours only on a signature, constructor or service change.
-- A long suite runs in its tool call (`set -o pipefail`, piped to `tail`, `timeout: 600000`).
+- A long suite runs in its tool call (`set -o pipefail`, piped to `tail`, `timeout: 600000`); an E2E to record runs alone: one foreground line, no pipe, no `; echo`, no `&&` but a leading `cd <checkout> &&`, env as leading `NAME=value`.
 - Scratch lives in your host's scratchpad, swept after your session ends: never `rm` on a variable path; restore a repository file with `git restore`. What your report cites goes beside {{REPORT_PATH}}.
 - No writing or reviewing delegates: read-only search subagents only.
 - No merge, configuration change or other branch without STOP-and-ask, that correction apart.
