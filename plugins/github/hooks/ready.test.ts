@@ -2,7 +2,7 @@
 // which branch, and what a pull request misses at its head.
 import { expect, test } from 'claude-code/testing'
 import {
-  askedCiUndraft, bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
+  COMPUTING_ITEM, askedCiUndraft, bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
   recordKindFor, producerSlug, kindRefusal, autoMergeRefusal, notReadyRefusal, labelMove, stackedCi, supersedes,
   type Gate, type RecordFile,
 } from './ready.ts'
@@ -128,6 +128,19 @@ test('an unreadable file is named when a kind is missing too', () => {
   expect(missingItems(gate(), files)).toEqual(['e2e: no record at 0123456', 'unreadable record ' + bad.name])
   expect(notReadyRefusal('pr-merge', 'acme/thing', 12, HEAD, missingItems(gate(), files)))
     .toContain('Missing: e2e: no record at 0123456, unreadable record ' + bad.name + '.')
+})
+
+test('a commit that carries Claude or Anthropic attribution keeps the pull request from Ready, whoever holds the refusal', () => {
+  const attribution = ['932493e (author, message)']
+  expect(missingItems(gate({ attribution }), ALL)).toEqual(['AI attribution in commits: 932493e (author, message)'])
+  expect(missingItems(gate({ attribution }), ALL, undefined, {}, [], 'gate')).toEqual(['AI attribution in commits: 932493e (author, message)'])
+  expect(missingItems(gate({ attribution: [] }), ALL)).toEqual([])
+})
+
+test('an attribution does not hide a mergeability GitHub still computes', () => {
+  const attribution = ['932493e (message)']
+  expect(missingItems(gate({ attribution, mergeable: null, mergeable_state: 'unknown' }), ALL))
+    .toEqual([COMPUTING_ITEM, 'AI attribution in commits: 932493e (message)'])
 })
 
 test('no check at all is not green: CI has not started', () => {
