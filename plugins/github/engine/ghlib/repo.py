@@ -15,6 +15,18 @@ def set_override(value):
     _OVERRIDE = value
 
 
+def _inside_config_dir():
+    """The configuration directory the cwd is in: where the plugins are installed, not a project."""
+    here = os.path.realpath(os.getcwd())
+    for root in (os.path.expanduser("~/.claude"), os.environ.get("CLAUDE_CONFIG_DIR")):
+        if not root:
+            continue
+        root = os.path.realpath(root)
+        if here == root or here.startswith(root + os.sep):
+            return root
+    return None
+
+
 def owner_repo():
     candidate = _OVERRIDE or os.environ.get("GH_REPO")
     if candidate:
@@ -22,6 +34,13 @@ def owner_repo():
             raise errors.UsageError("--repo expects owner/name, got: " + candidate)
         owner, name = candidate.split("/", 1)
         return owner, name
+
+    config = _inside_config_dir()
+    if config:
+        raise errors.UsageError(
+            "the shell is in %s, the configuration directory, whose origin is not the project's: "
+            "pass --repo owner/name" % config
+        )
 
     url = subprocess.run(
         ["git", "remote", "get-url", "origin"], capture_output=True, text=True, check=False

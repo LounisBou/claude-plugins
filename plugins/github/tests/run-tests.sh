@@ -581,6 +581,18 @@ from ghlib import repo
 print(repo.nwo())
 ")"
 
+mkdir -p "$WORK/home/.claude/deploys/x/engine" && git -C "$WORK/home/.claude" init -q 2>/dev/null
+git -C "$WORK/home/.claude" remote add origin https://github.com/acme/private.git 2>/dev/null
+check "no repository is read from the origin of the configuration directory" "exit 1 pass --repo owner/name" \
+  "$(sh -c "cd '$WORK/home/.claude/deploys/x/engine' && env -u GH_REPO HOME='$WORK/home' python3 -c \"
+import sys; sys.path.insert(0, '$GHDIR')
+from ghlib import repo, errors
+try:
+    repo.nwo()
+except errors.UsageError as e:
+    print('exit 1', str(e)[str(e).index('pass'):])
+\"")"
+
 check_status "an unknown subcommand exits 1" 1 \
   env GH_TOKEN=x python3 "$GHDIR/gh.py" no-such-command
 
