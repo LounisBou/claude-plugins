@@ -2075,7 +2075,7 @@ test("a launch the launcher refused holds an orchestrator's or a coordinator's t
   expect(launchRefusal(launch.command, refused)).toBe(refusal)
 })
 
-// Seen 2026-12-15 (claude-plugins#1033's reading): the refusal was kept in memory, so a /reload-plugins between it and the turn end
+// Seen 2026-12-15 (the reading of the guard's first fix): the refusal was kept in memory, so a /reload-plugins between it and the turn end
 // forgot it; only calls naming the launcher were read; and a refusal the same spawn then went through (rerun with --trust) still held.
 test('a refused launch survives a reload of the module, is read from any script, and is cleared by the same spawn gone through', async () => {
   const refusal = 'ERROR: spawn: refused: the directory is not trusted; pass --trust'
