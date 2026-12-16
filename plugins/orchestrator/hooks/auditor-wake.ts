@@ -142,12 +142,12 @@ async function machinesOf($: Held): Promise<string[] | null> {
 
 /*
  * The calls of each Paris day, `day` and the COST_LEVEL_DAYS before it, from the telemetry events of
- * this machine's configurations (`~/.claude` and `~/.claude-bis` each hold the calls of their own
+ * this machine's host configuration directories (each holds the calls of its own
  * sessions): a call read twice is one, by its message. Null when a day file is there and unread.
  */
 async function callsOf($: Held, day: string): Promise<DayFigures[] | null> {
   const home = (await $.env.get('HOME')) ?? ''
-  const configs = [...new Set([await configDir($), `${home}/.claude`, `${home}/.claude-bis`])]
+  const configs = [...new Set([await configDir($), [home, '.claude'].join('/'), `${home}/.claude-bis`])]
   const first = parisDay(Date.parse(`${day}T12:00:00Z`), -COST_LEVEL_DAYS - 1)
   const last = parisDay(Date.parse(`${day}T12:00:00Z`), 1)
   const seen = new Set<string>()

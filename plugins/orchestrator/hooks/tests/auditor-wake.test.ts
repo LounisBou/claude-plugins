@@ -367,7 +367,7 @@ test('a reading with nothing due is one log line, written again only once the fi
 
 // The spend's morning reading: one api_call event per call, `big` of them reading 400 000 of context.
 const calls = (day: string, count: number, big: number, tag: string) => `${Array.from({ length: count }, (_, i) => JSON.stringify({
-  v: 1, ts: `${day}T12:00:00.000Z`, event: 'api_call', session: 's-x', message: `msg-${tag}-${i}`, model: 'claude-opus-5-5',
+  v: 1, ts: `${day}T12:00:00.000Z`, event: 'api_call', session: 's-x', message: `msg-${tag}-${i}`, model: 'model-x',
   usage: { input_tokens: 4, cache_creation_input_tokens: 100, cache_read_input_tokens: i < big ? 400_000 : 10_000, output_tokens: 100 },
 })).join('\n')}\n`
 const EVENTS = `${HOME}/.claude/telemetry/events`
