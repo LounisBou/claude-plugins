@@ -9,6 +9,7 @@ import { forgetClosed, RESUMABLE_MS } from '../closed-delivery.ts'
 import { openOf, readOr, republish } from '../unattended.ts'
 import { register as registerWait, Declarations, ASK_FIRST, MERGES_ONLY, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
+import { addTodo, deferTodo, parseWait } from '../todo-format.ts'
 import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
 import type { Reply } from 'claude-code/testing'
 import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
@@ -641,6 +642,35 @@ test('an operator wait with no question asked takes no blocks of the session\'s:
   const unreadable = world({ forge: { 'acme/app': null } })
   closedRows(unreadable.files)
   expect((await declare(unreadable.dollar, { kind: 'operator', blocks: 'acme/app#9' })).result).toBe(ASK_FIRST)
+})
+
+// The incident of 2026-12-15 (Orch: refactor design): a stack of Ready pull requests with no line of the record, a to-do `him: true`
+// beside each, and an operator wait refused for want of a question: « no wait declared », the auditor woken every hour.
+test('an operator wait with no question asked rests on a to-do of its own list that waits on him (`him: true`), not on one put off or waiting on someone else', async () => {
+  const declare = declaring(new Declarations())
+  const todos = (him: boolean, put: boolean) => {
+    const read = parseWait({ waits_on: 'merge of app#9 by him', why: 'he merges himself', until: '2099-01-01T00:00:00Z', deadline: '2099-01-02T00:00:00Z', ...(him ? { him: true } : {}) }, new Date(NOW))
+    if ('error' in read || !read.waits) throw new Error('no wait')
+    const added = addTodo('', { words: 'merge', said_at: '2026-11-14T10:00:00Z', from: 'Orch: app', label: 'Fusion app#9', owner: { waits: read.waits } }, new Date(NOW))
+    if (!put) return added.text
+    const off = deferTodo(added.text, added.item.id, 'later')
+    if ('error' in off) throw new Error(off.error)
+    return off.text
+  }
+  const idle = (text: string) => {
+    const { dollar, files } = world()
+    closedRows(files)
+    files.set(`${MODULE}/todo/Orch: app.jsonl`, text)
+    return dollar
+  }
+  const taken = await declare(idle(todos(true, false)), { kind: 'operator' })
+  expect([taken.isError, taken.result]).toEqual([undefined, expect.stringContaining('Wait declared')])
+  expect(taken.result).toContain('to-do 1 (Fusion app#9)')
+  // Words of the session's own beside it are refused, as beside a Ready pull request.
+  expect((await declare(idle(todos(true, false)), { kind: 'operator', blocks: 'the merge' })).result).toBe(MERGES_ONLY)
+  // A to-do waiting on someone else, or one he put off, waits nothing on him.
+  expect((await declare(idle(todos(false, false)), { kind: 'operator' })).result).toBe(ASK_FIRST)
+  expect((await declare(idle(todos(true, true)), { kind: 'operator' })).result).toBe(ASK_FIRST)
 })
 
 // A question the session asked with `ask`: an operator wait with it open is taken, but for a row ready with nobody on it.
