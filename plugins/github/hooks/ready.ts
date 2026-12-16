@@ -5,7 +5,7 @@
 // session, and answers the calls.
 
 import { ACCEPTANCE, accepts, isAcceptance, KINDS, kindFor, parsePrRecord, producersOf, SCRIPTED, type Kind, type PrRecord } from '../core/pr-record.ts'
-import { carriesAcross, heldBy, LIGHT_EXCEPT, LIGHT_LINES, missingEvidence, type Holder } from '../core/readiness.ts'
+import { carriesAcross, heldBy, LIGHT_EXCEPT, LIGHT_LINES, missingEvidence, trialDrawn, type Holder } from '../core/readiness.ts'
 import { gitSubcommand, innerLine, readCommands, simpleCommands } from '../core/shell.ts'
 import type { Excused } from './check-plan.ts'
 import { IDLE_MAX_MS } from './reconcile.ts'
@@ -656,11 +656,13 @@ export function missingItems(gate: Gate, files: RecordFile[], sha?: string, excu
  * lines outside its tests owes no review and no E2E, its automatic tests alone. None where the repository has no CI, or the
  * size is unread, or a title that opens a feature (`feat:`): its review and E2E are owed like those of any planless pull request. A stacked head no workflow starts on keeps it where the repository's light CI is on (no lightCiOff): the
  * light CI is its automatic test, its CI reads NONE only once idle, and no time passed may change what it owes.
+ * The trial's drawn pull requests (core's `trialDrawn`, `now`) owe one review all the same, and no E2E.
  */
-export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci' | 'stacked' | 'title'>, lightCiOff?: string): Excused {
+export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci' | 'stacked' | 'title' | 'repo' | 'pr'>, lightCiOff?: string, now: number = Date.now()): Excused {
   const noCi = gate.ci.result === NO_CI && !(gate.stacked === true && gate.ci.unstarted === true && lightCiOff === undefined)
   if (planned || typeof gate.changed !== 'number' || gate.changed > LIGHT_LINES || noCi || LIGHT_EXCEPT.test(gate.title ?? '')) return {}
   const why = 'light lane: ' + gate.changed + ' changed lines outside tests, at most ' + LIGHT_LINES + ', and no check plan'
+  if (trialDrawn(gate.repo, gate.pr, now)) return { e2e: why + '; drawn for the trial, one review owed' }
   return { review: why, e2e: why }
 }
 

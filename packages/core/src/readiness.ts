@@ -46,9 +46,12 @@ export const READINESS_CONTRACT = {
   // out of the lane, and so does a title that opens a feature (`feat:` or `feat(scope):`, `except`, a
   // regular expression over the title): a feature is no small correction, whatever its size.
   // `apart` holds regular expressions over a file's path, read by github's engine.
+  // `trial`: between `from` and `until` (UTC), `share` of the lane's pull requests, drawn by `trialDrawn`,
+  // owe one review and still no E2E: the escapes of the two halves are then compared. After `until`, none is drawn. `seed` salts the hash.
   light: {
     lines: 200,
     except: '^feat(\\([^)]*\\))?!?:',
+    trial: { seed: 'light-lane-trial-6', share: 0.5, from: '2026-12-16T08:42:00Z', until: '2026-12-23T08:42:00Z' },
     apart: [
       '(^|/)(tests?|__tests__|specs?|e2e|fixtures)/',
       '\\.(test|spec)\\.[A-Za-z]+$',
@@ -98,6 +101,23 @@ export const PLAN_OMITTED = READINESS_CONTRACT.plan.omitted
 export const REVIEW_ROUNDS = READINESS_CONTRACT.plan.rounds
 export const LIGHT_LINES = READINESS_CONTRACT.light.lines
 export const LIGHT_EXCEPT = new RegExp(READINESS_CONTRACT.light.except)
+
+/**
+ * Whether a pull request of the light lane is drawn, at `now`, for the trial's one review: inside the trial's window, a hash of
+ * `<repository>#<number>` below its share. A pure function of the pull request, so every head, session and machine draws alike
+ * and the draw is its own record: whoever has the reference recomputes it.
+ */
+export function trialDrawn(repo: string, pr: number, now: number = Date.now()): boolean {
+  const { seed, share, from, until } = READINESS_CONTRACT.light.trial
+  if (now < Date.parse(from) || now >= Date.parse(until)) return false
+  // FNV-1a over the reference, then murmur3's finalizer so that consecutive numbers do not draw in runs.
+  let h = 0x811c9dc5
+  for (const c of `${seed}:${repo.toLowerCase()}#${pr}`) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193)
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b)
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
+  h ^= h >>> 16
+  return (h >>> 0) / 2 ** 32 < share
+}
 // The kinds the operator's waiver lifts once the plan requires them.
 export const WAIVABLE = PR_RECORD_CONTRACT.waivable
 export type Waivable = (typeof WAIVABLE)[number]

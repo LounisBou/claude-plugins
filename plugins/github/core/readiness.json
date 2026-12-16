@@ -64,6 +64,12 @@
   "light": {
     "lines": 200,
     "except": "^feat(\\([^)]*\\))?!?:",
+    "trial": {
+      "seed": "light-lane-trial-6",
+      "share": 0.5,
+      "from": "2026-12-16T08:42:00Z",
+      "until": "2026-12-23T08:42:00Z"
+    },
     "apart": [
       "(^|/)(tests?|__tests__|specs?|e2e|fixtures)/",
       "\\.(test|spec)\\.[A-Za-z]+$",
