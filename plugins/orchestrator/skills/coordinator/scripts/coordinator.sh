@@ -20,8 +20,10 @@
 #   coordinator.sh roots     the roots, one line each by core's rule: protected=<what runs>, data=<what
 #                            any session writes>, module=<the hooks module's own files, measure/ among them>
 #   coordinator.sh sleep --name "Orch: <subject>" --brief <path> --dir <path> --model <id>
-#                        --effort <level> [--session <id>] [--config <dir>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...
+#                        --effort <level> [--session <id>] [--config <dir>] [--machine <label>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...
 #                            records a paused orchestrator as sleeping, once its tab is closed;
+#                            --machine: one of another machine, whose brief and directory are files
+#                            there, not checked here;
 #                            prints "sleeping <name>"
 #   coordinator.sh sleeping  one line per sleeping orchestrator; nothing when none sleeps
 #   coordinator.sh wake-done --name "Orch: <subject>"   removes the record of one woken, its

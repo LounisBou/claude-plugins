@@ -27,10 +27,10 @@ Then, on its `paused-ready` (none in five minutes: read its screen):
 3. **Record it sleeping**, its name without its reference:
 
    ```
-   ${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh sleep --name "Orch: <subject>" --brief <its dispatch record> --dir <its directory> --model <model> --effort <effort> [--session <that session>] [--config <its plan's directory>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]... [--auditor "<an auditor: line's rest>"]...
+   ${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh sleep --name "Orch: <subject>" --brief <its dispatch record> --dir <its directory> --model <model> --effort <effort> [--session <that session>] [--config <its plan's directory>] [--machine <label>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]... [--auditor "<an auditor: line's rest>"]...
    ```
 
-   `--config`: its `CLAUDE_CONFIG_DIR` (`~/.claude-bis` for `plan2`), none for `plan1`.
+   `--config`: its `CLAUDE_CONFIG_DIR` (`~/.claude-bis` for `plan2`), none for `plan1`. `--machine`: another machine's, its brief and directory not checked here.
 
 4. Tell the operator in one line: asleep since when, dispatch record, pull requests left open.
 
@@ -74,9 +74,7 @@ ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --open --
 ```
 
 Run it alone, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
-(a model alone is refused), else the host's default, and `--trust` for a checkout prepared for it. The orchestrator
-opens without the tools no session has called; `--keep-tool <name>` and `--drop-tool <name>`
-change that set (`iterm-agent.sh tools` lists them). On the spawn's success line, announce yourself to it.
+(a model alone is refused), else the host's default, and `--trust` for a checkout prepared for it. On the spawn's success line, announce yourself to it.
 
 **Remote views are the module's**: `hooks-module.log` (`views |`) says why one is shut; `${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/view-reopen.sh` reopens one he closed, never by hand.
 

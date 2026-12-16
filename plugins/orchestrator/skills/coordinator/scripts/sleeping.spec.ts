@@ -31,6 +31,17 @@ describe('sleep', () => {
     assert.deepEqual(f.err, ['coordinator: sleep: refused: Orch: alpha is already sleeping'])
   })
 
+  // Row 986: the brief and the directory of an orchestrator of another machine are files of that machine.
+  it('records a paused orchestrator of another machine whose brief and directory are not here, with its machine', () => {
+    const f = fixture()
+    const sleep = (...more: string[]): number => main(f.ctx, ['sleep', '--name', 'Orch: far', '--brief', '/Users/far/briefs/r.md', '--dir', '/Users/far/dev/app', '--model', 'm', '--effort', 'high', ...more])
+    assert.equal(sleep(), 1)
+    assert.deepEqual(f.err, ['coordinator: sleep: refused: the brief /Users/far/briefs/r.md cannot be read: a wake starts on it'])
+    assert.equal(sleep('--machine', 'IznoServer'), 0)
+    assert.deepEqual((records(f) as Array<Record<string, unknown>>).map(r => r['machine']), ['IznoServer'])
+    assert.match(sleepingLine((records(f) as Array<Record<string, unknown>>)[0]!), / \| machine IznoServer$/)
+  })
+
   // `--mode` is what a pause line written before still passes: accepted and ignored for one release.
   it('accepts and ignores a --mode, in the call and in a record written before', () => {
     const f = fixture()
