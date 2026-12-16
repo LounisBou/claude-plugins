@@ -56,6 +56,8 @@ export type Gate = {
   mine?: boolean
   // The pull request's commit count at this head.
   commits?: number
+  // The commits of base..head that carry a Claude or Anthropic author, committer or trailer, each as `sha7 (what)`; absent when none.
+  attribution?: string[]
   // GitHub's mergeability of the head against its base: false or dirty when it conflicts, null while GitHub computes it.
   mergeable?: boolean | null
   mergeable_state?: string
@@ -598,6 +600,8 @@ export function missingItems(gate: Gate, files: RecordFile[], sha?: string, excu
   if (sha && !namesHead(sha, gate.head)) missing.push('the head moved: ' + sha + ' given, ' + gate.head + ' on GitHub')
   // A conflict with the base is named; a mergeability GitHub has not computed yet is named too, and read again by the next gate.
   if (isConflicting(gate)) missing.push('conflict with base')
+  // No commit of the pull request may carry a Claude or Anthropic author, committer or trailer.
+  if (Array.isArray(gate.attribution) && gate.attribution.length > 0) missing.push('AI attribution in commits: ' + gate.attribution.join(', '))
   // Only the Ready path waits for an unknown state: a merge right after a push is not refused for it.
   else if (!holder && isComputing(gate)) missing.push(COMPUTING_ITEM)
   const { read, skipped } = headRecordsRead(gate, files)

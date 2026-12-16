@@ -1272,6 +1272,37 @@ for line in open('$F3/sent.jsonl'):
 ")
 check "pr-merge defaults to the merge method" "merge" "$merged"
 
+# A squash of commits that carry Claude lines sends a message built without them; GitHub's default would copy them.
+cp "$F3/GET_repos_acme_thing_pulls_7_commits__per_page=100.json" "$WORK/commits7-orig.json"
+printf '%s' '[{"sha":"932493ee5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":{"author":{"name":"Claude","email":"noreply@anthropic.com"},"message":"feat: x\n\nbody line\n\nClaude-Session: https://claude.ai/code/session_1\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"}}]' \
+  > "$F3/GET_repos_acme_thing_pulls_7_commits__per_page=100.json"
+printf '%s' '{"number":7,"title":"Add x"}' > "$F3/GET_repos_acme_thing_pulls_7.json"
+: > "$F3/sent.jsonl"
+gh3 pr-merge 7 --method squash >/dev/null
+check "a squash of attributed commits sends no Claude line" "Add x (#7)|body line|0" \
+  "$(python3 -c "
+import json
+for line in open('$F3/sent.jsonl'):
+    row = json.loads(line)
+    if row['method'] == 'PUT' and row['path'].endswith('/merge'):
+        b = row['body']
+        print(b['commit_title'], b['commit_message'], sum(w in (b['commit_message'] + b['commit_title']).lower() for w in ('claude', 'anthropic')), sep='|')
+")"
+printf '%s' '[{"sha":"1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":{"author":{"name":"L","email":"l@example.com"},"message":"fix: ok"}}]' \
+  > "$F3/GET_repos_acme_thing_pulls_7_commits__per_page=100.json"
+: > "$F3/sent.jsonl"
+gh3 pr-merge 7 --method squash >/dev/null
+check "a squash of clean commits keeps GitHub's own message" "False" \
+  "$(python3 -c "
+import json
+for line in open('$F3/sent.jsonl'):
+    row = json.loads(line)
+    if row['method'] == 'PUT' and row['path'].endswith('/merge'):
+        print('commit_message' in row['body'])
+")"
+cp "$WORK/commits7-orig.json" "$F3/GET_repos_acme_thing_pulls_7_commits__per_page=100.json"
+rm "$F3/GET_repos_acme_thing_pulls_7.json"
+
 check_status "pr-merge rejects an unknown method" 1 gh3 pr-merge 7 --method fast-forward
 check_status "pr-merge rejects a non-numeric PR" 1 gh3 pr-merge abc
 
@@ -2678,6 +2709,16 @@ gate8 shape "$PULL8" '{"state":"success","statuses":[{"context":"ci/legacy","sta
 check "pr-gate answers repo, pr, state, draft, head, labels, commits and ci" \
   "acme/thing 12 open False $GATEHEAD Not Ready|bug 3 SUCCESS 2" \
   "$(gh8 pr-gate 12 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["repo"], d["pr"], d["state"], d["draft"], d["head"], "|".join(d["labels"]), d["commits"], d["ci"]["result"], d["ci"]["total"])')"
+# A commit of base..head authored or co-authored by Claude is named by the gate; a clean list names none.
+COMMITS8='[{"sha":"932493ee5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":{"author":{"name":"Claude","email":"noreply@anthropic.com"},"committer":{"name":"Claude","email":"noreply@anthropic.com"},"message":"feat: x\n\nClaude-Session: https://claude.ai/code/session_1\nCo-authored-by: Claude"}},{"sha":"1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":{"author":{"name":"Lounis","email":"l@example.com"},"committer":{"name":"GitHub","email":"noreply@github.com"},"message":"fix(claude-plugins): a prompt about claude"}}]'
+printf '%s' "$COMMITS8" > "$F8/GET_repos_acme_thing_pulls_12_commits__per_page=100.json"
+check "pr-gate names the commits that carry Claude attribution" "932493e (author, committer, message)" \
+  "$(gh8 pr-gate 12 | python3 -c 'import json,sys; print("|".join(json.load(sys.stdin)["attribution"]))')"
+printf '%s' '[{"sha":"1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":{"author":{"name":"Lounis","email":"l@example.com"},"message":"fix: ok"}}]' > "$F8/GET_repos_acme_thing_pulls_12_commits__per_page=100.json"
+check "pr-gate names no attribution for clean commits" "absent" \
+  "$(gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("attribution", "absent"))')"
+rm "$F8/GET_repos_acme_thing_pulls_12_commits__per_page=100.json"
+
 check "pr-gate answers the lines the diff changes, and none when the pull request says no size" "37|absent" \
   "$(gate8 size "${PULL8%\}},\"additions\":30,\"deletions\":7}" '{"state":"success","statuses":[]}' '{"total_count":0,"check_runs":[]}'; gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["changed"])')|$(gate8 shape "$PULL8" '{"state":"success","statuses":[{"context":"ci/legacy","state":"success"}]}' '{"total_count":1,"check_runs":[{"name":"test","status":"completed","conclusion":"success"}]}'; gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("changed", "absent"))')"
 # Seen 2026-12-01 on 18 pull requests of one project: tests were more than half of each diff, and a line count that held
@@ -2692,8 +2733,8 @@ check "pr-gate counts the diff whole when its files cannot be read, or are not a
   "$(gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["changed"])')|$(printf '%s' '[{"filename":"src/a.ts","additions":40,"deletions":5}]' > "$F8/GET_repos_acme_thing_pulls_12_files__per_page=100.json"; gh8 pr-gate 12 | python3 -c 'import json,sys; print(json.load(sys.stdin)["changed"])')"
 gate8 shape "$PULL8" '{"state":"success","statuses":[{"context":"ci/legacy","state":"success"}]}' '{"total_count":1,"check_runs":[{"name":"test","status":"completed","conclusion":"success"}]}'
 gh8 pr-gate 12 > /dev/null
-check "pr-gate makes four reads, the check runs and the Actions runs a full page" \
-  "GET /repos/acme/thing/pulls/12|GET /repos/acme/thing/commits/$GATEHEAD/status|GET /repos/acme/thing/commits/$GATEHEAD/check-runs?per_page=100|GET /repos/acme/thing/actions/runs?head_sha=$GATEHEAD&per_page=100" \
+check "pr-gate makes five reads, the commits of the pull request, the check runs and the Actions runs a full page" \
+  "GET /repos/acme/thing/pulls/12|GET /repos/acme/thing/commits/$GATEHEAD/status|GET /repos/acme/thing/commits/$GATEHEAD/check-runs?per_page=100|GET /repos/acme/thing/actions/runs?head_sha=$GATEHEAD&per_page=100|GET /repos/acme/thing/pulls/12/commits?per_page=100" \
   "$(python3 -c 'import json,sys; print("|".join(json.loads(l)["method"] + " " + json.loads(l)["path"] for l in open(sys.argv[1])))' "$F8/sent.jsonl")"
 
 check "pr-status answers a few lines by default: state, mergeable, head, labels, checks" \

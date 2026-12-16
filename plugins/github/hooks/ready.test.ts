@@ -130,6 +130,13 @@ test('an unreadable file is named when a kind is missing too', () => {
     .toContain('Missing: e2e: no record at 0123456, unreadable record ' + bad.name + '.')
 })
 
+test('a commit that carries Claude or Anthropic attribution keeps the pull request from Ready, whoever holds the refusal', () => {
+  const attribution = ['932493e (author, message)']
+  expect(missingItems(gate({ attribution }), ALL)).toEqual(['AI attribution in commits: 932493e (author, message)'])
+  expect(missingItems(gate({ attribution }), ALL, undefined, {}, [], 'gate')).toEqual(['AI attribution in commits: 932493e (author, message)'])
+  expect(missingItems(gate({ attribution: [] }), ALL)).toEqual([])
+})
+
 test('no check at all is not green: CI has not started', () => {
   expect(missingItems(gate({}, { result: 'PENDING', total: 0, running: 0 }), ALL)).toEqual(['CI still running'])
 })
