@@ -1424,6 +1424,19 @@ test('the pane\'s answer on another account\'s question goes through the inbox t
   expect(objectAt(sender, id).replica).toMatchObject({ seq: 2, state: 'acked' })
 })
 
+test('the inbox reading ends and removes its line while the host holds the asker\'s model prompt, so the next answer is read at once', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  await readInbox(sender.dollar)
+  // The host holds a prompt submitted over a running turn until that turn ends.
+  sender.dollar.prompt.submit = () => new Promise(() => undefined)
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  const read = await Promise.race([readInbox(sender.dollar).then(() => 'ended'), new Promise(resolve => setTimeout(() => resolve('held'), 200))])
+  expect(read).toBe('ended')
+  expect(objectAt(sender, id)).toMatchObject({ status: 'answered' })
+  expect([...sender.files.keys()].filter(p => p.startsWith(`${ROUND}/inbox/`))).toEqual([])
+})
+
 test('a question withdrawn on another account while the coordinator never reached it closes its replica at the next pull', async () => {
   const { sender, coordinator, id } = await askedAcross()
   await pullRemoteAsked(coordinator.dollar)
