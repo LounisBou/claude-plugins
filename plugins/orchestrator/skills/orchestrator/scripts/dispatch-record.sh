@@ -59,12 +59,13 @@
 # a figure or a question id is refused toward `measure`, but on a deferred row or a defect row with no
 # agent, which take none. A blocker that waits on a measure is `measure <what>`
 # (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row. A
-# defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, at `open` or `blocker`: it
-# gets an agent, whose first phase is the measure, or a date, `until`, when the machine is too loaded to
-# launch it or the measure is one in service. A row parked before keeps its blocker; the module names it
-# at each turn end (« Défauts sans worker ni date »).
+# defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, and no date either, at `open` or
+# `blocker`: it gets an agent, whose first phase is the measure, or waits on an artifact the module reads (`PR … merged`,
+# `row … closed`, `release installed`). A date alone is the operator's deferral (`defer`) and a delivered row
+# (its note says its fix merged) awaiting its proof. A row parked before keeps its blocker; the module names it,
+# dated or not, at each turn end (« Défauts sans worker ni date ») and to the watch.
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time> — <reason>`: `defer` refuses a row
-# without one, and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
+# without one (a defect with no agent gets it from `defer --until "until <ISO UTC time> — <reason>"`), and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
 # DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.
 #
 # `open` prints the row id. `summary --open` prints only the open rows, for a takeover that
