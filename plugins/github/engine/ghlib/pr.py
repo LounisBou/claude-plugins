@@ -924,7 +924,8 @@ def pr_merge(args):
     if getattr(args, "stack", False) or getattr(args, "stack_above", False):
         # The pull request is in a stack of several: the plan, nothing merged (the caller merges each member under its own gate).
         # --stack-above: only the pull request and what stands on it, none below.
-        planned = stack.plan(owner, name, args.pr, below=not getattr(args, "stack_above", False))
+        above = getattr(args, "stack_above", False)
+        planned = stack.plan(owner, name, args.pr, below=not above, walk=not above)
         if planned is not None:
             return planned
     if args.sha:

@@ -119,6 +119,7 @@ def members(owner, name, number, below=True):
             "head": (p.get("head") or {}).get("ref"),
             "base": (p.get("base") or {}).get("ref"),
             "depth": depth,
+            "native": bool(p.get("stack")),
         }
         for p, depth in sorted(found, key=lambda pair: (pair[1], pair[0].get("number") or 0))
     ]
@@ -355,12 +356,21 @@ def order(owner, name, stack_members):
     return BOTTOM_UP, "no workflow runs for a pull request of %s" % base
 
 
-def plan(owner, name, number, below=True):
+def plan(owner, name, number, below=True, walk=False):
     """{"stack": {"order", "why", "base", "members"}} for a pull request in a stack of several, else None.
-    `below` False: the stack is the pull request and what stands on it (see `members`)."""
+    `below` False: the stack is the pull request and what stands on it (see `members`).
+    `walk`: the plan is for merging the whole stack; a stack with a member of GitHub's own stacks is refused (UsageError)."""
     found = members(owner, name, number, below)
     if len(found) < 2:
         return None
+    native = [m["pr"] for m in found if m["native"]]
+    if walk and native:
+        raise errors.UsageError(
+            "the stack cannot be landed whole, nothing merged: %s of its %d pull requests %s in a GitHub stack, which GitHub "
+            "itself rewrites and retargets when the one below merges, so a walk that retargets them races it (and leaves "
+            "the ones stacked by base only conflicting)"
+            % (", ".join("#%s" % pr for pr in native), len(found), "is" if len(native) == 1 else "are")
+        )
     how, why = order(owner, name, found)
     bottom = min(found, key=lambda m: m["depth"])
     return {"stack": {"order": how, "why": why, "base": bottom["base"], "members": found}}

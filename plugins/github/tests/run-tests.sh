@@ -4113,6 +4113,24 @@ check "stacked pull requests with CI merge bottom-up, whichever member is named"
   "$(plan 10)|$(plan 11)|$(plan 12)"
 check "a pull request in no stack is no plan" "none" "$(plan 20)"
 
+# A member of one of GitHub's own stacks (its pull request carries `stack`) is rewritten and retargeted by GitHub when the
+# one below merges: a walk of the whole stack that holds one is refused, nothing merged; a merge alone (--stack-above) is not.
+python3 - "$SF" <<'PY'
+import json, sys
+d = sys.argv[1]
+name = d + "/GET_repos_acme_thing_pulls__state=open&per_page=100.json"
+pulls = json.load(open(name))
+for p in pulls:
+    if p["number"] == 11:
+        p["stack"] = {"id": 1, "number": 11, "position": 2, "size": 3}
+json.dump(pulls, open(name, "w"))
+PY
+refused=$(ghs pr-merge 10 --stack --format raw 2>&1 >/dev/null)
+check "a stack holding a member of a GitHub stack is refused whole, nothing merged, the member named" "1 1" \
+  "$(printf '%s' "$refused" | grep -c 'cannot be landed whole, nothing merged') $(printf '%s' "$refused" | grep -c '#11 of its 3')"
+check "the same stack read for a merge alone (--stack-above) is still planned" "bottom-up main 10 11 12" \
+  "$(ghs pr-merge 10 --stack --stack-above --format raw | python3 -c 'import json,sys; s=json.load(sys.stdin)["stack"]; print(s["order"], s["base"], " ".join(str(m["pr"]) for m in s["members"]))')"
+
 # Without the stack named (--stack-above), the stack is the pull request and what stands on it: a pull request open
 # from the base of another (an integration one) is no part of merging into that base.
 planabove() {
