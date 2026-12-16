@@ -650,8 +650,18 @@ def _viewer():
     return login
 
 
+# GitHub lists at most this many commits of a pull request.
+_COMMITS_LISTED_MAX = 250
+
+
 def _pull_commits(owner, name, number):
     return http.rest("GET", "/repos/%s/%s/pulls/%s/commits" % (owner, name, number), paginate=True)
+
+
+def _unread_commits(listed, pull):
+    """How many commits of the pull request the listing leaves out: GitHub lists at most 250 of them."""
+    total = pull.get("commits") if isinstance(pull, dict) else None
+    return total - len(listed) if isinstance(total, int) and total > len(listed) else 0
 
 
 def pr_gate(args):
@@ -690,7 +700,12 @@ def pr_gate(args):
     if changed is not None:
         gate["changed"] = changed
     # The commits of base..head that carry a Claude or Anthropic author, committer or trailer: a pull request owes none.
-    listed = attribution.found(_pull_commits(owner, name, args.pr))
+    # Commits the listing leaves out cannot be read: the gate names them unverified, never clean.
+    commits = _pull_commits(owner, name, args.pr)
+    listed = attribution.found(commits)
+    unread = _unread_commits(commits, pull)
+    if unread:
+        listed.append("unverified: %d of %d commits not listed" % (unread, pull["commits"]))
     if listed:
         gate["attribution"] = listed
     # Whether the pull request is the reader's own, which the module's unasked writes need: absent when unread.
@@ -974,8 +989,13 @@ def merge_command(args):
     _check_sha(args)
     owner, name = repo.owner_repo()
     commits = _pull_commits(owner, name, args.pr)
-    if attribution.found(commits):
+    # A listing at GitHub's cap may leave commits out: the pull request's own count says, and a merge that cannot read
+    # them all would copy their lines unseen.
+    if attribution.found(commits) or len(commits) >= _COMMITS_LISTED_MAX:
         pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, args.pr))
+        if _unread_commits(commits, pull):
+            raise errors.ApiError("pull request %s has commits GitHub does not list: their attribution is unverified" % args.pr)
+    if attribution.found(commits):
         args.commit_title = "%s (#%s)" % ((pull.get("title") if isinstance(pull, dict) else None) or "", args.pr)
         args.commit_message = attribution.squash_message(commits)
     return pr_merge(args)

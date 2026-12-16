@@ -1,23 +1,40 @@
-"""AI attribution in a pull request's commits: a commit authored or committed by Claude or Anthropic,
-or whose message carries a Co-authored-by naming them, a Claude-Session line or an anthropic address.
+"""AI attribution in a pull request's commits: a commit authored or committed by Claude (the Anthropic noreply
+address or the name Claude), or whose message carries a Co-authored-by naming Claude, a Claude-Session line or a
+"Generated with Claude" signature.
 The local commit hook sees neither a cloud session's commits nor those a merge brings in; the gate reads them here."""
 
 import re
 
-# A name or an email: Claude as a word (a plugin's own name "claude-plugins" is no author), Anthropic anywhere.
-_WHO = re.compile(r"\bclaude\b|anthropic", re.I)
-# A message line that attributes: a co-author trailer naming them, a session trailer, an anthropic address,
-# the "Generated with Claude" signature.
-_LINE = re.compile(
-    r"^\s*(?:co-authored-by:.*(?:claude|anthropic)|claude-session:|.*@anthropic\b|.*anthropic\.com|generated (?:with|by) .*claude)",
-    re.I,
-)
+# Claude's identity: the Anthropic noreply address, or the name Claude, alone or with a model after it ("Claude Code",
+# "Claude Fable 5.2"). A human named Claude ("Claude Martin") and a plugin's name ("claude-plugins") are no author.
+_EMAIL = "noreply@anthropic.com"
+_NAME = re.compile(r"claude(?:\s+(?:code|opus|sonnet|haiku|fable|instant|\d).*)?", re.I)
+# A "Name <email>" as a trailer or an identity writes it.
+_IDENTITY = re.compile(r"^(.*?)\s*<([^>]*)>\s*$")
+# The lines that attribute, and only those: a co-author trailer naming Claude, a session trailer, the "Generated with
+# Claude" signature (an emoji may lead it). A line that merely mentions Anthropic ("bump @anthropic-ai/sdk") is none.
+_TRAILER = re.compile(r"^\s*co-authored-by:(.*)$", re.I)
+_LINE = re.compile(r"^\s*claude-session:|^[\W_]*generated (?:with|by) .*claude", re.I)
+
+
+def _claude(name, email):
+    return (email or "").strip().lower() == _EMAIL or bool(_NAME.fullmatch((name or "").strip()))
 
 
 def _who(person):
     if not isinstance(person, dict):
         return False
-    return any(_WHO.search(person.get(key) or "") for key in ("name", "email"))
+    return _claude(person.get("name"), person.get("email"))
+
+
+def _attributing(line):
+    if _LINE.match(line):
+        return True
+    trailer = _TRAILER.match(line)
+    if not trailer:
+        return False
+    named = _IDENTITY.match(trailer.group(1).strip())
+    return _claude(*(named.groups() if named else (trailer.group(1), "")))
 
 
 def reasons(commit):
@@ -29,7 +46,7 @@ def reasons(commit):
         why.append("author")
     if _who(inner.get("committer")):
         why.append("committer")
-    if any(_LINE.match(line) for line in (inner.get("message") or "").splitlines()):
+    if any(_attributing(line) for line in (inner.get("message") or "").splitlines()):
         why.append("message")
     return why
 
@@ -46,7 +63,7 @@ def found(commits):
 
 def stripped(message):
     """A commit message without its attributing lines, nor the blank lines they leave at its end."""
-    lines = [line for line in (message or "").splitlines() if not _LINE.match(line)]
+    lines = [line for line in (message or "").splitlines() if not _attributing(line)]
     while lines and not lines[-1].strip():
         lines.pop()
     return "\n".join(lines)
