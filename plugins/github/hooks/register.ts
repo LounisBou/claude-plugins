@@ -3154,6 +3154,20 @@ async function headMovedAt($: Mod, inDir: { cwd?: string }): Promise<number | un
 
 type E2eRun = { ran: string; cd?: string }
 
+// Why the closest observed run is not the `ran`, in one word: `moved` (before the head moved), `directory` (another
+// checkout), `background` (gone to the background), `pipe`, `chain` (`;`, `&&`, a second line, a `$(…)`, a quote left
+// open), or `text` (a lone command, but not the one named).
+function mismatchOf(r: (typeof observedRuns)[number], cwd: string, moved: number): string {
+  if (r.at < moved) return 'moved'
+  if (r.cwd !== cwd) return 'directory'
+  if (!r.ended) return 'background'
+  if (r.alone) return 'text'
+  const bare = r.command.replace(/'[^']*'|"[^"]*"/g, '').replace(FD_COPY, '').replace(/\|\||&&/g, ';')
+  if (/\|/.test(bare)) return 'pipe'
+  if (/&\s*$/.test(bare)) return 'background'
+  return 'chain'
+}
+
 // The mark of an E2E pass or fail written on the session's word, with no run the tool performed or observed.
 const STATED = 'stated, not computed: '
 
@@ -3200,15 +3214,21 @@ async function e2eOutcome($: Mod, run: E2eRun, dir: string | undefined, head: st
   }
   if (!seen) {
     if (given !== 'pass' && given !== 'fail') {
-      // The closest run this session made that contains the command: a compound line, most often.
-      const near = observedRuns.filter((r) => r.at >= moved && r.line.includes(run.ran)).pop()
+      // The closest run this session made that contains the command (a compound line, most often) or that the `ran`
+      // contains (a command the `ran` adds to); one in this directory since the head moved first.
+      const hits = observedRuns.filter((r) => r.line.includes(run.ran) || (r.command.length > 2 && run.ran.includes(r.command)))
+      const near = hits.filter((r) => r.at >= moved && r.cwd === cwd).pop() ?? hits.filter((r) => r.at >= moved).pop() ?? hits.pop()
+      const why = near === undefined ? undefined : mismatchOf(near, cwd, moved)
       return {
-        deny: 'github: this session ran no `' + run.ran + '` in ' + cwd + ' since its head ' + head.slice(0, 7) + ' was checked out (a background run is not observed). '
-          + 'Run `' + run.ran + '` alone as one foreground Bash line from ' + cwd + ' (a leading `cd ' + cwd + ' &&` is allowed; no pipe, no `;` or `&`, no second `cd`: such a line\'s exit code is not the command\'s), then record with "ran": "' + run.ran + '"'
-          + (near === undefined ? '' : near.line === run.ran && near.cwd === cwd
-            // The very line ran here, but as a pipe, a chain or two lines: say so, its text alone tells nothing.
-            ? '; `' + near.line + '` did run here, but it is not one command, so no record rests on it: run the test command by itself, then name that command in "ran"'
-            : '; the closest run seen was `' + near.line + '`')
+        deny: 'github: this session ran no `' + run.ran + '` in ' + cwd + ' since its head ' + head.slice(0, 7) + ' was checked out. '
+          + 'Run `' + run.ran + '` alone as one foreground Bash line from ' + cwd + ' (a leading `cd ' + cwd + ' &&` is allowed, its env as leading NAME=value; no pipe, no `;` or `&`, no `echo` after it, no second `cd`: such a line\'s exit code is not the command\'s), then record with "ran": "' + run.ran + '"'
+          + (near === undefined || why === undefined ? '' : why === 'moved'
+            // Only a run from before the head moved: not quoted, it counts for nothing.
+            ? '; the only run of it came before its head moved (' + why + ')'
+            : near.line === run.ran && near.cwd === cwd
+              // The very line ran here, but as a pipe, a chain or two lines: say so, its text alone tells nothing.
+              ? '; `' + near.line + '` did run here, but it is not one command, so no record rests on it (' + why + '): run the test command by itself, then name that command in "ran"'
+              : '; the closest run seen was `' + near.line + '` (' + why + ')')
           + '. Or give "result": "pass" or "fail" to record it as stated.',
       }
     }
