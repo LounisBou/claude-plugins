@@ -121,3 +121,18 @@ export function messageCost(record: UsageRecord, price: Price): number | null {
   for (const term of COST_RULE.terms) cost += (sumOf(record, term.plus) - sumOf(record, term.minus)) * rate[term.rate]
   return cost / COST_RULE.per
 }
+
+/** A call reading more context than this is counted apart. */
+export const BIG_CONTEXT = 300_000
+
+/*
+ * What a call costs in input-token equivalents, the one weighting of the machine's spend, and the
+ * context it read, from a stored `api_call` event: undefined when its usage is none the rule counts.
+ */
+export function weightedOf(e: Record<string, unknown>): { weighted: number; context: number; model: string } | undefined {
+  const field = (key: string): string => (typeof e[key] === 'string' ? e[key] : '')
+  const read = recordOfEntry({ type: 'assistant', timestamp: e['ts'], message: { id: field('message'), model: field('model'), usage: e['usage'] } })
+  if (read === null) return undefined
+  const { input, output, cache_read, cache_write, hour, model } = read.record
+  return { weighted: input + 0.1 * cache_read + 1.25 * (cache_write - hour) + 2 * hour + 5 * output, context: input + cache_read + cache_write, model: model.replace(/^claude-/, '') }
+}
