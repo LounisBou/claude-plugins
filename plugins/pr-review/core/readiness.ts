@@ -44,9 +44,12 @@ export const READINESS_CONTRACT = {
   // (additions and deletions together) outside the files `apart` names, its tests and lock files,
   // owes no review and no E2E. Its automatic tests alone make it ready, the CI green at its head, so
   // a repository with no CI has no light lane. A plan, whatever it requires, takes the pull request
-  // out of the lane. `apart` holds regular expressions over a file's path, read by github's engine.
+  // out of the lane, and so does a title that opens a feature (`feat:` or `feat(scope):`, `except`, a
+  // regular expression over the title): a feature is no small correction, whatever its size.
+  // `apart` holds regular expressions over a file's path, read by github's engine.
   light: {
     lines: 200,
+    except: '^feat(\\([^)]*\\))?!?:',
     apart: [
       '(^|/)(tests?|__tests__|specs?|e2e|fixtures)/',
       '\\.(test|spec)\\.[A-Za-z]+$',
@@ -95,6 +98,7 @@ export const PLAN_NEEDS = READINESS_CONTRACT.plan.needs
 export const PLAN_OMITTED = READINESS_CONTRACT.plan.omitted
 export const REVIEW_ROUNDS = READINESS_CONTRACT.plan.rounds
 export const LIGHT_LINES = READINESS_CONTRACT.light.lines
+export const LIGHT_EXCEPT = new RegExp(READINESS_CONTRACT.light.except)
 // The kinds the operator's waiver lifts once the plan requires them.
 export const WAIVABLE = PR_RECORD_CONTRACT.waivable
 export type Waivable = (typeof WAIVABLE)[number]

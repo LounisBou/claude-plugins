@@ -5,7 +5,7 @@
 // session, and answers the calls.
 
 import { ACCEPTANCE, accepts, isAcceptance, KINDS, kindFor, parsePrRecord, producersOf, SCRIPTED, type Kind, type PrRecord } from '../core/pr-record.ts'
-import { carriesAcross, heldBy, LIGHT_LINES, missingEvidence, type Holder } from '../core/readiness.ts'
+import { carriesAcross, heldBy, LIGHT_EXCEPT, LIGHT_LINES, missingEvidence, type Holder } from '../core/readiness.ts'
 import { gitSubcommand, innerLine, readCommands, simpleCommands } from '../core/shell.ts'
 import type { Excused } from './check-plan.ts'
 import { IDLE_MAX_MS } from './reconcile.ts'
@@ -50,6 +50,8 @@ export type Gate = {
   pr: number
   state: string
   draft: boolean
+  // The pull request's title, whose type a feature is told by (the light lane's `except`); absent when unread.
+  title?: string
   head: string
   labels: string[]
   // Whether its author is the account that reads; absent when either cannot be read.
@@ -648,12 +650,12 @@ export function missingItems(gate: Gate, files: RecordFile[], sha?: string, excu
 /**
  * The light lane of core's readiness contract: with no check plan, a pull request whose diff changes at most LIGHT_LINES
  * lines outside its tests owes no review and no E2E, its automatic tests alone. None where the repository has no CI, or the
- * size is unread. A stacked head no workflow starts on keeps it where the repository's light CI is on (no lightCiOff): the
+ * size is unread, or a title that opens a feature (`feat:`): its review and E2E are owed like those of any planless pull request. A stacked head no workflow starts on keeps it where the repository's light CI is on (no lightCiOff): the
  * light CI is its automatic test, its CI reads NONE only once idle, and no time passed may change what it owes.
  */
-export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci' | 'stacked'>, lightCiOff?: string): Excused {
+export function lightExcuses(planned: boolean, gate: Pick<Gate, 'changed' | 'ci' | 'stacked' | 'title'>, lightCiOff?: string): Excused {
   const noCi = gate.ci.result === NO_CI && !(gate.stacked === true && gate.ci.unstarted === true && lightCiOff === undefined)
-  if (planned || typeof gate.changed !== 'number' || gate.changed > LIGHT_LINES || noCi) return {}
+  if (planned || typeof gate.changed !== 'number' || gate.changed > LIGHT_LINES || noCi || LIGHT_EXCEPT.test(gate.title ?? '')) return {}
   const why = 'light lane: ' + gate.changed + ' changed lines outside tests, at most ' + LIGHT_LINES + ', and no check plan'
   return { review: why, e2e: why }
 }
@@ -732,11 +734,12 @@ export function carriesReady(gate: Gate): boolean {
 // The label the gate puts on an open pull request, or undefined to leave it: Ready when nothing is
 // missing and it does not carry Ready alone, Not Ready when it carries Ready and something is (a mergeability
 // still computing apart), or carries neither label and `unlabelled` asks it (the reconciler's). A closed or
-// merged one keeps its labels.
-export function labelMove(gate: Gate, missing: string[], unlabelled = false): 'ready' | 'not-ready' | undefined {
+// merged one keeps its labels. A draft is never put Ready (a Not Ready on it stays), but for the act that
+// takes it out of draft (`act`), which puts Ready just before.
+export function labelMove(gate: Gate, missing: string[], unlabelled = false, act = false): 'ready' | 'not-ready' | undefined {
   if (gate.state !== 'open') return undefined
   const notReady = gate.labels.some((label) => label.toLowerCase() === NOT_READY)
-  if (missing.length === 0) return carriesReady(gate) && !notReady ? undefined : 'ready'
+  if (missing.length === 0) return (carriesReady(gate) && !notReady) || (gate.draft && !act) ? undefined : 'ready'
   if (carriesReady(gate) && !notReady && onlyComputing(missing)) return undefined
   return carriesReady(gate) || (unlabelled && !notReady) ? 'not-ready' : undefined
 }

@@ -677,6 +677,8 @@ def pr_gate(args):
         {
             # The pull request's commit count at this head, read in the same answer as the head.
             "commits": pull.get("commits"),
+            # The title, whose type a feature is told by: the light lane's `except`.
+            "title": pull.get("title") or "",
             "base": _base(pull),
             "stacked": _stacked(owner, name, pull, reads),
             "ci": _gate_ci(owner, name, pull, sha, statuses, (runs or {}).get("check_runs") or [], reads),

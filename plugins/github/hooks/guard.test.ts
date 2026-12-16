@@ -71,7 +71,7 @@ type World = {
   mvFails?: string
   // pr-readiness fails with this stderr.
   readinessFails?: string
-  // Whether the pull request is a draft; omitted, it is one.
+  // Whether the pull request is a draft; omitted, it is not: the gate puts no Ready on a draft.
   draft?: boolean
   // The heads pr-gate answers, one per read, the last one repeated.
   heads?: string[]
@@ -170,7 +170,7 @@ function gateOf(w: World, pull?: Pull) {
   const heads = w.heads ?? [HEAD]
   const head = pull ? heads[Math.min(pull.reads++, heads.length - 1)] : HEAD
   return w.gate ?? {
-    repo: 'acme/thing', pr: 12, state: 'open', draft: pull?.draft ?? w.draft ?? true, head, labels: pull?.labels ?? w.labels ?? ['Not Ready'],
+    repo: 'acme/thing', pr: 12, state: 'open', draft: pull?.draft ?? w.draft ?? false, head, labels: pull?.labels ?? w.labels ?? ['Not Ready'],
     ...(w.commits === undefined ? {} : { commits: w.commits }),
     ...(w.stacked === undefined ? {} : { stacked: w.stacked, base: 'feat-a' }),
     ...(w.mergeable === undefined ? {} : { mergeable: w.mergeable }),
@@ -197,7 +197,7 @@ async function world($: Engine, on: TestOn, w: World = {}): Promise<Seen> {
   const filesOf = (path: unknown): Record<string, string> => (quiet(path) ? hidden : seen.files)
   const session = 'guard-session-' + ++sessions
   const records: Record<string, string> = { ...(w.records ?? FOUR) }
-  const pull: Pull = { labels: [...(w.labels ?? ['Not Ready'])], draft: w.draft ?? true, reads: 0 }
+  const pull: Pull = { labels: [...(w.labels ?? ['Not Ready'])], draft: w.draft ?? false, reads: 0 }
   seen.pull = pull
   const env: Record<string, string> = { CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_PLUGIN_DATA: '/data', HOME: '/home/x' }
   const tree = w.tree ?? {}
@@ -2820,20 +2820,20 @@ test('the label left unwritten while the account was unread is written at the ne
 // ---- the gate takes a draft out of draft for its CI ----
 
 test('a read of a draft with every record at its head and its CI not run takes it out of draft for the CI, still Not Ready', async ($, on) => {
-  const seen = await world($, on, { ci: { result: 'PENDING', skipped: ['test'] } })
+  const seen = await world($, on, { draft: true, ci: { result: 'PENDING', skipped: ['test'] } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
   expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
 })
 
 test('a draft with no check at all, in a repository that has CI, leaves draft for it at the read', async ($, on) => {
-  const seen = await world($, on, { ci: { result: 'PENDING', total: 0 } })
+  const seen = await world($, on, { draft: true, ci: { result: 'PENDING', total: 0 } })
   await $.tool.call(gh('pr-checks', { pr: 12 }))
   expect(commands(seen).filter((c) => c === 'pr-ready')).toEqual(['pr-ready'])
 })
 
 test('a read of a draft whose only failures are the draft state\'s own takes it out of draft for the CI', async ($, on) => {
-  const seen = await world($, on, { ci: { result: 'FAILURE', failed: ['wip-check / wip-check'], total: 1, draft_failed: true } })
+  const seen = await world($, on, { draft: true, ci: { result: 'FAILURE', failed: ['wip-check / wip-check'], total: 1, draft_failed: true } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
   expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
@@ -2852,7 +2852,7 @@ test('a read of a draft whose CI is green leaves it a draft', async ($, on) => {
 })
 
 test('a deny rule on pr-ready stops the gate\'s own undraft, said once', async ($, on) => {
-  const seen = await world($, on, { ci: { result: 'PENDING', skipped: ['test'] }, verdictOf: { 'pr-ready': { decision: 'deny', reason: 'refused by a rule' } } })
+  const seen = await world($, on, { draft: true, ci: { result: 'PENDING', skipped: ['test'] }, verdictOf: { 'pr-ready': { decision: 'deny', reason: 'refused by a rule' } } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(commands(seen)).not.toContain('pr-ready')
@@ -2866,13 +2866,13 @@ test('an explicit ask rule on pr-ready stops the gate\'s own undraft too', async
 })
 
 test('an explicit allow rule on pr-ready lets the gate\'s own undraft through', async ($, on) => {
-  const seen = await world($, on, { ci: { result: 'PENDING', skipped: ['test'] }, verdictOf: { 'pr-ready': { decision: 'allow', rule: 'mcp__github__gh(pr-ready)' } } })
+  const seen = await world($, on, { draft: true, ci: { result: 'PENDING', skipped: ['test'] }, verdictOf: { 'pr-ready': { decision: 'allow', rule: 'mcp__github__gh(pr-ready)' } } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(commands(seen)).toContain('pr-ready')
 })
 
 test('a draft carrying neither label that misses only its CI leaves draft for it at a tool read', async ($, on) => {
-  const seen = await world($, on, { labels: [], ci: { result: 'PENDING', total: 0 } })
+  const seen = await world($, on, { draft: true, labels: [], ci: { result: 'PENDING', total: 0 } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
   expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])

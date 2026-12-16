@@ -179,6 +179,12 @@ test('the light lane: with no check plan, a diff within the contract\'s lines is
   expect(lightExcuses(false, gate({ changed: 201 }))).toEqual({})
   expect(lightExcuses(false, gate())).toEqual({})
   expect(lightExcuses(true, small)).toEqual({})
+  // A feature is no small correction: with no plan its review and E2E are owed, whatever its size.
+  for (const title of ['feat: filter items', 'feat(front): filter items', 'feat(front)!: filter items']) {
+    expect(lightExcuses(false, gate({ changed: 107, title }))).toEqual({})
+    expect(missingItems(gate({ changed: 107, title }), [], undefined, lightExcuses(false, gate({ changed: 107, title })))).toEqual(['review: no record at 0123456', 'e2e: no record at 0123456'])
+  }
+  expect(lightExcuses(false, gate({ changed: 107, title: 'fix(front): filter items' }))).not.toEqual({})
   expect(lightExcuses(false, gate({ changed: 3 }, { result: 'NONE', total: 0 }))).toEqual({})
 })
 
@@ -518,6 +524,11 @@ test('the gate moves the label: Ready when the three hold, Not Ready back when R
   expect(labelMove(gate({ labels: ['bug'] }), ['CI still running'], true)).toBe('not-ready')
   expect(labelMove(gate(), ['CI still running'], true)).toBeUndefined()
   expect(labelMove(gate({ state: 'closed', labels: [] }), ['the pull request is closed'], true)).toBeUndefined()
+  // A draft is never put Ready, whatever it carries (speculoos#67: a Not Ready left on a draft), but for the act that leaves draft.
+  expect(labelMove(gate({ draft: true }), [])).toBeUndefined()
+  expect(labelMove(gate({ draft: true, labels: [] }), [])).toBeUndefined()
+  expect(labelMove(gate({ draft: true }), [], false, true)).toBe('ready')
+  expect(labelMove(gate({ draft: true, labels: ['Ready'] }), ['CI still running'])).toBe('not-ready')
   // A closed or merged pull request keeps its labels.
   expect(labelMove(gate({ state: 'merged' }), [])).toBeUndefined()
   expect(labelMove(gate({ state: 'closed', labels: ['Ready'] }), ['the pull request is closed'])).toBeUndefined()
