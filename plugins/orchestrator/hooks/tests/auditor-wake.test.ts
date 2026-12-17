@@ -6,7 +6,7 @@ import { expect, test } from 'claude-code/testing'
 import { WATCH_RETRY_MS, WATCH_TICK_MS, register as registerAuditorWake, watchTick } from '../auditor-wake.ts'
 import { DEFECT_MS, IDLE_MS, QUESTION_MS, REMIND_MS } from '../auditor-causes.ts'
 import { deleteSession } from '../supervision.ts'
-import { logLineOf, lockRun } from './fakes.ts'
+import { blockOf, logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
 
@@ -67,9 +67,14 @@ function world(options: Options = {}) {
     clock: { sleep: async () => undefined, after: () => ({ cancel: () => undefined }) },
     prompt: { submit: async ({ text }: { text: string }) => { prompts.push(text); return dropped.next ? { drop: 'busy' } : undefined } },
     fs: {
-      read: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return files.get(p)! },
+      // Past the module's own limit a whole read is refused, as the real $.fs.read refuses it.
+      read: async (p: string) => {
+        if (!files.has(p)) throw new Error('ENOENT')
+        if (files.get(p)!.length > 4_194_304) throw new Error(`${p}: the file is over the 4194304-byte limit`)
+        return files.get(p)!
+      },
       write: async (p: string, text: string) => { files.set(p, text) },
-      stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { kind: 'file' as const, size: files.get(p)!.length, mtimeMs: NOW } },
+      stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { kind: 'file' as const, size: new TextEncoder().encode(files.get(p)!).length, mtimeMs: NOW } },
       exists: async (p: string) => files.has(p),
       list: async (dir: string) => [...files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
         .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false })),
@@ -80,6 +85,8 @@ function world(options: Options = {}) {
         if (log !== null) { logs.push(log); return { exitCode: 0, stdout: '', stderr: '' } }
         const lock = lockRun(argv, files)
         if (lock !== null) return lock
+        const block = blockOf(argv, p => files.get(p) ?? '')
+        if (block !== null) return { exitCode: 0, stdout: block, stderr: '' }
         runs.push([...argv])
         const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '' })
         // The walk of the session's own name: its tty, then the host process on it.
@@ -384,6 +391,18 @@ test('the spend of the day before well above the 7 days\' level wakes the audito
   for (const part of ['spend drift on box', '2026-11-30', 'cost per call', 'calls over 300k of context 83.3 % against 10.0 %']) expect(prompts[0]).toContain(part)
   await watchTick(dollar, NOW + REMIND_MS)
   expect(prompts).toHaveLength(1)
+})
+
+test('the spend of a day file past what one read may take is read all the same', async () => {
+  const { dollar, files, prompts } = world()
+  level(files)
+  // 120 calls, 100 of them big, after 5 MB of other events: the calls straddle the dd windows.
+  const filler = `${JSON.stringify({ v: 1, ts: '2026-11-30T11:00:00.000Z', event: 'tool_call', detail: 'é'.repeat(900) })}\n`.repeat(5_000)
+  files.set(`${EVENTS}/2026-11-30.jsonl`, filler + calls('2026-11-30', 120, 100, 'day'))
+  expect(files.get(`${EVENTS}/2026-11-30.jsonl`)!.length).toBeGreaterThan(4_194_304)
+  await watchTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  for (const part of ['spend drift on box', '2026-11-30', 'calls over 300k of context 83.3 % against 10.0 %']) expect(prompts[0]).toContain(part)
 })
 
 test('a day at the 7 days\' level, or too few calls to compare, tells nothing', async () => {
