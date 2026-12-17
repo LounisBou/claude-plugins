@@ -879,6 +879,10 @@ async function armTickAtStart($: Ticking, tick: TickMemory): Promise<void> {
 // What the sweep leaves of the deadline for the stop's own answer (the python's
 // SWEEP_MARGIN).
 const SWEEP_MARGIN = 3.0
+// How far past its deadline the run's answer may come before the module itself is read as having been suspended:
+// a machine asleep stops the sweep and the module together, and both deadlines fire at the wake, when the sweep
+// has had no time to say what it did.
+const SWEEP_SLEPT_MS = 10_000
 const TOLD_TIMEOUT_MS = 2000
 
 const firstLine = (text: string): string => text.trim().split('\n')[0] ?? ''
@@ -924,7 +928,10 @@ async function runSweep($: Held, stateRoot: string, root: string, keptSaid: Set<
       return
     }
     if (isDegradedPass(outcome)) {
-      await logLine($, 'guards', `stop gate: sweep error did not finish within ${Math.floor(left + 1.5)}s`)
+      const slept = Date.now() - launched - ms
+      await logLine($, 'guards', slept > SWEEP_SLEPT_MS
+        ? `stop gate: sweep error the machine slept ${Math.round((Date.now() - launched) / 1000)}s: its deadline fired at the wake, not a slow sweep`
+        : `stop gate: sweep error did not finish within ${Math.floor(left + 1.5)}s`)
       await logSweptTo($, stateRoot, launched)
       return
     }

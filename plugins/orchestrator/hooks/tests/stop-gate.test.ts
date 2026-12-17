@@ -226,6 +226,8 @@ type Setup = {
   stampMtimeMs?: number
   sweep?: { exitCode: number; stdout: string; stderr: string }
   hangSweep?: boolean
+  // Called as the sweep starts, which then never answers: the machine going to sleep.
+  sleepSweep?: () => void
   sweepStartFail?: boolean
   origin?: string
   ignoredText?: string
@@ -421,6 +423,10 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
           stamp.atRun = wrote[S.stamp]
           if (setup.sweepStartFail) return Promise.reject(new Error('spawn bash ENOENT'))
           if (setup.hangSweep) return new Promise(() => undefined)
+          if (setup.sleepSweep !== undefined) {
+            setup.sleepSweep()
+            return new Promise(() => undefined)
+          }
           return { exitCode: setup.sweep?.exitCode ?? 0, stdout: setup.sweep?.stdout ?? '', stderr: setup.sweep?.stderr ?? '' }
         }
         if (argv[0] === 'bash' && argv[1] === WORKSPACE) return { exitCode: 0, stdout: setup.workspace ?? '', stderr: '' }
@@ -1879,6 +1885,21 @@ test('a sweep that overruns lets the stop answer on time, said once, the stamp a
   expect(fx.written.filter(l => l.includes('did not finish within')).length).toBe(1)
   // The stamp was written before a run that never answers: the next stop will not retry it.
   expect(fx.stamp.atRun).toMatch(/^\d{10}\n$/)
+})
+
+test('a sweep the machine slept through is said to be cut at the wake, never as a slow one', async () => {
+  const real = Date
+  let slept = 0
+  // Started in a DarkWake, the Mac asleep seconds later: the deadline is seen passed at the next wake, 16 minutes on.
+  const fx = fakeDollar({ stampMtimeMs: OLD_STAMP, sleepSweep: () => { slept = 16 * 60_000 }, env: { ORCHESTRATOR_STOP_GATE_DEADLINE: '5' } })
+  globalThis.Date = class extends real { static override now = () => real.now() + slept } as DateConstructor
+  try {
+    await stop(mounted().handlers['classic.Stop'], fx.dollar, stopEvent(PASSING))
+  } finally {
+    globalThis.Date = real
+  }
+  expect(fx.written.some(l => l.includes('did not finish within'))).toBe(false)
+  expect(fx.written.some(l => /sweep error the machine slept 9[67][0-9]s: its deadline fired at the wake, not a slow sweep/.test(l))).toBe(true)
 })
 
 test('no time left in the deadline skips the sweep silently', async () => {
