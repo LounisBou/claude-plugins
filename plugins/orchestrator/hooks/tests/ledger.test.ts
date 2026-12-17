@@ -2454,15 +2454,39 @@ test('a resumed agent\'s cost row is read from the brief its session started on:
   expect(await costRowOf(world.dollar, AGENT, [{ path: RECORD, text: `${rowOf(9, 'open')}\n` }], 's-agent')).toEqual({ record: RECORD, row: 9 })
 })
 
-test('a resumed agent cut before its first measure keeps its row: the launch before its resumed ones exports the brief', async () => {
+const RESUMED = '#!/bin/sh\nexport CLAUDE_CONFIG_DIR=/other && run --resume s-agent\n'
+const EXPORTING = (brief: string) => `#!/bin/sh\nexport ORCHESTRATOR_BRIEF='${brief}' && run\n`
+const launchFile = (ms: number) => `${STATE}/prompts/launch-Agent--ledger-${ms}.sh`
+
+test('a resumed agent cut before its first measure keeps its row: the launch that started its session exports the brief', async () => {
   // The session was closed and resumed (another account) within its first turn: no measure, no kept brief, only the first launch names the brief.
   const world = fake({ rows: {
-    [`${STATE}/prompts/launch-Agent--ledger-1700000001000.sh`]: "#!/bin/sh\nexport ORCHESTRATOR_BRIEF='/briefs/app/ledger-brief.md' && run\n",
-    [`${STATE}/prompts/launch-Agent--ledger-1700000009000.sh`]: '#!/bin/sh\nexport CLAUDE_CONFIG_DIR=/other && run\n',
-    [`${STATE}/prompts/launch-Agent--ledger-1700000012000.sh`]: '#!/bin/sh\nexport CLAUDE_CONFIG_DIR=/other && run\n',
+    [launchFile(1700000001000)]: EXPORTING('/briefs/app/ledger-brief.md'),
+    [launchFile(1700000009000)]: RESUMED,
+    [launchFile(1700000012000)]: RESUMED,
     '/briefs/app/ledger-brief.md': '# brief\n\nRow: 9\n',
   } })
   expect(await briefRowOf(world.dollar, AGENT, 's-agent')).toEqual({ row: 9, dir: '/briefs/app' })
+})
+
+test('the launch that started a resumed session is the newest that does not resume it', async () => {
+  const world = fake({ rows: {
+    [launchFile(1700000001000)]: EXPORTING('/briefs/app/old-brief.md'),
+    [launchFile(1700000005000)]: EXPORTING('/briefs/app/ledger-brief.md'),
+    [launchFile(1700000009000)]: RESUMED,
+    '/briefs/app/old-brief.md': '# brief\n\nRow: 8\n',
+    '/briefs/app/ledger-brief.md': '# brief\n\nRow: 9\n',
+  } })
+  expect(await briefRowOf(world.dollar, AGENT, 's-agent')).toEqual({ row: 9, dir: '/briefs/app' })
+})
+
+test('a fresh launch that exports no brief records no row, whatever an older launch of the title exported', async () => {
+  const world = fake({ rows: {
+    [launchFile(1700000001000)]: EXPORTING('/briefs/app/ledger-brief.md'),
+    [launchFile(1700000009000)]: '#!/bin/sh\ncd /w && run\n',
+    '/briefs/app/ledger-brief.md': '# brief\n\nRow: 9\n',
+  } })
+  expect(await briefRowOf(world.dollar, AGENT, 's-agent')).toBeUndefined()
 })
 
 test('a line whose repository the forge says no longer exists ends closed unmerged: its agent is closed, the line archived, nothing left unread', async () => {

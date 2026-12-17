@@ -307,16 +307,21 @@ async function startBriefOf($: Held, session: string): Promise<string | undefine
 }
 
 // The row an agent's launch brief was printed for and that brief's directory; undefined when it names none. A resumed
-// launch exports no brief: then the one its session (`session`) started on, as row-cost.ts reads it, else the one of
-// the agent's newest earlier launch that exports one (a session cut before its first measure kept none).
+// launch exports no brief: then the one its session (`session`) started on, as row-cost.ts reads it, else the one of the
+// launch that started that session: the newest launch of the agent that does not resume it (a session cut before its
+// first measure kept none). A fresh launch that exports none records no row.
 export async function briefRowOf($: Held, agent: string, session?: string): Promise<{ row: number; dir: string } | undefined> {
   const dir = `${await stateDir($)}/prompts`
   const launches = launchesOf((await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name), agent)
-  const exportedBy = async (launch: string | undefined) => launch === undefined ? undefined : briefOfLaunch(await readOr($, `${dir}/${launch}`))
-  let brief = await exportedBy(launches[0]) ?? (session === undefined ? undefined : await startBriefOf($, session))
-  for (const launch of launches.slice(1)) {
-    if (brief !== undefined) break
-    brief = await exportedBy(launch)
+  let brief = launches[0] === undefined ? undefined : briefOfLaunch(await readOr($, `${dir}/${launches[0]}`))
+  brief ??= session === undefined ? undefined : await startBriefOf($, session)
+  if (brief === undefined && session !== undefined) {
+    for (const launch of launches) {
+      const script = await readOr($, `${dir}/${launch}`)
+      if (script.includes(session)) continue
+      brief = briefOfLaunch(script)
+      break
+    }
   }
   const text = brief === undefined ? undefined : await readOr($, brief)
   const row = text === undefined ? undefined : rowOfBrief(text) ?? reviewCostRowOf(text)
