@@ -15,7 +15,7 @@ import { beatReload, readName, type Ticking } from './guards.ts'
 import { readAsked } from './question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { restingSessions, type Resting } from './resting.ts'
-import { hostRecordOf, roleOf } from './session-name.ts'
+import { bytesOfBase64, hostRecordOf, roleOf } from './session-name.ts'
 import { parseSessionName } from '../core/names.ts'
 import { BIG_CONTEXT, weightedOf } from '../core/usage-cost.ts'
 import { launcherOf } from '../core/orchestration.ts'
@@ -34,6 +34,10 @@ export const WATCH_TICK_MS = 5 * 60_000
 /** An auditor in a turn of its own, or a reading that failed, is read again this soon. */
 export const WATCH_RETRY_MS = 60_000
 const LIST_MS = 20_000
+// A telemetry day file weighs 10 to 16 MB and $.fs.read refuses past 4 MiB: it is read in windows of
+// this size from dd, each bounded by WINDOW_MS.
+const WINDOW_BYTES = 1_048_576
+const WINDOW_MS = 15_000
 
 const read = async ($: Host<'fs'>, path: string): Promise<string> => String(await $.fs.read(path).catch(() => ''))
 
@@ -142,6 +146,36 @@ async function machinesOf($: Held): Promise<string[] | null> {
 }
 
 /*
+ * Each line of a file of any size, in windows of WINDOW_BYTES read by dd (as bytes, base64 across the
+ * process API): a window is cut only at a newline byte, so a character or a line the window ends in
+ * is joined whole with its rest before it is decoded. Throws when a window is unread.
+ */
+async function eachLine($: Held, path: string, take: (line: string) => void): Promise<void> {
+  const decoder = new TextDecoder()
+  const size = (await $.fs.stat(path)).size
+  let carry = new Uint8Array(0)
+  for (let index = 0; index * WINDOW_BYTES < size; index++) {
+    const { exitCode, stdout } = await $.process.run(
+      ['sh', '-c', 'dd if="$1" bs="$2" skip="$3" count=1 2>/dev/null | base64', 'sh', path, String(WINDOW_BYTES), String(index)],
+      { timeoutMs: WINDOW_MS, cwd: CHILD_CWD },
+    )
+    if (exitCode !== 0) throw new Error(`dd exited ${exitCode}`)
+    const block = bytesOfBase64(String(stdout ?? ''))
+    const chunk = new Uint8Array(carry.length + block.length)
+    chunk.set(carry)
+    chunk.set(block, carry.length)
+    const end = chunk.lastIndexOf(0x0a)
+    if (end < 0) {
+      carry = chunk
+      continue
+    }
+    for (const line of decoder.decode(chunk.subarray(0, end)).split('\n')) take(line)
+    carry = chunk.slice(end + 1)
+  }
+  if (carry.length > 0) for (const line of decoder.decode(carry).split('\n')) take(line)
+}
+
+/*
  * The calls of each Paris day, `day` and the COST_LEVEL_DAYS before it, from the telemetry events of
  * this machine's host configuration directories (each holds the calls of its own
  * sessions): a call read twice is one, by its message. Null when a day file is there and unread.
@@ -158,26 +192,19 @@ async function callsOf($: Held, day: string): Promise<DayFigures[] | null> {
     for (const file of await $.fs.list(dir).catch(() => [])) {
       const utc = /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(file.name)?.[1]
       if (file.kind !== 'file' || utc === undefined || utc < first || utc > last) continue
-      let text: string
-      try {
-        text = String(await $.fs.read(`${dir}/${file.name}`))
-      } catch (err) {
-        await logLine($, 'auditor-wake', `spend not judged: ${dir}/${file.name}: ${messageOf(err)}`)
-        return null
-      }
-      for (const line of text.split('\n')) {
-        if (!line.includes('"event":"api_call"')) continue
+      const take = (line: string): void => {
+        if (!line.includes('"event":"api_call"')) return
         let event: unknown
         try {
           event = JSON.parse(line)
         } catch {
-          continue
+          return
         }
         const fields = fieldsOf(event)
         const cost = fields === undefined ? undefined : weightedOf(fields)
         const message = fields?.['message']
         const at = Date.parse(String(fields?.['ts']))
-        if (fields === undefined || cost === undefined || typeof message !== 'string' || seen.has(message) || Number.isNaN(at)) continue
+        if (fields === undefined || cost === undefined || typeof message !== 'string' || seen.has(message) || Number.isNaN(at)) return
         seen.add(message)
         const own = parisDay(at)
         const figure = figures.get(own) ?? { day: own, calls: 0, weighted: 0, big: 0 }
@@ -185,6 +212,12 @@ async function callsOf($: Held, day: string): Promise<DayFigures[] | null> {
         figure.weighted += cost.weighted
         if (cost.context > BIG_CONTEXT) figure.big += 1
         figures.set(own, figure)
+      }
+      try {
+        await eachLine($, `${dir}/${file.name}`, take)
+      } catch (err) {
+        await logLine($, 'auditor-wake', `spend not judged: ${dir}/${file.name}: ${messageOf(err)}`)
+        return null
       }
     }
   }
