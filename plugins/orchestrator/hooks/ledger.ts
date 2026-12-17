@@ -19,7 +19,7 @@ import { orchestratorOn, parseSessionRow, recordedName, REFERENCED, sessionKey, 
 import { parseSuccessor } from './remote-row.ts'
 import { messageOf, type CatchHook, type Events, type FsEntry, type Host, type Next, type On } from './host.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
-import { briefOfLaunch, dirOf, isAgent, newestLaunch, recordNaming, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
+import { briefOfLaunch, dirOf, isAgent, launchesOf, recordNaming, rowOfBrief, rowsOwnedBy, type HeldRow, type RecordText } from './row-owner.ts'
 import { agentLine, closeFailedLine, holdsOf, mergeNowLine, releasedText } from './ready-agent.ts'
 import { closeAgent, closeFacts, startedOf, type CloseFacts as CloseNow, type ToClose } from './close-agent.ts'
 import { hasOwed, OWED_MS, owedOf, reviewersOf, settleOwed, type Owed } from './review-close.ts'
@@ -307,12 +307,17 @@ async function startBriefOf($: Held, session: string): Promise<string | undefine
 }
 
 // The row an agent's launch brief was printed for and that brief's directory; undefined when it names none. A resumed
-// launch exports no brief: then the one its session (`session`) started on, as row-cost.ts reads it.
+// launch exports no brief: then the one its session (`session`) started on, as row-cost.ts reads it, else the one of
+// the agent's newest earlier launch that exports one (a session cut before its first measure kept none).
 export async function briefRowOf($: Held, agent: string, session?: string): Promise<{ row: number; dir: string } | undefined> {
   const dir = `${await stateDir($)}/prompts`
-  const launch = newestLaunch((await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name), agent)
-  const exported = launch === undefined ? undefined : briefOfLaunch(await readOr($, `${dir}/${launch}`))
-  const brief = exported ?? (session === undefined ? undefined : await startBriefOf($, session))
+  const launches = launchesOf((await $.fs.list(dir).catch((): FsEntry[] => [])).map(entry => entry.name), agent)
+  const exportedBy = async (launch: string | undefined) => launch === undefined ? undefined : briefOfLaunch(await readOr($, `${dir}/${launch}`))
+  let brief = await exportedBy(launches[0]) ?? (session === undefined ? undefined : await startBriefOf($, session))
+  for (const launch of launches.slice(1)) {
+    if (brief !== undefined) break
+    brief = await exportedBy(launch)
+  }
   const text = brief === undefined ? undefined : await readOr($, brief)
   const row = text === undefined ? undefined : rowOfBrief(text) ?? reviewCostRowOf(text)
   return brief === undefined || row === undefined ? undefined : { row: Number(row), dir: dirOf(await realOf($, brief)) }

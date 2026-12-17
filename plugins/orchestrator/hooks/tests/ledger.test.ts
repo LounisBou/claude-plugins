@@ -2454,6 +2454,17 @@ test('a resumed agent\'s cost row is read from the brief its session started on:
   expect(await costRowOf(world.dollar, AGENT, [{ path: RECORD, text: `${rowOf(9, 'open')}\n` }], 's-agent')).toEqual({ record: RECORD, row: 9 })
 })
 
+test('a resumed agent cut before its first measure keeps its row: the launch before its resumed ones exports the brief', async () => {
+  // The session was closed and resumed (another account) within its first turn: no measure, no kept brief, only the first launch names the brief.
+  const world = fake({ rows: {
+    [`${STATE}/prompts/launch-Agent--ledger-1700000001000.sh`]: "#!/bin/sh\nexport ORCHESTRATOR_BRIEF='/briefs/app/ledger-brief.md' && run\n",
+    [`${STATE}/prompts/launch-Agent--ledger-1700000009000.sh`]: '#!/bin/sh\nexport CLAUDE_CONFIG_DIR=/other && run\n',
+    [`${STATE}/prompts/launch-Agent--ledger-1700000012000.sh`]: '#!/bin/sh\nexport CLAUDE_CONFIG_DIR=/other && run\n',
+    '/briefs/app/ledger-brief.md': '# brief\n\nRow: 9\n',
+  } })
+  expect(await briefRowOf(world.dollar, AGENT, 's-agent')).toEqual({ row: 9, dir: '/briefs/app' })
+})
+
 test('a line whose repository the forge says no longer exists ends closed unmerged: its agent is closed, the line archived, nothing left unread', async () => {
   const trial = ledgerLine(3, 'working', { agent: 'Agent: p17' }, 'ghost/trial')
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ROWS}${trial}\n`, ...P17_DONE }, forge: { 'acme/app': JSON.stringify([{ number: 7 }]) }, gone: ['ghost/trial'], launcher: running('Agent: p17') })
