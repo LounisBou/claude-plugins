@@ -49,6 +49,10 @@ export ORCHESTRATOR_SELF_ID=S-ME
 STATE="$WORK/state"
 mkdir -p "$STATE/chains"
 export ORCHESTRATOR_STATE_DIR="$STATE"
+# No tier is left to the host's default model: a spawn on an unbound tier is refused, so the state
+# directory's map binds the light tier the forms below spawn on (the suite's own map is not this run's).
+unset ORCHESTRATOR_MODELS_MAP
+printf '{"deep":"","standard":"a-model","light":"a-model/medium"}\n' > "$STATE/models.json"
 
 PS_ORCH="$WORK/ps-orch.txt"
 printf '/dev/ttys900 /opt/x/host --name Orch: f --permission-mode auto\n' > "$PS_ORCH"
@@ -58,7 +62,7 @@ export ORCHESTRATOR_PS_TABLE="$PS_ORCH"
 
 printf 'a brief\n' > "$WORK/brief.md"
 printf '{"servers":{"a":{"command":"a-cmd"},"b":{"command":"b-cmd"}},"default":["a"]}\n' > "$WORK/mcp.json"
-printf '{"deep":"a-model/high","standard":"a-model","light":""}\n' > "$WORK/models.json"
+printf '{"deep":"a-model/high","standard":"a-model","light":"a-model/medium"}\n' > "$WORK/models.json"
 
 show() { # <label> <command...>: the command's output and exit code under a heading
   local label="$1"; shift

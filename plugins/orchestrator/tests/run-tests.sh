@@ -182,6 +182,11 @@ succ4_has() { printf '%s' "$SUCC4" | grep -oF -- "$1" | wc -l | tr -d ' '; }
 # used to mean « immediately right of my tab », which put every new agent BETWEEN the
 # orchestrator and the previous one. The chain file names the last agent; `self` resolves
 # to it. A dry run reads the chain and never writes it: there is no tab to record.
+# No tier is ever left to the host's default model: a spawn on an unbound tier is refused. The
+# cases spawn on a map binding every tier unless they name their own (ORCHESTRATOR_MODELS_MAP); the
+# cases of the unbound tier name theirs, and the routing's own picks run without this one.
+printf '{"deep":"e-model","standard":"e-model","light":"e-model"}\n' > "$WORK/bound-map.json"
+export ORCHESTRATOR_MODELS_MAP="$WORK/bound-map.json"
 AGENT="$ROOT/skills/iterm-agents/scripts/iterm-agent.sh"
 # The hand-over itself, on the module: the predecessor's own entries move under the
 # successor's tty and owner, its foreign entries stay, and a stale file on the successor's
@@ -2669,7 +2674,8 @@ file=${out#*prompt_file=}; file=${file%%$'\n'*}
 # directory (`cd <dir> && `) and the state directory of the prompt file: both live under
 # mktemp's directory, whose length depends on TMPDIR (about 40 characters longer on macOS).
 typed=${cmd#cd $WORK && }; typed=${typed//$ISTATE/}
-check "the launch stays short whatever the prompt" "short" "$([ "${#typed}" -lt 1000 ] && echo short || echo "${#typed} chars typed")"
+# A tier's model is always typed now, the bound moves up by the longest model argument of the suite.
+check "the launch stays short whatever the prompt" "short" "$([ "${#typed}" -lt 1100 ] && echo short || echo "${#typed} chars typed")"
 check "the launch reads the prompt from its file" "1" "$(printf '%s' "$cmd" | grep -c '"\$(cat ')"
 # The dry run names the file and writes none; the writer is driven directly for the bytes.
 check "the prompt file holds the prompt byte for byte" "$prompt" \
@@ -2682,7 +2688,8 @@ check "the prompt file lives under the state directory" "yes" "$([ "${file#"$IST
 # under prompts/ sort by kind like the two already did.
 check "the prompt file's name carries its kind" "1" "$(basename "$file" | grep -c '^prompt-')"
 check "the launch carries the decision mode" "1" "$(printf '%s' "$cmd" | grep -c -- '--permission-mode auto')"
-check "no tier and no map: no model argument" "0" "$(printf '%s' "$cmd" | grep -c -- '--model')"
+check "no tier and no map: the spawn is refused, no model argument typed" "1|0" \
+  "$(LC_ALL=C ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$WORK/absent.json" bash "$AGENT" spawn --tier light --dir "$WORK" --title "Agent: B-1" --prompt p 2>&1 | grep -c "^ERROR: resolve-tier: tier light is not bound (no such file) in the tier map $WORK/absent.json")|$(LC_ALL=C ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$WORK/absent.json" bash "$AGENT" spawn --tier light --dir "$WORK" --title "Agent: B-1" --prompt p 2>&1 | grep -c -- '--model')"
 check "the launch changes into the working directory" "1" "$(printf '%s' "$cmd" | grep -c "^cd $WORK && ")"
 # Every spawn marks the session as launcher-spawned: the kill guard is active only
 # where this is set, and the operator's own sessions never carry it (phase 3 ruling 5).
@@ -4854,10 +4861,19 @@ printf '{"deep":"a-model","standard":"b-model","light":""}\n' > "$MAP"
 
 check "a bound tier resolves to its identifier" "a-model" \
   "$(env ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" resolve-tier deep)"
-check "an unbound tier resolves to nothing" "" \
-  "$(env ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" resolve-tier light)"
-check_status "an unbound tier is not an error" 0 \
+# An unbound tier ran every worker on the host's default model, the dearest: the three empty
+# bindings the installer wrote sat unread on a machine for two months. It is refused, naming the
+# map's path, the tier and the form to write, by resolve-tier and by every launch on it.
+check "an unbound tier is refused, naming the map, the tier and the form to write" "1|1|1" \
+  "$(env ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" resolve-tier light 2>&1 | grep -c "^ERROR: resolve-tier: tier light is not bound")|$(env ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" resolve-tier light 2>&1 | grep -cF "the tier map $MAP")|$(env ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" resolve-tier light 2>&1 | grep -cF '"light": "<model>/<effort>"')"
+check_status "an unbound tier is an error" 1 \
   env ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" resolve-tier light
+check "an unbound tier's spawn starts nothing" "1|0" \
+  "$(env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" spawn --dir "$WORK" --title 'Agent: x' --prompt p --tier light 2>&1 | grep -c "tier light is not bound")|$(env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" spawn --dir "$WORK" --title 'Agent: x' --prompt p --tier light 2>&1 | grep -c '^launch=')"
+check "a resume and a rotation on an unbound tier are refused too" "1|1" \
+  "$(env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" spawn --dir "$WORK" --title 'Agent: x' --prompt p --tier light --resume s-none 2>&1 | grep -c "tier light is not bound")|$(env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" rotate --old-tty /dev/ttys999 --dir "$WORK" --title 'Agent: x' --prompt p --tier light 2>&1 | grep -c "tier light is not bound")"
+check "an explicit model with its effort still spawns where the tier is unbound" "1" \
+  "$(env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" CLAUDE_CODE_SESSION_ID=s-suite bash "$AGENT" spawn --dir "$WORK" --title 'Agent: x' --prompt p --model z-model --effort low 2>&1 | grep -c -- '--model z-model --effort low')"
 check_status "an unknown tier exits 1" 1 \
   env ORCHESTRATOR_MODELS_MAP="$MAP" bash "$AGENT" resolve-tier deepest
 check "the environment overrides the map" "c-model" \
@@ -4893,13 +4909,13 @@ check_status "an empty map file is refused" 1 \
 printf '%s' '["deep","a-model"]' > "$WORK/array-map.json"
 check_status "a map that is not an object is refused" 1 \
   env ORCHESTRATOR_MODELS_MAP="$WORK/array-map.json" bash "$AGENT" resolve-tier deep
-# ...while a map that parses and simply binds nothing stays the ordinary "let the host
-# choose" case, which is what the installer writes on a fresh machine.
+# ...and a map that parses and binds nothing is refused as well, the empty one the installer
+# writes on a fresh machine included: it is bound before any worker.
 printf '%s' '{}' > "$WORK/nobindings.json"
-check_status "a map with no bindings is not an error" 0 \
+check_status "a map with no bindings is refused" 1 \
   env ORCHESTRATOR_MODELS_MAP="$WORK/nobindings.json" bash "$AGENT" resolve-tier deep
 check "a map with no bindings resolves to nothing" "" \
-  "$(env ORCHESTRATOR_MODELS_MAP="$WORK/nobindings.json" bash "$AGENT" resolve-tier deep)"
+  "$(env ORCHESTRATOR_MODELS_MAP="$WORK/nobindings.json" bash "$AGENT" resolve-tier deep 2>/dev/null)"
 # And the refusal has to stop the launch, not just print: same shape as the rotation that
 # opened a tab for a tier that did not exist. --title and --prompt are required so this
 # check fails on the map, not on the title or promptless refusals running ahead of it
@@ -4909,9 +4925,9 @@ check_status "a broken map stops the spawn" 1 \
   env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$WORK/broken.json" \
   bash "$AGENT" spawn --dir "$WORK" --title "Agent: x" --tier deep --prompt p
 
-check "a missing map is an all-empty map" "" \
-  "$(env ORCHESTRATOR_MODELS_MAP="$WORK/absent.json" bash "$AGENT" resolve-tier standard)"
-check_status "a missing map is not an error" 0 \
+check "a missing map binds nothing" "" \
+  "$(env ORCHESTRATOR_MODELS_MAP="$WORK/absent.json" bash "$AGENT" resolve-tier standard 2>/dev/null)"
+check_status "a missing map is refused" 1 \
   env ORCHESTRATOR_MODELS_MAP="$WORK/absent.json" bash "$AGENT" resolve-tier standard
 check "resolve-tier wants exactly one tier" "ERROR: resolve-tier: exactly one tier is required (deep, standard or light)" \
   "$(bash "$AGENT" resolve-tier 2>&1)"
@@ -4955,7 +4971,7 @@ tcmd() {
   out=${out#*launch=}; printf '%s' "${out%%$'\n'*}"
 }
 check "a bound tier is typed as the model argument" "1" "$(tcmd --tier deep | grep -c -- '--model a-model')"
-check "an unbound tier types no model argument" "0" "$(tcmd --tier light | grep -c -- '--model')"
+check "an unbound tier types nothing: the spawn is refused" "0" "$(tcmd --tier light | grep -c -- '--model')"
 check "an explicit model is typed as given" "1" "$(tcmd --model b-model --effort high | grep -c -- '--model b-model')"
 check_status "--tier and --model together are refused" 1 \
   env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" \
@@ -5013,10 +5029,11 @@ pair_transcript s-e7 t-model xhigh
 E7TR="$ORCHESTRATOR_PROJECTS_DIR/p/s-e7.jsonl"
 e7() { local ps="$1"; shift
   ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$E7STATE" CLAUDE_CONFIG_DIR="$E7CFG" ORCHESTRATOR_SELF_TTY=/dev/ttys900 \
-  ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID="${E7SID:-s-e7}" ORCHESTRATOR_PS_TABLE="$ps" ORCHESTRATOR_MODELS_MAP="${E7MAP:-$WORK/e7-no-map.json}" \
+  ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID="${E7SID:-s-e7}" ORCHESTRATOR_PS_TABLE="$ps" ORCHESTRATOR_MODELS_MAP="${E7MAP:-$WORK/e7-map.json}" \
   bash "$AGENT" spawn --dir "$WORK" --prompt p "$@" 2>&1; }
 e7l() { e7 "$@" | sed -n 's/^launch=//p'; }
 e7f() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
+printf '{"deep":"e-model","standard":"e-model","light":"e-model"}\n' > "$WORK/e7-map.json"
 E7ORCH="$WORK/ps-e7-orch.txt"; printf '/dev/ttys900 claude --name Orch: f\n' > "$E7ORCH"
 E7AUD="$WORK/ps-e7-aud.txt"; printf '/dev/ttys900 claude --name Audit: tm\n' > "$E7AUD"
 E7NEUTRAL="$WORK/ps-e7-neutral.txt"; printf '/dev/ttys900 claude --name Audit neutre : f\n' > "$E7NEUTRAL"
@@ -5107,7 +5124,7 @@ resume_transcript() { # <session> <model> <effort> [organisation]: its pair, and
 rsm() { local cfg="$1"; shift # <the caller's configuration directory, "" for plan 1> <spawn words...>
   ( if [ -n "$cfg" ]; then export CLAUDE_CONFIG_DIR="$cfg"; else unset CLAUDE_CONFIG_DIR; fi
     HOME="$RSHOME" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$RSSTATE" ORCHESTRATOR_SELF_TTY=/dev/ttys900 \
-    ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" ORCHESTRATOR_MODELS_MAP="$WORK/e7-no-map.json" \
+    ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" ORCHESTRATOR_MODELS_MAP="$WORK/e7-map.json" \
     bash "$AGENT" spawn --dir "$WORK" --prompt p --title 'Agent: x' "$@" 2>&1 ); }
 rsl() { rsm "$@" | sed -n 's/^launch=//p'; }
 resume_transcript s-rs-one r-model high org-one
@@ -5164,7 +5181,7 @@ check "a session of the other plan's account is handed to the account it resumes
 owner_note() { # <session>: the dry run of a resume on plan 2 of the home above, its session_owner line
   ( export CLAUDE_CONFIG_DIR="$OWHOME/.claude-bis"
     HOME="$OWHOME" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$RSSTATE" ORCHESTRATOR_SELF_TTY=/dev/ttys900 \
-    ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" ORCHESTRATOR_MODELS_MAP="$WORK/e7-no-map.json" \
+    ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" ORCHESTRATOR_MODELS_MAP="$WORK/e7-map.json" \
     bash "$AGENT" spawn --dir "$WORK" --prompt p --title 'Agent: x' --resume "$1" --plan 2 2>&1 | sed -n 's/^session_owner=//p' ); }
 owner_transcript s-ow-dry-one acc-one; owner_transcript s-ow-dry-two acc-two
 check "a spawn resuming a session of the other plan's account says its owner is moved, one of its own account says nothing" "moved from plan 1|" \
@@ -5184,7 +5201,7 @@ chmod +x "$WORK/stored-login-host"
 resume_transcript s-sl-two r-model high org-two
 sl() { ( unset CLAUDE_CONFIG_DIR; HOME="$SLHOME" ORCHESTRATOR_HOST_CLI="$WORK/stored-login-host" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$RSSTATE" \
     ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-e7 ORCHESTRATOR_PS_TABLE="$E7ORCH" \
-    ORCHESTRATOR_MODELS_MAP="$WORK/e7-no-map.json" bash "$AGENT" spawn --dir "$WORK" --prompt p --title 'Agent: x' --resume s-sl-two "$@" 2>&1 ); }
+    ORCHESTRATOR_MODELS_MAP="$WORK/e7-map.json" bash "$AGENT" spawn --dir "$WORK" --prompt p --title 'Agent: x' --resume s-sl-two "$@" 2>&1 ); }
 check "two plans whose files name one account: the resume runs on the plan the stored login says, not on plan 1" "1|0" \
   "$(sl | grep -cF "export CLAUDE_CONFIG_DIR=$SLHOME/.claude-bis &&")|$(sl | grep -c 'the resume runs on plan 1')"
 
@@ -5315,7 +5332,7 @@ check "rotate forwards --trust to the spawn, which says it records it" "1" \
 # still has it. It is not in the refused list below, and the dry run is where the
 # forwarding is read (§42) — with the name, since the flag carries one now.
 check "rotate forwards --mcp to the spawn, with its name" "a,b" \
-  "$(env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$MAP" ORCHESTRATOR_MCP_CATALOGUE="$CAT" \
+  "$(env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODELS_MAP="$WORK/bound-map.json" ORCHESTRATOR_MCP_CATALOGUE="$CAT" \
       bash "$AGENT" rotate --tier light --old-tty /dev/ttys999 --dir "$WORK" --title "Agent: rotated" --mcp b --prompt p 2>&1 | sed -n 's/^mcp=//p')"
 # rotate forwards --account-connectors like any other spawn option: a replaced agent that
 # needed the account's connectors is replaced by one that still has them.
@@ -9441,7 +9458,7 @@ printf 'You are the implementer of row 1 of the dispatch record.\n' > "$CC/brief
 # $1 the closed session's id, then the probe's words.
 costprobe() { printf '{"sessionId":"%s","name":"Work: cost probe"}\n' "$1" > "$CC/cfg/sessions/4242.json"; shift
   printf '{"id":1,"state":"open","rounds":0}\n' > "$CC/briefs/dispatch-record.jsonl"; : > "$CT_TABLE"
-  CLAUDE_CONFIG_DIR="$CC/cfg" ORCHESTRATOR_STATE_DIR="$CC/state" ORCHESTRATOR_PROJECTS_DIR="$ROOT/tests/fixtures/routing/projects" \
+  CLAUDE_CONFIG_DIR="$CC/cfg" ORCHESTRATOR_STATE_DIR="$CC/state" ORCHESTRATOR_MODELS_MAP="$WORK/bound-map.json" ORCHESTRATOR_PROJECTS_DIR="$ROOT/tests/fixtures/routing/projects" \
     ORCHESTRATOR_HOST_ENV="${HOSTENV-[\"ORCHESTRATOR_BRIEF=$CC/briefs/phase.md\"]}" ORCHESTRATOR_MODULE_DIR="$CC/module" ROTATE_DIR="$CC" cprobe "$@"; }
 costrow() { jq -r '[((.cost_usd // 0)*10000|round/10000|tostring), ((.sessions // [])|join(","))]|join("|")' "$CC/briefs/dispatch-record.jsonl"; }
 for mode in close rotate; do
@@ -10001,7 +10018,7 @@ sprobe() { local scenario="$1" state="$WORK/spawnstate-$1" ps="$2" tty="$3"; shi
   printf '{"tab_id":"2","tty":"/dev/ttys802","owner":"S-OWN"}\n' > "$state/chains/ttys801.jsonl"
   printf '{"tab_id":"7","tty":"/dev/ttys807","owner":"S-STRANGER"}\n' > "$state/chains/ttys999.jsonl"
   CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID-s-suite}" ORCHESTRATOR_BACKEND="${BACKEND:-api}" ORCHESTRATOR_STATE_DIR="$state" ORCHESTRATOR_SELF_TTY="$tty" \
-    ORCHESTRATOR_PS_TABLE="$PSPAWN/$ps" "$py" "$WORK/spawn_probe.py" "$ROOT/skills/iterm-agents/scripts" \
+    ORCHESTRATOR_MODELS_MAP="$WORK/bound-map.json" ORCHESTRATOR_PS_TABLE="$PSPAWN/$ps" "$py" "$WORK/spawn_probe.py" "$ROOT/skills/iterm-agents/scripts" \
     "$scenario" "$WORK" $(needs_tier "$@") "$@" 2>&1; }
 sfield() { printf '%s\n' "$1" | sed -n "s/^$2[=:]//p"; }
 res=$(sprobe never none /dev/ttys801 --title "Agent: x")
@@ -15935,6 +15952,7 @@ QRDRY=$(bash "$ROOT/tests/question-relay-proof.sh" --dry 2>&1); QRCODE=$?
 check "the question relay proof's dry run judges each of its fixtures as expected" "passed (dry)|0" \
   "$(printf '%s\n' "$QRDRY" | tail -1)|$QRCODE"
 
+SUITE_BOUND_MAP=$ORCHESTRATOR_MODELS_MAP; unset ORCHESTRATOR_MODELS_MAP
 echo "== routing: cost =="
 
 ROUTING="$ROOT/skills/model-routing/scripts/routing.py"
@@ -16186,6 +16204,7 @@ check "a shipped rung on an unbound tier is skipped: the effort notch stands" "e
 check "a rung with no equivalence, or a null one, is read by the floor rule" "True|True|False|False|False" \
   "$("$py" -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); e={"floor":0.9}; f=lambda r: m.failed_rung(r, e); print("|".join(str(x) for x in (f({"n":8,"pass_rate":0.5}), f({"n":8,"pass_rate":0.5,"covered":None,"equivalent":None}), f({"n":8,"pass_rate":1.0}), f({"n":8,"pass_rate":1.0,"covered":None,"equivalent":None}), f({"n":2,"pass_rate":0.5,"equivalent":None}))))' "$ROUTING")"
 
+export ORCHESTRATOR_MODELS_MAP=$SUITE_BOUND_MAP
 echo "== routing: the skill =="
 
 MR="$ROOT/skills/model-routing/SKILL.md"
@@ -16622,7 +16641,7 @@ mkdir -p "$WORK/e2e-wrap/real" "$WORK/e2e-wrap/dir" "$WORK/e2e-wrap/state"
 printf '#!/bin/sh\nenv | grep -E "^(GH_TOKEN|PR_RECORDS_DIR)=" | sort\n' > "$WORK/e2e-wrap/real/claude"; chmod +x "$WORK/e2e-wrap/real/claude"
 e2e_trial_env "$WORK/e2e-wrap/trial"
 e2e_trial_wrapper "$WORK/e2e-wrap/bin/claude" "$WORK/e2e-wrap/real/claude"
-e2e_launch=$(ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$WORK/e2e-wrap/state" ORCHESTRATOR_HOST_CLI="$WORK/e2e-wrap/bin/claude" \
+e2e_launch=$(ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$WORK/e2e-wrap/state" ORCHESTRATOR_MODELS_MAP="$WORK/bound-map.json" ORCHESTRATOR_HOST_CLI="$WORK/e2e-wrap/bin/claude" \
   bash "$ROOT/skills/iterm-agents/scripts/iterm-agent.sh" spawn --dir "$WORK/e2e-wrap/dir" --tier light --title "Agent: e2e" --prompt p --trust 2>&1 | sed -n 's/^launch=//p')
 check "the host a spawn launches runs the trial wrapper" "1" "$(printf '%s' "$e2e_launch" | grep -c "exec $WORK/e2e-wrap/bin/claude ")"
 check "the host's own environment holds the trial's token and records, whatever the spawn's shell left it" \

@@ -127,8 +127,8 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # worker's effort is the orchestrator's to name), and so is a worker given neither
     # --tier nor --model.
     # --tier resolves through the operator's map (<state dir>/models.json, or
-    # ORCHESTRATOR_TIER_DEEP/_STANDARD/_LIGHT). An unbound tier types no model argument: the
-    # host chooses the model. `resolve-tier <tier>` prints the binding: `<model>` or
+    # ORCHESTRATOR_TIER_DEEP/_STANDARD/_LIGHT). An unbound tier is refused, naming the map,
+    # the tier and the form to write; --model with --effort is the explicit way. `resolve-tier <tier>` prints the binding: `<model>` or
     # `<model>/<effort>`; a tier may be bound to {"model": "<alias>", "effort": "<level>"}.
     # The effort typed with a tier: --effort, else the map's, else the plugin's shipped one
     # (standard high, light medium, deep medium), never the calling orchestrator's own.

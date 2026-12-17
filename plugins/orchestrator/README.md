@@ -125,15 +125,15 @@ a data root placed elsewhere.
 - `node` 22.18 or later: the scripts' launchers run their TypeScript directly
 - `python3` for the tab tooling's environment
 - for `model-routing`: bind `deep`, `standard` and `light` in
-  `~/.claude/claude-orchestrator/models.json` (the installer creates it empty) to the
+  `~/.claude/claude-orchestrator/models.json` (the installer creates it empty, to be bound before any worker) to the
   host's family aliases, which it resolves to each family's latest model — never to a
   versioned identifier, which goes stale silently (the launcher warns when it finds one).
   The map is the last fallback, not the default: `routing.py pick` reads, class by class,
   the project's table, its profile's, the global one, the shipped defaults, and
   only then the tier table, through the map. Every class no table names is decided by
   the map, so a fresh install routes everything through the map.
-  With a tier unbound, the orchestrator picks the model, writes the choice and its reason in
-  the brief, and tells you at the spawn. You bind the map yourself: a session of the
+  The map must be bound before any worker: a spawn, resume or rotation on an unbound tier is
+  refused, naming the map, the tier and the form to write. You bind the map yourself: a session of the
   orchestration whose Bash line overwrites it is refused unless your last typed prompt names it or a tier.
 - for `iterm-agents`: name in `~/.claude/claude-orchestrator/mcp.json` (the installer
   creates it empty) the servers this machine offers, in the host's own shape, and list
