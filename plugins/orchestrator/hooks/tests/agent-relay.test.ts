@@ -344,6 +344,21 @@ test('a second delivery that reads and names no pull request keeps the head reco
   expect(fx.logged.some(line => line.includes('records no head')), fx.logged.join(' | ')).toBe(true)
 })
 
+// Seen 2026-12-08 (Work: own window, 23:3x) and every day since (Work: proofs-1214, 12-14, four deliveries): a report
+// with no pull request, read and named by none, on a clean pushed tree, recorded no head, so its session was never closed.
+test('a first delivery that reads and names no pull request is recorded at the checkout\'s head, and so closed', async () => {
+  const report = 'The audit is in /r.md.\nstatus: done — report'
+  const fx = fake({ repo: { 'git status --porcelain': '', 'git rev-parse HEAD': SHA, 'git rev-list --count': '0' } })
+  await drive(mounted(), 'turn.complete', fx.dollar, turnEnd(report))
+  expect([(JSON.parse(fx.files.get(WAIT)!) as { delivered_head?: string }).delivered_head, fx.logged.filter(line => line.includes('records no head'))]).toEqual([SHA, []])
+  const facts: DeliveryFacts = { dirty: 0, unpushed: 0, head: SHA, pr: null, claimed: null }
+  expect(deliveredHead(facts)).toBe(SHA)
+  // Nothing said of the tree, of its commits or of its head is held to nothing; a pull request named and unread is not a report.
+  for (const unread of [{ dirty: 1 }, { unpushed: 2 }, { head: null }, { claimed: { pr: 12, head: 'abcdef0' } }]) expect(deliveredHead({ ...facts, ...unread })).toBe(null)
+  // A head recorded before stays only while the checkout stands on it.
+  expect([deliveredHead(facts, OTHER), deliveredHead(facts, SHA)]).toEqual([null, SHA])
+})
+
 // Seen 2026-11-15 (review 395, row 259's delivery): the facts were read in the directory the
 // module runs in (the host's configuration directory, head fbece9e, 1 dirty path), never the agent's checkout, and said
 // FALSE CLAIM of two clean deliveries.
