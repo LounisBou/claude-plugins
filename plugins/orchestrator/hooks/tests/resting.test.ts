@@ -63,6 +63,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
   const broken = { path: '', submit: false }
   const prompts: string[] = []
   const closes: string[][] = []
+  const closeEnvs: (Record<string, string> | undefined)[] = []
   const pushes: string[] = []
   const logs: string[] = []
   const runs: string[][] = []
@@ -86,7 +87,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
         .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false, mtimeMs: written.get(`${dir}/${p.slice(dir.length + 1)}`) ?? LONG_AGO })),
     },
     process: {
-      run: async (argv: readonly string[]) => {
+      run: async (argv: readonly string[], opts?: { env?: Record<string, string> }) => {
         const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' })
         const log = logLineOf(argv)
         if (log !== null) { logs.push(log); return ok() }
@@ -96,7 +97,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
         if (argv[0] === 'ps' && argv[1] === '-A') return ok(SESSIONS_HELD.map(one => `${one.pid} S+ ${one.tty}`).join('\n'))
         if (argv[0] === 'git') return ok(argv[1] === 'rev-list' ? checkout.ahead : checkout.status)
         if (argv[0] === 'bash' && argv[2] === 'close' && checkout.closeFails) return { exitCode: 1, stdout: '', stderr: 'ERROR: close: refused' }
-        if (argv[0] === 'bash' && argv[2] === 'close') closes.push([...argv])
+        if (argv[0] === 'bash' && argv[2] === 'close') { closes.push([...argv]); closeEnvs.push(opts?.env) }
         if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
         if (argv[0] === 'rm') for (const p of argv.slice(2)) files.delete(p)
         return ok()
@@ -104,7 +105,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     },
   })
   const closed = () => closes.map(argv => argv[4])
-  return { dollar, files, prompts, closes, closed, pushes, dropped, broken, written, logs, runs, checkout }
+  return { dollar, files, prompts, closes, closeEnvs, closed, pushes, dropped, broken, written, logs, runs, checkout }
 }
 
 test('a launched session not working is closed once done, else told once to its orchestrator or the operator with the close command', async () => {
@@ -507,6 +508,28 @@ test('a review session whose own verdict is recorded is closed once a turn after
   await deliveredPass(dollar, NOW)
   expect(closed()).toEqual(['/dev/ttys002'])
   expect(JSON.parse(files.get(MARK)!).head).toBe(HEAD)
+})
+
+// Review: contrôle 2104 and geo-git-flow#158 r2, 2026-12-16: closed here on its own verdict, its pin was deleted by the
+// close and the orchestrator's next record named a directory that was gone.
+test('a review session closed on its own verdict leaves its pin', async () => {
+  const { dollar, files, closed, closeEnvs } = world()
+  chainOf(files, 'ttys002')
+  files.set('/briefs/review.md', '# app — review: x\nYou are the REVIEW worker for this round.\n4. The delivery: pull request 7 (x), branch `b`, head `aaaaaaa`, base main\n')
+  deliveredBy(files, 's-mine', { delivered_head: HEAD, relayed: 'delivery', relayed_at: '2026-12-02T10:59:30.000Z', unanswered: '2026-12-02T10:59:30.000Z' })
+  files.set(`${DATA}/prompts/launch-Work--mine-1.sh`, 'export ORCHESTRATOR_BRIEF=/briefs/review.md\n')
+  const row = `${DATA}/store/sessions/s-mine`
+  files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, repo: 'Acme/App' }))
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone', startedAt: NOW - 600_000 }))
+  const records = `${HOME}/.claude/pr-records`
+  files.set(`${records}/acme/app/${HEAD}/review.20261202T105900Z.orchestrator.json`,
+    JSON.stringify({ v: 1, repo: 'acme/app', pr: 7, head: HEAD, kind: 'review', result: 'fail', producer: 'orchestrator', detail: '2 important', session: 's-mine', at: '2026-12-02T10:59:00Z' }))
+  const list = dollar.fs.list
+  const dir = (name: string) => [{ name, kind: 'dir' as const, size: 0, isLink: false, mtimeMs: NOW }]
+  dollar.fs.list = async (path: string) => (path === records ? dir('acme') : path === `${records}/acme/app` ? dir(HEAD) : list(path))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(closeEnvs.map(env => env?.['ORCHESTRATOR_LEAVE_PIN'])).toEqual(['1'])
 })
 
 // Review: 1048 r1 and Review: geo-git-flow#98, 2026-12-04: each delivered findings, no fail was recorded at the head it
