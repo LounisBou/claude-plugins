@@ -28,16 +28,17 @@ export function rowOfBrief(text: string | undefined): string | undefined {
   return found?.[1]
 }
 
-/** The newest launch script the launcher wrote for an agent's title (`launch-<title>-<ms>.sh`) among `files`. */
-export function newestLaunch(files: readonly string[], name: string): string | undefined {
+/** The launch scripts the launcher wrote for an agent's title (`launch-<title>-<ms>.sh`) among `files`, the newest first. */
+export function launchesOf(files: readonly string[], name: string): string[] {
   const safe = `launch-${name.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 40)}-`
-  let newest: { ms: number; file: string } | undefined
-  for (const file of files) {
+  return files.flatMap(file => {
     const ms = file.startsWith(safe) && file.endsWith('.sh') ? Number(file.slice(safe.length, -3)) : NaN
-    if (Number.isInteger(ms) && (newest === undefined || ms > newest.ms)) newest = { ms, file }
-  }
-  return newest?.file
+    return Number.isInteger(ms) ? [{ ms, file }] : []
+  }).sort((a, b) => b.ms - a.ms).map(one => one.file)
 }
+
+/** The newest launch script the launcher wrote for an agent's title among `files`. */
+export const newestLaunch = (files: readonly string[], name: string): string | undefined => launchesOf(files, name)[0]
 
 /** The brief a launch script names: its `export ORCHESTRATOR_BRIEF=…`; undefined when it names none. */
 export function briefOfLaunch(script: string): string | undefined {
