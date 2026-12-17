@@ -112,7 +112,11 @@ describe('a spawn prepared from its line', () => {
     // A closed agent's resume may name its plan, and its tier is not bound: the transcript's pair is its own.
     assert.equal(await refusal(['--title', 'Agent: a', '--prompt', 'p', '--resume', 'abc-123', '--plan', '2']), 'prepared')
     assert.match(await refusal(['--title', 'Agent: a', '--prompt', 'p', '--plan', '2']), /--plan routes an orchestrator at its birth/)
-    assert.equal(await refusal(['--title', 'Agent: a', '--tier', 'deepest', '--prompt', 'p', '--resume', 'abc-123']), 'prepared')
+    // ...but a tier it names is read all the same: an unbound or unknown one is refused, a resume's included.
+    assert.match(await refusal(['--title', 'Agent: a', '--tier', 'deepest', '--prompt', 'p', '--resume', 'abc-123']), /unknown tier: deepest/)
+    assert.match(await refusal(['--title', 'Agent: a', '--tier', 'deep', '--prompt', 'p', '--resume', 'abc-123']), /tier deep is not bound .* in the tier map \/h\/\.claude\/claude-orchestrator\/models\.json/)
+    assert.match(await refusal(['--prompt', 'p', '--tier', 'deep']), /tier deep is not bound/)
+    assert.equal(await refusal(['--prompt', 'p', '--model', 'm', '--effort', 'low']), 'prepared')
     // An auditor resumed at its orchestrator's wake: its session's own pair, its name as it was.
     const woken = ['--auditor', '--of', '/dev/ttys5', '--prompt', 'p', '--resume', 'abc-123']
     assert.equal(await refusal([...woken, '--title', 'Audit: a']), 'prepared')

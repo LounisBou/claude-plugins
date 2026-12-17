@@ -230,8 +230,9 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   if (inherit && (tier || model)) refuse('spawn: --inherit-model is exclusive with --tier and --model')
   if (inherit && effort) refuse("spawn: --inherit-model reads the caller's effort with its model; drop --effort")
   if (effort && !(EFFORTS as readonly string[]).includes(effort)) refuse(`spawn: unknown effort: ${effort} (expected ${EFFORT_LIST})`)
-  // The tier's binding, said once, read after every refusal of the line.
-  const bound = tier && !(resume && !wake) ? resolveTierPair(tier, modelsMapOf(deps.env, deps.home), deps) : null
+  // The tier's binding, said once, read after every refusal of the line. An unbound tier refuses the
+  // spawn, a resume's included: no tier is ever left to the host's default model.
+  const bound = tier ? resolveTierPair(tier, modelsMapOf(deps.env, deps.home), deps) : null
   o['tier_bound'] = bound === null ? null : [bound.model, bound.effort]
   o['brief_prompt'] = briefPrompt
   o['lint_verdict'] = lintVerdict

@@ -24,11 +24,22 @@ describe('a tier\'s binding', () => {
     assert.equal(resolveTier('standard', '/m.json', deps(map)), 'b/low')
     assert.equal(resolveTier('light', '/m.json', deps(map)), 'c')
     assert.equal(resolveTier('deep', '/m.json', deps(map, { ORCHESTRATOR_TIER_DEEP: 'z' })), 'z')
-    assert.deepEqual(resolveTierPair('deep', '/m.json', deps(null)), { model: '', effort: '' })
-    assert.equal(resolveTier('deep', '/m.json', deps('{"deep":""}')), '')
     assert.equal(resolveTier('deep', '/m.json', deps('{"deep":5}')), '5')
     assert.equal(resolveTier('deep', '/m.json', deps('{"deep":true}')), 'True')
     assert.equal(resolveTier('deep', '/m.json', deps('{"deep":["x"]}')), '["x"]')
+  })
+
+  it('refuses a tier left unbound, naming the map, the tier and the form to write; only a caller that asks gets an empty pair', () => {
+    for (const d of [deps(null), deps('{}'), deps('{"deep":""}'), deps('{"deep":"  "}'), deps('{"deep":"/high"}'), deps('{"deep":null}')]) {
+      const said = refusal('deep', d)
+      assert.match(said, /tier deep is not bound/)
+      assert.match(said, /tier map \/m\.json/)
+      assert.match(said, /"deep": "<model>\/<effort>"/)
+    }
+    assert.match(refusal('light', deps('{"deep":"a"}')), /tier light is not bound/)
+    assert.equal(resolveTier('deep', '/m.json', deps(null, { ORCHESTRATOR_TIER_DEEP: 'z/low' })), 'z/low')
+    assert.deepEqual(resolveTierPair('deep', '/m.json', deps(null), 'empty'), { model: '', effort: '' })
+    assert.deepEqual(resolveTierPair('deep', '/m.json', deps('{"deep":""}'), 'empty'), { model: '', effort: '' })
   })
 
   it('refuses an unknown tier, a map that does not read, an object without a model, an unknown effort', () => {

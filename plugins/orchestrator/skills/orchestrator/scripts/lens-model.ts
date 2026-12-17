@@ -30,7 +30,7 @@ export function modelOf(tier: Tier, env: Readonly<Record<string, string | undefi
       return null
     }
   }
-  return resolveTierPair(tier, modelsMapOf(env, homedir()), { env, read, warn: () => {} }).model || UNBOUND
+  return resolveTierPair(tier, modelsMapOf(env, homedir()), { env, read, warn: () => {} }, 'empty').model || UNBOUND
 }
 
 /** A path whose change is a security boundary, a guard, a consent, data or a migration. */

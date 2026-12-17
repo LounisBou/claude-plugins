@@ -36,8 +36,8 @@ under the state directory with the module the app's API needs (macOS only).
 Report its output, then tell the user two things: to restart their session for
 the module to take effect, and to bind `deep`, `standard` and `light` in
 `models.json` to the host's family aliases (the unversioned names, never a
-versioned identifier, which goes stale). An unbound tier is not an error: the
-orchestrator picks the model for its work, writes the choice in the brief and tells the operator in one line at the spawn.
+versioned identifier, which goes stale). The map must be bound before any worker: a
+spawn on an unbound tier is refused, naming the map, the tier and the form to write.
 
 If the environment step failed, say so: the tab tooling refuses to run and prints how to
 build it; the other skills are unaffected.

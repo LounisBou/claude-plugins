@@ -106,7 +106,7 @@ test('a fresh install: every line it prints, and what it leaves', () => {
     '', 'State directory', `  measure directory ready: ${state}/measure`, '  no ctx/ to remove',
     '  measure files pruned (past 90 days, no live session): 0',
     `  tier map created: ${state}/models.json`,
-    '  bind deep, standard and light there to the identifiers this host accepts;', '  an unbound tier leaves the choice to the host.',
+    '  bind deep, standard and light there to the identifiers this host accepts;', '  the map must be bound before any worker: an unbound tier refuses every spawn.',
     `  server catalogue created: ${state}/mcp.json`,
     "  name there the servers this machine offers, in the host's own shape, and list the",
     '  elementary ones in default; an agent gets that set, plus what its spawn line adds.',

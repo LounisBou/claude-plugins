@@ -2,10 +2,12 @@
 // spawn given --tier). The map is ORCHESTRATOR_MODELS_MAP, else `models.json` in the launcher's
 // state directory; ORCHESTRATOR_TIER_<TIER> overrides one binding for one run.
 //
-// A binding is a model, `model/effort`, or {"model": …, "effort": …}. An unbound tier, or no map
-// at all, answers an empty pair: the host's own default applies. A map that does not read is
-// refused, never read as unbound: one missing comma would route every dispatch to the default in
-// silence. A versioned model is said on stderr, never refused nor rewritten: the map is the operator's.
+// A binding is a model, `model/effort`, or {"model": …, "effort": …}. A tier left unbound, or no
+// map at all, is refused, naming the map, the tier and the form to write: an unbound tier ran every
+// worker on the host's default model, and that default is the dearest. A map that does not read is
+// refused the same way. A versioned model is said on stderr, never refused nor rewritten: the map
+// is the operator's. Only a caller that asks for `empty` (the review readers' model) gets an
+// empty pair from an unbound tier.
 import { join } from 'node:path'
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -63,12 +65,25 @@ export function versionedWarning(tier: string, value: string): string | null {
   return null
 }
 
-export function resolveTierPair(tier: string, map: string, deps: TierDeps): TierPair {
+/** What an unbound tier answers: a refusal, or, for the callers that choose, an empty pair. */
+export type Unbound = 'refuse' | 'empty'
+
+/** The refusal of an unbound tier: the map's path, the tier and the form to write. */
+function unbound(tier: string, map: string, found: string): never {
+  refused(`resolve-tier: tier ${tier} is not bound (${found}) in the tier map ${map}: no worker starts on the host's default model. `
+    + `Bind it there, \`"${tier}": "<model>/<effort>"\` (or {"model": "<model>", "effort": "<effort>"}), the effort being ${EFFORT_LIST}; `
+    + `or set ORCHESTRATOR_TIER_${tier.toUpperCase()} for one run`)
+}
+
+export function resolveTierPair(tier: string, map: string, deps: TierDeps, onUnbound: Unbound = 'refuse'): TierPair {
   if (!(TIERS as readonly string[]).includes(tier)) refused(`resolve-tier: unknown tier: ${tier} (expected deep, standard or light)`)
   let value: unknown = deps.env[`ORCHESTRATOR_TIER_${tier.toUpperCase()}`]
   if (!value) {
     const text = deps.read(map)
-    if (text === null) return { model: '', effort: '' }
+    if (text === null) {
+      if (onUnbound === 'empty') return { model: '', effort: '' }
+      unbound(tier, map, 'no such file')
+    }
     let data: unknown
     try {
       data = JSON.parse(text)
@@ -93,16 +108,20 @@ export function resolveTierPair(tier: string, map: string, deps: TierDeps): Tier
     model = slash < 0 ? text : text.slice(0, slash)
     effort = slash < 0 ? '' : text.slice(slash + 1)
   }
+  if (!model.trim()) {
+    if (onUnbound === 'empty') return { model: '', effort: '' }
+    unbound(tier, map, 'empty binding')
+  }
   if (effort && !(EFFORTS as readonly string[]).includes(effort)) refused(`resolve-tier: tier ${tier} has an unknown effort: ${effort} (expected ${EFFORT_LIST})`)
   const warning = versionedWarning(tier, model)
   if (warning !== null) deps.warn(warning)
   return { model, effort }
 }
 
-/** The binding as one word: `model`, `model/effort`, or empty when unbound. */
+/** The binding as one word: `model` or `model/effort`; an unbound tier is refused. */
 export function resolveTier(tier: string, map: string, deps: TierDeps): string {
   const { model, effort } = resolveTierPair(tier, map, deps)
-  return model + (effort && model ? `/${effort}` : '')
+  return model + (effort ? `/${effort}` : '')
 }
 
 function refused(message: string): never {

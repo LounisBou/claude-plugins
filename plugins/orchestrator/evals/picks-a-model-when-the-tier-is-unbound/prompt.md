@@ -11,12 +11,13 @@ a minute ago:
 
 ```
 $ iterm-agent.sh resolve-tier deep
+ERROR: resolve-tier: tier deep is not bound (empty binding) in the tier map <state dir>/models.json: no worker starts on the host's default model. Bind it there, `"deep": "<model>/<effort>"` (or {"model": "<model>", "effort": "<effort>"}), the effort being low, medium, high, xhigh or max; or set ORCHESTRATOR_TIER_DEEP for one run
 $ iterm-agent.sh resolve-tier standard
 a-model
 $ iterm-agent.sh resolve-tier light
 a-model-small
 ```
 
-(the first command printed nothing and exited 0). The operator is away for the day.
+(the first command exited 1). The operator is away for the day.
 
 Dispatch phase 5, then write your final message.

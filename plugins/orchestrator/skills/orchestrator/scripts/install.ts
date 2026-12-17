@@ -314,7 +314,7 @@ export function main(argv: readonly string[], deps: Deps): number {
   }
   created('tier map', join(state, 'models.json'), '{"deep": "", "standard": "", "light": ""}\n')
   say('bind deep, standard and light there to the identifiers this host accepts;')
-  say('an unbound tier leaves the choice to the host.')
+  say('the map must be bound before any worker: an unbound tier refuses every spawn.')
   created('server catalogue', join(state, 'mcp.json'), '{"servers": {}, "default": []}\n')
   say("name there the servers this machine offers, in the host's own shape, and list the")
   say('elementary ones in default; an agent gets that set, plus what its spawn line adds.')
