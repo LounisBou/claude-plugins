@@ -3656,6 +3656,22 @@ test('an answer to a question asked with ask held by name, whose send failed, is
   expect([read.sender.session, read.delivery.state]).toEqual(['s-two', 'delivered'])
 })
 
+// A session that ran under the former name « Orch : x » left its question under that spelling: the session of the
+// house shape « Orch: x » that takes it over is the one it is answered to.
+test('an answer to a question whose asker was named in the former shape « Orch : x » is sent to the session that runs under « Orch: x »', async () => {
+  const at = '2026-12-02T20:36:29.648Z'
+  const held = askedObject('', 'Orch : belt-2', '2026-11-04T17:10:00.000Z', {
+    id: 'q-held-2', movedFrom: 's-old', seq: 4, status: 'answered', answer: { text: 'A', by: 'coordinator', at, settler: 'Coord: main' },
+    delivery: { state: 'failed', at, attempts: 1, reason: "No agent named 'Orch : belt-2' is reachable." },
+  })
+  const { fx, sent, render, stored } = await askingPane([held as unknown as RoundEntry])
+  fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ pid: 777, sessionId: 's-three', name: 'Orch: belt-2' }))
+  await render()
+  expect(sent).toEqual([{ to: { sessionId: 's-three' }, text: `[module] The operator answered your question q-held-2 « merge order » (blocks: acme/app#1) through Coord: main at ${at} — A` }])
+  const read = stored('q-held-2') as unknown as { sender: { session: string }; delivery: { state: string } }
+  expect([read.sender.session, read.delivery.state]).toEqual(['s-three', 'delivered'])
+})
+
 test('a question asked with ask moved to a successor by its name alone is withdrawn once no session of that name runs', async () => {
   const moved = askedObject('', 'Orch: belt-2', '2026-11-04T17:10:00.000Z', { id: 'q-moved-1', movedFrom: 's-old', seq: 2 })
   const fx = fakeDollar({ launchName: 'Coord: main' })

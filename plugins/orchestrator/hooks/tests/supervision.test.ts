@@ -625,6 +625,19 @@ test('a row removed for idleness alone keeps its learnt successor, and its later
   expect([after?.status, after?.session, after?.from, after?.movedFrom]).toEqual(['open', 'next', 'Orch: next', 'idle'])
 })
 
+// A session that ran under the former name « Orch : x » and was asked to pause ends with no successor learnt: its open
+// questions are carried by its name, which is written the house shape « Orch: x » (the one its successor runs under).
+test('a session ended under the former name « Orch : x », asked to pause, moves its open entries by the name « Orch: x »', async () => {
+  const chains = mounted(register)
+  const { dollar, files } = fakeDollar({ alive: ['501'] })
+  await writeSession(dollar, 'killed', { role: 'orchestrator', name: 'Orch : x', pid: '502' })
+  files.set(`${STATE}/store/paused/killed`, JSON.stringify({ at: new Date().toISOString() }) + '\n')
+  const id = openEntry(files, 'killed', 'operator')
+  await drive(chains, 'session.end', dollar, { sessionId: 'killed' })
+  const after = parseRoundEntry(files.get(`${ROUND}/${id}.json`)!)
+  expect([after?.status, after?.session, after?.from, after?.movedFrom]).toEqual(['open', '', 'Orch: x', 'killed'])
+})
+
 test('an entry moved to a successor between the read and the withdraw is not overwritten', async () => {
   const { dollar, files } = fakeDollar({ alive: ['501'] })
   await writeSession(dollar, 'killed', { role: 'orchestrator', name: 'Orch: killed', pid: '502' })
