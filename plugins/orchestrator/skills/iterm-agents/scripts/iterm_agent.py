@@ -5887,6 +5887,8 @@ def cmd_home(args):
         print("home: the plan of process %s cannot be read: the resume runs on this caller's"
               % pid, file=sys.stderr)
     use_config(os.environ.get("CLAUDE_CONFIG_DIR", "") if config is None else config)
+    # A coordinator's bar is read on the plan it runs on, now in force, not on its runner's.
+    resume = with_coord_bar(resume, args.name, cwd)
     resume_line = " ".join(shlex.quote(w) for w in [cli] + resume)
     # The old tab is released by a watcher of the launcher, started beside the resume and
     # closing it only once the resumed host is proved running on this pane: a resume that
@@ -6392,6 +6394,28 @@ def status_line_of(dir_):
         if isinstance(value, dict):
             line = value
     return line
+
+
+def with_coord_bar(words, name, dir_):
+    """The resume `words` of a coordinator carry its 2 s bar, as its launch does, whether or not
+    the session it resumes was launched with it: the bar goes into the `--settings` JSON they
+    replay, or into a new one before `--resume`. A settings file is replayed as it is."""
+    line = status_line_of(dir_) if title_role(name) == COORD else None
+    if not line:
+        return words
+    bar = dict(line, refreshInterval=COORD_BAR_SECONDS)
+    words = list(words)
+    if "--settings" in words[:-1]:
+        at = words.index("--settings") + 1
+        try:
+            settings = json.loads(words[at])
+        except ValueError:
+            return words
+        if isinstance(settings, dict):
+            words[at] = json.dumps(dict(settings, statusLine=bar), separators=(",", ":"))
+        return words
+    at = words.index("--resume")
+    return words[:at] + ["--settings", json.dumps({"statusLine": bar}, separators=(",", ":"))] + words[at:]
 
 
 def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_file="",
