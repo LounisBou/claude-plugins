@@ -3137,7 +3137,7 @@ async function noteRun($: Mod, line: string, started: number, result: unknown, e
     const trimmed = command.trim()
     const rest = trimmed.slice(LEADING_ASSIGNMENTS.exec(trimmed)?.[0].length ?? 0)
     const first = rest.split(/\s+/)[0] ?? ''
-    const plain = /^[A-Za-z0-9_./~+-]+$/.test(first) && !SHELL_WORDS.has(first)
+    const plain = /^[A-Za-z0-9_./~+@-]+$/.test(first) && !SHELL_WORDS.has(first)
     const alone = plain && !command.includes('\\') && !/['"|;&\n]/.test(bare)
     observedRuns.push({ line: typed, preamble, command: command.trim(), cwd: cwd.replace(/\/+$/, ''), ok: !failed(result), ended, at: started, alone })
     if (observedRuns.length > OBSERVED_RUNS_MAX) observedRuns.splice(0, observedRuns.length - OBSERVED_RUNS_MAX)
