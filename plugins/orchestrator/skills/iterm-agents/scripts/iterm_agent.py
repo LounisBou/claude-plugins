@@ -7230,7 +7230,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     succeeds = bool(args.successor and title.startswith(ORCH_ROLE + " "))
     if succeeds:
         refuse_held_spawn(title)
-    if args.successor and not args.dir:
+    if (args.successor or args.coordinator_successor) and not args.dir:
         # The successor starts where its caller was launched, which the host already runs in,
         # never where the caller's shell has `cd`'d since. Read before a plan is routed.
         session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")

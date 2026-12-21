@@ -2135,6 +2135,13 @@ test('a refused launch survives a reload of the module, is read from any script,
     await run(held, bare.dollar, retry, { result: { stdout: '/dev/ttys021' } })
     expect((await endTurn(held, bare.dollar, working)).block).toBe(left)
   }
+  // So does the coordinator's.
+  const coordination = 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --coordinator-successor --title "Coord: all" --prompt p'
+  const coord = fakeDollar({ launchName: 'Coord: all' })
+  const { handlers: coordinating } = mounted()
+  await run(coordinating, coord.dollar, coordination, refused)
+  await run(coordinating, coord.dollar, coordination, { result: { stdout: '/dev/ttys021' } })
+  expect((await endTurn(coordinating, coord.dollar, working)).block).toBeUndefined()
 })
 
 // Seen 2026-12-15: an orchestrator ended its turn with « Voulez-vous autoriser ce réveil unique ? » in prose; the gate let it

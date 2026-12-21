@@ -35,6 +35,7 @@ describe('a spawn prepared from its line', () => {
   it('lets a successor name no directory, which every other spawn owes', async () => {
     const bare = (...words: string[]) => prepareSpawn(parseLauncherArgs('spawn', [...words, '--prompt', 'p']).options, deps())
     await bare('--successor')
+    await bare('--coordinator-successor', '--title', 'Coord: a')
     await assert.rejects(bare('--title', 'Work: a', '--model', 'm', '--effort', 'low'), /--dir is required/)
   })
 

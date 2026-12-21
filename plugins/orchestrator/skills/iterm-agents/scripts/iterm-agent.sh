@@ -11,7 +11,7 @@
 #                        [--left-of <tty> | --right-of <tty> | --right-of self | --successor] [--no-verify]
 #                        [--gate-tokens <positive integer>] [--compact-window <positive integer>] [--resident]
 #                        [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
-#     --successor owes no --dir: it takes the directory its caller's session was launched in.
+#     --successor and --coordinator-successor owe no --dir: they take the directory the caller's session was launched in.
 #     Every launch carries its model and its effort: an agent's are its orchestrator's (a tier,
 #     whose effort is the map's, else the plugin's shipped one, else for deep the caller's own;
 #     or --model with --effort), and an agent given neither --tier nor --model is refused. A
@@ -46,7 +46,7 @@
 #     an auditor: immediately left of the orchestrator it audits (the caller, else the one --of
 #     names; a coordinator names it), its model and effort (the pair given, else the caller's),
 #     remote control on, no chain; `move` places an auditor its own launcher made without --force
-#   iterm-agent.sh spawn --dir <path> --coordinator-successor --title "Coord: <subject>" [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
+#   iterm-agent.sh spawn [--dir <path>] --coordinator-successor --title "Coord: <subject>" [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
 #     the coordinator's own successor: first place of the caller's window, its model and effort,
 #     remote control on, no chain
 #   iterm-agent.sh spawn --dir <path> --wake --title "Orch: <subject>" [--model <id> --effort <level>] [--resume <session id>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
