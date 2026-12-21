@@ -64,7 +64,7 @@ import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
 import { isDeckUsage, parseDeck } from '../core/deck.ts'
 import { ciGatePath, ROUND_DIR } from '../core/orchestration.ts'
-import { currentRole, orchForm } from '../core/names.ts'
+import { currentRole, currentSessionName, orchForm } from '../core/names.ts'
 import { planOfConfig } from '../core/quota.ts'
 import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
@@ -2226,7 +2226,7 @@ export async function hostsOf($: Host<'env' | 'fs' | 'process'>, wanted: readonl
   }
   const takes = (entry: RoundEntry, record: RegistryRecord) => entry.session !== ''
     ? record.sessionId === entry.session
-    : record.sessionId === entry.movedFrom ? pausedAt.has(entry.movedFrom) : record.name === entry.from
+    : record.sessionId === entry.movedFrom ? pausedAt.has(entry.movedFrom) : sameName(record.name, entry.from)
   const dir = `${await configDir($)}/sessions`
   const pids = new Map<string, string[]>()
   const listed: { name: string; kind: string }[] | null = await $.fs.list(dir).catch(() => null)
@@ -4174,7 +4174,7 @@ async function registeredSession($: Host<'env' | 'fs'>, name: string, recordText
       if (!file || file.kind !== 'file' || !file.name.endsWith('.json')) continue
       try {
         const record = registryRecord(String(await $.fs.read(`${dir}/${file.name}`)))
-        if (record !== null && record.name === name && record.sessionId !== options.exclude) named.push({ pid: String(record.pid ?? ''), sessionId: record.sessionId })
+        if (record !== null && sameName(record.name, name) && record.sessionId !== options.exclude) named.push({ pid: String(record.pid ?? ''), sessionId: record.sessionId })
       } catch { /* a record being written, or gone: not this one */ }
     }
   } catch {
@@ -4183,6 +4183,11 @@ async function registeredSession($: Host<'env' | 'fs'>, name: string, recordText
   const chosen = named.length > 1 && pid !== null ? named.filter(record => record.pid === pid) : named
   const [only] = chosen
   return chosen.length === 1 && only ? { sessionId: only.sessionId } : null
+}
+
+// Two session names are one name in the house shape: a session that ran as `Orch : x` is `Orch: x` now.
+function sameName(registered: unknown, name: string): boolean {
+  return typeof registered === 'string' && currentSessionName(registered) === currentSessionName(name)
 }
 
 // A name the host refuses as several sessions' is sent once more to the one the refusal places on
@@ -4235,7 +4240,7 @@ async function heldByName($: Host<'env' | 'fs'>, sessionId: string, name: string
   const pastMove = isRecord(mark) && mark['moved'] === true && !(Date.now() - Date.parse(String(mark['at'])) < PAUSE_HOLD_MS)
   const paused = text !== '' && !pastMove
   if (!paused && (roleOf(name) === 'orchestrator' || !(await registeredSession($, name, '', { exclude: sessionId })))) return null
-  return { name, from: null, session: null, at: new Date().toISOString() }
+  return { name: currentSessionName(name), from: null, session: null, at: new Date().toISOString() }
 }
 
 // The session's open entries rewritten in place for its successor: its session and name become
