@@ -82,7 +82,8 @@ export type Asked = AskFields & {
    * release's, read and kept. Failed, then cleared by the operator in the pane, drawn and written no
    * more. `dropped`: the answer
    * given here that an open push took off a replica after the failure, whose words its close is
-   * compared with.
+   * compared with; or that its owner's close ruled lost (`failed`, already answered in its own tab):
+   * its words, kept to be read, the pane drawing no failure for it.
    */
   delivery?: { state: 'pending' | 'sent' | 'delivered' | 'failed'; at: string; attempts: number; reason?: string; refused?: { to: string; sends: number }; tried?: string[]; again?: true; cleared?: string; dropped?: { text: string; at: string }; seq?: number }
   /** A replica (remote-asked.ts): the owner's machine, and the address its last read came from (`ssh:<machine>`). */

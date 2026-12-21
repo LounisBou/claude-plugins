@@ -33,12 +33,12 @@ async function pathOf($: Host<'env' | 'fs'>, id: string): Promise<string> {
 const REPLICA_ANSWERS: readonly string[] = ['pane', 'coordinator']
 
 /**
- * A replica an earlier release failed as already answered (only it wrote `tried`) whose owner closed
- * with an answer given on a replica, naming no tab: the answer given here, which that release did not
- * keep to compare. The pane draws no line for it.
+ * A failed delivery with the reason `ALREADY_ANSWERED`, which the pane draws no line for: the owner's close
+ * was delivered, the answer given here having lost to its tab's (or, for one an earlier release stored, to
+ * the answer given on a replica): that is no failure, whatever the entry holds.
  */
-export function closedWithOwnAnswer({ delivery, answer }: Asked): boolean {
-  return delivery?.reason === ALREADY_ANSWERED && delivery.tried !== undefined && answer !== null && answer.tab === undefined && REPLICA_ANSWERS.includes(answer.by)
+export function closedWithOwnAnswer({ delivery }: Asked): boolean {
+  return delivery?.reason === ALREADY_ANSWERED
 }
 
 /**
@@ -208,7 +208,10 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       // By session, the owner's acknowledgment says it, but a close the replica cannot send back (its
       // asker's own) leaves no send to be acknowledged: it settles the answer itself.
       const applied = settles && !lost && asked.status !== 'open' && (ssh || !REPLICA_ANSWERS.includes(asked.answer?.by ?? ''))
-      const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
+      // The words given here that lost are kept in the delivery (`dropped`): the owner's close replaces them
+      // on the replica, and the pane draws no failure for a question its owner's tab answered.
+      const lostWords = held?.answer != null ? { text: held.answer.text, at: held.answer.at } : held?.delivery?.dropped
+      const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED, ...(lostWords !== undefined ? { dropped: lostWords } : {}) }
         : applied ? delivered(held!.delivery!) : dropped ? { ...held!.delivery!, dropped } : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked
       const next: Asked = {
