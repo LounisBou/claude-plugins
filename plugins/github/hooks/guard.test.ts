@@ -2050,6 +2050,8 @@ test('an E2E run under a Node env prefix or an nvm preamble is observed as its c
     ['export PATH="$HOME/n/bin:$PATH" && export E2E_PORT=4191 && npm run d', 'export PATH="$HOME/n/bin:$PATH" && export E2E_PORT=4191 && npm run d'],
     ['set -o pipefail; source "$NVM_DIR/nvm.sh" && nvm use >/dev/null 2>&1 && npm run e 2>&1 | tail -8', 'npm run e'],
     ['cd /work && . ~/.nvm/nvm.sh && set -o pipefail && npm run f 2>&1 | tail -8', 'npm run f'],
+    ['cd /work && git rev-parse --short HEAD && npm run m', 'npm run m'],
+    ['git status --short && git rev-parse HEAD && npm run p', 'npm run p'],
   ] as const) {
     await $.tool.call({ tool: 'Bash', command: line })
     const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran })
@@ -2062,6 +2064,8 @@ test('an E2E run under a Node env prefix or an nvm preamble is observed as its c
     ['source ./setup.sh && npm run i', 'npm run i'],
     ['export X=$(cmd) && npm run j', 'npm run j'],
     ['nvm use\ncd /x && npm run k', 'npm run k'],
+    ['git push origin HEAD && npm run l', 'npm run l'],
+    ['git rev-parse $(cmd) && npm run q', 'npm run q'],
   ] as const) {
     await $.tool.call({ tool: 'Bash', command: line })
     const refused = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran })
