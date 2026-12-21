@@ -345,7 +345,7 @@ export async function receiveReply($: Held, id: string, reply: QReply): Promise<
     successor = await selfOf($, own).then(self => bare(self.name ?? '') === bare(done.sender.name), () => false)
     const live = done.sender.session !== '' && sessionKey(done.sender.session) in await readSessions($)
     if (live || !successor) {
-      const sent = await $.session.send({ to: live ? { sessionId: done.sender.session } : done.sender.name, text })
+      const sent = await $.session.send({ to: live ? { sessionId: done.sender.session } : currentSessionName(done.sender.name), text })
       if (sent?.isDelivered) return { consumed: 'orchestrator: a remote reply, applied and sent to its asker' }
       await logLine($, 'question', `the remote answer to ${id} was not delivered to ${done.sender.name}: ${sent?.reason ?? 'no answer'}`)
     }
