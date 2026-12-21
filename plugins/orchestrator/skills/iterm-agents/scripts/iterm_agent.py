@@ -5847,7 +5847,6 @@ def cmd_home(args):
     if not os.path.isdir(cwd):
         die("home: the session's directory '%s' is not there; the session stays where it is"
             % cwd)
-    resume = with_coord_bar(resume, args.name, cwd)
     import shlex
     import shutil
     cli = shutil.which(HOST_CLI) or HOST_CLI
@@ -5888,6 +5887,8 @@ def cmd_home(args):
         print("home: the plan of process %s cannot be read: the resume runs on this caller's"
               % pid, file=sys.stderr)
     use_config(os.environ.get("CLAUDE_CONFIG_DIR", "") if config is None else config)
+    # A coordinator's bar is read on the plan it runs on, now in force, not on its runner's.
+    resume = with_coord_bar(resume, args.name, cwd)
     resume_line = " ".join(shlex.quote(w) for w in [cli] + resume)
     # The old tab is released by a watcher of the launcher, started beside the resume and
     # closing it only once the resumed host is proved running on this pane: a resume that
