@@ -30,7 +30,7 @@ Then, on its `paused-ready` (none in five minutes: read its screen):
    ${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh sleep --name "Orch: <subject>" --brief <its dispatch record> --dir <its directory> --model <model> --effort <effort> [--session <that session>] [--config <its plan's directory>] [--machine <label>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]... [--auditor "<an auditor: line's rest>"]...
    ```
 
-   `--config`: its `CLAUDE_CONFIG_DIR` (`~/.claude-bis` for `plan2`), none for `plan1`. `--machine`: another machine's, its brief and directory not checked here.
+   `--config`: its `CLAUDE_CONFIG_DIR` (`~/.claude-bis` for `plan2`), none for `plan1`. `--machine <label>`: a remote orchestrator's pause (`todo add`, line 8); brief and directory unchecked.
 
 4. Tell the operator in one line: asleep since when, dispatch record, pull requests left open.
 
@@ -52,7 +52,7 @@ you ask the operator for.
 With the record's session the same conversation resumes. An orchestrator of another machine: this line with `--no-tab`, run there by its installed path (`ssh <machine> 'zsh -lc "…"'`): a tab there, a view here.
 `--plan` wakes it on that plan, a fresh conversation when it is not the one it slept on (`auto`: more room, else the sleeper's); `--trust` if that plan never opened its directory.
 Offer him that move when `facts` shows its plan nearly full.
-Its success line is its proof. Then each `auditor` of the record, the last first:
+Then each `auditor` of the record, the last first:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --auditor --of <the tty the wake printed> --title "<its name>" --resume <its session> --dir <its dir> --permission-mode auto --prompt 'Your orchestrator woke: go on, and tell the operator what you still owe him.'

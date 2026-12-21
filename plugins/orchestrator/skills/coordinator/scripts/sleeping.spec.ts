@@ -98,7 +98,7 @@ describe('sleep', () => {
       [['--name', 'Orch: b', '--brief', brief, '--dir', dir, '--model', 'm'], 'sleep: refused: no effort: a pause records the model with its effort, --effort <level> (the paused orchestrator reads both with iterm-agent.sh pair)'],
       [['--name', 'Orch: b', ...base.slice(0, 6), '--effort', 'huge'], 'sleep: refused: unknown effort huge (low, medium, high, xhigh or max)'],
       [['--name', 'Orch: b', ...base, '--session', 'x y'], "sleep: refused: a session id reads letters, digits and hyphens, got 'x y'"],
-      [['--name', 'Orch: b', '--brief', brief], 'sleep: usage: sleep --name "Orch: <subject>" --brief <path> --dir <path> --model <id> --effort <level> [--session <id>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...'],
+      [['--name', 'Orch: b', '--brief', brief], 'sleep: usage: sleep --name "Orch: <subject>" --brief <path> --dir <path> --model <id> --effort <level> [--session <id>] [--config <path>] [--machine <label>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...'],
       [['--name', 'Orch: b', ...base, '--pr', ''], 'sleep: --pr needs a value'],
       [['--name', 'Orch: b', ...base, '--checkout'], 'sleep: --checkout needs a value'],
       [['--name'], 'sleep: --name needs a value'],
