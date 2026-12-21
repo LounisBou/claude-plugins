@@ -2126,6 +2126,15 @@ test('a refused launch survives a reload of the module, is read from any script,
   await run(handlers, kept.dollar, spawn, refused)
   await run(handlers, kept.dollar, spawn.replace('/w/prose', '/w/elsewhere'), { result: { stdout: '/dev/ttys021' } })
   expect((await endTurn(handlers, kept.dollar, working)).block).toBe(refusedLaunchLeft(refusal))
+  // A succession names no --dir: its own retry gone through clears it, a command that only says `spawn` does not.
+  const succession = 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --successor --prompt p'
+  for (const [retry, left] of [[succession, undefined], ['grep -n spawn launcher.ts', refusedLaunchLeft(refusal)]] as const) {
+    const bare = fakeDollar({ launchName: 'Orch: belt' })
+    const { handlers: held } = mounted()
+    await run(held, bare.dollar, succession, refused)
+    await run(held, bare.dollar, retry, { result: { stdout: '/dev/ttys021' } })
+    expect((await endTurn(held, bare.dollar, working)).block).toBe(left)
+  }
 })
 
 // Seen 2026-12-15: an orchestrator ended its turn with « Voulez-vous autoriser ce réveil unique ? » in prose; the gate let it

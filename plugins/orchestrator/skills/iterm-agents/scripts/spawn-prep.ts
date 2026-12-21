@@ -120,7 +120,8 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   const titleFree = yes(o, 'title_free')
   const resident = yes(o, 'resident')
   const noRemote = o['remote_control'] === false
-  if (!dir) refuse('spawn: --dir is required')
+  // A successor given none starts in its caller's launch directory, which the adapter reads.
+  if (!dir && !successor) refuse('spawn: --dir is required')
   if (leftOf && rightOf) refuse('spawn: --left-of and --right-of are mutually exclusive')
   if (resident && (successor || auditor || coordinator)) {
     refuse("spawn: refused: --resident marks a worker of your chain; a successor, an auditor or a coordinator's successor is written into no chain as a worker")
@@ -195,7 +196,7 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   if (title.startsWith('Orch:') && !(successor || open || wake)) {
     refuse("spawn: refused: an orchestrator's tab is opened only as a successor (--successor), an opened orchestrator (--open) or a woken one (--wake)")
   }
-  if (!deps.isDir(dir)) refuse(`spawn: directory not found: ${dir}`)
+  if (dir && !deps.isDir(dir)) refuse(`spawn: directory not found: ${dir}`)
   if (prompt && promptFile) refuse('spawn: --prompt and --prompt-file are exclusive')
   if (successor && brief) {
     refuse("spawn: refused: --successor takes its prompt, not --brief: give succeed's prompt with --prompt, which loads the rulebook and runs the takeover")
