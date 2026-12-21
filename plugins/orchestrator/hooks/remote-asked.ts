@@ -33,15 +33,12 @@ async function pathOf($: Host<'env' | 'fs'>, id: string): Promise<string> {
 const REPLICA_ANSWERS: readonly string[] = ['pane', 'coordinator']
 
 /**
- * A replica failed as already answered that the pane draws no line for, the owner's close having been
- * delivered: one that keeps the words given here (`dropped`), the owner's tab having answered first, which
- * is no failure; or one an earlier release failed (only it wrote `tried`) whose owner closed with an answer
- * given on a replica, naming no tab: the answer given here, which that release did not keep to compare.
+ * A failed delivery with the reason `ALREADY_ANSWERED`, which the pane draws no line for: the owner's close
+ * was delivered, the answer given here having lost to its tab's (or, for one an earlier release stored, to
+ * the answer given on a replica): that is no failure, whatever the entry holds.
  */
-export function closedWithOwnAnswer({ delivery, answer }: Asked): boolean {
-  if (delivery?.reason !== ALREADY_ANSWERED) return false
-  if (delivery.dropped !== undefined) return true
-  return delivery.tried !== undefined && answer !== null && answer.tab === undefined && REPLICA_ANSWERS.includes(answer.by)
+export function closedWithOwnAnswer({ delivery }: Asked): boolean {
+  return delivery?.reason === ALREADY_ANSWERED
 }
 
 /**

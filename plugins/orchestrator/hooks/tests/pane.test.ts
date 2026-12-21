@@ -3310,12 +3310,12 @@ test('a replica of a question asked with ask on another machine is drawn with no
   const drawn = await drawnNow()
   expect(drawn).toContain('Questions for you — 1 pending')
   expect(drawn).toContain('Orch: belt · orchestrator · box-1')
-  // Answered here, on its way to its owner: said being delivered, then not delivered once the owner says it settled it first.
+  // Answered here, on its way to its owner: said being delivered, then no line once the owner says it settled it first: that is no failure.
   const answered = { ...replica, status: 'answered', answer: { text: 'A : acme/app#1 first', by: 'pane', at: '2026-10-30T10:05:00.000Z', settler: 'Coord: main' } }
   fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify({ ...answered, delivery: { state: 'sent', at: '2026-10-30T10:05:00.000Z', attempts: 1 } }) + '\n')
   expect(await drawnNow()).toContain('being delivered: the answer to Orch: belt on far (blocks: acme/app#1) — sent 1 of 3, not acknowledged yet')
   fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify({ ...answered, delivery: { state: 'failed', at: '2026-10-30T10:05:00.000Z', attempts: 1, reason: 'already answered in its own tab' } }) + '\n')
-  expect(await drawnNow()).toContain('not delivered: already answered in its own tab — the answer to Orch: belt on far (blocks: acme/app#1)')
+  expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
   // Withdrawn by its sender afterwards: nobody waits for that answer any more, so no notice stays drawn.
   fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify({ ...replica, status: 'withdrawn', answer: { text: 'merged it myself', by: 'sender', at: '2026-10-30T10:06:00.000Z', settler: 'Orch: belt' }, delivery: { state: 'failed', at: '2026-10-30T10:05:00.000Z', attempts: 1, reason: 'already answered in its own tab' } }) + '\n')
   expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
@@ -3348,16 +3348,20 @@ test('an answer the owner closes with after pushing its question open once more 
   expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
 })
 
-test('an « already answered » line an earlier release stored is not drawn when its owner closed with the answer given on this replica', async () => {
+test('an « already answered » line is never drawn, whatever the stored entry holds: the owner\'s close was delivered', async () => {
   const delivery = { state: 'failed', at: '2026-10-30T10:06:00.000Z', attempts: 3, reason: 'already answered in its own tab', tried: ['ssh:far'] }
   const stored = (by: string) => ({ ...failedReplica(), answer: { text: 'A : acme/app#1 first', by, at: '2026-10-30T10:05:00.000Z', settler: 'Coord: main' }, delivery })
   const { fx, render } = await askedPane([stored('coordinator')])
   remoteRow(fx, 'Orch: belt', 'far')
   const drawnNow = async () => texts(await render())
   expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
-  // Closed in its asker's own tab: not the answer given here, so the line stays.
-  fx.files.set(`${ROUND}/${failedReplica().id}.json`, `${JSON.stringify(stored('tab'))}\n`)
-  expect(await drawnNow()).toContain('not delivered: already answered in its own tab — the answer to Orch: belt on far (blocks: acme/app#1)')
+  // Closed in its asker's own tab, the stored entry holding neither `tried` nor `dropped`: no line either.
+  const { tried: _tried, ...bare } = delivery
+  fx.files.set(`${ROUND}/${failedReplica().id}.json`, `${JSON.stringify({ ...stored('tab'), delivery: bare })}\n`)
+  expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
+  // A real failure on the same entry is still drawn.
+  fx.files.set(`${ROUND}/${failedReplica().id}.json`, `${JSON.stringify({ ...stored('tab'), delivery: { ...bare, reason: 'no acknowledgment after 3 sends' } })}\n`)
+  expect(await drawnNow()).toContain(NOT_DELIVERED)
 })
 
 test('an « already answered » line that keeps the pane\'s words, the owner\'s tab having answered, is not drawn; one failing for another reason still is', async () => {
