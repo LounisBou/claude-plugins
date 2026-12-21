@@ -490,6 +490,15 @@ test('a merge says its agent still holds the open row that waits on it, or anoth
   expect(closes(world.runs)).toEqual([])
 })
 
+test('a merge names each pull request its agent still holds once, though two records of the orchestration carry its line', async () => {
+  const holds = JSON.stringify({ id: 8, state: 'open', label: 'P17 follow-up', blocker: 'PR acme/app#17 merged', agent: 'Agent: p17' })
+  const other = ledgerLine(21, 'working', { agent: 'Agent: p17' }, 'acme/lib')
+  const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${holds}\n${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n${other}\n`, ...second(`${other}\n`), ...P17_DONE }, forge: { 'acme/app': '[]', 'acme/lib': JSON.stringify([{ number: 21, createdAt: '2026-11-15T06:00:00Z' }]) }, launcher: running('Agent: p17') })
+  const woke = await prWake(world.dollar, new Set())
+  expect(woke.lines[0]).toBe('[module] acme/app#17 merged: its worker Agent: p17 still holds row 8 (app), acme/lib#21; tell it.')
+  expect(closes(world.runs)).toEqual([])
+})
+
 test('a merge closes nothing while the launcher cannot be read: told merged once, its line kept and watched for a later tick', async () => {
   const world = fake({ session: 's-orch', reportsTo: null, rows: { [RECORD]: `${ledgerLine(17, 'working', { agent: 'Agent: p17' })}\n`, ...P17_DONE }, forge: { 'acme/app': '[]' }, launcher: null })
   const told = new Set<string>()
