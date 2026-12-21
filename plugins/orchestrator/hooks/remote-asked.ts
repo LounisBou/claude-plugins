@@ -16,7 +16,7 @@ import { currentSessionName, orchForm } from '../core/names.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host } from './host.ts'
 import { askedAsEntry, parseAsked, readAsked, type Asked } from './question.ts'
-import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorAddress, readSessions, refreshLeftRow, selfOf, sessionKey, tellSettled } from './supervision.ts'
+import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorReadsHere, readSessions, refreshLeftRow, selfOf, sessionKey, tellSettled } from './supervision.ts'
 import { parseQ, parseQAck, qAckLine, qReplyLine, SSH_ADDRESS, type QAck, type QReply } from './remote-round.ts'
 import { readInboxLines, sendOverSsh, TODO_INBOX_DIR } from './remote-pull.ts'
 import { givenFields, settledMessage } from './settle.ts'
@@ -50,7 +50,7 @@ export async function awaitAnswer($: Host<'plugin' | 'env' | 'fs' | 'process' | 
   if (entry.origin !== undefined || !awaitsInbox(entry)) return
   try {
     // The timer's reading is the supervision's, which holds every noun it needs.
-    if (!(await coordinatorAddress($))?.local) armInbox($ as Inboxing)
+    if (!await coordinatorReadsHere($)) armInbox($ as Inboxing)
   } catch (err) {
     await logLine($, 'question', `${entry.id}: the inbox not armed: ${messageOf(err)}`)
   }
@@ -98,8 +98,7 @@ export function forgetInboxTimer(): void {
 // (its own when `session` is given) is open, TODO_INBOX_EVERY_MS for a session that keeps a list,
 // none when the coordinator runs on this machine.
 async function inboxPeriod($: Inboxing, session: string | null): Promise<number | null> {
-  const coordinator = await coordinatorAddress($)
-  if (coordinator?.local) return null
+  if (await coordinatorReadsHere($)) return null
   if ((await readAsked($)).some(entry => (session === null || entry.sender.session === session) && awaitsInbox(entry))) return INBOX_EVERY_MS
   return (await whoAmI($)) !== null ? TODO_INBOX_EVERY_MS : null
 }
