@@ -3151,8 +3151,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         pane.roundSeen = await roundMtime($)
         // A question asked with `ask` is drawn while its asker has a live row on this machine, as an entry is.
         // One moved to a successor by its name alone is drawn while a live record of that name hosts it.
-        // A replica of one asked on another machine, while a live remote row of its asker's name was measured there
-        // (an auditor's or a coordinator's, whose row does not travel: one of that machine's).
+        // A replica of one asked on another machine, unless a live row of its asker's name was measured elsewhere (replicaDrawn).
         const allAsked = await readAsked($)
         const hostedAsked = await hostedSuccessors($, allAsked.map(askedAsEntry), local, store.alive, new Set(allAsked.map(entry => entry.id)))
         const localAsked = allAsked.filter(entry => entry.origin !== undefined
