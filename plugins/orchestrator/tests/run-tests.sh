@@ -3027,6 +3027,22 @@ check "and a registry name wins over the launch name" "Agent: renamed" \
 check "a successor of a session named only in the registry takes that name" "1" \
   "$(CLAUDE_CONFIG_DIR="$NCFG" succ "$WORK/ps-reg.txt" --successor | sed -n 's/^launch=//p' | grep -c -- "--name 'Orch: g'")"
 
+# A successor given no directory starts where its caller was launched, as the host's record of
+# the session says it: never where the caller's shell has `cd`'d since, a worker's checkout the
+# host was never told to trust for it (seen 2026-12-21, a succession stopped on the question).
+SCFG="$WORK/succ-cfg"; mkdir -p "$SCFG/sessions"
+printf '{"pid":%s,"sessionId":"s-suite","cwd":"%s"}\n' "$$" "$WORK" > "$SCFG/sessions/$$.json"
+nodir() { # <config dir> <spawn words...>: a spawn that names no directory, from a shell elsewhere
+  local cfg="$1"; shift
+  (cd "$UNTRUSTED" && CLAUDE_CONFIG_DIR="$cfg" CLAUDE_CODE_SESSION_ID=s-suite ORCHESTRATOR_DRY_RUN=1 \
+    ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_PS_TABLE="$PSTAB" \
+    bash "$AGENT" spawn --prompt p "$@" 2>&1)
+}
+check "a successor with no --dir starts in its caller's launch directory, trusted already" "1|1" \
+  "$(nodir "$SCFG" --successor | sed -n 's/^launch=//p' | grep -Fc -- "cd $WORK ")|$(nodir "$SCFG" --successor | grep -c '^trust=already$')"
+check "a successor whose launch directory cannot be read is refused, asking for --dir" "1|1" \
+  "$(nodir "$WORK/no-install-record" --successor >/dev/null; echo $?)|$(nodir "$WORK/no-install-record" --successor | grep -c "launch directory cannot be read; pass --dir")"
+
 # What the dry run could not see and the live round did: `ps` shows a command line with
 # the shell's quoting gone, so whatever FOLLOWS --name runs into the name. The prompt sat
 # there, and every spawned session's name column read the title followed by the whole

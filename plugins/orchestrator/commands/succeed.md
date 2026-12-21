@@ -16,15 +16,14 @@ Preconditions, verify each before acting:
 Then:
 
 1. `iterm-agent.sh list` — your own row, `self`: its tty goes in the successor's prompt.
-2. `iterm-agent.sh spawn --dir <worktree> --permission-mode auto
+2. `iterm-agent.sh spawn --permission-mode auto
    --successor --prompt 'Load the skill orchestrator:orchestrator, then, from your working directory (do not cd), run <the base directory that skill load printed>/scripts/succession.sh takeover <dispatch record> --tty <your tty>, and execute what it prints.'`
-   — the prompt names no script directory of yours: the successor runs the takeover, and every
-   script it prints, from its own copy of the plugin, the version installed when it started, never
-   from this session's older one. `--permission-mode` is the operator's
+   — the prompt names no script directory of yours: the successor runs every script from its own
+   copy of the plugin, never yours. `--permission-mode` is the operator's
    decision mode, or the successor stops at its first prompt in a tab nobody watches
    (its pair: `references/succession-predecessor.md`, « Succession — the predecessor », step 2).
-   No title: `--successor` takes THIS session's own name, so the successor is the same
-   `Orch: <subject>` with a reference of its own. Where the
+   No `--dir`: the successor starts where this session was launched.
+   No title: `--successor` takes THIS session's own name. Where the
    launcher reads no such name, it says to type one: pass `--title "<this session's current
    name>"`, the name `ListAgents` prints for it without its bracketed reference.
 3. Start nothing new. Wait for the successor's "takeover confirmed"; answer its questions about state only,

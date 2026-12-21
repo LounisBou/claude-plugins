@@ -578,7 +578,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // The same spawn, run again and gone through (with --trust, say): the refusal it answers no longer holds the turn end.
       try {
         const dir = launchDir(command)
-        const kept = dir === null ? null : await recallRefusal($, await $.session.id())
+        // A succession names no --dir: its own retry clears the refusal it met.
+        const kept = dir === null && !isSuccessorSpawn(command) ? null : await recallRefusal($, await $.session.id())
         if (kept !== null && kept.dir === dir) await keepRefusal($, await $.session.id(), null)
       } catch (err) {
         await logLine($, 'guards', `the refused launch could not be cleared: ${messageOf(err)}`)

@@ -11,6 +11,7 @@
 #                        [--left-of <tty> | --right-of <tty> | --right-of self | --successor] [--no-verify]
 #                        [--gate-tokens <positive integer>] [--compact-window <positive integer>] [--resident]
 #                        [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
+#     --successor owes no --dir: it takes the directory its caller's session was launched in.
 #     Every launch carries its model and its effort: an agent's are its orchestrator's (a tier,
 #     whose effort is the map's, else the plugin's shipped one, else for deep the caller's own;
 #     or --model with --effort), and an agent given neither --tier nor --model is refused. A

@@ -7230,6 +7230,15 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     succeeds = bool(args.successor and title.startswith(ORCH_ROLE + " "))
     if succeeds:
         refuse_held_spawn(title)
+    if args.successor and not args.dir:
+        # The successor starts where its caller was launched, which the host already runs in,
+        # never where the caller's shell has `cd`'d since. Read before a plan is routed.
+        session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        record = session_record(session)[1] if session else None
+        args.dir = (record or {}).get("cwd") or ""
+        if not os.path.isdir(args.dir):
+            die("spawn: refused: this session's launch directory cannot be read; pass --dir "
+                "<directory>")
     if args.successor:
         # A successor is not an agent: immediately right of this session, the chain
         # ignored, and it takes the chain with it once its session can be read (§34).
