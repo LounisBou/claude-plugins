@@ -199,7 +199,7 @@ test('a coordinator on this machine reads the store itself: no row is left', asy
 
 test('a coordinator record whose process ended is no coordinator here: the row is left for the pull', async () => {
   const fx = fake({ ps: '  501 S+ ttys002\n' })
-  fx.files.set(RECORD, JSON.stringify({ name: 'Coord: general [b3b7cf]', tty: '/dev/ttys001', pid: 18564 }))
+  fx.files.set(RECORD, JSON.stringify({ name: 'Coord: gone', tty: '/dev/ttys7', pid: 7002 }))
   await leaveOwnRow(fx.dollar, 's-one')
   expect(parseRemoteRow(leftText(fx))!.name).toBe('Orch: belt')
 })

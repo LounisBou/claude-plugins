@@ -152,7 +152,7 @@ test('a live operator wait whose blocks is empty vouches for nothing: unknown, n
 // the inbox the coordinator's machine writes the answer into is read on its timer all the same.
 test('a coordinator record whose process ended arms the inbox timer, and the answer written there is applied', async () => {
   const { sender, coordinator, submitted, id } = await askedAcross()
-  sender.files.set(RECORD, JSON.stringify({ name: 'Coord: general [b3b7cf]', tty: '/dev/ttys001', pid: 18564 }))
+  sender.files.set(RECORD, JSON.stringify({ name: 'Coord: gone', tty: '/dev/ttys7', pid: 7002 }))
   const run = sender.dollar.process.run
   sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
     ? { exitCode: 0, stdout: '  501 S+ ttys002\n', stderr: '' }
