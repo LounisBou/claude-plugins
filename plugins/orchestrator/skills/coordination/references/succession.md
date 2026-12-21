@@ -6,7 +6,7 @@ At your gate, with no question awaiting his answer (`SKILL.md`, « Your context 
 2. Spawn the successor at the first place of your window, with your name (without its reference) and your tty:
 
    ```
-   ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --coordinator-successor --title "Coord: <subject>" --dir <your working directory> --permission-mode auto --prompt "Run ${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/brief.sh coordinator-takeover --name 'Coord: <subject>' --tty <your tty> and execute what it prints."
+   ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --coordinator-successor --title "Coord: <subject>" --permission-mode auto --prompt "Run ${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/brief.sh coordinator-takeover --name 'Coord: <subject>' --tty <your tty> and execute what it prints."
    ```
 
    `--plan 1|2|auto` moves accounts. Its success line is the proof.

@@ -120,8 +120,8 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   const titleFree = yes(o, 'title_free')
   const resident = yes(o, 'resident')
   const noRemote = o['remote_control'] === false
-  // A successor given none starts in its caller's launch directory, which the adapter reads.
-  if (!dir && !successor) refuse('spawn: --dir is required')
+  // A successor, the coordinator's included, given none starts in its caller's launch directory, which the adapter reads.
+  if (!dir && !successor && !coordinator) refuse('spawn: --dir is required')
   if (leftOf && rightOf) refuse('spawn: --left-of and --right-of are mutually exclusive')
   if (resident && (successor || auditor || coordinator)) {
     refuse("spawn: refused: --resident marks a worker of your chain; a successor, an auditor or a coordinator's successor is written into no chain as a worker")

@@ -454,10 +454,13 @@ export function busyWake(agents: readonly BusyAgent[], told: Map<string, number>
 // a quoted prompt is read as a prompt, not as flags: a resume whose prompt says « spawn --successor » is
 // no succession.
 const QUOTED_PROMPT = /--prompt(?:\s+|=)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')/g
-export function isSuccessorSpawn(command: string): boolean {
-  const flags = command.replace(/\\\r?\n/g, '').replace(QUOTED_PROMPT, '--prompt')
-  return /\biterm[-_]agent\.(?:sh|py)\b[^\n]*\bspawn\b[^\n]*(?:^|\s)--successor(?:\s|=|$)/m.test(flags)
-}
+const spawnWith = (flag: string): RegExp => new RegExp(`\\biterm[-_]agent\\.(?:sh|py)\\b[^\\n]*\\bspawn\\b[^\\n]*(?:^|\\s)${flag}(?:\\s|=|$)`, 'm')
+const SUCCESSOR_SPAWN = spawnWith('--successor')
+const DIRLESS_SPAWN = spawnWith('--(?:coordinator-)?successor')
+const runsSpawn = (command: string, spawn: RegExp): boolean => spawn.test(command.replace(/\\\r?\n/g, '').replace(QUOTED_PROMPT, '--prompt'))
+export const isSuccessorSpawn = (command: string): boolean => runsSpawn(command, SUCCESSOR_SPAWN)
+/** A spawn that owes no `--dir`: a succession, the coordinator's included. */
+export const owesNoDir = (command: string): boolean => runsSpawn(command, DIRLESS_SPAWN)
 
 // A launch the launcher refused, as the session's Bash call read it: the launcher's own `ERROR: spawn:` (or
 // `bench-open:`, `rotate:`, `takeover:`) line on the output of a call that ran it. Seen 2026-12-15: an orchestrator

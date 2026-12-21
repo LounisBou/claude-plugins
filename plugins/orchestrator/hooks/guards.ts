@@ -29,7 +29,7 @@ import { proseQuestionsOf } from './prose.ts'
 import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
-  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, launchRefusal, launchDir, refusedLaunchLeft, proseQuestionLeft,
+  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, owesNoDir, launchRefusal, launchDir, refusedLaunchLeft, proseQuestionLeft,
   orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft, willWake,
   type AgentWait, type BusyAgent, type HostStatus, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
@@ -579,7 +579,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       try {
         const dir = launchDir(command)
         // A succession names no --dir: its own retry clears the refusal it met.
-        const kept = dir === null && !isSuccessorSpawn(command) ? null : await recallRefusal($, await $.session.id())
+        const kept = dir === null && !owesNoDir(command) ? null : await recallRefusal($, await $.session.id())
         if (kept !== null && kept.dir === dir) await keepRefusal($, await $.session.id(), null)
       } catch (err) {
         await logLine($, 'guards', `the refused launch could not be cleared: ${messageOf(err)}`)

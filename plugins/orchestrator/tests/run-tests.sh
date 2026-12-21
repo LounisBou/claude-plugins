@@ -3042,6 +3042,8 @@ check "a successor with no --dir starts in its caller's launch directory, truste
   "$(nodir "$SCFG" --successor | sed -n 's/^launch=//p' | grep -Fc -- "cd $WORK ")|$(nodir "$SCFG" --successor | grep -c '^trust=already$')"
 check "a successor whose launch directory cannot be read is refused, asking for --dir" "1|1" \
   "$(nodir "$WORK/no-install-record" --successor >/dev/null; echo $?)|$(nodir "$WORK/no-install-record" --successor | grep -c "launch directory cannot be read; pass --dir")"
+check "and so does the coordinator's successor, or is refused alike" "1|1|1|1" \
+  "$(nodir "$SCFG" --coordinator-successor --title 'Coord: ops' | sed -n 's/^launch=//p' | grep -Fc -- "cd $WORK ")|$(nodir "$SCFG" --coordinator-successor --title 'Coord: ops' | grep -c '^trust=already$')|$(nodir "$WORK/no-install-record" --coordinator-successor --title 'Coord: ops' >/dev/null; echo $?)|$(nodir "$WORK/no-install-record" --coordinator-successor --title 'Coord: ops' | grep -c "launch directory cannot be read; pass --dir")"
 
 # What the dry run could not see and the live round did: `ps` shows a command line with
 # the shell's quoting gone, so whatever FOLLOWS --name runs into the name. The prompt sat
@@ -4433,7 +4435,9 @@ check "coordinator-decide runs round --decide and does what its line says, holds
   "yes|0|1|yes" \
   "$(spells "$CDECIDE" 'and do what its first line says')|$(grep -c 'decide: machine' "$CDECIDE")|$(sed -n '1,5p' "$CDECIDE" | grep -c '^allowed-tools: .*coordinator\.sh.*mcp__orchestrator__settle')|$(spells "$ROOT/README.md" '| `/orchestrator:coordinator-decide` |')"
 COORDSPAWN=$(grep -m1 -o 'iterm-agent.sh spawn --coordinator-successor.*' "$ROOT/skills/coordination/references/succession.md" 2>/dev/null | sed -e 's/^iterm-agent.sh spawn //' \
-  -e 's#<subject>#ops#' -e "s#<your working directory>#$WORK#" -e 's#${CLAUDE_PLUGIN_ROOT}#/plugin#g')
+  -e 's#<subject>#ops#' -e 's#${CLAUDE_PLUGIN_ROOT}#/plugin#g')
+mkdir -p "$CRDCFG/sessions"
+printf '{"pid":%s,"sessionId":"s-crd","cwd":"%s"}\n' "$$" "$WORK" > "$CRDCFG/sessions/$$.json"
 coordspawn() { eval "set -- $COORDSPAWN"; ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$CRDSTATE" CLAUDE_CONFIG_DIR="$CRDCFG" ORCHESTRATOR_SELF_TTY=/dev/ttys900 \
   ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CODE_SESSION_ID=s-crd bash "$AGENT" spawn $(needs_tier "$@") "$@" 2>&1; }
 COORDSPAWNOUT=$(if [ -n "$COORDSPAWN" ]; then coordspawn; else echo "no spawn line"; fi)
