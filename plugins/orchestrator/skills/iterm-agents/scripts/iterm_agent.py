@@ -10137,16 +10137,50 @@ def finish_rotation(made, old, after):
         # The replacement takes the old tab's place, read now: right of it, then the old one goes.
         put_beside(made["tty"], tty, "right", "rotate")
     old["closing"] = True
+    told = io.StringIO()
     try:
-        cmd_close(close_args)
+        with tee_stderr(told):
+            cmd_close(close_args)
     except SystemExit as exc:
         if not exc.code:
             raise
-        late_refusal(made, old, True, "")
+        # A close refused for the session's prompt or the operator's schedule (UNSENT_EXIT) says
+        # why on a line of its own, which a reader of this line alone does not see.
+        late_refusal(made, old, True,
+                     refusal_cause(told.getvalue()) if exc.code == UNSENT_EXIT else "")
     except Exception as exc:
         if isinstance(exc, BrokenPipeError):
             mute_stdout()
         late_refusal(made, old, False, str(exc) or type(exc).__name__)
+
+
+@contextlib.contextmanager
+def tee_stderr(into):
+    """Everything written to stderr inside the block is also written to `into`."""
+    real = sys.stderr
+
+    class Tee:
+        def write(self, text):
+            into.write(text)
+            return real.write(text)
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+    sys.stderr = Tee()
+    try:
+        yield
+    finally:
+        sys.stderr = real
+
+
+def refusal_cause(told):
+    """Why a close refused, from the last `ERROR:` line it printed: its first sentence, the
+    `close: refused:` words left off. What follows (his text, the way out) is not carried."""
+    lines = [line for line in told.splitlines() if line.startswith("ERROR: ")]
+    if not lines:
+        return ""
+    cause = re.sub(r"^ERROR: (?:\w+: )?(?:refused: )?", "", lines[-1])
+    return re.split(r"\.(?: |$)", cause, maxsplit=1)[0]
 
 
 def late_refusal(made, old, refused, error, interrupted=False, lead="", reading=None,

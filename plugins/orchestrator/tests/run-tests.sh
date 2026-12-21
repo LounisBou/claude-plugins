@@ -10636,6 +10636,13 @@ printf '%s\n' "$PTYPED" > "$TR/screen"
 out=$(ORCHESTRATOR_INPUT_WAIT=0 home rotate --old-tty /dev/ttys901 --expect-title "Agent: one" --dir "$WORK" --title "Agent: one" --prompt p 2>&1); rc=$?
 check "rotate: typed text in the old window keeps it, beside its replacement, which runs" "1|new-window|1|1" \
   "$([ "$rc" -ne 0 ] && echo 1 || echo 0)|$(calls | grep -oE "\[(new-window|$KILLS)\]" | tr -d '[]' | tr '\n' ' ' | sed 's/ $//')|$(printf '%s' "$out" | grep -c 'rotate: the old session on /dev/ttys901 was not closed: its close refused before it ended anything')|$(grep -c ttys903 "$TR/ps")"
+# The old window shows a dialog, no prompt box (a limit reached): the close refuses, and the
+# rotation's last line says why, whatever of the output above it is read.
+reset_home
+printf 'You hit your limit\nWhat do you want to do?\n' > "$TR/screen"
+out=$(ORCHESTRATOR_INPUT_WAIT=0 home rotate --old-tty /dev/ttys901 --expect-title "Agent: one" --dir "$WORK" --title "Agent: one" --prompt p 2>&1); rc=$?
+check "rotate: a dialog in the old window keeps it, and the rotation's line gives the close's reason" "1|1" \
+  "$([ "$rc" -ne 0 ] && echo 1 || echo 0)|$(printf '%s' "$out" | grep -c 'rotate: the old session on /dev/ttys901 was not closed: its close refused before it ended anything (the screen on /dev/ttys901 showed no prompt box for 0s')"
 reset_home
 printf '%s\n' "$PEMPTY" > "$TR/screen"
 out=$(ORCHESTRATOR_INPUT_WAIT=0 home close --tty /dev/ttys901 --expect-title "Agent: one" 2>&1)
