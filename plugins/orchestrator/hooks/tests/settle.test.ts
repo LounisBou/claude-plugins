@@ -167,6 +167,18 @@ test('a send the host refuses leaves the answer, its delivery failed with the re
   expect(entryOf(m, id).status).toBe('answered')
 })
 
+// A question whose asker ran under the former name « Orch : x » and is not live: the answer is sent to the name in
+// the house shape « Orch: x », a name no session holds being refused by the host.
+test('an answer to a question whose asker is not live, named in the former shape « Orch : x », is sent to « Orch: x »', async () => {
+  const m = machine()
+  const id = await asked(m)
+  const entry = entryOf(m, id)
+  m.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...entry, sender: { ...entry.sender, name: 'Orch : acme [a1b2c3]' } }) + '\n')
+  m.files.delete(`${SESSIONS}/s-ask`)
+  await settle(m.coordinator, request(id, { text: 'B' }), AT)
+  expect(m.sent).toEqual([{ to: 'Orch: acme [a1b2c3]', text: `[module] The operator answered your question ${id} « ${QUESTION.subject} » (blocks: acme/app#1) through ${COORD} at ${AT.toISOString()} — B` }])
+})
+
 test('the coordinator withdraws it: withdrawn, and the asker told why, never that he answered', async () => {
   const m = machine()
   const id = await asked(m)

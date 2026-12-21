@@ -16,7 +16,7 @@
 // the asker. The pane, the words typed in the asker's tab and its session's end close through the
 // same function (closeRound).
 import { updateOver } from '../core/store-io.ts'
-import { currentRole } from '../core/names.ts'
+import { currentRole, currentSessionName } from '../core/names.ts'
 import { ROUND_ARCHIVE_DIR, ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { answerEvent, answerGiven, subjectOf } from '../core/learning.ts'
 import { write, type Memory } from './observe.ts'
@@ -914,7 +914,7 @@ export async function clearFailed($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
 // share a name), else its name: the host's reason when it is not delivered, else null.
 async function sendSettled($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, done: Plan, me: Me): Promise<string | null> {
   const live = done.asker.session !== '' && sessionKey(done.asker.session) in await readSessions($)
-  const sent = await $.session.send({ to: live ? { sessionId: done.asker.session } : done.asker.name, text: settledMessage(done.entry, me) })
+  const sent = await $.session.send({ to: live ? { sessionId: done.asker.session } : currentSessionName(done.asker.name), text: settledMessage(done.entry, me) })
   return sent?.isDelivered ? null : sent?.reason ?? 'no answer'
 }
 
