@@ -115,7 +115,7 @@ function isDirectory(path: string): boolean {
   }
 }
 
-const SLEEP_USAGE = 'sleep: usage: sleep --name "Orch: <subject>" --brief <path> --dir <path> --model <id> --effort <level> [--session <id>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...'
+const SLEEP_USAGE = 'sleep: usage: sleep --name "Orch: <subject>" --brief <path> --dir <path> --model <id> --effort <level> [--session <id>] [--config <path>] [--machine <label>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...'
 
 /** An auditor as the close of a home tab prints it after `auditor: `. */
 const AUDITOR_LINE = /^(.+) \| session ([0-9A-Za-z-]+) \| dir (\/.*)$/
