@@ -11,7 +11,7 @@
 import { selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
-import { simpleCommands } from '../core/shell.ts'
+import { readCommands, simpleCommands } from '../core/shell.ts'
 import { fieldsOf, messageOf, type Events, type Host, type ToolCheckResult } from './host.ts'
 
 /*
@@ -63,7 +63,15 @@ const CLIMB_REDIRECT = /&?>>?\|?\s*["']?\/tmp\/\.\.\//
 export function climbsOutOfTmp(command: string): boolean {
   if (!command.includes(CLIMBS_OUT_OF_TMP)) return false
   try {
-    if (CLIMB_REDIRECT.test(command)) return true
+    // A heredoc body is data: the redirection is read on the line without it. A body starts after
+    // a newline and follows its line, so each is cut where a newline opens its last match, the last
+    // first: a body repeating the redirection's own path leaves that path, and a here-string, on
+    // the line itself, stays read.
+    const line = readCommands(command).flatMap(read => read.stdin).reduceRight((rest, body) => {
+      const at = rest.lastIndexOf(`\n${body}`)
+      return at < 0 ? rest : rest.slice(0, at + 1) + rest.slice(at + 1 + body.length)
+    }, command)
+    if (CLIMB_REDIRECT.test(line)) return true
     return simpleCommands(command).some(argv => !PRINTS.test(argv[0] ?? '') && argv.some(word => word.includes(CLIMBS_OUT_OF_TMP) && !/\s/.test(word)))
   } catch {
     return true
