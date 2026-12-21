@@ -2020,6 +2020,16 @@ for (const line of ['! npm run e2e', 'cd /work && ! npm run e2e', 'coproc npm ru
   })
 }
 
+test('an E2E "ran" whose command path holds an `@` (a Homebrew keg, `php@8.4`) is observed and computed: `@` is no separator', async ($, on) => {
+  const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
+  const seen = await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })
+  const line = '/opt/homebrew/opt/php@8.4/bin/php -d memory_limit=-1 vendor/bin/pest --colors=never tests/RateLimiterTest.php'
+  await $.tool.call({ tool: 'Bash', command: line })
+  const out = await $.tool.call({ tool: 'mcp__github__record', pr: 12, repo: 'acme/thing', ran: line })
+  expect(out.deny).toBeUndefined()
+  expect(recordRun(seen)![9]).toBe('pass')
+})
+
 test('an E2E "ran" of "SDKROOT=/x npm run e2e" run in Bash is observed and computed: a leading assignment is no command word', async ($, on) => {
   const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
   const seen = await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })
