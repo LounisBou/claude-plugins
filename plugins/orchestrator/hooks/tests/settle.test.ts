@@ -179,6 +179,19 @@ test('an answer to a question whose asker is not live, named in the former shape
   expect(m.sent).toEqual([{ to: 'Orch: acme [a1b2c3]', text: `[module] The operator answered your question ${id} « ${QUESTION.subject} » (blocks: acme/app#1) through ${COORD} at ${AT.toISOString()} — B` }])
 })
 
+// The work an answer asks, for an asker that is not live and named in the former shape « Orch : x »: its to-do is
+// sent to the name in the house shape « Orch: x », the send the last one of the settle.
+test('the work an answer asks for an absent asker named in the former shape « Orch : x » is sent to « Orch: x »', async () => {
+  const m = machine()
+  const id = await asked(m)
+  const entry = entryOf(m, id)
+  m.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...entry, sender: { ...entry.sender, name: 'Orch : acme [a1b2c3]' } }) + '\n')
+  m.files.delete(`${SESSIONS}/s-ask`)
+  const answer = await settle(m.coordinator, request(id, { text: 'B', work: 'port the fix to next', owner: { row: 12 } }), AT)
+  expect(answer.result).toContain('and sent.')
+  expect(m.sent.at(-1)?.to).toBe('Orch: acme [a1b2c3]')
+})
+
 test('the coordinator withdraws it: withdrawn, and the asker told why, never that he answered', async () => {
   const m = machine()
   const id = await asked(m)

@@ -780,7 +780,7 @@ export async function settle($: Held, request: SettleRequest, now: Date = new Da
   const said = [`Settled ${request.id}: ${String(done.entry['status'])}.`, ...closed.said]
   if (request.work !== null) {
     const own = done.asker.session === me.session
-    const made = await callTodo($, { ...request.owner, action: 'add', words: request.work, ...(own ? {} : { to: done.asker.name }) }, now)
+    const made = await callTodo($, { ...request.owner, action: 'add', words: request.work, ...(own ? {} : { to: currentSessionName(done.asker.name) }) }, now)
     said.push(made.isError ? `The work it asks is not recorded: ${made.result}` : made.result)
   }
   return { result: said.join(' ') }
