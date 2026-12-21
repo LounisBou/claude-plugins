@@ -2420,6 +2420,22 @@ test('the coordinator\'s withdrawal of a replica by settle is written into the o
   expect(sender.sent.filter(s => s.text.startsWith('[module] '))).toEqual([{ to: 'Orch: belt', text: `[module] Coord: ops [abc] withdrew your question ${id} « merge order » (blocks: acme/app#1): merged meanwhile` }])
 })
 
+// Row 1005: the asker's name on its owner's machine is the one it was asked under, « Orch : belt » once the
+// former shape; an answer sent to it by name reaches the session now named « Orch: belt ».
+test('a reply read by another session for an asker gone, stored under its former name « Orch : belt », is sent to « Orch: belt »', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  const held = objectAt(sender, id)
+  sender.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...held, sender: { ...held.sender, name: 'Orch : belt' } }) + '\n')
+  await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+  sender.files.set(ROW.replace('s-one', 's-other'), sender.files.get(ROW)!.replaceAll('Orch: belt', 'Orch: other'))
+  sender.files.delete(ROW)
+  sender.dollar.session.send = async (args: Parameters<World['session']['send']>[0]) => { sender.sent.push(args); return { isDelivered: true } }
+  const other = { ...sender.dollar, session: { ...sender.dollar.session, id: async () => 's-other' } }
+  await readInbox(other as typeof sender.dollar)
+  expect(sender.sent.filter(s => s.text.startsWith('[module] ')).map(s => s.to)).toEqual(['Orch: belt'])
+})
+
 test('a reply read by the successor of an asker gone from its machine is handed to the successor\'s own model', async () => {
   const { sender, coordinator, submitted, id } = await askedAcross()
   await pullRemoteAsked(coordinator.dollar)
