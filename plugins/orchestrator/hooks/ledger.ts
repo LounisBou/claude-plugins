@@ -1013,7 +1013,7 @@ export async function prWake($: Held, told: Set<string>, now: number = Date.now(
       const releasing = ended.state === 'MERGED' && await heldMerge($, pk, agent, rows.length > 0)
       // An open pull request of its own, whatever its line's status, parked included, keeps it.
       const prs = at.open.filter(line => everyAgentOf(line).includes(agent)).map(line => prKey(line.repo, line.pr))
-      const holds = [...new Set(rows.map(rowName)), ...prs]
+      const holds = [...new Set([...rows.map(rowName), ...prs])]
       // At a merge, a worker done is closed whatever rows name it, which are released; an open pull request of its own keeps it.
       const release = releasing && prs.length === 0 ? rows : undefined
       if (holds.length > 0 && release === undefined) {
