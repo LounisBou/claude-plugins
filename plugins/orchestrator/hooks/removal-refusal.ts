@@ -51,8 +51,9 @@ const CLIMBS_OUT_OF_TMP = '/tmp/../'
 const CLIMB_REFUSAL = 'write the real path, without `/tmp/..`: `/tmp` is a link to `/private/tmp`, so `/tmp/../private/tmp/…` resolves to `/private/private/tmp/…`, outside the allowed folders. Write `/private/tmp/…`.'
 // The programs whose words are the text they print, not paths they touch.
 const PRINTS = /(^|\/)(echo|printf)$/
-// A redirection straight onto a path that climbs out of `/tmp`: `>`, `>>`, `>|`, `&>`, quoted or not.
-const CLIMB_REDIRECT = /&?>>?\|?\s*["']?\/tmp\/\.\.\//
+// A redirection straight onto a path that climbs out of `/tmp`: `>`, `>>`, `>|`, `&>`, quoted or not,
+// its target on the next line after a backslash, which the shell joins.
+const CLIMB_REDIRECT = /&?>>?\|?(?:\s|\\\n)*["']?\/tmp\/\.\.\//
 
 /**
  * Whether a command line names a path that climbs out of `/tmp`: a word of a command (a path, one
