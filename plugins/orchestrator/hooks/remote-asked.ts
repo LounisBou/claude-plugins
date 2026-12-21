@@ -33,12 +33,15 @@ async function pathOf($: Host<'env' | 'fs'>, id: string): Promise<string> {
 const REPLICA_ANSWERS: readonly string[] = ['pane', 'coordinator']
 
 /**
- * A replica an earlier release failed as already answered (only it wrote `tried`) whose owner closed
- * with an answer given on a replica, naming no tab: the answer given here, which that release did not
- * keep to compare. The pane draws no line for it.
+ * A replica failed as already answered that the pane draws no line for, the owner's close having been
+ * delivered: one that keeps the words given here (`dropped`), the owner's tab having answered first, which
+ * is no failure; or one an earlier release failed (only it wrote `tried`) whose owner closed with an answer
+ * given on a replica, naming no tab: the answer given here, which that release did not keep to compare.
  */
 export function closedWithOwnAnswer({ delivery, answer }: Asked): boolean {
-  return delivery?.reason === ALREADY_ANSWERED && delivery.tried !== undefined && answer !== null && answer.tab === undefined && REPLICA_ANSWERS.includes(answer.by)
+  if (delivery?.reason !== ALREADY_ANSWERED) return false
+  if (delivery.dropped !== undefined) return true
+  return delivery.tried !== undefined && answer !== null && answer.tab === undefined && REPLICA_ANSWERS.includes(answer.by)
 }
 
 /**
@@ -208,7 +211,10 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
       // By session, the owner's acknowledgment says it, but a close the replica cannot send back (its
       // asker's own) leaves no send to be acknowledged: it settles the answer itself.
       const applied = settles && !lost && asked.status !== 'open' && (ssh || !REPLICA_ANSWERS.includes(asked.answer?.by ?? ''))
-      const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED }
+      // The words given here that lost are kept in the delivery (`dropped`): the owner's close replaces them
+      // on the replica, and the pane draws no failure for a question its owner's tab answered.
+      const lostWords = held?.answer != null ? { text: held.answer.text, at: held.answer.at } : held?.delivery?.dropped
+      const delivery = lost ? { ...held!.delivery!, state: 'failed' as const, at: new Date().toISOString(), reason: ALREADY_ANSWERED, ...(lostWords !== undefined ? { dropped: lostWords } : {}) }
         : applied ? delivered(held!.delivery!) : dropped ? { ...held!.delivery!, dropped } : held?.delivery
       const { claimed: _claimed, ...unclaimed } = asked
       const next: Asked = {

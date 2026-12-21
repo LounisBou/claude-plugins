@@ -3233,6 +3233,24 @@ test('the same words closed from a third tab on the owner\'s machine deliver the
   expect(objectAt(other.coordinator, other.id).delivery).toMatchObject({ state: 'failed', reason: ALREADY_ANSWERED })
 })
 
+test('a pane answer ruled lost by its owner\'s tab keeps its words in the delivery, pending or after its sends ran out', async () => {
+  const pending = await askedAcross()
+  await pullRemoteAsked(pending.coordinator.dollar)
+  await readInbox(pending.sender.dollar)
+  await answerAskedFromPane(pending.coordinator.dollar, pending.id, 'A : acme/app#1 first')
+  const given = objectAt(pending.coordinator, pending.id).answer
+  await settle(pending.sender.dollar, { id: pending.id, outcome: 'answered-here', text: 'B : acme/app#2 first', author: null, work: null })
+  await pullRemoteAsked(pending.coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(objectAt(pending.coordinator, pending.id)).toMatchObject({ answer: { by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED, dropped: { text: 'A : acme/app#1 first', at: given.at } } })
+  // Its sends run out, then the owner's close with other words: the same.
+  const { sender, coordinator, id } = await movedBeforeRead()
+  for (const p of inboxFiles(sender)) sender.files.delete(p)
+  const now = objectAt(sender, id)
+  sender.files.set(`${ROUND}/${id}.json`, `${JSON.stringify({ ...now, status: 'answered', answer: { text: 'A', by: 'tab', at: new Date().toISOString(), settler: 'Orch: belt' }, seq: now.seq + 1 })}\n`)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + 2 * PULL_EVERY_MS)
+  expect(objectAt(coordinator, id)).toMatchObject({ answer: { text: 'A', by: 'tab' }, delivery: { state: 'failed', reason: ALREADY_ANSWERED, dropped: { text: 'B : acme/app#2 first' } } })
+})
+
 test('a replica read over ssh closed from a third tab goes into its owner\'s inbox at once, whatever the coordinator here', async () => {
   const { sender, coordinator, id } = await askedAcross()
   await pullRemoteAsked(coordinator.dollar)

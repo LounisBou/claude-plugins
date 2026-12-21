@@ -3360,6 +3360,18 @@ test('an « already answered » line an earlier release stored is not drawn when
   expect(await drawnNow()).toContain('not delivered: already answered in its own tab — the answer to Orch: belt on far (blocks: acme/app#1)')
 })
 
+test('an « already answered » line that keeps the pane\'s words, the owner\'s tab having answered, is not drawn; one failing for another reason still is', async () => {
+  const lost = { ...failedReplica(), answer: { text: 'B : acme/app#2 first', by: 'tab', at: '2026-10-30T10:06:00.000Z', settler: 'Orch: belt' },
+    delivery: { state: 'failed', at: '2026-10-30T10:06:00.000Z', attempts: 1, reason: 'already answered in its own tab', dropped: { text: 'A : acme/app#1 first', at: '2026-10-30T10:05:00.000Z' } } }
+  const { fx, render } = await askedPane([lost])
+  remoteRow(fx, 'Orch: belt', 'far')
+  const drawnNow = async () => texts(await render())
+  expect((await drawnNow()).some(t => t.startsWith('not delivered:'))).toBe(false)
+  // A real failure, the pane's words kept all the same: drawn.
+  fx.files.set(`${ROUND}/${lost.id}.json`, `${JSON.stringify({ ...failedReplica(), delivery: { state: 'failed', at: '2026-10-30T10:06:00.000Z', attempts: 3, reason: 'no acknowledgment after 3 sends', dropped: lost.delivery.dropped } })}\n`)
+  expect(await drawnNow()).toContain(NOT_DELIVERED)
+})
+
 test('the lines not delivered are cleared from the pane: recorded on each entry, logged, drawn and sent no more', async () => {
   const replicas = [failedReplica(), { ...failedReplica(), id: 'q-s-far-second', blocks: 'acme/app#2' }]
   const { fx, sent, render } = await askedPane(replicas)
