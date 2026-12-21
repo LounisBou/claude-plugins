@@ -3093,9 +3093,10 @@ const ASSIGNMENT = String.raw`[A-Za-z_]\w*=(?:${VARIABLE}|[^$\x60'"\\()\s;|&<>]|
 // Leading `NAME=value` words, set for the command after them.
 const LEADING_ASSIGNMENTS = new RegExp(String.raw`^(?:${ASSIGNMENT}\s+)+`)
 // The Node environment set before a command, each step joined to it by `&&` alone: `source …/nvm.sh`, `nvm use`,
-// `export NAME=value`. A step that fails fails the line, so an exit 0 is still the command's.
+// `export NAME=value`, and the read-only `git rev-parse` or `git status` that prints the head before it. A step that
+// fails fails the line, so an exit 0 is still the command's.
 // Within a step, words are parted by blanks only: a newline ends a command.
-const PREAMBLE_STEP = String.raw`(?:(?:source|\.)[ \t]+"?(?:${VARIABLE}|[^$\x60'"\\()\s;|&<>])*nvm\.sh"?|nvm[ \t]+use(?:[ \t]+[\w./*-]+)*|export(?:[ \t]+${ASSIGNMENT})+)`
+const PREAMBLE_STEP = String.raw`(?:(?:source|\.)[ \t]+"?(?:${VARIABLE}|[^$\x60'"\\()\s;|&<>])*nvm\.sh"?|nvm[ \t]+use(?:[ \t]+[\w./*-]+)*|export(?:[ \t]+${ASSIGNMENT})+|git[ \t]+(?:rev-parse(?:[ \t]+[\w./@^~-]+)*|status(?:[ \t]+-{1,2}[\w-]+)*))`
 const PREAMBLE = new RegExp(String.raw`^(?:${PREAMBLE_STEP}(?:[ \t]+(?:\d*>\s*/dev/null|\d+>&\d+))*[ \t]*&&\s*)+`)
 // `alone`: the line is one command, not a pipe, a chain or a second line; only such a run can be the one a `ran` names.
 // `ended`: false for a run gone to the background, whose exit this module never sees; `ok` then says nothing.
