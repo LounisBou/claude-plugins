@@ -238,7 +238,7 @@ describe('round', () => {
     assert.equal(main(f.ctx, ['round', '--by-urgency']), 0)
     assert.deepEqual(f.out.filter(l => l.startsWith('round ')), [
       'round q | operator | from Orch: v | since T | blocks: phase 3 | open | due | sender gone'.replace(' | blocks: phase 3', ' | blocks: -'),
-      'round g | operator | from Orch: g | since T | blocks: - | open | due | sender gone',
+      'round g | operator | from Orch: g | since T | blocks: - | open | due | remote on box',
       'round r | operator | from Orch: r | since T | blocks: - | open | due | remote on bench',
     ])
   })
@@ -252,7 +252,7 @@ describe('round', () => {
       writeFileSync(join(old, `Orch__${id}`), JSON.stringify({ name: `Orch: ${id}`, role: 'orchestrator', context_tokens: 5, context_percent: 1, window: 100, waiting: null, blocks: null, waiting_since: null, updated_at, machine: 'bench' }))
     }
     assert.equal(main(f.ctx, ['round', '--by-urgency']), 0)
-    assert.deepEqual(f.out.filter(l => l.startsWith('round ')).map(l => l.replace(/^round (\S+) .* \| /, '$1 ')), ['cut remote on bench', 'day sender gone'])
+    assert.deepEqual(f.out.filter(l => l.startsWith('round ')).map(l => l.replace(/^round (\S+) .* \| /, '$1 ')), ['cut remote on bench', 'day remote on box'])
     assert.deepEqual(f.err, ['coordinator: the remote row of Orch: cut is read from store/remote/, which an earlier release writes'])
   })
 

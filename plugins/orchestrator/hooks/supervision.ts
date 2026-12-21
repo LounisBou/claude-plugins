@@ -1878,6 +1878,15 @@ export async function coordinatorRuns($: Host<'env' | 'fs' | 'process'>): Promis
   return alive === null || runsLive(alive, pid, tty)
 }
 
+// Whether this machine's coordinator reads the store itself, so that nothing is left for a pull from another machine and
+// no inbox is read: a record naming a coordinator whose process runs (coordinatorRuns). A record left by a coordinator
+// whose process ended (a reboot) is none: its orchestrators' rows and answers would wait for nobody. A record that cannot
+// be read is none too: a row left or an inbox read for nobody costs nothing.
+export async function coordinatorReadsHere($: Host<'env' | 'fs' | 'process'>): Promise<boolean> {
+  const text = String(await $.fs.read(`${await stateDir($)}/coordinator.json`).catch(() => ''))
+  return coordinatorOf(text) !== null && await coordinatorRuns($)
+}
+
 // The record follows the pane this host shows, both ways. A coordinator's pane the module draws,
 // with its record gone, or naming another session whose process is known to run no more, is
 // recorded again: there is one record for the machine, and a second session of the role (two
@@ -3151,8 +3160,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         pane.roundSeen = await roundMtime($)
         // A question asked with `ask` is drawn while its asker has a live row on this machine, as an entry is.
         // One moved to a successor by its name alone is drawn while a live record of that name hosts it.
-        // A replica of one asked on another machine, while a live remote row of its asker's name was measured there
-        // (an auditor's or a coordinator's, whose row does not travel: one of that machine's).
+        // A replica of one asked on another machine, unless a live row of its asker's name was measured elsewhere (replicaDrawn).
         const allAsked = await readAsked($)
         const hostedAsked = await hostedSuccessors($, allAsked.map(askedAsEntry), local, store.alive, new Set(allAsked.map(entry => entry.id)))
         const localAsked = allAsked.filter(entry => entry.origin !== undefined
@@ -4305,7 +4313,7 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
   const stored = parseSessionRow(String(await $.fs.read(`${store}/${sessionKey(sessionId)}`).catch(() => '')))
   if (stored?.role !== 'orchestrator') return
   const read = await withShown($, sessionId, stored)
-  if ((await coordinatorAddress($))?.local) return
+  if (await coordinatorReadsHere($)) return
   const prs = await pullRequestsOf($, sessionId, read)
   const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
   const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
@@ -4329,7 +4337,7 @@ export async function leaveOwnRow($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
 // The workers file left again from the agents read now, with no turn of the orchestrator: a worker's wait on the operator
 // ends at its own tab, and nothing tells its idle orchestrator. A coordinator on this machine reads the store: nothing is left.
 async function refreshLeftWorkers($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, own: SessionRow, name: string): Promise<void> {
-  if ((await coordinatorAddress($))?.local) return
+  if (await coordinatorReadsHere($)) return
   const read = await withShown($, sessionId, own)
   const listed = livePids(await $.process.run(['ps', '-A', '-o', 'pid=,stat=,tty='], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null))
   const fleet = await fleetOf($, read, (await $.env.get('HOME') ?? '').replace(/\/+$/, ''), listed, new Set())
@@ -4423,7 +4431,7 @@ export async function refreshLeftRow($: Host<'clock' | 'env' | 'fs' | 'plugin' |
  * fails is one log line.
  */
 async function leaveProposal($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, entry: RoundEntry | null): Promise<void> {
-  if ((await coordinatorAddress($))?.local) return
+  if (await coordinatorReadsHere($)) return
   const dir = `${await dataDir($)}/${ENTRIES_LEFT_DIR}`
   const own = `${sessionId.replace(/[^A-Za-z0-9._-]/g, '_')}-`
   const kept = entry === null ? null : `${entry.id}.json`

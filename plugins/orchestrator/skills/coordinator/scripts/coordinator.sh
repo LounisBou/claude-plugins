@@ -117,8 +117,8 @@
 #   settled: <n> answered, <n> withdrawn (round --all prints them)
 # when the round holds any of them, and none of theirs is printed: they are done, and a round that
 # keeps them whole grows with every question ever asked. « remote on <machine> » marks a
-# sender on another machine whose remote row is in the store, « sender gone » one with neither a row
-# nor a session. « due » marks an open question
+# sender on another machine, by its remote row in the store or else by the machine it asked on;
+# « sender gone » a sender of this machine with no session. « due » marks an open question
 # the coordinator presents in its tab: its sender marked it urgent, or no pane of the
 # coordinator is open (<state>/pane.json, written by the hooks module while it is; round.ts paneOpen
 # says when its record counts); any other open question is the pane's alone, however long

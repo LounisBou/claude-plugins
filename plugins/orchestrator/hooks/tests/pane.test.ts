@@ -3297,13 +3297,13 @@ test('a question from another machine whose sender\'s row is only in the earlier
   expect(await drawnNow()).toContain('not delivered: no answer — the answer to Orch: belt on far (blocks: acme/app#1)')
 })
 
-test('a replica of a question asked with ask on another machine is drawn only while a live remote row of its asker was measured on that machine', async () => {
+test('a replica of a question asked with ask on another machine is drawn with no row of its asker, hidden by a row of its asker measured on another machine', async () => {
   const replica = askedObject('s-far', 'Orch: belt', '2026-10-30T10:04:00.000Z', { origin: { machine: 'far', address: FAR } })
   const { fx, render } = await askedPane([replica])
   const drawnNow = async () => texts(await render())
-  // No remote row: not drawn, not counted.
-  expect((await drawnNow()).some(t => t === 'Orch: belt · orchestrator · box-1' || t.startsWith('Questions for you —'))).toBe(false)
-  // A row of its asker's name measured on another machine: still not drawn.
+  // No remote row (a coordinator registered on its machine stops its rows travelling): drawn all the same, as the status bar counts it.
+  expect(await drawnNow()).toContain('Questions for you — 1 pending')
+  // A row of its asker's name measured on another machine: not drawn.
   remoteRow(fx, 'Orch: belt', 'near')
   expect((await drawnNow()).some(t => t === 'Orch: belt · orchestrator · box-1' || t.startsWith('Questions for you —'))).toBe(false)
   remoteRow(fx, 'Orch: belt', 'far')

@@ -197,6 +197,13 @@ test('a coordinator on this machine reads the store itself: no row is left', asy
   expect([fx.files.has(LEFT), fx.sent]).toEqual([false, []])
 })
 
+test('a coordinator record whose process ended is no coordinator here: the row is left for the pull', async () => {
+  const fx = fake({ ps: '  501 S+ ttys002\n' })
+  fx.files.set(RECORD, JSON.stringify({ name: 'Coord: gone', tty: '/dev/ttys7', pid: 7002 }))
+  await leaveOwnRow(fx.dollar, 's-one')
+  expect(parseRemoteRow(leftText(fx))!.name).toBe('Orch: belt')
+})
+
 test('no coordinator known here: the row is left all the same, for a coordinator elsewhere whose pull reads this machine', async () => {
   const fx = fake({ learnt: false })
   await leaveOwnRow(fx.dollar, 's-one')
@@ -888,12 +895,14 @@ test('the workers file never passes 16 KiB: the sender drops the last workers, a
   expect(parseLeftWorkers({ ...over, workers: all.slice(0, 2) })).not.toBeNull()
 })
 
-// Only an orchestrator's row travels: an auditor's question asked on another machine is drawn while
-// that machine is heard from, an orchestrator's while its own row is.
-test('a replica is drawn while its asker\'s row lives there, or, for an auditor, while a row of its machine does', () => {
+// A replica open in the round is counted by the status bar: it is drawn whether a row of its asker
+// travels or not (a coordinator registered on its machine stops its orchestrators leaving theirs),
+// hidden only by a row of its asker's name measured on another machine than the one it was asked on.
+test('a replica is drawn with no row of its asker, and hidden by its asker\'s row from another machine', () => {
   const rows = withRemote({}, [remote()], Date.now(), REMOTE_STALE_AFTER_MS)
   expect(replicaDrawn({ name: 'Audit: far', role: 'auditor' }, 'bench-mac', rows)).toBe(true)
-  expect(replicaDrawn({ name: 'Audit: far', role: 'auditor' }, 'other-mac', rows)).toBe(false)
+  expect(replicaDrawn({ name: 'Audit: far', role: 'auditor' }, 'other-mac', rows)).toBe(true)
   expect(replicaDrawn({ name: 'Orch: far', role: 'orchestrator' }, 'bench-mac', rows)).toBe(true)
-  expect(replicaDrawn({ name: 'Orch: gone', role: 'orchestrator' }, 'bench-mac', rows)).toBe(false)
+  expect(replicaDrawn({ name: 'Orch: far', role: 'orchestrator' }, 'other-mac', rows)).toBe(false)
+  expect(replicaDrawn({ name: 'Orch: no row', role: 'orchestrator' }, 'bench-mac', {})).toBe(true)
 })

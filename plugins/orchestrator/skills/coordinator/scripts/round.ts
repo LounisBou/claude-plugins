@@ -257,11 +257,12 @@ const presents = (entry: Entry, view: View): boolean => view.text || isDue(entry
 /** The lines of one entry: its header, then its question and its close when they are printed. */
 export function entryLines(entry: Entry, view: View): string[] {
   const from = text(entry, 'from')
-  const machine = isObject(entry['origin']) ? view.remote.get(from) : undefined
+  // A sender on another machine is never judged gone here: with no remote row (a coordinator registered on its
+  // machine stops its rows travelling), it is named by the machine it asked on.
+  const origin = entry['origin']
+  const machine = isObject(origin) ? view.remote.get(from) ?? shown(or(origin['machine'], '?')) : undefined
   const session = entry['session']
-  const gone = isObject(entry['origin'])
-    ? machine === undefined
-    : typeof session === 'string' && session !== '' && !view.live.has(session.replace(/[^A-Za-z0-9._-]/gu, '_'))
+  const gone = !isObject(origin) && typeof session === 'string' && session !== '' && !view.live.has(session.replace(/[^A-Za-z0-9._-]/gu, '_'))
   const due = isDue(entry, view)
   const where = machine !== undefined ? ` | remote on ${machine}` : gone ? ' | sender gone' : ''
   const lines = [`round ${text(entry, 'id')} | ${text(entry, 'kind')} | from ${from} | since ${text(entry, 'since')} | blocks: ${shown(or(entry['blocks'], '-'))} | ${text(entry, 'status')}${due ? ' | due' : ''}${where}`]

@@ -148,6 +148,27 @@ test('a live operator wait whose blocks is empty vouches for nothing: unknown, n
   expect(openQuestions({ ...wait, blocks: 'phase 3', relayed: fingerprint({ kind: 'operator', blocks: 'phase 3', question: '' }) })).toEqual([{ since: 'T', blocks: 'phase 3' }])
 })
 
+// A coordinator's record left on the asker's machine by a coordinator whose process ended (a reboot) is no coordinator there:
+// the inbox the coordinator's machine writes the answer into is read on its timer all the same.
+test('a coordinator record whose process ended arms the inbox timer, and the answer written there is applied', async () => {
+  const { sender, coordinator, submitted, id } = await askedAcross()
+  sender.files.set(RECORD, JSON.stringify({ name: 'Coord: gone', tty: '/dev/ttys7', pid: 7002 }))
+  const run = sender.dollar.process.run
+  sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => argv[0] === 'ps' && argv[1] === '-A'
+    ? { exitCode: 0, stdout: '  501 S+ ttys002\n', stderr: '' }
+    : run(argv, init)
+  forgetInboxTimer()
+  sender.later.splice(0)
+  await armInboxDue(sender.dollar, 's-one')
+  const timers = sender.later.filter(t => t.ms === INBOX_EVERY_MS && !t.cancelled)
+  expect(timers.length).toBe(1)
+  await pullRemoteAsked(coordinator.dollar)
+  await answerAskedFromPane(coordinator.dollar, id, 'A : acme/app#1 first')
+  await timers[0]!.fn()
+  expect(objectAt(sender, id).status).toBe('answered')
+  expect(submitted.length).toBe(1)
+})
+
 // --- the wiring over a faked $ ------------------------------------------------------------
 
 // The coordinator is registered on this machine unless `remote`, where none is: the file an earlier
