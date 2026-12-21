@@ -63,9 +63,14 @@ const CLIMB_REDIRECT = /&?>>?\|?\s*["']?\/tmp\/\.\.\//
 export function climbsOutOfTmp(command: string): boolean {
   if (!command.includes(CLIMBS_OUT_OF_TMP)) return false
   try {
-    // A heredoc body or here-string is data: the redirection is read on the line without it.
-    const bodies = readCommands(command).flatMap(read => read.stdin)
-    if (CLIMB_REDIRECT.test(bodies.reduce((line, body) => line.replace(body, ''), command))) return true
+    // A heredoc body or here-string is data: the redirection is read on the line without it. The
+    // bodies follow the line, so each is cut at its last match, the last first: a body repeating
+    // the redirection's own path leaves that path on the line.
+    const line = readCommands(command).flatMap(read => read.stdin).reduceRight((rest, body) => {
+      const at = rest.lastIndexOf(body)
+      return at < 0 ? rest : rest.slice(0, at) + rest.slice(at + body.length)
+    }, command)
+    if (CLIMB_REDIRECT.test(line)) return true
     return simpleCommands(command).some(argv => !PRINTS.test(argv[0] ?? '') && argv.some(word => word.includes(CLIMBS_OUT_OF_TMP) && !/\s/.test(word)))
   } catch {
     return true
