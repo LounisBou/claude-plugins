@@ -173,7 +173,8 @@ test("a /tmp/../ that is only data in an agent's command is not a path: the host
 
 test("a /tmp/../ path a command opens or writes is refused, quoted or redirected", async () => {
   for (const command of ['rm -f "/tmp/../private/tmp/x"', 'cat secret > /tmp/../private/tmp/x', 'cat > /tmp/../private/tmp/x <<EOF\nhi\nEOF',
-    'cat > /tmp/../private/tmp/x <<EOF\n/tmp/../private/tmp/x\nEOF', "cat > /tmp/../private/tmp/x <<'E'\ncat > /tmp/../private/tmp/x\nE", 'bash -c "cp a /tmp/../private/tmp/b"']) {
+    'cat > /tmp/../private/tmp/x <<EOF\n/tmp/../private/tmp/x\nEOF', "cat > /tmp/../private/tmp/x <<'E'\ncat > /tmp/../private/tmp/x\nE",
+    "cat <<< '/tmp/../private/tmp/b' > /tmp/../private/tmp/b", 'bash -c "cp a /tmp/../private/tmp/b"']) {
     const given = await answer(fake().parts, { decision: 'ask', reason: 'cp outside the allowed directories' }, { ...CHECK, input: { command } })
     expect(fieldsOf(given)?.['decision'], command).toBe('deny')
   }
