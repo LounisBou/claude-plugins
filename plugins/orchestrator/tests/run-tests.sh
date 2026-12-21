@@ -12979,6 +12979,16 @@ out=$(homecmd env ORCHESTRATOR_HOST_ENV='["HOME=/h","CLAUDE_CONFIG_DIR=/plan/two
 check "the move's home server starts on the session's own plan, not its runner's" "/plan/two" "$(sfield "$out" home_config)"
 out=$(homecmd env ORCHESTRATOR_HOST_ENV='["HOME=/h"]' ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" home --session "$HSID" --name "Orch: conv" --prompt "Go on" 2>&1)
 check "and a session on plan 1 is moved on plan 1, its runner's variable dropped" "none" "$(sfield "$out" home_config)"
+# A coordinator resumes with its 2 s bar (row 898), whether or not its launch carried it: in the
+# settings it replays, or in new ones when it had none. An orchestrator keeps its own settings.
+printf '{"statusLine":{"type":"command","command":"/x/bar.sh"}}\n' > "$HCONF/settings.json"
+CBAR='"statusLine":{"type":"command","command":"/x/bar.sh","refreshInterval":2}'
+out=$(homecmd env ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" home --session "$HSID" --name "Coord: conv" --prompt "Go on" 2>&1)
+bare=$(HARGV_OVERRIDE='["/opt/x/host","--model","a-model","--name","Coord: start"]' homecmd env ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" home --session "$HSID" --name "Coord: conv" --prompt "Go on" 2>&1)
+orch=$(homecmd env ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" home --session "$HSID" --name "Orch: conv" --prompt "Go on" 2>&1)
+check "a coordinator's move resumes with its 2 s bar, in the settings it replays or in new ones; an orchestrator's keeps its own" "1|1|0" \
+  "$(sfield "$out" home_launch | grep -cF "'{\"k\":1,$CBAR}'")|$(sfield "$bare" home_launch | grep -cF "'{$CBAR}' --resume $HSID")|$(sfield "$orch" home_launch | grep -c refreshInterval)"
+rm -f "$HCONF/settings.json"
 # A successor the launcher named passes no --name: the name is the session's own, read on its tty.
 printf '/dev/ttys900 999991 /opt/x/host --resume x --name Orch: conv\n' > "$WORK/home-ps"
 out=$(homecmd env ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_PS_TABLE="$WORK/home-ps" bash "$AGENT" home --session "$HSID" --prompt "Go on" 2>&1)

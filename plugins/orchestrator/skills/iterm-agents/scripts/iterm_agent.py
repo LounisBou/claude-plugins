@@ -5847,6 +5847,7 @@ def cmd_home(args):
     if not os.path.isdir(cwd):
         die("home: the session's directory '%s' is not there; the session stays where it is"
             % cwd)
+    resume = with_coord_bar(resume, args.name, cwd)
     import shlex
     import shutil
     cli = shutil.which(HOST_CLI) or HOST_CLI
@@ -6392,6 +6393,28 @@ def status_line_of(dir_):
         if isinstance(value, dict):
             line = value
     return line
+
+
+def with_coord_bar(words, name, dir_):
+    """The resume `words` of a coordinator carry its 2 s bar, as its launch does, whether or not
+    the session it resumes was launched with it: the bar goes into the `--settings` JSON they
+    replay, or into a new one before `--resume`. A settings file is replayed as it is."""
+    line = status_line_of(dir_) if title_role(name) == COORD else None
+    if not line:
+        return words
+    bar = dict(line, refreshInterval=COORD_BAR_SECONDS)
+    words = list(words)
+    if "--settings" in words[:-1]:
+        at = words.index("--settings") + 1
+        try:
+            settings = json.loads(words[at])
+        except ValueError:
+            return words
+        if isinstance(settings, dict):
+            words[at] = json.dumps(dict(settings, statusLine=bar), separators=(",", ":"))
+        return words
+    at = words.index("--resume")
+    return words[:at] + ["--settings", json.dumps({"statusLine": bar}, separators=(",", ":"))] + words[at:]
 
 
 def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_file="",
