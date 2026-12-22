@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { blockerText, excerpt, holdText, splitLabel, when } from '../web/lib/format.js'
 import { markdown } from '../web/lib/markdown.js'
-import { needs, reportPath, routeOf } from '../web/lib/routes.js'
+import { needs, reportPath, routeOf, rowPath } from '../web/lib/routes.js'
 
 const NOW = new Date('2026-03-10T10:00:00Z')
 
@@ -57,6 +57,9 @@ describe('the addresses', () => {
   it('names each page', () => {
     assert.deepEqual(routeOf('/'), { page: 'home' })
     assert.deepEqual(routeOf('/o/x/pr'), { page: 'orchestration', id: 'x', section: 'pr' })
+    assert.deepEqual(routeOf('/etat/due'), { page: 'state', state: 'due' })
+    assert.deepEqual(routeOf('/etat/autre'), { page: 'missing' })
+    assert.deepEqual(routeOf(rowPath({ project: 'a b', id: 7 })), { page: 'row', project: 'a b', row: '7' })
     assert.deepEqual(routeOf('/o/x/autre'), { page: 'missing' })
     assert.deepEqual(routeOf('/%E0%A4%A'), { page: 'missing' })
     assert.deepEqual(routeOf(reportPath({ project: 'a b', file: 'report-x.md' })), { page: 'report', project: 'a b', file: 'report-x.md' })

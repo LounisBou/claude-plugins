@@ -1,155 +1,132 @@
-// Variant A, « Registre »: a ledger. One rail names every session, a page is one long sheet read by scrolling,
-// an index of its sections kept in sight.
-import { h } from './lib/dom.js'
-import { bareName, holdText, plural, PRESENCE, STATE_ORDER, STATES, when } from './lib/format.js'
-import { askedItem, countLine, empty, failure, finder, findText, goalItem, labelNodes, linkMark, prose, prSections, questionBody, questionTitle, reportItem, rowItem, stateBar, stateTag, todoItem } from './lib/parts.js'
-import { orchestrationPath, SECTIONS } from './lib/routes.js'
+// Variant C, « Salle de contrôle »: dark, read by state before it is read by orchestration. A strip of five
+// states stands on every page; the home is a wall where each open row is one lamp, and a lamp opens beside the wall.
+import { h, stateIcon } from './lib/dom.js'
+import { bareName, holdText, plural, PRESENCE, splitLabel, STATE_ORDER, STATES, when } from './lib/format.js'
+import { askedItem, countLine, empty, failure, finder, findText, goalItem, labelNodes, linkMark, prose, prSections, questionBody, questionTitle, reportItem, rowFacts, rowItem, stateTag, todoItem } from './lib/parts.js'
+import { orchestrationPath, rowPath } from './lib/routes.js'
 
-const REPORTS_SHOWN = 8
-const isQuiet = card => card.presence === 'none' || card.presence === 'asleep'
 const hasNothing = card => card.rows.open + card.prs + card.questions + card.todos === 0
-const GROUPS = [
-  ['Orchestrations', card => card.role === 'orchestrator' && !(isQuiet(card) && hasNothing(card))],
-  ['Coordination et audits', card => card.role !== 'orchestrator'],
-  ['Au repos', card => card.role === 'orchestrator' && isQuiet(card) && hasNothing(card)],
-]
-
-const presence = card => h('span', { class: `presence is-${card.presence}`, title: PRESENCE[card.presence] })
-
-function rail(route, state, linked) {
-  const entry = (href, text, count, current) => h('a', { href, 'aria-current': current && 'page' }, h('span', {}, text), count > 0 && h('b', {}, count))
-  const { totals } = state
-  return h('nav', { class: 'rail', 'data-scroll': 'rail', 'aria-label': 'Navigation' },
-    h('div', { class: 'rail-head' }, h('a', { class: 'brand', href: '/' }, 'supervision'), linkMark(linked),
-      h('button', { type: 'button', class: 'menu', 'aria-expanded': 'false', onclick: event => {
-        const open = document.body.classList.toggle('rail-open')
-        event.currentTarget.setAttribute('aria-expanded', String(open))
-      } }, 'Menu')),
-    h('div', { class: 'rail-body' },
-      entry('/', 'Registre', 0, route.page === 'home'),
-      entry('/questions', 'Questions en attente', totals.questions, route.page === 'questions'),
-      entry('/rapports', 'Rapports et artefacts', totals.reports, route.page === 'reports' || route.page === 'report'),
-      GROUPS.map(([title, test]) => {
-        const cards = state.cards.filter(test)
-        return cards.length > 0 && [h('h2', {}, title), cards.map(card => h('a', { href: orchestrationPath(card.id), 'aria-current': route.id === card.id && 'page' }, presence(card), h('span', {}, bareName(card.name)), card.rows.open > 0 && h('b', {}, card.rows.open)))]
-      })))
-}
-
-// `spare`: left out of a phone's line when it is zero.
-const figure = (label, value, tone, spare = tone !== undefined) => h('span', {
-  class: `fig${value === 0 ? ' zero' : ''}${spare ? ' spare' : ''}${tone !== undefined && value > 0 ? ` s-${tone}` : ''}`, 'data-label': value === 1 ? label.replace(/s$/, '') : label,
-}, value)
-
 // Another machine's record is not read here: its rows are unknown, never none.
 const linesUnread = card => card.presence === 'remote' && card.projects.length === 0
 
-const line = card => h('a', { class: 'line', href: orchestrationPath(card.id), 'data-card': card.id },
-  h('span', { class: 'who' }, presence(card), h('b', {}, bareName(card.name)), h('small', {}, `${card.machine}, ${PRESENCE[card.presence]}`)),
-  linesUnread(card) ? h('span', { class: 'fig zero', 'data-label': 'lignes', title: 'Ses lignes sont sur l’autre machine, elles ne sont pas lues ici' }, '?') : figure('lignes', card.rows.open), h('span', { class: 'split' }, stateBar(card.rows)),
-  figure('échues', card.rows.due, 'due'), figure('à lancer', card.rows.ready, 'ready'),
-  figure('PR', card.prs), figure('questions', card.questions, 'due', false), figure('à faire', card.todos, undefined, true),
-  h('span', { class: `fig${card.goals.total === 0 ? ' zero spare' : ''}`, 'data-label': 'objectifs' }, card.goals.total === 0 ? 0 : `${card.goals.met}/${card.goals.total}`))
-
-const HEADINGS = ['Session', 'Lignes', 'Répartition', 'Échues', 'À lancer', 'PR', 'Questions', 'À faire', 'Objectifs']
-
-function home({ state }) {
-  const { totals } = state
-  return [
-    h('header', { class: 'head' }, h('h1', {}, 'Registre'),
-      h('p', { class: 'sum' }, [plural(totals.rows, 'ligne ouverte', 'lignes ouvertes'), plural(totals.prs, 'PR ouverte', 'PR ouvertes'), plural(totals.questions, 'question en attente', 'questions en attente'), plural(totals.todos, 'demande')].join(' · ')),
-      h('p', { class: 'dim' }, state.readAt === null ? 'Aucun relevé de la machine.' : `Relevé de ${state.machine} : ${when(state.readAt)}`)),
-    h('p', { class: 'legend' }, STATE_ORDER.map(stateTag)),
-    GROUPS.map(([title, test]) => {
-      const cards = state.cards.filter(test)
-      return cards.length > 0 && h('section', { class: 'table' }, h('h2', {}, title), h('div', { class: 'line heads', 'aria-hidden': 'true' }, HEADINGS.map(text => h('span', {}, text))), cards.map(line))
-    }),
-  ]
+function top(route, state, linked) {
+  const link = (href, text, count, current) => h('a', { href, 'aria-current': current && 'page' }, text, count > 0 && h('b', {}, count))
+  const total = name => state.cards.reduce((sum, card) => sum + card.rows[name], 0)
+  return h('header', { class: 'top' },
+    h('nav', { class: 'pages', 'aria-label': 'Pages' },
+      link('/', 'Mur', 0, route.page === 'home' || route.page === 'row'), link('/questions', 'Questions', state.totals.questions, route.page === 'questions'),
+      link('/rapports', 'Rapports', 0, route.page === 'reports' || route.page === 'report'), linkMark(linked)),
+    h('nav', { class: 'strip', 'aria-label': 'États' }, STATE_ORDER.map(name => h('a', { href: `/etat/${name}`, class: `lit-${name}${total(name) === 0 ? ' none' : ''}`, 'aria-current': route.state === name && 'page', title: STATES[name].hint },
+      h('b', {}, total(name)), h('span', {}, stateIcon(name), total(name) > 1 ? STATES[name].plural : STATES[name].label)))))
 }
 
-const rowSummary = row => [
-  h('span', { class: 'num' }, row.id), h('span', { class: 'cell-state' }, stateTag(row.state)),
-  h('span', { class: 'label' }, labelNodes(row)), h('span', { class: 'blocker' }, holdText(row)),
-]
+const lamp = (row, chosen) => h('a', { class: `lamp lit-${row.state}`, href: rowPath(row), 'aria-current': chosen === row && 'true', title: `${row.id} ${splitLabel(row.label).code ?? row.label}`, 'aria-label': `Ligne ${row.id}, ${STATES[row.state].label}` }, stateIcon(row.state))
 
-const NAMES = { lignes: 'Lignes', pr: 'PR', objectifs: 'Objectifs', questions: 'Questions', todo: 'À faire', rapports: 'Rapports' }
+const figures = card => h('span', { class: 'figures' },
+  h('span', {}, h('b', {}, linesUnread(card) ? '?' : card.rows.open), card.rows.open > 1 || linesUnread(card) ? ' lignes' : ' ligne'), h('span', {}, h('b', {}, card.prs), ' PR'),
+  h('span', { class: card.questions > 0 && 'alarm' }, h('b', {}, card.questions), card.questions > 1 ? ' questions' : ' question'),
+  card.todos > 0 && h('span', {}, h('b', {}, card.todos), ' à faire'))
 
-function orchestration({ detail, reports }, section) {
+const unit = (card, rows, chosen) => h('section', { class: `unit is-${card.presence}` },
+  h('a', { class: 'unit-head', href: orchestrationPath(card.id), 'data-card': card.id }, h('h2', {}, h('i', { class: `led is-${card.presence}` }), bareName(card.name)), h('small', {}, `${card.machine}, ${PRESENCE[card.presence]}`), figures(card)),
+  rows.length > 0 && h('div', { class: 'lamps' }, rows.map(row => lamp(row, chosen))))
+
+function wall({ state, rows }, chosen = null) {
+  const groups = [state.cards.filter(card => card.rows.open > 0), state.cards.filter(card => card.rows.open === 0 && !hasNothing(card)), state.cards.filter(hasNothing)]
+  const draw = cards => cards.map(card => unit(card, rows.filter(row => row.orchestration === card.id), chosen))
+  return h('div', { class: 'wall' },
+    h('p', { class: 'status' }, `${plural(state.totals.rows, 'ligne ouverte', 'lignes ouvertes')}, ${plural(state.totals.prs, 'PR ouverte', 'PR ouvertes')}. ${state.readAt === null ? 'Aucun relevé.' : `Relevé de ${when(state.readAt)}.`}`),
+    h('div', { class: 'units' }, draw(groups[0])),
+    groups[1].length > 0 && h('div', { class: 'units small' }, draw(groups[1])),
+    groups[2].length > 0 && [h('h2', { class: 'rest' }, 'Éteintes'), h('div', { class: 'units small off' }, draw(groups[2]))])
+}
+
+const rowSummary = row => [h('span', { class: `mark lit-${row.state}` }, stateIcon(row.state), h('b', {}, row.id)), h('span', { class: 'label' }, labelNodes(row)), h('span', { class: 'hold' }, holdText(row))]
+
+function rowPage(data, route) {
+  const row = data.rows.find(one => one.project === route.project && String(one.id) === route.row)
+  const card = row === undefined ? undefined : data.state.cards.find(one => one.id === row.orchestration)
+  const near = data.rows.filter(one => one.orchestration === row?.orchestration)
+  const at = near.indexOf(row)
+  const step = (other, text) => other !== undefined && h('a', { href: rowPath(other) }, text)
+  return {
+    title: `Ligne ${route.row}`,
+    body: h('div', { class: 'split' }, wall(data, row ?? null), h('aside', { class: 'focus', 'data-scroll': `ligne-${route.project}-${route.row}` },
+      h('nav', { class: 'steps', 'aria-label': 'Lignes voisines' }, h('a', { href: '/' }, 'Fermer'), step(near[at - 1], 'Précédente'), step(near[at + 1], 'Suivante')),
+      row === undefined ? empty('Cette ligne n’est plus ouverte.') : [h('p', {}, stateTag(row.state), ' ', h('a', { href: orchestrationPath(row.orchestration) }, bareName(card?.name ?? row.project))),
+        h('h1', {}, h('span', { class: 'num' }, row.id), ' ', labelNodes(row)), rowFacts(row)])),
+    enter: () => {
+      if (matchMedia('(max-width: 899px)').matches) window.scrollTo(0, 0)
+      else document.querySelector('.lamp[aria-current]')?.scrollIntoView({ block: 'nearest' })
+    },
+  }
+}
+
+function statePage({ state, rows }, { state: name }) {
+  const list = rows.filter(row => row.state === name)
+  const items = list.map(row => ({ node: rowItem(row, rowSummary), text: findText(row), state: row.state, orchestration: row.orchestration }))
+  const find = finder({ name: `etat-${name}`, placeholder: 'Chercher dans ces lignes', items })
+  return { title: STATES[name].plural, body: [
+    h('div', { class: 'head' }, h('h1', {}, `${list.length} `, STATES[name].plural.toLowerCase()), h('p', { class: 'dim' }, `${STATES[name].hint[0].toUpperCase()}${STATES[name].hint.slice(1)}.`), items.length > 0 && find.input),
+    items.length === 0 && empty('Aucune ligne dans cet état.'),
+    state.cards.filter(card => items.some(one => one.orchestration === card.id)).map(card => h('section', { class: 'group' }, h('h2', {}, h('a', { href: orchestrationPath(card.id) }, bareName(card.name))), items.filter(one => one.orchestration === card.id).map(one => one.node))), find.none] }
+}
+
+const questionPanel = (question, open, link = null) => h('details', { class: `question${question.urgent ? ' urgent' : ''}`, 'data-key': question.id, open },
+  h('summary', {}, h('span', { class: 'label' }, question.urgent && h('b', { class: 'alarm' }, 'Urgent '), questionTitle(question)), h('time', {}, when(question.at))), link, questionBody(question))
+
+function orchestration({ detail, reports }, route) {
   const items = detail.rowList.map(row => ({ node: rowItem(row, rowSummary), text: findText(row), state: row.state }))
   const find = finder({ name: 'lignes', placeholder: 'Chercher dans les lignes', items, states: detail.rows })
   const own = reports.filter(report => report.orchestration === detail.id)
-  const counts = { lignes: detail.rows.open, pr: detail.prs, objectifs: detail.goalList.length, questions: detail.questions, todo: detail.todoList.length, rapports: own.length }
-  const part = (name, ...children) => h('section', { id: name, class: 'part' }, h('h2', {}, NAMES[name], ' ', h('small', {}, counts[name])), children)
-  const to = name => event => {
-    event.preventDefault()
-    history.replaceState(null, '', orchestrationPath(detail.id, name))
-    document.getElementById(name)?.scrollIntoView()
+  const reportItems = own.map(report => ({ node: reportItem(report), text: `${report.title} ${report.file}` }))
+  const reportFind = finder({ name: 'rapports', placeholder: 'Chercher un rapport', items: reportItems })
+  const panel = (name, title, count, open, ...children) => h('details', { id: name, class: `panel at-${name}`, 'data-key': `panneau-${name}`, open: open || route.section === name }, h('summary', {}, h('h2', {}, title), h('b', {}, count)), h('div', { class: 'panel-body' }, children))
+  return {
+    title: bareName(detail.name),
+    enter: route.section === null ? undefined : () => document.getElementById(route.section)?.scrollIntoView(),
+    body: [
+      h('div', { class: 'head' }, h('h1', {}, h('i', { class: `led is-${detail.presence}` }), bareName(detail.name)),
+        h('p', { class: 'dim' }, [`${detail.machine}, ${PRESENCE[detail.presence]}`, detail.context > 0 && `contexte ${detail.context} %`, detail.agents.length > 0 && `agents : ${detail.agents.map(name => name.replace(/^Work: /, '')).join(', ')}`].filter(Boolean).join(' · ')),
+        detail.presence === 'remote' && h('p', { class: 'dim' }, 'Ses lignes sont sur l’autre machine : seules ses PR, questions et demandes sont lues ici.')),
+      h('div', { class: 'desk' },
+        panel('lignes', 'Lignes', detail.rows.open, true, items.length === 0 ? countLine(detail.records) : [find.input, find.chips, countLine(detail.records), items.map(one => one.node), find.none]),
+        h('div', { class: 'side' },
+          panel('questions', 'Questions', detail.questions, detail.questions > 0, detail.questionList.length + detail.askedList.length === 0 ? empty('Aucune question.') : [detail.questionList.map(question => questionPanel(question, question.status === 'open')), detail.askedList.length > 0 && [h('h3', {}, 'Posées par l’opérateur'), detail.askedList.map(askedItem)]]),
+          panel('pr', 'PR', detail.prs, detail.prs > 0, detail.prList.length === 0 ? empty('Aucune PR.') : prSections(detail.prList)),
+          panel('objectifs', 'Objectifs', `${detail.goals.met}/${detail.goals.total}`, detail.goals.total > 0, detail.goalList.length === 0 ? empty('Aucun objectif écrit.') : [detail.aims.map(aim => h('div', { class: 'aim' }, prose(aim))), detail.goalList.map(goalItem)]),
+          panel('todo', 'À faire', detail.todoList.length, false, detail.todoList.length === 0 ? empty('Rien à faire.') : detail.todoList.map(todoItem)),
+          panel('rapports', 'Rapports', own.length, false, own.length === 0 ? empty('Aucun rapport.') : [reportFind.input, reportItems.map(one => one.node), reportFind.none]))),
+    ],
   }
-  return [
-    h('header', { class: 'head' }, h('h1', {}, bareName(detail.name)),
-      h('p', { class: 'sum' }, [detail.machine, PRESENCE[detail.presence], detail.context !== null && detail.context > 0 && `contexte ${detail.context} %`, detail.projects.length > 0 && `projet ${detail.projects.join(', ')}`].filter(Boolean).join(' · ')),
-      detail.presence === 'remote' && h('p', { class: 'dim' }, 'Ses lignes sont sur l’autre machine : seules ses PR, questions et demandes sont lues ici.'),
-      detail.aims.length > 0 && h('details', { class: 'aim', 'data-key': 'aim' }, h('summary', {}, 'But'), detail.aims.map(prose)),
-      detail.agents.length > 0 && h('p', { class: 'dim' }, `Agents : ${detail.agents.join(', ')}`)),
-    h('nav', { class: 'index', 'aria-label': 'Sections' }, SECTIONS.map(name => h('a', { href: orchestrationPath(detail.id, name), class: counts[name] === 0 && 'zero', onclick: to(name) }, NAMES[name], ' ', h('b', {}, counts[name])))),
-    part('lignes', items.length === 0 ? [countLine(detail.records)] : [h('div', { class: 'tools' }, find.input, find.chips), countLine(detail.records), h('div', { class: 'rows' }, items.map(one => one.node)), find.none]),
-    part('pr', prSections(detail.prList)),
-    part('objectifs', detail.goalList.length === 0 ? empty('Aucun objectif écrit.') : detail.goalList.map(goalItem)),
-    part('questions', detail.questionList.length + detail.askedList.length === 0 ? empty('Aucune question.') : [
-      detail.questionList.map(question => questionBox(question, question.status === 'open')),
-      detail.askedList.length > 0 && [h('h3', {}, 'Posées par l’opérateur'), detail.askedList.map(askedItem)]]),
-    part('todo', detail.todoList.length === 0 ? empty('Rien à faire.') : detail.todoList.map(todoItem)),
-    part('rapports', own.length === 0 ? empty('Aucun rapport.') : [own.slice(0, REPORTS_SHOWN).map(reportItem),
-      own.length > REPORTS_SHOWN && detail.projects.map(project => h('a', { class: 'more', href: `/rapports/${encodeURIComponent(project)}` }, `Tous les rapports de ${project}`))]),
-  ]
 }
 
-const questionBox = (question, open, link = null) => h('details', { class: `question${question.urgent ? ' urgent' : ''}`, 'data-key': question.id, open },
-  h('summary', {}, h('span', { class: 'label' }, question.urgent && h('b', { class: 'tag bad' }, 'urgent '), questionTitle(question)), h('time', {}, when(question.at))),
-  link, questionBody(question))
-
-const questions = ({ questions: list }) => [
-  h('header', { class: 'head' }, h('h1', {}, 'Questions en attente'), h('p', { class: 'dim' }, 'Lecture seule : la réponse se donne dans la session.')),
-  list.length === 0 ? empty('Aucune question en attente.') : list.map(question => questionBox(question, true, h('p', { class: 'from' }, h('a', { href: orchestrationPath(question.orchestration) }, question.asker)))),
-]
-
-function reportsPage({ reports }, project) {
-  const list = project === null ? reports : reports.filter(report => report.project === project)
-  const projects = [...new Set(reports.map(report => report.project))].sort()
-  const items = list.map(report => ({ node: reportItem(report), text: `${report.title} ${report.file} ${report.project}` }))
+function reportsPage({ reports }, { project }) {
+  const items = reports.filter(report => project === null || report.project === project).map(report => ({ node: reportItem(report), text: `${report.title} ${report.file} ${report.project}` }))
   const find = finder({ name: 'rapports', placeholder: 'Chercher un rapport', items })
-  return [
-    h('header', { class: 'head' }, h('h1', {}, 'Rapports et artefacts'), h('p', { class: 'sum' }, plural(list.length, 'rapport'))),
-    h('div', { class: 'tools' }, find.input, h('div', { class: 'chips' },
-      [null, ...projects].map(name => h('a', { class: 'chip', href: name === null ? '/rapports' : `/rapports/${encodeURIComponent(name)}`, 'aria-current': name === project && 'page' }, name ?? 'Tous')))),
-    h('div', { class: 'reports' }, items.map(one => one.node)), find.none,
-  ]
+  return { title: 'Rapports et artefacts', body: [
+    h('div', { class: 'head' }, h('h1', {}, 'Rapports et artefacts'), h('div', { class: 'chips' }, [null, ...new Set(reports.map(report => report.project))].map(name => h('a', { class: 'chip', href: name === null ? '/rapports' : `/rapports/${encodeURIComponent(name)}`, 'aria-current': name === project && 'page' }, name ?? 'Tous'))), find.input),
+    h('div', { class: 'column' }, items.map(one => one.node)), find.none] }
 }
-
-const reportPage = ({ report }) => [
-  h('header', { class: 'head' }, h('p', { class: 'dim' }, h('a', { href: `/rapports/${encodeURIComponent(report.project)}` }, `Rapports de ${report.project}`)), h('p', { class: 'sum' }, `${report.file} · ${when(report.at)}`)),
-  h('article', { class: 'reader' }, prose(report.text)),
-]
 
 const PAGES = {
-  home: data => ({ title: 'Registre', body: home(data) }),
-  orchestration: (data, route) => ({ title: bareName(data.detail.name), body: orchestration(data, route.section) }),
-  questions: data => ({ title: 'Questions', body: questions(data) }),
-  reports: (data, route) => ({ title: 'Rapports', body: reportsPage(data, route.project) }),
-  report: data => ({ title: data.report.title, body: reportPage(data) }),
+  home: data => ({ title: 'Mur', body: wall(data) }),
+  row: rowPage,
+  state: statePage,
+  orchestration,
+  questions: ({ questions }) => ({ title: 'Questions', body: [h('div', { class: 'head' }, h('h1', {}, 'Questions en attente'), h('p', { class: 'dim' }, 'Lecture seule : la réponse se donne dans la session.')),
+    questions.length === 0 ? empty('Aucune question en attente.') : h('div', { class: 'column' }, questions.map(question => questionPanel(question, true, h('p', {}, h('a', { href: orchestrationPath(question.orchestration) }, question.asker)))))] }),
+  reports: reportsPage,
+  report: ({ report }) => ({ title: report.title, body: h('article', { class: 'reader' }, h('p', { class: 'dim' }, h('a', { href: `/rapports/${encodeURIComponent(report.project)}` }, report.project), ` / ${report.file}, ${when(report.at)}`), prose(report.text)) }),
 }
 
 /** The page at `route` drawn from `data`: its title, its nodes, and where the reader enters it. */
 export function draw({ route, data, linked }) {
-  document.body.classList.remove('rail-open')
   const page = PAGES[route.page]
   if (data.error !== undefined || page === undefined) {
     const { title, text } = failure(data.error ?? 'missing')
-    return { title, nodes: [h('main', { class: 'alone' }, h('h1', {}, title), h('p', {}, text), h('a', { href: '/' }, 'Retour au registre'))] }
+    return { title, nodes: [h('main', { class: 'alone' }, h('h1', {}, title), h('p', {}, text), h('a', { href: '/' }, 'Retour au mur'))] }
   }
-  const { title, body } = page(data, route)
-  return {
-    title,
-    nodes: [rail(route, data.state, linked), h('main', {}, body)],
-    enter: route.section === null || route.section === undefined ? undefined : () => document.getElementById(route.section)?.scrollIntoView(),
-  }
+  const { title, body, enter } = page(data, route)
+  return { title, nodes: [top(route, data.state, linked), h('main', {}, body)], enter }
 }
