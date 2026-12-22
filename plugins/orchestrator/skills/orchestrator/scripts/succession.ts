@@ -961,7 +961,7 @@ export const HOME_STEP = ' Its end turns this tab into your home session, as the
 export function tmuxWindow(tty: string): number | undefined {
   try {
     const lines = execFileSync('tmux', ['list-panes', '-a', '-F', '#{pane_tty} #{window_index}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).split('\n')
-    const found = lines.map(line => line.split(' ')).find(([pane]) => pane === tty)
+    const found = lines.map(line => line.split(' ')).find(([pane]) => ttyName(pane ?? '') === ttyName(tty))
     return found === undefined ? undefined : Number(found[1])
   } catch {
     return undefined
@@ -972,7 +972,7 @@ export function tmuxWindow(tty: string): number | undefined {
 export function tmuxWindowName(tty: string): string | undefined {
   try {
     const lines = execFileSync('tmux', ['list-panes', '-a', '-F', '#{pane_tty}\t#{window_name}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).split('\n')
-    const found = lines.map(line => line.split('\t')).find(([pane]) => pane === tty)
+    const found = lines.map(line => line.split('\t')).find(([pane]) => ttyName(pane ?? '') === ttyName(tty))
     return found === undefined ? undefined : found[1]
   } catch {
     return undefined

@@ -6569,6 +6569,9 @@ check "and leaves to the app an auditor's own tab, and window 0 of a home server
   "$(audhome "$WORK/ps-audhome.txt" "$AUDSCREEN
 screen('/dev/ttys801')")|$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
 screen('/dev/ttys950')")"
+check "screen on a home tab reads its window 0 from its server, not whichever window the tab shows" \
+  "its prompt, on orch-abcdef12" "$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
+screen('/dev/ttys811')")"
 # The caller is not always IN the app. A session running in another terminal — a multiplexer,
 # a plain shell, a remote one — still has a tty, `self_tty` still resolves it, and the app has
 # no session on it. The chain is the app's and cannot be kept for a caller the app does not
@@ -7609,6 +7612,49 @@ check "the prompt box: a faint placeholder is nothing typed, the operator's line
   "$(PE="$PEMPTY" PT="$PTYPED" ipy "
 import os
 print('|' + ia.typed_input(ia.unfaint(os.environ['PE']).split(chr(10))) + '|' + ia.typed_input(ia.unfaint(os.environ['PT']).split(chr(10))) + '|' + str(ia.typed_input(['\$ ls', 'a'])) + '|')" | nl_join)"
+# `screen` printed the host's suggestion as plain text, and a session told him he had typed it
+# (2026-12-22). The escapes are a capture's: a rule's colour, a suggestion drawn faint.
+check "screen draws no suggestion as box text, on tmux and on iTerm2, says one was left out, and keeps what he typed" \
+  "❯|(the host's suggestion in this box, not typed, is left out)⏎❯ je réponds⏎|(the host's suggestion in this box, not typed, is left out)" \
+  "$(ipy "
+import asyncio, types
+R = '\x1b[38;5;244m\x1b[49m' + '─' * 40
+def tmux(box):
+    raw = '\n'.join([R, '\x1b[39m❯\u00a0' + box, R])
+    ia.tmux_out = lambda args, what: raw if '-e' in args else ia.ESCAPE.sub('', raw)
+    term = ia.TmuxTerminal('orch-suite')
+    term.window_of = lambda tty, what: types.SimpleNamespace(pane='%1')
+    return '|'.join(l.replace('\u00a0', ' ') for l in term.screen('/dev/ttys901', 40) if not l.startswith('─'))
+class Line:
+    def __init__(self, text, faint=False): self.string, self.faint = text, faint
+    def string_at(self, x): return self.string[x]
+    def style_at(self, x): return types.SimpleNamespace(faint=self.faint and x > 1, inverse=False) if x < len(self.string) else None
+class Sess:
+    async def async_get_screen_contents(self):
+        lines = [Line('─' * 40), Line('❯\u00a0! pm2 restart personalscraper-watch', True), Line('─' * 40)]
+        return types.SimpleNamespace(number_of_lines=len(lines), line=lines.__getitem__)
+async def find_tab(app, tty): return None, None, Sess()
+class Api:
+    @staticmethod
+    async def async_get_app(connection): return None
+ia.find_tab = find_tab
+ia.run = lambda go: asyncio.run(go(Api, None))
+print(tmux('\x1b[2m! pm2 restart personalscraper-watch\x1b[0m'))
+print(tmux('je réponds'))
+print('|'.join(l.replace('\u00a0', ' ').rstrip('❯ ') for l in ia.ITERM.screen('/dev/ttys901', 40) if not l.startswith('─')))
+" | nl_join)"
+# A dictation in progress is drawn faint too, its words are his: « REC » under the box says it.
+check "screen keeps the words of a dictation in progress and calls them no suggestion" \
+  "❯ je dicte,REC;❯ déjà tapé et je dicte,REC;" "$(ipy "
+import types
+R = '─' * 40
+term = ia.TmuxTerminal('orch-suite')
+term.window_of = lambda tty, what: types.SimpleNamespace(pane='%1')
+for box in ('\x1b[2mje dicte\x1b[0m', 'déjà tapé \x1b[2met je dicte\x1b[0m'):
+    raw = '\n'.join([R, '❯\u00a0' + box, R, '  REC'])
+    ia.tmux_out = lambda args, what: raw if '-e' in args else ia.ESCAPE.sub('', raw)
+    print(','.join(l.replace('\u00a0', ' ').strip() for l in term.screen('/dev/ttys901', 40) if not l.startswith('─')), end=';')
+")"
 # Bash mode draws ! as the mark; a busy host on a theme of ANSI colours draws ❯ faint, so it is
 # left out with the faint cells; a dialog (a permission, a question) draws no box at all.
 check "bash mode's ! box holds his command, a faint mark's box his text; a dialog shows no box, never an empty one" \
@@ -8677,7 +8723,7 @@ check "and one whose window 0 shows the placeholder alone ends its server as bef
 # refuses it, nothing closed; the placeholder alone closes it. Where the API cannot serve (the
 # module missing, the app not answering), the prompt cannot be read: the close refuses, the
 # reason and the way out on its line, and no rung below closes the tab over his text.
-iterm_close() { MODE="$1" ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
+iterm_close() { MODE="$1" TTY="${2:-/dev/ttys906}" ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
 import asyncio, os
 mode = os.environ['MODE']
 closed = []
@@ -8694,7 +8740,7 @@ R = Line([('─', False)] * 40)
 box = Line([('❯', False), ('\u00a0', False)] + ([(c, False) for c in 'ma réponse'] if mode == 'typed' else [(c, True) for c in 'Try this']))
 class Sess:
     async def async_get_screen_contents(self): return Contents([R, box, R])
-async def find_tab(app, tty): return None, None, Sess()
+async def find_tab(app, tty): return None, None, Sess() if tty == '/dev/ttys906' else None
 class Api:
     @staticmethod
     async def async_get_app(connection): return None
@@ -8716,7 +8762,7 @@ ia.name_lingering = lambda pids: None
 ia.terminal_for = lambda tty: ia.ITERM
 ia.close_tab = lambda tty, expect: closed.append(tty)
 try:
-    ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys906', '--expect-title', 'Agent: x', '--keep-checkout']))
+    ia.cmd_close(ia.args_from_line('close', ['--tty', os.environ['TTY'], '--expect-title', 'Agent: x', '--keep-checkout']))
 except SystemExit as e:
     print('exit=%s' % e.code)
 print('closed=' + ','.join(closed))" 2>&1; }
@@ -8726,6 +8772,30 @@ check "close of an iTerm2 tab whose prompt holds his text: refused, nothing clos
 res=$(iterm_close empty)
 check "and one whose prompt shows the faint placeholder alone is closed as before" "closed 1 session on /dev/ttys906|closed=/dev/ttys906" \
   "$(printf '%s\n' "$res" | grep '^closed 1')|$(printf '%s\n' "$res" | grep '^closed=')"
+# `ps` takes a tty's bare name, the app only its device path: the guard found the host and read
+# no tab, so an empty box was refused as « no prompt box » (2026-12-22).
+res=$(iterm_close empty ttys906)
+check "a tty given without /dev/ reads that tab's prompt box and closes it" "closed 1 session on /dev/ttys906|closed=/dev/ttys906" \
+  "$(printf '%s\n' "$res" | grep '^closed 1')|$(printf '%s\n' "$res" | grep '^closed=')"
+# A predecessor in window 0 of a home server: its tab carries the tmux client, so its name is read
+# on its pane's tty. Read on the tab's, no successor took its place, and nothing said so.
+printf '/dev/ttys811 tmux -u -L orch-abcdef12 attach -t home\n/dev/ttys901 claude --name Audit: x\n/dev/ttys950 claude --name Audit: x\n' > "$WORK/ps-homepred.txt"
+check "a successor's close puts it right of the home tab that shows its predecessor" \
+  "put_beside /dev/ttys901 /dev/ttys811 right" \
+  "$(ORCHESTRATOR_PS_TABLE="$WORK/ps-homepred.txt" ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_STATE_DIR="$ESTATE" CLAUDE_CONFIG_DIR="$WORK/no-config" ipy "
+ia.DRY_RUN = False
+ia.terminal_for = lambda tty: ia.ITERM
+ia.tabless_home = lambda tty: ('', False)
+ia.pane_tab_tty = lambda tty: '/dev/ttys811'
+ia.close_host_tty = lambda tty, strict=False: ('orch-abcdef12', True, '/dev/ttys950')
+ia.watch_own_tab = lambda what: None
+ia.in_home_session = lambda: False
+def put_beside(tty, anchor, side, what):
+    print('put_beside %s %s %s' % (tty, anchor, side))
+    raise SystemExit(0)
+ia.put_beside = put_beside
+ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys950', '--expect-title', 'Audit: x']))
+")"
 res=$(iterm_close noapi)
 check "where the app's API cannot serve, the close refuses with its reason and the way out, and no rung closes the tab" "1|exit=3|closed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys906 cannot be read (the iterm2 module is not installed for py; run /orchestrator:install), .* Run this close again once he has sent or cleared it and the prompt can be read; .*: the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"
