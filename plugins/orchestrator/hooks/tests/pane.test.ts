@@ -4620,7 +4620,7 @@ test('a question the session quotes back, in « » or a quoted line, is not one 
 test('a need stated to the operator is read wherever the answer puts it, its list with it', () => {
   expect(proseNeeds('Pour lire l\'essai, **il me faut** la position de la ceinture.\n\nJe surveille la CI.')).toEqual(['Pour lire l\'essai, il me faut la position de la ceinture.'])
   expect(proseNeeds('Il me manque deux choses :\n\n1. la position ;\n2. l\'étape debout.\n\nJe reprends ensuite.')).toEqual(['Il me manque deux choses : la position ; l\'étape debout.'])
-  for (const one of ['J\'ai encore besoin de ce que vous voyez sur la ceinture.', 'Il me faudrait votre accord.', 'I still need your APK.', 'I need the two photos from you.', 'I am waiting on you for the labels.']) {
+  for (const one of ['J\'ai encore besoin de ce que vous voyez sur la ceinture.', 'Il me faudrait votre accord.', 'I still need your APK.', 'I need the two photos from you.', 'I am waiting on you for the labels.', 'Il manque toujours trois éléments de votre part.', 'Il manque ta photo du câblage de ta part.']) {
     expect(proseNeeds(one)).toEqual([one])
   }
 })
@@ -4629,7 +4629,7 @@ test('a need quoted, reported of another, or denied is none of the session\'s', 
   for (const none of [
     'Vous m\'aviez écrit : « il me manque le câble ».', '> il me manque le câble', '| Work: p1 | il me manque le câble |', '```\nil me manque le câble\n```',
     'Le worker signale qu\'il lui manque un accès.', 'Il ne me manque rien.', 'Il ne me faut plus rien pour merger.', 'Je n\'ai pas besoin de vous.',
-    'Il manque toujours des preuves pour la ligne 960.', 'J\'attends votre merge de infra#195.', 'The worker says it is waiting on the CI.',
+    'Il manque toujours des preuves pour la ligne 960.', 'J\'attends votre merge de infra#195.', 'The worker says it is waiting on the CI.', 'Il manque encore la relecture. Rien à faire de votre part.',
   ]) expect(proseNeeds(none)).toEqual([])
 })
 

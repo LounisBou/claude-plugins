@@ -42,8 +42,9 @@ function questionsOf(text: string): string[] {
 
 // What the session says it lacks from him, stated and not asked (seen 2026-12-22: « il me manque toujours : la photo du
 // câblage… » ended a turn over a to-do dated ahead, and he read it as nothing asked of him). First person only, so that
-// what it reports of another's need is none; « il ne me manque rien » denies one.
-const NEED = /(?:\bme (?:manque|manquent|faut|faudra|faudrait)\b(?!(?: plus)? rien\b))|\bj['’]ai (?:(?:encore|toujours) )?besoin d|\bI (?:still )?need (?:\S+ ){0,3}from you\b|\bI (?:still )?need your\b|\bwaiting on you for\b/i
+// what it reports of another's need is none, or said to be of his part (« il manque … de votre part »); « il ne me manque
+// rien » denies one.
+const NEED = /(?:\bme (?:manque|manquent|faut|faudra|faudrait)\b(?!(?: plus)? rien\b))|\bj['’]ai (?:(?:encore|toujours) )?besoin d|\bI (?:still )?need (?:\S+ ){0,3}from you\b|\bI (?:still )?need your\b|\bwaiting on you for\b|\bil manque [^.!?]*\bde (?:ta|votre) part\b/i
 
 // The items of the list that follows line `at`, blank lines before it skipped.
 function listUnder(lines: readonly string[], at: number): string[] {
