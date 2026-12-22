@@ -68,6 +68,20 @@ describe('a spawn prepared from its line', () => {
     assert.equal(d.ran[0]?.at(-1), '/c/b.md')
   })
 
+  it('reads a review brief handed in a hand-built « Read and execute » prompt as the session\'s brief, so its cost finds its row', async () => {
+    const files: Record<string, string> = { '/b/review.md': '# app — review: x\nCost row: 4\n', '/b/plan.md': '# a plan\nRow: 4\n' }
+    const brief = async (...words: string[]) =>
+      (await prepareSpawn(spawnOf('--title', 'Review: a', ...words), deps({ read: path => files[path] ?? null })))['start_brief']
+    assert.equal(await brief('--prompt', 'Read and execute /b/review.md.'), '/b/review.md')
+    assert.equal(await brief('--prompt', 'Read and execute /b/review.md. Your orchestrator is Orch: f.'), '/b/review.md')
+    assert.equal(await brief('--prompt', 'Read and execute /b/gone.md.'), '')
+    // Only a review's brief: a plan or a phase brief handed this way binds no row.
+    assert.equal(await brief('--prompt', 'Read and execute /b/plan.md.'), '')
+    assert.equal(await brief('--prompt', 'Record your pass, then read and execute /b/review.md.'), '')
+    // A resumed session keeps the brief it started on: a later order is not one.
+    assert.equal(await brief('--resume', 'abc-1', '--prompt', 'Read and execute /b/review.md.'), '')
+  })
+
   it('refuses each line that cannot be launched, in the order a reader meets them', async () => {
     const cases: [string[], RegExp][] = [
       [['--keep-tool', ' '], /--keep-tool needs a tool name/],

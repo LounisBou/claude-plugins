@@ -51,6 +51,8 @@ type Over = {
   closeFails?: boolean
   // Its `close` refuses on the agent's prompt (exit 3) while this holds the operator's text, its bound of the wait recorded in `inputWaits`.
   unsent?: { text: string | null; inputWaits: (string | undefined)[] }
+  // What a `close` that succeeds prints on stderr, its cost's line (row-cost.ts).
+  closeSaid?: string
   // The environment each `close` was run with.
   closeEnvs?: (Record<string, string> | undefined)[]
   // Whether `dispatch-record.sh cost` fails.
@@ -147,7 +149,7 @@ function fake(over: Over = {}) {
           if (over.unsent?.text != null) return { exitCode: 3, stdout: '', stderr: `close: the prompt on ${argv[4]} holds text the operator typed and has not sent: waiting up to 0s for it to be sent or cleared\nERROR: close: refused: the prompt on ${argv[4]} still holds text the operator typed and has not sent, after 0s: the tab is kept, nothing was closed. His text: «${over.unsent.text}»` }
           if (over.closeFails) return { exitCode: 1, stdout: '', stderr: `ERROR: close: refused: the window on ${argv[4]} is named 'Other'` }
           listed = (listed ?? '').split('\n').filter(line => !line.includes(` | ${argv[4]} | `)).join('\n')
-          return { exitCode: 0, stdout: '', stderr: '' }
+          return { exitCode: 0, stdout: '', stderr: over.closeSaid ?? '' }
         }
         if (argv[0] === 'bash' && argv[1] === '/plugins/orch/skills/orchestrator/scripts/draft-guard.sh') {
           guardRuns.push({ argv: [...argv], stdin: init?.stdin ?? '' })
@@ -1873,6 +1875,28 @@ test('a review session whose round\'s verdict is recorded is closed by the modul
   expect(world.runs.filter(argv => argv[2] === 'cost')).toEqual([['bash', '/plugins/orch/skills/orchestrator/scripts/dispatch-record.sh', 'cost', RECORD, '4', '--session', 's-rev']])
   expect(owedOf('s-orch')).toEqual([])
   expect((await prWake(world.dollar, new Set())).lines).toEqual([])
+})
+
+// A verdict that counted no round (a control round's pass) names no row to the module: the launcher's close reads its brief.
+const closedUncounted = async (world: ReturnType<typeof fake>): Promise<{ costs: string[][]; unrecorded: string[] }> => {
+  drainOwed()
+  await oweRound(world.dollar, { session: 's-orch', pr: 17, round: async () => ({ repo: 'acme/app', head: HEAD17 }) })
+  await (await prWake(world.dollar, new Set())).settle()
+  expect(closes(world.runs).length).toBe(1)
+  return { costs: world.runs.filter(argv => argv[2] === 'cost'), unrecorded: world.logged.filter(line => line.includes('the cost of')) }
+}
+
+test('a cost the launcher\'s close wrote is neither written again nor logged as lost', async () => {
+  const { costs, unrecorded } = await closedUncounted(reviewWorld({ closeSaid: 'close: cost: row 4 +0.5 (session s-rev)\n' }))
+  expect([costs, unrecorded]).toEqual([[], []])
+})
+
+test('a cost no one wrote is logged with what the launcher\'s close said of it, else that its brief names no row', async () => {
+  const warned = await closedUncounted(reviewWorld({ closeSaid: 'close: warning: the cost of Agent: review 17 r1 (session s-rev) is not written: row 9 is in two records\n' }))
+  expect(warned.unrecorded.join('\n')).toContain('close: warning: the cost of Agent: review 17 r1 (session s-rev) is not written: row 9 is in two records')
+  expect(warned.unrecorded.join('\n')).not.toContain('no row of its brief')
+  const silent = await closedUncounted(reviewWorld())
+  expect(silent.unrecorded.join('\n')).toContain('the cost of Agent: review 17 r1 (session s-rev) not recorded: no row of its brief found')
 })
 
 test('a review session closed after its verdict leaves its pin for the round\'s other records', async () => {

@@ -98,8 +98,12 @@ export async function closeAgent($: Held, a: ToClose): Promise<{ closed: boolean
   if (closed.exitCode === UNSENT_EXIT) return { closed: false, why: `left open: ${lastLine(closed) || 'its prompt holds text the operator typed'}`, later: true }
   if (closed.exitCode !== 0) return { closed: false, why: `the launcher's close failed: ${lastLine(closed) || `exit ${closed.exitCode}`}` }
   await logLine($, 'ledger', `closed ${a.agent} on ${a.tty} (session ${a.session})`)
+  // The launcher's close writes the cost itself where it finds the row, and says what it did (row-cost.ts).
+  const said = String(closed.stderr ?? '').split('\n')
+  if (said.some(line => line.startsWith('close: cost: '))) return { closed: true, why: null }
   if (a.cost === undefined) {
-    await logLine($, 'ledger', `the cost of ${a.agent} (session ${a.session}) not recorded: no row of its brief found`)
+    const warned = said.find(line => line.startsWith('close: warning: the cost of '))
+    await logLine($, 'ledger', warned ?? `the cost of ${a.agent} (session ${a.session}) not recorded: no row of its brief found`)
     return { closed: true, why: null }
   }
   const cost = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'cost', a.cost.record, String(a.cost.row), '--session', a.session], { timeoutMs: READ_BOUND_MS * 6, cwd: CHILD_CWD })
