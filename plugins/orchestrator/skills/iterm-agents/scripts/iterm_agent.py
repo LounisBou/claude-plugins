@@ -2597,6 +2597,17 @@ def opener_name():
     return caller
 
 
+def no_role(name):
+    """Whether the calling session has no role: a name that reads none, or no name at all,
+    and not an auditor's launch. The method does not see it, and it launches any session,
+    of a role or of none (his word, 2026-12-22)."""
+    if not name and os.environ.get("SSH_CONNECTION"):
+        # A line over ssh on a tty no session holds: its wake is `--no-tab`'s (remote_caller).
+        return False
+    return (name != UNREADABLE_NAME and not title_role(name or "")
+            and os.environ.get("ORCHESTRATOR_AUDITOR") != "1")
+
+
 def chain_drop_tab(tab_id):
     """Every chain, every entry naming this tab. `close` does not know which orchestrator
     the tab belonged to, and a tab id names exactly one tab."""
@@ -7092,9 +7103,11 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # another machine: its name is not read here, and it makes a home no tab shows.
     remote_caller = (bool(_no_tab_asked) and bool(os.environ.get("SSH_CONNECTION"))
                      and not opener_name())
+    # A session of no role opens and wakes as a coordinator does.
+    free_caller = no_role(session_name_on(self_tty() or ""))
     if args.open_ and not remote_caller:
         caller = opener_name()
-        if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE)):
+        if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE) or free_caller):
             die("spawn: refused: --open is a coordinator's or an orchestrator's, and this "
                 "session reads '%s': a worker never opens an orchestrator"
                 % (caller[:40] or "no name"))
@@ -7108,7 +7121,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if caller == UNREADABLE_NAME or (caller and (caller.startswith(ORCH_ROLE + " ")
                                                      or caller.startswith(COORD_ROLE)
                                                      or title_role(caller) == WORKER
-                                                     or registered_coord_on(self_tty() or ""))):
+                                                     or registered_coord_on(self_tty() or "")
+                                                     or free_caller)):
             caller = None
         if not caller and os.environ.get("ORCHESTRATOR_AUDITOR") == "1":
             caller = "unnamed"
@@ -7120,7 +7134,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     if args.wake and not remote_caller:
         # --open's caller rule, after the auditor's own refusal above has had its say.
         caller = opener_name()
-        if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE)):
+        if not (caller.startswith(ORCH_ROLE + " ") or caller.startswith(COORD_ROLE) or free_caller):
             die("spawn: refused: --wake is a coordinator's or an orchestrator's, and this "
                 "session reads '%s': a worker never wakes an orchestrator"
                 % (caller[:40] or "no name"))
