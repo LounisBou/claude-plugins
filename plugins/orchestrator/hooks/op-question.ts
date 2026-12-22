@@ -420,8 +420,10 @@ export function register(on: On<Held>): void {
       const fields = e as Record<string, unknown>
       if (e.agentId === undefined && typedByOperator(String(e.origin?.kind ?? '')) && fields['command'] === undefined && fields['isMeta'] !== true) {
         noteTyped(await $.session.id(), String(e.text ?? ''), (await nowOf($)).toISOString(), turnOf(e))
-        const firstWord = roleOf(await nameOf($, await $.session.id())) === 'worker' ? [] : [FIRST_WORD]
-        return next({ ...e, context: [...(e.context ?? []), OPQ_REMINDER, ...firstWord] })
+        const role = roleOf(await nameOf($, await $.session.id()))
+        // A session with no role is outside the method: the module tells it nothing.
+        if (role === null) return next(e)
+        return next({ ...e, context: [...(e.context ?? []), OPQ_REMINDER, ...(role === 'worker' ? [] : [FIRST_WORD])] })
       }
     } catch (err) {
       await logLine($, 'op-question', `prompt: ${messageOf(err)}`)
