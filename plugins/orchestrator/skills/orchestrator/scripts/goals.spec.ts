@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { expandUser, main, rulingOf, section, specAim, specGoals, summaryLine, tokens, type Assessment } from './goals.ts'
+import { expandUser, main, rulingOf, section, specAim, specGoals, tokens, type Assessment } from './goals.ts'
 import { collapse, escape, GoalsFault, goalsTable, parseGoals, renderGoals, splitRow } from './lib/goals-file.ts'
 
 let dir = ''

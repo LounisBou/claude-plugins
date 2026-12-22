@@ -5,7 +5,6 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import { mount } from './fakes.ts'
-import { register } from '../guard.ts'
 import { DYNAMIC_DENIAL, NET_DENIAL, TOKEN_DENIAL, TOOL, bashNetDenial, leaksOf, readNetDenial, shellWords, toolNetDenial, unreleased } from '../core.ts'
 
 const PROJECT = { '/repo/.bugs-bot.json': JSON.stringify({ project: 'demo', agent_title: 'Bugs : demo', deploy_url: 'https://demo.example/app' }) }

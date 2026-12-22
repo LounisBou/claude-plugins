@@ -7,7 +7,7 @@ import { register as registerReview } from '../review.ts'
 import { owedOf, settleOwed } from '../review-close.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
-import type { Events, Host, Noun, ProcessRunInit } from '../../core/host.ts'
+import type { Events, Host, Noun } from '../../core/host.ts'
 
 type World = Host<Noun>
 // What the review tool answers: its text, and whether it is an error.

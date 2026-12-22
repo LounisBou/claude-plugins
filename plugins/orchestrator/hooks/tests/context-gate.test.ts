@@ -2,7 +2,6 @@
 import { expect, test } from 'claude-code/testing'
 import { roleLine, gateAnnouncement, versionAnnouncement, beatReload, register as registerGuards } from '../guards.ts'
 import { register as registerGauge, driftAnnouncement } from '../gauge.ts'
-import { Declarations } from '../wait.ts'
 import { logLineOf, blockOf, disk } from './fakes.ts'
 import { capture, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
 import type { Events, Host, Noun } from '../../core/host.ts'
@@ -28,10 +27,10 @@ test('below the gate nothing is said', () => {
   expect(gateAnnouncement({ tripped: false, words: '' }, 'orchestrator')).toBe('')
 })
 
-test('an auditor past the gate succeeds without waiting for his word, its report written first', () => {
+test('an auditor past the gate succeeds without waiting for his word, as its brief says', () => {
   // His ruling of 2026-12-07: left to his word, auditors went on to 400,000 and 500,000 tokens.
   expect(roleLine('auditor')).toContain('Succeed at the next quiet boundary, without asking')
-  expect(roleLine('auditor')).toContain('write the one report first if it is not written')
+  expect(roleLine('auditor')).toContain('follow « Standing context » of')
   expect(roleLine('auditor')).not.toContain('his word')
 })
 
@@ -145,7 +144,7 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
           written.push(line)
           return { exitCode: 0, stdout: '', stderr: '' }
         }
-        const block = blockOf(argv, (p: string) => setup.transcript ?? '')
+        const block = blockOf(argv, () => setup.transcript ?? '')
         if (block !== null) return { exitCode: 0, stdout: block, stderr: '' }
         if (argv[0] === 'sh') {
           // selfTty's seed: a controlling tty, or none for a headless run.
@@ -330,7 +329,6 @@ const installedState = (...history: string[]): string => JSON.stringify({
   version: 1, repo: 'owner/name', marketplace: 'lounisbou', history: history.map(commit => ({ commit, at: '2026-01-01T00:00:00Z' })), skipped: [], pending: false, plugins: {},
 })
 
-const DIRS_OF = (installed: string) => ({ ownDir: `/cfg/deploys/lounisbou/${RUNNING}`, installedDir: `/cfg/deploys/lounisbou/${installed}` })
 // An orchestrator's generation that has lived, by its context, below the gate.
 const LIVED = JSON.stringify({ context_tokens: 170000, context_window: 1000000, context_percent: 17, model: 'a-model', updated_at: 't' })
 const YOUNG = JSON.stringify({ context_tokens: 40000, context_window: 1000000, context_percent: 4, model: 'a-model', updated_at: new Date().toISOString(), start: { tokens: 1, at: new Date().toISOString(), brief: null, brief_bytes: null } })

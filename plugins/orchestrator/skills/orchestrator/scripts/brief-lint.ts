@@ -37,7 +37,6 @@ export interface Context {
   readonly exists: (path: string) => boolean
 }
 
-const count = (text: string, re: RegExp): number => text.match(re)?.length ?? 0
 
 /** Every finding of a brief's text, in the order the checks run. */
 export function lint(text: string, context: Context): Finding[] {

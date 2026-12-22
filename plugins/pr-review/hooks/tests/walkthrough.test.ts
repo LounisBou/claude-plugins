@@ -3,7 +3,6 @@
 // line or a /clear takes it down. No call is held while it stands.
 import { expect, test } from 'claude-code/testing'
 import type { Engine, TestOn } from 'claude-code/testing'
-import { fieldsOf, listOf } from '../../core/host.ts'
 
 const composer = { kind: 'composer' } as const
 

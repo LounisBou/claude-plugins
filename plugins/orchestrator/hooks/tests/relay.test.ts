@@ -14,12 +14,12 @@ import { callTodo } from '../todo.ts'
 import { armInboxDue, forgetInboxTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
-import { parseRemoteRow, remoteKey, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, withRemote, withRemoteWorkers, workerViews } from '../remote-row.ts'
+import { parseRemoteRow, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS, withRemote, withRemoteWorkers, workerViews } from '../remote-row.ts'
 import type { DeclaredWait } from '../stop-gate.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun, type ProcessRunInit, type SessionSendResult } from '../../core/host.ts'
-import { qAckLine, qReplyLine, parseQ, parseQAck } from '../remote-round.ts'
+import { parseQ } from '../remote-round.ts'
 
 const HOME = '/tmp/h'
 const ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-one`
@@ -462,7 +462,6 @@ test('two turns ending on the same wait keep the first waiting_since, the turn b
 // --- a closing proposal entered in the round ---------------------------------------------------
 
 const QUESTION_LINE = 'waiting: operator — blocks: phase 3'
-const typed = (kind: string, text = 'yes') => ({ text, origin: { kind } })
 
 async function relayedProposal(over: Parameters<typeof fake>[0] = {}) {
   const chains = mounted()
@@ -1181,7 +1180,6 @@ test('an open entry, the same wait again, is not entered twice', async () => {
 // coordinator a peer delivery taught, and the coordinator, registered on its own machine. A line
 // one sends is handed to the other's receive as the host delivers it, in its envelope.
 const SENDER_AT = 'uds:/tmp/cc-socks/501.sock'
-const COORD_AT = 'bridge:session_coord'
 const COORD_ROW = `${HOME}/.claude/claude-orchestrator/store/sessions/s-coord`
 
 function coordinatorMachine(over: Parameters<typeof fake>[0] = {}) {
