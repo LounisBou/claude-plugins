@@ -41,6 +41,16 @@ export function lockRun(argv: readonly string[], files: Map<string, string>): { 
   return { exitCode: 0, stdout: '', stderr: '' }
 }
 
+// The owner files of the ci-watch logs that name one session, as the module searches them
+// (`grep -rlxF --include=*.log.session -e <session> <dir>`): the files whose one line is that id,
+// played over the fake's own file map; null for a run that is no such search.
+export function ownerRun(argv: readonly string[], files: Map<string, string>): { exitCode: number; stdout: string; stderr: string } | null {
+  if (argv[0] !== 'grep' || argv[1] !== '-rlxF') return null
+  const [session, dir] = [String(argv[4]), String(argv[5])]
+  const found = [...files].filter(([p, text]) => p.startsWith(`${dir}/`) && p.endsWith('.log.session') && text.split('\n').includes(session)).map(([p]) => p)
+  return { exitCode: found.length > 0 ? 0 : 1, stdout: found.map(p => `${p}\n`).join(''), stderr: '' }
+}
+
 // A disk the gauge's I/O runs over: fs.write lands in place (as the host's does, not atomic), the
 // store's rename and remove arrive through process.run as `mv -f` and `rm -f`. `history` keeps every
 // state a path took, so a test sees a file that was ever empty, not only the last state.

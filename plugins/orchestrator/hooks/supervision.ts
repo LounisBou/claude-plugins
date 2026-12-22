@@ -45,7 +45,7 @@ import {
 import { armInboxDue, closedWithOwnAnswer, resendReplies } from './remote-asked.ts'
 import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
 import { planOlder, planWithdrawal } from './settle.ts'
-import { SESSION_ENDED, answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, reopenAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, readAsked, type Asked } from './question.ts'
+import { SESSION_ENDED, answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, reopenAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, parseAsked, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
@@ -4030,8 +4030,9 @@ async function withdrawStale($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
 // Every entry of the round on this machine, each with the file it was read from. A file that
 // does not parse to an entry is skipped, never repaired; a temporary file is no entry yet. A
 // directory that exists and cannot be listed is said in the log and read as empty; one never
-// written is no failure — nothing was ever asked.
-export async function readRound($: Host<'env' | 'fs' | 'plugin' | 'process'>): Promise<{ path: string; entry: RoundEntry }[]> {
+// written is no failure — nothing was ever asked. `other` is handed the text of each file that is
+// no entry, so a caller that also wants the questions asked with `ask` reads each file once.
+export async function readRound($: Host<'env' | 'fs' | 'plugin' | 'process'>, other?: (text: string) => void): Promise<{ path: string; entry: RoundEntry }[]> {
   const dir = `${await dataDir($)}/${ROUND_DIR}`
   let listed: readonly { name: string; kind: string; mtimeMs?: number }[]
   try {
@@ -4045,8 +4046,10 @@ export async function readRound($: Host<'env' | 'fs' | 'plugin' | 'process'>): P
   const read: { path: string; entry: RoundEntry }[] = []
   for (const file of listed) {
     if (!file || file.kind !== 'file' || !file.name.endsWith('.json') || isTemporary(file.name)) continue
-    const entry = parseRoundEntry(String(await $.fs.read(`${dir}/${file.name}`).catch(() => '')))
+    const text = String(await $.fs.read(`${dir}/${file.name}`).catch(() => ''))
+    const entry = parseRoundEntry(text)
     if (entry) read.push({ path: `${dir}/${file.name}`, entry })
+    else other?.(text)
   }
   return read
 }
@@ -4281,12 +4284,13 @@ export async function machineOf($: Host<'process'>): Promise<string> {
 
 // The pull requests in flight of one session, read from the state dir's ci-watch directory.
 // Every file name listed (at most CI_WATCH_LIST_CAP) is kept, so a base log is seen wherever it
-// sits in the listing; the owner files read are those of at most CI_WATCH_READ_CAP watches
-// still in flight, the newest first. A directory that cannot be read means no pull request,
-// never a failure.
+// sits in the listing; the watches owned are looked for among at most CI_WATCH_READ_CAP still in
+// flight, the newest first. One search names the owner files that hold the session's id: a read of
+// each is a call to the host, and their sum passed the deck's bound on a loaded machine. A
+// directory that cannot be read means no pull request, never a failure.
 const CI_WATCH_LIST_CAP = 4096
 const CI_WATCH_READ_CAP = 256
-async function prsOf($: Host<'env' | 'fs'>, sessionId: string, repo: string | null): Promise<string[]> {
+async function prsOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, repo: string | null): Promise<string[]> {
   const dir = `${await dataDir($)}/ci-watch`
   const entries: { name: string; kind: string; mtimeMs?: number }[] = await $.fs.list(dir).catch(() => [])
   const files = entries.slice(0, CI_WATCH_LIST_CAP).filter(entry => entry?.kind === 'file')
@@ -4296,17 +4300,19 @@ async function prsOf($: Host<'env' | 'fs'>, sessionId: string, repo: string | nu
     .filter(entry => watchNumberOf(entry.name) !== null && !listed.has(entry.name.replace(/\.log$/, '-base.log')))
     .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0))
     .slice(0, CI_WATCH_READ_CAP)
-  const owners = new Map<string, string>()
-  for (const entry of watches) {
-    owners.set(entry.name, String(await $.fs.read(`${dir}/${entry.name}.session`).catch(() => '')).trim())
-  }
+  if (watches.length === 0) return []
+  const found = await $.process.run(['grep', '-rlxF', '--include=*.log.session', '-e', sessionId, dir], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
+  // grep answers 1 when no file holds the id: a search that failed is said, or the list it empties reads as no watch.
+  if (!found || found.exitCode > 1) await logLine($, 'supervision', `pull requests: the owner search of ${dir} failed: the watches of session ${sessionId} may be left out`)
+  const owned = new Set(String(found?.stdout ?? '').split('\n').map(path => path.slice(path.lastIndexOf('/') + 1)))
+  const owners = new Map(watches.filter(entry => owned.has(`${entry.name}.session`)).map(entry => [entry.name, sessionId]))
   return prsInFlight(names, owners, sessionId, repo)
 }
 
 // The pull requests an orchestrator's row lists: those its own ci-watch files cover, and the open ones its
 // dispatch record holds (the row's `unattended.open`, set at its last turn end), each once, as `owner/name#n`,
 // sorted and cut to the row's cap. A successor owns none of its predecessor's watches; the record is what it keeps.
-async function pullRequestsOf($: Host<'env' | 'fs'>, sessionId: string, row: SessionRow): Promise<string[]> {
+async function pullRequestsOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, row: SessionRow): Promise<string[]> {
   return capPrs([...await prsOf($, sessionId, row.repo), ...(row.unattended?.open ?? []).filter(prShaped)])
 }
 
@@ -4667,13 +4673,18 @@ export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   for (const [key, row] of Object.entries(local)) {
     if (row.role === 'orchestrator') prs.set(key, await pullRequestsOf($, key.slice('sessions/'.length), row))
   }
+  const asked: Asked[] = []
+  const entries = await readRound($, text => {
+    const entry = parseAsked(text)
+    if (entry && !entry.claimed) asked.push(entry)
+  })
   const now = Date.now()
   const deck = deckOf({
     machine: await machineOf($), now, local, chains, prs,
     remote: await readRemoteRows($),
     // The relay's entries and the questions asked with `ask`, each its own object in the round; one
     // his prompt claimed in its asker's tab is gone from the round, as the pane and the wake read it.
-    round: [...(await readRound($)).map(read => read.entry), ...(await readAsked($)).filter(entry => !entry.claimed).map(askedAsEntry)],
+    round: [...entries.map(read => read.entry), ...asked.map(askedAsEntry)],
     sleepingText: String(await $.fs.read(`${await stateDir($)}/sleeping.json`).catch(() => '')),
     gate: await gateEnv($),
   })

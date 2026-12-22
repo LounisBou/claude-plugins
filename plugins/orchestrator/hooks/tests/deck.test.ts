@@ -9,7 +9,7 @@ import { register, refreshUsage, writeDeck, TRANSCRIPT_RETRY_MS, type SessionRow
 import type { RemoteRow } from '../remote-row.ts'
 import type { RoundEntry } from '../round.ts'
 import { periodStarts } from '../usage.ts'
-import { logLineOf, lockRun } from './fakes.ts'
+import { logLineOf, lockRun, ownerRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun, ProcessRunResult } from '../../core/host.ts'
 import { GOLDEN_DECK } from './golden-deck.ts'
@@ -328,7 +328,7 @@ function fake(id = 's-orch') {
     },
     process: {
       run: async (argv: readonly string[]): Promise<ProcessRunResult> => {
-        const locked = lockRun(argv, files)
+        const locked = lockRun(argv, files) ?? ownerRun(argv, files)
         const [verb, , a2 = '', a3 = '', a4 = '', a5, a6] = argv
         if (locked) return locked
         const log = logLineOf(argv)
@@ -436,6 +436,36 @@ test('writeDeck lists the open pull requests of the orchestrator\'s record besid
   await writeDeck(fx.dollar)
   const deck: Deck = JSON.parse(fx.files.get(DECK)!)
   expect(deck.orchestrators.find(o => o.name === 'Orch: belt')?.prs).toEqual(['acme/app#12', 'acme/app#9', 'acme/web#2'])
+})
+
+// A read is a call to the host, and a loaded machine answers each late: hundreds of them in one
+// write passed the hook's bound (measured 2026-12-21).
+test('writeDeck reads no watch\'s owner file and each round file once, however many orchestrators', async () => {
+  const fx = fake()
+  const fresh = new Date().toISOString()
+  fx.files.set(`${STORE}/sessions/s-orch`, JSON.stringify(row({ updated_at: fresh })) + '\n')
+  fx.files.set(`${STORE}/sessions/s-two`, JSON.stringify(row({ name: 'Orch: two', pid: '502', tty: '/dev/ttys007', updated_at: fresh })) + '\n')
+  for (const [n, owner] of [[12, 's-orch'], [13, 's-two'], [14, 's-gone']] as const) {
+    fx.files.set(`${STATE}/ci-watch/acme_app-pr${n}.log`, '')
+    fx.files.set(`${STATE}/ci-watch/acme_app-pr${n}.log.session`, `${owner}\n`)
+  }
+  await writeDeck(fx.dollar)
+  const deck: Deck = JSON.parse(fx.files.get(DECK)!)
+  expect(deck.orchestrators.filter(o => o.machine !== 'far').map(o => [o.name, o.prs])).toEqual(expect.arrayContaining([['Orch: belt', ['acme/app#12']], ['Orch: two', ['acme/app#13']]]))
+  expect(fx.touched.filter(p => p.endsWith('.session'))).toEqual([])
+  expect(fx.touched.filter(p => p === `${STATE}/round/x.json`)).toHaveLength(1)
+})
+
+test('a search of the watch owners that fails is said in the log, and the deck is still written', async () => {
+  const fx = fake()
+  fx.files.set(`${STORE}/sessions/s-orch`, JSON.stringify(row({ updated_at: new Date().toISOString() })) + '\n')
+  fx.files.set(`${STATE}/ci-watch/acme_app-pr12.log`, '')
+  fx.files.set(`${STATE}/ci-watch/acme_app-pr12.log.session`, 's-orch\n')
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = async (argv: readonly string[]) => argv[0] === 'grep' ? { exitCode: 2, stdout: '', stderr: 'no' } : run(argv)
+  await writeDeck(fx.dollar)
+  expect(fx.files.has(DECK)).toBe(true)
+  expect(fx.logged.filter(l => l.includes('the owner search of'))).toHaveLength(1)
 })
 
 test('writeDeck writes nothing when the deck is not news', async () => {

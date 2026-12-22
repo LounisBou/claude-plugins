@@ -13,7 +13,7 @@ import {
 import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
 import { fingerprint } from '../relay.ts'
-import { logLineOf, lockRun, prQueryRun } from './fakes.ts'
+import { logLineOf, lockRun, ownerRun, prQueryRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun, type SessionSendResult } from '../../core/host.ts'
 
@@ -84,7 +84,7 @@ function fake(over: { learnt?: boolean; local?: boolean; refuseAddress?: boolean
     },
     process: {
       run: async (argv: readonly string[]) => {
-        const locked = lockRun(argv, files)
+        const locked = lockRun(argv, files) ?? ownerRun(argv, files)
         if (locked) return locked
         const line = logLineOf(argv)
         if (line !== null) logged.push(line)
