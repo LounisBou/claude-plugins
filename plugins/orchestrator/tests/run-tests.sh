@@ -4372,7 +4372,7 @@ check "a command planted under a skill's name falls the check, and names it" "co
 # `orchestrator:<file>`, and a copy would list it twice. A command file of that kind the table does
 # not know is one whose short name nobody chose; one of the other kind the table names is doubled.
 # The panes have no command file: the module registers `/supervision`, so they have no short name.
-COMMAND_NAMES='audit:orchestrator-audit audit-stop:orchestrator-audit-stop coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping uninstall:orchestrator-uninstall'
+COMMAND_NAMES='audit:orchestrator-audit coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping uninstall:orchestrator-uninstall'
 short_names_wrong() {  # <commands dir> <table>: one line per command named, unnamed, unknown or doubled
   local pair f stem listed
   for f in "$1"/*.md; do
@@ -14956,7 +14956,7 @@ SNMARK='installed-by: claude-orchestrator'
 SNH="$WORK/home-short"; mkdir -p "$SNH/.claude"; stub_venv "$SNH"
 SND="$SNH/.claude/commands"
 snout=$(inst "$SNH" 2>&1)
-check "the installer writes one command per short name, each marked as the plugin's" "7|7|7" \
+check "the installer writes one command per short name, each marked as the plugin's" "6|6|6" \
   "$(ls "$SND" 2>/dev/null | wc -l | tr -d ' ')|$(grep -lx "$SNMARK" "$SND"/*.md 2>/dev/null | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c 'short command written: ')"
 check "each copy is its plugin command, the plugin root spelled out and the marker after the opening line" "" \
   "$(diff <(sed "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g" "$ROOT/commands/sleeping.md" | awk -v m="$SNMARK" 'NR == 2 { print m } { print }') "$SND/orchestrator-sleeping.md" 2>&1)"
@@ -14970,7 +14970,7 @@ check "no copy is written for the panes, whose command the module registers" "no
 # An update: a copy written by an earlier version names that version's root; it is rewritten.
 sed -i.bak "s#$ROOT#/old/plugin/root#g" "$SND/coordinator.md"; rm -f "$SND"/*.bak
 snout=$(inst "$SNH" 2>&1)
-check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|6" \
+check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|5" \
   "$(grep -c '/old/plugin/root' "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c 'short command rewritten: .*coordinator.md')|$(printf '%s\n' "$snout" | grep -c 'short command up to date: ')"
 # The operator's own file of the same name: kept as written, said, and skipped.
 printf -- '---\ndescription: my own coordinator\n---\nmine\n' > "$SND/coordinator.md"
@@ -14978,15 +14978,15 @@ snout=$(inst "$SNH" 2>&1)
 check "an operator's file of the same name is never overwritten, and the installer says so" "mine|1" \
   "$(tail -1 "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c "kept: $SND/coordinator.md is not this plugin's")"
 snout=$(uninst "$SNH" 2>&1)
-check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|6" \
+check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|5" \
   "$(ls "$SND")|$(printf '%s\n' "$snout" | grep -c 'short command removed: ')"
 SNDRY="$WORK/home-short-dry"; mkdir -p "$SNDRY/.claude"
 snout=$(inst "$SNDRY" --dry-run 2>&1)
-check "a dry run lists each short command and writes none" "none|7" \
+check "a dry run lists each short command and writes none" "none|6" \
   "$([ -d "$SNDRY/.claude/commands" ] && echo written || echo none)|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command written: ')"
 stub_venv "$SNDRY"; inst "$SNDRY" >/dev/null 2>&1
 snout=$(uninst "$SNDRY" --dry-run 2>&1)
-check "an uninstall dry run lists the copies and removes none" "7|7" \
+check "an uninstall dry run lists the copies and removes none" "6|6" \
   "$(ls "$SNDRY/.claude/commands" | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command removed: ')"
 # The shell file, through the real scripts under a fake HOME, once per shell: install adds the
 # one line to that shell's profile and a copy beside the state, a second install changes

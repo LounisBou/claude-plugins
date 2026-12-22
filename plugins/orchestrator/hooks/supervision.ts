@@ -548,8 +548,8 @@ export function refusedKey(id: string): string {
   return `refused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
-// What an auditor's watch already told it and first saw (`watched/<session>`, auditor-causes.ts's memory),
-// kept as `woken/` is; it goes with the session's row.
+// What a former auditor's watch kept (`watched/<session>`): nothing writes it any more, and a file left
+// by an earlier version goes with the session's row.
 export function watchedKey(id: string): string {
   return `watched/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }

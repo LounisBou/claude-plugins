@@ -2,11 +2,10 @@
 // The launched sessions that are not working, over a faked $: the store's rows, wait files, chains and host records of
 // one orchestrator's tick, and what it closes, tells itself and tells the operator.
 import { expect, test } from 'claude-code/testing'
-import { RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
+import { IDLE_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { atRestPastCache } from '../supervision.ts'
 import { register as registerSupervision, relayTurnEnd } from '../supervision.ts'
-import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { register } from '../register.ts'
@@ -823,7 +822,7 @@ test('arming the reading is logged with its session and the next reading due', a
 
 // Seen 2026-12-03 (row 751): only an orchestrator's own tick asked the reload with no turn after the install, so an idle
 // coordinator, auditor or orchestrator with nothing watched ran the old commit. Their five-minute beat asks it.
-// Mutation: `await beatReload($)` removed from `arm` in resting.ts or in auditor-wake.ts: that beat's roles ask nothing.
+// Mutation: `await beatReload($)` removed from `arm` in resting.ts: that beat's roles ask nothing.
 test('an idle coordinator, auditor and orchestrator with nothing watched ask the reload of a newer installed commit on their beat', async () => {
   const [running, installed] = ['a'.repeat(40), 'b'.repeat(40)]
   const cache = '/cfg/deploys/lounisbou'

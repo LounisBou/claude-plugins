@@ -30,7 +30,7 @@ import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
   listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, owesNoDir, launchRefusal, launchDir, refusedLaunchLeft, proseQuestionLeft,
-  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft, willWake,
+  orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, unansweredQuestions, questionsLeft, willWake,
   type AgentWait, type BusyAgent, type HostStatus, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
@@ -746,8 +746,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         && !(await quietly($, later, until, false))) {
         // The turn's start cleared the row's wait and withdrew its closing proposal: the turn's end puts both back.
         if (await quietly($, () => stillWaits($, declarations.standing(), sessionId), until, true)) await keepWait($, declarations)
-        // A watched auditor is never refused: the module wakes it (auditor-wake.ts).
-        else if (role !== 'auditor' || watchedIn(String(await quietly($, () => $.fs.read(watchRecordPath(state, tty)), until, ''))) === null) {
+        // An auditor is never refused: its mission is the operator's words, and he is who wakes it.
+        else if (role !== 'auditor') {
           refused = sessionId
           const below = await next(e)
           const theirs = fieldsOf(below)?.['block']
@@ -792,7 +792,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
 // The memory of the guards mounted last, for the beats below: register makes it anew.
 let mounted: TickMemory | null = null
 
-// The reload decision, asked by the five-minute beat of resting.ts and of auditor-wake.ts: a coordinator, an auditor and
+// The reload decision, asked by the five-minute beat of resting.ts: a coordinator, an auditor and
 // an orchestrator with nothing watched have no module tick. Nothing for the successor of a succession he holds, as the
 // tick decides nothing for it.
 export async function beatReload($: Ticking): Promise<void> {
