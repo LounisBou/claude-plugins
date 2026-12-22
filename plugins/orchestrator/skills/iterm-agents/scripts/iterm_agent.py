@@ -8243,13 +8243,15 @@ SUGGESTION_LEFT_OUT = "(the host's suggestion in this box, not typed, is left ou
 def box_as_typed(shown, bare):
     """`shown`, a screen's lines, its prompt box drawn as the close guard reads it, from `bare`,
     the same lines without what the host draws faint; where that takes text out of the box, a
-    line under it says so."""
+    line under it says so. A box under a dictation stays as drawn: its faint words are his."""
     if typed_input(shown) == typed_input(bare):
         return shown
     for start in range(len(bare) - 2, -1, -1):
         if PROMPT_RULE.match(bare[start]) and PROMPT_FIRST.match(bare[start + 1]):
             end = next((at for at in range(start + 2, len(bare)) if PROMPT_RULE.match(bare[at])),
                        len(bare))
+            if any(VOICE_SHOWN.search(line) for line in bare[end + 1:]):
+                return shown
             return shown[:start + 1] + bare[start + 1:end] + shown[end:end + 1] \
                 + [SUGGESTION_LEFT_OUT] + shown[end + 1:]
     return shown

@@ -7643,6 +7643,18 @@ print(tmux('\x1b[2m! pm2 restart personalscraper-watch\x1b[0m'))
 print(tmux('je réponds'))
 print('|'.join(l.replace('\u00a0', ' ').rstrip('❯ ') for l in ia.ITERM.screen('/dev/ttys901', 40) if not l.startswith('─')))
 " | nl_join)"
+# A dictation in progress is drawn faint too, its words are his: « REC » under the box says it.
+check "screen keeps the words of a dictation in progress and calls them no suggestion" \
+  "❯ je dicte,REC;❯ déjà tapé et je dicte,REC;" "$(ipy "
+import types
+R = '─' * 40
+term = ia.TmuxTerminal('orch-suite')
+term.window_of = lambda tty, what: types.SimpleNamespace(pane='%1')
+for box in ('\x1b[2mje dicte\x1b[0m', 'déjà tapé \x1b[2met je dicte\x1b[0m'):
+    raw = '\n'.join([R, '❯\u00a0' + box, R, '  REC'])
+    ia.tmux_out = lambda args, what: raw if '-e' in args else ia.ESCAPE.sub('', raw)
+    print(','.join(l.replace('\u00a0', ' ').strip() for l in term.screen('/dev/ttys901', 40) if not l.startswith('─')), end=';')
+")"
 # Bash mode draws ! as the mark; a busy host on a theme of ANSI colours draws ❯ faint, so it is
 # left out with the faint cells; a dialog (a permission, a question) draws no box at all.
 check "bash mode's ! box holds his command, a faint mark's box his text; a dialog shows no box, never an empty one" \
