@@ -38,7 +38,7 @@ import { ASKED_PANE, cardsWindow, drawCards, FOR_YOU_PANE, readWaiting, stopCoun
 import { keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
 import { drawRequests, requestsWindow, stopRequests } from './requests-pane.ts'
 import {
-  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
+  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, deliveryBrief, namesWork, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
   confirmsTakeover,
 } from './relay.ts'
@@ -2438,9 +2438,12 @@ let inFlightAtStop: readonly string[] | null = null
 // turn whose end last wrote its key to the wait. A held turn end reads them to know whether its
 // session moved on. A reload forgets it, with the held turn ends. `answered` and `worked` are the
 // turn's: its orchestrator wrote to an agent that had delivered, and a tool other than SendMessage ran.
+// The rest are turns counted: `asked` when a word of its orchestrator, or any prompt but a peer's, last came, `told` when
+// another agent's did, `toolAt` when a tool last ran, `saidAt` the last turn whose end was sent. A word or a work that
+// `saidAt` does not cover is still owed, however many turns ended unsent since. A reload owes: `asked` is not before it.
 let relayMemory = freshRelayMemory()
 function freshRelayMemory() {
-  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false }
+  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false, asked: 0, told: -1, toolAt: 0, saidAt: 0 }
 }
 
 // The coordinator's round reading, module memory that register and registerWake share: a reload
@@ -2783,12 +2786,24 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   })
   on('tool.call', {}, async ($, e, next) => {
     // A SendMessage is no work: the relay's own send of the turn before is one, and so is a word of acknowledgment.
-    if (!e.agentId && e['tool'] !== 'SendMessage') relayMemory.worked = true
+    if (!e.agentId && e['tool'] !== 'SendMessage') {
+      relayMemory.worked = true
+      relayMemory.toolAt = relayMemory.turns
+    }
+    return next(e)
+  }).catch(async ($, e, next) => next(e))
+  on('prompt.submit', {}, async ($, e, next) => {
+    // The host's own receipts come unclassified and meta: nobody's word.
+    const nobodys = isPeerOrigin(e.origin) && (e.origin?.kind !== 'unclassified' || fieldsOf(e)?.['isMeta'] === true)
+    if (!e.agentId && !nobodys) relayMemory.asked = relayMemory.turns
     return next(e)
   }).catch(async ($, e, next) => next(e))
   on('turn.complete', {}, async ($, e, next) => {
     // A turn that only took its orchestrator's word in: read now, before the next message.
     const acknowledges = relayMemory.answered && !relayMemory.worked
+    // Another agent's word opened the turn (one that came during the turn before may be this one's), and nothing asked of the
+    // session nor done by it since its last end sent: whatever the turn says was said. A word come during that end's turn was not in it.
+    const restates = relayMemory.told >= relayMemory.turns - 1 && relayMemory.asked < relayMemory.saidAt && relayMemory.toolAt <= relayMemory.saidAt
     if (!e.agentId) relayMemory.answered = relayMemory.worked = false
     try {
       // A turn the person interrupted is his; any other end is read, a stop the host wrote included.
@@ -2799,7 +2814,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const back = await withDeadline(takeBack($, sessionId, declarations).catch(err => logLine($, 'supervision', `succession held: ${messageOf(err)}`)), RELAY_BOUND_MS)
         if (isDegradedPass(back)) await logLine($, 'supervision', `succession held: not taken back within ${RELAY_BOUND_MS} ms`)
         const declared = { wait: declarations.current(), handedOver: declarations.handedOver(sessionId) }
-        const held = { turn: relayMemory.turns, acknowledges }
+        const held = { turn: relayMemory.turns, acknowledges, restates }
         const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }), RELAY_BOUND_MS)
         if (isDegradedPass(done)) await logLine($, 'supervision', `relay: session ${sessionId}'s try 1 ${UNFINISHED}`)
         // The wait just written is what the pane shows: the row left for the pull follows it.
@@ -3603,7 +3618,7 @@ const UNFINISHED = `did not finish within ${RELAY_BOUND_MS} ms: it goes on, and 
 
 // The turn end a relay holds: the turn it ended (relayMemory.turns then) and the host's stop its
 // first read found, kept so a later try never reads a transcript a newer turn has moved on.
-type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string; acknowledges?: boolean }
+type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string; acknowledges?: boolean; restates?: boolean }
 
 type RelayArgs = { answer: string; turnId: unknown; inFlight: readonly string[] | null; reason: string; declared: { wait: DeclaredWait | null; handedOver: boolean }; held: HeldTurnEnd }
 
@@ -3785,6 +3800,15 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (orchestrating && !movedOn(held)) {
     await leaveProposal($, sessionId, wait?.kind === 'done' && patch ? roundEntry(sessionId, name, wait, patch.waiting_since!, new Date().toISOString()) : null)
   }
+  // A state after a delivery told, in a turn that only took another agent's word in, is that delivery said again. Left
+  // unsent, it still closes its session, and asks no second answer: only then is the wait given back what the send told.
+  const restates = held.restates === true && typeof before?.relayed_at === 'string' && !namesWork(whole)
+  const saidAgain = async (why: string) => {
+    if (restates && before && patch && !movedOn(held)) {
+      await writeWait($, sessionId, { ...patch, ...(before.unanswered === null ? { unanswered: null } : {}), delivered_head: before.delivered_head ?? null, relayed_at: before.relayed_at ?? null, relayed, relayed_id: relayedId, name, pid })
+    }
+    return nothing(why)
+  }
   if (orchestrating && wait?.kind === 'operator') return null
   if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
   if (!wait && !await sendsSilence($, name, tty, whole)) return nothing('no status line: told once it has rested past its bound')
@@ -3794,7 +3818,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (relayed === key) {
     // The fingerprint of a question whose entry the coordinator closed (its answer comes by a
     // message, which forgets nothing) or archived blocks nothing: only an entry still open does.
-    if (!orchestrating || !wait || wait.kind !== 'done') return nothing('this state was relayed already')
+    if (!orchestrating || !wait || wait.kind !== 'done') return saidAgain('this state was relayed already')
     coordinator = await coordinatorAddress($)
     if (!coordinator?.local || await entryIsOpen($, roundEntryId(sessionId, wait))) return null
   } else if (orchestrating) {
@@ -3841,7 +3865,10 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   const facts = read && factsLine(read)
   const head = read && deliveredHead(read, before?.delivered_head ?? null)
   if (read && !head) await logLine($, 'delivered', `${name} records no head, so it is not closed on this delivery: ${facts}`)
-  const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts) : noStatusText(name, context, answer)
+  // A head told already is said again, or carries an answer: its own words are then its news, as they are when no head was read to vouch for it.
+  const again = head !== null && head === before?.delivered_head
+  if (again && restates) return saidAgain(`its delivery at ${head.slice(0, 7)} was told already, and only another agent wrote since`)
+  const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts, head === null || again ? null : deliveryBrief(whole)) : noStatusText(name, context, answer)
   // Checked and taken with no wait between: two tries of one state never both send it. One that
   // finds it being sent tries again later; one that finds it delivered since it started sends nothing.
   if ((relayMemory.sent.get(key) ?? 0) > seq) return nothing('this state was relayed already')
@@ -3850,6 +3877,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   let sent: Awaited<ReturnType<typeof $.session.send>>
   try {
     sent = await $.session.send({ to, text })
+    if (sent?.isDelivered) relayMemory.saidAt = Math.max(relayMemory.saidAt, held.turn)
     if (sent?.isDelivered) await markRelayed($, sessionId, { ...(patch ?? before), ...(head ? { delivered_head: head } : {}) }, key, name, pid, held)
   } finally {
     relayMemory.sending.delete(key)
@@ -3917,6 +3945,8 @@ function movedOn(held: HeldTurnEnd): boolean {
 export async function answerDelivery($: Host<'clock' | 'env' | 'fs' | 'process' | 'session'>, e: Events['session.receive']): Promise<void> {
   if (e.agentId || !isPeerOrigin(e.origin) || typeof e.text !== 'string') return
   const { fromName, body } = deliveryOf(e.text)
+  if (fromName !== null && roleOf(fromName) !== 'orchestrator') relayMemory.told = relayMemory.turns
+  else relayMemory.asked = relayMemory.turns
   if (fromName === null || roleOf(fromName) !== 'orchestrator' || body.trimStart().startsWith('[module]')) return
   const sessionId = await $.session.id()
   const wait = await readWait($, sessionId)

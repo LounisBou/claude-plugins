@@ -19,7 +19,7 @@ import { machineLine, reportStatus } from '../core/method.ts'
 import { repoOfOrigin } from './pr-file-format.ts'
 import { lineOf, unpushedOf } from './unpushed.ts'
 import type { SessionRow } from './supervision.ts'
-import { cutAt, shorten, VERDICT_LIMIT, verdictOf } from '../core/verdict.ts'
+import { cutAt, reportPathOf, shorten, VERDICT_LIMIT, verdictOf } from '../core/verdict.ts'
 
 // The question a report carries is cut past this many characters, and the cut is said:
 // a coordinator's round needs the question, not a whole turn's narrative.
@@ -89,6 +89,20 @@ export function heldReport(answer: string): string {
   const lost = (body.match(TO_DISPATCH) ?? []).filter(list => !cut.includes(list))
   return [cut, ...lost, ...(status ? [status] : [])].join('\n')
 }
+
+// A delivery whose text names its report file, as its orchestrator is told it: each of its verdict lines (one per
+// pull request), or the path alone, and each list to dispatch, never a copy of the report. Null when it names no file: its text is then all there is to read.
+export function deliveryBrief(report: string): string | null {
+  const path = reportPathOf(report)
+  if (path === null) return null
+  const verdicts = new Set(report.split('\n').filter(line => verdictOf(line) !== null).map(line => line.trim()))
+  const said = [...verdicts].map(line => (line.length > VERDICT_LIMIT ? cutAt(line, VERDICT_LIMIT, reportPathOf(line) ?? path) : line)).join('\n')
+  const lists = (report.match(TO_DISPATCH) ?? []).filter(list => !said.includes(list))
+  return [...(said ? [said] : []), ...(said.includes(path) ? [] : [`report: ${path}`]), ...lists].join('\n')
+}
+
+// Whether a delivery names something still to act on: a blocker, or a list to dispatch.
+export const namesWork = (report: string): boolean => /\b(?:blocking|to dispatch): *(?!none\b)\S/i.test(report)
 
 // ── The facts of a delivery, read on the repository ──────────────────────────
 // An agent that ends on `status: done` claims a delivery: its tree clean, its commits pushed, its
@@ -336,8 +350,9 @@ export const isDeliveryReport = (text: string): boolean => new RegExp(`^\\[modul
 // agent. A header naming the session and its state, the address the answer goes back to,
 // then the text the turn carried, cut past the cap and said; a wait on background work that
 // names what it watches carries its status line alone. A report, never an order: it carries no approval, no merge, no undraft
-// and no stand-down. A delivery carries its facts line (factsLine) under its header when read.
-export function relayText(name: string, wait: Wait, since: string, context: string | null = null, facts: string | null = null): string {
+// and no stand-down. A delivery carries its facts line (factsLine) under its header when read, and its `brief`
+// (deliveryBrief) in place of the address and the text when it has one: its header names the agent already.
+export function relayText(name: string, wait: Wait, since: string, context: string | null = null, facts: string | null = null, brief: string | null = null): string {
   const reply = `reply with SendMessage to: ${name}`
   if (wait.kind === 'done') return `[module] ${name} reports its work done and proposes to be closed\n${reply}`
   const header = wait.kind === 'operator' ? `[module] ${name} waits for the operator since ${since} — blocks: ${wait.blocks}`
@@ -346,6 +361,7 @@ export function relayText(name: string, wait: Wait, since: string, context: stri
     : `[module] ${name} ${wait.kind === 'blocked' ? 'is blocked' : 'asks'}`
   const said = ('blocks' in wait && wait.kind !== 'operator' && wait.blocks ? ` — ${wait.blocks}` : '')
     + (wait.kind === 'delivered' && facts ? `\n${facts}` : '')
+  if (wait.kind === 'delivered' && brief) return `${header}${said}\n${brief}`
   if (!wait.question || (wait.kind === 'waiting' && wait.blocks)) return `${header}${said}\n${reply}`
   return `${header}${said}\n${reply}\n\n${cutQuestion(wait.question)}`
 }
