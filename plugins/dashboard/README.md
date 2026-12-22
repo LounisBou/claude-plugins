@@ -27,7 +27,8 @@ the orchestrator's (`ORCHESTRATOR_STATE_DIR`, `data-root.json`).
 - `server/server.ts`: the pages, each tab's entries as JSON, and `/api/events`, which says that something shown changed.
 - `web/`: the pages. `lib/` and `app.js` are the engine, the same under every look; `ui.js` and `style.css` are the look.
 - `build.sh <out> <base>`: the pages as a static build for the `preview` plugin (`.claude/preview.json`),
-  the server relayed behind them.
+  the server relayed behind them. Its files' addresses change with their content, and no service worker is
+  installed there: that address is shared with other projects.
 
 ## Tests
 

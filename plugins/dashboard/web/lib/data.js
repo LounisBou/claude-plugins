@@ -2,14 +2,21 @@
 
 const kept = new Map()
 
-/** The answer at `path`, from this page's memory until `forget`. Throws the server's status. */
+/** A read with no answer by then has failed: the page says so instead of waiting. */
+const PATIENCE_MS = 15_000
+
+/** The answer at `path`, from this page's memory until something changes. Throws what failed, with the server's status. */
 export function read(path) {
   const before = kept.get(path)
   if (before !== undefined) return before
-  const asked = fetch(path, { headers: { accept: 'application/json' } }).then(answer => {
-    if (!answer.ok) throw Object.assign(new Error(`${path}: ${answer.status}`), { status: answer.status })
+  const stop = new AbortController()
+  const late = setTimeout(() => stop.abort(new Error('no answer')), PATIENCE_MS)
+  const asked = fetch(path, { headers: { accept: 'application/json' }, signal: stop.signal }).then(answer => {
+    if (!answer.ok) throw Object.assign(new Error(String(answer.status)), { status: answer.status })
     return answer.json()
-  })
+  }).catch(error => {
+    throw Object.assign(new Error(`${path}: ${error.message}`), { status: error.status })
+  }).finally(() => clearTimeout(late))
   asked.catch(() => kept.delete(path))
   kept.set(path, asked)
   return asked

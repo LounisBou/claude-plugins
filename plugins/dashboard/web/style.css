@@ -16,7 +16,9 @@ button, input { font: inherit; color: inherit; }
 summary { cursor: pointer; list-style: none; } summary::-webkit-details-marker { display: none; }
 :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.loading { padding: 3rem 1rem; }
+.loading { padding: 3rem 1rem 1rem; }
+/* Seen only when nothing replaced the loading page by then. */
+.late { padding: 0 1rem; color: var(--dim); animation: late 0s 10s both; } @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
 .dim, .note { color: var(--dim); font-size: 14px; }
 
 /* A tone gives its colour to a dot, an edge and the words that say the state; the rest stays in ink. */

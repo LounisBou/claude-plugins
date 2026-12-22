@@ -1,7 +1,6 @@
 // The pages' engine, the same under every look: it reads the address, fetches what the page needs, asks ui.js to
 // draw it, and draws it again when the server says something changed, the reader's place kept.
 import { follow, read } from './lib/data.js'
-import { h } from './lib/dom.js'
 import { needs, routeOf } from './lib/routes.js'
 import { draw } from './ui.js'
 
@@ -50,14 +49,20 @@ async function show() {
     const answers = await Promise.all(Object.values(wanted).map(read))
     data = Object.fromEntries(Object.keys(wanted).map((name, k) => [name, answers[k]]))
   } catch (error) {
-    data = { error: error.status === 404 ? 'missing' : 'unreachable' }
+    data = { error: error.status === 404 ? 'missing' : 'unreachable', detail: error.message }
   }
   // A later page was asked for while this one was read.
   if (mine !== turn) return
   const again = shown === address
   // A page already shown stays when the server stops answering: the link's mark says it.
   if (again && data.error === 'unreachable') return
-  const page = draw({ route, data, linked: linkState() })
+  let page
+  try {
+    page = draw({ route, data, linked: linkState() })
+  } catch (error) {
+    // The server answered something these pages do not know: said, never a page left loading.
+    page = draw({ route, data: { error: 'unknown', detail: error.message }, linked: linkState() })
+  }
   const text = page.nodes.map(node => node.outerHTML).join('')
   // The same words: the page the reader holds is left alone.
   if (again && text === drawn) return
@@ -85,11 +90,16 @@ document.addEventListener('click', event => {
 })
 window.addEventListener('popstate', () => void show())
 
-root.append(h('p', { class: 'loading' }, 'Lecture de la supervision…'))
 void show()
 follow(() => void show(), holds => {
   linked = holds
   for (const one of document.querySelectorAll('[data-link]')) one.dataset.link = linkState()
 })
 setInterval(() => void show(), CLOCK_MS)
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(() => {})
+// The worker rules a whole origin: these pages install theirs only on the server that is their own. On an address
+// they share with other projects (a preview, their files then under a path), one left there before is removed.
+if ('serviceWorker' in navigator) {
+  const own = new URL(import.meta.url).pathname === '/app.js'
+  const workers = navigator.serviceWorker
+  void (own ? workers.register('/service-worker.js') : workers.getRegistration('/').then(one => one?.unregister())).catch(() => {})
+}

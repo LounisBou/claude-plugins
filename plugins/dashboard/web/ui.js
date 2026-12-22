@@ -201,17 +201,20 @@ const bar = (route, counts) => h('nav', { class: 'tabs', 'aria-label': 'Onglets'
     icon(page), h('span', {}, name), count > 0 && h('b', { class: 'count' }, count))
 }))
 
-const failure = error => (error === 'missing' ? { title: 'Introuvable', text: 'Cette page n’existe pas ou plus.' }
-  : { title: 'Injoignable', text: 'Le serveur ne répond pas. La page se rechargera à son retour.' })
+const FAILURES = {
+  missing: { title: 'Introuvable', text: 'Cette page n’existe pas ou plus.' },
+  unreachable: { title: 'Injoignable', text: 'Le serveur ne répond pas, ou ta connexion a expiré : recharge la page.' },
+  unknown: { title: 'Illisible', text: 'Le serveur a répondu autre chose que ce que la page attend : recharge la page.' },
+}
 
 export function draw({ route, data, linked }) {
   const page = PAGES[route.page]
-  const failed = data.error !== undefined || page === undefined ? failure(data.error ?? 'missing') : null
+  const failed = data.error !== undefined || page === undefined ? FAILURES[data.error ?? 'missing'] : null
   const title = failed?.title ?? TABS.find(one => one.page === route.page)?.name ?? data.report.title
   return {
     title,
     nodes: [bar(route, data.state?.counts), h('p', { class: 'lost', 'data-link': linked, role: 'status' }),
-      h('main', { class: `page-${route.page}` }, h('h1', { class: 'unseen' }, title), failed === null ? page(data) : [head(failed.title), note(failed.text)])],
+      h('main', { class: `page-${route.page}` }, h('h1', { class: 'unseen' }, title), failed === null ? page(data) : [head(failed.title), h('p', {}, failed.text), data.detail && note(data.detail)])],
     // His own questions are read from the last one, as the panel opens them.
     ...(route.page === 'answers' && failed === null ? { enter: () => window.scrollTo(0, document.documentElement.scrollHeight) } : {}),
   }
