@@ -394,7 +394,7 @@ test('the defect line leaves out the rows whose blocker is still to come, a rele
   const sha = 'a'.repeat(40)
   Object.assign(dollar.plugin, { root: `${deploys}/${sha}/plugins/orchestrator` })
   files.set(`${deploys}/installed.json`, JSON.stringify({
-    version: 1, repo: 'o/r', marketplace: 'lounisbou', history: [{ commit: sha, at: '2026-11-14T10:00:00Z' }], skipped: [], pending: false, plugins: {},
+    version: 1, repo: 'o/r', marketplace: 'lounisbou', history: [{ commit: sha, at: '2026-11-14T10:00:00Z' }, { commit: 'b'.repeat(40), at: '2026-11-14T08:00:00Z' }], skipped: [], pending: false, plugins: {},
   }))
   const pr = (n: number, state: string, ended?: string) => ({ repo: 'acme/app', pr: n, state, draft: false, head: 'h', sha: 's', labels: [], ...(ended === undefined ? {} : { ended }) })
   // The record names no pull request of its own: the machine's file is read as it stands.

@@ -27,6 +27,7 @@ function world(rows: object[], role = 'orchestrator') {
   record(rows)
   host('idle')
   const prompts: string[] = []
+  const logs: string[] = []
   const dropped = { next: false }
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
@@ -46,7 +47,8 @@ function world(rows: object[], role = 'orchestrator') {
     },
     process: {
       run: async (argv: readonly string[]) => {
-        if (logLineOf(argv) !== null) return { exitCode: 0, stdout: '', stderr: '' }
+        const log = logLineOf(argv)
+        if (log !== null) { logs.push(log); return { exitCode: 0, stdout: '', stderr: '' } }
         const lock = lockRun(argv, files)
         if (lock !== null) return lock
         if (argv[0] === 'mv') { files.set(argv[3]!, files.get(argv[2]!)!); files.delete(argv[2]!) }
@@ -54,7 +56,7 @@ function world(rows: object[], role = 'orchestrator') {
       },
     },
   })
-  return { dollar, files, prompts, dropped, record, host }
+  return { dollar, files, prompts, logs, dropped, record, host }
 }
 
 test('a row whose date falls wakes its idle orchestrator, the beat armed at the session start telling it', async () => {
@@ -68,6 +70,34 @@ test('a row whose date falls wakes its idle orchestrator, the beat armed at the 
     + '- row 7 — until 2000-01-01T00:00:00Z: real use owed\n'
     + 'Put a worker on each, close it, or date it again with its reason (dispatch-record.sh blocker).',
   ])
+})
+
+test('the rows due of every record it owns go in one wake, each under its own record', async () => {
+  const other = '/briefs/web/dispatch-record.jsonl'
+  const { dollar, files, prompts } = world([ROW(1, 'ONE: first proof', { blocker: AT_EIGHT })])
+  files.set(`${DATA}/records/s-me`, `${RECORD}\n${other}\n`)
+  files.set(`${other}.owner`, 'Orch: app\n')
+  files.set(other, `${JSON.stringify(ROW(9, 'NINE: the other build', { blocker: AT_EIGHT }))}\n`)
+  await dueRowsTick(dollar, NOW)
+  expect(prompts).toEqual([
+    `[module] 1 open row reached its date in ${RECORD}:\n`
+    + '- row 1 — until 2026-12-22T08:00:00Z\n'
+    + `[module] 1 open row reached its date in ${other}:\n`
+    + '- row 9 — until 2026-12-22T08:00:00Z\n'
+    + 'Put a worker on each, close it, or date it again with its reason (dispatch-record.sh blocker).',
+  ])
+})
+
+test('a resting reading that judges nothing keeps no date from being told', async () => {
+  const { dollar, files, prompts, logs } = world([ROW(7, 'PROOF: owed', { blocker: 'until 2000-01-01T00:00:00Z' })])
+  files.set(`${DATA}/chains/broken.jsonl`, 'not a chain\n')
+  const beats: (() => unknown)[] = []
+  Object.assign(dollar.clock, { after: (_ms: number, beat: () => unknown) => { beats.push(beat); return { cancel: () => undefined } } })
+  await hookOf(capture(registerResting), 'session.start', {}).handler(dollar, { cwd: '/w' }, async e => e)
+  await beats[0]!()
+  expect(logs.join(' | ')).toContain('broken.jsonl is no chain')
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('- row 7 — ')
 })
 
 test('each row is told once a date: not before it, again after a new one, its agent and the operator\'s deferral said', async () => {
