@@ -16,7 +16,7 @@ roots (core's `orchestration.ts` and `roots.ts`):
   `round-woken.json`, `round-listed.json`, `chains/`, `auditors/`, `ci-watch/`, `ci-gate/`,
   `draft-guard/`, `stop-gate/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `sweep.at`, `deck.json`,
   `pane.json`, `pane-open-*`, `close.log`, `home-ended/`, `audits/`, `builds/`,
-  `records-build/`, `methods/`;
+  `methods/`;
 - **module**: the hooks module's own files, `ORCHESTRATOR_MODULE_DIR`, else the data root of
   `<config dir>/claude-orchestrator/`.
 
@@ -33,7 +33,7 @@ Python launcher.
 | File | Root | Writers | Discipline |
 |---|---|---|---|
 | `store/sessions/<id>` | module | the session's own hooks (measure, usage); any reader removes a dead row | one writer, one rename |
-| `store/gates/<id>`, `store/successors/<id>`, `store/watched/<id>`, `store/reloads/<id>` | module | the session's own hooks (`reloads`: the last reload its module asked the host for, read by the module that follows it and by the status line, the repository's `../../../docs/contracts.md`, « Reload record ») | one writer, one rename |
+| `store/gates/<id>`, `store/successors/<id>`, `store/reloads/<id>` | module | the session's own hooks (`reloads`: the last reload its module asked the host for, read by the module that follows it and by the status line, the repository's `../../../docs/contracts.md`, « Reload record ») | one writer, one rename |
 | `store/copies/<id>` | module | the session's own hooks, at its start, a reload's too: the directory of the module's copy it runs, so that a replaced copy's beats decide no reload (`guards.ts`) | one writer, one rename |
 | `store/rested/<id>` | module | the orchestrators' and the coordinator's hooks: the instant the launched session `<id>`'s rest began and who it was acted for (an orchestrator's session, else `operator`) (`resting.ts`) | under `<id>.lock`, one rename; removed with the session's row |
 | `store/due/<id>` | module | the orchestrator `<id>`: the rows it was told had reached their `until` date, one a line, record, row and blocker (`row-due.ts`) | one rename; removed with the session's row |
@@ -48,17 +48,17 @@ Python launcher.
 | `store/remote/<name>` | module | sessions of the earlier releases; read only, for a name `store/remote-rows/` has no file of, while its row is within a day | none of this release writes or removes it |
 | `round/<id>.json` | data | the hooks of every session (sender, pane, delivery, successor move); the coordinator's `settle` (hooks too), `round-archive` and `succession.sh takeover` | read-modify-write under the entry's lock |
 | `op-questions/<YYYY-MM>.jsonl` | data | the hooks of the asked session, on his command `/question <words>` (the question, then the answer taken from the visible text of the turn that takes it, steps joined; withdrawn when the session could not be handed it) | read-modify-write of the month's file under its lock, one line a question rewritten in place; a line that does not parse is kept and skipped |
-| `op-questions/remote/<machine>.json` | data | the coordinator's pull, at each read of that machine | one temporary file renamed into place: the instant, why the read failed if it did, the month files' latest lines of the last read that did; read by `/questions` alone |
+| `op-questions/remote/<machine>.json` | data | the coordinator's pull, at each read of that machine | one temporary file renamed into place: the instant, why the read failed if it did, the month files' latest lines of the last read that did; read by the « Réponses » tab alone (`hooks/op-question-pane.ts`) |
 | `store/waits/<id>` | module | the session's own relay and its wait's deadline (`wait-deadline.ts`); the coordinator's hooks and its `settle`, forgetting a fingerprint | under the file's lock; a write merged with what another process changed since this one read it (`mergeWait`) |
 | `auditors/<tty>.json` | data | the launcher, at an auditor given a tab: its placement (`session`, `launcher`), which `move` reads | replaced whole, one rename |
-| `chains/<tty>.jsonl` | data | every launcher process (spawn, close, move, takeover) | read-modify-write under the chain's lock (`chain_change`), a unique temporary name |
+| `chains/<tty>.jsonl` | data | every launcher process (spawn, close, move, takeover) | read-modify-write under the chain's lock (`chains.ts`, through the launcher's `chain_store`), a unique temporary name |
 | `round-woken.json` | data | the coordinator's hooks (two at a succession) | ids added under the file's lock, the list read again first |
 | `store/coordinator-learnt` | module | written by earlier releases only: the last coordinator a peer message taught | read by no route of this release |
 | `pane-open-<name>` | data | the session's own hooks, on his word (the command, the tool, his ✕): present while the role's supervision pane is open, `<name>` the session name without its reference; read by the successor's first turn start | one rename; removed by his close |
 | `deck.json` | data | every session | a view of the store, written only when it differs from the file or the file's stamp is a minute old (`DECK_REFRESH_MS`); format fixed by `hooks/tests/golden-deck.ts` |
 | `sleeping.json`, `coordinator.json` | protected | the coordinator's scripts | under the coordinator's lock |
 | `plan-switch.json` | protected | `coordinator.sh facts --switch`; the launcher reads it at a succession with no `--plan`, for a caller launched before its `at` | written whole, one rename |
-| `remote-machines.json` | protected | the coordinator's hooks, adding a machine a remote row names once ssh to an alias or a `~/.env` login of its name answers with its host name, and `machine-add.sh`, the same check on a destination given at run time (remote-view.ts, machines.ts); read by the coordinator's hooks, and by a watching auditor's for its labels alone (auditor-wake.ts), and so by the close of a merged defect row (dispatch-record.ts) | `{"version": 1, "machines": {"<label>": "<ssh destination>"}}`, read whole, refused whole when a label or a destination is not of its shape; written under `<path>.lock` over the file as it stands then, a refused file never written over |
+| `remote-machines.json` | protected | the coordinator's hooks, adding a machine a remote row names once ssh to an alias or a `~/.env` login of its name answers with its host name, and `machine-add.sh`, the same check on a destination given at run time (remote-view.ts, machines.ts); read by the coordinator's hooks | `{"version": 1, "machines": {"<label>": "<ssh destination>"}}`, read whole, refused whole when a label or a destination is not of its shape; written under `<path>.lock` over the file as it stands then, a refused file never written over |
 | `remote-machines-proven.json` | protected | the coordinator's hooks, copying each entry of `remote-machines.json` it lacks (remote-view.ts keepProven) | the same shape; read by the coordinator's hooks, which write a machine it holds back into `remote-machines.json`, gone or lacking it, once that destination answers again with the machine's host name |
 | `remote-views-closed.json` | protected | the coordinator's hooks, keeping a view whose tab the operator closed while its server runs, forgetting it once that server ends or another starts under its socket (remote-view.ts), and `view-reopen.sh` (machines.ts); read by the coordinator's hooks | `{"version": 1, "closed": {"<machine>\|<socket>": "<server start>"}}`, a refused file read as none; written under `<path>.lock` over the file as it stands then |
 | `views/<machine>-<socket>.sh` | protected | the coordinator's hooks, opening a remote view | one rename, under `<path>.lock`, held across the process table read again, the server's check and the opening |

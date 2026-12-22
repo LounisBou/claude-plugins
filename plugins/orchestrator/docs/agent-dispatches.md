@@ -22,7 +22,7 @@ This file does not hold:
 
 | Tier | Binding | Serves | What re-checks it |
 |---|---|---|---|
-| `deep` | the top family, at the effort its calling orchestrator runs at now | orchestrators, successors, decision rounds, contract-defining phases, the final verification | nothing downstream |
+| `deep` | the top family, at the effort the plugin ships for the tier (medium) unless the map binds one | orchestrators, successors, decision rounds, contract-defining phases, the final verification | nothing downstream |
 | `standard` | the middle family at effort high, shipped by the plugin | behaviour and conversion phases, correction rounds, review collectors and lenses, comments agents | the test suite, then the review round |
 | `light` | the smallest family at effort medium, shipped by the plugin | read-only search | the search itself: it finds or it does not |
 
@@ -60,11 +60,13 @@ The class of each kind of work and its tier: `skills/model-routing/SKILL.md`, «
   session unless his order names a model and an effort.
 - Choice: no launch leaves the effort to the host's setting, except an opening or a wake with
   nothing to read, where the operator's own default is the point.
-  - A succession of any role — an orchestrator's or an auditor's successor, an auditor, the
+  - A succession of any role — an orchestrator's or an auditor's successor, the
     coordinator's successor, an agent's rotation given no pair — runs on its predecessor's
     live model and effort, read on the predecessor's transcript: the last request of its
     main thread names both. `--tier`, `--model` and `--effort` are refused beside
-    `--successor`; nothing is a default, and a pair that cannot be read refuses the launch.
+    `--successor`; nothing is a default, and a pair that cannot be read refuses the launch. A launched
+    auditor runs on the pair it is given, `--model` with `--effort`, else on the newest Fable at
+    high effort, whatever its caller runs on (his ruling, 2026-12-22).
   - An agent's pair is its orchestrator's: a tier, or `--model` with `--effort`. A tier the
     map binds a model alone runs at the effort the plugin ships for it, `standard` high and
     `light` medium (choices 4 and 5), `deep` medium (the operator's order of 2026-11-21,
