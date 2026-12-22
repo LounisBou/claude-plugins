@@ -7,7 +7,7 @@
 // that hold it (`succession.sh takeover`). With no file, or a name the file does not hold, nothing
 // here runs and the succession is what it was.
 //
-// Measured on a trial session, 2026-12-22 (Opus 5.6, 174,852 tokens, a two-row record): the host's
+// Measured on a trial session, 2026-12-22 (174,852 tokens, a two-row record): the host's
 // `compact` asked at a turn end took 17 s and left 73,518 tokens, the state read again 77,061, in
 // four model calls, a fact held by the conversation alone kept; `clear` took 0.5 s, left 74,518
 // after the same reading under a new session id, and lost that fact.
