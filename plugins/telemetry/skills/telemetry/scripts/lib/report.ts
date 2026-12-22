@@ -403,6 +403,33 @@ function dispatchRows(module: string, skipped: { n: number }): DispatchRow[] {
   return rows
 }
 
+/** A compaction, read from two turn ends in a row: a context of `COMPACTED_FROM` tokens or more that fell to `COMPACTED_TO` of itself or less. */
+const COMPACTED_FROM = 100_000
+const COMPACTED_TO = 0.6
+
+/**
+ * The compactions of the week, by role, with the median context before and after: what the relief in place of an
+ * orchestrator, the host's own compaction and `/compact` leave in the turn ends, in the order the store holds them.
+ */
+export function compactionLine(turns: readonly { session: string; tokens: number }[], roleOf: (session: string) => string): string {
+  const last = new Map<string, number>()
+  const byRole = new Map<string, { before: number[]; after: number[] }>()
+  for (const turn of turns) {
+    const before = last.get(turn.session)
+    if (before !== undefined && before >= COMPACTED_FROM && turn.tokens <= COMPACTED_TO * before) {
+      const seen = byRole.get(roleOf(turn.session)) ?? { before: [], after: [] }
+      seen.before.push(before)
+      seen.after.push(turn.tokens)
+      byRole.set(roleOf(turn.session), seen)
+    }
+    last.set(turn.session, turn.tokens)
+  }
+  const all = [...byRole.values()].reduce((n, seen) => n + seen.before.length, 0)
+  const each = [...byRole].sort((a, b) => b[1].before.length - a[1].before.length || (a[0] < b[0] ? -1 : 1))
+    .map(([role, seen]) => `${role} ${seen.before.length} (median ${tok(median(seen.before) ?? 0)} → ${tok(median(seen.after) ?? 0)})`).join(', ')
+  return `  compactions: ${all} read in the week's turn ends (a context of ${tok(COMPACTED_FROM)} or more that fell to ${COMPACTED_TO * 100} % of itself or less)${all === 0 ? '' : `: ${each}`}`
+}
+
 /**
  * Two figures of drift, said and never judged: who opens the turns (him, or a plugin's module: `opened_by`, read from the
  * transcript, opening.ts), and how many rows
@@ -855,7 +882,7 @@ export function report(input: ReportInput): string[] {
   const night = tools.length === 0 ? NA('no tool repository') : tools.map(repo => `${repo} ${lastNight(input.gh, repo)}`).join('; ')
   numbered.splice(6, 0, `  last scheduled CI on main: ${night}`)
   out.push('', ...numbered)
-  out.push('', ...driftLines(openers, rows, day => inWindow(day)))
+  out.push('', ...driftLines(openers, rows, day => inWindow(day)), compactionLine(turns, session => sessions.get(session)?.role ?? 'other'))
   out.push('', ...checkLines(input))
   if (skipped.n > 0) out[0] += ` (${skipped.n} unreadable event lines or files left out)`
   return out

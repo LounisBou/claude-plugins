@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { driftLines, parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
+import { compactionLine, driftLines, parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
 
 const WEEK = '2026-11-08'
 const NOW = Date.parse('2026-11-14T12:00:00Z')
@@ -98,6 +98,17 @@ test('the drift lines: who opened the week\'s turns, and the rows open now again
     '  turns by who opened them: n/a — no turn_end of the week says who opened it',
     '  dispatch rows: 0 open now; the week opened 0 and closed 0',
   ])
+})
+
+test('the compactions line: a context of 100k or more that fell to 60 % of itself or less between two turn ends of a session, by role', () => {
+  const turns = [
+    { session: 'o', tokens: 240_000 }, { session: 'w', tokens: 90_000 }, { session: 'o', tokens: 70_000 }, { session: 'w', tokens: 40_000 },
+    { session: 'o', tokens: 150_000 }, { session: 'o', tokens: 100_000 }, { session: 'o', tokens: 300_000 }, { session: 'o', tokens: 80_000 }, { session: 'x', tokens: 200_000 }, { session: 'x', tokens: 120_000 },
+  ]
+  const roleOf = (session: string) => (session === 'o' ? 'orchestrator' : session === 'w' ? 'worker' : 'other')
+  // w fell from under 100k, and o from 150k to 100k (two thirds): neither is one.
+  assert.equal(compactionLine(turns, roleOf), '  compactions: 3 read in the week\'s turn ends (a context of 100k or more that fell to 60 % of itself or less): orchestrator 2 (median 270k → 75k), other 1 (median 200k → 120k)')
+  assert.equal(compactionLine([], roleOf), '  compactions: 0 read in the week\'s turn ends (a context of 100k or more that fell to 60 % of itself or less)')
 })
 
 test('an empty store prints its two drift lines, none judged', () => {
