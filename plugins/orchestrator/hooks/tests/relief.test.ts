@@ -16,14 +16,19 @@ const SESSION = 's-orch'
 const NAME = 'Orch: trial'
 const RECORD = '/w/briefs/trial/dispatch-record.jsonl'
 
-const row = (name: string, role: string, tokens: number) =>
-  JSON.stringify({ role, name, repo: null, context_percent: Math.round(tokens / 10000), context_tokens: tokens, window: 1000000, model: 'm', busy: false, updated_at: '2026-12-22T18:00:00.000Z' })
+// The row's own figure is a turn late: the gate is read on the measure file.
+const row = (name: string, role: string) =>
+  JSON.stringify({ role, name, repo: null, context_percent: 31, context_tokens: 310000, window: 1000000, model: 'm', busy: false, updated_at: '2026-12-22T18:00:00.000Z' })
+const measured = (tokens: number) =>
+  JSON.stringify({ version: 1, context_tokens: tokens, context_window: 1000000, context_percent: Math.round(tokens / 10000), model: 'm', updated_at: '2026-12-22T18:00:00.000Z' })
+const MEASURE = `${MODULE}/measure/${SESSION}.json`
 
-type Options = { tokens?: number; role?: string; record?: boolean; hold?: boolean; compact?: () => Promise<unknown> }
+type Options = { tokens?: number | null; role?: string; record?: boolean; compact?: () => Promise<unknown> }
 
 function world(options: Options = {}) {
   const files = new Map<string, string>()
-  files.set(`${MODULE}/store/sessions/${SESSION}`, row(NAME, options.role ?? 'orchestrator', options.tokens ?? 310000))
+  files.set(`${MODULE}/store/sessions/${SESSION}`, row(NAME, options.role ?? 'orchestrator'))
+  if (options.tokens !== null) files.set(MEASURE, measured(options.tokens ?? 310000))
   if (options.record !== false) {
     files.set(recordsRegistryPath(MODULE, SESSION), `${RECORD}\n`)
     files.set(RECORD, '')
@@ -76,9 +81,12 @@ test('an orchestrator past the gate at a turn end is compacted in place then giv
   expect(w.logs.some(line => line.includes('compacted in place and given its state'))).toBe(true)
 })
 
-test('under the gate, in a subagent, on an interrupted turn or for another role, nothing is compacted', async () => {
+test('under the gate or not measured since a compaction, in a subagent, on an interrupted turn or for another role, nothing is compacted', async () => {
   const under = world({ tokens: 120000 })
   await ended(under.dollar)
+  const unmeasured = world({ tokens: null })
+  await ended(unmeasured.dollar)
+  expect(unmeasured.ran).toEqual([])
   const sub = world()
   await ended(sub.dollar, { agentId: 'a1' })
   const aborted = world()

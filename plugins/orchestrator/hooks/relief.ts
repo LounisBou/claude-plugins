@@ -10,9 +10,9 @@
 // `compact` asked at a turn end took 17 s and left 73,518 tokens, the state read again 77,061, in
 // four model calls, a fact held by the conversation alone kept; `clear` took 0.5 s, left 74,518
 // after the same reading under a new session id, and lost that fact.
-import { tripGate } from './gauge-core.ts'
+import { measureFilePath, parseMeasure, tripGate } from './gauge-core.ts'
 import { parseSessionRow, sessionKey, storeOf } from './supervision.ts'
-import { gateEnv, logLine, stateDir } from './module-io.ts'
+import { configDir, gateEnv, logLine, moduleDir, stateDir } from './module-io.ts'
 import { ownRecords } from './ledger.ts'
 import { holdOn } from './succession-standing.ts'
 import { reasonOf, type Host, type On } from './host.ts'
@@ -33,12 +33,16 @@ async function relieve($: Relieving, relieved: Map<string, number>, now: number)
   if (now - (relieved.get(id) ?? -Infinity) < RELIEF_EVERY_MS) return
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(id)}`).catch(() => '')))
   if (row?.role !== 'orchestrator' || row.name === null) return
-  if (!tripGate(row.context_percent, row.context_tokens, row.window, await gateEnv($)).tripped) return
+  // The measure file, not the row: the row keeps the figure of a turn before (seen in service, 2026-12-22:
+  // a session just compacted read 142,935 on its row and was compacted again). A compaction removes
+  // the file, and the first tool call after it measures again.
+  const reading = parseMeasure(String(await $.fs.read(measureFilePath(await configDir($), id, await moduleDir($))).catch(() => '')))
+  if (!reading || !tripGate(reading.context_percent, reading.context_tokens, reading.context_window, await gateEnv($)).tripped) return
   // His word that holds a succession holds this one too.
   if ((await holdOn($, row.name)) !== null) return
   const records = await ownRecords($, await stateDir($), id, row.name)
   relieved.set(id, now)
-  await logLine($, 'relief', `compacting ${row.name} in place at ${row.context_tokens} tokens`)
+  await logLine($, 'relief', `compacting ${row.name} in place at ${reading.context_tokens} tokens`)
   // Not awaited: the host runs the command once the session is idle, which this completion still holds.
   // With no record of its own there is no state to read again: compacted, and left at rest.
   $.command.run({ command: 'compact' })
