@@ -2603,11 +2603,12 @@ def predecessor_of_caller(own, tty):
     return role == AUDIT and stable_title(audit_name_on(tty) or "") == stable_title(mine)
 
 
-def take_predecessors_place(tty, what):
+def take_predecessors_place(tty, what, host=""):
     """Put the caller's tab beside the tab of `tty` when that is its own predecessor's, and keep
-    the order: a successor takes its predecessor's place, however its tab was opened."""
+    the order: a successor takes its predecessor's place, however its tab was opened. `host`: the
+    predecessor's own tty where the tab only shows it, window 0 of a home server."""
     own = self_tty() or ""
-    if predecessor_of_caller(own, tty) and terminal_for(tty) is ITERM:
+    if predecessor_of_caller(own, host or tty) and terminal_for(tty) is ITERM:
         # A successor born in window 0 of a home server of its own is shown by that server's tab.
         put_beside(shown_tab(own, what), tty, "right", what)
         read_order()
@@ -9310,7 +9311,7 @@ def cmd_close(args):
         watch_own_tab("close")
     cancelled = flying["side"] == "successor" and bool(flying["hold"] or flying["flight"].get("cancelled"))
     if not tabless and (socket or terminal_for(args.tty) is ITERM):
-        take_predecessors_place(args.tty, "close")
+        take_predecessors_place(args.tty, "close", host_tty)
         # Once the tab is gone nothing says where it was.
         read_order()
     # Read BEFORE the close: what the proof below is a proof ABOUT.

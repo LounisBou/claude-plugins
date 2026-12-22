@@ -8765,6 +8765,25 @@ check "and one whose prompt shows the faint placeholder alone is closed as befor
 res=$(iterm_close empty ttys906)
 check "a tty given without /dev/ reads that tab's prompt box and closes it" "closed 1 session on /dev/ttys906|closed=/dev/ttys906" \
   "$(printf '%s\n' "$res" | grep '^closed 1')|$(printf '%s\n' "$res" | grep '^closed=')"
+# A predecessor in window 0 of a home server: its tab carries the tmux client, so its name is read
+# on its pane's tty. Read on the tab's, no successor took its place, and nothing said so.
+printf '/dev/ttys811 tmux -u -L orch-abcdef12 attach -t home\n/dev/ttys901 claude --name Audit: x\n/dev/ttys950 claude --name Audit: x\n' > "$WORK/ps-homepred.txt"
+check "a successor's close puts it right of the home tab that shows its predecessor" \
+  "put_beside /dev/ttys901 /dev/ttys811 right" \
+  "$(ORCHESTRATOR_PS_TABLE="$WORK/ps-homepred.txt" ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_STATE_DIR="$ESTATE" CLAUDE_CONFIG_DIR="$WORK/no-config" ipy "
+ia.DRY_RUN = False
+ia.terminal_for = lambda tty: ia.ITERM
+ia.tabless_home = lambda tty: ('', False)
+ia.pane_tab_tty = lambda tty: '/dev/ttys811'
+ia.close_host_tty = lambda tty, strict=False: ('orch-abcdef12', True, '/dev/ttys950')
+ia.watch_own_tab = lambda what: None
+ia.in_home_session = lambda: False
+def put_beside(tty, anchor, side, what):
+    print('put_beside %s %s %s' % (tty, anchor, side))
+    raise SystemExit(0)
+ia.put_beside = put_beside
+ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys950', '--expect-title', 'Audit: x']))
+")"
 res=$(iterm_close noapi)
 check "where the app's API cannot serve, the close refuses with its reason and the way out, and no rung closes the tab" "1|exit=3|closed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys906 cannot be read (the iterm2 module is not installed for py; run /orchestrator:install), .* Run this close again once he has sent or cleared it and the prompt can be read; .*: the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"
