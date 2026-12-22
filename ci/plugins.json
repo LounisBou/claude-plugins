@@ -12,6 +12,10 @@
       "ubuntu-latest",
       "macos-latest"
     ],
+    "dashboard": [
+      "ubuntu-latest",
+      "macos-latest"
+    ],
     "drift": [
       "ubuntu-latest",
       "macos-latest"

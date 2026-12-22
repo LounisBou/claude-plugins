@@ -38,14 +38,14 @@ change: a change that crosses plugins is one pull request.
         │      plugins/github ◀── norms, pr-review, orchestrator
         │      plugins/orchestrator ◀── bugs-bot, implement
         │      plugins/cloudflare ◀── preview
-        └───── bugs-bot, drift, github, implement, learning, norms, orchestrator, pr-review,
+        └───── bugs-bot, dashboard, drift, github, implement, learning, norms, orchestrator, pr-review,
                preview, statusbar, telemetry (a copy in core/)
 ```
 
 - `core` depends on the host's API and on nothing in `plugins/`.
 - A plugin depends on `core`, and on another plugin only through that plugin's published
   contract (`contracts.md`) and a dependency declared, with a version range, in its manifest.
-- The edges above are the dependencies the manifests declare. statusbar, cloudflare, telemetry and learning depend on no plugin (learning reads the journals the others write through the contract in `contracts.md`).
+- The edges above are the dependencies the manifests declare. statusbar, cloudflare, dashboard, telemetry and learning depend on no plugin (learning reads the journals the others write, and dashboard the orchestrator's data, through the contracts in `contracts.md`).
 - The graph is acyclic. A plugin never imports another plugin's source and never reads another
   plugin's private state.
 
@@ -61,7 +61,7 @@ The lifecycle, the definition of done and the artifact formats belong to the `me
 orchestrator runs it with implementer sessions for work ending in a pull request, norms and
 pr-review supply reviews to github's ready gate, bugs-bot turns
 reports into its inputs, statusbar shows a session's context against the orchestrator's gate.
-cloudflare stands outside it, and preview, which serves a project's PoCs and pull requests at one address, beside it; telemetry observes every role and changes only what it has archived (the files of closed rows, below the orchestrator's module directory, removed once the logs repository holds them); learning reads what the roles journal and changes none.
+cloudflare stands outside it, and preview, which serves a project's PoCs and pull requests at one address, beside it; telemetry observes every role and changes only what it has archived (the files of closed rows, below the orchestrator's module directory, removed once the logs repository holds them); learning reads what the roles journal and changes none; dashboard shows on a phone or a desktop what the orchestrator's data root holds, and writes nothing there.
 
 ## Packaging
 
