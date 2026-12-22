@@ -4550,10 +4550,14 @@ check "no template, command or orchestrator skill teaches --successor --inherit-
   "$(grep -rlE -e '--successor( [^`]*)? --inherit-model' "$ROOT/templates" "$ROOT/commands" "$ROOT/skills/orchestrator" 2>/dev/null | wc -l | tr -d ' ')"
 AUDSUCCFILLED="$WORK/audit-succession-filled.md"
 mkdir -p "$WORK/aud-fill/audits"; : > "$WORK/aud-fill/audits/2026-11-27-tm.md"
+# The launch brief the takeover reads his words from, where `audit` wrote it: beside the reports' directory.
+printf '## His words\n\nlis chaque écran\n' > "$WORK/aud-fill/audit-tm-brief.md"
 [ -f "$AUDSUCCTPL" ] && PATH="$WORK/no-tmux:$PATH" ORCHESTRATOR_STATE_DIR="$WORK/aud-fill" HOME="$WORK/aud-fill" bash "$ROOT/skills/orchestrator/scripts/brief.sh" \
   auditor-takeover --name 'Audit: tm [a1b2c3]' --tty /dev/ttys950 --report "$WORK/aud-fill/audits/2026-11-27-tm.md" --repository "$WORK" > "$AUDSUCCFILLED" 2>/dev/null
 check "the auditor's succession brief, every placeholder filled, lints clean" "yes|0" \
   "$([ -s "$AUDSUCCFILLED" ] && echo yes || echo no)|$(bash "$ROOT/skills/orchestrator/scripts/brief-lint.sh" "$AUDSUCCFILLED" >/dev/null 2>&1; echo $?)"
+check "and it carries his words from the launch brief, with no mission of its own" "1|0" \
+  "$(grep -c '^lis chaque écran$' "$AUDSUCCFILLED")|$(grep -c 'You watch the orchestrator' "$AUDSUCCFILLED")"
 grep -v -- '--expect-title' "$AUDSUCCFILLED" > "$WORK/audit-succession-open.md"
 check "and without its close of the predecessor it is a finding" "1" \
   "$(bash "$ROOT/skills/orchestrator/scripts/brief-lint.sh" "$WORK/audit-succession-open.md" 2>&1 | grep -c "succession brief without the predecessor's close")"
