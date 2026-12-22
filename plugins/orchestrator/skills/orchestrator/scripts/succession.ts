@@ -68,7 +68,9 @@ import { openLine, parseRecord, protectedRoot, stateRoot, type Row } from './dis
 import { orchForm } from '../../../core/names.ts'
 import { sessionOrchestration } from '../../../core/session-orchestration.ts'
 import { parseSessionName } from '../../../core/names.ts'
-import { agentsOf, ledgerLines, prKey, statusText, subjectOf, untilOf, type LedgerLine } from '../../../core/pr-ledger.ts'
+import { agentsOf, fallOf, ledgerLines, prKey, statusText, subjectOf, untilOf, type Artifacts, type Fall, type LedgerLine } from '../../../core/pr-ledger.ts'
+
+export { fallOf, type Artifacts, type Fall }
 import { auditRun, scriptJournal, writeAudit, type Journal } from './lib/audit.ts'
 import { isEntry, processIo, type Io } from './lib/process.ts'
 import { GoalsFault, namedGoals, parseGoals } from './lib/goals-file.ts'
@@ -765,43 +767,6 @@ export function rowLines(rows: readonly OpenRow[]): string[] {
   const shared = [...holders.values()].filter(group => group.length > 1)
   const lines = rows.map(row => (row.meant !== undefined && (holders.get(sameAs(row))?.length ?? 0) > 1 ? (row.bare ?? row.line) : row.line))
   return [...lines, ...shared.map(group => `note of rows ${group.map(row => row.id).join(', ')}: ${group[0]?.meant ?? ''}`)]
-}
-
-/** Whether a blocker has fallen, read on its artifact: fallen, still standing, or not readable now. */
-export type Fall = 'fallen' | 'standing' | 'unread'
-
-/** The facts a blocker is checked against: the record's rows, a pull request's state on the forge, the installed copy. */
-export interface Artifacts {
-  readonly rows: readonly Row[]
-  /** `MERGED`, `OPEN` or `CLOSED`; undefined when the forge cannot be read. */
-  readonly prState: (repo: string, pr: number) => string | undefined
-  /** `notInstalled`'s line: '' when it cannot be read. */
-  readonly installed: () => string
-  /** The clock an `until` is read on, in ms; the current time when absent. */
-  readonly now?: number
-}
-
-/** A blocker checked on its artifact. A `measure` never falls by itself: the orchestrator sets it to `none` or closes the row. */
-export function fallOf(blocker: string, facts: Artifacts): Fall {
-  if (blocker === 'none') return 'fallen'
-  const at = untilOf(blocker)
-  if (at !== undefined) return at <= (facts.now ?? Date.now()) ? 'fallen' : 'standing'
-  if (/^measure \S/.test(blocker)) return 'standing'
-  const row = /^row ([0-9]+) closed$/.exec(blocker)
-  if (row) {
-    const found = facts.rows.find(r => r['id'] === Number(row[1]))
-    return found === undefined ? 'unread' : found['state'] === 'closed' ? 'fallen' : 'standing'
-  }
-  const pr = /^PR ([^#\s]+)#([0-9]+) merged$/.exec(blocker)
-  if (pr) {
-    const state = facts.prState(pr[1] ?? '', Number(pr[2]))
-    return state === undefined ? 'unread' : state === 'MERGED' ? 'fallen' : 'standing'
-  }
-  if (blocker === 'release installed') {
-    const line = facts.installed()
-    return line === '' ? 'unread' : line.startsWith('0 ') ? 'fallen' : 'standing'
-  }
-  return 'unread'
 }
 
 /**
