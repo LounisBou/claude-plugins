@@ -56,6 +56,9 @@ describe('the server', () => {
     assert.equal((await (await fetch(`${base}/api/questions`)).json() as unknown[]).length, 2)
     const reports = await (await fetch(`${base}/api/reports`)).json() as { file: string }[]
     assert.deepEqual(reports.map(one => one.file), ['report-panier.md', 'report-images.md', 'report-contact.md'])
+    const rows = await (await fetch(`${base}/api/rows`)).json() as { orchestration: string }[]
+    assert.equal(rows.length, 14)
+    assert.equal(rows.filter(row => row.orchestration === cardId('Orch: boutique')).length, 9)
     assert.equal((await fetch(`${base}/api/orchestrations/none`)).status, 404)
   })
   it('reads a listed report and nothing else', async () => {

@@ -2,6 +2,7 @@
 // on this machine only; the address that reaches it from elsewhere (a tunnel, a router) holds the access.
 //
 //   GET /api/state                      the home: one card per orchestration
+//   GET /api/rows                       every open row, under the orchestration that owns it
 //   GET /api/questions                  the open questions of every session, with their words
 //   GET /api/orchestrations/<id>        one orchestration's detail
 //   GET /api/reports                    every report, the newest first
@@ -143,6 +144,8 @@ export function dashboardServer({ root, web, files, now, pollMs = POLL_MS }: Ser
       const detail = readSnapshot(files, root, now()).details.get(first ?? '')
       if (detail === undefined) missing(request, response)
       else json(request, response, detail)
+    } else if (kind === 'rows' && parts.length === 2) {
+      json(request, response, [...readSnapshot(files, root, now()).details.values()].flatMap(detail => detail.rowList.map(row => ({ ...row, orchestration: detail.id }))))
     } else if (kind === 'questions' && parts.length === 2) {
       json(request, response, [...readSnapshot(files, root, now()).details.values()].flatMap(detail =>
         detail.questionList.filter(one => one.status === 'open').map(one => ({ ...one, orchestration: detail.id }))))
