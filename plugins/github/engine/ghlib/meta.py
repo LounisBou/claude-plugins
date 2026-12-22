@@ -26,6 +26,9 @@ READY = "Ready"
 NOT_READY = "Not Ready"
 _HOUSE_LABELS = ((READY, "27e760"), (NOT_READY, "8c1455"))
 _STATES = {"ready": (READY, NOT_READY), "not-ready": (NOT_READY, READY)}
+# The repositories the method does not apply to, lowercased (hooks/ready.ts holds the same list): a pull request
+# command puts no label there after its own work.
+OUTSIDE_METHOD = ("lounisbou/claude-plugins",)
 # GitHub's 404 message when the label to take off is not on the pull request.
 _ALREADY_OFF = "Label does not exist"
 
@@ -174,7 +177,9 @@ def follow_readiness(owner, name, pr, state):
     """The labelling a pull request command does after its own work. A failure
     here never fails that command: it is printed on its own line on stderr. A
     network failure is an OSError, which http._request does not convert. Answers the
-    label put on the pull request, or None when the labelling failed."""
+    label put on the pull request, or None when the labelling failed or the method does not apply to the repository."""
+    if ("%s/%s" % (owner, name)).lower() in OUTSIDE_METHOD:
+        return None
     try:
         return _set_readiness(owner, name, pr, state)[2]
     except errors.GhError as exc:

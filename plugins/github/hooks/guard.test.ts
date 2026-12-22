@@ -1295,6 +1295,39 @@ test('a push by URL reads the repository and the branch from the command', async
   ])
 })
 
+// The repository that builds the method is outside it: no act of its pull requests is gated, no label is written.
+const OUTSIDE = 'LounisBou/claude-plugins'
+
+test('outside the method a tool merge whose review and CI failed runs, the gate never read, nothing journaled', async ($, on) => {
+  const seen = await world($, on, { ...REVIEW_FAILED, autoMerge: [OUTSIDE], ci: { result: 'FAILURE', failed: ['lint'] } })
+  const out = await $.tool.call(gh('pr-merge', { pr: 12 }, OUTSIDE))
+  expect(out.deny).toBeUndefined()
+  expect(seen.journal).toEqual([])
+  expect(gates(seen)).toBe(0)
+  expect(seen.runs.filter((r) => r.command === 'pr-readiness')).toEqual([])
+})
+
+test('outside the method a Bash merge pinning no head and an undraft run, no gate read', async ($, on) => {
+  const seen = await world($, on, { ...NO_RECORDS, autoMerge: [OUTSIDE], ci: { result: 'PENDING', running: 1 } })
+  for (const line of ['gh pr merge 12 -R ' + OUTSIDE + ' --merge', 'gh pr ready 12 -R ' + OUTSIDE]) {
+    expect((await $.tool.call(bash(line))).deny).toBeUndefined()
+  }
+  expect(seen.bash.length).toBe(2)
+  expect(seen.runs).toEqual([])
+  expect(seen.journal).toEqual([])
+})
+
+test('outside the method a push and a pull request opened put no label', async ($, on) => {
+  const seen = await world($, on, {
+    pulls: { feat: [{ number: 12, labels: [{ name: 'Ready' }] }] },
+    bashResult: { result: 'https://github.com/' + OUTSIDE + '/pull/12\n' },
+  })
+  await $.tool.call(bash('git push https://github.com/' + OUTSIDE + '.git feat'))
+  await $.tool.call(bash('gh pr create -R ' + OUTSIDE + ' --title x --body y'))
+  expect(seen.runs.filter((r) => r.command)).toEqual([])
+  expect(seen.logs).toEqual([])
+})
+
 test('a failed push changes nothing', async ($, on) => {
   const seen = await world($, on, {
     bashResult: { result: 'rejected', isError: true },

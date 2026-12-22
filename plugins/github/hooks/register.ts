@@ -39,7 +39,7 @@ import {
   gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, lightExcuses, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
   kindRefusal, recordKindFor, toolAct, unnamedRepoRefusal, unreadablePrRefusal, unverifiedRefusal,
-  COMPUTING_ITEM, bareHeldText, computesRepo, namesGhRepo, onlyComputing,
+  COMPUTING_ITEM, bareHeldText, computesRepo, namesGhRepo, onlyComputing, outsideMethod,
   type Act, type Carried, type Gate, type HeadRead, type RecordFile,
 } from './ready.ts'
 
@@ -1350,6 +1350,7 @@ async function forgeBringsNothing($: Mod, repo: string, pr: number, head: string
 // exemption to reach the forge. Whoever follows, Ready is held over a Not Ready this machine did not set (`held`: when it may go). act: an explicit
 // act (pr-ready, pr-merge, pr-readiness ready) follows: its hold has no ceiling.
 async function followGate($: Mod, repo: string, pr: number, known?: Gate, always = false, unlabelled = false, watch?: Watch, act = false): Promise<Followed> {
+  if (outsideMethod(repo)) return { missing: [] }
   const read = await readGate($, repo, pr, known, always, unlabelled, watch, act)
   const followed = act ? read : await undraftForCi($, repo, pr, read, watch)
   // The reconciler writes its own reading (reconcilePr).
@@ -2117,7 +2118,7 @@ async function reconcileTick($: Mod): Promise<void> {
     if (!Number.isFinite(now) || !config || !root) return
     const leasePath = reconcileRoot(config) + '/' + LEASE_FILE
     if (leaseOf(parseLease(await textOf($, leasePath)), rec.me, now, await runsOf($)) === 'other') return
-    const repos = (await followedRepos($, config, root, now)).filter((repo) => !rec.archived.has(repo))
+    const repos = (await followedRepos($, config, root, now)).filter((repo) => !rec.archived.has(repo) && !outsideMethod(repo))
     if (repos.length === 0) return
     const io = journalIoOf($)
     if (!(await holdLease($, rec, io, config, now))) return
@@ -2261,6 +2262,7 @@ async function afterRead($: Mod, e: GhCall, output: string): Promise<string> {
 // Puts Not Ready, which this machine then keeps as its own (at the head the gate read; with none, at the next head the gate reads):
 // Ready goes back over it as soon as the gate allows, with no wait for another machine's records.
 async function labelNotReady($: Mod, repo: string, pr: number, path: string, head?: string, missing?: readonly string[]): Promise<void> {
+  if (outsideMethod(repo)) return
   await runGh($, 'pr-readiness', { pr, state: 'not-ready' }, repo)
   await logLabel($, repo, pr, head ?? '', 'not-ready', path, missing)
   const now = await nowMs($)
@@ -2356,6 +2358,7 @@ function missesOnlyRecords(missing: string[]): boolean {
  * the head: CI, a record that failed and a readiness unread still refuse it.
  */
 async function gateHeld($: Mod, name: string, repo: string, pr: number, r: Readiness, act = false): Promise<Held | undefined> {
+  if (outsideMethod(repo)) return undefined
   if (r.error) return heldUnverified(repo, pr, r.error, r.gate)
   const passes = (missing: string[]): boolean => missing.length === 0 || (act && missesOnlyRecords(missing))
   if (!passes(r.missing)) return heldNotReady($, name, repo, pr, r)
@@ -2470,7 +2473,7 @@ function toolReady($: Mod, e: GhCall, act: Act) {
   }
   return {
     async beforeAsk(): Promise<string | undefined> {
-      if (!gated) return undefined
+      if (!gated || outsideMethod((await repoPr()).repo)) return undefined
       const found = await evaluate()
       if (!found) {
         if (forCi || !read?.gate) return undefined
@@ -2486,7 +2489,7 @@ function toolReady($: Mod, e: GhCall, act: Act) {
     },
     // Whether this is an undraft for CI.
     async ciUndraft(): Promise<boolean> {
-      if (act.kind !== 'undraft') return false
+      if (act.kind !== 'undraft' || outsideMethod((await repoPr()).repo)) return false
       await evaluate()
       return forCi
     },
@@ -2661,6 +2664,7 @@ async function bashReady($: Mod, act: Act, after: Array<(result: unknown) => Pro
     return unnamedRepoRefusal(act.name)
   }
   const repo = act.repo
+  if (outsideMethod(repo)) return undefined
   const listed = (await autoMergeRepos($)).has(repo.toLowerCase())
   if (act.kind === 'merge' && !listed) return autoMergeRefusal(repo, act.pr, engineName(act))
   let pr = act.pr
@@ -2792,6 +2796,7 @@ async function followPushes($: Mod, line: string): Promise<void> {
         continue
       }
       const repo = match[1] + '/' + match[2]
+      if (outsideMethod(repo)) continue
       for (const branch of branches) {
         for (const pull of parsePulls(await runGh($, 'pr-get', { branch }, repo))) {
           // Unasked, so on the account's own pull request only, as the gate's writes.
