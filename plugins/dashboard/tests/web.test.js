@@ -1,7 +1,7 @@
 // The pages' own rules, those no browser is needed for.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { blockerText, excerpt, holdText, splitLabel, when } from '../web/lib/format.js'
+import { age, hourOrDay, shortAnswer, sinceText, statusText, stillText, when } from '../web/lib/format.js'
 import { markdown } from '../web/lib/markdown.js'
 import { needs, reportPath, routeOf } from '../web/lib/routes.js'
 
@@ -30,36 +30,41 @@ describe('markdown', () => {
 })
 
 describe('the words', () => {
-  it('says a date in Paris time', () => {
+  it('says an instant in Paris time, its day when it is not today', () => {
     assert.equal(when('2026-03-10T08:05:00Z', NOW), '09:05')
     assert.equal(when('2026-03-09T23:30:00Z', NOW), '00:30')
-    assert.equal(when('2026-03-08T08:05:00Z', NOW), '8 mars 09:05')
-    assert.equal(when('', NOW), '—')
+    assert.equal(when('2026-03-08T08:05:00Z', NOW), '08/03 09:05')
+    assert.equal(hourOrDay('2026-03-08T08:05:00Z', NOW), '08/03')
+    assert.equal(when('', NOW), '?')
   })
-  it('says what blocks a row', () => {
-    assert.equal(blockerText('row 7 closed'), 'attend la ligne 7')
-    assert.equal(blockerText('PR atelier/boutique#4 merged'), 'attend la fusion de boutique#4')
-    assert.equal(blockerText('until 2026-03-12T08:00:00Z', NOW), 'jusqu’au 12 mars 09:00')
-    assert.equal(blockerText('until 2026-03-10T08:00:00Z', NOW), 'échue depuis le 10 mars 09:00')
-    assert.equal(blockerText('measure le délai'), 'mesure : le délai')
-    assert.equal(blockerText(null), 'rien ne la bloque')
+  it('says how long ago', () => {
+    assert.deepEqual(['2026-03-10T09:59:40Z', '2026-03-10T09:15:00Z', '2026-03-10T05:00:00Z'].map(at => age(at, NOW)), ['now', '45m', '5h'])
+    assert.equal(sinceText('2026-03-10T07:55:00Z', NOW), 'depuis 08:55 (2 h 05)')
+    assert.equal(sinceText('2026-03-07T08:00:00Z', NOW), 'depuis 07/03 09:00 (3 j)')
+    assert.equal(sinceText(null, NOW), 'depuis ?')
   })
-  it('says who holds a row taken', () => assert.equal(holdText({ state: 'working', agent: null, prs: ['a/b#1'], blocker: null }), 'b#1'))
-  it('parts a label from its code word', () => {
-    assert.deepEqual(splitLabel('PANIER: il se vide'), { code: 'PANIER', text: 'il se vide' })
-    assert.deepEqual(splitLabel('RELANCE'), { code: 'RELANCE', text: '' })
-    assert.deepEqual(splitLabel('PR ouverte : la suite'), { code: null, text: 'PR ouverte : la suite' })
+  it('says a wait in the panel’s words', () => {
+    const since = '2026-03-10T08:05:00Z'
+    assert.equal(statusText({ kind: 'done', since, blocks: null }), 'done since 09:05, proposes to be closed')
+    assert.equal(stillText({ who: 'Orch: a', wait: { kind: 'operator', since, blocks: 'le prix' }, awaits: null }, NOW), 'Orch: a · waiting for the operator since 09:05 — blocks: le prix')
+    assert.equal(stillText({ who: 'Work: b', wait: null, awaits: { since, on: 'les contrôles', until: '2026-03-10T09:00:00Z' } }, NOW), 'Work: b · les contrôles · was due at 10:00')
+    assert.equal(stillText({ who: '', wait: null, awaits: { since, on: null, until: null } }, NOW), 'no session said what would wake it, since 09:05')
   })
-  it('keeps a pull request’s name in an excerpt', () => assert.equal(excerpt('# Vu\n**oui** sur `a#12`'), 'Vu oui sur a#12'))
+  it('folds an answer to its first lines', () => {
+    assert.deepEqual(shortAnswer('# Vu\n\n**oui**\nb\nc\nd'), { lines: ['Vu', 'oui', 'b'], left: 2, cut: true })
+    assert.equal(shortAnswer('oui').cut, false)
+    assert.equal(shortAnswer('x'.repeat(300)).cut, true)
+  })
 })
 
 describe('the addresses', () => {
-  it('names each page', () => {
-    assert.deepEqual(routeOf('/'), { page: 'home' })
-    assert.deepEqual(routeOf('/o/x/pr'), { page: 'orchestration', id: 'x', section: 'pr' })
-    assert.deepEqual(routeOf('/o/x/autre'), { page: 'missing' })
-    assert.deepEqual(routeOf('/%E0%A4%A'), { page: 'missing' })
+  it('names each tab and each report', () => {
+    assert.deepEqual(['/', '/questions', '/reponses', '/decisions', '/demandes', '/rapports'].map(path => routeOf(path).page), ['sessions', 'questions', 'answers', 'decisions', 'requests', 'reports'])
+    for (const path of ['/o/x', '/rapports/x', '/%E0%A4%A']) assert.deepEqual(routeOf(path), { page: 'missing' })
     assert.deepEqual(routeOf(reportPath({ project: 'a b', file: 'report-x.md' })), { page: 'report', project: 'a b', file: 'report-x.md' })
   })
-  it('asks the server for what the page shows', () => assert.deepEqual(Object.keys(needs(routeOf('/o/x'))), ['state', 'detail', 'reports']))
+  it('asks the server for what the page shows', () => {
+    assert.deepEqual(needs(routeOf('/decisions')), { state: '/api/state', decisions: '/api/decisions' })
+    assert.deepEqual(needs(routeOf('/rapports/a/report-x.md')), { state: '/api/state', report: '/api/reports/a/report-x.md' })
+  })
 })

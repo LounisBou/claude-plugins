@@ -1,71 +1,86 @@
-// The words the pages say: dates in Paris time, a row's blocker in French, short pull request names.
+// The words the panel says, its hours in Paris time.
 
-const PARIS = { timeZone: 'Europe/Paris' }
-const dayOf = date => date.toLocaleDateString('fr-CA', PARIS)
+const PARIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
-/** A date as read at `now`: the hour today, else the day and the hour, the year when it is another. */
-export function when(iso, now = new Date()) {
+function paris(iso) {
   const date = new Date(iso ?? '')
-  if (Number.isNaN(date.getTime())) return '—'
-  const hour = date.toLocaleTimeString('fr-FR', { ...PARIS, hour: '2-digit', minute: '2-digit' })
-  if (dayOf(date) === dayOf(now)) return hour
-  const sameYear = dayOf(date).slice(0, 4) === dayOf(now).slice(0, 4)
-  return `${date.toLocaleDateString('fr-FR', { ...PARIS, day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })} ${hour}`
+  if (Number.isNaN(date.getTime())) return null
+  const part = Object.fromEntries(PARIS.formatToParts(date).map(one => [one.type, one.value]))
+  return { date: `${part.year}-${part.month}-${part.day}`, day: `${part.day}/${part.month}`, minute: `${part.hour}:${part.minute}` }
+}
+const minutesSince = (iso, now) => Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000))
+
+/** An instant's hour and minute; `?` for none. */
+export const minute = iso => paris(iso)?.minute ?? '?'
+
+/** The hour, its day before it when it is not today's. */
+export function when(iso, now = new Date()) {
+  const at = paris(iso)
+  return at === null ? '?' : at.date === paris(now).date ? at.minute : `${at.day} ${at.minute}`
 }
 
-export const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`
+/** The hour today, else the day alone. */
+export function hourOrDay(iso, now = new Date()) {
+  const at = paris(iso)
+  return at === null ? '?' : at.date === paris(now).date ? at.minute : at.day
+}
+
+/** `dd/mm à hh:mm`. */
+export const dayAt = iso => (paris(iso) === null ? '?' : `${paris(iso).day} à ${paris(iso).minute}`)
+
+/** A proof's date, which may carry no hour: its day alone is then said. */
+export const provedAt = at => (at.includes('T') ? `${paris(at)?.day} ${paris(at)?.minute}` : `${at.slice(8, 10)}/${at.slice(5, 7)}`)
+
+/** How long ago, as « Sessions » says it: `now`, `5m`, `3h`. */
+export function age(iso, now = new Date()) {
+  const minutes = minutesSince(iso, now)
+  return Number.isNaN(minutes) ? '' : minutes < 1 ? 'now' : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`
+}
+
+/** `depuis 14:10 (25 min)`, as the cards of « Questions » and « Décisions » say it. */
+export function sinceText(iso, now = new Date()) {
+  if (paris(iso) === null) return 'depuis ?'
+  const minutes = minutesSince(iso, now)
+  const long = minutes < 60 ? `${minutes} min` : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}` : `${Math.floor(minutes / (24 * 60))} j`
+  return `depuis ${when(iso, now)} (${long})`
+}
+
+/** A session's wait in the panel's words, its start said when known. */
+export const statusText = wait => {
+  const since = minute(wait.since) === '?' ? '' : ` since ${minute(wait.since)}`
+  return wait.kind === 'done' ? `done${since}, proposes to be closed` : `waiting for the operator${since}`
+}
+
+/** A line of « Nobody works »: who waits, on what, and until when. */
+export function stillText({ who, wait, awaits }, now = new Date()) {
+  if (wait !== null) return `${who} · ${statusText(wait)}${wait.kind === 'done' ? '' : ` — blocks: ${wait.blocks ?? 'unsaid'}`}`
+  if (awaits.on === null) return `no session said what would wake it, since ${minute(awaits.since)}`
+  const end = awaits.until === null ? `no end announced, since ${minute(awaits.since)}` : `${new Date(awaits.until) < now ? 'was due at' : 'until'} ${minute(awaits.until)}`
+  return `${who} · ${awaits.on} · ${end}`
+}
 
 /** `owner/repo#12` as it is spoken: `repo#12`. */
 export const shortRef = ref => ref.slice(ref.indexOf('/') + 1)
-export const prRef = pr => `${shortRef(pr.repo)}#${pr.number}`
-export const prUrl = pr => `https://github.com/${pr.repo}/pull/${pr.number}`
 
-/** What a row waits on, in French; the forms are the dispatch record's. */
-export function blockerText(blocker, now = new Date()) {
-  if (blocker === null) return 'rien ne la bloque'
-  const until = /^until (\S+)$/.exec(blocker)
-  if (until !== null) return `${new Date(until[1]) <= now ? 'échue depuis le' : 'jusqu’au'} ${when(until[1], now).replace(/^(\d\d:)/, `${now.toLocaleDateString('fr-FR', { ...PARIS, day: 'numeric', month: 'short' })} $1`)}`
-  const row = /^row (\d+) closed$/.exec(blocker)
-  if (row !== null) return `attend la ligne ${row[1]}`
-  const pr = /^PR (\S+) merged$/.exec(blocker)
-  if (pr !== null) return `attend la fusion de ${shortRef(pr[1])}`
-  if (blocker === 'release installed') return 'attend l’installation d’une version'
-  return blocker.replace(/^measure /, 'mesure : ')
+const ANSWER_LINES = 3
+const ANSWER_CHARS = 240
+
+/** An answer's first lines, their marks dropped, and how many are left; `cut` when that is not all of it. */
+export function shortAnswer(answer) {
+  const lines = answer.replace(/^```.*$/gm, '').split('\n').filter(line => line.trim() !== '')
+  const shown = []
+  let room = ANSWER_CHARS
+  for (const line of lines.slice(0, ANSWER_LINES)) {
+    if (room <= 0) break
+    shown.push(line.slice(0, room))
+    room -= line.length
+  }
+  const left = lines.length - shown.length
+  return { lines: shown.map(line => line.replace(/\*\*|`|^#+ /g, '')), left, cut: left > 0 || room < 0 }
 }
 
-/** What holds a row, in a few words: its agent or its pull request once it is taken, else what blocks it. */
-export function holdText(row, now = new Date()) {
-  if (row.state === 'deferred') return 'mise de côté'
-  if (row.state === 'working') return row.agent ?? row.prs.map(shortRef).join(', ')
-  return blockerText(row.blocker, now)
-}
+/** A French text whose double punctuation never starts a line alone. */
+export const joined = text => text.replace(/ ([?!:;»])/g, '\u00a0$1')
 
-/** The first words of a note, its marks dropped: what a row whose label is a bare code word is about. */
-export function excerpt(note, max = 160) {
-  const words = (note ?? '').replace(/^\s*(?:#+|>) +/gm, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim()
-  return words.length <= max ? words : `${words.slice(0, words.lastIndexOf(' ', max) || max)}…`
-}
-
-/** A label's code word and the rest: `LEAK: the pool leaks` is `LEAK` and `the pool leaks`. */
-export function splitLabel(label) {
-  const found = /^([A-Z][A-Z0-9_-]{2,})(?: ?: +(.+))?$/s.exec(label)
-  return found === null ? { code: null, text: label } : { code: found[1], text: found[2] ?? '' }
-}
-
-export const STATES = {
-  due: { label: 'Échue', plural: 'Échues', hint: 'sa date est passée' },
-  ready: { label: 'À lancer', plural: 'À lancer', hint: 'plus rien ne la bloque, personne dessus' },
-  working: { label: 'En cours', plural: 'En cours', hint: 'un agent ou une PR ouverte la tient' },
-  waiting: { label: 'En attente', plural: 'En attente', hint: 'son blocage tient encore' },
-  deferred: { label: 'Reportée', plural: 'Reportées', hint: 'mise de côté par l’opérateur' },
-}
-export const STATE_ORDER = Object.keys(STATES)
-
-export const PRESENCE = { live: 'en ligne', remote: 'en ligne', asleep: 'en sommeil', none: 'sans session' }
-export const PR_STATE = { OPEN: 'ouverte', MERGED: 'fusionnée', CLOSED: 'fermée', UNREAD: 'non lue' }
-export const GOAL_STATE = { met: 'atteint', open: 'ouvert', deferred: 'reporté', 'ruled-out': 'écarté' }
-
-/** A session's name without its role: `Orch: billing` is `billing`. */
-export const bareName = name => name.replace(/^(?:Orch|Audit|Coord) ?: */, '')
-
-export const sizeText = bytes => (bytes < 1024 ? `${bytes} o` : `${Math.round(bytes / 1024)} Ko`)
+/** A text as a search compares it: no accent, no capital. */
+export const plain = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()

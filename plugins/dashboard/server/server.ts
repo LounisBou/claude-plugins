@@ -1,11 +1,13 @@
 // The dashboard's HTTP server: the pages of web/ and what they read, GET and HEAD alone. It listens
 // on this machine only; the address that reaches it from elsewhere (a tunnel, a router) holds the access.
 //
-//   GET /api/state                      the home: one card per orchestration
-//   GET /api/rows                       every open row, under the orchestration that owns it
-//   GET /api/questions                  the open questions of every session, with their words
-//   GET /api/orchestrations/<id>        one orchestration's detail
-//   GET /api/reports                    every report, the newest first
+//   GET /api/state                      what the tab bar counts
+//   GET /api/sessions                   « Sessions »: every session, its workers under it
+//   GET /api/questions                  « Questions »: the questions waiting on the operator
+//   GET /api/answers                    « Réponses »: his own questions and their answers
+//   GET /api/decisions                  « Décisions »: dialogs, merges and trials waiting on him
+//   GET /api/requests                   « Demandes »: his requests and where each stands
+//   GET /api/reports                    « Rapports »: every report, the newest first
 //   GET /api/reports/<project>/<file>   one report's markdown
 //   GET /api/events                     server-sent events: `change` when anything shown changed
 //   any other path                      a file of web/, else the page itself
@@ -14,7 +16,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import type { Files } from './files.ts'
-import type { Snapshot } from './model.ts'
+import type { Snapshot, Waiting } from './model.ts'
 import { readSnapshot } from './state.ts'
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -36,14 +38,30 @@ export interface ServerInput {
   readonly web: string
   readonly files: Files
   readonly now: () => Date
+  /** The home directory, which names a session's account by its configuration directory. */
+  readonly home: string
   readonly pollMs?: number
 }
 
+const isQuestion = (one: Waiting): boolean => one.kind === 'question'
+
+/** What each address answers from the snapshot. */
+const TABS: Readonly<Partial<Record<string, (read: Snapshot) => unknown>>> = {
+  state: ({ readAt, waiting }) => ({ readAt, counts: { questions: waiting.filter(isQuestion).length, decisions: waiting.filter(one => !isQuestion(one)).length } }),
+  sessions: read => read.sessions,
+  questions: read => read.waiting.filter(isQuestion),
+  answers: read => read.answers,
+  decisions: ({ waiting, machines }) => ({ entries: waiting.filter(one => !isQuestion(one)), machines }),
+  requests: ({ requests, machines }) => ({ requests, machines }),
+  reports: read => read.reports,
+}
+
+const whole = (text: string): string => text
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16)
 
 /** The snapshot's own mark: it changes when anything a page shows does, never on the deck's clock alone. */
 export function markOf(snapshot: Snapshot): string {
-  return digest(JSON.stringify([{ ...snapshot.overview, readAt: null }, ...snapshot.details, snapshot.reports]))
+  return digest(JSON.stringify({ ...snapshot, readAt: null }))
 }
 
 /** Whether a Host header names this machine: another name reaching a local server is a rebound DNS name. */
@@ -51,7 +69,8 @@ export function isLocalHost(host: string | undefined): boolean {
   return /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host ?? '')
 }
 
-export function dashboardServer({ root, web, files, now, pollMs = POLL_MS }: ServerInput): Server {
+export function dashboardServer({ root, web, files, now, home, pollMs = POLL_MS }: ServerInput): Server {
+  const snapshot = (): Snapshot => readSnapshot(files, root, now(), home)
   const listeners = new Set<ServerResponse>()
   let mark = ''
   let timer: NodeJS.Timeout | undefined
@@ -73,7 +92,7 @@ export function dashboardServer({ root, web, files, now, pollMs = POLL_MS }: Ser
   const missing = (request: IncomingMessage, response: ServerResponse): void => send(request, response, 404, 'application/json; charset=utf-8', '{"error":"not found"}')
 
   const poll = (): void => {
-    const next = markOf(readSnapshot(files, root, now()))
+    const next = markOf(snapshot())
     const at = now().getTime()
     const said = next !== mark ? 'event: change\ndata: {}\n\n' : at - aliveAt >= ALIVE_MS ? ': alive\n\n' : ''
     mark = next
@@ -85,7 +104,7 @@ export function dashboardServer({ root, web, files, now, pollMs = POLL_MS }: Ser
     response.writeHead(200, { ...SECURITY, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' })
     response.write('retry: 3000\n\n')
     if (listeners.size === 0) {
-      mark = markOf(readSnapshot(files, root, now()))
+      mark = markOf(snapshot())
       aliveAt = now().getTime()
       timer = setInterval(poll, pollMs)
     }
@@ -98,8 +117,8 @@ export function dashboardServer({ root, web, files, now, pollMs = POLL_MS }: Ser
 
   const report = (request: IncomingMessage, response: ServerResponse, project: string, file: string): void => {
     // Only a report the snapshot lists is read: the path is the listing's, never the request's.
-    const known = readSnapshot(files, root, now()).reports.find(one => one.project === project && one.file === file)
-    const text = known === undefined ? undefined : files.parsed(join(root, 'briefs', known.project, known.file), raw => raw)
+    const known = snapshot().reports.find(one => one.project === project && one.file === file)
+    const text = known === undefined ? undefined : files.parsed(join(root, 'briefs', known.project, known.file), whole)
     if (known === undefined || text === undefined) missing(request, response)
     else json(request, response, { ...known, text })
   }
@@ -137,19 +156,10 @@ export function dashboardServer({ root, web, files, now, pollMs = POLL_MS }: Ser
       return
     }
     const [head, kind, first, second] = parts
+    const answer = parts.length === 2 ? TABS[kind ?? ''] : undefined
     if (head !== 'api') asset(request, response, `/${parts.join('/')}`)
-    else if (kind === 'state' && parts.length === 2) json(request, response, readSnapshot(files, root, now()).overview)
+    else if (answer !== undefined) json(request, response, answer(snapshot()))
     else if (kind === 'events' && parts.length === 2) listen(request, response)
-    else if (kind === 'orchestrations' && parts.length === 3) {
-      const detail = readSnapshot(files, root, now()).details.get(first ?? '')
-      if (detail === undefined) missing(request, response)
-      else json(request, response, detail)
-    } else if (kind === 'rows' && parts.length === 2) {
-      json(request, response, [...readSnapshot(files, root, now()).details.values()].flatMap(detail => detail.rowList.map(row => ({ ...row, orchestration: detail.id }))))
-    } else if (kind === 'questions' && parts.length === 2) {
-      json(request, response, [...readSnapshot(files, root, now()).details.values()].flatMap(detail =>
-        detail.questionList.filter(one => one.status === 'open').map(one => ({ ...one, orchestration: detail.id }))))
-    } else if (kind === 'reports' && parts.length === 2) json(request, response, readSnapshot(files, root, now()).reports)
     else if (kind === 'reports' && parts.length === 4) report(request, response, first ?? '', second ?? '')
     else missing(request, response)
   })

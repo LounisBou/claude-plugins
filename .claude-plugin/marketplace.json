@@ -30,7 +30,7 @@
     {
       "name": "dashboard",
       "source": "./plugins/dashboard",
-      "description": "A web dashboard of the supervision, on a desktop and on a phone (installable): each orchestration's open rows, pull requests, goals, questions, to-dos and reports, read live from the orchestrator's own files, never written.",
+      "description": "The supervision panel on the web, for a phone (installable) and a desktop: its tabs — sessions, questions, answers, decisions, requests — and one for the reports, read live from the orchestrator's own files, never written.",
       "version": "0.1.0",
       "author": {
         "name": "Lounis Bou"
