@@ -359,7 +359,9 @@ TOKENS_PER_CHAR = 0.2215
 # Said where the session reads it, just before the refusal, which stays the last line: an orchestrator
 # refused every launch did the auditor's work by a read-only subagent and told the operator the audit was done.
 REFUSED_LAUNCH_TOLD = ("The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the "
-                       "session it was to open (auditor, worker, review) with a subagent or your own reading without his word.")
+                       "session it was to open (auditor, worker, review) with a subagent or your own reading without his word. "
+                       "That session's work stays its own, a correction of a few lines included unless the fast lane is "
+                       "on: relaunch it, or ask him.")
 
 
 def die(msg):

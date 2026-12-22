@@ -14,7 +14,6 @@ import {
   waitLine, unansweredQuestions, questionsLeft, launchRefusal, refusedLaunchLeft, proseQuestionLeft,
 } from '../stop-gate.ts'
 import { gateAnnouncement, register as registerGuards } from '../guards.ts'
-import { register as registerRefusedWrites } from '../refused-writes.ts'
 import { deleteSession } from '../supervision.ts'
 import { oweRound, owedOf, settleOwed } from '../review-close.ts'
 import { register as registerRedTests, LIGHT_CI } from '../red-tests.ts'
@@ -2945,100 +2944,4 @@ test('a wait taken for a turn\'s own, and the tick lines kept then given with th
     'wait | operator wait on q-a1b2c3-1 kept, not declared again', 'wait | deferred wait on 2 items kept, not declared again',
     "tick | 1 lines kept for Orch: belt's next prompt (at rest 120 min)", 'tick | 1 kept lines given with the prompt',
   ])
-})
-
-// Seen 2026-12-21 (mini-tech2): an orchestrator refused a resume did the worker's CI fix and pushed it 36 s later; the
-// turn-end guard came after. While the refusal stands, no write passes: it goes with the same launch gone through or an `ask`.
-const REFUSAL = 'ERROR: spawn: refused: session 3962b08e spoke last 79 minutes ago, past the hour its cache lives'
-const RESUME = 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --resume 3962b08e --dir /w/belt --title "Work: belt" --prompt p'
-
-// The checkouts the guard reads: the refused worker's, one of the orchestrator's own on the same branch, one on another
-// branch of the same repository, one of another repository.
-const CHECKOUTS: Record<string, readonly [string, string]> = {
-  '/w/belt': ['git@f:o/belt.git', 'feat/guide'], '/w/twin': ['git@f:o/belt.git', 'feat/guide'],
-  '/w/fix': ['git@f:o/belt.git', 'fix/typo'], '/w/other': ['git@f:o/other.git', 'feat/guide'],
-}
-
-// A session's tool calls through every tool.call guard that takes their tool, in the order registered.
-function guarded(setup: Setup, cwd = '/w/main') {
-  const fx = fakeDollar(setup)
-  const run = async (argv: readonly string[], init?: ProcessRunInit) => {
-    if (argv[0] !== 'git') return fx.dollar.process.run(argv, init)
-    const found = CHECKOUTS[argv[2]!]
-    return found === undefined ? { exitCode: 128, stdout: '', stderr: '' }
-      : { exitCode: 0, stdout: `${found[argv[3] === 'remote' ? 0 : 1]}\n`, stderr: '' }
-  }
-  const dollar: World = { ...fx.dollar, process: { ...fx.dollar.process, run }, session: { ...fx.dollar.session, cwd: async () => cwd } }
-  const tools = hooksOn(capture<World>(on => { registerGuards(on, new Declarations()); registerRefusedWrites(on) }), 'tool.call')
-  const call = async (e: Events['tool.call'], out: object = { result: { stdout: 'done' } }) => {
-    const takes = tools.filter(h => ([h.matcher?.['tool']].flat() as unknown[]).includes(e['tool']))
-    const chain = takes.reduceRight<Pass>((next, h) => x => h.handler(dollar, x as Events['tool.call'], next) as Promise<unknown>, async () => out)
-    return fieldsOf(await chain(e))?.['deny'] as string | undefined
-  }
-  const bash = (command: string, out?: object) => call({ tool: 'Bash', tool_use_id: 't', command }, out)
-  const edit = (file_path: string, tool = 'Edit') => call({ tool, tool_use_id: 't', file_path })
-  const refuse = (command = RESUME, line = REFUSAL) => bash(command, { isError: true, text: 'Exit code 1', result: { stderr: line } })
-  return { fx, call, bash, edit, refuse }
-}
-// The refused worker's work: its checkout, or its branch from another one.
-const ITS_WORK = ['cd /w/belt && git add -A && git commit -qm x', 'git -C /w/belt push', 'git -C /w/twin commit -m x', 'cd /w/twin; rtk git push',
-  'bash -c "git -C /w/belt push"', 'cd /w && git -C fix push origin HEAD:feat/guide']
-// Unrelated work, and reads of its own.
-const OTHER_WORK = ['cd /w/fix && git commit -m "fix: typo" && git push -u origin fix/typo', 'git -C /w/other push', 'git commit -m x',
-  'git -C /w/belt status', 'git -C /w/belt log --grep "git push"', 'echo "git -C /w/belt commit"', 'gh pr merge 12 -R o/belt',
-  'bash /p/skills/orchestrator/scripts/brief.sh rotation --worktree /w/belt']
-
-test('after a refused launch the work it was to do is refused to an orchestrator or a coordinator, other work passes', async () => {
-  for (const launchName of ['Orch: belt', 'Coord: general']) {
-    const s = guarded({ launchName })
-    expect(await s.edit('/w/belt/tool.py')).toBeUndefined()
-    await s.refuse()
-    for (const command of ITS_WORK) expect(await s.bash(command)).toContain(REFUSAL)
-    for (const tool of ['Edit', 'Write', 'NotebookEdit']) expect(await s.edit('/w/belt/tool.py', tool)).toContain('brief.sh rotation')
-    expect(await s.edit('/w/twin/tool.py')).toContain('`ask`')
-    for (const command of OTHER_WORK) expect(await s.bash(command)).toBeUndefined()
-    for (const file of ['/w/fix/tool.py', '/w/other/tool.py', `${STATE}/briefs/p/brief.md`]) expect(await s.edit(file, 'Write')).toBeUndefined()
-  }
-  // A commit or a push with no directory named runs in the session's own.
-  const there = guarded({ launchName: 'Orch: belt' }, '/w/belt/src')
-  await there.refuse()
-  expect(await there.bash('git commit -m x')).toContain(REFUSAL)
-  // A worker's writes are its own work. No refusal with no --dir (a succession, a takeover) holds any, nor one of a
-  // rotation whose replacement runs.
-  const worker = guarded({ launchName: 'Agent: p1' })
-  await worker.refuse()
-  expect(await worker.edit('/w/belt/tool.py')).toBeUndefined()
-  for (const [command, line] of [['bash /p/scripts/iterm-agent.sh takeover --tty /dev/ttys001', 'ERROR: takeover: refused: no answer'],
-    [RESUME, 'ERROR: rotate: the old session was not closed; the replacement runs on /dev/ttys007 and is kept']] as const) {
-    const s = guarded({ launchName: 'Orch: belt' })
-    await s.refuse(command, line)
-    expect(await s.edit('/w/belt/tool.py')).toBeUndefined()
-  }
-})
-
-test('the refused write guard lifts when the same work is launched or the operator is asked, not at the turn end', async () => {
-  // The fresh worker the refusal names, spawned on the same checkout; or its rotation.
-  for (const verb of ['spawn --dir /w/belt --brief /b.md', 'rotate --old-tty /dev/ttys002 --dir /w/belt']) {
-    const s = guarded({ launchName: 'Orch: belt' }, '/w/belt')
-    await s.refuse()
-    await s.bash('bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --dir /w/other --title "Work: other"')
-    expect(await s.bash('git push')).toContain(REFUSAL)
-    await s.bash(`bash /p/skills/iterm-agents/scripts/iterm-agent.sh ${verb}`)
-    expect(await s.bash('git push')).toBeUndefined()
-  }
-  const asked = (at: number) => ({ 'q-a1b2c3-1.json': askedHere({ at: new Date(at).toISOString() }) })
-  const after = guarded({ launchName: 'Orch: belt', round: asked(Date.now() + 60_000) }, '/w/belt')
-  await after.refuse()
-  expect(await after.bash('git push')).toBeUndefined()
-  const before = guarded({ launchName: 'Orch: belt', round: asked(Date.now() - 60_000) }, '/w/belt')
-  await before.refuse()
-  expect(await before.bash('git push')).toContain(REFUSAL)
-  // A turn end holds once and tells him to ask: the writes stay refused in the turns after it.
-  const held = guarded({ launchName: 'Orch: belt' })
-  await held.refuse()
-  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
-  const { handlers } = mounted()
-  expect((await endTurn(handlers, held.fx.dollar, working)).block).toBe(refusedLaunchLeft(REFUSAL))
-  expect((await endTurn(handlers, held.fx.dollar, working)).block).toBeUndefined()
-  expect(await held.edit('/w/belt/tool.py')).toContain(REFUSAL)
 })

@@ -11728,7 +11728,7 @@ except SystemExit:
 print('|'.join(said))" "$ROOT/skills/iterm-agents/scripts" "$1" 2>&1 | tr '\n' '#'
 }
 check "a --no-tab orchestrator gets its tab from the graphic session, armed; with none its server is ended" \
-  "/dev/ttys950#/usr/bin/open -a iTerm attach|arm /dev/ttys950#|The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word.#ERROR: spawn: no tab of this machine shows the home server orch-suite (nobody is logged in at this machine's screen): an orchestrator nobody can see here is not left running; the server was ended#died#/usr/bin/open -a iTerm attach|kill orch-suite#" \
+  "/dev/ttys950#/usr/bin/open -a iTerm attach|arm /dev/ttys950#|The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word. That session's work stays its own, a correction of a few lines included unless the fast lane is on: relaunch it, or ask him.#ERROR: spawn: no tab of this machine shows the home server orch-suite (nobody is logged in at this machine's screen): an orchestrator nobody can see here is not left running; the server was ended#died#/usr/bin/open -a iTerm attach|kill orch-suite#" \
   "$(notab_tab tab)|$(notab_tab none)"
 # Seen 2026-12-02 on mini-tech2: `open -a iTerm` of the file ran nothing, iTerm2 waiting for its
 # « Run? » confirmation at a screen nobody sits at, and the orchestrator could not be woken. Where

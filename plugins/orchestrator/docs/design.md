@@ -165,7 +165,6 @@ hooks/resume.ts                      relaunches a keeper's turn dead on the conn
 hooks/gauge.ts                       measures the context into one file per session, and announces model drift
 hooks/session-name.ts                the session's naming, pure: role prefixes, title normalization, the name walk
 hooks/guards.ts                      the guards (context gate, kill guard, turn end) and the module's one tick
-hooks/refused-writes.ts              a refused launch kept, and its work refused while it stands
 hooks/supervision.ts                 the shared store (one row per live session) and the supervision pane, opened on the operator's words and by nothing else
 hooks/agents-fold.ts                 an orchestrator's workers, unfolded under its block in the coordinator's pane
 hooks/relay.ts                       an orchestrator's turn end, pure: its declared wait read into the row and reported to a coordinator
