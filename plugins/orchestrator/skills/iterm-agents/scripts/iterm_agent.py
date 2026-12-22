@@ -8096,9 +8096,12 @@ PROMPT_MORE = re.compile("^\u2500+ ([\u2191\u2193] [0-9]+ more)(?: |$)")
 # at once. It draws neither for a peer's message, a plugin's prompt or a task's notification.
 STASH_SHOWN = re.compile("(?:^\\s*|\u00b7 )draft stashed(?:\\s*$| \u00b7 )", re.M)
 QUEUE_SHOWN = re.compile("^\\s*(?:\u23bf\\s+)?(?:Queued \u00b7 \\S.*|(?:ctrl\\+\\S+ )+to send now)\\s*$", re.M)
-# The placeholder of an empty box while a message of his waits, whatever the conversation above
-# shows: his cursor's cell on its first letter is left out.
-QUEUE_HINT = re.compile("^P?ress up to edit queued ")
+# The placeholders of an empty box while a message of his waits, whatever the conversation above
+# shows. Only one drawn faint right after the box's mark is the host's, never these words typed: a
+# reading holds QUEUE_HINTED in its place, a NUL, which no screen carries.
+QUEUE_HINTS = ("Press up to edit queued messages",
+               "Press up to edit queued messages, Enter to send them now")
+QUEUE_HINTED = "\x00"
 QUEUED = "(a message of his waits for the turn's end: its words are not on the screen)"
 STASHED = "(a draft put aside with Ctrl+S: its words are not on the screen)"
 # What the host draws below its box while a dictation (/voice) records or is transcribed: « REC »
@@ -8109,7 +8112,7 @@ VOICE_FAINT = re.compile("(?:^|\\s)(?:listening|keep holding|processing|Transcri
 VOICE_SHOWN = re.compile("(?:^\\s*(?:\\S\\s)?|\\s\u25cf\\s)REC(?:\\s|$)|" + VOICE_FAINT.pattern)
 # What tells of his text and is drawn faint, always or on a theme of ANSI colours: kept.
 # So is a busy host's mark there, with its no-break space: without it the line shows no box.
-FAINT_KEPT = (VOICE_FAINT, STASH_SHOWN, QUEUE_SHOWN, QUEUE_HINT,
+FAINT_KEPT = (VOICE_FAINT, STASH_SHOWN, QUEUE_SHOWN,
               re.compile("^(?:[\u2191\u2193] [0-9]+ more|[\u276f!]\u00a0)$"))
 # What a box read empty under a dictation holds, for the refusal that shows him his text.
 DICTATING = "(a dictation in progress: its words are not on the screen yet)"
@@ -8154,12 +8157,29 @@ def inverse_after(params, inverse):
     return inverse
 
 
+def queue_hint(cells, run):
+    """QUEUE_HINTED when the faint `run` of `cells` is a placeholder of QUEUE_HINTS, whole or cut to
+    the window's width, with nothing between the box's mark and it but the cursor on its first
+    letter; else ""."""
+    before = [cell for cell in cells[:run[0]] if cell[0]]
+    row = "".join(cell[0] for cell in before).rpartition("\n")[2]
+    mark = PROMPT_FIRST.match(row)
+    ahead = row[mark.end():] if mark else ""
+    if not mark or ahead and not (before[-1][2] and ahead == before[-1][0]):
+        return ""
+    words = ahead + "".join(cells[j][0] for j in run).partition("\n")[0].rstrip()
+    cut = words[:-1] if len(words) > 1 and words[-1] == "\u2026" else None
+    return QUEUE_HINTED if any(words == hint or cut and hint.startswith(cut)
+                               for hint in QUEUE_HINTS) else ""
+
+
 def placeholder_cursor(cells):
     """`cells`, as `(text, faint, inverse)`, with what the host draws faint left out: its
     placeholder and its suggestions, and the inverse cell right before one, its cursor on the
     placeholder's first letter (the rest of it faint). A faint run that tells of text of his
-    (FAINT_KEPT) is kept: a dictation's words still heard, a draft put aside, a queued message."""
-    kept, run = set(), []
+    (FAINT_KEPT) is kept: a dictation's words still heard, a draft put aside, a queued message.
+    The placeholder that says one waits leaves its sign (`queue_hint`)."""
+    kept, hints, run = set(), {}, []
     for i, cell in enumerate(cells + [("end", False, False)]):
         if cell[1]:
             run.append(i)
@@ -8168,12 +8188,14 @@ def placeholder_cursor(cells):
             said = "".join(cells[j][0] for j in run)
             if any(kept_faint.search(said) for kept_faint in FAINT_KEPT):
                 kept.update(run)
+            else:
+                hints[run[0]] = queue_hint(cells, run)
             run = []
     out = []
     for i, (text, faint, inverse) in enumerate(cells):
         if faint:
             # A line's break stays: a capture resets faint only on the line after.
-            out.append(text if i in kept else "\n" * text.count("\n"))
+            out.append(text if i in kept else hints.get(i, "") + "\n" * text.count("\n"))
             continue
         if inverse and text and not text.endswith("\n"):
             after = next((cell for cell in cells[i + 1:] if cell[0]), None)
@@ -8266,11 +8288,11 @@ def typed_input(lines):
                 break
             body.append(lines[at])
         text = "\n".join(line.replace("\u00a0", " ").strip() for line in body).strip()
+        waits = QUEUE_HINTED in text
+        text = text.replace(QUEUE_HINTED, "").strip()
         if not text and any(VOICE_SHOWN.search(line) for line in lines[below:]):
             text = DICTATING
         aside = STASHED if start and STASH_SHOWN.search(lines[start - 1]) else ""
-        waits = QUEUE_HINT.match(text)
-        text = "" if waits else text
         queued = "" if NOTICE_NAME else queued_text(lines[:start]) or (QUEUED if waits else "")
         return "\n".join(part for part in (queued, aside, text) if part)
     return None

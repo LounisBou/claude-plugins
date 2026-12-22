@@ -7674,9 +7674,9 @@ check "a colour's own arguments are no faint; 2 sets it, 22, 0 and an empty styl
   "$(ipy "print('|'.join(str(ia.faint_after(p, f)) for p, f in (('38;5;2', False), ('1;2', False), ('22', True), ('0', True), ('', True))))")"
 # Screens captured (`capture-pane -e`) from a real host 2.1.355 in a private tmux, their first rows
 # (the host's banner) cut: each was read wrong before, or must stay an empty box.
-boxread() { BOX="$1" GUARD="${2:-}" ipy "
+boxread() { BOX="$1" GUARD="${2:-}" BELOW="${3:-}" ipy "
 import json, os
-screen = json.load(open('$ROOT/tests/fixtures/prompt-boxes.json'))[os.environ['BOX']]
+screen = json.load(open('$ROOT/tests/fixtures/prompt-boxes.json'))[os.environ['BOX']] + os.environ['BELOW']
 ia.NOTICE_NAME = os.environ['GUARD']
 text = ia.typed_input(ia.unfaint(screen).split(chr(10)))
 print('None' if text is None else text.replace(chr(10), '⏎'))"; }
@@ -7712,6 +7712,19 @@ check "a plugin's prompt or a peer's message that waits is no text of his; a bus
   "||" "$(boxread plugin-prompt-queued)|$(boxread peer-message-queued)|$(boxread busy-ansi)"
 check "a succession's guard leaves his queued words to the transcript: a « vas-y » there holds nothing" "|" \
   "$(boxread queued 'Orch: x')|$(boxread queued-scrolled-away-ansi 'Orch: x')"
+# No dictation was recorded: a real host drew « ● REC » as its status bar, the two others are added.
+DICTATES="(a dictation in progress: its words are not on the screen yet)"
+check "a dictation while a message of his waits holds a succession, recorded, heard or transcribed" \
+  "$DICTATES|$DICTATES|$DICTATES" \
+  "$(boxread queued-over-a-rec-row 'Orch: x')|$(boxread queued-scrolled-away-ansi 'Orch: x' $'  \033[2mlistening…\033[0m')|$(boxread queued-scrolled-away-ansi 'Orch: x' $'  \033[33mTranscribing…\033[39m')"
+check "the words of the host's queue hint are his text when he types them, in a close as in a succession" \
+  "Press up to edit queued messages : ne ferme pas|❯ go: think 24⏎❯ message en file⏎Press up to edit queued messages : ne ferme pas|Press up to edit queued messages : ne ferme pas" \
+  "$(boxread hint-typed-while-queued 'Orch: x')|$(boxread hint-typed-while-queued)|$(boxread hint-typed-ansi 'Orch: x')"
+HINT_AT="$(ipy "
+def said(*cells): return ia.typed_input(ia.placeholder_cursor([('─' * 20 + chr(10) + '❯\u00a0', False, False), *cells, (chr(10) + '─' * 20, False, False)]).split(chr(10)))
+hint = 'ress up to edit queued messages'
+print(said(('P', False, True), (hint + ', Enter to send them now', True, False)) == ia.QUEUED, said(('P', False, True), (hint + ' yourself', True, False)), said(('P', False, False), (hint, True, False)), sep='|')")"
+check "the host's second wording holds a close too; a longer faint text or one after his own letter is no hint" "True||P" "$HINT_AT"
 # await_unsent on a read that answers in turn, its clock a step per read: nothing typed closes at
 # once; text then sent goes on after it and says so; text kept past the bound, or unread once
 # seen, refuses with nothing closed; a prompt that cannot be read refuses at once.
