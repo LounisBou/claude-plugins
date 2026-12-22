@@ -5,7 +5,8 @@
 // request, with none of its own still open, is closed instead, its other rows released and said. One no live orchestrator
 // holds is closed when its last turn ended on done and the close's facts allow it (close-agent.ts), else the operator is
 // told, with the command that closes it. Each rest is acted on once for the one it was told to, by whichever session
-// claims it first. A reading that cannot be made whole judges nothing.
+// claims it first. A reading that cannot be made whole judges nothing. The same beat tells an orchestrator the rows
+// whose date has come (row-due.ts).
 import { parseChain } from '../core/chain-entries.ts'
 import { launcherOf } from '../core/orchestration.ts'
 import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
@@ -18,6 +19,7 @@ import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './le
 import { CHILD_CWD, configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { readPrFile } from './pr-file.ts'
 import { releasedText } from './ready-agent.ts'
+import { dueRowsTick, hostBusy } from './row-due.ts'
 import { chainOwnerTty } from './relay.ts'
 import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
@@ -200,7 +202,7 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
   if (await standingDown($, self, () => sessionNameOf($, self))) return RESTING_TICK_MS
   const store = await storeOf($)
   const pid = parseSessionRow(await readOr($, `${store}/${sessionKey(self)}`))?.pid
-  if (pid && hostRecordOf(await readOr($, `${await configDir($)}/sessions/${pid}.json`))?.status === 'busy') return RESTING_RETRY_MS
+  if (pid && await hostBusy($, pid)) return RESTING_RETRY_MS
   const claims: string[] = []
   const told: { one: Resting; line: string }[] = []
   const closedLines: string[] = [...unsaid.get(self) ?? []]
@@ -255,6 +257,12 @@ function arm($: Beating, memory: Arming, sessionId: string, delay: number): void
       next = await restingTick($)
     } catch (err) {
       await logLine($, 'resting', messageOf(err))
+    }
+    // Apart from it: a resting reading that judges nothing keeps no row's date from being told.
+    try {
+      await dueRowsTick($)
+    } catch (err) {
+      await logLine($, 'row-due', messageOf(err))
     }
     // After the reading, so that a reload cuts none of it short.
     try {
