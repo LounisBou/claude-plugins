@@ -4,7 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import { lintContributing, register } from '../validate.ts'
 import { mount, hook, nextOf, fakeDollar } from './fakes.ts'
-import { fieldsOf, listOf } from '../../core/host.ts'
+import { fieldsOf } from '../../core/host.ts'
 
 const DOC = [
   '# Project norms', //  1

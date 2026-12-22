@@ -108,7 +108,7 @@ function fakeDollar(over: {
     },
     process: {
       run: async (argv: readonly string[]) => {
-        const [verb = '', first = '', second = '', third = '', fourth = ''] = argv
+        const [verb = '', , second = '', third = '', fourth = ''] = argv
         const locked = lockRun(argv, files)
         if (locked) return locked
         const line = logLineOf(argv)

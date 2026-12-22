@@ -7,7 +7,7 @@
 import { expect, test } from 'claude-code/testing'
 import {
   register, splitArgv, markArgv, marksArgv, ownedPanes, captureArgv, itermSessionOf, itermScript, itermReadScript, screenLines, newLines, watchText,
-  watchTick, runs, asks, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_RUNNING_STILL_MS, WATCH_RUNNING_HOLD_MS, WATCH_LINES, WATCH_HEAD_LINES, type Watch,
+  watchTick, runs, asks, OPENED, TERMINAL_COMMAND, WATCH_TICK_MS, WATCH_HOLD_MS, WATCH_RUNNING_HOLD_MS, WATCH_LINES, WATCH_HEAD_LINES, type Watch,
 } from '../terminal.ts'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'

@@ -274,8 +274,6 @@ TITLE_SHAPE = name_shape(ORCH, *WORKER_WORDS)
 # operator tells the three apart in his window by the role word. So `Audit:` is accepted
 # under --auditor alone and refused everywhere else, the way `Orch:` is refused on a plain
 # anchor: a title is a claim about what a session is, and the launcher holds it to that.
-AUDIT_TITLE_SHAPE = name_shape(AUDIT)
-AUDIT_ROLE = AUDIT + ":"
 # An auditor's NAME, as a succession derives it from the caller: the strict title above, or
 # one whose role word carries a qualifier, « Audit neutre : <subject> », the name an auditor
 # the operator launches by hand may take. Accepted only where the name is read, never typed:
@@ -736,24 +734,6 @@ def write_mcp_file(names, catalogue, title):
     with open(path, "w") as fh:
         json.dump({"mcpServers": {n: catalogue["servers"][n] for n in names}}, fh, indent=2)
     return path
-
-
-def need_iterm2():
-    """Imported here, never at module scope: reading the tier map or a tty must work on a
-    machine that has no window server, no iTerm2 and no venv."""
-    try:
-        import iterm2  # noqa: F401
-    except ImportError:
-        die(
-            "the iterm2 module is not available. Create the plugin's environment with\n"
-            "  /orchestrator:install\n"
-            "or install it yourself: python3 -m venv "
-            + os.path.join(STATE_DIR, "venv")
-            + " && "
-            + os.path.join(STATE_DIR, "venv", "bin", "pip")
-            + " install iterm2"
-        )
-    return sys.modules["iterm2"]
 
 
 # --- iTerm2 answers, or it is said why (§46) ---------------------------------------
@@ -6162,14 +6142,6 @@ def cmd_list(_args):
             return
         for line in lines:
             print(line)
-
-
-def read_text(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return fh.read()
-    except (OSError, ValueError):
-        return ""
 
 
 def write_prompt_file(prompt, title):
