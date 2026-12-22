@@ -60,7 +60,8 @@ main { padding: 1.5rem 2rem 4rem; min-width: 0; }
 
 .icon { flex: none; vertical-align: -1px; }
 .s-due { color: var(--due); } .s-ready { color: var(--ready); } .s-working { color: var(--working); } .s-waiting { color: var(--waiting); } .s-deferred { color: var(--deferred); }
-.state { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
+.state { display: inline-flex; align-items: baseline; gap: .4rem; white-space: nowrap; }
+.state .icon { align-self: center; }
 .bar { display: flex; gap: 2px; height: 8px; width: 100%; }
 .bar span { background: currentColor; min-width: 3px; }
 
@@ -176,7 +177,7 @@ details[open] > summary .label, details[open] > summary .words { -webkit-line-cl
   .who, .split { flex: 1 0 100%; padding: 0; order: -1; }
   .split:empty, .fig.zero.spare { display: none; }
   .fig::after { content: " " attr(data-label); color: var(--dim); font-weight: 400; }
-  .index { top: calc(var(--bar) + 1px); margin: 0 -1rem 1rem; padding: 0 1rem; }
+  .index { top: calc(var(--bar) + 1px); gap: 0 .9rem; margin: 0 -1rem 1rem; padding: 0 1rem; }
   input[type=search] { width: 100%; font-size: 16px; padding: .6rem; }
   .chip { min-height: 2.5rem; }
   .row summary { grid-template-columns: auto 1fr; gap: .15rem .75rem; padding: .65rem 0; }
