@@ -3,7 +3,7 @@
 // (his voie rapide left out), the same words said at the same time in two lists being one. Its state is computed, never typed: from the rows it
 // names, in the dispatch record its list's holder owns; from their pull requests (the row's own, and the ledger lines
 // that name its agent); and from the machine's pull request file, with no call to the forge. A row's prose is never
-// read, its `proof` lines apart, whose grammar the dispatch record imposes.
+// read.
 import { RECORDS_DIR } from '../core/orchestration.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { archiveOf, everyAgentOf, isLedgerMarked, ledgerLines, parsePrRef, prKey, type LedgerLine } from '../core/pr-ledger.ts'
@@ -22,11 +22,11 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process'>
 export const CLOSED_KEPT_MS = 48 * 60 * 60 * 1000
 
 // No word is both an open request's and a closed one's.
-export type OpenState = 'reçue' | 'en cours' | 'à confirmer' | 'preuve attendue' | 'à clore' | 'illisible'
-export type State = OpenState | 'terminée' | 'prouvée' | 'abandonnée'
+export type OpenState = 'reçue' | 'en cours' | 'à confirmer' | 'à clore' | 'illisible'
+export type State = OpenState | 'terminée' | 'abandonnée'
 
 /** `isDelivered`: closed, or every pull request of it that was not closed unmerged is merged, one at least. */
-export type RequestRow = { id: number; record: string; isClosed: boolean; isDelivered: boolean; prs: readonly { ref: string; state: string | null }[]; proofs: readonly { machine: string; at: string }[] }
+export type RequestRow = { id: number; record: string; isClosed: boolean; isDelivered: boolean; prs: readonly { ref: string; state: string | null }[] }
 export type Request = {
   key: string
   holder: string
@@ -52,8 +52,6 @@ type Said = Item & { copies: readonly Item[] }
 type Row = Record<string, unknown>
 type Record_ = { path: string; owner: string; rows: Map<number, Row>; lines: readonly LedgerLine[]; error: string | null }
 
-// A proof in real use, as the dispatch record takes it (`proof <machine> <UTC date>: <what was seen>`): « not concerned » is none.
-const PROOF = /\bproof ([A-Za-z0-9_-]+) (\d{4}-\d{2}-\d{2}(?:T[0-9:.]+Z)?)(?:(?!: )[^|\n])*: (?!not concerned)\S/gi
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
@@ -122,19 +120,18 @@ function requestOf({ item, holder, copies }: Said, records: readonly Record_[], 
     if (holding.length !== 1 || !record || !row) continue
     const refs = prsOf(row, record.lines)
     const isClosed = row['state'] === 'closed'
-    const proofs = [...`${text(row['note'])}\n${text(row['verdict'])}`.matchAll(PROOF)].map(found => ({ machine: found[1]!, at: found[2]! }))
     const prs = refs.map(ref => ({ ref, state: states.get(ref.toLowerCase()) ?? null }))
     const kept = prs.filter(pr => pr.state !== 'CLOSED')
-    rows.push({ id, record: record.path, isClosed, isDelivered: isClosed || (kept.length > 0 && kept.every(pr => pr.state === 'MERGED')), proofs, prs })
+    rows.push({ id, record: record.path, isClosed, isDelivered: isClosed || (kept.length > 0 && kept.every(pr => pr.state === 'MERGED')), prs })
     isTaken ||= text(row['agent']) !== '' || refs.length > 0
   }
   const lost = rows.flatMap(row => row.prs).find(pr => pr.state === null)
   const isDelivered = rows.length > 0 && rows.every(row => row.isDelivered)
-  const isProved = rows.length > 0 && causes.length === 0 && rows.every(row => row.proofs.length > 0)
   const isHim = item.waits?.him !== undefined
-  const [state, cause]: [State, string | null] = item.state === 'closed' ? [item.verdict.startsWith(DROPPED) ? 'abandonnée' : isProved ? 'prouvée' : 'terminée', causes[0] ?? null]
+  const [state, cause]: [State, string | null] = item.state === 'closed' ? [item.verdict.startsWith(DROPPED) ? 'abandonnée' : 'terminée', causes[0] ?? null]
     : causes.length > 0 ? ['illisible', causes[0]!]
-    : isDelivered ? [isHim ? 'à confirmer' : isProved && rows.every(row => row.isClosed) ? 'à clore' : 'preuve attendue', null]
+    // Delivered is merged, and merged is done: its holder closes it, and he reopens one whose defect he sees again.
+    : isDelivered ? [isHim ? 'à confirmer' : 'à clore', null]
     : lost ? ['illisible', `${shortRef(lost.ref)} absente de prs.json`]
     : isTaken || (rows.length === 0 && item.agent !== undefined) ? ['en cours', null]
     : ['reçue', null]
@@ -152,7 +149,7 @@ function waitOf(state: OpenState, item: TodoItem, holder: string): string {
     case 'à clore': return `que ${holder} la ferme`
     case 'reçue': return `que ${holder} la lance`
     case 'en cours': return item.agent === undefined ? 'la fin du travail en cours' : `la fin du travail de ${item.agent}`
-    default: return 'une preuve en usage réel'
+    default: return 'votre confirmation'
   }
 }
 
