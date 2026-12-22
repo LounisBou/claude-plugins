@@ -2,7 +2,8 @@
 // A question written to the operator in a turn's answer instead of asked with `ask`: it waits in a tab nobody
 // reads (seen 2026-12-02: an auditor wrote three in four hours, none in the pane). The turn's end raises it on the
 // session's shown file, which the « Questions » tab draws; nothing is refused. It stays until the operator types in
-// that tab, or a turn of the session asks with `ask`. A question of the session's restated is none (seen 2026-12-10).
+// that tab, or a turn of the session asks with `ask`. A question of the session's restated is none (seen 2026-12-10),
+// nor a recall of one still open, whatever session asked it (seen 2026-12-16).
 import { askedThisTurn, readAsked, type Asked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
@@ -50,22 +51,32 @@ const RESTATED_FLOOR = 2
 const significant = (text: string): Set<string> => new Set(text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
   .split(/[^\p{L}\p{N}]+/u).filter(word => word.length >= SIGNIFICANT_LETTERS))
 
-/** Whether `sentence` restates the question `ask`. */
+/** Whether `sentence` restates the question `ask`, the words `ask` quotes left out as the sentence's are. */
 function restates(sentence: string, ask: string): boolean {
   const said = significant(sentence)
-  const asked = [...significant(ask)]
+  const asked = [...significant(ownWords(ask))]
   const shared = asked.filter(word => said.has(word)).length
   return shared >= RESTATED_FLOOR && shared >= asked.length * RESTATED_SHARE
 }
 
+// A question still open, recalled: the sentence holds its id, or names its asker and restates it (a coordinator
+// recalls the ones it relays, which are not its own).
+function recalls(sentence: string, open: Asked): boolean {
+  const asker = letters(open.sender.name)
+  return sentence.includes(open.id) || (asker !== '' && letters(sentence).includes(asker) && restates(sentence, open.ask))
+}
+
 /**
  * The questions the last paragraph of `answer` puts in its own words, but those that are whole questions of the
- * fields of one stored with `ask` (`asked`), whose block the answer rightly shows, and those that restate one of
- * the session's own questions (`own`), which its wait already carries.
+ * fields of one stored with `ask` (`asked`), whose block the answer rightly shows, those that restate one of
+ * the session's own questions (`own`), which its wait already carries, and those that recall one of `open`.
  */
-export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = []): string[] {
+export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  return questionsOf(lastParagraph(answer)).filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)))
+  // An open question's id written as code would be dropped with the rest of what is quoted.
+  const bare = open.reduce((text, one) => text.replaceAll(`\`${one.id}\``, one.id), answer)
+  return questionsOf(lastParagraph(bare))
+    .filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)) && !open.some(one => recalls(sentence, one)))
 }
 
 // The questions the session asked with `ask`, whatever their state: a restatement after the answer is no new one.
@@ -75,10 +86,12 @@ const ownAsks = (entries: readonly Asked[], sessionId: string): string[] => entr
 const askedTexts = (entries: readonly Asked[]): string[] =>
   entries.flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
 
+const stillOpen = (entries: readonly Asked[]): Asked[] => entries.filter(entry => entry.status === 'open')
+
 /** The questions the last paragraph of `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries one. */
 export async function proseQuestionsOf($: Held, sessionId: string, message: string): Promise<string[]> {
   const entries = await readAsked($)
-  return proseQuestions(message, askedTexts(entries), ownAsks(entries, sessionId))
+  return proseQuestions(message, askedTexts(entries), ownAsks(entries, sessionId), stillOpen(entries))
 }
 
 // The notices kept but those that restate a question of the session's.
@@ -95,7 +108,7 @@ async function note($: Held, answer: string, carried: readonly string[], askedBy
   const asked = askedTexts(entries)
   const own = ownAsks(entries, sessionId)
   const at = new Date().toISOString()
-  const found: ProseQuestion[] = [...new Set(proseQuestions([...carried, answer].join('\n'), asked, own))].map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
+  const found: ProseQuestion[] = [...new Set(proseQuestions([...carried, answer].join('\n'), asked, own, stillOpen(entries)))].map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
   const replaces = askedByIt()
   await publishShown($, sessionId, shown => {
     const held = replaces ? [] : unrestated(shown.prose ?? [], own)
