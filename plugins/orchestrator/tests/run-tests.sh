@@ -5070,8 +5070,8 @@ check "a successor runs on its caller's model and effort, read from its transcri
   "$(printf '%s' "$E7SUCC" | sed -n 's/^launch=//p' | grep -c -- '--model t-model --effort xhigh')|$(printf '%s' "$E7SUCC" | grep -c -- 'a-model')|$(printf '%s' "$E7SUCC" | grep -c -- 'x-small')|$(e7f "$E7SUCC" effort)|$(e7f "$E7SUCC" pair_source)"
 check "inherit-model types the caller's model and effort" "1|0" \
   "$(e7l "$E7ORCH" --title 'Agent: x' --inherit-model | grep -c -- '--model t-model --effort xhigh')|$(e7l "$E7ORCH" --title 'Agent: x' --inherit-model | grep -c -- 'a-model')"
-check "an auditor runs on the caller's model and effort with no flag to ask for it" "1" \
-  "$(e7l "$E7ORCH" --auditor --title 'Audit: tm' | grep -c -- '--model t-model --effort xhigh')"
+check "an auditor runs on the newest Fable at high effort, whatever its caller runs on, and on the pair it is given" "1|1" \
+  "$(e7l "$E7ORCH" --auditor --title 'Audit: tm' | grep -c -- '--model fable --effort high')|$(e7l "$E7ORCH" --auditor --title 'Audit: tm' --model m-x --effort low | grep -c -- '--model m-x --effort low')"
 check "an auditor's successor runs on the caller's model and effort" "1" \
   "$(e7l "$E7AUD" --successor | grep -c -- '--model t-model --effort xhigh')"
 E7NOUT=$(e7 "$E7NEUTRAL" --successor)
