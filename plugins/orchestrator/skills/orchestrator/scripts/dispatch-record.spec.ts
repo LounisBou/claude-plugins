@@ -336,7 +336,7 @@ test('a dated blocker with no written reason is refused, at open and at blocker;
   assert.equal(Object.hasOwn(rows()[0] ?? {}, 'why'), false)
 })
 
-test('a date whose reason names a measure or an answer of his is refused toward a measure blocker; a delivered defect row and a deferred one keep the dated form', async () => {
+test('a date whose reason names a measure or an answer of his is refused toward a measure blocker; a deferred defect row keeps the dated form, a merged one takes no date', async () => {
   await withGoals()
   const r = rec()
   const refusal = /this reason names a measure or an answer of his, which no date brings: set `measure <what>`/
@@ -348,14 +348,15 @@ test('a date whose reason names a measure or an answer of his is refused toward 
   }
   assert.equal(rows().length, 1)
   await cli(['open', r, '--class', 'defect', '--tier', 'deep'])
+  // A merged row is closed, never dated for a proof: its note holds no date on it.
   await cli(['note', r, '2', 'o/r#9 merged'])
-  assert.equal(await cli(['blocker', r, '2', 'until 2026-12-13T08:00:00Z — swap and domain']), '0||')
+  assert.match(await cli(['blocker', r, '2', 'until 2026-12-13T08:00:00Z — swap and domain']), /a defect row with no worker takes no `measure` blocker and no date/)
   await cli(['open', r, '--class', 'defect', '--tier', 'deep'])
   assert.equal(await cli(['defer', r, '3', '--ruling', 'later, 2026-12-01', '--until', 'until 2026-12-13T08:00:00Z — swap and domain']), '0||')
   assert.equal(await cli(['blocker', r, '3', 'until 2026-12-14T08:00:00Z — swap and domain']), '0||')
 })
 
-test('a defect row with no agent takes no date, at open or later: the operator\'s deferral and a delivered row alone do', async () => {
+test('a defect row with no agent takes no date, at open or later: the operator\'s deferral alone does', async () => {
   await withGoals()
   const r = rec()
   const refusal = /a defect row with no worker takes no `measure` blocker and no date.*got: until 2026-12-12T08:00:00Z/

@@ -65,13 +65,13 @@ function answered(out: unknown): { isError?: unknown; deny?: unknown; isDelivere
 }
 
 export function roleLine(role: string, root = ''): string {
-  // Verbatim from hooks/context-gate.sh:57-63 — the four role answers. The
+  // The role answers. The
   // auditor's brief and the coordinator's skill are spelled from a root the
   // handler reads: a session's cwd is its own project, so a path relative to the
   // plugin's checkout names a file the model cannot open.
   switch (role) {
     case 'worker': return 'Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.'
-    case 'auditor': return `Succeed at the next quiet boundary, without asking: write the one report first if it is not written, then follow « Standing context » of ${auditorBrief(root)}.`
+    case 'auditor': return `Succeed at the next quiet boundary, without asking: follow « Standing context » of ${auditorBrief(root)}.`
     case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
     default: return ''
   }
@@ -607,7 +607,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
 
   // The turn end. An orchestrator, an auditor or a coordinator that declared no wait and has
   // nothing of its own running (no busy agent, no task or wake-up the host lists) is refused once;
-  // a watched auditor is not, nor a session that handed over, nor one whose last wait still stands (stillWaits, in a turn
+  // an auditor is not, nor a session that handed over, nor one whose last wait still stands (stillWaits, in a turn
   // the coordinator's round wake opened: that wait is then the turn's own), nor one whose task
   // list, launcher listing or chain owner is unread, or whose round does not answer in time. An orchestrator's acts run at the stop that passes: the module arms the tick on the
   // session's busy agents and on its pull requests, shows each idle agent's pull request on its
