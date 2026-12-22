@@ -10,7 +10,8 @@
 // that fails keeps the pull requests read before and says so on the log; the next try waits a whole
 // interval, never a loop: the try is written to the file before the call, and a file that cannot be
 // written makes no call. A call the machine slept through is no failure and says nothing.
-import { ledgerLines, prKey } from '../core/pr-ledger.ts'
+import { deployedAt, parseDeployState } from '../core/deploy-state.ts'
+import { ledgerLines, prKey, type ReleaseRead } from '../core/pr-ledger.ts'
 import { withLockOver } from '../core/store-io.ts'
 import { RECORDS_DIR } from '../core/orchestration.ts'
 import { messageOf, type Host } from './host.ts'
@@ -268,6 +269,22 @@ export function withEnded(before: PrFile | undefined, answer: readonly FilePr[],
 /** The file as it stands, undefined when there is none. */
 export async function readPrFile($: Host<'env' | 'fs'>): Promise<PrFile | undefined> {
   return parsePrFile(await readOr($, prFilePath(await dataDir($))))
+}
+
+/*
+ * What a row's `release installed` is read by (core's `unstaffedDefects`): the continuous deploy's last install, and when
+ * the file first saw each of `prs` merged. Undefined when the plugin runs from no deploy directory or the state cannot be
+ * read: no row is then taken to wait on a release.
+ */
+export async function releaseRead($: Host<'plugin' | 'fs'>, prs: readonly FilePr[]): Promise<ReleaseRead | undefined> {
+  const deployed = deployedAt($.plugin.root)
+  if (deployed === null) return undefined
+  try {
+    const installedAt = Date.parse(parseDeployState(String(await $.fs.read(deployed.state))).history[0]!.at)
+    return { installedAt, endedAt: new Map(prs.flatMap(pr => (pr.ended === undefined ? [] : [[prKey(pr.repo, pr.pr).toLowerCase(), Date.parse(pr.ended)] as const]))) }
+  } catch {
+    return undefined
+  }
 }
 
 /**

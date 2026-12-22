@@ -480,6 +480,43 @@ export function blockerFallen(blocker: unknown, now: number): boolean {
   return at !== undefined && at <= now
 }
 
+/** Whether a blocker has fallen, read on its artifact: fallen, still standing, or not readable now. */
+export type Fall = 'fallen' | 'standing' | 'unread'
+
+/** The facts a blocker is checked against: the record's rows, a pull request's state on the forge, the installed copy. */
+export interface Artifacts {
+  readonly rows: readonly Readonly<Record<string, unknown>>[]
+  /** `MERGED`, `OPEN` or `CLOSED`; undefined when the forge cannot be read. */
+  readonly prState: (repo: string, pr: number) => string | undefined
+  /** `notInstalled`'s line: '' when it cannot be read. */
+  readonly installed: () => string
+  /** The clock an `until` is read on, in ms; the current time when absent. */
+  readonly now?: number
+}
+
+/** A blocker checked on its artifact. A `measure` never falls by itself: the orchestrator sets it to `none` or closes the row. */
+export function fallOf(blocker: string, facts: Artifacts): Fall {
+  if (blocker === 'none') return 'fallen'
+  const at = untilOf(blocker)
+  if (at !== undefined) return at <= (facts.now ?? Date.now()) ? 'fallen' : 'standing'
+  if (/^measure \S/.test(blocker)) return 'standing'
+  const row = /^row ([0-9]+) closed$/.exec(blocker)
+  if (row) {
+    const found = facts.rows.find(r => r['id'] === Number(row[1]))
+    return found === undefined ? 'unread' : found['state'] === 'closed' ? 'fallen' : 'standing'
+  }
+  const pr = /^PR ([^#\s]+)#([0-9]+) merged$/.exec(blocker)
+  if (pr) {
+    const state = facts.prState(pr[1] ?? '', Number(pr[2]))
+    return state === undefined ? 'unread' : state === 'MERGED' ? 'fallen' : 'standing'
+  }
+  if (blocker === 'release installed') {
+    const line = facts.installed()
+    return line === '' ? 'unread' : line.startsWith('0 ') ? 'fallen' : 'standing'
+  }
+  return 'unread'
+}
+
 /**
  * The open rows ready with nobody on them: a fallen blocker (`blockerFallen`, at `now`), and neither a live
  * agent (`live`, the session names the launcher lists running) nor an open pull request (`lines`, the ledger's)
@@ -510,6 +547,14 @@ export interface RowsRead {
   readonly now?: number
   /** The pull requests' states the machine's file reads (`heldByDate`): without them a row's delivery is read in its words. */
   readonly states?: PrStates
+  /** What `release installed` is read by: without it a row waiting on one is read as waiting on nothing. */
+  readonly release?: ReleaseRead
+}
+
+/** The last install on this machine, and when the file first saw each pull request merged or closed, keyed as `PrStates`. */
+export interface ReleaseRead {
+  readonly installedAt: number
+  readonly endedAt: ReadonlyMap<string, number>
 }
 
 type OpenRow = Record<string, unknown> & { readonly id: number }
@@ -541,13 +586,19 @@ export function prStatesOf(prs: readonly { readonly repo: string; readonly pr: n
   return new Map(prs.map(one => [prKey(one.repo, one.pr).toLowerCase(), one.state]))
 }
 
-// A reference as a row writes it, the owner left out or not, read in `states`; undefined when the file does not hold it.
-function stateOfRef(ref: string, states: PrStates): string | undefined {
+// A reference as a row writes it, the owner left out or not, read in a map keyed as `PrStates`; undefined when it does not hold it.
+function readRef<T>(ref: string, read: ReadonlyMap<string, T>): T | undefined {
   const key = ref.toLowerCase()
-  if (states.has(key)) return states.get(key)
+  if (read.has(key)) return read.get(key)
   if (key.includes('/')) return undefined
-  const found = [...states].filter(([name]) => name.slice(name.indexOf('/') + 1) === key)
+  const found = [...read].filter(([name]) => name.slice(name.indexOf('/') + 1) === key)
   return found.length === 1 ? found[0]?.[1] : undefined
+}
+
+// The pull requests a row records (`prs`, `surface`).
+function recordedPrs(row: Record<string, unknown>): string[] {
+  return [...(Array.isArray(row['prs']) ? row['prs'] : []).map(one => (typeof one === 'object' && one !== null ? (one as Record<string, unknown>)['pr'] : undefined)),
+    typeof row['surface'] === 'object' && row['surface'] !== null ? (row['surface'] as Record<string, unknown>)['pr'] : undefined].filter(filled)
 }
 
 /**
@@ -558,16 +609,15 @@ function stateOfRef(ref: string, states: PrStates): string | undefined {
  * names a merged pull request says it too.
  */
 function isDelivered(row: Record<string, unknown>, states: PrStates): boolean {
-  const refs = [...(Array.isArray(row['prs']) ? row['prs'] : []).map(one => (typeof one === 'object' && one !== null ? (one as Record<string, unknown>)['pr'] : undefined)),
-    typeof row['surface'] === 'object' && row['surface'] !== null ? (row['surface'] as Record<string, unknown>)['pr'] : undefined].filter(filled)
-  const known = refs.flatMap(ref => stateOfRef(ref, states) ?? [])
+  const refs = recordedPrs(row)
+  const known = refs.flatMap(ref => readRef(ref, states) ?? [])
   if (known.length > 0) {
     const standing = known.filter(state => state !== 'CLOSED')
     return standing.length > 0 && standing.every(state => state === 'MERGED')
   }
   const words = [row['note'], row['verdict'], row['why']].filter(filled).join('\n')
   if (SAID_MERGED.test(words) || SAID_FUSIONNE.test(words)) return true
-  return refs.length === 0 && (words.match(PR_NAMED) ?? []).some(ref => stateOfRef(ref, states) === 'MERGED')
+  return refs.length === 0 && (words.match(PR_NAMED) ?? []).some(ref => readRef(ref, states) === 'MERGED')
 }
 
 /**
@@ -584,20 +634,63 @@ export function heldByDate(row: Record<string, unknown>, now: number, states: Pr
   return READING_CLASSES.has(row['class']) || launched || isPutOff(row) || isDelivered(row, states)
 }
 
+/** The rows of one record's text: any other line, the ledger's included, is none. */
+export function rowsIn(text: string): Record<string, unknown>[] {
+  return text.split('\n').flatMap(raw => {
+    let value: unknown
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      return []
+    }
+    return typeof value !== 'object' || value === null || Array.isArray(value) || isLedgerMarked(value) ? [] : [value as Record<string, unknown>]
+  })
+}
+
+// Whether the release holding a row's fix is installed: each pull request it records merged, and an install since.
+function releaseFall(row: Record<string, unknown>, states: PrStates, release: ReleaseRead | undefined): Fall {
+  const refs = recordedPrs(row)
+  const known = refs.map(ref => readRef(ref, states))
+  if (release === undefined || refs.length === 0 || known.includes(undefined)) return 'unread'
+  if (known.includes('OPEN')) return 'standing'
+  const merged = refs.filter((_, k) => known[k] === 'MERGED').map(ref => readRef(ref, release.endedAt))
+  if (merged.length === 0 || merged.includes(undefined)) return 'unread'
+  return release.installedAt >= Math.max(...merged.map(Number)) ? 'fallen' : 'standing'
+}
+
+// Whether the chain of `row N closed` blockers from `row` comes back on a row it passed: none of those ever closes.
+function closesNever(row: Record<string, unknown>, rows: readonly Record<string, unknown>[]): boolean {
+  const passed = new Set<unknown>()
+  for (let at: Record<string, unknown> | undefined = row; at !== undefined && at['state'] === 'open';) {
+    if (passed.has(at['id'])) return true
+    passed.add(at['id'])
+    const on: string | undefined = /^row ([0-9]+) closed$/.exec(String(at['blocker']))?.[1]
+    at = rows.find(one => one['id'] === Number(on))
+  }
+  return false
+}
+
+// Whether what an open row's blocker waits on is read as still to come: a row open, a pull request open, a release not
+// installed. A `measure` or a date is no such wait, and what cannot be read, or can no longer happen, holds nothing.
+function awaits(row: Record<string, unknown>, rows: readonly Record<string, unknown>[], input: RowsRead): boolean {
+  const { blocker } = row
+  if (typeof blocker !== 'string') return false
+  const states = input.states ?? new Map<string, string>()
+  if (blocker === 'release installed') return releaseFall(row, states, input.release) === 'standing'
+  if (!/^(row|PR) /.test(blocker) || closesNever(row, rows)) return false
+  const prState = (repo: string, pr: number): string | undefined => {
+    const state = readRef(prKey(repo, pr), states)
+    return state === 'CLOSED' ? undefined : state
+  }
+  return fallOf(blocker, { rows, prState, installed: () => '' }) === 'standing'
+}
+
 // The open rows of the records that neither a live agent nor an open pull request holds.
 function unheldRows(input: RowsRead): OpenRow[] {
   const alive = [...input.live].flatMap(name => agentSubject(name) ?? [])
   const unheld: OpenRow[] = []
   for (const text of input.texts) {
-    for (const raw of text.split('\n')) {
-      let value: unknown
-      try {
-        value = JSON.parse(raw)
-      } catch {
-        continue
-      }
-      if (typeof value !== 'object' || value === null || Array.isArray(value) || isLedgerMarked(value)) continue
-      const row = value as Record<string, unknown>
+    for (const row of rowsIn(text)) {
       const { id, state, note } = row
       if (typeof id !== 'number' || state !== 'open') continue
       const held = (typeof note === 'string' ? note : '').toLowerCase()
@@ -622,14 +715,18 @@ const DEFECT_CLASSES: ReadonlySet<unknown> = new Set(['defect', 'fix', 'bugfix']
 export const isDefectClass = (klass: unknown): boolean => DEFECT_CLASSES.has(klass)
 
 /**
- * The open defect rows nobody is on and that wait on no date: neither a live agent nor an open pull request
- * holds the row (as `readyRows` reads it), no date still to come holds it (`heldByDate`: a defect nobody launched
- * takes none), and the operator has not deferred it. Any other blocker holds none of them: a defect is fixed, never parked.
+ * The open defect rows that need a worker now: neither a live agent nor an open pull request holds the row (as
+ * `readyRows` reads it), no date still to come holds it (`heldByDate`: a defect nobody launched takes none), what its
+ * blocker waits on is not read as still to come (`awaits`), and the operator has not deferred it. A `measure` holds
+ * none of them: a defect is fixed, never parked.
  */
 export function unstaffedDefects(input: RowsRead): ReadyRow[] {
   const now = input.now ?? Date.now()
-  return unheldRows(input).flatMap(row => {
-    return !isDefectClass(row['class']) || isPutOff(row) || heldByDate(row, now, input.states) ? [] : [namedRow(row)]
+  return input.texts.flatMap(text => {
+    const rows = rowsIn(text)
+    return unheldRows({ ...input, texts: [text] })
+      .filter(row => isDefectClass(row['class']) && !isPutOff(row) && !heldByDate(row, now, input.states) && !awaits(row, rows, input))
+      .map(namedRow)
   })
 }
 

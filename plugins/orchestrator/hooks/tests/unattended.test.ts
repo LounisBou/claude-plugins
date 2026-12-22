@@ -7,6 +7,7 @@ import { expect, test } from 'claude-code/testing'
 import { readUnattended, register as registerUnattended, unattendedRefusal } from '../unattended.ts'
 import { forgetClosed, RESUMABLE_MS } from '../closed-delivery.ts'
 import { openOf, readOr, republish } from '../unattended.ts'
+import { PR_FILE_VERSION } from '../pr-file-format.ts'
 import { register as registerWait, Declarations, ASK_FIRST, MERGES_ONLY, parseDeclaration } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
 import { addTodo, deferTodo, parseWait } from '../todo-format.ts'
@@ -378,6 +379,30 @@ test('the reading names the open defect rows with no live agent and no date, wha
   const unread = world({ launcher: null })
   unread.files.set(RECORD, readyRecord(rows))
   expect((await readUnattended(unread.dollar, 's-orch', NOW))?.defectLine).toBe(null)
+})
+
+test('the defect line leaves out the rows whose blocker is still to come, a release read on the continuous deploy\'s last install', async () => {
+  const rows = [
+    ROW(50, 'the row waited on', { class: 'feature', blocker: 'measure the load' }),
+    DEFECT(51, 'ROWWAIT: behind row 50', { blocker: 'row 50 closed' }),
+    DEFECT(52, 'PRWAIT: behind pull request 9', { blocker: 'PR acme/app#9 merged' }),
+    DEFECT(53, 'SHIPPED: in the installed release', { blocker: 'release installed', prs: [{ pr: 'acme/app#4' }] }),
+    DEFECT(54, 'UNSHIPPED: merged after the last install', { blocker: 'release installed', prs: [{ pr: 'acme/app#3' }] }),
+  ]
+  const { dollar, files } = world()
+  const deploys = `${HOME}/.claude/deploys/lounisbou`
+  const sha = 'a'.repeat(40)
+  Object.assign(dollar.plugin, { root: `${deploys}/${sha}/plugins/orchestrator` })
+  files.set(`${deploys}/installed.json`, JSON.stringify({
+    version: 1, repo: 'o/r', marketplace: 'lounisbou', history: [{ commit: sha, at: '2026-11-14T10:00:00Z' }, { commit: 'b'.repeat(40), at: '2026-11-14T08:00:00Z' }], skipped: [], pending: false, plugins: {},
+  }))
+  const pr = (n: number, state: string, ended?: string) => ({ repo: 'acme/app', pr: n, state, draft: false, head: 'h', sha: 's', labels: [], ...(ended === undefined ? {} : { ended }) })
+  // The record names no pull request of its own: the machine's file is read as it stands.
+  files.set(`${MODULE}/prs.json`, JSON.stringify({ v: PR_FILE_VERSION, at: '2026-11-14T10:59:00Z', tried: '2026-11-14T10:59:00Z', viewer: null, repos: ['acme/app'], unread: [], prs: [
+    pr(9, 'OPEN'), pr(4, 'MERGED', '2026-11-14T09:00:00Z'), pr(3, 'MERGED', '2026-11-14T10:30:00Z'),
+  ] }))
+  files.set(RECORD, `${rows.map(row => JSON.stringify(row)).join('\n')}\n`)
+  expect((await readUnattended(dollar, 's-orch', NOW))?.defectLine?.startsWith(`${DEFECTS_SAID}SHIPPED (ligne 53) — `)).toBe(true)
 })
 
 test('every turn end says the defect line again, until each row has an agent, a date or the operator\'s ruling', async () => {

@@ -17,7 +17,7 @@ import { parseSessionRow, publishUnattended, sessionKey, sessionNameOf, storeOf 
 import { standingDown } from './succession-standing.ts'
 import { fieldsOf, messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { CHILD_CWD, dataDir, logLine, storeIo } from './module-io.ts'
-import { fileWanted, readPrFile, refreshPrFile } from './pr-file.ts'
+import { fileWanted, readPrFile, refreshPrFile, releaseRead } from './pr-file.ts'
 import { prsOfRepo, repoGone, type FilePr, type PrFile } from './pr-file-format.ts'
 import { readyHeadsOf } from './ready-agent.ts'
 import { hasOwed } from './review-close.ts'
@@ -34,7 +34,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 
 // `autoMerge`: github's auto-merge list as read for this reading (empty when no pull request carries Ready, or when it could not be read).
 // `ready`: the open rows whose blocker has fallen (`none`, or an `until` past) that no live agent and no open pull request holds; `readyLine` says them.
-// `defectLine`: the open defect rows nobody is on that wait on no date, said at every turn end.
+// `defectLine`: the open defect rows that need a worker now (core's `unstaffedDefects`), said at every turn end.
 // `ended`: the session's own lines whose pull request the file reads merged or closed, each with its record; `kept`: its lines still open; `records`: its records, each with its path and its text.
 // `live`: the names of the agents the launcher lists running, among those a line names (every one when its listing could not be read);
 // `tabs`: the tabs it lists running, by name, on the whole machine, each with its tty and whether it is idle (none when its listing was not read or could not be);
@@ -291,12 +291,15 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   const toMerge = autoMerge.size === 0 ? [] : unattended({ open, lines: kept, live, now }).filter(u => u.waits?.why === 'ready' && autoMerge.has(u.repo.toLowerCase()))
   const texts = own.map(record => record.text)
   // The pull requests' states the machine's file reads, for a row whose fix merged and whose date waits on its proof.
-  const prStates = prStatesOf((file ?? await readPrFile($))?.prs ?? [])
+  const filePrs = (file ?? await readPrFile($))?.prs ?? []
+  const prStates = prStatesOf(filePrs)
+  const release = await releaseRead($, filePrs)
   // The rows a reading names with nobody on them: none when no row could be, none when the listing is unread.
   const nobodyOn = async (read: typeof readyRows): Promise<ReadyRow[]> => {
-    if (read({ texts, lines: kept, live: new Set(), now, states: prStates }).length === 0) return []
+    const rows = { texts, lines: kept, now, states: prStates, ...(release === undefined ? {} : { release }) }
+    if (read({ ...rows, live: new Set() }).length === 0) return []
     const agents = await running()
-    return agents === null ? [] : read({ texts, lines: kept, live: agents, now, states: prStates })
+    return agents === null ? [] : read({ ...rows, live: agents })
   }
   const ready = await nobodyOn(readyRows)
   const defectLine = defectRowsLine(await nobodyOn(unstaffedDefects))

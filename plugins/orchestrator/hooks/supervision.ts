@@ -560,6 +560,12 @@ export function restedKey(id: string): string {
   return `rested/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
+// The rows an orchestrator was told had reached their date (`due/<its session>`, one a line, row-due.ts); it goes
+// with the session's row.
+export function dueKey(id: string): string {
+  return `due/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
 // The pause a session was asked for (`paused/<id>`: `{"at": ISO}`), written by its receive path when
 // the coordinator's word or its orchestrator's reaches it. Its move into a home session writes it too,
 // with `moved`: that one speaks for the end the move makes, not for a later one (PAUSE_HOLD_MS).
@@ -847,7 +853,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
       // and keeps the successor it learnt for its own later end.
       const known = text === '' || !!row?.pid
       if (known) gone.set(`sessions/${name}`, parseSuccessor(String(await $.fs.read(`${await storeOf($)}/successors/${name}`).catch(() => ''))))
-      dead.push(`${dir}/${name}`, `${await storeOf($)}/waits/${name}`, `${await storeOf($)}/rested/${name}`, `${await storeOf($)}/gates/${name}`, `${await storeOf($)}/rows/${name}`, `${await storeOf($)}/told/${name}`, `${await storeOf($)}/inherit/${name}`, `${await storeOf($)}/shown/${name}`)
+      dead.push(`${dir}/${name}`, `${await storeOf($)}/waits/${name}`, `${await storeOf($)}/rested/${name}`, `${await storeOf($)}/gates/${name}`, `${await storeOf($)}/rows/${name}`, `${await storeOf($)}/told/${name}`, `${await storeOf($)}/inherit/${name}`, `${await storeOf($)}/shown/${name}`, `${await storeOf($)}/due/${name}`)
       if (known) dead.push(`${await storeOf($)}/successors/${name}`)
     }
   }
@@ -893,7 +899,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${refusedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${refusedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`, `${store}/${dueKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 

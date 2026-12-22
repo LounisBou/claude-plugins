@@ -559,6 +559,51 @@ describe('an open defect row nobody is on', () => {
     assert.deepEqual(named(rowText({ blocker: 'until 2026-11-14T11:00:00Z' })), [12])
   })
 
+  it('is not named while what its blocker waits on is read as still to come: a row open, a pull request open', () => {
+    const open = `${JSON.stringify({ id: 4, state: 'open', label: 'the row waited on' })}\n`
+    const states = prStatesOf([{ repo: 'acme/app', pr: 9, state: 'OPEN' }, { repo: 'acme/app', pr: 10, state: 'MERGED' }, { repo: 'acme/app', pr: 11, state: 'CLOSED' }])
+    const of = (blocker: string, record = open): number[] => unstaffedDefects({ texts: [record + rowText({ blocker })], lines: [], live: new Set(), now: NOW, states }).map(r => r.id)
+    assert.deepEqual(of('row 4 closed'), [])
+    assert.deepEqual(of('PR acme/app#9 merged'), [])
+    // Fallen, never to fall, or not readable: it needs a worker now.
+    assert.deepEqual(of('row 4 closed', `${JSON.stringify({ id: 4, state: 'closed' })}\n`), [12])
+    assert.deepEqual(of('row 5 closed'), [12])
+    assert.deepEqual(of('PR acme/app#10 merged'), [12])
+    assert.deepEqual(of('PR acme/app#11 merged'), [12])
+    assert.deepEqual(of('PR acme/app#12 merged'), [12])
+    // A row's number is its own record's.
+    assert.deepEqual(unstaffedDefects({ texts: [open, rowText({ blocker: 'row 4 closed' })], lines: [], live: new Set(), now: NOW }).map(r => r.id), [12])
+  })
+
+  it('is named on a chain of `row N closed` that comes back on itself: none of those rows ever closes', () => {
+    const wait = (id: number, on: number): string => `${JSON.stringify({ id, state: 'open', class: 'defect', blocker: `row ${on} closed` })}\n`
+    const named = (text: string): number[] => unstaffedDefects({ texts: [text], lines: [], live: new Set(), now: NOW }).map(r => r.id)
+    assert.deepEqual(named(wait(12, 12)), [12], 'on itself')
+    assert.deepEqual(named(wait(1, 2) + wait(2, 1)), [1, 2], 'on each other')
+    assert.deepEqual(named(wait(3, 1) + wait(1, 2) + wait(2, 1)), [3, 1, 2], 'behind such a pair')
+  })
+
+  it('is not named on `release installed` while the fix it records is not installed', () => {
+    const MERGED_AT = Date.parse('2026-11-14T09:00:00Z')
+    const states = prStatesOf([{ repo: 'acme/app', pr: 9, state: 'MERGED' }, { repo: 'acme/app', pr: 8, state: 'OPEN' }, { repo: 'acme/app', pr: 7, state: 'CLOSED' }])
+    const endedAt = new Map([['acme/app#9', MERGED_AT], ['acme/app#7', MERGED_AT]])
+    const of = (prs: string[], installedAt: number | undefined): number[] => unstaffedDefects({
+      texts: [rowText({ blocker: 'release installed', prs: prs.map(pr => ({ pr })) })], lines: [], live: new Set(), now: NOW, states,
+      ...(installedAt === undefined ? {} : { release: { installedAt, endedAt } }),
+    }).map(r => r.id)
+    assert.deepEqual(of(['acme/app#9'], MERGED_AT - 1), [], 'installed before the merge')
+    assert.deepEqual(of(['app#9'], MERGED_AT - 1), [], 'the owner left out')
+    assert.deepEqual(of(['acme/app#8'], MERGED_AT + 1), [], 'its fix not merged')
+    assert.deepEqual(of(['acme/app#9', 'acme/app#8'], MERGED_AT + 1), [], 'one of its two not merged')
+    assert.deepEqual(of(['acme/app#9'], MERGED_AT + 1), [12], 'installed since')
+    assert.deepEqual(of(['acme/app#9', 'acme/app#7'], MERGED_AT + 1), [12], 'a closed one is no part of it')
+    // Nothing to read it by: it is named.
+    assert.deepEqual(of(['acme/app#9'], undefined), [12], 'no install read')
+    assert.deepEqual(of([], MERGED_AT - 1), [12], 'no pull request recorded')
+    assert.deepEqual(of(['acme/app#99'], MERGED_AT - 1), [12], 'a pull request the file does not hold')
+    assert.deepEqual(of(['acme/app#7'], MERGED_AT - 1), [12], 'its only pull request closed')
+  })
+
   it('is held by a date while a delivered row awaits its proof, by its pull request\'s state first, then by its words in any language', () => {
     const DATE = 'until 2999-01-01T00:00:00Z'
     const states = prStatesOf([

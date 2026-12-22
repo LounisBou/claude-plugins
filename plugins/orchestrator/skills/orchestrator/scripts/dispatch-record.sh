@@ -63,8 +63,8 @@
 # `blocker`: it gets an agent, whose first phase is the measure, or waits on an artifact the module reads (`PR … merged`,
 # `row … closed`, `release installed`). No row with no agent takes a date, whatever its class, but a reading planned at an instant
 # (class `measure`, `investigation` or `proof`): a date alone is that, the operator's deferral (`defer`) and a delivered row
-# (its note says its fix merged) awaiting its proof. A row parked before keeps its blocker; the module names it,
-# dated or not, at each turn end (« Défauts sans worker ni date ») and to the watch.
+# (its note says its fix merged) awaiting its proof. The module names a defect row nobody is on, at each turn end
+# (« Défauts sans worker ni date ») and to the watch, unless what its blocker waits on is still to come.
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time> — <reason>`: `defer` refuses a row
 # without one (a defect with no agent gets it from `defer --until "until <ISO UTC time> — <reason>"`), and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
 # DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.
