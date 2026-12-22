@@ -1,25 +1,24 @@
 ---
-description: Launch an audit of the method, on the operator's word
-argument-hint: <subject> [--since <date>]
+description: Launch an auditor on the operator's words
+argument-hint: <subject>
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/brief.sh:*)
 disable-model-invocation: true
 ---
 
 Run on the operator's word only: he types this command, in the session whose tab the
-auditor should sit beside, or says « yes » to a proposed audit. Nothing of the audit stays
-with this session. A measurement goes to a read-only subagent.
+auditor should sit beside, or says « yes » to a proposed audit.
 
-Usage: `/orchestrator-audit <subject> [--since <date>]`. The subject becomes the title
-`Audit: <subject>`.
+Usage: `/orchestrator-audit <subject>`. The subject becomes the title `Audit: <subject>`.
 
-1. **Print the brief.** Run, the texts in his language, each a line or two:
+1. **His words are the brief.** The auditor has no mission but what he said. If his words do
+   not say why he launches it and what he expects of it, ask him first, one `ask`. Then run,
+   his words whole and as he said them:
 
    ```
-   ${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/brief.sh audit --subject <subject> --repository <repository> --briefs <the project's briefs directory> --kind retrospective|measure|design --words "<his words>" --question "<the question>" [--established "<what is established>"] [--since <date>] [--reading "<the project's method files>"] [--records "<its dispatch record and bug register>"]
+   ${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/scripts/brief.sh audit --subject <subject> --repository <repository> --briefs <the project's briefs directory> --words "<his words>"
    ```
 
-   It finds the previous report under `<briefs>/audits/` and starts at its date (else the first
-   commit), dates the report, resolves every path, and prints the brief's path and the report's.
+   It writes the brief and prints its path and the report's. Add nothing of yours to it.
 2. **Spawn**, beside the audited orchestrator: this session, or the one he names,
    with `--of <its tty>` (from `iterm-agent.sh list`) added to the line below:
 
@@ -33,7 +32,7 @@ Usage: `/orchestrator-audit <subject> [--since <date>]`. The subject becomes the
    « unverified » or « API is not available », read `list` and move the tab only if misplaced.
 3. **The spawn's success line is its proof**, read once.
 4. **Tell the operator** in one line: the tab, and the report path. Then carry on with your
-   own work: the auditor stays on until he types `/orchestrator:audit-stop` in its tab.
+   own work.
 5. **Close its tab** only on his order:
    `iterm-agent.sh close --tty <its tty> --expect-title "Audit: <subject>"`.
 
