@@ -4,7 +4,7 @@
 // record), one wake for what is due, nothing once the operator stopped the watch.
 import { expect, test } from 'claude-code/testing'
 import { WATCH_RETRY_MS, WATCH_TICK_MS, register as registerAuditorWake, watchTick } from '../auditor-wake.ts'
-import { DEFECT_MS, IDLE_MS, QUESTION_MS, REMIND_MS } from '../auditor-causes.ts'
+import { DEFECT_MS, IDLE_MS, PASS_MS, QUESTION_MS, REMIND_MS } from '../auditor-causes.ts'
 import { deleteSession } from '../supervision.ts'
 import { blockOf, logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
@@ -214,6 +214,21 @@ test('what is due together is told in one wake', async () => {
   await watchTick(dollar, NOW)
   expect(prompts).toHaveLength(1)
   for (const part of ['q-orch-1', 'all idle', 'row 4']) expect(prompts[0]).toContain(part)
+})
+
+test('the product pass is reminded at each merge and at least every PASS_MS', async () => {
+  const row = { id: 5, state: 'closed', closed: new Date(NOW).toISOString(), verdict: 'merged app#9' }
+  const { dollar, files, prompts } = world({ rows: [row] })
+  await watchTick(dollar, NOW)
+  await watchTick(dollar, NOW + PASS_MS - WATCH_TICK_MS)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('product pass due')
+  await watchTick(dollar, NOW + PASS_MS)
+  expect(prompts).toHaveLength(2)
+  files.set(RECORD, `${JSON.stringify(row)}\n${JSON.stringify({ ...row, id: 6, verdict: 'merged app#10' })}\n`)
+  await watchTick(dollar, NOW + PASS_MS + WATCH_TICK_MS)
+  expect(prompts).toHaveLength(3)
+  expect(prompts[2]).toContain('product pass due')
 })
 
 // --- the sessions each wake gives -------------------------------------------------------------

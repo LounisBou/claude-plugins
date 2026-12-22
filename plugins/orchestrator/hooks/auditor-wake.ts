@@ -10,7 +10,7 @@
 // names its defects by.
 import { prStatesOf, unstaffedDefects, type LedgerLine, type PrStates, type ReadyRow, type ReleaseRead } from '../core/pr-ledger.ts'
 import { readPrFile, releaseRead } from './pr-file.ts'
-import { costFindings, defectFindings, idleFinding, parisDay, COST_LEVEL_DAYS, type DayFigures, openWork, parseMemory, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
+import { costFindings, defectFindings, idleFinding, parisDay, COST_LEVEL_DAYS, type DayFigures, openWork, parseMemory, productPass, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
 import { beatReload, readName, type Ticking } from './guards.ts'
 import { readAsked } from './question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
@@ -274,6 +274,7 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   const findings = questionFindings(await readAsked($), audited, now, waiting)
   let seen = memory.seen
   let cost = memory.cost
+  let pass = memory.pass
   let rests: SessionRest[] | null = null
   let resting: Resting[] = []
   if (orchestrators.length === 0) await logLine($, 'auditor-wake', `${audited}: no live session read here, its rest and defects not judged`)
@@ -290,6 +291,10 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
     }
     const machines = await machinesOf($)
     if (machines !== null) findings.push(...proofFindings(records.texts, machines, now))
+    // First in the wake: the auditor's own mission, before what the pull requests ask.
+    const product = productPass(records.texts, pass, now)
+    findings.unshift(...product.findings)
+    pass = product.pass
     // The morning reading: the day before, once for each Paris day.
     const yesterday = parisDay(now, -1)
     if (cost !== yesterday) {
@@ -315,7 +320,7 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
     const each = findings.map(finding => `${finding.key} told at ${new Date(memory.told[finding.told ?? finding.key] ?? now).toISOString()}`)
     await logLine($, 'auditor-wake', `${findings.length} findings, none due${each.length === 0 ? '' : `: ${each.join(', ')}`}`)
   }
-  await writeAtomic($, path, `${JSON.stringify({ told, seen, none, cost })}\n`)
+  await writeAtomic($, path, `${JSON.stringify({ told, seen, none, cost, pass })}\n`)
   return WATCH_TICK_MS
 }
 

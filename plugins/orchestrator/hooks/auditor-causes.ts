@@ -5,7 +5,8 @@
 // per call or the share of calls over BIG_CONTEXT of the day before above the 7 days' level. Each is
 // said once by its key, then again at each REMIND_MS while it stands, but a merged fix, a rest and a
 // cost drift, said once, and a defect, said again only once it was gone for REMIND_MS and came back. Every wake
-// ends with the state of each session of the audited orchestration.
+// ends with the state of each session of the audited orchestration. The auditor's own product pass is
+// reminded in that same wake, at each merge and at least every PASS_MS (productPass).
 import { BIG_CONTEXT } from '../core/usage-cost.ts'
 import { atWord, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, prKey, type LedgerLine, type PrStates, type ReadyRow } from '../core/pr-ledger.ts'
 import { instantOf, orchestrationOf, waitDeadline } from './stop-gate.ts'
@@ -108,6 +109,34 @@ export function defectFindings(defects: readonly ReadyRow[], seen: Readonly<Reco
 // (dispatch-record.ts), the owner left out.
 const MERGED = [/([A-Za-z0-9._-]+#\d+) merged\b/g, /\bmerged (?:[A-Za-z0-9._-]+\/)?([A-Za-z0-9._-]+#\d+)/g]
 
+const mergesOf = (row: Record<string, unknown>): string[] => {
+  const words = [row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n')
+  return MERGED.flatMap(said => [...words.matchAll(said)].flatMap(match => match[1] ?? []))
+}
+
+/** The longest the auditor goes without being reminded of its product pass. */
+export const PASS_MS = 4 * 60 * 60_000
+
+/** The last reminder of the product pass: its instant, and the merges the records held by then. */
+export type Pass = { at: number; merged: string[] }
+
+/*
+ * Due at a merge `last` does not hold, or PASS_MS after it. An auditor with no `last` yet, a successor
+ * too, is reminded at once when the records hold a merge, else PASS_MS from now.
+ */
+export function productPass(texts: readonly string[], last: Pass | undefined, now: number): { findings: Finding[]; pass: Pass } {
+  const before = last ?? { at: now, merged: [] }
+  const merged = rowsOf(texts).flatMap(mergesOf)
+  if (now - before.at < PASS_MS && merged.every(one => before.merged.includes(one))) return { findings: [], pass: before }
+  return {
+    findings: [{
+      key: `pass:${now}`,
+      text: `product pass due (at each merge, and every ${PASS_MS / 3_600_000} h): before any pull request, open its screens, desktop and phone, on real data; with no screen, use the product for real`,
+    }],
+    pass: { at: now, merged: [...new Set([...before.merged, ...merged])] },
+  }
+}
+
 /*
  * The merged fixes that lack, for one of `machines`, the dated line `proof <machine> <YYYY-MM-DD…>`
  * in the row's note or closing words: a due open row, or one closed less than PROOF_ROWS_MS ago. Which
@@ -119,7 +148,7 @@ export function proofFindings(texts: readonly string[], machines: readonly strin
     const closed = row['state'] === 'closed' && now - Date.parse(String(row['closed'])) < PROOF_ROWS_MS
     if (!isDefectClass(row['class']) || !(closed || isDue(row, now))) return []
     const words = [row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n')
-    const merged = [...new Set(MERGED.flatMap(said => [...words.matchAll(said)].map(match => match[1])))].sort()
+    const merged = [...new Set(mergesOf(row))].sort()
     const proved = [...words.matchAll(/\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi)].map(match => match[1]?.toLowerCase())
     const missing = machines.filter(machine => !proved.includes(machine.toLowerCase()))
     if (merged.length === 0 || missing.length === 0) return []
@@ -230,8 +259,8 @@ export function wakeText(audited: string, findings: readonly Finding[], sessions
     ...(sessions === null ? ['Its sessions: not read.'] : ['Its sessions on this machine now:', ...sessions.map(session => stateLine(session, now))])].join('\n')
 }
 
-/** What was told and first seen, each an instant by key; `none`, the findings last said as none due; `cost`, the last Paris day whose spend was read. */
-export type Memory = { told: Record<string, number>; seen: Record<string, number>; none?: string; cost?: string }
+/** What was told and first seen, each an instant by key; `none`, the findings last said as none due; `cost`, the last Paris day whose spend was read; `pass`, the last product pass reminded. */
+export type Memory = { told: Record<string, number>; seen: Record<string, number>; none?: string; cost?: string; pass?: Pass }
 
 export function parseMemory(text: string): Memory {
   let read: Record<string, unknown> | undefined
@@ -242,5 +271,7 @@ export function parseMemory(text: string): Memory {
     .flatMap(([key, at]): [string, number][] => (typeof at === 'number' ? [[key, at]] : [])))
   const none = read?.['none']
   const cost = read?.['cost']
-  return { told: instants(read?.['told']), seen: instants(read?.['seen']), ...(typeof none === 'string' ? { none } : {}), ...(typeof cost === 'string' ? { cost } : {}) }
+  const { at, merged } = fieldsOf(read?.['pass']) ?? {}
+  const pass = typeof at === 'number' && Array.isArray(merged) ? { at, merged: merged.filter(one => typeof one === 'string') } : undefined
+  return { told: instants(read?.['told']), seen: instants(read?.['seen']), ...(typeof none === 'string' ? { none } : {}), ...(typeof cost === 'string' ? { cost } : {}), ...(pass ? { pass } : {}) }
 }
