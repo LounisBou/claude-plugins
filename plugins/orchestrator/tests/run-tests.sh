@@ -8278,11 +8278,19 @@ check "a succession's close refused on a prompt names the predecessor's tab and 
 # GATE_OWN_WAIT: the probe draws one screen for every tab, so this session's own box is not read.
 res=$(GATE_DISCARD='ferme, 22 déc 15:00' GATE_OWN_WAIT=1 GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PTYPED")
 saved=$(printf '%s\n' "$res" | sed -n 's/^.*it is saved in \(.*\.txt\)$/\1/p')
-later=$(GATE_DISCARD='ferme, 22 déc 15:00' GATE_OWN_WAIT=1 GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='1@9999@PLATER' \
+# A state directory of its own: his saved text is named to the second, never written over.
+mkdir -p "$ESTATE/later"
+later=$(ESTATE="$ESTATE/later" GATE_DISCARD='ferme, 22 déc 15:00' GATE_OWN_WAIT=1 GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='1@9999@PLATER' \
   PLATER="${PTYPED/sur deux lignes/sur trois lignes}" unsent_takeover "$PTYPED")
 check "--discard-typed closes a succession's predecessor past his text, saved first, his schedule kept, later text waited for" \
   "1|1|1|killed=@1|1|killed=" \
   "$(grep -c 'sur deux lignes' "$saved")|$(printf '%s\n' "$res" | grep -c '^close: no answer 6[01]s after « succession engagée »$')|$(printf '%s\n' "$res" | grep -c '^closed 1 session on /dev/ttys966$')|$(printf '%s\n' "$res" | tail -1)|$(printf '%s\n' "$later" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys966 still holds text .*sur trois lignes')|$(printf '%s\n' "$later" | tail -1)"
+mkdir -p "$ESTATE/dictated"
+# A dictation is saved as a placeholder, its words unread: never let through, a later one included.
+res=$(ESTATE="$ESTATE/dictated" GATE_DISCARD='ferme' GATE_OWN_WAIT=1 GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='1@50@PEMPTY' \
+  PEMPTY="$PEMPTY" unsent_takeover "$PDICTATE")
+check "a dictation after his order keeps a succession's predecessor: its words are in no saved text" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys966 still holds text .*His text: «(a dictation in progress')|$(printf '%s\n' "$res" | tail -1)"
 # The cases of the first review of this guard. `closed` runs an auditor's close and answers its
 # output; `kept` counts a refusal of his unanswered message, then what was killed.
 closed() { GATE_CLOSE=1 GATE_SIM=1 unsent_takeover "$PEMPTY"; }

@@ -9325,14 +9325,15 @@ def cmd_close(args):
             banner = badge_banner(args.tty)
         read = watched(lines_of)
         # His order to close past his text: saved, then that text alone is read as none. His
-        # schedule stands, and what he types after it is waited for.
+        # schedule stands, and what he types after it is waited for. A dictation's placeholder is
+        # never read as none: it holds no words of his, so a later dictation would pass as it.
         gone = discard_typed("close", args.tty, read, discarding) if discarding is not None else ""
         if gone:
             whole = read
 
             def read():
                 text = whole()
-                return "" if text == gone else text
+                return "" if text == gone != DICTATING else text
         typed, last_look = await_leave("close", host_tty, read,
                                        live_name_on(host_tty) or stable_title(args.expect), banner)
     elif guarded and discarding is not None and discard_typed(
