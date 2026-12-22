@@ -575,6 +575,14 @@ describe('an open defect row nobody is on', () => {
     assert.deepEqual(unstaffedDefects({ texts: [open, rowText({ blocker: 'row 4 closed' })], lines: [], live: new Set(), now: NOW }).map(r => r.id), [12])
   })
 
+  it('is named on a chain of `row N closed` that comes back on itself: none of those rows ever closes', () => {
+    const wait = (id: number, on: number): string => `${JSON.stringify({ id, state: 'open', class: 'defect', blocker: `row ${on} closed` })}\n`
+    const named = (text: string): number[] => unstaffedDefects({ texts: [text], lines: [], live: new Set(), now: NOW }).map(r => r.id)
+    assert.deepEqual(named(wait(12, 12)), [12], 'on itself')
+    assert.deepEqual(named(wait(1, 2) + wait(2, 1)), [1, 2], 'on each other')
+    assert.deepEqual(named(wait(3, 1) + wait(1, 2) + wait(2, 1)), [3, 1, 2], 'behind such a pair')
+  })
+
   it('is not named on `release installed` while the fix it records is not installed', () => {
     const MERGED_AT = Date.parse('2026-11-14T09:00:00Z')
     const states = prStatesOf([{ repo: 'acme/app', pr: 9, state: 'MERGED' }, { repo: 'acme/app', pr: 8, state: 'OPEN' }, { repo: 'acme/app', pr: 7, state: 'CLOSED' }])

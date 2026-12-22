@@ -658,6 +658,18 @@ function releaseFall(row: Record<string, unknown>, states: PrStates, release: Re
   return release.installedAt >= Math.max(...merged.map(Number)) ? 'fallen' : 'standing'
 }
 
+// Whether the chain of `row N closed` blockers from `row` comes back on a row it passed: none of those ever closes.
+function closesNever(row: Record<string, unknown>, rows: readonly Record<string, unknown>[]): boolean {
+  const passed = new Set<unknown>()
+  for (let at: Record<string, unknown> | undefined = row; at !== undefined && at['state'] === 'open';) {
+    if (passed.has(at['id'])) return true
+    passed.add(at['id'])
+    const on: string | undefined = /^row ([0-9]+) closed$/.exec(String(at['blocker']))?.[1]
+    at = rows.find(one => one['id'] === Number(on))
+  }
+  return false
+}
+
 // Whether what an open row's blocker waits on is read as still to come: a row open, a pull request open, a release not
 // installed. A `measure` or a date is no such wait, and what cannot be read, or can no longer happen, holds nothing.
 function awaits(row: Record<string, unknown>, rows: readonly Record<string, unknown>[], input: RowsRead): boolean {
@@ -665,7 +677,7 @@ function awaits(row: Record<string, unknown>, rows: readonly Record<string, unkn
   if (typeof blocker !== 'string') return false
   const states = input.states ?? new Map<string, string>()
   if (blocker === 'release installed') return releaseFall(row, states, input.release) === 'standing'
-  if (!/^(row|PR) /.test(blocker)) return false
+  if (!/^(row|PR) /.test(blocker) || closesNever(row, rows)) return false
   const prState = (repo: string, pr: number): string | undefined => {
     const state = readRef(prKey(repo, pr), states)
     return state === 'CLOSED' ? undefined : state
