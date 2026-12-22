@@ -15,7 +15,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(2)
 }
 const root = values.root === undefined ? orchestratorRoots(process.env, homedir()).dataRoot : resolve(values.root)
-const server = dashboardServer({ root, web: resolve(join(import.meta.dirname, '..', 'web')), files: filesReader(), now: () => new Date() })
+const server = dashboardServer({ root, web: resolve(join(import.meta.dirname, '..', 'web')), files: filesReader(), now: () => new Date(), home: homedir() })
 server.on('error', error => {
   process.stderr.write(`dashboard: ${error.message}\n`)
   process.exit(1)

@@ -9,6 +9,10 @@ const root = document.getElementById('app')
 let shown = ''
 let turn = 0
 let linked = null
+/** The page as last drawn, before what the reader opened in it. */
+let drawn = ''
+/** The ages a page says move by themselves. */
+const CLOCK_MS = 60_000
 
 const linkState = () => (linked === null ? 'connecting' : linked ? 'live' : 'lost')
 
@@ -53,8 +57,12 @@ async function show() {
   const again = shown === address
   // A page already shown stays when the server stops answering: the link's mark says it.
   if (again && data.error === 'unreachable') return
-  const place = again ? placeOf() : null
   const page = draw({ route, data, linked: linkState() })
+  const text = page.nodes.map(node => node.outerHTML).join('')
+  // The same words: the page the reader holds is left alone.
+  if (again && text === drawn) return
+  drawn = text
+  const place = again ? placeOf() : null
   document.title = `${page.title} · Supervision`
   root.replaceChildren(...page.nodes)
   root.removeAttribute('aria-busy')
@@ -83,4 +91,5 @@ follow(() => void show(), holds => {
   linked = holds
   for (const one of document.querySelectorAll('[data-link]')) one.dataset.link = linkState()
 })
+setInterval(() => void show(), CLOCK_MS)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(() => {})

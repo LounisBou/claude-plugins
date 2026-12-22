@@ -1,6 +1,6 @@
 // The server over HTTP: what it serves, what it refuses, and the change it announces.
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -8,11 +8,10 @@ import { join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { filesReader } from '../server/files.ts'
 import { dashboardServer } from '../server/server.ts'
-import { cardId } from '../server/state.ts'
-import { writeFixture } from './fixture.ts'
+import { homeIn, writeFixture } from './fixture.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'dashboard-'))
-const server = dashboardServer({ root, web: resolve(import.meta.dirname, '..', 'web'), files: filesReader(), now: () => new Date(), pollMs: 20 })
+const server = dashboardServer({ root, web: resolve(import.meta.dirname, '..', 'web'), files: filesReader(), now: () => new Date(), home: homeIn(root), pollMs: 20 })
 let base = ''
 before(async () => {
   writeFixture(root, new Date())
@@ -36,7 +35,7 @@ const raw = (path: string, headers: Record<string, string> = {}): Promise<number
 
 describe('the server', () => {
   it('serves the page at every address of the application, its files under the root', async () => {
-    for (const path of ['/', '/o/x/pr', '/rapports/atelier/report-panier.md']) {
+    for (const path of ['/', '/decisions', '/rapports/atelier/report-panier.md']) {
       const answer = await fetch(base + path, { headers: { accept: 'text/html' } })
       const text = await answer.text()
       assert.equal(answer.status, 200, path)
@@ -45,21 +44,18 @@ describe('the server', () => {
     assert.equal((await fetch(`${base}/manifest.webmanifest`)).headers.get('content-type'), 'application/manifest+json')
     assert.equal((await fetch(`${base}/absent.js`)).status, 404)
   })
-  it('gives the state, and 304 to who holds it already', async () => {
+  it('gives what the tab bar counts, and 304 to who holds it already', async () => {
     const answer = await fetch(`${base}/api/state`)
-    assert.equal(((await answer.json()) as { totals: { rows: number } }).totals.rows, 14)
+    assert.deepEqual(((await answer.json()) as { counts: object }).counts, { questions: 2, decisions: 4 })
     assert.equal((await fetch(`${base}/api/state`, { headers: { 'if-none-match': answer.headers.get('etag') ?? '' } })).status, 304)
   })
-  it('gives one orchestration, the open questions and the reports', async () => {
-    const detail = await (await fetch(`${base}/api/orchestrations/${cardId('Orch: boutique')}`)).json() as { rowList: unknown[] }
-    assert.equal(detail.rowList.length, 9)
-    assert.equal((await (await fetch(`${base}/api/questions`)).json() as unknown[]).length, 2)
-    const reports = await (await fetch(`${base}/api/reports`)).json() as { file: string }[]
-    assert.deepEqual(reports.map(one => one.file), ['report-panier.md', 'report-images.md', 'report-contact.md'])
-    const rows = await (await fetch(`${base}/api/rows`)).json() as { orchestration: string }[]
-    assert.equal(rows.length, 14)
-    assert.equal(rows.filter(row => row.orchestration === cardId('Orch: boutique')).length, 9)
-    assert.equal((await fetch(`${base}/api/orchestrations/none`)).status, 404)
+  it('gives each tab its entries', async () => {
+    const read = async (tab: string): Promise<unknown> => (await fetch(`${base}/api/${tab}`)).json()
+    for (const [tab, count] of [['sessions', 8], ['questions', 2], ['answers', 4], ['reports', 5]] as const) assert.equal((await read(tab) as unknown[]).length, count, tab)
+    const decisions = await read('decisions') as { entries: { kind: string }[]; machines: string[] }
+    assert.deepEqual([decisions.entries.map(one => one.kind).sort(), decisions.machines], [['dialog', 'merge', 'merge', 'trial'], ['atelier-2']])
+    assert.equal((await read('requests') as { requests: unknown[] }).requests.length, 8)
+    assert.equal((await fetch(`${base}/api/rows`)).status, 404)
   })
   it('reads a listed report and nothing else', async () => {
     const report = await (await fetch(`${base}/api/reports/atelier/report-panier.md`)).json() as { title: string; text: string }
@@ -82,7 +78,7 @@ describe('the server', () => {
     assert.ok(reader)
     const decoder = new TextDecoder()
     assert.match(decoder.decode((await reader.read()).value), /^retry/)
-    appendFileSync(join(root, 'briefs/tri/dispatch-record.jsonl'), `${JSON.stringify({ id: 2, label: 'Une ligne de plus', state: 'open', blocker: 'none' })}\n`)
+    writeFileSync(join(root, 'round/q-1.json'), readFileSync(join(root, 'round/q-1.json'), 'utf8').replace('"status":"open"', '"status":"withdrawn"'))
     assert.match(decoder.decode((await reader.read()).value), /^event: change/)
     stop.abort()
   })

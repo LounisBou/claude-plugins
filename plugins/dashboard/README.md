@@ -1,12 +1,13 @@
 # dashboard
 
-The supervision on a phone or a desktop: one card per orchestration, and behind it its open rows, pull
-requests, goals, questions, to-dos and reports, as the orchestrator's files say them. The pages follow
-the files as they change, and install on a phone's home screen.
+The orchestrator's supervision panel, on a phone or a desktop: the same tabs in the same order (Sessions,
+Questions, Réponses, Décisions, Demandes), the same entries and words, and one more, Rapports. An entry
+shows what the panel's card shows; a tap opens its detail. The pages follow the files as they change, and
+install on a phone's home screen.
 
 It reads the orchestrator's data root and writes nothing: the server answers `GET` and `HEAD` alone. It
-is a proof of concept of the look and the navigation; what it does not do yet: answer a question,
-launch a row, read the rows of another machine (its pull requests, questions and to-dos are shown).
+is a proof of concept of the look and the navigation. The panel's buttons (answer, merge, close) are not
+there, and what another machine keeps to itself (its merges, trials and requests) is named as not shown.
 
 Requires node 22.18 or later. No dependency.
 
@@ -21,9 +22,9 @@ the orchestrator's (`ORCHESTRATOR_STATE_DIR`, `data-root.json`).
 
 ## Parts
 
-- `server/state.ts`: the files read into one snapshot, through the parsers the orchestrator uses
-  (`core/`). A row that cannot be read is counted and said on its page, never left out in silence.
-- `server/server.ts`: the pages, the snapshot as JSON, and `/api/events`, which says that something shown changed.
+- `server/state.ts`: the files read into one snapshot, through the parsers the orchestrator uses (`core/`),
+  one module for each part: `sessions.ts`, `waiting.ts` (questions and decisions), `requests.ts`, `records.ts`.
+- `server/server.ts`: the pages, each tab's entries as JSON, and `/api/events`, which says that something shown changed.
 - `web/`: the pages. `lib/` and `app.js` are the engine, the same under every look; `ui.js` and `style.css` are the look.
 - `build.sh <out> <base>`: the pages as a static build for the `preview` plugin (`.claude/preview.json`),
   the server relayed behind them.

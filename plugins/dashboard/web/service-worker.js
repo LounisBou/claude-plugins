@@ -1,6 +1,6 @@
 // Installed, the dashboard opens without the network on what it last read. The network always comes
 // first: a page never shows an older copy while the server answers. The event stream is never kept.
-const CACHE = 'dashboard-1'
+const CACHE = 'dashboard-2'
 
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', event => event.waitUntil(
