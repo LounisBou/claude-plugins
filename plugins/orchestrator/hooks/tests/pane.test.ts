@@ -4698,10 +4698,25 @@ test('a coordinator recalling an open question of the session that asked it rais
   expect(JSON.parse(String(fx.files.get(SESSIONS.replace('/sessions', '/shown/s-one')) ?? '{}')).prose).toBeUndefined()
 })
 
-test('only the last paragraph of an answer asks the operator: a question of an earlier one reports', () => {
+test('the last paragraph of an answer asks the operator, and so does a question of an earlier one that addresses him; any other one above reports', () => {
   expect(proseQuestions('Voulez-vous continuer ? Je lance sinon.')).toEqual(['Voulez-vous continuer ?'])
   expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Il attend.\n\nJe tranche.')).toEqual([])
   expect(proseQuestions('Le build est vert.\n\nVoulez-vous continuer ? On merge ?')).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
+  // Seen on real turn ends of 2026-12-16 and 2026-12-21.
+  expect(proseQuestions('Avez-vous un PICkit ?\n\nJ\'ai dû ajouter NPB2 à la liste pour lui envoyer la commande.')).toEqual(['Avez-vous un PICkit ?'])
+  expect(proseQuestions('Le worker m\'a laissé une question : fallait-il fermer quand même l\'ancienne session ?\n\nJ\'ai prévenu Orch: geo-git-flow du numéro de PR.')).toEqual([])
+  expect(proseQuestions('Tu veux que je relance ?\n\nTu veux que je relance ?')).toEqual(['Tu veux que je relance ?'])
+})
+
+test('what it asks him to tell it, with no « ? », is a need wherever the answer puts it; quoted or reported, it is none', () => {
+  // Seen on real turn ends of 2026-12-16 to 2026-12-21.
+  for (const one of ['Dites-moi si vous avez ce matériel sous la main.', 'Dites-moi lesquelles.', 'Si vous la voyez communiquer quelque part, dites-moi où et à quelle heure.',
+    'Je ne les ai pas relancés : dis-moi si tu veux que je le fasse.', 'À vous de dire si elles entrent avant la coupe vers staging.', 'Tell me which one to keep.', 'Let me know when the device is on its charger.']) {
+    expect(proseNeeds(`${one}\n\nJe surveille la CI.`)).toEqual([one])
+  }
+  for (const none of ['Vous m\'aviez écrit : « dites-moi lesquelles ».', '> dites-moi lesquelles', 'Le worker demande `dis-moi laquelle`.', 'Je vous redis moins de détails.', 'Tell me nothing would be odd.']) {
+    expect(proseNeeds(none)).toEqual([])
+  }
 })
 
 test('a worker\'s prose question never reaches the operator\'s pane', async () => {
