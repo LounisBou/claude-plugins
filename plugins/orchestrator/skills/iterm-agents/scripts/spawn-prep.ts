@@ -175,9 +175,9 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   if (auditor) {
     noneOf([['--successor', successor], ['--right-of', !!rightOf], ['--left-of', !!leftOf], ['--title-free', titleFree],
       ['--tier', !!tier], ['--no-remote-control', noRemote]],
-    flag => `spawn: refused: ${flag} is not an auditor's: an auditor lands immediately left of the orchestrator it audits (its caller, or the one --of names), reads "Audit: <subject>", runs on the pair given with --model and --effort, else on its caller's, and comes up under remote control`)
+    flag => `spawn: refused: ${flag} is not an auditor's: an auditor lands immediately left of the orchestrator it audits (its caller, or the one --of names), reads "Audit: <subject>", runs on the pair given with --model and --effort, else on the newest Fable at high effort, and comes up under remote control`)
     if (of && of !== 'self' && !of.startsWith('/dev/')) refuse(`spawn: refused: --of names the audited orchestrator's tty (/dev/ttysNNN) or self, got '${of}'`)
-    if (!!model !== !!effort) refuse("spawn: refused: an auditor takes --model and --effort together, or neither (the caller's pair): half a pair is a guess at the other half")
+    if (!!model !== !!effort) refuse("spawn: refused: an auditor takes --model and --effort together, or neither (the newest Fable at high effort): half a pair is a guess at the other half")
     if (resume && model) refuse("spawn: refused: an auditor resumed at its orchestrator's wake runs on its session's own model and effort: drop --model and --effort")
     if (!title) refuse('spawn: refused: --auditor needs --title "Audit: <subject>"')
     // A resumed auditor keeps the name it had, the qualified form (« Audit neutre : <subject> ») too.

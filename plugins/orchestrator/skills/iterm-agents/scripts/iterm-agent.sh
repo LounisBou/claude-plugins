@@ -13,9 +13,9 @@
 #                        [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
 #     --successor and --coordinator-successor owe no --dir: they take the directory the caller's session was launched in.
 #     Every launch carries its model and its effort: an agent's are its orchestrator's (a tier,
-#     whose effort is the map's, else the plugin's shipped one, else for deep the caller's own;
+#     whose effort is the map's, else the plugin's shipped one;
 #     or --model with --effort), and an agent given neither --tier nor --model is refused. A
-#     succession of any role (--successor, --auditor, --coordinator-successor, an inheriting
+#     succession of any role (--successor, --coordinator-successor, an inheriting
 #     spawn, a rotation given no pair) runs on its predecessor's live pair, read on its
 #     transcript; --tier, --model and --effort are refused beside --successor.
 #     An agent given no placement flag is placed as --right-of self: after the caller's last
@@ -44,7 +44,7 @@
 #     events; a launch by --model, or on the caller's own pair, exports none.
 #   iterm-agent.sh spawn --dir <path> --auditor [--of <tty> | --of self] --title "Audit: <subject>" [--model <id> --effort <level>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
 #     an auditor: immediately left of the orchestrator it audits (the caller, else the one --of
-#     names; a coordinator names it), its model and effort (the pair given, else the caller's),
+#     names; a coordinator names it), its model and effort (the pair given, else the newest Fable at high effort),
 #     remote control on, no chain; `move` places an auditor its own launcher made without --force
 #   iterm-agent.sh spawn [--dir <path>] --coordinator-successor --title "Coord: <subject>" [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
 #     the coordinator's own successor: first place of the caller's window, its model and effort,
