@@ -782,22 +782,29 @@ export function ownersOf(open: OpenState, fall: (blocker: string) => Fall = () =
   return open.rows.map(row => {
     // The row leads with its subject, its id after it; a row whose label has no words leads with its id.
     const subject = subjectOf(row.label ?? '')
-    const lead = subject === '' ? row.id : `${subject} (${row.id}):`
-    // A deferred row waits for its revisit date, its `until` blocker; once it has come the row goes back to the operator.
-    if ((row.ruling ?? '') !== '') return `${lead} ${row.blocker !== undefined && untilOf(row.blocker) !== undefined && fall(row.blocker) === 'fallen' ? 'DEFERRED DUE, ask the operator: relaunch or drop' : 'ruling'}`
-    const seats: readonly LiveAgent[] = open.seats ?? open.agents.map(name => ({ name, tty: null }))
-    const live = seats.filter(seat => isAgent(row.agent, seat.name)).map(seat => seat.name)
-    if (live.length > 0) return `${lead} ${live.map(bareName).join(', ')}`
-    // A blocker still standing says why nobody is on the row; once it fell, an open pull request the row holds is its owner.
-    const fell = row.blocker === undefined ? undefined : fall(row.blocker)
-    if (fell === 'standing') return `${lead} blocked: ${cut(flat(row.blocker ?? ''), ROW_OWNER_MAX)}${row.why === undefined ? '' : ` — ${cut(row.why, ROW_OWNER_MAX)}`}`
-    if ((row.linked ?? []).length > 0) return `${lead} ${(row.linked ?? []).join(', ')}`
-    // Dispatched, and its agent gone from the deck: its pull request or branch is read before anyone is sent again.
-    if (row.agent !== undefined) return `${lead} DISPATCHED, NO LIVE WORKER`
-    if (row.blocker === undefined) return `${lead} NO OWNER`
-    return `${lead} ${fell === 'fallen' ? 'READY NOT STARTED' : `blocker unread: ${row.blocker}`}`
+    return `${subject === '' ? row.id : `${subject} (${row.id}):`} ${ownerOf(open, row, fall)}`
   })
 }
+
+/** Who works one open row, as `ownersOf` says it after the row's subject. */
+export function ownerOf(open: OpenState, row: OpenRow, fall: (blocker: string) => Fall = () => 'unread'): string {
+  // A deferred row waits for its revisit date, its `until` blocker; once it has come the row goes back to the operator.
+  if ((row.ruling ?? '') !== '') return row.blocker !== undefined && untilOf(row.blocker) !== undefined && fall(row.blocker) === 'fallen' ? 'DEFERRED DUE, ask the operator: relaunch or drop' : 'ruling'
+  const seats: readonly LiveAgent[] = open.seats ?? open.agents.map(name => ({ name, tty: null }))
+  const live = seats.filter(seat => isAgent(row.agent, seat.name)).map(seat => seat.name)
+  if (live.length > 0) return live.map(bareName).join(', ')
+  // A blocker still standing says why nobody is on the row; once it fell, an open pull request the row holds is its owner.
+  const fell = row.blocker === undefined ? undefined : fall(row.blocker)
+  if (fell === 'standing') return `blocked: ${cut(flat(row.blocker ?? ''), ROW_OWNER_MAX)}${row.why === undefined ? '' : ` — ${cut(row.why, ROW_OWNER_MAX)}`}`
+  if ((row.linked ?? []).length > 0) return (row.linked ?? []).join(', ')
+  // Dispatched, and its agent gone from the deck: its pull request or branch is read before anyone is sent again.
+  if (row.agent !== undefined) return 'DISPATCHED, NO LIVE WORKER'
+  if (row.blocker === undefined) return 'NO OWNER'
+  return fell === 'fallen' ? 'READY NOT STARTED' : `blocker unread: ${row.blocker}`
+}
+
+/** Whether a row, by its owner, holds no work now: its blocker stands, or his ruling deferred it. */
+export const waits = (owner: string): boolean => owner === 'ruling' || owner.startsWith('blocked: ')
 
 /** The open to-do items of the orchestration that point to a row the record closed or does not hold. */
 export function todoStray(todoText: string, rows: readonly Row[]): string[] {
@@ -1167,7 +1174,11 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
   let installed: string | undefined
   const installedLine = (): string => (installed ??= notInstalled(parsed.worktree, env, now))
   const facts: Artifacts = { rows: all, prState, installed: installedLine, now: now.getTime() }
-  const owners = ownersOf(open, blocker => fallOf(blocker, facts))
+  const fall = (blocker: string): Fall => fallOf(blocker, facts)
+  // A row that waits holds no work for the successor: counted, not listed (seen 2026-12-22: 127 of 163 open rows, 64,600 characters of a takeover).
+  const due: OpenState = { ...open, rows: open.rows.filter(row => !waits(ownerOf(open, row, fall))) }
+  const waiting = open.rows.length - due.rows.length
+  const owners = ownersOf(due, fall)
   const stray = todoStray(readText(todoPath(stateRoot(env), name)) ?? '', all)
   const project = projectOf(parsed.worktree, parsed.record)
   const close = closeVerb(parsed.tty, deps.paneWindow ?? tmuxWindow)
@@ -1189,7 +1200,7 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
     TURN_END: moves ? 'END THE TURN.' : STAY_TURN,
     DISPATCH_WHEN: moves ? 'Your next turn dispatches' : 'Dispatch',
     TURN_RESULT: moves ? 'the turn ended' : 'the open rows dispatched, or the wait declared',
-    LIVE_ROWS: list(rowLines(open.rows)),
+    LIVE_ROWS: `${list(rowLines(due.rows))}${waiting === 0 ? '' : `; ${waiting} more wait on a blocker that stands or on his ruling, not listed: \`${join(here, 'dispatch-record.sh')} summary ${parsed.record} --open\``}`,
     LIVE_OWNERS: list(owners),
     LIVE_PULL_REQUESTS: list(open.prs),
     LIVE_AGENTS: list((open.seats ?? []).map(agentLine)),
@@ -1213,7 +1224,7 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
   }
   const poc = (deps.poc ?? (() => takeoverLines(env, machine)))()
   io.out(poc.length === 0 ? (text.endsWith('\n') ? text : `${text}\n`) : `${text.replace(/\n*$/, '')}\n\n## PoC\n\n${poc.join('\n')}\n`)
-  io.err(`takeover: chars=${text.length} rows=${open.rows.length} ready=${owners.filter(o => o.endsWith(' READY NOT STARTED')).length} prs=${open.prs.length} agents=${open.agents.length}${open.disagree === undefined ? '' : ` agents_disagree=${open.disagree}`} questions=${open.questions.length} todo_stray=${stray.length} pruned=round:${round}\n`)
+  io.err(`takeover: chars=${text.length} rows=${open.rows.length} waiting=${waiting} ready=${owners.filter(o => o.endsWith(' READY NOT STARTED')).length} prs=${open.prs.length} agents=${open.agents.length}${open.disagree === undefined ? '' : ` agents_disagree=${open.disagree}`} questions=${open.questions.length} todo_stray=${stray.length} pruned=round:${round}\n`)
   return 0
 }
 
