@@ -2,13 +2,13 @@
 // The « Demandes » tab of /supervision, the last of the bar: each of his requests and where it stands (requests.ts),
 // the open ones first, the last said first, one cut line each, unfolded by its button into his whole words and the facts
 // of its state. Every hour shown is Paris time. An open one is closed from there by his press alone (act): « Ça marche » or
-// « Abandonner », each request's list written by todo.ts, the proof on its rows by the dispatch record. Nothing is read while
+// « Abandonner », each request's list written by todo.ts. Nothing is read while
 // the tab is not drawn: its clock starts with its first draw and stops with its close. Drawn in a window the module keeps
 // itself (window.ts), from its top.
-import { CHILD_CWD, dataDir, logLine } from './module-io.ts'
+import { dataDir, logLine } from './module-io.ts'
 import { prFilePath } from '../core/pr-file.ts'
 import { readRequests, shortRef, type Request, type Requests, type RequestRow, type State } from './requests.ts'
-import { machineOf, TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { TRACK_COLUMNS, wrapWords } from './supervision.ts'
 import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
 import { closeByHim } from './todo.ts'
 import { DROPPED, TODO_CONTRACT } from './todo-format.ts'
@@ -20,13 +20,12 @@ const POLL_MS = 2000
 const REDRAW_MS = 60 * 1000
 // How long a first press waits for the second.
 export const CONFIRM_MS = 10 * 1000
-const PROOF_BOUND_MS = 20 * 1000
 
 const COLOUR: Readonly<Record<State, object>> = {
-  'reçue': { color: 'warning' }, 'en cours': { color: 'suggestion' }, 'à confirmer': { color: 'warning', bold: true }, 'preuve attendue': { color: 'autoAccept' },
-  'à clore': { color: 'success' }, illisible: { color: 'error' }, 'prouvée': { color: 'success' }, 'terminée': { dimColor: true }, 'abandonnée': { dimColor: true },
+  'reçue': { color: 'warning' }, 'en cours': { color: 'suggestion' }, 'à confirmer': { color: 'warning', bold: true },
+  'à clore': { color: 'success' }, illisible: { color: 'error' }, 'terminée': { dimColor: true }, 'abandonnée': { dimColor: true },
 }
-const STATE_WIDTH = 'preuve attendue'.length
+const STATE_WIDTH = 'à confirmer'.length
 const PR_WORDS: Readonly<Record<string, string>> = { MERGED: 'fusionnée', OPEN: 'ouverte', CLOSED: 'fermée sans fusion' }
 
 // A card's cells beside its text: its indent, its border and its padding.
@@ -53,44 +52,16 @@ function paris(instant: number): { date: string; day: string; time: string } | n
   return { date: `${part['year']}-${part['month']}-${part['day']}`, day: `${part['day']}/${part['month']}`, time: `${part['hour']}:${part['minute']}` }
 }
 
-// A proof's date may carry no hour (`2026-07-02`): its day alone is said.
-function provedAt(at: string): string {
-  const read = at.includes('T') ? paris(Date.parse(at)) : null
-  return read ? `${read.day} ${read.time}` : `${at.slice(8, 10)}/${at.slice(5, 7)}`
-}
-
 const rowLine = (row: RequestRow): string => [
   `ligne ${row.id} (${row.isClosed ? 'close' : 'ouverte'})`,
   ...row.prs.map(pr => `${shortRef(pr.ref)} ${pr.state === null ? 'état non lu' : PR_WORDS[pr.state] ?? pr.state}`),
 ].join(' · ')
 
-// His proof on one row for this machine: null once written, else why not. Run as from his own shell, outside any session:
-// the tab is drawn in sessions that do not own the record, and the press is his, not theirs.
-async function prove($: Held, row: RequestRow, machine: string, now: number): Promise<string | null> {
-  const script = `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`
-  const line = `proof ${machine} ${new Date(now).toISOString().slice(0, 19)}Z: son regard, depuis le volet`
-  try {
-    const ran = await $.process.run(['env', '-u', 'CLAUDE_CODE_SESSION_ID', 'bash', script, 'proof', row.record, String(row.id), line], { timeoutMs: PROOF_BOUND_MS, cwd: CHILD_CWD })
-    return ran.exitCode === 0 ? null : String(ran.stderr ?? '').trim().split('\n').at(-1) || `dispatch-record.sh exited ${ran.exitCode}`
-  } catch (err) {
-    return messageOf(err)
-  }
-}
-
-// One request closed by his press. A proof that could not be written is said in the outcome, and never holds the close.
+// One request closed by his press.
 // Every open copy is closed, or the one left would be drawn open again; only work in progress he drops wakes its holder.
 async function act($: Held, request: Request, action: Action, now: number): Promise<void> {
-  const unproved: string[] = []
-  if (action === 'works') {
-    const machine = await machineOf($)
-    for (const row of request.rows.filter(one => one.isDelivered)) {
-      const why = await prove($, row, machine, now)
-      if (why !== null) unproved.push(`ligne ${row.id} (${why})`)
-    }
-  }
   const at = paris(now)
-  const seen = `${action === 'works' ? 'son regard' : `${DROPPED}son choix`}, depuis le volet, ${at?.day} ${at?.time}`
-  const verdict = `${seen}${unproved.length === 0 ? '' : ` ; preuve non écrite : ${unproved.join(', ')}`}`
+  const verdict = `${action === 'works' ? 'son regard' : `${DROPPED}son choix`}, depuis le volet, ${at?.day} ${at?.time}`
   const failed: string[] = []
   for (const copy of request.copies) {
     const wakes = action === 'drop' && request.state === 'en cours' && `${copy.holder}#${copy.id}` === request.key
@@ -150,7 +121,6 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], found: Requests,
     const facts = [
       `dite le ${when ? `${when.day} à ${when.time}` : '?'} · ${request.holder}`,
       ...request.rows.map(rowLine),
-      ...request.rows.flatMap(row => row.proofs.map(proof => `ligne ${row.id} : preuve ${proof.machine} ${provedAt(proof.at)}`)),
       ...(request.isClosed && request.outcome !== '' ? [`${request.state === 'abandonnée' ? 'Raison' : 'Résultat'} : ${request.outcome}`] : []),
       ...(request.cause === null ? [] : [`Illisible : ${request.cause}`]),
     ]

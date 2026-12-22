@@ -290,7 +290,7 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
     .filter(u => u.waits !== undefined || u.conflict === true || !delivered.has(states.get(prKey(u.repo, u.pr))?.sha ?? ''))
   const toMerge = autoMerge.size === 0 ? [] : unattended({ open, lines: kept, live, now }).filter(u => u.waits?.why === 'ready' && autoMerge.has(u.repo.toLowerCase()))
   const texts = own.map(record => record.text)
-  // The pull requests' states the machine's file reads, for a row whose fix merged and whose date waits on its proof.
+  // The pull requests' states the machine's file reads, for a row whose fix merged.
   const filePrs = (file ?? await readPrFile($))?.prs ?? []
   const prStates = prStatesOf(filePrs)
   const release = await releaseRead($, filePrs)

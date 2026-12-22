@@ -293,21 +293,14 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
   assert.equal(await cli(['agent', r, '2', 'Agent: a']), '1||ERROR: agent: row 2 is not open\n')
 })
 
-test('proof: a row, closed or open, takes a dated line per machine', async () => {
+// 2026-12-22, his ruling: no proof in real use is written; a row whose defect is seen again is opened again.
+test('proof is no command of the record any more', async () => {
   await withGoals()
   const r = rec()
   await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'one'])
-  await cli(['note', r, '1', 'acme/app#12 merged'])
-  await cli(['close', r, '1', '--verdict', 'done'])
-  assert.equal(await cli(['proof', r, '1', 'proof mac 2026-11-08T10:00Z: the watch said green']), '0||')
-  assert.equal(await cli(['proof', r, '1', 'proof server 2026-11-08: not concerned —\n  no auditor there']), '0||')
-  assert.equal(rows()[0]?.['note'], 'acme/app#12 merged | proof mac 2026-11-08T10:00Z: the watch said green | proof server 2026-11-08: not concerned — no auditor there')
-  // An open row with no note takes it too; what is no dated proof line is refused, and so is a claim of no occurrence with no detector.
-  await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'two'])
-  assert.equal(await cli(['proof', r, '2', 'proof mac 2026-11-08: seen']), '0||')
-  assert.equal(rows()[1]?.['note'], 'proof mac 2026-11-08: seen')
-  for (const bad of [['proof mac: seen'], ['proof mac 2026-11-08:'], ['seen on mac'], []]) assert.match(await cli(['proof', r, '2', ...bad]), /^1\|\|ERROR: proof: give one argument/)
-  assert.match(await cli(['proof', r, '2', 'proof mac 2026-11-08: 0 occurrence']), /claim no occurrence/)
+  const said = await cli(['proof', r, '1', 'proof mac 2026-11-08T10:00Z: the watch said green'])
+  assert.match(said, /^1\|\|ERROR: unknown subcommand: proof /)
+  assert.equal(Object.hasOwn(rows()[0] ?? {}, 'note'), false)
 })
 
 test('blocker: the moment (until, an existing ISO UTC time) and the measure (free words) are accepted by open and blocker, the rest refused', async () => {
