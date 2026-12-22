@@ -25,6 +25,7 @@ import { tripGate, parseMeasure, measureFilePath, newerInstalled, generationLive
 import { takeDrift } from './gauge.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import { readAsked } from './question.ts'
+import { askedSince, keepRefusal, recallRefusal } from './refused-writes.ts'
 import { proseQuestionsOf } from './prose.ts'
 import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
@@ -36,7 +37,7 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, refusedKey, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -328,23 +329,6 @@ async function stillWaits($: Held, wait: DeclaredWait | null, sessionId: string)
   return open.size === asked.length && asked.every(id => open.has(id)) && readyRefusal(await boundedReading($, sessionId)) === null
 }
 
-// A launch the launcher refused in a session's Bash call, with its instant and its --dir, kept in the session's store file
-// until the turn end that tells it to ask: a reload of the module between the two forgets nothing. `null` clears it.
-type Refusal = { line: string; at: number; dir: string | null }
-async function keepRefusal($: Held, sessionId: string, refusal: Refusal | null): Promise<void> {
-  await writeAtomic($, `${await storeOf($)}/${refusedKey(sessionId)}`, refusal === null ? '' : `${JSON.stringify(refusal)}\n`)
-}
-async function recallRefusal($: Held, sessionId: string): Promise<Refusal | null> {
-  try {
-    const kept = fieldsOf(JSON.parse(String(await $.fs.read(`${await storeOf($)}/${refusedKey(sessionId)}`))))
-    return typeof kept?.['line'] === 'string' && typeof kept['at'] === 'number'
-      ? { line: kept['line'], at: kept['at'], dir: typeof kept['dir'] === 'string' ? kept['dir'] : null }
-      : null
-  } catch {
-    return null
-  }
-}
-
 // The standing wait taken for this turn's own, said in the log: no call declares it.
 async function keepWait($: Held, declarations: Declarations): Promise<void> {
   const wait = declarations.standing()
@@ -574,8 +558,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       } catch (err) {
         await logLine($, 'guards', `the refused launch could not be kept: ${messageOf(err)}`)
       }
-    } else if (!e.agentId && /\bspawn\b/.test(command) && out && !answered(out).isError && !answered(out).deny) {
-      // The same spawn, run again and gone through (with --trust, say): the refusal it answers no longer holds the turn end.
+    } else if (!e.agentId && /\b(?:spawn|rotate)\b/.test(command) && out && !answered(out).isError && !answered(out).deny) {
+      // The same launch gone through (the spawn again with --trust, say, or the fresh worker on its checkout): its refusal holds nothing more.
       try {
         const dir = launchDir(command)
         // A succession names no --dir: its own retry clears the refusal it met.
@@ -664,9 +648,10 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       if (!role || role === 'worker') return next(e)
       // A launch the launcher refused, not put to the operator since, holds an orchestrator's or a coordinator's turn end once.
       const refusal = role === 'orchestrator' || role === 'coordinator' ? await quietly($, () => recallRefusal($, sessionId), until, null) : null
-      if (refusal !== null && !refired) {
-        await quietly($, () => keepRefusal($, sessionId, null), until, undefined)
-        const told = (await quietly($, () => readAsked($), until, [])).some(entry => entry.sender.session === sessionId && Date.parse(entry.at) >= refusal.at)
+      if (refusal !== null && !refusal.held && !refired) {
+        const told = await quietly($, () => askedSince($, sessionId, refusal.at), until, false)
+        // Not asked: kept, held once, for the writes' guard to refuse on.
+        await quietly($, () => keepRefusal($, sessionId, told ? null : { ...refusal, held: true }), until, undefined)
         if (!told) {
           refused = sessionId
           const below = await next(e)

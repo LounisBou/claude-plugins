@@ -15,6 +15,7 @@ import { register as registerRedTests } from './red-tests.ts'
 import { register as registerDelivered } from './delivered.ts'
 import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
+import { register as registerRefusedWrites } from './refused-writes.ts'
 import { register as registerSuccessionQuiet } from './succession-quiet.ts'
 import { endIfBackground, warnOfTwin, register as registerBackground } from './background.ts'
 import { register as registerWait } from './wait.ts'
@@ -63,6 +64,8 @@ export function register(on: On<Mod>): void {
   // Before the guards and the supervision: the turn's end reads the declared wait it hands on.
   registerWait(on)
   registerGuards(on)
+  // Behind the guards: their Bash hook keeps and clears the refusal these writes are refused on.
+  registerRefusedWrites(on)
   // Behind the guards: their hook on a successor's spawn reads this refusal.
   registerSuccessionQuiet(on)
   registerBackground(on)
