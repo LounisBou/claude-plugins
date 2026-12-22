@@ -107,6 +107,34 @@ def check(browser, base, root, width, height, shots):
     page.goto(base + "/nulle-part")
     expect(page.locator("h2", has_text="Introuvable")).to_be_visible()
     assert errors == [], errors
+
+    # These pages' worker rules their own server's address, for the page to open without the network.
+    assert page.evaluate("navigator.serviceWorker.ready.then(one => one.active.scriptURL)") == base + "/service-worker.js"
+    context.close()
+    context = browser.new_context(viewport={"width": width, "height": height}, locale="fr-FR", service_workers="block")
+    page = context.new_page()
+    page.set_default_timeout(8000)
+
+    # A read that fails, answers late or answers what the page cannot draw is said, never left as a loading page.
+    for name, answer, said in (("failed", {"status": 502, "body": ""}, "/api/sessions: 502"), ("odd", {"json": [{}]}, "undefined")):
+        page.route("**/api/sessions", lambda route, _, answer=answer: route.fulfill(**answer))
+        page.goto(base + "/")
+        expect(page.locator("main .note")).to_contain_text(said)
+        settled(name)
+        page.unroute("**/api/sessions")
+    held = []
+    page.route("**/api/sessions", lambda route: held.append(route))
+    page.clock.install()
+    page.goto(base + "/")
+    expect(page.get_by_text("Lecture de la supervision…")).to_be_visible()
+    page.clock.run_for(20_000)
+    expect(page.locator("main .note")).to_contain_text("/api/sessions")
+    held.pop().abort()
+
+    # Where the pages' own files never come, the document itself says so.
+    page.route("**/app.js", lambda route: route.abort())
+    page.goto(base + "/")
+    expect(page.locator(".late")).to_be_attached()
     context.close()
 
 
