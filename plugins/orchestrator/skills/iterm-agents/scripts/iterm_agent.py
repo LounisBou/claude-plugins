@@ -2601,6 +2601,9 @@ def no_role(name):
     """Whether the calling session has no role: a name that reads none, or no name at all,
     and not an auditor's launch. The method does not see it, and it launches any session,
     of a role or of none (his word, 2026-12-22)."""
+    if not name and os.environ.get("SSH_CONNECTION"):
+        # A line over ssh on a tty no session holds: its wake is `--no-tab`'s (remote_caller).
+        return False
     return (name != UNREADABLE_NAME and not title_role(name or "")
             and os.environ.get("ORCHESTRATOR_AUDITOR") != "1")
 
