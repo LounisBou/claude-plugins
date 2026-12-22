@@ -65,8 +65,8 @@ test('a row whose date falls wakes its idle orchestrator, the beat armed at the 
   await beats[0]!()
   expect(prompts).toEqual([
     `[module] 1 open row reached its date in ${RECORD}:\n`
-    + '- row 7 « the cost is recorded », until 2000-01-01T00:00:00Z: real use owed\n'
-    + 'Act on each in this turn: put a worker on it, close it, or give it a new blocker with its reason (dispatch-record.sh blocker <record> <id> …).',
+    + '- row 7 — until 2000-01-01T00:00:00Z: real use owed\n'
+    + 'Put a worker on each, close it, or date it again with its reason (dispatch-record.sh blocker).',
   ])
 })
 
@@ -86,22 +86,31 @@ test('each row is told once a date: not before it, again after a new one, its ag
   expect(prompts).toHaveLength(1)
   expect(prompts[0]!.split('\n').slice(0, -1)).toEqual([
     `[module] 2 open rows reached their date in ${RECORD}:`,
-    '- row 1 « first proof », until 2026-12-22T08:00:00Z; agent named: Work: proofs',
-    '- row 2 « second proof », until 2026-12-22T08:00:00Z; deferred by the operator: ask him, relaunch or drop',
+    '- row 1 — until 2026-12-22T08:00:00Z',
+    '- row 2 — until 2026-12-22T08:00:00Z; deferred by the operator: ask him, relaunch or drop',
   ])
   await dueRowsTick(dollar, NOW + 1000)
   expect(prompts).toHaveLength(1)
   // The next date falls: that row alone.
   await dueRowsTick(dollar, Date.parse('2026-12-23T08:00:00Z'))
   expect(prompts).toHaveLength(2)
-  expect(prompts[1]).toContain('- row 3 « tomorrow »')
+  expect(prompts[1]).toContain('- row 3 — ')
   expect(prompts[1]).not.toContain('- row 1 ')
   // A row given a new date is told again when that one falls.
   record([ROW(1, 'ONE: first proof', { blocker: 'until 2026-12-24T08:00:00Z' }), ...rows.slice(1)])
   await dueRowsTick(dollar, Date.parse('2026-12-24T08:00:00Z'))
   expect(prompts).toHaveLength(3)
-  expect(prompts[2]).toContain('- row 1 « first proof », until 2026-12-24T08:00:00Z')
+  expect(prompts[2]).toContain('- row 1 — until 2026-12-24T08:00:00Z')
   expect(prompts[2]).not.toContain('- row 2 ')
+})
+
+test('rows dated alike for one reason are one line of one wake', async () => {
+  const alike = Array.from({ length: 30 }, (_, k) => ROW(k + 1, `P${k}: a proof`, { blocker: AT_EIGHT, why: 'real use owed' }))
+  const { dollar, prompts } = world(alike)
+  await dueRowsTick(dollar, NOW)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]!.split('\n')).toHaveLength(3)
+  expect(prompts[0]).toContain(`- rows ${alike.map(row => row.id).join(', ')} — until 2026-12-22T08:00:00Z: real use owed`)
 })
 
 test('a busy orchestrator is told at its first reading at rest, and a line the host drops is told again', async () => {
@@ -117,6 +126,13 @@ test('a busy orchestrator is told at its first reading at rest, and a line the h
   expect(prompts).toHaveLength(2)
   await dueRowsTick(dollar, NOW)
   expect(prompts).toHaveLength(2)
+})
+
+test('a store that cannot be written sends no wake, never one at every reading', async () => {
+  const { dollar, prompts } = world([ROW(1, 'ONE: first proof', { blocker: AT_EIGHT })])
+  Object.assign(dollar.fs, { write: async () => { throw new Error('EROFS') } })
+  await expect(dueRowsTick(dollar, NOW)).rejects.toThrow('EROFS')
+  expect(prompts).toEqual([])
 })
 
 test('no row is told to a session that runs no orchestration, nor one of another orchestration\'s record', async () => {
