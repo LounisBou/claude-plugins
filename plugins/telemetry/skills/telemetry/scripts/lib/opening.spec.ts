@@ -23,6 +23,8 @@ test('a turn is opened by who sent its first message, a module\'s named by its c
   assert.equal(cause('[module] Work: x busy 2h05 in one turn — read its tree'), 'worker-busy')
   assert.equal(cause('[module] Review: x (/dev/ttys004, session ab-cd) closed'), 'worker-closing')
   assert.equal(cause('[module] row 12 (acme-app) is closed: its worker Work: x'), 'row-closed')
+  assert.equal(cause('[orchestrator module] Your context was compacted in place at the context gate. Read your state again'), 'relief')
+  assert.equal(cause('[orchestrator module] Your operator asks you, by /question (q-1):'), 'question')
   assert.equal(cause('[module] something new'), 'other')
 })
 
