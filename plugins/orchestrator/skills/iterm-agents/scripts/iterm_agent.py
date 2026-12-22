@@ -8096,6 +8096,10 @@ PROMPT_MORE = re.compile("^\u2500+ ([\u2191\u2193] [0-9]+ more)(?: |$)")
 # at once. It draws neither for a peer's message, a plugin's prompt or a task's notification.
 STASH_SHOWN = re.compile("(?:^\\s*|\u00b7 )draft stashed(?:\\s*$| \u00b7 )", re.M)
 QUEUE_SHOWN = re.compile("^\\s*(?:\u23bf\\s+)?(?:Queued \u00b7 \\S.*|(?:ctrl\\+\\S+ )+to send now)\\s*$", re.M)
+# The placeholder of an empty box while a message of his waits, whatever the conversation above
+# shows: his cursor's cell on its first letter is left out.
+QUEUE_HINT = re.compile("^P?ress up to edit queued ")
+QUEUED = "(a message of his waits for the turn's end: its words are not on the screen)"
 STASHED = "(a draft put aside with Ctrl+S: its words are not on the screen)"
 # What the host draws below its box while a dictation (/voice) records or is transcribed: « REC »
 # in tap mode and « Transcribing… » once he stops, not faint; « listening… », « keep holding… »
@@ -8105,7 +8109,7 @@ VOICE_FAINT = re.compile("(?:^|\\s)(?:listening|keep holding|processing|Transcri
 VOICE_SHOWN = re.compile("(?:^\\s*(?:\\S\\s)?|\\s\u25cf\\s)REC(?:\\s|$)|" + VOICE_FAINT.pattern)
 # What tells of his text and is drawn faint, always or on a theme of ANSI colours: kept.
 # So is a busy host's mark there, with its no-break space: without it the line shows no box.
-FAINT_KEPT = (VOICE_FAINT, STASH_SHOWN, QUEUE_SHOWN,
+FAINT_KEPT = (VOICE_FAINT, STASH_SHOWN, QUEUE_SHOWN, QUEUE_HINT,
               re.compile("^(?:[\u2191\u2193] [0-9]+ more|[\u276f!]\u00a0)$"))
 # What a box read empty under a dictation holds, for the refusal that shows him his text.
 DICTATING = "(a dictation in progress: its words are not on the screen yet)"
@@ -8214,17 +8218,23 @@ def plain_cells(line):
 
 def queued_text(above):
     """The messages he sent during a turn that has not taken them, as the lines `above` the box
-    draw them, marks kept, "" when none waits. A message sent just before them, with nothing
-    drawn since, reads as one of them: only its colour tells it."""
+    draw them, marks kept, "" when none is seen. A message sent just before them, with nothing
+    drawn since, reads as one of them: only its colour tells it. A row « ⎿ » is a tool's result
+    once a message is read, unless the rows right above it lead to a mark: he pasted that one."""
     at = next((i for i in range(len(above) - 1, -1, -1) if QUEUE_SHOWN.search(above[i])), 0)
-    queue, first = [], 0
+    queue, first, read, result = [], 0, False, False
     for line in reversed(above[:at]):
-        if line.strip() and not (line.startswith("  ") or re.match("[\u276f!\u203a] ", line)) \
-                or "\u23bf" in line:
+        if not line.strip():
+            if read and result:
+                break
+            continue
+        marked = re.match("[\u276f!\u203a] ", line)
+        if not (marked or line.startswith("  ")):
             break
-        if line.strip():
-            queue.insert(0, line.strip())
-            first = 0 if not line.startswith("  ") else first + 1
+        queue.insert(0, line.strip())
+        first = 0 if marked else first + 1
+        read = read or bool(marked)
+        result = not marked and (result or line.lstrip().startswith("\u23bf"))
     else:
         # Up to the screen's first row: his lines there go on from a mark scrolled out of it.
         first = 0
@@ -8259,7 +8269,9 @@ def typed_input(lines):
         if not text and any(VOICE_SHOWN.search(line) for line in lines[below:]):
             text = DICTATING
         aside = STASHED if start and STASH_SHOWN.search(lines[start - 1]) else ""
-        queued = "" if NOTICE_NAME else queued_text(lines[:start])
+        waits = QUEUE_HINT.match(text)
+        text = "" if waits else text
+        queued = "" if NOTICE_NAME else queued_text(lines[:start]) or (QUEUED if waits else "")
         return "\n".join(part for part in (queued, aside, text) if part)
     return None
 

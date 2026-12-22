@@ -7699,12 +7699,19 @@ check "messages of his that wait for the turn's end are text" \
   "❯ message en file|❯ message en file⏎❯ deuxième message⏎sur deux lignes⏎❯ x+" \
   "$(boxread queued)|$(boxread queued-three | sed -E 's/x{90}.*/x+/')"
 check "one whose first line is scrolled out of a short window is text all the same" "… +7 lines" "$(boxread queued-short-window)"
+check "a queued message quoting a tool's result is whole, its « ⎿ » no end of it" \
+  "❯ regarde cette erreur⏎⎿  Error: boom⏎corrige-la|❯ premier⏎⎿  Error: un⏎❯ second⏎⎿  Error: deux" \
+  "$(boxread queued-quoting-a-result)|$(boxread queued-two-quoting-results)"
+QUEUENOTE="(a message of his waits for the turn's end: its words are not on the screen)"
+check "one scrolled out of sight in fullscreen still holds the box; a host at rest scrolled up does not" \
+  "$QUEUENOTE|$QUEUENOTE|" \
+  "$(boxread queued-scrolled-away-ansi)|$(boxread queued-scrolled-away-narrow)|$(boxread scrolled-idle)"
 check "so is one a plugin's prompt follows, with a draft put aside, both told faint on ANSI colours" \
   "❯ go: think 12⏎❯ message à lui⏎❯ [module] une ligne due⏎sa suite⏎$STASHNOTE" "$(boxread queued-before-plugin-ansi)"
 check "a plugin's prompt or a peer's message that waits is no text of his; a busy host's box on ANSI colours is empty, not absent" \
   "||" "$(boxread plugin-prompt-queued)|$(boxread peer-message-queued)|$(boxread busy-ansi)"
-check "a succession's guard leaves his queued words to the transcript: a « vas-y » there holds nothing" "" \
-  "$(boxread queued 'Orch: x')"
+check "a succession's guard leaves his queued words to the transcript: a « vas-y » there holds nothing" "|" \
+  "$(boxread queued 'Orch: x')|$(boxread queued-scrolled-away-ansi 'Orch: x')"
 # await_unsent on a read that answers in turn, its clock a step per read: nothing typed closes at
 # once; text then sent goes on after it and says so; text kept past the bound, or unread once
 # seen, refuses with nothing closed; a prompt that cannot be read refuses at once.
