@@ -10,6 +10,7 @@
 import { resolve } from 'node:path'
 import { currentSessionName, NAMES_CONTRACT, prefixesOf, roleOf } from '../../../core/names.ts'
 import type { LauncherRequest, OptionValue } from '../../../core/launcher.ts'
+import { costRowOf } from '../../../hooks/review-reading.ts'
 import type { Run } from '../../orchestrator/scripts/lib/process.ts'
 import { EFFORT_LIST, EFFORTS, modelsMapOf, Refused, resolveTierPair } from './tier.ts'
 
@@ -237,7 +238,10 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   o['tier_bound'] = bound === null ? null : [bound.model, bound.effort]
   o['brief_prompt'] = briefPrompt
   o['lint_verdict'] = lintVerdict
-  o['start_brief'] = brief ? resolve(deps.cwd, brief) : ''
+  // A review brief handed in a hand-built prompt is its session's brief all the same: unexported, its cost finds no row.
+  const handed = brief || resume ? undefined : /^Read and execute (\S+?)\.?(?=\s|$)/.exec(prompt)?.[1]
+  const started = brief || (handed !== undefined && costRowOf(deps.read(resolve(deps.cwd, handed)) ?? '') !== undefined ? handed : '')
+  o['start_brief'] = started ? resolve(deps.cwd, started) : ''
   return o
 }
 

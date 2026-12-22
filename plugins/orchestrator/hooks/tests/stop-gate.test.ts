@@ -2172,6 +2172,56 @@ test("a question put to the operator in prose holds an orchestrator's, a coordin
   expect((await endTurn(handlers, dollar, over)).block).toBe(proseQuestionLeft([question]))
 })
 
+// Seen 2026-12-22: « Pour que le banc démarre, il me manque toujours : … » ended an orchestrator's turn over a to-do dated
+// ahead, with no question open; the operator read it as nothing asked of him.
+test('a need stated to the operator with no question of the session open holds its turn end once', async () => {
+  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  const stated = 'Le banc n\'a pas encore eu lieu.\n\nPour que le banc démarre, il me manque toujours :\n- la photo du câblage ;\n- le poste d\'Arthur.'
+  const need = 'Pour que le banc démarre, il me manque toujours : la photo du câblage ; le poste d\'Arthur.'
+  const end = async (launchName: string, message: string, round: Record<string, string> = {}) => {
+    const { dollar } = fakeDollar({ launchName, round })
+    return (await endTurn(mounted().handlers, dollar, { ...working, last_assistant_message: message })).block
+  }
+  for (const launchName of ['Orch: belt', 'Coord: general', 'Audit: belt']) expect(await end(launchName, stated)).toBe(proseQuestionLeft([need]))
+  // A worker's report goes to its launcher, never to the operator.
+  expect(await end('Agent: p1', stated)).toBeUndefined()
+  // With a question of the session's open, he has something to answer; answered or another session's, he has not.
+  expect(await end('Orch: belt', stated, { 'q-a1b2c3-1.json': ASKED_HERE })).toBeUndefined()
+  const answered = askedHere({ status: 'answered', answer: { text: 'A', by: 'pane', at: '2026-11-14T11:00:00Z', settler: 'Orch: belt' } })
+  expect(await end('Orch: belt', stated, { 'q-a1b2c3-1.json': answered })).toBe(proseQuestionLeft([need]))
+  const theirs = askedHere({ sender: { session: 'other', name: 'Orch: other', role: 'orchestrator', machine: 'box-1' } })
+  expect(await end('Orch: belt', stated, { 'q-a1b2c3-1.json': theirs })).toBe(proseQuestionLeft([need]))
+  // A need that recalls a question still open, its id written as code too, is that question's.
+  const recall = 'Il me faut votre réponse à `q-a1b2c3-1`.'
+  expect(await end('Coord: general', recall, { 'q-a1b2c3-1.json': theirs })).toBeUndefined()
+  expect(await end('Coord: general', recall, { 'q-a1b2c3-1.json': answered })).toBe(proseQuestionLeft(['Il me faut votre réponse à ….']))
+})
+
+// Row 1016, seen 2026-12-16: a question already asked with `ask`, recalled reworded, was held as a new one.
+test('a recall of a question still open does not hold the turn end; a new question beside it still does', async () => {
+  const end = async (launchName: string, message: string, stored: object) => {
+    const { dollar } = fakeDollar({ launchName, round: { 'q-a1b2c3-1.json': askedHere(stored) } })
+    return (await endTurn(mounted().handlers, dollar, { last_assistant_message: message })).block
+  }
+  // The session's own question holds quoted words, which its recall may quote too.
+  const own = { ask: 'Veux-tu choisir une fois « Continue, and don\'t ask again » dans une telle boîte, ou laisser la ligne 967 corriger le lanceur ?' }
+  const reworded = 'Question en attente, reprise telle quelle : pour les reprises bloquées, voulez-vous choisir une fois « Continue, and don\'t ask again » (A) ou attendre la correction de la boîte à la ligne 967 (B) ?'
+  expect(await end('Orch: belt', reworded, own)).toBeUndefined()
+  // Another session's, recalled by the coordinator under its asker's name, or by its id.
+  const theirs = { sender: { session: 'cbd0e2', name: 'Orch: firmware', role: 'orchestrator', machine: 'box-1' }, ask: 'Comment change-t-on la méthode de mise en service des firmwares ?' }
+  const named = 'J\'attends ta réponse à Orch: firmware : quelle méthode adopter pour mettre en service les firmwares (A, B ou C) ?'
+  const byId = 'Ta réponse à `q-a1b2c3-1` est-elle prête ?'
+  for (const recall of [named, byId]) {
+    expect(await end('Coord: general', recall, theirs)).toBeUndefined()
+    // Once settled, it is no longer open: the same words ask anew.
+    expect(await end('Coord: general', recall, { ...theirs, status: 'answered' })).toContain('asks the operator in prose')
+  }
+  // Another session's question reworded without its name, or its name on another question, is a new one.
+  for (const fresh of ['Quelle méthode adopter pour mettre en service les firmwares ?', 'Voulez-vous que je relance Orch: firmware ?']) {
+    expect(await end('Coord: general', fresh, theirs)).toBe(proseQuestionLeft([fresh]))
+  }
+})
+
 test('the successor spawn is the launcher\'s spawn with --successor alone', () => {
   expect(isSuccessorSpawn('bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --successor --title "Orch: x"')).toBe(true)
   expect(isSuccessorSpawn('python3 -I /p/iterm_agent.py spawn --successor')).toBe(true)

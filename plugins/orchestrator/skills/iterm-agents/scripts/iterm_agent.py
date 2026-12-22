@@ -6422,7 +6422,7 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
                   account_connectors=False, gate_tokens=0, effort="", keep_tools=(),
                   drop_tools=(), keep_synced_skills=False, session=(), plugin_dirs=(),
                   caller_plugins=None, reports_to="", brief="", extra_settings=None, tier="",
-                  compact_window=0):
+                  compact_window=0, predecessor=""):
     """The command iTerm2 runs in the new tab. It is HANDED to the app, never typed, so
     its length and its bytes stop being a hazard. No model argument at all when neither a
     tier nor an explicit identifier says which: the host's own default is the right
@@ -6456,6 +6456,10 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
         # names a live owner for this session's tty: a chain outlives its owner's tab, and an
         # orchestrator relaunched without --successor leaves its agents in a dead one.
         parts.insert(2, "export ORCHESTRATOR_REPORTS_TO=%s" % shq(reports_to))
+    if predecessor:
+        # The session a successor takes over from: it still runs, under the successor's own name,
+        # while the successor starts, and the module's twin check (hooks/background.ts) leaves it out.
+        parts.insert(2, "export ORCHESTRATOR_SUCCEEDS=%s" % shq(predecessor))
     if tier:
         # The capability tier the session was launched on, for what records its events
         # (telemetry reads it by the name core's ENV declares). A launch by a model's name,
@@ -7483,7 +7487,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                            args.keep_tool, args.drop_tool, args.keep_synced_skills,
                            session_words, plugin_dirs, caller_plugins, args.orchestrator,
                            start_brief, tier=args.tier or "",
-                           compact_window=int(getattr(args, "compact_window", 0) or 0))
+                           compact_window=int(getattr(args, "compact_window", 0) or 0),
+                           predecessor=(os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+                                        if args.successor or args.coordinator_successor else ""))
 
     if DRY_RUN:
         print("launch=%s" % launch)
@@ -8069,6 +8075,10 @@ UNSENT_WAY = ("Run this close again once he has sent or cleared it and the promp
               "this refusal is the launcher's, no refusal of the host's: never ask the session "
               "to call end_session, which would destroy his text")
 UNSENT_KEPT = "the tab is kept, nothing was closed"
+# What a refusal that shows his text says before the way out: a session that took the text for
+# the host's own sent Ctrl-U to the pane (2026-12-21).
+UNSENT_NEVER = ("Never clear it yourself, keys sent to its tab included, whoever seems to have "
+                "put it there: only his order discards it (close --discard-typed \"<his words>\")")
 # The host's prompt box: a rule above and below, its first line led by its mark and a no-break
 # space: ❯, ! in bash mode, or no mark where it is drawn faint (a busy host on a theme of ANSI
 # colours).
@@ -8229,11 +8239,12 @@ def prompt_text(lines_of):
 def refuse_unsent(msg, text=None):
     """A close's refusal for its session's prompt, nothing closed (UNSENT_EXIT), on one line:
     `msg`, the way out, then that the tab is kept, or, with his `text`, that text last, its line
-    breaks shown as ⏎ (`msg` then says the tab is kept)."""
+    breaks shown as ⏎ (`msg` then says the tab is kept), and never to clear it before the way
+    out. A refusal with no text says nothing of keys: a dialog nobody answers may need them."""
     if text is None:
         line = "%s. %s: %s" % (msg, UNSENT_WAY, UNSENT_KEPT)
     else:
-        line = "%s. %s. His text: «%s»" % (msg, UNSENT_WAY, " ⏎ ".join(
+        line = "%s. %s. %s. His text: «%s»" % (msg, UNSENT_NEVER, UNSENT_WAY, " ⏎ ".join(
             UNPRINTABLE.sub("?", part) for part in text.split("\n")))
     print("ERROR: " + line, file=sys.stderr)
     sys.exit(UNSENT_EXIT)
@@ -9361,9 +9372,8 @@ def cmd_close(args):
             print("close: left checkout %s: a resume finds it within the hour, then the sweep ends it"
                   % checkout, file=sys.stderr)
         elif os.environ.get("ORCHESTRATOR_LEAVE_PIN") and os.path.isfile(os.path.join(checkout, ".git")):
-            # The module closes a review session once its verdict is recorded, and the orchestrator
-            # then records the round's other results in this pin: the sweep ends it when its pull
-            # request ends or its head moves.
+            # The module's close: a review's verdicts and records name this pin after its session
+            # is gone. The sweep ends it when its pull request ends or its head moves.
             print("close: left pin %s: the round's records still name it, then the sweep ends it"
                   % checkout, file=sys.stderr)
         else:

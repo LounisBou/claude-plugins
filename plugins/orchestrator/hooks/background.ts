@@ -278,7 +278,11 @@ export async function warnOfTwin($: Held): Promise<void> {
       const record = seenOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
       if (record !== null) seen.push(record)
     }
-    const { own, twins } = twinsOf(seen, id)
+    const found = twinsOf(seen, id)
+    const own = found.own
+    // A successor starts under its predecessor's name while that one still hands over: no twin.
+    const predecessor = (await $.env.get('ORCHESTRATOR_SUCCEEDS'))?.trim()
+    const twins = found.twins.filter(r => r.id !== predecessor)
     if (twins.length === 0) return
     // A record outlives a process that crashed: only a live pid counts.
     const alive = await $.process.run(['ps', '-o', 'pid=', '-p', twins.map(r => r.pid).join(',')], { timeoutMs: 5_000, cwd: CHILD_CWD })

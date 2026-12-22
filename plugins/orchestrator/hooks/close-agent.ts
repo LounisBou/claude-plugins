@@ -3,7 +3,8 @@
 // never a line asking the orchestrator: read on facts alone, the agent's last turn ended on `status: done`
 // (its wait file `delivered`, cleared at its next turn's start) unless its pull request is merged or closed, which
 // ends its work whatever its last turn said, its host idle, its checkout clean with nothing unpushed (the facts its delivery line reads, relay.ts); then, once the wake that says it is delivered,
-// the launcher's `close`, its clone left in place, unmarked, so its session resumes with `spawn --resume` within the hour, and its
+// the launcher's `close`, its clone left in place, unmarked, so its session resumes with `spawn --resume` within the hour, and a
+// pin left too, whatever the session is read as (a review's verdicts name it; the sweep ends it), and its
 // session's cost on its row (`dispatch-record.sh cost`). A close the facts do not allow yet is tried again at a
 // later tick; one they refuse is told once.
 import { launcherOf } from '../core/orchestration.ts'
@@ -22,9 +23,8 @@ const READ_BOUND_MS = 10_000
 /**
  * The agent to close: its name, the tty the launcher lists it idle on, its session, and the row its cost goes to.
  * `ended`: the pull request it is closed for is merged or closed, so its last turn needs no `status: done`.
- * `review`: a review session closed once its verdict is recorded; its pin stays for the round's other records, the sweep ends it.
  */
-export type ToClose = { agent: string; tty: string; session: string; cost?: { record: string; row: number } | undefined; ended?: boolean; review?: true }
+export type ToClose = { agent: string; tty: string; session: string; cost?: { record: string; row: number } | undefined; ended?: boolean }
 
 /**
  * What the facts allow: `close` now, `refused` with the fact that keeps it open (told once), or `later` with why (tried again);
@@ -93,13 +93,17 @@ export const UNSENT_EXIT = 3
  * what he sends is the agent's to answer, never killed while it starts on it.
  */
 export async function closeAgent($: Held, a: ToClose): Promise<{ closed: boolean; why: string | null; later?: true }> {
-  const closed = await $.process.run(['bash', launcherOf($.plugin.root), 'close', '--tty', a.tty, '--expect-title', a.agent], { timeoutMs: CLOSE_BOUND_MS, env: { ORCHESTRATOR_INPUT_WAIT: '0', ...(a.review === true ? { ORCHESTRATOR_LEAVE_PIN: '1' } : {}) }, cwd: CHILD_CWD })
+  const closed = await $.process.run(['bash', launcherOf($.plugin.root), 'close', '--tty', a.tty, '--expect-title', a.agent], { timeoutMs: CLOSE_BOUND_MS, env: { ORCHESTRATOR_INPUT_WAIT: '0', ORCHESTRATOR_LEAVE_PIN: '1' }, cwd: CHILD_CWD })
     .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
   if (closed.exitCode === UNSENT_EXIT) return { closed: false, why: `left open: ${lastLine(closed) || 'its prompt holds text the operator typed'}`, later: true }
   if (closed.exitCode !== 0) return { closed: false, why: `the launcher's close failed: ${lastLine(closed) || `exit ${closed.exitCode}`}` }
   await logLine($, 'ledger', `closed ${a.agent} on ${a.tty} (session ${a.session})`)
+  // The launcher's close writes the cost itself where it finds the row, and says what it did (row-cost.ts).
+  const said = String(closed.stderr ?? '').split('\n')
+  if (said.some(line => line.startsWith('close: cost: '))) return { closed: true, why: null }
   if (a.cost === undefined) {
-    await logLine($, 'ledger', `the cost of ${a.agent} (session ${a.session}) not recorded: no row of its brief found`)
+    const warned = said.find(line => line.startsWith('close: warning: the cost of '))
+    await logLine($, 'ledger', warned ?? `the cost of ${a.agent} (session ${a.session}) not recorded: no row of its brief found`)
     return { closed: true, why: null }
   }
   const cost = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'cost', a.cost.record, String(a.cost.row), '--session', a.session], { timeoutMs: READ_BOUND_MS * 6, cwd: CHILD_CWD })

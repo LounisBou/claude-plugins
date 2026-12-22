@@ -28,6 +28,6 @@ Read {{READ}}, the repository's own instructions (its quality gate, its workflow
 ## Communication and delivery
 
 - A question, a blocker (with a proposed resolution) or the final report ends your turn on one line, `status: question|blocked|done — <one line>`; the hooks module relays it.
-- The final report goes to {{REPORT_PATH}}: suite exit code and counts, the E2E line, the image lines, deviations, doubts.
+- The final report goes to {{REPORT_PATH}}: suite exit code and counts, the E2E line, the image lines, deviations, doubts, and on a fix « Fix cost » (`method:lifecycle`, « Defects »).
 - Work that needs more judgment than this brief anticipated: say so with the evidence and stop.
 {{DELIVERY}}

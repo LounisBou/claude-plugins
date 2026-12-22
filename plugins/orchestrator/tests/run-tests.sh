@@ -65,7 +65,7 @@ unset CLAUDE_CODE_SESSION_ID TMUX TMUX_PANE
 # sets it on its own command. `--role-probe` prints the names of the role variables the suite
 # still sees at its start, none when it cleared them all.
 # No export line of the launcher carries: ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID
-ROLE_VARS='ORCHESTRATOR_SPAWNED ORCHESTRATOR_AUDITOR ORCHESTRATOR_REPORTS_TO ORCHESTRATOR_BRIEF ORCHESTRATOR_TIER ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_CONTEXT_GATE_TOKENS ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID'
+ROLE_VARS='ORCHESTRATOR_SPAWNED ORCHESTRATOR_AUDITOR ORCHESTRATOR_REPORTS_TO ORCHESTRATOR_BRIEF ORCHESTRATOR_TIER ORCHESTRATOR_SUCCEEDS ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_CONTEXT_GATE_TOKENS ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID'
 # shellcheck disable=SC2086
 unset $ROLE_VARS
 if [ "${1:-}" = --role-probe ]; then
@@ -2953,6 +2953,9 @@ check "a successor with no title takes the caller's session name" "1" \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- "--name 'Orch: f'")"
 check "and comes up under remote control, under that name" "1" \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- "--remote-control 'Orch: f'")"
+# The successor starts beside its predecessor, under its name: told whom it succeeds, it takes it for no twin.
+check "a successor's launch names the session it succeeds, another spawn's names none" "1|1|0" \
+  "$(succ "$PSTAB" --successor | grep -c "^launch=.*export ORCHESTRATOR_SUCCEEDS=s-suite && ")|$(succ "$PSTAB" --coordinator-successor --title 'Coord: ops' | grep -c "^launch=.*export ORCHESTRATOR_SUCCEEDS=s-suite && ")|$(succ "$PSTAB" --title 'Agent: x' | grep -c 'ORCHESTRATOR_SUCCEEDS')"
 check "--no-remote-control drops the flag and keeps the name" "0|1" \
   "$(succ "$PSTAB" --successor --no-remote-control | sed -n 's/^launch=//p' | grep -c -- '--remote-control')|$(succ "$PSTAB" --successor --no-remote-control | sed -n 's/^launch=//p' | grep -c -- "--name 'Orch: f'")"
 check "a plain spawn never carries remote control" "0" \
@@ -7696,6 +7699,8 @@ check "text typed, then sent or cleared: the close goes on, having said it waite
 res=$(unsent 'mon texte')
 check "text still there at the bound: refused, the tab kept, his text on the line" "1|exit=3" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys901 still holds text the operator typed and has not sent, after 5s: the tab is kept, nothing was closed.*His text: «mon texte»$')|$(printf '%s\n' "$res" | tail -1)"
+check "the refusal that shows his text forbids clearing it by keys: his order alone discards it" "1" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*Never clear it yourself, keys sent to its tab included, whoever seems to have put it there: only his order discards it (close --discard-typed "<his words>")\. .*His text: «mon texte»$')"
 res=$(unsent 'mon texte,NONE')
 check "text seen, then a prompt that cannot be read: never taken for sent, refused at the bound with his text" "1|exit=3" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*His text: «mon texte»$')|$(printf '%s\n' "$res" | tail -1)"
