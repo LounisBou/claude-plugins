@@ -78,7 +78,6 @@ skills/iterm-agents/scripts/tier.ts, skills/iterm-agents/scripts/tier.spec.ts  a
 skills/iterm-agents/scripts/chains.ts, skills/iterm-agents/scripts/chains.spec.ts  the adapter's chain changes, through core's store
 skills/iterm-agents/scripts/succession-state.ts, skills/iterm-agents/scripts/succession-state.spec.ts  the launcher's reads and writes of his hold and of the succession in flight
 skills/iterm-agents/scripts/data-root.spec.ts  the launcher on a data root placed apart: what it reads protected, what it writes as data
-skills/iterm-agents/scripts/watch-record.spec.ts  what an auditor's spawn records of its watch
 skills/iterm-agents/scripts/iterm_agent.py   the adapter: the request performed, over the app API
 skills/iterm-agents/scripts/iterm_restart.py   `restart`: the app stopped and started again, every session kept
 skills/iterm-agents/scripts/conversation_tail.py   the end of a session's conversation, read from its transcript for a succession
@@ -869,7 +868,7 @@ An orchestrator's deliveries are read by its reviews; its METHOD was read by nob
 
 **What it does** (his ruling, 2026-12-22, replacing the report of at most five proposals, the watch of its orchestrator and the module's wakes of 2026-12-01): an auditor is a session given a mission in his words. Its brief is those words, and nothing else sets it a mission; a takeover reads them again from the launch brief. The module wakes it for nothing and never refuses its turn's end, and no merge waits on it. The earlier form gave each auditor a mission of its own (watch the orchestrator, read each fix before its merge), which replaced his at every takeover: three auditors of one project lost what he had asked of them the same day.
 
-**An auditor is a third kind of session** for the launcher: it is a window of the home of the orchestrator it audits, directly right of window 0 (a tab left of it when that orchestrator runs in no home), on the caller's model and under remote control, but written into no chain, because an auditor written into the chain would become the anchor the orchestrator's next agent lands after (`skills/iterm-agents/references/commands.md`). Its place, window or tab, is read after the spawn and repaired if wrong, and a listing it cannot read is said as such rather than as a misplacement.
+**An auditor is a third kind of session** for the launcher: it is a window of the home of the orchestrator it audits, directly right of window 0 (a tab left of it when that orchestrator runs in no home), on the newest Fable unless it is given a pair, and under remote control, but written into no chain, because an auditor written into the chain would become the anchor the orchestrator's next agent lands after (`skills/iterm-agents/references/commands.md`). Its place, window or tab, is read after the spawn and repaired if wrong, and a listing it cannot read is said as such rather than as a misplacement.
 
 **Its instrument.** `rhythm.sh` reads the net balance from git alone. Two readings of its first version were wrong on a real repository, each repaired with a fixture case seen red first: a pathspec that stopped `*` at a slash, and a bare date that git completes with the current time of day. A default branch that is guessed is named on stderr, so a figure built on a guess is never silent.
 

@@ -52,7 +52,6 @@ Python launcher.
 | `op-questions/remote/<machine>.json` | data | the coordinator's pull, at each read of that machine | one temporary file renamed into place: the instant, why the read failed if it did, the month files' latest lines of the last read that did; read by `/questions` alone |
 | `store/waits/<id>` | module | the session's own relay and its wait's deadline (`wait-deadline.ts`); the coordinator's hooks and its `settle`, forgetting a fingerprint | under the file's lock; a write merged with what another process changed since this one read it (`mergeWait`) |
 | `auditors/<tty>.json` | data | the launcher, at an auditor given a tab: its placement (`session`, `launcher`), which `move` reads | replaced whole, one rename |
-| `auditors/<tty>.watch.json` | data | the launcher at every auditor spawn, on its host's tty (`audited`, copied to a successor with `stopped`); the auditor's own hooks, adding `stopped` at the operator's command | the launcher: one rename, before the session's first turn; the hooks: under core's lock |
 | `chains/<tty>.jsonl` | data | every launcher process (spawn, close, move, takeover) | read-modify-write under the chain's lock (`chain_change`), a unique temporary name |
 | `round-woken.json` | data | the coordinator's hooks (two at a succession) | ids added under the file's lock, the list read again first |
 | `store/coordinator-learnt` | module | written by earlier releases only: the last coordinator a peer message taught | read by no route of this release |
