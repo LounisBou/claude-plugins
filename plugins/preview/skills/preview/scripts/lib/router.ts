@@ -63,11 +63,20 @@ export function caddyfile(entries: readonly RoutedEntry[], paths: RouterPaths, p
 			}
 			redir * {uri} 302
 		}`)
+    // A build's names repeat from one publication to the next, so only a content-hashed name (`name-<8 chars>.ext`)
+    // is cached for a year; every other name, the page included, revalidates
     assets.push(`
 		handle_path /_poc/${entry.id}/* {
 			root * "${site}"
-			header Cache-Control "public, max-age=31536000, immutable"
-			file_server
+			@hashed path_regexp hashed -[A-Za-z0-9_-]{8}\\.[A-Za-z0-9]+$
+			handle @hashed {
+				header Cache-Control "public, max-age=31536000, immutable"
+				file_server
+			}
+			handle {
+				header Cache-Control no-cache
+				file_server
+			}
 		}`)
     // The app starts on `/` only when the visitor was already in it: a typed or installed address is the catalogue
     apps.push(`
