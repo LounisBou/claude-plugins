@@ -33,8 +33,8 @@ export const OPQ_TOOL = 'op_question'
 const ACTIONS = ['open', 'answer', 'withdraw'] as const
 
 export const OPQ_DESCRIPTION = "The operator's questions to you, kept in his store. open, first, before seeking the answer: the module takes his words "
-  + "from his message (excerpt: the question's own words in it, when the message carries more). Then answer in your message and call answer "
-  + '(id; text only when the message answers more than this question), or withdraw (id, reason) what was no question. Main thread only.'
+  + "from his message (excerpt: the question's own words in it, when the message carries more). Then call answer "
+  + '(id; text only when the message answers more than this question), then write the answer as your last text; or withdraw (id, reason) what was no question. Main thread only.'
 
 /** What the model reads beside each prompt he types: the rule, never a test of the words. */
 export const OPQ_REMINDER = '[orchestrator module] The operator typed this. If it asks you something (your judgment; a « ? » proves nothing), call op_question open first, before seeking the answer, then answer.'
@@ -347,7 +347,7 @@ export async function nudgeOverdue($: Held): Promise<void> {
       text: [
         `[orchestrator module] Still unanswered, ${Math.floor(after / 60_000)} min and more after your operator asked:`,
         ...claimed.map(one => nudgeLine(one.entry)),
-        `Answer in your message and call ${OPQ_TOOL} answer with its id, or withdraw it with the reason.`,
+        `Call ${OPQ_TOOL} answer with its id, then write the answer as your last text; or withdraw it with the reason.`,
       ].join('\n'),
     })
     const drop = fieldsOf(taken)?.['drop']
