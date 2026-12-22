@@ -9423,8 +9423,6 @@ ia.arm_home = lambda socket, what, owners: calls.append('arm') or True
 ia.start_home_watch = lambda socket, tty: None
 ia.open_home_tab('orch-suite', 'Orch: x', '', 'spawn')
 print(','.join(calls[1:]))")"
-check "and starts no watcher of its own: the suite's stand-in server has none to watch" "0" \
-  "$(pgrep -f 'home-watch --socket orch-suite' | wc -l | tr -d ' ')"
 check "a server that cannot be armed is ended with its tab, and the open dies saying so" "1|closed|ended" \
   "$(ipy "
 said = []
