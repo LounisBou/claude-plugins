@@ -595,7 +595,7 @@ A skill never takes a command's name: a plugin's commands and skills share one n
 
 ## 8. Release
 
-The version lives in `plugin.json`; the repository's catalogue is generated from it by `npm run marketplace`. No pull request raises it: one release pull request raises the version of every plugin changed since the last release (`npm run release`, the repository's `docs/architecture.md`). The plugin's own `.claude-plugin/marketplace.json`, a single-plugin manifest kept from the plugin's former repository, carries the same version twice, and the suite checks the three agree. A release is the merge, and no tag is made. Install: `/plugin install orchestrator@lounisbou`, then `/orchestrator-install`, beside the `method` plugin it depends on.
+The version lives in `plugin.json`; the repository's catalogue is generated from it by `npm run marketplace`. No pull request raises it: one release pull request raises the version of every plugin changed since the last release (`npm run release`, the repository's `../../../docs/architecture.md`). The plugin's own `.claude-plugin/marketplace.json`, a single-plugin manifest kept from the plugin's former repository, carries the same version twice, and the suite checks the three agree. A release is the merge, and no tag is made. Install: `/plugin install orchestrator@lounisbou`, then `/orchestrator-install`, beside the `method` plugin it depends on.
 
 ## 9. How the parts fit
 
