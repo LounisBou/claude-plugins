@@ -9,6 +9,7 @@ import { CHILD_CWD, reasonOf, type Events, type FsEntry, type Host, type On } fr
 import {
   AUTO_DEPLOY_FILE, bashDeploys, DEPLOY_ENVS, type DeployEnv, firstRefusal, parseDeclared, parseDeployList, skillDeploys, type Declared, type Deploy, type DeployList,
 } from './deploy.ts'
+import { REVIEW_PREFIXES } from '../core/names.ts'
 import { ACCEPTANCE, DETAIL_MAX, KINDS, parsePrRecord, SCRIPTED, type PrRecord } from '../core/pr-record.ts'
 import { FORGE, forgeContext, parseRecordStatus, type ForgePost } from '../core/forge-status.ts'
 import { FORGE_SESSION, forgeSync, POSTS_PER_TICK, supersededTests } from './forge-sync.ts'
@@ -756,6 +757,25 @@ async function configDir($: Mod): Promise<string | undefined> {
   if (named) return String(named)
   const home = await $.env.get('HOME')
   return home ? home + '/.claude' : undefined
+}
+
+// Whether the host's record of the session (`<config>/sessions/<pid>.json`) names it a review's, `Review: <subject>`.
+async function isReviewSession($: Mod, session: string): Promise<boolean> {
+  const config = await configDir($)
+  if (config === undefined || session === '') return false
+  const dir = config + '/sessions'
+  for (const entry of await $.fs.list(dir).catch(() => [])) {
+    if (!entry.name.endsWith('.json')) continue
+    try {
+      const read = JSON.parse(String(await $.fs.read(dir + '/' + entry.name))) as { sessionId?: unknown; name?: unknown } | null
+      if (read?.sessionId !== session) continue
+      const name = String(read.name ?? '')
+      if (Object.keys(REVIEW_PREFIXES).some((prefix) => name.startsWith(prefix + ':'))) return true
+    } catch {
+      continue
+    }
+  }
+  return false
 }
 
 // A guard that no longer refuses: the call goes on, one refusal event of its code is journaled.
@@ -3365,7 +3385,8 @@ async function writeRecord($: Mod, e: ToolInput, origin: string): Promise<Answer
   const selfReview = selfReviewRefusal(kind, gate.head, (await pushersOf($, gate.head)).has(self) && self !== '' ? new Set([gate.head]) : new Set<string>())
   if (selfReview) return await refuse($, REFUSED.recordSelfReview, selfReview, { repo, pr })
   // The orchestrator's pass does not override another session's failed review at its head: it sets the points aside.
-  if (origin === ACCEPTANCE.plugin && result === 'pass' && passOverFail(gate, await headRecords($, gate), self)) {
+  // A review session's does: a later reading of the same head, its findings answered.
+  if (origin === ACCEPTANCE.plugin && result === 'pass' && passOverFail(gate, await headRecords($, gate), self) && !(await isReviewSession($, self))) {
     return await refuse($, REFUSED.recordPassOverFail, passOverFailRefusal(gate.head), { repo, pr })
   }
   if (result === 'not-applicable') {
