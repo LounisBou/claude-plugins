@@ -39,6 +39,7 @@ import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
 import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, refusedKey, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { heldBy, runsHold, type Hold } from './succession-hold.ts'
 import { holdOn, standingDown } from './succession-standing.ts'
+import { inPlace } from './relief.ts'
 import { pullRequestsRead } from './tab-state.ts'
 import { fieldsOf, messageOf, reasonOf, type Host, type On, type ProcessRunResult } from './host.ts'
 import { MODELS_DENY, namesTheMap, typedByOperator, mapPaths, bashWritesTheMap } from './models-guard.ts'
@@ -451,7 +452,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       const env = await gateEnv($)
       const gate = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, env)
       const held = gate.tripped && role === 'orchestrator' && name !== null ? (await holdOn($, name))?.hold : undefined
-      const announcement = gateAnnouncement(gate, role, root, setNames(env), held)
+      // An orchestration relieved in place (relief.ts) is told nothing: the module compacts it at this turn's end.
+      const announcement = gate.tripped && role === 'orchestrator' && await inPlace($, name) ? '' : gateAnnouncement(gate, role, root, setNames(env), held)
       if (announcement) blocks.push(announcement)
       // Past the gate, then under it again (a compaction): said once, with the figure read now.
       if (gate.tripped) tick.memo.past = true
