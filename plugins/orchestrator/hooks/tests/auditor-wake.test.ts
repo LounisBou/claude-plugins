@@ -6,6 +6,9 @@ import { expect, test } from 'claude-code/testing'
 import { WATCH_RETRY_MS, WATCH_TICK_MS, register as registerAuditorWake, watchTick } from '../auditor-wake.ts'
 import { DEFECT_MS, IDLE_MS, QUESTION_MS, REMIND_MS } from '../auditor-causes.ts'
 import { deleteSession } from '../supervision.ts'
+import { OPQ_NUDGE_AFTER_MS, forgetOpQuestions, noteTyped, nudgeOverdue } from '../op-question.ts'
+import { OPQ_VERSION, monthFile } from '../op-question-format.ts'
+import { DECLARATIONS } from '../wait.ts'
 import { blockOf, logLineOf, lockRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
@@ -417,4 +420,32 @@ test('a day at the 7 days\' level, or too few calls to compare, tells nothing', 
   few.files.set(`${EVENTS}/2026-11-30.jsonl`, calls('2026-11-30', 10, 10, 'day'))
   await watchTick(few.dollar, NOW)
   expect(few.prompts).toHaveLength(0)
+})
+
+test('no auditor wake nor question reminder within 10 min of his last typed message, nor while stopped on his order', async () => {
+  const at = new Date(NOW - OPQ_NUDGE_AFTER_MS).toISOString()
+  const owed = JSON.stringify({ v: OPQ_VERSION, id: 'oq-1', at, words: 'where is it', excerpt: null, session: 's-me', name: 'Audit: billing', role: 'auditor',
+    orchestration: 'billing', machine: 'box', opened_at: at, status: 'open', answer: null, withdrawn: null })
+  const both = () => {
+    const { dollar, files, prompts } = world({ asked: NOW - QUESTION_MS })
+    files.set(monthFile(DATA, at), `${owed}\n`)
+    const tick = async (now: number) => {
+      await watchTick(dollar, now)
+      await nudgeOverdue({ ...dollar, clock: { ...dollar.clock, now: async () => now } })
+    }
+    return { prompts, tick }
+  }
+  forgetOpQuestions()
+  const talking = both()
+  noteTyped('s-me', 'do nothing more', new Date(NOW - 1000).toISOString())
+  await talking.tick(NOW)
+  expect(talking.prompts).toEqual([])
+  await talking.tick(NOW - 1000 + OPQ_NUDGE_AFTER_MS)
+  expect(talking.prompts).toHaveLength(2)
+  forgetOpQuestions()
+  DECLARATIONS.declare({ kind: 'stopped', blocks: 'stop, 15:49' })
+  const stopped = both()
+  await stopped.tick(NOW)
+  expect(stopped.prompts).toEqual([])
+  DECLARATIONS.heard(true)
 })

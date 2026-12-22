@@ -226,7 +226,7 @@ function stateLine(session: SessionState, now: number): string {
 /** `sessions`: null when one of them could not be read, said so rather than part of them given. */
 export function wakeText(audited: string, findings: readonly Finding[], sessions: readonly SessionState[] | null = null, now: number = Date.now()): string {
   return [`[module] You watch ${audited}:`, ...findings.map(finding => `- ${finding.text}.`),
-    `Send ${audited} your finding on each in this turn. Rule a question only where the operator's delegation lets you, else raise it.`,
+    `Send ${audited} your finding on each in this turn, unless his order forbids it. Rule a question only where the operator's delegation lets you, else raise it.`,
     ...(sessions === null ? ['Its sessions: not read.'] : ['Its sessions on this machine now:', ...sessions.map(session => stateLine(session, now))])].join('\n')
 }
 

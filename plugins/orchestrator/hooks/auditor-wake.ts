@@ -12,6 +12,7 @@ import { prStatesOf, unstaffedDefects, type LedgerLine, type PrStates, type Read
 import { readPrFile, releaseRead } from './pr-file.ts'
 import { costFindings, defectFindings, idleFinding, parisDay, COST_LEVEL_DAYS, type DayFigures, openWork, parseMemory, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
 import { beatReload, readName, type Ticking } from './guards.ts'
+import { holdsForHim } from './op-question.ts'
 import { readAsked } from './question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { restingSessions, type Resting } from './resting.ts'
@@ -267,6 +268,8 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
   const own = orchestrationOf(audited)
   if (audited === null || own === null) return WATCH_TICK_MS
   if (pid && hostRecordOf(await read($, `${await configDir($)}/sessions/${pid}.json`))?.status === 'busy') return WATCH_RETRY_MS
+  // Held, not lost: nothing is marked told, and a later reading says it.
+  if (holdsForHim(sessionId, now)) return WATCH_RETRY_MS
   const path = `${await storeOf($)}/${watchedKey(sessionId)}`
   const memory = parseMemory(await read($, path))
   const orchestrators = await orchestratorsOf($, own)

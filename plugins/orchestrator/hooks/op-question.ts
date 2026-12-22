@@ -14,6 +14,7 @@ import { updateOver } from '../core/store-io.ts'
 import { roleOf } from '../core/names.ts'
 import { typedByOperator } from './models-guard.ts'
 import { machineOf, sessionNameOf } from './supervision.ts'
+import { DECLARATIONS } from './wait.ts'
 import { localMinute } from './relay.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fieldsOf, messageOf, type Host, type On, type OnStream, type StreamEvents, type StreamNext } from './host.ts'
@@ -37,7 +38,7 @@ export const OPQ_DESCRIPTION = "The operator's questions to you, kept in his sto
   + '(id; text only when the message answers more than this question), or withdraw (id, reason) what was no question. Main thread only.'
 
 /** What the model reads beside each prompt he types: the rule, never a test of the words. */
-export const OPQ_REMINDER = '[orchestrator module] The operator typed this. If it asks you something (your judgment; a « ? » proves nothing), call op_question open first, before seeking the answer, then answer.'
+export const OPQ_REMINDER = '[orchestrator module] The operator typed this. If it asks you something (your judgment; a « ? » proves nothing), call op_question open first (unless his order forbids it), before seeking the answer, then answer.'
 
 /*
  * His answer A of 2026-12-15 (q-f0db3044-9fd-mxosgetc-fg36): sessions ran tools 1 to 7 minutes before their first
@@ -57,6 +58,9 @@ const refuse = (result: string): Answer => ({ result, isError: true })
 type Typed = { text: string; at: string; turn: string | null }
 const TYPED_KEPT = 20
 const typed = new Map<string, Typed[]>()
+
+/** When he last typed to each session, kept past the turn that took his words. */
+const spokeAt = new Map<string, number>()
 
 /** The main turn running, by session, as its start named it; null when the host names none. */
 const running = new Map<string, string | null>()
@@ -85,6 +89,12 @@ let nudging: { cancel(): void } | null = null
 export function noteTyped(sessionId: string, text: string, at: string, turn: string | null = null): void {
   if (text.trim() === '') return
   typed.set(sessionId, [...(typed.get(sessionId) ?? []), { text, at, turn }].slice(-TYPED_KEPT))
+  spokeAt.set(sessionId, Date.parse(at))
+}
+
+/** Whether the module opens no turn of its own in `sessionId`: he typed to it less than `quiet` ago, or it is stopped on his order. */
+export function holdsForHim(sessionId: string, now: number, quiet = OPQ_NUDGE_AFTER_MS): boolean {
+  return DECLARATIONS.standing()?.kind === 'stopped' || now - (spokeAt.get(sessionId) ?? -Infinity) < quiet
 }
 
 /** A main turn started: the prompts waiting for the next turn are its own. */
@@ -107,6 +117,7 @@ export function turnEnded(sessionId: string, turn: string | null): void {
 /** Forgets every prompt and pending answer: a test's fresh module. */
 export function forgetOpQuestions(): void {
   typed.clear()
+  spokeAt.clear()
   running.clear()
   pending.clear()
   said.clear()
@@ -312,6 +323,7 @@ export async function nudgeOverdue($: Held): Promise<void> {
   const set = Number(await $.env.get('ORCHESTRATOR_OPQ_NUDGE_MS'))
   const after = set > 0 ? set : OPQ_NUDGE_AFTER_MS
   const now = await nowOf($)
+  if (holdsForHim(sessionId, now.getTime(), after)) return
   const root = await dataDir($)
   let name: string | null | undefined
   const claimed: Claim[] = []
@@ -347,7 +359,7 @@ export async function nudgeOverdue($: Held): Promise<void> {
       text: [
         `[orchestrator module] Still unanswered, ${Math.floor(after / 60_000)} min and more after your operator asked:`,
         ...claimed.map(one => nudgeLine(one.entry)),
-        `Answer in your message and call ${OPQ_TOOL} answer with its id, or withdraw it with the reason.`,
+        `Answer in your message and call ${OPQ_TOOL} answer with its id, or withdraw it with the reason, unless his order forbids it.`,
       ].join('\n'),
     })
     const drop = fieldsOf(taken)?.['drop']
