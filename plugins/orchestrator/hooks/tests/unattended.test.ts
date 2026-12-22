@@ -371,10 +371,10 @@ test('the reading names the open defect rows with no live agent and no date, wha
   files.set(RECORD, readyRecord(rows))
   const reading = await readUnattended(dollar, 's-orch', NOW)
   expect(reading?.ready).toEqual([])
-  expect(reading?.defectLine?.startsWith(`${DEFECTS_SAID}PARKED (ligne 41) — `)).toBe(true)
+  expect(reading?.defectLine).toBe(`${DEFECTS_SAID}PARKED (ligne 41)`)
   // A date alone hides a defect nobody launched from none: only a delivered row awaiting its proof is held by it.
   files.set(RECORD, readyRecord([DEFECT(45, 'LATER: waits for tomorrow', { blocker: 'until 2999-01-01T00:00:00Z' })]))
-  expect((await readUnattended(dollar, 's-orch', NOW))?.defectLine?.startsWith(`${DEFECTS_SAID}LATER (ligne 45) — `)).toBe(true)
+  expect((await readUnattended(dollar, 's-orch', NOW))?.defectLine).toBe(`${DEFECTS_SAID}LATER (ligne 45)`)
   // A listing that cannot be read names none: an agent may be on each.
   const unread = world({ launcher: null })
   unread.files.set(RECORD, readyRecord(rows))
@@ -402,10 +402,10 @@ test('the defect line leaves out the rows whose blocker is still to come, a rele
     pr(9, 'OPEN'), pr(4, 'MERGED', '2026-11-14T09:00:00Z'), pr(3, 'MERGED', '2026-11-14T10:30:00Z'),
   ] }))
   files.set(RECORD, `${rows.map(row => JSON.stringify(row)).join('\n')}\n`)
-  expect((await readUnattended(dollar, 's-orch', NOW))?.defectLine?.startsWith(`${DEFECTS_SAID}SHIPPED (ligne 53) — `)).toBe(true)
+  expect((await readUnattended(dollar, 's-orch', NOW))?.defectLine).toBe(`${DEFECTS_SAID}SHIPPED (ligne 53)`)
 })
 
-test('every turn end says the defect line again, until each row has an agent, a date or the operator\'s ruling', async () => {
+test('the defect line is said when it changes, never again while it stands; each row leaves it with an agent, a date or the operator\'s ruling', async () => {
   const handlers = mounted()
   const { dollar, files } = world({ forge: { 'acme/app': JSON.stringify([{ number: 7 }]) }, launcher: 'w1/t1 | /dev/ttys001 | ✳ Agent: seven | Agent: seven\nw1/t2 | /dev/ttys002 | ✳ Agent: second | Agent: second' })
   const turn = async (rows: object[]): Promise<string[]> => {
@@ -417,14 +417,14 @@ test('every turn end says the defect line again, until each row has an agent, a 
   const parked = [DEFECT(41, 'FIRST: parked'), DEFECT(42, 'SECOND: parked'), DEFECT(43, 'THIRD: parked')]
   const all = ['FIRST (ligne 41) ; SECOND (ligne 42) ; THIRD (ligne 43)']
   expect(await turn(parked)).toEqual(all)
-  // Nothing changed: it is said again, unlike the other lines.
-  expect(await turn(parked)).toEqual(all)
-  // Two turn ends with no prompt between them leave it once.
+  // Nothing changed: it is not said again, as the other lines.
+  expect(await turn(parked)).toEqual([])
   await handlers['turn.complete'](dollar, { reason: 'answer' })
-  expect(await turn(parked)).toEqual(all)
+  expect(await turn(parked)).toEqual([])
   // An agent on the second, a delivered row's date on the first, his ruling on the third: each leaves the line, then the line goes.
   expect(await turn([parked[0]!, DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['FIRST (ligne 41) ; THIRD (ligne 43)'])
-  expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['FIRST (ligne 41) ; THIRD (ligne 43)'])
+  // A date alone holds no defect nobody launched: the line stands unchanged, and is not said again.
+  expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual([])
   expect(await turn([DEFECT(41, 'FIRST: parked', { blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' }), DEFECT(42, 'SECOND: parked', { agent: 'Agent: second' }), parked[2]!])).toEqual(['THIRD (ligne 43)'])
   expect(await turn([DEFECT(43, 'THIRD: parked', { blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' })])).toEqual([])
 })

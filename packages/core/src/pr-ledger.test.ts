@@ -648,7 +648,7 @@ describe('an open defect row nobody is on', () => {
     const rows = unstaffedDefects({ texts: [rowText() + rowText({ id: 13, label: 'E2EBG: a run refused' })], lines: [], live: new Set(), now: NOW })
     const said = defectRowsLine(rows) ?? ''
     assert.equal(said.split('\n').length, 1)
-    assert.ok(said.startsWith('Défauts sans worker ni date : ORPHANTEST (ligne 12) ; E2EBG (ligne 13) — '), said)
+    assert.equal(said, 'Défauts sans worker ni date : ORPHANTEST (ligne 12) ; E2EBG (ligne 13)')
   })
 })
 
