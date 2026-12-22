@@ -141,15 +141,11 @@ test('the orchestrator and its agents all idle for the bound with an open row wa
   for (const part of ['all idle for 20 min', 'row 4']) expect(prompts[0]).toContain(part)
 })
 
-test('a fix closed as merged and proved on one machine alone wakes the auditor once, naming the others', async () => {
-  const row = { id: 5, class: 'defect', state: 'closed', closed: new Date(NOW).toISOString(), verdict: 'app#9 merged. proof iznoserver 2026-12-01: seen' }
-  const { dollar, files, prompts } = world({ rows: [row] })
-  files.set(`${DATA}/remote-machines.json`, JSON.stringify({ version: 1, machines: { iznoserver: 'izno', 'mini-tech2': 'user@host' } }))
+test('a fix closed as merged wakes no auditor for a proof in real use', async () => {
+  const row = { id: 5, class: 'defect', state: 'closed', closed: new Date(NOW).toISOString(), verdict: 'app#9 merged' }
+  const { dollar, prompts } = world({ rows: [row] })
   await watchTick(dollar, NOW)
-  expect(prompts).toHaveLength(1)
-  for (const part of ['row 5', 'app#9', 'for box, mini-tech2']) expect(prompts[0]).toContain(part)
-  await watchTick(dollar, NOW + 2 * REMIND_MS)
-  expect(prompts).toHaveLength(1)
+  expect(prompts).toEqual([])
 })
 
 test('no rest is said while the orchestrator waits on the operator, or its open row waits on a date still to come', async () => {

@@ -1,13 +1,13 @@
 // hooks/auditor-causes.ts
 // What wakes a watching auditor, over plain values (auditor-tick.ts reads them): a question of the
 // orchestrator it audits left open, that whole orchestration at rest with open work, a defect with
-// no agent nor date, a merged fix with no proof in real use, a launched session at rest, the cost
+// no agent nor date, a launched session at rest, the cost
 // per call or the share of calls over BIG_CONTEXT of the day before above the 7 days' level. Each is
-// said once by its key, then again at each REMIND_MS while it stands, but a merged fix, a rest and a
+// said once by its key, then again at each REMIND_MS while it stands, but a rest and a
 // cost drift, said once, and a defect, said again only once it was gone for REMIND_MS and came back. Every wake
 // ends with the state of each session of the audited orchestration.
 import { BIG_CONTEXT } from '../core/usage-cost.ts'
-import { atWord, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, prKey, type LedgerLine, type PrStates, type ReadyRow } from '../core/pr-ledger.ts'
+import { atWord, heldByDate, isLedgerMarked, isReadingClass, prKey, type LedgerLine, type PrStates, type ReadyRow } from '../core/pr-ledger.ts'
 import { instantOf, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { fieldsOf } from './host.ts'
 import type { Asked } from './question.ts'
@@ -16,16 +16,13 @@ export const QUESTION_MS = 15 * 60_000
 export const IDLE_MS = 20 * 60_000
 export const DEFECT_MS = 15 * 60_000
 export const REMIND_MS = 60 * 60_000
-/** A closed row owes its proof this long: older ones are the history, never said. */
-export const PROOF_ROWS_MS = 24 * 60 * 60_000
-const PROOF_KEY = 'proof:'
 const DEFECT_KEY = 'defect:'
 const REST_KEY = 'rest:'
 const QUESTION_KEY = 'question:'
 const QUESTION_WAIT_KEY = 'question-wait:'
 const COST_KEY = 'cost:'
 // The keys told for good, never by the hour.
-const ONCE = [PROOF_KEY, REST_KEY, QUESTION_WAIT_KEY, COST_KEY]
+const ONCE = [REST_KEY, QUESTION_WAIT_KEY, COST_KEY]
 
 /** `told`: what a reading is told by when that is not its key: the same finding whose key moved says nothing new. */
 export type Finding = { key: string; text: string; told?: string }
@@ -104,34 +101,7 @@ export function defectFindings(defects: readonly ReadyRow[], seen: Readonly<Reco
   return { findings, seen: next }
 }
 
-// `<repo>#<n> merged` or `merged <repo>#<n>`, the words a row's note and closing words say a merge in
-// (dispatch-record.ts), the owner left out.
-const MERGED = [/([A-Za-z0-9._-]+#\d+) merged\b/g, /\bmerged (?:[A-Za-z0-9._-]+\/)?([A-Za-z0-9._-]+#\d+)/g]
-
-/*
- * The merged fixes that lack, for one of `machines`, the dated line `proof <machine> <YYYY-MM-DD…>`
- * in the row's note or closing words: a due open row, or one closed less than PROOF_ROWS_MS ago. Which
- * machines the fix concerns is the auditor's to judge. Keyed by the row, its state and its pull
- * requests: said at the merge, and again only at the close.
- */
-export function proofFindings(texts: readonly string[], machines: readonly string[], now: number): Finding[] {
-  return rowsOf(texts).flatMap(row => {
-    const closed = row['state'] === 'closed' && now - Date.parse(String(row['closed'])) < PROOF_ROWS_MS
-    if (!isDefectClass(row['class']) || !(closed || isDue(row, now))) return []
-    const words = [row['note'], row['verdict']].filter(word => typeof word === 'string').join('\n')
-    const merged = [...new Set(MERGED.flatMap(said => [...words.matchAll(said)].map(match => match[1])))].sort()
-    const proved = [...words.matchAll(/\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi)].map(match => match[1]?.toLowerCase())
-    const missing = machines.filter(machine => !proved.includes(machine.toLowerCase()))
-    if (merged.length === 0 || missing.length === 0) return []
-    return [{
-      key: `${PROOF_KEY}${String(row['id'])}:${String(row['state'])}:${merged.join(',')}`,
-      text: `fix merged (${merged.join(', ')}, row ${String(row['id'])}, ${String(row['state'])}) with no dated proof of real use for ${missing.join(', ')}: `
-        + 'check it on each the fix concerns; the row\'s note or closing words hold one « proof <machine> <UTC date>: <what was seen> » per machine',
-    }]
-  })
-}
-
-// A finding told stays told for REMIND_MS, a merged fix's and a rest's for good, by its `told` (its
+// A finding told stays told for REMIND_MS, a rest's for good, by its `told` (its
 // key when it has none), whether the reading still shows it or not: a read that missed it once says
 // it again no sooner. A defect's REMIND_MS runs from the last reading that showed it.
 export function toSay(findings: readonly Finding[], told: Readonly<Record<string, number>>, now: number): { due: Finding[]; told: Record<string, number> } {
