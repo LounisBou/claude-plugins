@@ -532,6 +532,18 @@ test('a review session closed on its own verdict leaves its pin', async () => {
   expect(closeEnvs.map(env => env?.['ORCHESTRATOR_LEAVE_PIN'])).toEqual(['1'])
 })
 
+// IznoServer, 2026-12-21, five times: review sessions launched with no ORCHESTRATOR_BRIEF, closed on their delivery, read as
+// no review's: the close removed the pin the orchestrator's pass then named.
+test('a session closed on its delivery with no review brief to read leaves its pin', async () => {
+  const { dollar, files, closed, closeEnvs } = world()
+  chainOf(files, 'ttys002')
+  deliveredBy(files, 's-mine', { delivered_head: HEAD, relayed: 'delivery', relayed_at: '2026-12-02T10:59:30.000Z', unanswered: '2026-12-02T10:59:30.000Z' })
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', status: 'idle', statusUpdatedAt: NOW, cwd: '/w/clone', startedAt: NOW - 600_000 }))
+  await deliveredPass(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys002'])
+  expect(closeEnvs.map(env => env?.['ORCHESTRATOR_LEAVE_PIN'])).toEqual(['1'])
+})
+
 // Review: 1048 r1 and Review: geo-git-flow#98, 2026-12-04: each delivered findings, no fail was recorded at the head it
 // delivered, and it stayed open until its orchestrator closed it by hand or recorded at a later head. Its brief now has it
 // record its fail before its report: one turn, the record then the delivery, and no word nor record of its orchestrator.
