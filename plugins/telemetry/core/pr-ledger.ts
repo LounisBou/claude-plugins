@@ -732,13 +732,12 @@ export function unstaffedDefects(input: RowsRead): ReadyRow[] {
 }
 
 /**
- * « Défauts sans worker ni date : <keyword> (ligne <id>) ; … — … »; null when none. One line, each row by its
- * keyword: the orchestrator reads it again at every turn end.
+ * « Défauts sans worker ni date : <keyword> (ligne <id>) ; … »; null when none. One line, each row by its
+ * keyword: the fact, and no order.
  */
 export function defectRowsLine(list: readonly ReadyRow[]): string | null {
   if (list.length === 0) return null
-  return `Défauts sans worker ni date : ${list.map(row => `${row.keyword} (ligne ${row.id})`).join(' ; ')} — `
-    + 'mets un worker sur chacun dans ce tour (une mesure est sa première phase) : un défaut sans worker ne prend pas de date'
+  return `Défauts sans worker ni date : ${list.map(row => `${row.keyword} (ligne ${row.id})`).join(' ; ')}`
 }
 
 /**

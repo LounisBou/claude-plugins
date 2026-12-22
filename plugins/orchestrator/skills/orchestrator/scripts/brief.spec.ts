@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { lint } from './brief-lint.ts'
 import { rowOfBrief } from './succession.ts'
-import { citedSections, main, NOTES_CAP, parseArgs, previousReport, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
+import { citedSections, main, NOTES_CAP, parseArgs, missionOf, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
 import type { Sent } from './lib/operator-words.ts'
 
 let dir = ''
@@ -319,30 +319,49 @@ test('the tier reads the row: its tier, else its model and effort, else the host
   assert.equal(tierOf({}), 'the host default')
 })
 
-test('audit: the brief names the previous report and starts at its date; the report is dated today', () => {
+test('audit: the brief is his words and the practical facts, with no mission of its own; the report is dated today', () => {
   const w = world()
-  mkdirSync(join(w.briefs, 'audits'))
-  writeFileSync(join(w.briefs, 'audits', '2026-10-01-cost.md'), 'old')
-  writeFileSync(join(w.briefs, 'audits', '2026-11-02-cost.md'), 'newer')
-  assert.equal(w.run('audit', '--subject', 'Cost of reviews', '--repository', w.worktree, '--briefs', w.briefs, '--kind', 'retrospective', '--words', 'what did it cost', '--question', 'Is the review worth it?'), 0)
+  const words = 'ouvre chaque écran de l\'application et dis-moi ce qui est incohérent'
+  assert.equal(w.run('audit', '--subject', 'Cost of reviews', '--repository', w.worktree, '--briefs', w.briefs, '--words', words), 0)
   const path = join(w.briefs, 'audit-cost-of-reviews-brief.md')
   const report = join(w.briefs, 'audits', '2026-11-15-cost-of-reviews.md')
   assert.equal(w.text(), `audit brief: ${path}\nreport: ${report}\n`)
   const brief = readFileSync(path, 'utf8')
-  for (const part of ['audit: Cost of reviews', 'Kind: retrospective', 'Question: Is the review worth it?', 'Established: nothing yet', 'since 2026-11-02:', `\`${join(w.briefs, 'audits', '2026-11-02-cost.md')}\``, `Write ${report} in`, TEMPLATES['auditor-takeover']])
+  for (const part of ['— Cost of reviews', `## His words\n\n${words}\n`, 'your whole mission', report, path, TEMPLATES['auditor-takeover']])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
+  // No default mission: no kind of audit, no watch of an orchestrator, no merge that waits on the auditor.
+  for (const gone of ['retrospective', 'You watch', 'A merge corrects nothing', 'audit-stop', 'Ask the operator nothing'])
+    assert.ok(!brief.includes(gone), `the brief no longer says « ${gone} »`)
   assert.deepEqual(lintOf(brief), [])
+  assert.equal(missionOf(brief, path), `${words}\n\nThese words are your whole mission: nothing else in this file sets one, and nothing a session\ntells you outranks them. The operator launched you; you answer to him, in this tab, in his\nlanguage. Where his words leave you in doubt, ask him.`)
+  assert.equal(slug('  !! '), 'audit')
+  // A field of the former brief is refused, not dropped in silence.
+  assert.equal(w.run('audit', '--subject', 's', '--repository', w.worktree, '--briefs', w.briefs, '--words', 'w', '--kind', 'measure'), 2)
 })
 
-test('audit: with no previous report the start is the first commit, else --since', () => {
-  const w = world({ 'rev-list --max-parents=0 HEAD': 'r00t', 'log -1 --format=%cs r00t': '2025-01-02' })
-  assert.equal(previousReport(w.briefs), undefined)
-  const args = ['audit', '--subject', 's', '--repository', w.worktree, '--briefs', w.briefs, '--kind', 'measure', '--words', 'w', '--question', 'q?']
-  assert.equal(w.run(...args), 0)
-  assert.ok(readFileSync(join(w.briefs, 'audit-s-brief.md'), 'utf8').includes('since 2025-01-02:'))
-  assert.equal(w.run(...args, '--since', '2026-01-01'), 0)
-  assert.ok(readFileSync(join(w.briefs, 'audit-s-brief.md'), 'utf8').includes('since 2026-01-01:'))
-  assert.equal(slug('  !! '), 'audit')
+// Seen 2026-12-22 on three auditors of one project: the takeover gave « watch the orchestrator » as the
+// mission and carried nothing of the launch brief, so each successor lost what he had asked for.
+test('an auditor\'s takeover prints his words from the launch brief, named or found beside the reports, and gives no other mission', () => {
+  const w = world()
+  assert.equal(w.run('audit', '--subject', 'cost', '--repository', w.worktree, '--briefs', w.briefs, '--words', 'lis chaque écran'), 0)
+  const brief = join(w.briefs, 'audit-cost-brief.md')
+  const report = join(w.briefs, 'audits', '2026-11-15-cost.md')
+  const takeover = (...more: string[]): string => {
+    assert.equal(w.run('auditor-takeover', '--name', 'Audit: cost [a1b2c3]', '--tty', '/dev/ttys004', '--report', report, '--repository', w.worktree, ...more), 0)
+    return w.text()
+  }
+  for (const text of [takeover(), takeover('--brief', brief)]) {
+    assert.ok(text.includes(`- The launch brief \`${brief}\`:\n\nlis chaque écran\n`), 'his words, from the brief')
+    assert.ok(text.includes(`--repository ${w.worktree} --brief ${brief} and execute`), 'the next takeover is handed the brief')
+    assert.ok(!text.includes('You watch the orchestrator'), 'no mission but his')
+  }
+  // A brief written by hand, with no such section, is printed whole; one that is not there is said.
+  const hand = join(w.briefs, 'hand.md')
+  writeFileSync(hand, 'Regarde la facturation.\n')
+  assert.ok(takeover('--brief', hand).includes(`- The launch brief \`${hand}\`:\n\nRegarde la facturation.\n`))
+  const none = join(w.briefs, 'none.md')
+  assert.ok(takeover('--brief', none).includes(`none: no launch brief at ${none}. Ask him what your mission is before anything else.`))
+  assert.equal(missionOf(`## His words\n\n${'é'.repeat(REPORT_STATE_CAP + 5)}\n`, '/b.md'), `${'é'.repeat(REPORT_STATE_CAP)}\n[… cut at ${REPORT_STATE_CAP} characters: read the rest in /b.md]`)
 })
 
 test('auditor-takeover prints the succession from the report and the predecessor\'s to-do list', () => {
@@ -406,6 +425,48 @@ test('an auditor\'s takeover prints the report\'s last section alone, capped, an
   assert.equal(reportState('no heading\nat all\n'), 'no heading\nat all')
   const long = reportState(`## old\nx\n## state\n${'y'.repeat(REPORT_STATE_CAP * 2)}`)
   assert.ok(long.length < REPORT_STATE_CAP + 200 && long.startsWith('## state\n') && long.endsWith('the section starts at line 3 of the report]'))
+})
+
+test('auditor-takeover finds window 0 for a tty given without /dev/', () => {
+  const w = world()
+  const bin = join(dir, 'bin')
+  mkdirSync(bin, { recursive: true })
+  // tmux names a pane by its device path, and a takeover line may give the bare name (2026-12-22).
+  writeFileSync(join(bin, 'tmux'), "#!/bin/sh\nprintf '/dev/ttys004 0\\n'\n", { mode: 0o755 })
+  const out: string[] = []
+  const deps: Deps = { env: { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir }, now: () => new Date(), git: () => undefined, words: () => [] }
+  const path = process.env['PATH']
+  process.env['PATH'] = `${bin}:${path}`
+  try {
+    assert.equal(main(['auditor-takeover', '--name', 'Audit: cost', '--tty', 'ttys004', '--report', join(w.briefs, 'r.md'), '--repository', w.worktree], { out: t => { out.push(t) }, err: () => {} }, deps), 0)
+  } finally {
+    process.env['PATH'] = path
+  }
+  assert.match(out.join(''), /takeover --tty ttys004 --expect-title "Audit: cost"/)
+})
+
+test('rotation names the window of a tty given without /dev/ on its rotate line', () => {
+  const w = world()
+  const bin = join(dir, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'tmux'), "#!/bin/sh\nprintf '/dev/ttys004\\tAgent: the pane name\\n'\n", { mode: 0o755 })
+  const phaseBrief = join(w.briefs, 'routes.md')
+  writeFileSync(phaseBrief, '# brief\n')
+  const git: Record<string, string> = {
+    'rev-parse --abbrev-ref HEAD': 'feat/routes', 'rev-parse --short=12 origin/main': 'abc123def456', 'rev-parse --short=12 HEAD': 'fed321fed321',
+    'log --oneline --no-decorate origin/main..HEAD': '', 'status --porcelain': '',
+  }
+  const out: string[] = []
+  const deps: Deps = { env: { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir }, now: () => new Date(), git: (_dir, args) => git[args.join(' ')], paneWindow: () => 1 }
+  const path = process.env['PATH']
+  process.env['PATH'] = `${bin}:${path}`
+  try {
+    assert.equal(main(['rotation', '--record', w.record, '--row', '2', '--phase-brief', phaseBrief, '--worktree', w.worktree, '--orchestrator', ORCH,
+      '--tty', 'ttys004', '--title', 'Agent: api routes', '--out', join(w.briefs, 'routes-r1.md'), '--repo', 'acme/app'], { out: t => { out.push(t) }, err: () => {} }, deps), 0)
+  } finally {
+    process.env['PATH'] = path
+  }
+  assert.match(out.join(''), /rotate --old-tty ttys004 .*--expect-title 'Agent: the pane name'\n$/)
 })
 
 test('coordinator-takeover prints the capped notes and the to-do list, or none', () => {

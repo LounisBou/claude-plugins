@@ -27,10 +27,10 @@ import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|proof|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'proof', 'agent', 'escaped', 'cost', 'facts'])
+const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
 
 /**
  * What an open row waits on before it can start: nothing; a pull request merged, another row closed,
@@ -46,7 +46,7 @@ const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ')
 // A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
 const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && !isReadingClass(klass) && (typeof agent !== 'string' || agent === '')
 const PARKED_DEFECT = 'a defect row with no worker takes no `measure` blocker and no date: put a worker on it in this turn, the measure its first phase (its blocker `none`); it waits only on an artifact the module reads, `PR <owner/repo>#<n> merged`, `row <n> closed` or `release installed`'
-// A row nobody launched takes no date, whatever its class: only the operator's deferral (`defer`), a delivered row awaiting its proof and a reading planned at an instant do.
+// A row nobody launched takes no date, whatever its class: only the operator's deferral (`defer`) and a reading planned at an instant do.
 const isDatedDefect = (ctx: Context, blocker: string, row: Record<string, unknown>): boolean =>
   untilOf(blocker) !== undefined && !heldByDate({ ...row, blocker: 'until 2999-01-01T00:00:00Z' }, 0, prStatesOf(parsePrFile(fileText(prFilePath(stateRoot(ctx.deps.env))) ?? '')?.prs ?? []))
 // A date is written with why it was chosen, `until <ISO UTC time> — <reason>`: the reason is recorded apart, in `why`.
@@ -1003,13 +1003,9 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
 
 // ----- what a close or a postponement must show -----
 
-/** The line that records a proof in real use, one per machine, as the auditor reads it too. */
-const PROOF = /\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi
 const NO_OCCURRENCE = /\b(?:0|no|zero|zéro|aucune?)\s+(?:new\s+|nouvelle\s+)?occurrences?\b|faute d['’]occurrence|\bno recurrence\b|\bnot seen again\b/i
 const DETECTOR = /\bdetector:\s*\S/i
 
-// What `proof` takes: the dated line guardProof and the auditor's detector read, then what was seen.
-const PROOF_LINE = /^proof [A-Za-z0-9_-]+ \d{4}-\d{2}-\d{2}.*?: \S/i
 
 /** A row's words and the ones the command adds to them. */
 const withNote = (row: Row, words = ''): string => `${typeof row['note'] === 'string' ? row['note'] : ''}\n${words}`
@@ -1021,31 +1017,6 @@ function guardOccurrence(ctx: Context, words: string): void {
   }
 }
 
-/**
- * A defect fixed by a merge is closed once the fix is seen working in real use, not on a simulated test:
- * this machine and each one remote-machines.json names carry their dated line, one the fix does not touch too.
- * `source` is the pull request the defect came from, whose merge is no fix, unless the row's own reviews read
- * it: it is then the row's delivery.
- */
-async function guardProof(ctx: Context, row: Row, words: string, source: string): Promise<void> {
-  // Said in either order: `<ref> merged`, or `merged <ref>`.
-  const saidMerged = (ref: string): boolean => words.includes(`${ref} merged`) || new RegExp(`\\bmerged ${ref.replaceAll('.', '\\.')}(?!\\d)`).test(words)
-  const delivered = [...objects(row['prs']).map(pr => pr['pr']), field(row['surface'], 'pr')].some(pr => String(pr).toLowerCase() === source.toLowerCase())
-  const merged = prRefsOf(words).filter(ref => saidMerged(ref) && (delivered || !`/${source}`.toLowerCase().endsWith(`/${ref.toLowerCase()}`)))
-  if (!isDefectClass(row['class']) || merged.length === 0) return
-  const read = await ctx.deps.run(['hostname', '-s'])
-  const here = read.status === 0 ? read.stdout.trim() : ''
-  if (here === '') die(ctx, `${ctx.cmd}: this machine's name could not be read (hostname -s): the proofs are unverified`)
-  const path = join(protectedRoot(ctx.deps.env), 'remote-machines.json')
-  const remote = field(jsonOf(path), 'machines')
-  if (isFile(path) && (typeof remote !== 'object' || remote === null)) die(ctx, `${ctx.cmd}: ${path} could not be read: the proofs are unverified`)
-  const proved = [...words.matchAll(PROOF)].map(match => match[1]?.toLowerCase())
-  const missing = [here, ...Object.keys(remote ?? {})].filter(machine => !proved.includes(machine.toLowerCase()))
-  if (missing.length > 0) {
-    die(ctx, `${ctx.cmd}: row ${text(row['id'])}: ${merged.join(', ')} merged with no proof in real use on ${missing.join(', ')}: replay the defect's own gesture there, then one \`proof <machine> <UTC date>: <what was seen>\` per machine in the note or --verdict (a machine the fix does not touch: \`proof <machine> <UTC date>: not concerned — <why>\`)`)
-  }
-}
-
 async function close(ctx: Context, id: string, args: readonly string[]): Promise<void> {
   const found = options(ctx, 'close', args, ['--verdict', '--from'])
   const verdict = last(found, '--verdict')
@@ -1053,7 +1024,6 @@ async function close(ctx: Context, id: string, args: readonly string[]): Promise
   const held = rowOf(ctx, id)
   const words = withNote(held, verdict)
   guardOccurrence(ctx, words)
-  await guardProof(ctx, held, words, last(found, '--from') || String(field(held['from'], 'pr') ?? ''))
   const from = found.some(([f]) => f === '--from') ? await fromOf(ctx, last(found, '--from')) : undefined
   const closed = stamp(ctx)
   rewrite(ctx, id, row => Object.assign(row, { state: 'closed', verdict, closed }, from === undefined ? {} : { from }))
@@ -1329,15 +1299,6 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'cost') return cost(ctx, id, args)
   if (cmd === 'facts') return facts(ctx, id, args)
   if (cmd === 'close') return close(ctx, id, args)
-  // proof: added to the note of a row open or closed, a merged fix being proved after its close too.
-  if (cmd === 'proof') {
-    const line = (args[0] ?? '').replace(/\s+/g, ' ').trim()
-    if (args.length !== 1 || !PROOF_LINE.test(line)) die(ctx, 'proof: give one argument, `proof <machine> <UTC date>: <what was seen>`')
-    guardOccurrence(ctx, line)
-    return rewrite(ctx, id, row => {
-      row['note'] = typeof row['note'] === 'string' && row['note'] !== '' ? `${row['note']} | ${line}` : line
-    })
-  }
   // blocker and note change an open row: what it waits on, and the judgment a successor needs on it.
   if (cmd === 'blocker' || cmd === 'note') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `${cmd}: row ${id} is not open`)

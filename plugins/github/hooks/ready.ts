@@ -85,6 +85,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 export const READY = 'ready'
 export const NOT_READY = 'not ready'
 
+// The repositories the method does not apply to, lowercased (the operator's ruling of 2026-12-22 for the repository
+// that builds the method): the gate refuses no act there and no label is written. The engine holds the same list
+// (ghlib/meta.py, OUTSIDE_METHOD).
+export const OUTSIDE_METHOD: ReadonlySet<string> = new Set(['lounisbou/claude-plugins'])
+
+export const outsideMethod = (repo: string | undefined): boolean => repo !== undefined && OUTSIDE_METHOD.has(repo.trim().toLowerCase())
+
 const URL = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/
 const GH = /^(.*\/)?gh$/
 

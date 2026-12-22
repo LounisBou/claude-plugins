@@ -105,7 +105,7 @@ test('each of his requests shows the state its sources give it, the open ones fi
   const { screen } = folded
   expect(lineOf(screen, 'wait for the vendor')).toContain('▸ reçue 07/12')
   expect(lineOf(screen, 'export in CSV')).toContain('▸ en cours 07/12')
-  expect(lineOf(screen, 'fix the totals')).toContain('▸ preuve attendue 07/12')
+  expect(lineOf(screen, 'fix the totals')).toContain('▸ à clore 07/12')
   expect(lineOf(screen, 'send the invoice twice')).toContain('▸ à clore 01/07')
   expect(lineOf(screen, 'the lost subject')).toContain('▸ illisible 15/01 the lost subject — ligne 99 introuvable')
   expect(lineOf(screen, 'where is the key')).toContain('▸ terminée 07/12')
@@ -120,9 +120,10 @@ test('each of his requests shows the state its sources give it, the open ones fi
   // Paris is UTC+2 in summer and UTC+1 in winter.
   for (const said of [
     'dite le 01/07 à 22:30 · Orch: billing', 'dite le 15/01 à 21:30 · Orch: billing', 'ligne 3 (close) · api#5 fusionnée',
-    'ligne 3 : preuve box-1 02/07 08:15', 'ligne 1 (ouverte)', 'ligne 2 (ouverte) · api#7 fusionnée', 'Résultat : answered in the tab', '▾',
+    'ligne 1 (ouverte)', 'ligne 2 (ouverte) · api#7 fusionnée', 'Résultat : answered in the tab', '▾',
   ]) expect(open).toContain(said)
-  expect(open).not.toContain('preuve box-2')
+  // A row's note that holds a proof line of an earlier version is not read: nothing of it is drawn.
+  expect(open).not.toContain('preuve')
   for (const [path, text] of written) expect(store.get(path)).toBe(text)
 })
 
@@ -160,9 +161,10 @@ test('the same words said again are another request: a closed one never hides it
   expect(lineOf((await drawn(world(store))).screen, 'the pane is empty')).toContain('▸ reçue')
 })
 
-test('a closed request whose rows are proved reads « prouvée »', async () => {
+// 2026-12-22, his ruling: merged is done, with no proof in real use; he reopens a request whose defect he sees again.
+test('a closed request reads « terminée », whatever its rows say of a proof', async () => {
   const store = withMore([todo('closed and proved', '2026-12-07T08:00:00Z', { rows: [3], state: 'closed', closed: '2026-12-07T09:00:00Z', verdict: 'sent once' })])
-  expect(lineOf((await drawn(world(store))).screen, 'closed and proved')).toContain(' prouvée 07/12')
+  expect(lineOf((await drawn(world(store))).screen, 'closed and proved')).toContain(' terminée 07/12')
 })
 
 test('a request is not delivered while a row of it is left to do, nor on a pull request that is not its own', async () => {
@@ -226,7 +228,7 @@ test('the tab closed, its clock stops', async () => {
 })
 
 // A world he presses in: what the dispatch record was run with, whom a message went to, and a clock that moves.
-function pressed(store: Map<string, string>, over: { proof?: string; undelivered?: string } = {}) {
+function pressed(store: Map<string, string>, over: { undelivered?: string } = {}) {
   const dollar = world(store)
   const ran: (readonly string[])[] = []
   const sent: { to: unknown; text: string }[] = []
@@ -248,7 +250,7 @@ function pressed(store: Map<string, string>, over: { proof?: string; undelivered
     if (argv[0] === 'rm') for (const path of argv.slice(2)) store.delete(path)
     if (argv[0] !== 'env') return run(argv, init)
     ran.push(argv)
-    return { exitCode: over.proof ? 1 : 0, stdout: '', stderr: over.proof ?? '' }
+    return { exitCode: 0, stdout: '', stderr: '' }
   }
   const tree = async () => await drawRequests(dollar, { requestId: PANE_ID }) as Tree
   const keyOf = (words: string) => `Orch: billing#${item(words).id}`
@@ -260,15 +262,14 @@ function pressed(store: Map<string, string>, over: { proof?: string; undelivered
   return { dollar, ran, sent, prompts, clock, item, button, press, unfold, screen: async () => drawScreen(await tree() as Parameters<typeof drawScreen>[0], 240).join('\n') }
 }
 
-test('« Ça marche » on a delivered request proves its delivered rows for this machine, closes it and wakes nobody', async () => {
+test('« Ça marche » on a delivered request closes it, writes nothing on its rows and wakes nobody', async () => {
   const store = withMore([todo('two rows', '2026-12-07T13:00:00Z', { rows: [2, 3], waits: { on: 'your look', why: 'w', until: 'u', deadline: 'd', him: '2026-12-08T08:00:00Z' } })])
   const { press, unfold, item, ran, sent, prompts, screen } = pressed(store)
   expect(lineOf(await screen(), 'two rows')).toContain(' à confirmer 07/12')
   await unfold('two rows')
   expect(await screen()).toContain('Attend : vous — your look')
   await press('works', 'two rows')
-  const said = 'proof box-1 2026-12-08T10:00:00Z: son regard, depuis le volet'
-  expect(ran.map(argv => argv.slice(0, 3).concat(argv.slice(5)))).toEqual(['2', '3'].map(id => ['env', '-u', 'CLAUDE_CODE_SESSION_ID', 'proof', RECORD, id, said]))
+  expect(ran).toEqual([])
   expect([item('two rows').state, item('two rows').verdict, item('two rows').untold]).toEqual(['closed', 'son regard, depuis le volet, 08/12 11:00', true])
   expect([...sent, ...prompts]).toEqual([])
   expect(await screen()).toContain('Résultat : son regard, depuis le volet, 08/12 11:00')
@@ -295,7 +296,6 @@ test('nothing delivered, or « Abandonner »: the second press closes, the first
   expect(item(words).state).toBe('open')
   await press('works', words)
   await press('works', words)
-  // Its row is not delivered: no proof on it.
   expect([item(words).state, ran, sent]).toEqual(['closed', [], []])
 })
 
@@ -342,17 +342,13 @@ test('« Abandonner » on a request nobody works on wakes nobody: its holder rea
   expect([item('wait for the vendor').state, item('wait for the vendor').untold]).toEqual(['closed', true])
 })
 
-test('a follow-up that cannot be read, or a proof refused, never holds the close', async () => {
+test('a follow-up that cannot be read never holds the close', async () => {
   const lost = pressed(files())
   await lost.unfold('the lost subject')
   expect(await lost.screen()).toContain('Illisible : ligne 99 introuvable')
   await lost.press('works', 'the lost subject')
   await lost.press('works', 'the lost subject')
   expect([lost.item('the lost subject').state, lost.ran]).toEqual(['closed', []])
-  const refused = pressed(files(), { proof: 'ERROR: locked' })
-  await refused.unfold('fix the totals')
-  await refused.press('works', 'fix the totals')
-  expect(refused.item('fix the totals').verdict).toContain('preuve non écrite : ligne 2 (ERROR: locked)')
 })
 
 test('nothing but his press writes: every event of the tab leaves the lists and the record as they are', async () => {

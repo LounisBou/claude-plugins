@@ -3,7 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 import {
   COMPUTING_ITEM, askedCiUndraft, bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
-  recordKindFor, producerSlug, kindRefusal, autoMergeRefusal, notReadyRefusal, labelMove, stackedCi, supersedes,
+  recordKindFor, producerSlug, kindRefusal, autoMergeRefusal, notReadyRefusal, labelMove, stackedCi, supersedes, outsideMethod,
   type Gate, type RecordFile,
 } from './ready.ts'
 import { acceptanceDetail, producersOf } from '../core/pr-record.ts'
@@ -594,4 +594,11 @@ test('a record decides over another by its instant, then a failure, then the res
   expect(supersedes({ at, result: 'pass' }, { at, result: 'fail' })).toBe(false)
   expect([supersedes({ at, result: 'pass' }, { at, result: 'waived' }), supersedes({ at, result: 'waived' }, { at, result: 'pass' })]).toEqual([false, true])
   expect(supersedes({ at, result: 'pass' }, { at, result: 'pass' })).toBe(false)
+})
+
+test('the repository that builds the method is outside it, whatever its case', async () => {
+  expect(outsideMethod('LounisBou/claude-plugins')).toBe(true)
+  expect(outsideMethod(' lounisbou/Claude-Plugins ')).toBe(true)
+  expect(outsideMethod('acme/thing')).toBe(false)
+  expect(outsideMethod(undefined)).toBe(false)
 })

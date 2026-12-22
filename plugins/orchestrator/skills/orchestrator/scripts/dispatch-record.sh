@@ -14,7 +14,6 @@
 #   dispatch-record.sh undefer <record> <id>
 #   dispatch-record.sh blocker <record> <id> <b>   (what the open row waits on: none | PR <owner/repo>#<n> merged | row <n> closed | release installed | until <ISO UTC time> — <reason> | measure <what>)
 #   dispatch-record.sh note    <record> <id> "<text>"   (the open row's note of judgment; "" removes it)
-#   dispatch-record.sh proof   <record> <id> "proof <machine> <UTC date>: <what was seen>"   (added to the note of a row, open or closed)
 #   dispatch-record.sh agent   <record> <id> "Work: <subject>" [--setting <key>=<value>]... | "" "<name>"   (the session working the open row; the launcher writes it at a spawn or a rotation given the brief, with the settings it launched it with, `launch`; "" takes <name> off a row that still holds it)
 #   dispatch-record.sh escaped <record> <id>      (a defect got past this row's review)
 #   dispatch-record.sh cost    <record> <id> --session <session id> [--recount]   (adds that session's measured cost)
@@ -62,8 +61,7 @@
 # defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, and no date either, at `open` or
 # `blocker`: it gets an agent, whose first phase is the measure, or waits on an artifact the module reads (`PR … merged`,
 # `row … closed`, `release installed`). No row with no agent takes a date, whatever its class, but a reading planned at an instant
-# (class `measure`, `investigation` or `proof`): a date alone is that, the operator's deferral (`defer`) and a delivered row
-# (its note says its fix merged) awaiting its proof. The module names a defect row nobody is on, at each turn end
+# (class `measure`, `investigation` or `proof`): a date alone is that, and the operator's deferral (`defer`). The module names a defect row nobody is on, at each turn end
 # (« Défauts sans worker ni date ») and to the watch, unless what its blocker waits on is still to come.
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time> — <reason>`: `defer` refuses a row
 # without one (a defect with no agent gets it from `defer --until "until <ISO UTC time> — <reason>"`), and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
@@ -86,11 +84,7 @@
 # lands rounds later where nobody attributes it. `summary` names the classes where the
 # drop did not pay, so the reversion is a reading rather than an impression.
 #
-# A defect row (class `defect`, `fix` or `bugfix`) whose note or closing words say `<repo>#<n> merged`, the
-# pull request it came from aside, closes only with a proof in real use per machine, this one and each
-# remote-machines.json names: `proof <machine> <date>: <what was seen>`, or `...: not concerned — <why>`.
-# `proof` adds one such line to the row's note, open or closed (`note` takes open rows only, and
-# replaces the note, its proof lines with it).
+# A row closes at its merge; one whose defect is seen again is opened again.
 # Words that claim no occurrence (`0 occurrence`, `not seen again`...) at `close`, `defer`, `note` or a
 # dating `blocker` name what was read for it, `detector: <what was read>`.
 #

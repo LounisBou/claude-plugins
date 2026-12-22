@@ -3,12 +3,11 @@
 //   brief.sh phase --record <dispatch record> --row <id> --plan <phase file> --worktree <dir> --branch <b>
 //     --orchestrator "<name [ref]>" --out <path> [--base <ref>] [--spec <path>]
 //     [--report <path>] [--scope "<text>"] [--repo <owner/name>]
-//   brief.sh audit --subject <s> --repository <dir> --briefs <dir> --kind <kind> --words "<his words>"
-//     --question "<text>" [--established "<text>"] [--since <date>] [--reading "<text>"] [--records "<text>"]
+//   brief.sh audit --subject <s> --repository <dir> --briefs <dir> --words "<his words>"
 //   brief.sh rotation --record <dispatch record> --row <id> --phase-brief <path> --worktree <dir> --orchestrator "<name [ref]>"
 //     --tty <old agent's tty> --title "<Work: x>" --out <path> [--base <ref>] [--plan <path> [--phase "<heading>"]]
 //     [--report <the old agent's report>] [--new-report <path>] [--in-flight "<line>"] [--decisions "<line>"] [--repo <owner/name>]
-//   brief.sh auditor-takeover --name "<Audit: x>" --tty <tty> --report <path> --repository <dir>
+//   brief.sh auditor-takeover --name "<Audit: x>" --tty <tty> --report <path> --repository <dir> [--brief <path>]
 //   brief.sh coordinator-takeover --name "<Coord: x>" --tty <tty>
 //
 // Each fills a template of the plugin (`templates/`) from what the state already holds: `phase` from
@@ -19,15 +18,15 @@
 // items and the replaced agent's last report, the agent's two lines (in flight, decisions) when it
 // gave them, and says the launcher's line that starts the replacement on it (`rotate`, or `spawn` for an
 // agent already gone);
-// `audit` from the briefs directory (the previous report, its date) and the repository; the two
+// `audit` from his words, which are the auditor's whole mission, and the repository; the two
 // takeovers from what the operator sent the session handing over (lib/operator-words.ts), printed first, its
-// to-do list and, for the coordinator, its notes, for the auditor the last section of its report. The
+// to-do list and, for the coordinator, its notes, for the auditor his words in its launch brief and the last section of its report. The
 // session that dispatches passes paths and, at most, a few words of its own judgment; a brief typed by
 // hand cost its orchestrator thousands of tokens of context each. `phase`, `rotation` and `audit`
 // write the brief to a file and say its path; a takeover prints its text, as `succession.sh takeover` does. A field the
 // template holds that this command does not fill is refused, so no brief leaves with a `{{FIELD}}`.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readText } from '../../../core/store.ts'
@@ -59,7 +58,6 @@ export const HANDSHAKE = template('takeover-handshake.md')
 const SCRIPT = join(here, 'brief.sh')
 const LAUNCHER = join(root, 'skills', 'iterm-agents', 'scripts', 'iterm-agent.sh')
 const COORDINATOR = join(root, 'skills', 'coordinator', 'scripts', 'coordinator.sh')
-const RHYTHM = join(here, 'rhythm.sh')
 const CHECKLIST = join(root, 'skills', 'orchestrator', 'references', 'screenshot-checklist.md')
 /** The coordinator's notes are printed this far, at most. */
 export const NOTES_CAP = 4000
@@ -77,11 +75,11 @@ const FLAGS: Record<Command, { readonly required: readonly string[]; readonly op
     paths: ['record', 'phase-brief', 'worktree', 'out', 'plan', 'report', 'new-report'],
   },
   audit: {
-    required: ['subject', 'repository', 'briefs', 'kind', 'words', 'question'],
-    optional: ['established', 'since', 'reading', 'records'],
+    required: ['subject', 'repository', 'briefs', 'words'],
+    optional: [],
     paths: ['repository', 'briefs'],
   },
-  'auditor-takeover': { required: ['name', 'tty', 'report', 'repository'], optional: [], paths: ['report', 'repository'] },
+  'auditor-takeover': { required: ['name', 'tty', 'report', 'repository'], optional: ['brief'], paths: ['report', 'repository', 'brief'] },
   'coordinator-takeover': { required: ['name', 'tty'], optional: [], paths: [] },
 }
 
@@ -381,38 +379,21 @@ export const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0
 const localDate = (now: Date): string =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
-/** The newest report under `<briefs>/audits/`, by the date its name starts with; undefined when there is none. */
-export function previousReport(briefs: string): string | undefined {
-  const dir = join(briefs, 'audits')
-  if (!existsSync(dir)) return undefined
-  const found = readdirSync(dir).filter(name => /^[0-9]{4}-[0-9]{2}-[0-9]{2}-.+\.md$/.test(name)).sort().at(-1)
-  return found === undefined ? undefined : join(dir, found)
-}
+/** Where `audit` writes the brief of a subject, and where a takeover given no --brief looks for it. */
+export const auditBriefPath = (briefs: string, subject: string): string => join(briefs, `audit-${slug(subject)}-brief.md`)
 
 function auditValues(f: Fields, deps: Deps): Values {
   const repository = f['repository'] ?? ''
   if (!existsSync(repository)) return { error: `no repository at ${repository}` }
   const briefs = f['briefs'] ?? ''
-  const previous = previousReport(briefs)
-  const firstCommit = (): string => {
-    const roots = deps.git(repository, ['rev-list', '--max-parents=0', 'HEAD'])?.split('\n')[0]
-    return (roots === undefined ? undefined : deps.git(repository, ['log', '-1', '--format=%cs', roots])) ?? 'its first commit'
-  }
-  const since = f['since'] ?? (previous === undefined ? firstCommit() : basename(previous).slice(0, 10))
+  const subject = f['subject'] ?? ''
   return {
     PROJECT: projectOf(repository, join(repository, 'x')).split('/').at(-1) ?? '',
-    SUBJECT: f['subject'] ?? '',
-    KIND: f['kind'] ?? '',
+    SUBJECT: subject,
     WORDS: f['words'] ?? '',
-    QUESTION: f['question'] ?? '',
-    ESTABLISHED: f['established'] ?? 'nothing yet',
     REPOSITORY: repository,
-    SINCE: since,
-    READING: f['reading'] ?? 'none known',
-    RECORDS: f['records'] ?? 'none',
-    PREVIOUS_REPORT: previous === undefined ? 'none' : `\`${previous}\``,
-    RHYTHM: RHYTHM,
-    REPORT_PATH: join(briefs, 'audits', `${localDate(deps.now())}-${slug(f['subject'] ?? '')}.md`),
+    REPORT_PATH: join(briefs, 'audits', `${localDate(deps.now())}-${slug(subject)}.md`),
+    BRIEF_PATH: auditBriefPath(briefs, subject),
     SUCCESSION_TEMPLATE: TEMPLATES['auditor-takeover'],
     ITERM_AGENT_SH: LAUNCHER,
     BRIEF_SH: SCRIPT,
@@ -466,13 +447,31 @@ export function reportState(text: string | undefined): string {
   return `${kept}\n[… cut at ${REPORT_STATE_CAP} characters: the section starts at line ${start + 1} of the report]`
 }
 
+/**
+ * His words as an auditor's launch brief holds them: its « His words » section, else the whole brief
+ * (one written before that section existed, or by hand), within REPORT_STATE_CAP characters. A brief
+ * that is not there is said, with where it was looked for: the successor asks him, it invents no mission.
+ */
+export function missionOf(text: string | undefined, path: string): string {
+  if (text === undefined || text.trim() === '') return `none: no launch brief at ${path}. Ask him what your mission is before anything else.`
+  const lines = text.replace(/\n+$/, '').split('\n')
+  const start = lines.findIndex(line => line.trim() === '## His words')
+  const rest = start < 0 ? lines : lines.slice(start + 1)
+  const end = start < 0 ? -1 : rest.findIndex(line => line.startsWith('## '))
+  const section = (end < 0 ? rest : rest.slice(0, end)).join('\n').trim()
+  return section.length <= REPORT_STATE_CAP ? section : `${[...section].slice(0, REPORT_STATE_CAP).join('')}\n[… cut at ${REPORT_STATE_CAP} characters: read the rest in ${path}]`
+}
+
 function auditorValues(f: Fields, deps: Deps): Values {
   const repository = f['repository'] ?? ''
   const name = f['name'] ?? ''
+  // The brief the launch wrote: named, else beside the report's directory under the subject's name.
+  const brief = f['brief'] ?? auditBriefPath(dirname(dirname(f['report'] ?? '')), subjectOf(name))
   return {
     HIS_WORDS: hisWords(name, f['tty'] ?? '', deps),
+    MISSION: missionOf(readText(brief), brief),
+    BRIEF_PATH: brief,
     REPORT_STATE: reportState(readText(f['report'] ?? '')),
-    AUDIT_TEMPLATE: TEMPLATES.audit,
     PROJECT: projectOf(repository, join(repository, 'x')).split('/').at(-1) ?? '',
     SUBJECT: subjectOf(name),
     PREDECESSOR: name,
@@ -552,7 +551,7 @@ export function main(argv: readonly string[], io: Io, deps: Deps, templates: Rea
   if (unknown.length > 0) return fail(`the template has fields this command does not fill: ${unknown.map(name => `{{${name}}}`).join(', ')}`)
   const filled = fill(text, values)
   if (parsed.command === 'phase' || parsed.command === 'rotation' || parsed.command === 'audit') {
-    const out = parsed.command === 'audit' ? join(parsed.fields['briefs'] ?? '', `audit-${slug(parsed.fields['subject'] ?? '')}-brief.md`) : parsed.fields['out'] ?? ''
+    const out = parsed.command === 'audit' ? auditBriefPath(parsed.fields['briefs'] ?? '', parsed.fields['subject'] ?? '') : parsed.fields['out'] ?? ''
     try {
       mkdirSync(dirname(out), { recursive: true })
       writeFileSync(out, filled)

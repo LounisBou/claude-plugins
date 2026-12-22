@@ -2,11 +2,10 @@
 // The launched sessions that are not working, over a faked $: the store's rows, wait files, chains and host records of
 // one orchestrator's tick, and what it closes, tells itself and tells the operator.
 import { expect, test } from 'claude-code/testing'
-import { RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
+import { IDLE_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { atRestPastCache } from '../supervision.ts'
 import { register as registerSupervision, relayTurnEnd } from '../supervision.ts'
-import { IDLE_MS } from '../auditor-causes.ts'
 import { HANDED_MS } from '../ledger.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { register } from '../register.ts'
@@ -223,6 +222,8 @@ test('a recorded delivery is closed at once, its orchestrator told how to resume
   expect(closed()).toEqual(['/dev/ttys002'])
   expect(prompts).toHaveLength(1)
   expect(prompts[0]).toContain('spawn --resume s-mine --dir "/w/clone" --title "Work: mine"')
+  // The launcher is named, its deployed path never spelled out in each line.
+  expect(prompts[0]).not.toContain('iterm-agent.sh')
   expect(JSON.parse(files.get(MARK)!)).toEqual({ session: 's-mine', agent: 'Work: mine', orchestration: 'Orch: billing', head: HEAD, unanswered: '2026-12-02T10:59:00.000Z', at: new Date(NOW).toISOString() })
 })
 
@@ -683,7 +684,7 @@ test('a store that fails keeps no agent open unsaid: unmarked it stays open for 
   failing = 'held-deliveries'
   await deliveredPass(dollar, NOW)
   expect(closed()).toContain('/dev/ttys002')
-  expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002, session s-mine) is closed on its delivery')
+  expect(prompts.at(-1)).toContain('[module] Work: mine is closed on its delivery; within the hour the launcher\'s `spawn --resume s-mine --dir "/w/clone" --title "Work: mine"` resumes it.')
 })
 
 const RECORD = '/briefs/billing/dispatch-record.jsonl'
@@ -821,7 +822,7 @@ test('arming the reading is logged with its session and the next reading due', a
 
 // Seen 2026-12-03 (row 751): only an orchestrator's own tick asked the reload with no turn after the install, so an idle
 // coordinator, auditor or orchestrator with nothing watched ran the old commit. Their five-minute beat asks it.
-// Mutation: `await beatReload($)` removed from `arm` in resting.ts or in auditor-wake.ts: that beat's roles ask nothing.
+// Mutation: `await beatReload($)` removed from `arm` in resting.ts: that beat's roles ask nothing.
 test('an idle coordinator, auditor and orchestrator with nothing watched ask the reload of a newer installed commit on their beat', async () => {
   const [running, installed] = ['a'.repeat(40), 'b'.repeat(40)]
   const cache = '/cfg/deploys/lounisbou'
@@ -906,6 +907,6 @@ test('close lines alone wake no orchestrator at rest past its cache: they are ke
   await deliveredPass(dollar, NOW)
   expect(closed()).toEqual(['/dev/ttys002'])
   expect(prompts).toEqual([])
-  expect([...files].find(([path]) => path.endsWith('/store/news/sessions/s-me'))?.[1]).toContain('Work: mine (/dev/ttys002, session s-mine) is closed on its delivery')
+  expect([...files].find(([path]) => path.endsWith('/store/news/sessions/s-me'))?.[1]).toContain('[module] Work: mine is closed on its delivery; within the hour the launcher\'s `spawn --resume s-mine --dir "/w/clone" --title "Work: mine"` resumes it.')
   expect(JSON.parse(files.get(HELD)!)).toEqual([])
 })

@@ -139,7 +139,7 @@ test('an orchestrator closed with no handover is taken up from the state alone: 
     'whom it succeeds': 'SUCCESSOR ORCHESTRATOR of `Orch: belt`',
     'the predecessor\'s close': 'close --tty /dev/ttys009 --expect-title "Orch: belt"',
     'the open rows': 'open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide',
-    'who owns each row': '- Row owners: routes (2): api; pages (3): ruling; guide (4): READY NOT STARTED; cache (5): READY NOT STARTED; rules (6): blocked: row 2 closed',
+    'who owns each row': '- Row owners: routes (2): api; guide (4): READY NOT STARTED; cache (5): READY NOT STARTED\n',
     'the pull requests': 'acme/app#12 en cours (worker Agent: pr)',
     'the live agents': '- Workers running (name and reference, brief path): Agent: api',
     'the open question, verbatim': '[q-2] **Question 1 of 1**\nWhich schema?',
@@ -199,13 +199,15 @@ test('the Live state: the open rows at level 1, their owners by agent, ruling or
   const w = world()
   assert.equal(w.run(), 0)
   const text = w.text()
-  assert.match(text, /- Rows open \(id, label, what remains\): open=2 label=API: routes agent=Agent: api; deferred=3 label=UI: pages ruling=ruling 4; open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide; open=5 label=PERF: cache blocker=PR acme\/app#12 merged; open=6 label=LINT: rules blocker=row 2 closed\n/)
-  assert.match(text, /- Row owners: routes \(2\): api; pages \(3\): ruling; guide \(4\): READY NOT STARTED; cache \(5\): READY NOT STARTED; rules \(6\): blocked: row 2 closed\n/)
+  assert.match(text, /- Rows open \(id, label, what remains\): open=2 label=API: routes agent=Agent: api; open=4 label=DOCS: guide blocker=row 1 closed note=start from the old guide; open=5 label=PERF: cache blocker=PR acme\/app#12 merged; 2 more wait on a blocker that stands or on his ruling, not listed: `\S+dispatch-record\.sh summary \S+ --open`\n/)
+  // A row that waits is counted, never listed: neither the deferred one nor the one whose blocker stands.
+  assert.ok(!text.includes('UI: pages') && !text.includes('LINT: rules'))
+  assert.match(text, /- Row owners: routes \(2\): api; guide \(4\): READY NOT STARTED; cache \(5\): READY NOT STARTED\n/)
   assert.match(text, /- Pull requests open \(number, head, where each stands\): acme\/app#12 en cours \(worker Agent: pr\)\n/)
   assert.match(text, /- Workers running \(name and reference, brief path\): Agent: api\n/)
   assert.ok(text.includes('[q-2] **Question 1 of 1**\nWhich schema?'))
   assert.ok(!text.includes('q-1') && !text.includes('q-3') && !text.includes('acme/site#7') && !text.includes('Agent: site'))
-  assert.match(w.err.join(''), /^takeover: chars=[0-9]+ rows=5 ready=2 prs=1 agents=1 questions=1 todo_stray=2 pruned=round:0\n$/)
+  assert.match(w.err.join(''), /^takeover: chars=[0-9]+ rows=5 waiting=2 ready=2 prs=1 agents=1 questions=1 todo_stray=2 pruned=round:0\n$/)
 })
 
 test('takeover archives the round\'s entries settled over a day ago, and counts them in its pruned field', () => {
@@ -358,15 +360,19 @@ test('ownersOf names each open row\'s live agent as its `agent` names it, a defe
   assert.deepEqual(ownersOf({ rows: [rows[5] ?? { id: '', line: '' }], prs: [], agents: [], questions: [] }), ['nobody on it (6): blocker unread: none'])
 })
 
-test('a takeover shows beside each dated row the reason of its date, « no reason written » for a row recorded without one', () => {
+test('a takeover counts the rows whose date has not come and lists none of them; a row\'s owner carries the reason of its date', () => {
   const rows = [
     { id: 1, label: 'DOMAIN: cutover', state: 'open', blocker: 'until 2026-11-16T08:00:00Z', why: 'the change window' },
     { id: 2, label: 'OLD: recorded before', state: 'open', blocker: 'until 2026-11-16T08:00:00Z' },
   ]
   const w = world({ rows: rows.map(row => JSON.stringify(row)).join('\n') + '\n' })
   assert.equal(w.run(), 0)
-  assert.match(w.text(), /open=1 label=DOMAIN: cutover blocker=until 2026-11-16T08:00:00Z — the change window; open=2 label=OLD: recorded before blocker=until 2026-11-16T08:00:00Z — no reason written\n/)
-  assert.match(w.text(), /- Row owners: cutover \(1\): blocked: until 2026-11-16T08:00:00Z — the change window; recorded before \(2\): blocked: until 2026-11-16T08:00:00Z — no reason written\n/)
+  assert.match(w.text(), /- Rows open \(id, label, what remains\): none; 2 more wait on a blocker that stands or on his ruling, not listed: /)
+  assert.match(w.text(), /- Row owners: none\n/)
+  assert.ok(!w.text().includes('cutover'))
+  assert.deepEqual(ownersOf({ rows: openRows(rows), prs: [], agents: [], questions: [] }, () => 'standing'), [
+    'cutover (1): blocked: until 2026-11-16T08:00:00Z — the change window', 'recorded before (2): blocked: until 2026-11-16T08:00:00Z — no reason written',
+  ])
 })
 
 test('ownersOf reads a deferred row as ruling until its until date, then DEFERRED DUE, which goes back to the operator; a deferred row with no date stays ruling', () => {
@@ -817,7 +823,7 @@ test('a takeover in a worktree names its project by origin, prints the not-insta
   const env = { ...i.env, ORCHESTRATOR_STATE_DIR: w.state }
   assert.equal(main(['takeover', w.record, '--worktree', i.repo], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => new Date(i.merged.getTime() + 3_600_000), prState: () => undefined }), 0)
   assert.ok(out.join('').startsWith('# Orchestrator succession brief — acme/belt\n'))
-  assert.match(out.join(''), /- Row owners: it \(1\): blocked: release installed\n/)
+  assert.match(out.join(''), /- Row owners: none\n/)
   assert.match(out.join(''), /; installed: 1 merged PRs not installed, oldest 1 h\n/)
   const tip = execFileSync('git', ['-C', i.repo, 'rev-parse', 'origin/main'], { encoding: 'utf8' }).trim()
   writeFileSync(join(i.env['CLAUDE_CONFIG_DIR'] ?? '', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'orchestrator@acme': [{ gitCommitSha: tip }] } }))
@@ -953,11 +959,11 @@ test('a blocker still standing keeps its word over an open pull request the row 
   const out: string[] = []
   const env = { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config') }
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: (_repo, pr) => (pr === 31 ? 'MERGED' : 'OPEN'), openPrs: () => [{ repo: 'acme/flow', pr: 30, head: 'a'.repeat(40) }] }), 0)
-  assert.match(out.join(''), /- Row owners: after flow#30 \(1\): blocked: PR acme\/flow#30 merged; FIX acme\/flow#31 merged since \(2\): NO OWNER\n/)
+  assert.match(out.join(''), /- Row owners: FIX acme\/flow#31 merged since \(2\): NO OWNER\n/)
   // Opened since the file's last reading: absent from its open list, its ledger line still owns the row.
   out.length = 0
   assert.equal(main(['takeover', w.record], env, { out: t => { out.push(t) }, err: () => {} }, { cwd: dir, list: () => undefined, homes: () => [], now: () => NOW, prState: (_repo, pr) => (pr === 30 ? 'OPEN' : undefined), openPrs: () => [{ repo: 'acme/flow', pr: 30, head: 'a'.repeat(40) }] }), 0)
-  assert.match(out.join(''), /- Row owners: after flow#30 \(1\): blocked: PR acme\/flow#30 merged; FIX acme\/flow#31 merged since \(2\): acme\/flow#31 en cours \(worker Agent: gone\)\n/)
+  assert.match(out.join(''), /- Row owners: FIX acme\/flow#31 merged since \(2\): acme\/flow#31 en cours \(worker Agent: gone\)\n/)
 })
 
 test('an owner file that names none says on stderr that the session\'s own name stands in', () => {

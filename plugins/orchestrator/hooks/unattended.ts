@@ -34,7 +34,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 
 // `autoMerge`: github's auto-merge list as read for this reading (empty when no pull request carries Ready, or when it could not be read).
 // `ready`: the open rows whose blocker has fallen (`none`, or an `until` past) that no live agent and no open pull request holds; `readyLine` says them.
-// `defectLine`: the open defect rows that need a worker now (core's `unstaffedDefects`), said at every turn end.
+// `defectLine`: the open defect rows that need a worker now (core's `unstaffedDefects`).
 // `ended`: the session's own lines whose pull request the file reads merged or closed, each with its record; `kept`: its lines still open; `records`: its records, each with its path and its text.
 // `live`: the names of the agents the launcher lists running, among those a line names (every one when its listing could not be read);
 // `tabs`: the tabs it lists running, by name, on the whole machine, each with its tty and whether it is idle (none when its listing was not read or could not be);
@@ -290,7 +290,7 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
     .filter(u => u.waits !== undefined || u.conflict === true || !delivered.has(states.get(prKey(u.repo, u.pr))?.sha ?? ''))
   const toMerge = autoMerge.size === 0 ? [] : unattended({ open, lines: kept, live, now }).filter(u => u.waits?.why === 'ready' && autoMerge.has(u.repo.toLowerCase()))
   const texts = own.map(record => record.text)
-  // The pull requests' states the machine's file reads, for a row whose fix merged and whose date waits on its proof.
+  // The pull requests' states the machine's file reads, for a row whose fix merged.
   const filePrs = (file ?? await readPrFile($))?.prs ?? []
   const prStates = prStatesOf(filePrs)
   const release = await releaseRead($, filePrs)
@@ -399,8 +399,7 @@ const pending = new Map<string, string[]>()
 
 export function register(on: On<Held>): void {
   // The lines the last reading of each session had: a line met again is no news, the pane and the
-  // refusal of a done still carry it, so the context says only what changed since the turn before
-  // (the defect line aside).
+  // refusal of a done still carry it, so the context says only what changed since the turn before.
   const lastRead = new Map<string, string[]>()
   on('turn.complete', {}, async ($, e, next) => {
     if (e.agentId) return next(e)
@@ -409,13 +408,11 @@ export function register(on: On<Held>): void {
       const reading = await boundedReading($, sessionId)
       if (reading !== null) {
         // Each line is told apart: a change of one never says the others again.
-        const read = [reading.line, reading.readyLine].flatMap(text => (text ?? '').split('\n').filter(said => said !== ''))
+        const read = [reading.line, reading.readyLine, reading.defectLine].flatMap(text => (text ?? '').split('\n').filter(said => said !== ''))
         const before = lastRead.get(sessionId) ?? []
         lastRead.set(sessionId, read)
         // A change leaves the new lines only, beside the lines an earlier turn end left that no prompt has said yet and that still hold.
         const owed = [...(pending.get(sessionId) ?? []).filter(text => read.includes(text)), ...read.filter(text => !before.includes(text))]
-        // The defect line is no news to tell once: every turn end says it until no row is left on it.
-        if (reading.defectLine !== null) owed.push(reading.defectLine)
         if (owed.length === 0) pending.delete(sessionId)
         else pending.set(sessionId, owed)
         await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys })

@@ -3157,7 +3157,7 @@ AUDLAUNCH=$(printf '%s' "$AUDOUT" | sed -n 's/^launch=//p')
 check "an auditor is named by its title and comes up under remote control under it" "1|1" \
   "$(printf '%s' "$AUDLAUNCH" | grep -c -- "--name 'Audit: tm'")|$(printf '%s' "$AUDLAUNCH" | grep -c -- "--remote-control 'Audit: tm'")"
 check "and without the setting that turns remote control off" "0" "$(printf '%s' "$AUDLAUNCH" | grep -c -- 'remoteControlAtStartup')"
-check "an auditor runs on the caller's model with no flag to ask for it" "1" "$(printf '%s' "$AUDLAUNCH" | grep -c -- '--model aud-model')"
+check "an auditor runs on Fable with no flag to ask for it, whatever its caller runs on" "1|0" "$(printf '%s' "$AUDLAUNCH" | grep -c -- '--model fable --effort high')|$(printf '%s' "$AUDLAUNCH" | grep -c -- '--model aud-model')"
 check "an auditor anchors on self, past no agent, and the dry run says what it is" "1|1|1" \
   "$(printf '%s' "$AUDOUT" | grep -c '^anchor=self$')|$(printf '%s' "$AUDOUT" | grep -c '^auditor=yes$')|$(printf '%s' "$AUDOUT" | grep -c '^successor=no$')"
 check "an auditor sits on the LEFT of the orchestrator it audits; a successor and a plain anchor sit on its RIGHT" "left|right|right" \
@@ -3194,16 +3194,16 @@ for AUDFLAG in --successor '--right-of self' '--left-of /dev/ttys555' --title-fr
   check "an auditor refuses $AUDFLAG" "1|1" \
     "$(aud --auditor --title 'Audit: x' $AUDFLAG >/dev/null 2>&1; echo $?)|$(aud --auditor --title 'Audit: x' $AUDFLAG | grep -c "is not an auditor's")"
 done
-check "an auditor with no readable pair is refused, naming where its transcript was looked for" "1" \
-  "$(CLAUDE_CODE_SESSION_ID=s-aud-none ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" bash "$AGENT" spawn --dir "$WORK" --auditor --title 'Audit: x' --prompt p 2>&1 | grep -cF "no transcript for session s-aud-none under $ORCHESTRATOR_PROJECTS_DIR")"
-check "--inherit-model beside --auditor asks for what is already implied" "1" \
+check "an auditor launched by a session whose pair cannot be read is launched all the same: it reads none" "0|1" \
+  "$(CLAUDE_CODE_SESSION_ID=s-aud-none ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" bash "$AGENT" spawn --dir "$WORK" --auditor --title 'Audit: x' --prompt p 2>&1 | grep -cF "no transcript for session s-aud-none")|$(CLAUDE_CODE_SESSION_ID=s-aud-none ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" bash "$AGENT" spawn --dir "$WORK" --auditor --title 'Audit: x' --prompt p 2>&1 | sed -n 's/^launch=//p' | grep -c -- '--model fable --effort high')"
+check "--inherit-model beside --auditor runs it on its caller's pair" "1" \
   "$(audl --auditor --inherit-model --title 'Audit: x' | grep -c -- '--model aud-model')"
 # An auditor given its pair runs on it (the caller's pair is read only when none is given).
 AUDPAIR=$(aud --auditor --model m-x --effort low --title 'Audit: tm')
 check "an auditor given --model and --effort runs on that pair, not its caller's" "1|0" \
   "$(printf '%s' "$AUDPAIR" | grep -c -- '--model m-x --effort low')|$(printf '%s' "$AUDPAIR" | grep -c -- '--model aud-model')"
-check "an auditor given neither runs on its caller's model and effort" "1" \
-  "$(audl --auditor --title 'Audit: tm' | grep -c -- '--model aud-model --effort high')"
+check "an auditor given neither runs on Fable at effort high, not on its caller's pair" "1|0" \
+  "$(audl --auditor --title 'Audit: tm' | grep -c -- '--model fable --effort high')|$(audl --auditor --title 'Audit: tm' | grep -c -- '--model aud-model')"
 check "an auditor given a model without an effort is refused" "1" \
   "$(aud --auditor --model m-x --title 'Audit: tm' >/dev/null 2>&1; echo $?)"
 
@@ -4372,7 +4372,7 @@ check "a command planted under a skill's name falls the check, and names it" "co
 # `orchestrator:<file>`, and a copy would list it twice. A command file of that kind the table does
 # not know is one whose short name nobody chose; one of the other kind the table names is doubled.
 # The panes have no command file: the module registers `/supervision`, so they have no short name.
-COMMAND_NAMES='audit:orchestrator-audit audit-stop:orchestrator-audit-stop coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping uninstall:orchestrator-uninstall'
+COMMAND_NAMES='audit:orchestrator-audit coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping uninstall:orchestrator-uninstall'
 short_names_wrong() {  # <commands dir> <table>: one line per command named, unnamed, unknown or doubled
   local pair f stem listed
   for f in "$1"/*.md; do
@@ -4550,10 +4550,14 @@ check "no template, command or orchestrator skill teaches --successor --inherit-
   "$(grep -rlE -e '--successor( [^`]*)? --inherit-model' "$ROOT/templates" "$ROOT/commands" "$ROOT/skills/orchestrator" 2>/dev/null | wc -l | tr -d ' ')"
 AUDSUCCFILLED="$WORK/audit-succession-filled.md"
 mkdir -p "$WORK/aud-fill/audits"; : > "$WORK/aud-fill/audits/2026-11-27-tm.md"
+# The launch brief the takeover reads his words from, where `audit` wrote it: beside the reports' directory.
+printf '## His words\n\nlis chaque écran\n' > "$WORK/aud-fill/audit-tm-brief.md"
 [ -f "$AUDSUCCTPL" ] && PATH="$WORK/no-tmux:$PATH" ORCHESTRATOR_STATE_DIR="$WORK/aud-fill" HOME="$WORK/aud-fill" bash "$ROOT/skills/orchestrator/scripts/brief.sh" \
   auditor-takeover --name 'Audit: tm [a1b2c3]' --tty /dev/ttys950 --report "$WORK/aud-fill/audits/2026-11-27-tm.md" --repository "$WORK" > "$AUDSUCCFILLED" 2>/dev/null
 check "the auditor's succession brief, every placeholder filled, lints clean" "yes|0" \
   "$([ -s "$AUDSUCCFILLED" ] && echo yes || echo no)|$(bash "$ROOT/skills/orchestrator/scripts/brief-lint.sh" "$AUDSUCCFILLED" >/dev/null 2>&1; echo $?)"
+check "and it carries his words from the launch brief, with no mission of its own" "1|0" \
+  "$(grep -c '^lis chaque écran$' "$AUDSUCCFILLED")|$(grep -c 'You watch the orchestrator' "$AUDSUCCFILLED")"
 grep -v -- '--expect-title' "$AUDSUCCFILLED" > "$WORK/audit-succession-open.md"
 check "and without its close of the predecessor it is a finding" "1" \
   "$(bash "$ROOT/skills/orchestrator/scripts/brief-lint.sh" "$WORK/audit-succession-open.md" 2>&1 | grep -c "succession brief without the predecessor's close")"
@@ -5066,8 +5070,8 @@ check "a successor runs on its caller's model and effort, read from its transcri
   "$(printf '%s' "$E7SUCC" | sed -n 's/^launch=//p' | grep -c -- '--model t-model --effort xhigh')|$(printf '%s' "$E7SUCC" | grep -c -- 'a-model')|$(printf '%s' "$E7SUCC" | grep -c -- 'x-small')|$(e7f "$E7SUCC" effort)|$(e7f "$E7SUCC" pair_source)"
 check "inherit-model types the caller's model and effort" "1|0" \
   "$(e7l "$E7ORCH" --title 'Agent: x' --inherit-model | grep -c -- '--model t-model --effort xhigh')|$(e7l "$E7ORCH" --title 'Agent: x' --inherit-model | grep -c -- 'a-model')"
-check "an auditor runs on the caller's model and effort with no flag to ask for it" "1" \
-  "$(e7l "$E7ORCH" --auditor --title 'Audit: tm' | grep -c -- '--model t-model --effort xhigh')"
+check "an auditor runs on the newest Fable at high effort, whatever its caller runs on, and on the pair it is given" "1|1" \
+  "$(e7l "$E7ORCH" --auditor --title 'Audit: tm' | grep -c -- '--model fable --effort high')|$(e7l "$E7ORCH" --auditor --title 'Audit: tm' --model m-x --effort low | grep -c -- '--model m-x --effort low')"
 check "an auditor's successor runs on the caller's model and effort" "1" \
   "$(e7l "$E7AUD" --successor | grep -c -- '--model t-model --effort xhigh')"
 E7NOUT=$(e7 "$E7NEUTRAL" --successor)
@@ -6569,6 +6573,9 @@ check "and leaves to the app an auditor's own tab, and window 0 of a home server
   "$(audhome "$WORK/ps-audhome.txt" "$AUDSCREEN
 screen('/dev/ttys801')")|$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
 screen('/dev/ttys950')")"
+check "screen on a home tab reads its window 0 from its server, not whichever window the tab shows" \
+  "its prompt, on orch-abcdef12" "$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
+screen('/dev/ttys811')")"
 # The caller is not always IN the app. A session running in another terminal — a multiplexer,
 # a plain shell, a remote one — still has a tty, `self_tty` still resolves it, and the app has
 # no session on it. The chain is the app's and cannot be kept for a caller the app does not
@@ -7609,6 +7616,49 @@ check "the prompt box: a faint placeholder is nothing typed, the operator's line
   "$(PE="$PEMPTY" PT="$PTYPED" ipy "
 import os
 print('|' + ia.typed_input(ia.unfaint(os.environ['PE']).split(chr(10))) + '|' + ia.typed_input(ia.unfaint(os.environ['PT']).split(chr(10))) + '|' + str(ia.typed_input(['\$ ls', 'a'])) + '|')" | nl_join)"
+# `screen` printed the host's suggestion as plain text, and a session told him he had typed it
+# (2026-12-22). The escapes are a capture's: a rule's colour, a suggestion drawn faint.
+check "screen draws no suggestion as box text, on tmux and on iTerm2, says one was left out, and keeps what he typed" \
+  "❯|(the host's suggestion in this box, not typed, is left out)⏎❯ je réponds⏎|(the host's suggestion in this box, not typed, is left out)" \
+  "$(ipy "
+import asyncio, types
+R = '\x1b[38;5;244m\x1b[49m' + '─' * 40
+def tmux(box):
+    raw = '\n'.join([R, '\x1b[39m❯\u00a0' + box, R])
+    ia.tmux_out = lambda args, what: raw if '-e' in args else ia.ESCAPE.sub('', raw)
+    term = ia.TmuxTerminal('orch-suite')
+    term.window_of = lambda tty, what: types.SimpleNamespace(pane='%1')
+    return '|'.join(l.replace('\u00a0', ' ') for l in term.screen('/dev/ttys901', 40) if not l.startswith('─'))
+class Line:
+    def __init__(self, text, faint=False): self.string, self.faint = text, faint
+    def string_at(self, x): return self.string[x]
+    def style_at(self, x): return types.SimpleNamespace(faint=self.faint and x > 1, inverse=False) if x < len(self.string) else None
+class Sess:
+    async def async_get_screen_contents(self):
+        lines = [Line('─' * 40), Line('❯\u00a0! pm2 restart personalscraper-watch', True), Line('─' * 40)]
+        return types.SimpleNamespace(number_of_lines=len(lines), line=lines.__getitem__)
+async def find_tab(app, tty): return None, None, Sess()
+class Api:
+    @staticmethod
+    async def async_get_app(connection): return None
+ia.find_tab = find_tab
+ia.run = lambda go: asyncio.run(go(Api, None))
+print(tmux('\x1b[2m! pm2 restart personalscraper-watch\x1b[0m'))
+print(tmux('je réponds'))
+print('|'.join(l.replace('\u00a0', ' ').rstrip('❯ ') for l in ia.ITERM.screen('/dev/ttys901', 40) if not l.startswith('─')))
+" | nl_join)"
+# A dictation in progress is drawn faint too, its words are his: « REC » under the box says it.
+check "screen keeps the words of a dictation in progress and calls them no suggestion" \
+  "❯ je dicte,REC;❯ déjà tapé et je dicte,REC;" "$(ipy "
+import types
+R = '─' * 40
+term = ia.TmuxTerminal('orch-suite')
+term.window_of = lambda tty, what: types.SimpleNamespace(pane='%1')
+for box in ('\x1b[2mje dicte\x1b[0m', 'déjà tapé \x1b[2met je dicte\x1b[0m'):
+    raw = '\n'.join([R, '❯\u00a0' + box, R, '  REC'])
+    ia.tmux_out = lambda args, what: raw if '-e' in args else ia.ESCAPE.sub('', raw)
+    print(','.join(l.replace('\u00a0', ' ').strip() for l in term.screen('/dev/ttys901', 40) if not l.startswith('─')), end=';')
+")"
 # Bash mode draws ! as the mark; a busy host on a theme of ANSI colours draws ❯ faint, so it is
 # left out with the faint cells; a dialog (a permission, a question) draws no box at all.
 check "bash mode's ! box holds his command, a faint mark's box his text; a dialog shows no box, never an empty one" \
@@ -8730,7 +8780,7 @@ check "and one whose window 0 shows the placeholder alone ends its server as bef
 # refuses it, nothing closed; the placeholder alone closes it. Where the API cannot serve (the
 # module missing, the app not answering), the prompt cannot be read: the close refuses, the
 # reason and the way out on its line, and no rung below closes the tab over his text.
-iterm_close() { MODE="$1" ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
+iterm_close() { MODE="$1" TTY="${2:-/dev/ttys906}" ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
 import asyncio, os
 mode = os.environ['MODE']
 closed = []
@@ -8747,7 +8797,7 @@ R = Line([('─', False)] * 40)
 box = Line([('❯', False), ('\u00a0', False)] + ([(c, False) for c in 'ma réponse'] if mode == 'typed' else [(c, True) for c in 'Try this']))
 class Sess:
     async def async_get_screen_contents(self): return Contents([R, box, R])
-async def find_tab(app, tty): return None, None, Sess()
+async def find_tab(app, tty): return None, None, Sess() if tty == '/dev/ttys906' else None
 class Api:
     @staticmethod
     async def async_get_app(connection): return None
@@ -8769,7 +8819,7 @@ ia.name_lingering = lambda pids: None
 ia.terminal_for = lambda tty: ia.ITERM
 ia.close_tab = lambda tty, expect: closed.append(tty)
 try:
-    ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys906', '--expect-title', 'Agent: x', '--keep-checkout']))
+    ia.cmd_close(ia.args_from_line('close', ['--tty', os.environ['TTY'], '--expect-title', 'Agent: x', '--keep-checkout']))
 except SystemExit as e:
     print('exit=%s' % e.code)
 print('closed=' + ','.join(closed))" 2>&1; }
@@ -8779,6 +8829,30 @@ check "close of an iTerm2 tab whose prompt holds his text: refused, nothing clos
 res=$(iterm_close empty)
 check "and one whose prompt shows the faint placeholder alone is closed as before" "closed 1 session on /dev/ttys906|closed=/dev/ttys906" \
   "$(printf '%s\n' "$res" | grep '^closed 1')|$(printf '%s\n' "$res" | grep '^closed=')"
+# `ps` takes a tty's bare name, the app only its device path: the guard found the host and read
+# no tab, so an empty box was refused as « no prompt box » (2026-12-22).
+res=$(iterm_close empty ttys906)
+check "a tty given without /dev/ reads that tab's prompt box and closes it" "closed 1 session on /dev/ttys906|closed=/dev/ttys906" \
+  "$(printf '%s\n' "$res" | grep '^closed 1')|$(printf '%s\n' "$res" | grep '^closed=')"
+# A predecessor in window 0 of a home server: its tab carries the tmux client, so its name is read
+# on its pane's tty. Read on the tab's, no successor took its place, and nothing said so.
+printf '/dev/ttys811 tmux -u -L orch-abcdef12 attach -t home\n/dev/ttys901 claude --name Audit: x\n/dev/ttys950 claude --name Audit: x\n' > "$WORK/ps-homepred.txt"
+check "a successor's close puts it right of the home tab that shows its predecessor" \
+  "put_beside /dev/ttys901 /dev/ttys811 right" \
+  "$(ORCHESTRATOR_PS_TABLE="$WORK/ps-homepred.txt" ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_STATE_DIR="$ESTATE" CLAUDE_CONFIG_DIR="$WORK/no-config" ipy "
+ia.DRY_RUN = False
+ia.terminal_for = lambda tty: ia.ITERM
+ia.tabless_home = lambda tty: ('', False)
+ia.pane_tab_tty = lambda tty: '/dev/ttys811'
+ia.close_host_tty = lambda tty, strict=False: ('orch-abcdef12', True, '/dev/ttys950')
+ia.watch_own_tab = lambda what: None
+ia.in_home_session = lambda: False
+def put_beside(tty, anchor, side, what):
+    print('put_beside %s %s %s' % (tty, anchor, side))
+    raise SystemExit(0)
+ia.put_beside = put_beside
+ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys950', '--expect-title', 'Audit: x']))
+")"
 res=$(iterm_close noapi)
 check "where the app's API cannot serve, the close refuses with its reason and the way out, and no rung closes the tab" "1|exit=3|closed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys906 cannot be read (the iterm2 module is not installed for py; run /orchestrator:install), .* Run this close again once he has sent or cleared it and the prompt can be read; .*: the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"
@@ -14935,7 +15009,7 @@ SNMARK='installed-by: claude-orchestrator'
 SNH="$WORK/home-short"; mkdir -p "$SNH/.claude"; stub_venv "$SNH"
 SND="$SNH/.claude/commands"
 snout=$(inst "$SNH" 2>&1)
-check "the installer writes one command per short name, each marked as the plugin's" "7|7|7" \
+check "the installer writes one command per short name, each marked as the plugin's" "6|6|6" \
   "$(ls "$SND" 2>/dev/null | wc -l | tr -d ' ')|$(grep -lx "$SNMARK" "$SND"/*.md 2>/dev/null | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c 'short command written: ')"
 check "each copy is its plugin command, the plugin root spelled out and the marker after the opening line" "" \
   "$(diff <(sed "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g" "$ROOT/commands/sleeping.md" | awk -v m="$SNMARK" 'NR == 2 { print m } { print }') "$SND/orchestrator-sleeping.md" 2>&1)"
@@ -14949,7 +15023,7 @@ check "no copy is written for the panes, whose command the module registers" "no
 # An update: a copy written by an earlier version names that version's root; it is rewritten.
 sed -i.bak "s#$ROOT#/old/plugin/root#g" "$SND/coordinator.md"; rm -f "$SND"/*.bak
 snout=$(inst "$SNH" 2>&1)
-check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|6" \
+check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|5" \
   "$(grep -c '/old/plugin/root' "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c 'short command rewritten: .*coordinator.md')|$(printf '%s\n' "$snout" | grep -c 'short command up to date: ')"
 # The operator's own file of the same name: kept as written, said, and skipped.
 printf -- '---\ndescription: my own coordinator\n---\nmine\n' > "$SND/coordinator.md"
@@ -14957,15 +15031,15 @@ snout=$(inst "$SNH" 2>&1)
 check "an operator's file of the same name is never overwritten, and the installer says so" "mine|1" \
   "$(tail -1 "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c "kept: $SND/coordinator.md is not this plugin's")"
 snout=$(uninst "$SNH" 2>&1)
-check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|6" \
+check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|5" \
   "$(ls "$SND")|$(printf '%s\n' "$snout" | grep -c 'short command removed: ')"
 SNDRY="$WORK/home-short-dry"; mkdir -p "$SNDRY/.claude"
 snout=$(inst "$SNDRY" --dry-run 2>&1)
-check "a dry run lists each short command and writes none" "none|7" \
+check "a dry run lists each short command and writes none" "none|6" \
   "$([ -d "$SNDRY/.claude/commands" ] && echo written || echo none)|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command written: ')"
 stub_venv "$SNDRY"; inst "$SNDRY" >/dev/null 2>&1
 snout=$(uninst "$SNDRY" --dry-run 2>&1)
-check "an uninstall dry run lists the copies and removes none" "7|7" \
+check "an uninstall dry run lists the copies and removes none" "6|6" \
   "$(ls "$SNDRY/.claude/commands" | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command removed: ')"
 # The shell file, through the real scripts under a fake HOME, once per shell: install adds the
 # one line to that shell's profile and a copy beside the state, a second install changes

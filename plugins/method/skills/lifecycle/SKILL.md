@@ -28,8 +28,7 @@ missing).
 In every role, a defect found or reported within the request or its objective is fixed or
 scheduled, never only listed. A fix of a few lines (at most 30 lines outside tests, in no
 running agent's files) is the seeing session's, at once, no agent: own branch, one test
-failing without it, merge on green CI (« Consent »), proof in real use, one line to the
-operator: defect, PR. Else who dispatches nothing sends it to the orchestrator. The operator saying the work
+failing without it, merge on green CI (« Consent »), one line to the operator: defect, PR. Else who dispatches nothing sends it to the orchestrator. The operator saying the work
 in hand is wrong orders the fix. Outside that scope, ask him, proposing the fix.
 Every fix weighs its cost in its report, « Fix cost »: what it adds (code, prompts, turn-end
 checks, nags, wakes), lets through, worsens or newly breaks. Remove or narrow before adding.
