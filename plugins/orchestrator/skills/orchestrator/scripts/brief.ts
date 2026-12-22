@@ -214,6 +214,19 @@ function defaultBase(worktree: string, deps: Deps): string {
   return `origin/${branch ?? 'main'}`
 }
 
+/**
+ * The brief's first block: what the operator said that turned into the row, each item of the orchestration's
+ * to-do list that names it, word for word and dated, above everything the orchestrator adds; with none, the
+ * brief says the work comes from a session. Then the heading the orchestrator's own lines stand under.
+ */
+export function hisWordsOn(text: string | undefined, row: string): string {
+  const said = todoItems(text ?? '').filter(item => (item.rows ?? []).map(String).includes(row))
+  const words = said.length === 0
+    ? 'None: no request of his turned into this row, the work comes from a session.'
+    : said.map(item => `- ${item.said_at}: « ${item.words} »`).join('\n')
+  return `## His words, which outrank everything below\n\n${words}\n\n## The orchestrator's additions\n\n`
+}
+
 function phaseValues(f: Fields, deps: Deps): Values {
   const found = openRow(f)
   if ('error' in found) return found
@@ -242,6 +255,7 @@ function phaseValues(f: Fields, deps: Deps): Values {
   return {
     PROJECT: (f['repo'] ?? projectOf(worktree, f['record'] ?? '')).split('/').at(-1) ?? '',
     TITLE: title,
+    HIS_WORDS: hisWordsOn(readText(todoPath(stateRoot(deps.env), f['orchestrator'] ?? '')), f['row'] ?? ''),
     ROW_ID: f['row'] ?? '',
     ROW: `${f['row']} ${label}${note}`,
     SPEC: spec === '' || spec === 'none' ? 'none' : `\`${spec}\`${cited.length === 0 ? '' : `, ${cited.map(where).join('; ')}`}`,
