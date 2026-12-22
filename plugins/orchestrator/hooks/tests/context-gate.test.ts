@@ -11,7 +11,7 @@ type World = Host<Noun>
 type Prompt = Events['prompt.submit']
 
 test('each role gets its own line, verbatim from the shell gate', () => {
-  expect(roleLine('orchestrator')).toBe('Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.')
+  expect(roleLine('orchestrator')).toBe('')
   expect(roleLine('worker')).toBe('Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.')
   expect(roleLine('coordinator')).toContain('skills/coordination/SKILL.md')
   expect(roleLine('coordinator', '/plugins/orch-root')).toContain('/plugins/orch-root/skills/coordination/SKILL.md')
@@ -210,13 +210,10 @@ test('a session brought back under the gate by a compaction is told once, with t
   expect(again.context ?? []).toEqual([])
 })
 
-test('past the gate, an orchestrator whose succession he holds reads his words in place of the order to succeed', async () => {
+test('past the gate, an orchestrator reads no word of it, under his hold or not', async () => {
   const setup = { transcript: '{"type":"assistant","message":{"role":"assistant","content":"an answer"}}\n', measure: MEASURED_84, launchName: 'Orch: belt' }
-  const free = (await submit(mounted(), fakeDollar(setup).dollar)).context?.[0]
-  expect(free).toContain(roleLine('orchestrator', '/plugins/orch-root'))
-  const held = (await submit(mounted(), fakeDollar({ ...setup, hold: 'not before the tests end' }).dollar)).context?.[0]
-  expect(held).toContain('not before the tests end')
-  expect(held).not.toContain('/orchestrator:succeed')
+  expect((await submit(mounted(), fakeDollar(setup).dollar)).context).toBeUndefined()
+  expect((await submit(mounted(), fakeDollar({ ...setup, hold: 'not before the tests end' }).dollar)).context).toBeUndefined()
 })
 
 test('the gate an env var lowered trips on a fill the default lets by', async () => {
@@ -432,13 +429,11 @@ test('a reload that fails for an orchestrator is said in the log, and no line is
 // What still hands an orchestrator over: its context gate, whatever is installed. A defect of its
 // running version that blocks it is the orchestrator's own judgment, not the module's: its rule is
 // in `succession-predecessor.md`, pinned in tests/run-tests.sh.
-test('an orchestrator at its context gate is told to succeed whatever is installed, and only that', async () => {
+test('an orchestrator at its context gate is told nothing, whatever is installed', async () => {
   const atGate = JSON.stringify({ context_tokens: 310000, context_window: 1000000, context_percent: 31, model: 'a-model', updated_at: 't' })
   const { dollar } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Orch: belt', measure: atGate })
   const seen = (await submit(mounted(), dollar)).context ?? []
-  expect(seen).toHaveLength(1)
-  expect(seen[0]).toContain('CONTEXT GATE')
-  expect(seen[0]).not.toContain('NEWER VERSION')
+  expect(seen).toEqual([])
 })
 
 // The home servers read the installed commit's tmux conf when a session sees it: the installed
@@ -609,17 +604,3 @@ test('a session running the installed commit, an agent, and a session with no re
   }
 })
 
-test('once its successor is spawned, an orchestrator past the gate is told to succeed no more', async () => {
-  const { dollar } = fakeDollar({ transcript: ANSWERED_RENAMED, measure: MEASURED_84, launchName: 'Orch: belt' })
-  const handlers = capture<World>(on => registerGuards(on, new Declarations()))
-  const spawn = async (command: string, out: unknown) => {
-    await hooksOn(handlers, 'tool.call')[1]!.handler(dollar, { tool: 'Bash', tool_use_id: 't1', command } as unknown as Events['tool.call'], async () => out)
-  }
-  const gateLines = async () => ((await submit(handlers, dollar)).context ?? []).filter(line => line.startsWith('CONTEXT GATE'))
-  expect(await gateLines()).toEqual([`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('orchestrator')}`]) // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
-  // A spawn refused is no hand-over: the reminder stands.
-  await spawn('bash iterm-agent.sh spawn --successor', { deny: 'succession refused: a delivery waits' })
-  expect(await gateLines()).toHaveLength(1)
-  await spawn('bash iterm-agent.sh spawn --successor', { result: '/dev/ttys010' })
-  expect(await gateLines()).toEqual([])
-})

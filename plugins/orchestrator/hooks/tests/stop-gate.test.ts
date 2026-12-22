@@ -2825,12 +2825,8 @@ test('a hold listed but unreadable still rests the successor', async () => {
   expect((await endTurn(mounted().handlers, successionDir(dollar, files, ['Orch: belt.hold.json']))).block).toBeUndefined()
 })
 
-test('past the gate under his hold, an orchestrator is told not to succeed', () => {
-  const tripped = { tripped: true, words: '315k/300k' }
-  expect(gateAnnouncement(tripped, 'orchestrator')).toContain('/orchestrator:succeed')
-  const held = gateAnnouncement(tripped, 'orchestrator', '', [], { v: 1, words: 'hold it', at: 'T' })
-  expect(held).not.toContain('/orchestrator:succeed')
-  expect(held).toContain('hold it')
+test('past the gate, an orchestrator is told nothing: the module compacts it in place', () => {
+  expect(gateAnnouncement({ tripped: true, words: '315k/300k' }, 'orchestrator')).toBe('')
 })
 
 test('right after a predecessor records his hold, it holds its work again; a hold command that failed changes nothing', async () => {
