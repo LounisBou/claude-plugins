@@ -83,7 +83,7 @@ test('an orchestration the file names, past the gate at a turn end, is compacted
   await ended(w.dollar)
   expect(w.ran).toEqual(['compact'])
   expect(w.submitted).toEqual([reliefPrompt('/plugins/orch', [RECORD])])
-  expect(w.submitted[0]).toContain(`/plugins/orch/skills/orchestrator/scripts/succession.sh takeover ${RECORD}`)
+  expect(w.submitted[0]).toContain(`/plugins/orch/skills/orchestrator/scripts/succession.sh state ${RECORD}`)
   expect(w.logs.some(line => line.includes('compacted in place'))).toBe(true)
 })
 

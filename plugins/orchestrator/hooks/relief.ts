@@ -4,7 +4,7 @@
 // past the context gate. At the end of the turn that passes it, the module compacts the session where
 // it runs — same tab, same process, same session id, so no store, question, wait or worker changes
 // hands and no tab is closed — then gives it the one line that reads its state again from the files
-// that hold it (`succession.sh takeover`). With no file, or a name the file does not hold, nothing
+// that hold it (`succession.sh state`). With no file, or a name the file does not hold, nothing
 // here runs and the succession is what it was.
 //
 // Measured on a trial session, 2026-12-22 (174,852 tokens, a two-row record): the host's
@@ -41,8 +41,8 @@ export async function inPlace($: Host<'env' | 'fs'>, name: string | null): Promi
 
 /** The line a session compacted in place reads: where its state is read again. */
 export function reliefPrompt(root: string, records: readonly string[]): string {
-  const reads = records.map(record => `\`${root.replace(/\/+$/, '')}/skills/orchestrator/scripts/succession.sh takeover ${record}\``).join(' and ')
-  return `[orchestrator module] Your context was compacted in place at the context gate: same session, no predecessor, nothing to confirm or close. Read your state again with ${reads}, then go on.`
+  const reads = records.map(record => `\`${root.replace(/\/+$/, '')}/skills/orchestrator/scripts/succession.sh state ${record}\``).join(' and ')
+  return `[orchestrator module] Your context was compacted in place at the context gate. Read your state again with ${reads}, then go on.`
 }
 
 async function relieve($: Relieving, relieving: Set<string>): Promise<void> {
