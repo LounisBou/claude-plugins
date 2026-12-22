@@ -394,6 +394,14 @@ test('green: one passed check at least, the watch output in the log', async () =
   assert.equal(existsSync(`${log}.session`), false)
 })
 
+test('a watch whose pull request is closed ends for good: its log and owner file are removed', async () => {
+  const log = join(state, 'ci-watch', 'here-pr7.log')
+  const env = { ORCHESTRATOR_STATE_DIR: state, CLAUDE_CODE_SESSION_ID: 'sess-42', CI_WATCH_REGISTER_WAIT: '2' }
+  assert.equal(await main(['7', '--interval', '1'], env, fake({ view: [`OPEN ${HA}`, `CLOSED ${HA}`], reg: ['2'] })), 4)
+  assert.equal(existsSync(log), false)
+  assert.equal(existsSync(`${log}.session`), false)
+})
+
 test('the watch\'s log lands under the data root the protected root places', async () => {
   const data = join(state, 'shared')
   writeFileSync(join(state, 'data-root.json'), JSON.stringify({ version: 1, dir: data }))

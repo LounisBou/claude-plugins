@@ -18,7 +18,8 @@
 # the checks read each interval (`gh pr checks --json name,bucket,completedAt`) until a real check fails
 # (not on a draft) or none is pending without a completion date, the `readiness/*` statuses left out,
 # its log file under the state directory, never on stdout,
-# the arming session's id beside it (`<log>.session`); reads the pull request once more when the watch returns. Then the github plugin's `pr-gate` decides (its engine,
+# the arming session's id beside it (`<log>.session`), both removed once the pull request is closed or merged
+# (the base branch's log stays); reads the pull request once more when the watch returns. Then the github plugin's `pr-gate` decides (its engine,
 # found where the host installed the plugin, or at the checkout the override names): it is the one
 # reading of CI, and the watch counts nothing of its own. Each answer read is kept whole, the last
 # one replacing the one before, in `<state>/ci-gate/<owner_name>-pr<n>.json`: the hooks module's
