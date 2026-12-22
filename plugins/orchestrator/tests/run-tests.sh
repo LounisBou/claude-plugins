@@ -7998,6 +7998,9 @@ if os.environ.get('GATE_TR_DIR'):
                                     else readable(tty))
 try:
     line = ['--tty', '/dev/ttys966', '--expect-title', 'Orch: x' if verb == 'takeover' else 'Audit: x']
+    # GATE_DISCARD: his words ordering the close past his unsent text.
+    if os.environ.get('GATE_DISCARD'):
+        line += ['--discard-typed', os.environ['GATE_DISCARD']]
     getattr(ia, 'cmd_' + verb)(ia.args_from_line(verb, line + (['--keep-checkout'] if verb == 'close' else [])))
 finally:
     for line in shown:
@@ -8266,6 +8269,20 @@ for stop in null '"tool_use"'; do
   check "words ending on $stop are no answer: a reply he interrupted, or what precedes a tool call" "1|killed=" \
     "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: his last message in the session on /dev/ttys966 has no answer')|$(printf '%s\n' "$res" | tail -1)"
 done
+# A succession's close refused on a prompt names the predecessor's tab and the machine, for the module
+# to tell the operator. His quoted order closes past his unsent text, saved first; his schedule still
+# stands, and only that text is let through: what he types after the order keeps the tab.
+res=$(GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PTYPED")
+check "a succession's close refused on a prompt names the predecessor's tab and the machine" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c "^ERROR: close: refused: the prompt on /dev/ttys966 still holds text .*Succession close of «Audit: x» on /dev/ttys966, machine $(uname -n | cut -d. -f1)\. .*His text: «je réponds")|$(printf '%s\n' "$res" | tail -1)"
+# GATE_OWN_WAIT: the probe draws one screen for every tab, so this session's own box is not read.
+res=$(GATE_DISCARD='ferme, 22 déc 15:00' GATE_OWN_WAIT=1 GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' unsent_takeover "$PTYPED")
+saved=$(printf '%s\n' "$res" | sed -n 's/^.*it is saved in \(.*\.txt\)$/\1/p')
+later=$(GATE_DISCARD='ferme, 22 déc 15:00' GATE_OWN_WAIT=1 GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='1@9999@PLATER' \
+  PLATER="${PTYPED/sur deux lignes/sur trois lignes}" unsent_takeover "$PTYPED")
+check "--discard-typed closes a succession's predecessor past his text, saved first, his schedule kept, later text waited for" \
+  "1|1|1|killed=@1|1|killed=" \
+  "$(grep -c 'sur deux lignes' "$saved")|$(printf '%s\n' "$res" | grep -c '^close: no answer 6[01]s after « succession engagée »$')|$(printf '%s\n' "$res" | grep -c '^closed 1 session on /dev/ttys966$')|$(printf '%s\n' "$res" | tail -1)|$(printf '%s\n' "$later" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys966 still holds text .*sur trois lignes')|$(printf '%s\n' "$later" | tail -1)"
 # The cases of the first review of this guard. `closed` runs an auditor's close and answers its
 # output; `kept` counts a refusal of his unanswered message, then what was killed.
 closed() { GATE_CLOSE=1 GATE_SIM=1 unsent_takeover "$PEMPTY"; }

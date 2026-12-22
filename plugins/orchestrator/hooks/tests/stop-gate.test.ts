@@ -2144,6 +2144,25 @@ test('a refused launch survives a reload of the module, is read from any script,
   expect((await endTurn(coordinating, coord.dollar, working)).block).toBeUndefined()
 })
 
+// Seen 2026-12-22: a succession's close refused on a prompt stayed in the successor's terminal, the predecessor's tab left
+// open with the operator told nothing.
+test("a succession's close refused on a prompt holds the successor's turn end, an auditor's too, until that close goes through", async () => {
+  const refusal = 'ERROR: close: refused: the screen on /dev/ttys005 showed no prompt box for 45s. Succession close of «Audit: x» on /dev/ttys005, machine IznoServer. Run this close again: the tab is kept, nothing was closed'
+  const refused = { isError: true, text: 'Exit code 3', result: { stderr: refusal } }
+  const close = 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh close --tty /dev/ttys005 --expect-title "Audit: x"'
+  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  const end = async (launchName: string, then: string[] = []) => {
+    const { dollar } = fakeDollar({ launchName })
+    const { handlers } = mounted()
+    await handlers['tool.call'](dollar, { tool: 'Bash', tool_use_id: 't1', command: close }, async () => refused)
+    for (const command of then) await handlers['tool.call'](dollar, { tool: 'Bash', tool_use_id: 't2', command }, async () => ({ result: { stdout: 'closed 1 session' } }))
+    return (await endTurn(handlers, dollar, working)).block
+  }
+  for (const launchName of ['Orch: belt', 'Audit: belt']) expect(await end(launchName)).toBe(refusedLaunchLeft(refusal))
+  expect(await end('Orch: belt', [close])).toBeUndefined()
+  expect(await end('Orch: belt', [close.replace('ttys005', 'ttys009')])).toBe(refusedLaunchLeft(refusal))
+})
+
 // Seen 2026-12-15: an orchestrator ended its turn with « Voulez-vous autoriser ce réveil unique ? » in prose; the gate let it
 // pass (it rested on a to-do dated ahead) and only the pane flagged it. The gate now holds that turn end once.
 test("a question put to the operator in prose holds an orchestrator's, a coordinator's or an auditor's turn end once, a worker's never", async () => {

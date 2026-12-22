@@ -466,6 +466,10 @@ export const owesNoDir = (command: string): boolean => runsSpawn(command, DIRLES
 // `bench-open:`, `rotate:`, `takeover:`) line on the output of a call that ran it. Seen 2026-12-15: an orchestrator
 // refused its auditor did the audit by a read-only subagent and told the operator it was done.
 const LAUNCH_REFUSAL = /^ERROR: (?:spawn|bench-open|rotate|takeover):.*$/m
+// A succession's close refused on a prompt (iterm_agent.py refuse_unsent): the line names the predecessor's tab and the
+// machine, and the operator is told of it as of a refused launch.
+const SUCCESSION_REFUSAL = /^ERROR: (?:close|takeover): refused: .*\. Succession close of «.*$/m
+export const isSuccessionRefusal = (line: string): boolean => SUCCESSION_REFUSAL.test(line)
 // Any script of the plugin's may surface the launcher's refusal (iterm-agent.sh, brief.sh, succession.sh, workspace.sh): a
 // call that runs a script file is read, not only the launcher's own.
 const SCRIPT = /\.(?:sh|py)\b/
@@ -481,21 +485,23 @@ function textsOf(value: unknown, depth = 0): string[] {
 export function launchRefusal(command: string, out: unknown): string | null {
   if (!SCRIPT.test(command)) return null
   for (const text of textsOf(out)) {
-    const line = LAUNCH_REFUSAL.exec(text)?.[0]
+    const line = (SUCCESSION_REFUSAL.exec(text) ?? LAUNCH_REFUSAL.exec(text))?.[0]
     if (line !== undefined) return line.trim()
   }
   return null
 }
 
-// The directory a launch is given (`--dir <path>`), or null: a refusal is cleared by the same spawn that went through.
+// The directory a launch is given (`--dir <path>`), or the tab a close names (`--tty <tty>`), or null: a refusal is
+// cleared by the same call that went through.
 export function launchDir(command: string): string | null {
-  const given = /(?:^|\s)--dir(?:\s+|=)("[^"]*"|'[^']*'|[^\s"']+)/.exec(command.replace(/\\\r?\n/g, ' '))?.[1]
+  const given = /(?:^|\s)--(?:dir|tty)(?:\s+|=)("[^"]*"|'[^']*'|[^\s"']+)/.exec(command.replace(/\\\r?\n/g, ' '))?.[1]
   return given === undefined ? null : given.replace(/^(["'])(.*)\1$/, '$2')
 }
 
 /** The refusal of a turn end after a refused launch the operator was not asked about. */
-export const refusedLaunchLeft = (refusal: string): string =>
-  `The launcher refused a launch: ${refusal}\nTell the operator now with \`ask\`, quoting this refusal, then call \`declare_wait\` operator. `
+export const refusedLaunchLeft = (refusal: string): string => isSuccessionRefusal(refusal)
+  ? `The launcher refused to close your predecessor's tab: ${refusal}\nTell the operator now with \`ask\`, naming that tab and its machine and quoting this refusal, then call \`declare_wait\` operator.`
+  : `The launcher refused a launch: ${refusal}\nTell the operator now with \`ask\`, quoting this refusal, then call \`declare_wait\` operator. `
   + 'Never do the work that session was to do (an auditor\'s, a worker\'s, a review) with a subagent or your own reading without his word.'
 
 /** The refusal of a turn end whose last message puts a question or a need to the operator in prose, not with `ask`. */

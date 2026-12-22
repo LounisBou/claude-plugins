@@ -29,7 +29,7 @@ import { proseQuestionsOf } from './prose.ts'
 import { detectPatternKills, type Own } from './pattern-kills.ts'
 import {
   withDeadline, isDegradedPass, type DegradedPass,
-  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, owesNoDir, launchRefusal, launchDir, refusedLaunchLeft, proseQuestionLeft,
+  listing, chainOwner, ownAgents, hostStatusOf, pullRequestOf, isSuccessorSpawn, owesNoDir, launchRefusal, launchDir, refusedLaunchLeft, isSuccessionRefusal, proseQuestionLeft,
   orchestrationOf, ownerOf, isOwnRecord, busyWake, hostTasks, NOTHING_WAKES, unboundedWait, watchedIn, watchRecordPath, unansweredQuestions, questionsLeft, willWake,
   type AgentWait, type BusyAgent, type HostStatus, type OwnAgent, type DeclaredWait,
 } from './stop-gate.ts'
@@ -574,8 +574,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       } catch (err) {
         await logLine($, 'guards', `the refused launch could not be kept: ${messageOf(err)}`)
       }
-    } else if (!e.agentId && /\bspawn\b/.test(command) && out && !answered(out).isError && !answered(out).deny) {
-      // The same spawn, run again and gone through (with --trust, say): the refusal it answers no longer holds the turn end.
+    } else if (!e.agentId && /\b(?:spawn|close|takeover)\b/.test(command) && out && !answered(out).isError && !answered(out).deny) {
+      // The same spawn or close, run again and gone through (with --trust, say): the refusal it answers no longer holds the turn end.
       try {
         const dir = launchDir(command)
         // A succession names no --dir: its own retry clears the refusal it met.
@@ -662,8 +662,10 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         }
       }
       if (!role || role === 'worker') return next(e)
-      // A launch the launcher refused, not put to the operator since, holds an orchestrator's or a coordinator's turn end once.
-      const refusal = role === 'orchestrator' || role === 'coordinator' ? await quietly($, () => recallRefusal($, sessionId), until, null) : null
+      // A launch the launcher refused, not put to the operator since, holds an orchestrator's or a coordinator's turn end once;
+      // a succession's refused close holds an auditor's too.
+      const recalled = await quietly($, () => recallRefusal($, sessionId), until, null)
+      const refusal = recalled !== null && (role !== 'auditor' || isSuccessionRefusal(recalled.line)) ? recalled : null
       if (refusal !== null && !refired) {
         await quietly($, () => keepRefusal($, sessionId, null), until, undefined)
         const told = (await quietly($, () => readAsked($), until, [])).some(entry => entry.sender.session === sessionId && Date.parse(entry.at) >= refusal.at)

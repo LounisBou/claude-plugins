@@ -8238,11 +8238,20 @@ def prompt_text(lines_of):
     return typed_input(lines or [])
 
 
+# The (name, tty) of the predecessor while a succession's guard runs, or None.
+SUCCESSION_TAB = None
+
+
 def refuse_unsent(msg, text=None):
     """A close's refusal for its session's prompt, nothing closed (UNSENT_EXIT), on one line:
     `msg`, the way out, then that the tab is kept, or, with his `text`, that text last, its line
     breaks shown as ⏎ (`msg` then says the tab is kept), and never to clear it before the way
-    out. A refusal with no text says nothing of keys: a dialog nobody answers may need them."""
+    out. A refusal with no text says nothing of keys: a dialog nobody answers may need them.
+    In a succession the line names the predecessor's tab and this machine: the hooks module reads
+    them to tell the operator (stop-gate.ts launchRefusal)."""
+    if SUCCESSION_TAB:
+        msg = "%s. Succession close of «%s» on %s, machine %s" % (
+            (msg,) + SUCCESSION_TAB + (os.uname().nodename.split(".")[0],))
     if text is None:
         line = "%s. %s: %s" % (msg, UNSENT_WAY, UNSENT_KEPT)
     else:
@@ -8255,15 +8264,15 @@ def refuse_unsent(msg, text=None):
 def discard_typed(what, tty, read, words):
     """His explicit order to close past his unsent text: `words` are his, quoted word for word.
     Reads the prompt once; text there is copied to a file of the data root, headed by his words
-    and the time, and the path is printed before the close goes on. Answers whether text was
-    saved. A prompt that holds nothing, shows no box or cannot be read saves nothing and answers
-    False: the guard (await_unsent) then runs as it does without the order."""
+    and the time, and the path is printed before the close goes on. Answers the text saved. A
+    prompt that holds nothing, shows no box or cannot be read saves nothing and answers "": the
+    guard (await_unsent) then runs as it does without the order."""
     try:
         text = read()
     except Exception:
-        return False
+        return ""
     if not text:
-        return False
+        return ""
     now = time.gmtime()
     directory = os.path.join(DATA_DIR, "discarded-text")
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -8277,7 +8286,7 @@ def discard_typed(what, tty, read, words):
     print("%s: his text typed on %s and not sent is lost by his order, « %s »: it is saved in %s"
           % (what, tty, words, path), file=sys.stderr)
     sys.stderr.flush()
-    return True
+    return text
 
 
 def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time, hold=None):
@@ -8996,8 +9005,8 @@ def await_leave(what, tty, read, name, banner):
     and has not sent (`read()`), and the answer to his last message (refuse_unanswered). Answers
     `(typed, last_look)`: whether text of his was seen in the box, and the check to run just
     before the kill, whatever was waited for since."""
-    global NOTICE_NAME, SUCCESSION_VERB
-    NOTICE_NAME, SUCCESSION_VERB = name, what
+    global NOTICE_NAME, SUCCESSION_VERB, SUCCESSION_TAB
+    NOTICE_NAME, SUCCESSION_VERB, SUCCESSION_TAB = name, what, (name, tty)
     notify, refresh, hold = banner
     # Both durations 0 turn his schedule off: what he typed alone is waited for.
     schedule = {} if SUCCESSION_QUIET or SUCCESSION_NOTICE else None
@@ -9269,9 +9278,6 @@ def cmd_close(args):
                         and os.path.basename(flying["flight"]["to"]) == os.path.basename(own))
                        or succession_role(own, host_tty, args.expect)))
     if succeeding:
-        if discarding is not None:
-            die("close: refused: --discard-typed does not apply to a succession's close, which "
-                "waits for his text and his schedule; nothing was closed")
         watch_own_tab("close")
     cancelled = flying["side"] == "successor" and bool(flying["hold"] or flying["flight"].get("cancelled"))
     if not tabless and (socket or terminal_for(args.tty) is ITERM):
@@ -9317,7 +9323,17 @@ def cmd_close(args):
                                    getattr(term, "server", ""))
         else:
             banner = badge_banner(args.tty)
-        typed, last_look = await_leave("close", host_tty, watched(lines_of),
+        read = watched(lines_of)
+        # His order to close past his text: saved, then that text alone is read as none. His
+        # schedule stands, and what he types after it is waited for.
+        gone = discard_typed("close", args.tty, read, discarding) if discarding is not None else ""
+        if gone:
+            whole = read
+
+            def read():
+                text = whole()
+                return "" if text == gone else text
+        typed, last_look = await_leave("close", host_tty, read,
                                        live_name_on(host_tty) or stable_title(args.expect), banner)
     elif guarded and discarding is not None and discard_typed(
             "close", args.tty, watched(lines_of), discarding):
