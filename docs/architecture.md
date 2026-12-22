@@ -45,7 +45,7 @@ change: a change that crosses plugins is one pull request.
 - `core` depends on the host's API and on nothing in `plugins/`.
 - A plugin depends on `core`, and on another plugin only through that plugin's published
   contract (`contracts.md`) and a dependency declared, with a version range, in its manifest.
-- The edges above are the dependencies the manifests declare. statusbar, cloudflare, telemetry and learning depend on no plugin (learning reads the journals the others write through the contract in `contracts.md`).
+- The edges above are the dependencies the manifests declare. statusbar, cloudflare, telemetry, learning, drift and method depend on no plugin (learning reads the journals the others write through the contract in `contracts.md`).
 - The graph is acyclic. A plugin never imports another plugin's source and never reads another
   plugin's private state.
 
@@ -128,8 +128,8 @@ pull request keeps its version on a re-run, and one that carries its own `market
 orchestrator) has it raised with its manifest.
 A release runs at the end of each merge wave, and at least daily.
 A release is its merge: the host installs the version the catalogue names, and no tag is made.
-Once the release is installed on a machine, every session on it is restarted: a running session
-keeps the plugin version it loaded and runs it until it ends.
+Once the release is installed on a machine, a new session loads it; a running session keeps the
+version it loaded until its module reloads the plugins in place (« Continuous deploy », below).
 The release pull request also asks the operator whether to re-run the outcome measure (cap
 `measure` of `evals/outcome/caps.json`) when its monthly run falls due or a learned method change
 awaits its proof, not at each minor version (`docs/specs/learning-design.md`, question 4); nothing
@@ -144,10 +144,9 @@ reads a plugin of a directory marketplace in place, so each commit is extracted 
 directory of its own, never changed after, its manifests' versions stamped with the commit, and
 the marketplace is pointed at it, in the configuration directory that owns the `plugins` and in
 every `<owner>-*` sibling whose `plugins` is a link to them, whichever runs the deploy (a config that cannot be pointed fails the
-run, named): a new session reads the new directory, a running one keeps the
-one it loaded, and a running coordinator is told at its next prompt, once per commit, to hand over
-to a successor. A running orchestrator is not: it keeps its version to its context gate, and hands
-over earlier only when a defect of that version blocks it. `--rollback` points back at the commit installed before; `--status` prints the
+run, named): a new session reads the new directory, and a running coordinator, auditor, resident worker or
+orchestrator whose generation has lived asks the host to reload the plugins at the end of its turn
+(the orchestrator's README, « newer version »); any other running session keeps the one it loaded. `--rollback` points back at the commit installed before; `--status` prints the
 installed commit in one line, and `installed.json` is what another machine reads (`contracts.md`).
 Run every 5 minutes by the machine's scheduler, from the installed tree itself (a commit whose own
 `deploy.ts --status` fails is refused before `current` moves), its output and errors kept in a

@@ -105,7 +105,7 @@ Or in session: `/statusbar:config hide the session name`.
 
 ### Settings menu
 
-On a host that loads plugin modules, the same fourteen settings are rows in the
+On a host that loads plugin modules, the same sixteen settings are rows in the
 host's `/config` menu, and `/statusbar:install`,
 `/statusbar:uninstall` and the bare config command answer without a
 model turn.

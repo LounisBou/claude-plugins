@@ -14,9 +14,14 @@ released on its own, and every change that crosses plugins is one pull request.
 | [statusbar](plugins/statusbar) | A two-line status bar read from the host's own payload. |
 | [bugs-bot](plugins/bugs-bot) | A resident agent relaying testers' bug reports from Telegram and Slack. |
 | [cloudflare](plugins/cloudflare) | Cloudflare and Caddy operations from a native tool, with backups. |
+| [telemetry](plugins/telemetry) | What every session does, as redacted JSON lines, and the weekly report read from them. |
+| [learning](plugins/learning) | Reads the learning journals the plugins write: refusals per guard code, findings by severity. |
+| [drift](plugins/drift) | Proves that a change meant to change nothing changed nothing: two refs built and compared. |
+| [preview](plugins/preview) | One fixed address for the PoCs and pull requests of a project with a mobile interface. |
 
-**Status: in construction.** The plugins are used from their former repositories until the
-cutover (`docs/migration.md`). The program that leads there is `docs/specs/program-design.md`.
+**Status: in service.** The operator's machines install the plugins from this repository's
+catalogue, each merge on `main` deployed once its CI is green (`docs/architecture.md`,
+« Continuous deploy »). What the repository aims at is `docs/objectives.md`.
 
 ## Reading order
 
@@ -37,7 +42,7 @@ npm run core                          # rewrite each plugin's copy of core from 
 plugins/<name>/tests/run-tests.sh     # one plugin's suite
 ```
 
-The checks every change runs before its push are listed in `CLAUDE.md`.
+What exists to verify a change, none imposed, is listed in `CLAUDE.md`.
 
 ## License
 
