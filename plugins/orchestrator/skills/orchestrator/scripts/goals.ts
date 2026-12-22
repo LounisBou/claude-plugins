@@ -207,10 +207,6 @@ export interface Assessment {
   readonly table: string
 }
 
-export function assess(path: string, env: NodeJS.ProcessEnv): Assessment {
-  return assessed(path, env).a
-}
-
 /** The assessment of a goals file, beside the rows it read. */
 function assessed(path: string, env: NodeJS.ProcessEnv): { a: Assessment; rows: readonly GoalRow[] } {
   const { head, rows } = readGoals(path)
