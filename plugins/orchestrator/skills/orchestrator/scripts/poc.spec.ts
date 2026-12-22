@@ -470,7 +470,6 @@ test('publish refuses a point of the steps the preview gives no link for, and a 
   const a = checkout('a')
   await opened(w, a)
   writeFileSync(steps('185-A'), '## A-11 map — /map\n- open : bigger\n\n## A-14 dots — /dots\n- see : dots\n')
-  const sha = sh(a, 'rev-parse', 'HEAD').slice(0, 8)
   w.points = () => []
   assert.equal(await cli(w, 'publish', '185-A'), `1||ERROR: 185-A A-11: preview.sh publish gave no link for it\nERROR: 185-A A-14: preview.sh publish gave no link for it\nERROR: 185-A unpublished, nothing of it is served: fix it, then poc.sh publish 185-A\n`)
   w.points = points => [...points.slice(1), { point: 'A-99', title: '', link: 'https://preview.example/x' }]

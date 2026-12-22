@@ -11,7 +11,6 @@ import { waitKey, writeDeck } from '../supervision.ts'
 import { entryFingerprint, type RoundEntry } from '../round.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { parseRoundQuestion } from '../../core/round-question.ts'
-import { parseQ } from '../remote-round.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import { fieldsOf, type Host, type Noun, type ToolSpec } from '../../core/host.ts'
 

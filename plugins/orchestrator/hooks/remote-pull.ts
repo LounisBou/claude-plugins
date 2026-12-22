@@ -30,10 +30,6 @@ import { carryWaiting, parseTodoLine, rowHere, takeTodoLine } from './todo.ts'
 // The address of an owner's machine reached over ssh (SSH_ADDRESS, remote-round.ts), from its label.
 export const sshAddress = (machine: string): string => `ssh:${machine.toLowerCase()}`
 
-// The sender a line read from this machine's inbox is taken from: only the coordinator's machine
-// writes there, over ssh to this user's account.
-export const INBOX_FROM = 'inbox:'
-
 // The directory of the inbox under the round, and the suffix of its files.
 export const INBOX_DIR = 'inbox'
 // The directory of the requests carried with `todo` (todo.ts todoLine), read by the same reader: a

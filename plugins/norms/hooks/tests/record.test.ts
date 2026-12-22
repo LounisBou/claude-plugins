@@ -7,7 +7,7 @@ import { register as registerAll } from '../register.ts'
 import { register as registerRecord, repoOf, asMark, markedDir, repositoryDir, markScope } from '../record.ts'
 import { REPORT_REQUEST, agentText, reportOf } from '../findings.ts'
 import { mount, hook, nextOf, fakeDollar, gitRuns, HEAD, type FakeSetup, type World, type Call, type Hook, hooksOn } from './fakes.ts'
-import { fieldsOf, listOf } from '../../core/host.ts'
+import { fieldsOf } from '../../core/host.ts'
 import { hostOf } from '../../core/capture.ts'
 
 const NEW_HEAD = 'c'.repeat(40)

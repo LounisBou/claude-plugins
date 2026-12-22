@@ -16,7 +16,7 @@
 // token file, judged from the call alone, and lets every other call through.
 // Each refusal leaves one event in the module's journal under its stable code (observe.ts).
 import {
-  DYNAMIC_DENIAL, PROJECT_FILE, TOKEN_DENIAL, TOOL, bashNamesTokenFile, bashNetDenial, bugsCalls, leakDenial, leaksOf,
+  DYNAMIC_DENIAL, PROJECT_FILE, TOKEN_DENIAL, bashNamesTokenFile, bashNetDenial, bugsCalls, leakDenial, leaksOf,
   parentsOf, postedWords, projectFacts, readNetDenial, shellWords, tokenFile, toolNetDenial, typedByPerson,
   typedNamesTokenFile, unreleased,
   type Word,

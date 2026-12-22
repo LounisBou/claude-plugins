@@ -7,7 +7,7 @@ import { loop } from '../state.ts'
 import { REPORT_REQUEST, reportOf } from '../report.ts'
 import { INSTALL_TIMEOUT_MS, PASSED_NOTE } from '../commands.ts'
 import { observedAs, watchJournal } from './journal.ts'
-import { fieldsOf, listOf, type Events, type ToolSpec } from '../../core/host.ts'
+import { fieldsOf, type Events, type ToolSpec } from '../../core/host.ts'
 
 const composer = { kind: 'composer' } as const
 const ok = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }

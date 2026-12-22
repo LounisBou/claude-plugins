@@ -10,8 +10,8 @@ import { PR_FILE_VERSION } from '../pr-file-format.ts'
 import { drawScreen } from './screen.ts'
 import { scrollTrack } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
-import { capture, hookOf, hostOf } from '../../core/capture.ts'
-import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
+import { hostOf } from '../../core/capture.ts'
+import type { Host, Noun } from '../../core/host.ts'
 
 type World = Host<Noun>
 

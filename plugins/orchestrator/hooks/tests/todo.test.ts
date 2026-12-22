@@ -377,7 +377,7 @@ function declarer() {
 }
 
 test('declare_wait refuses done while an item is open, and deferred while one he did not put off is, naming each', async () => {
-  const { declare, declarations } = declarer()
+  const { declare } = declarer()
   const { dollar } = world()
   expect((await declare(dollar, { kind: 'done' })).isError).toBe(undefined)
   await call(dollar, { action: 'add', words: 'ship it' })

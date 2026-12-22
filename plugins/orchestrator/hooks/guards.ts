@@ -18,7 +18,7 @@
 // stays pure in session-name.ts (readName below delegates to it over this
 // file's own readers) and the turn end's pure parts in stop-gate.ts.
 import {
-  roleOf, walkName, hostOn, scanTail, hostBasenames, blockArgv, bytesOfBase64, hostRecordOf,
+  roleOf, walkName, hostOn, hostBasenames, blockArgv, bytesOfBase64, hostRecordOf,
   type ReadRecord, type HostNames,
 } from './session-name.ts'
 import { tripGate, parseMeasure, measureFilePath, newerInstalled, generationLived, runtimeChanges, runtimeDiffArgv, homeReloadArgv, parseReload, RELOAD_SPACING_MS, type Newer } from './gauge-core.ts'

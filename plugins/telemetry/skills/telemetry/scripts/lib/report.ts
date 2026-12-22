@@ -17,7 +17,7 @@ import { median, prsOf, rowLines, span, unheldFigure, waitsOf, type FellAt, type
 import { num, record, text } from './manifest.ts'
 import { Spend } from './spend.ts'
 import { dayFiles, eventsDir } from './store.ts'
-import { readPrices, UnitCosts, type ClosedRow, type Merged } from './unitcosts.ts'
+import { readPrices, UnitCosts, type Merged } from './unitcosts.ts'
 
 
 /** What each figure of the target is held to. */

@@ -31,7 +31,6 @@ import { GLUED_BLOCKS } from './fixtures.ts'
 
 const HOME = '/tmp/h'
 const SESSIONS = `${HOME}/.claude/claude-orchestrator/store/sessions`
-const PROJECTS = `${HOME}/.claude/projects`
 
 // --- the rows -------------------------------------------------------------------------------
 
@@ -1242,11 +1241,6 @@ function entry(from: string, since: string, over: Partial<RoundEntry> = {}): Rou
   }
 }
 
-const CHOICES = [
-  { letter: 'A', text: 'merge it now — the release goes out today' },
-  { letter: 'B', text: 'wait for the next review — a day lost' },
-  { letter: 'C', text: 'close it — the work is dropped' },
-]
 
 async function coordinatorRender(fx: Fx, handlers = mounted(registerSupervision).handlers, event = renderEvent) {
   await handlers['command.run'](fx.dollar, supervisionRun)
@@ -3269,9 +3263,6 @@ test('at 60 columns the rows counted for a text of links are the rows drawn wher
 
 const REMOTE_DIR = `${HOME}/.claude/claude-orchestrator/store/remote-rows`
 const FAR = 'uds:/tmp/cc-socks/far.sock'
-const remoteEntry = (over: Partial<RoundEntry> = {}) => entry('Orch: belt', '2026-10-30T10:03:00.000Z', {
-  session: 's-far', choices: CHOICES, recommendation: 'A', origin: { machine: 'far', address: FAR }, ...over,
-})
 // The remote row of `name` measured on `machine`, as the coordinator's module stores it.
 function remoteRow(fx: Fx, name: string, machine: string, updatedAt = new Date().toISOString()) {
   fx.files.set(`${REMOTE_DIR}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`, JSON.stringify({
@@ -3409,7 +3400,6 @@ test('the action clearing the lines not delivered counts its row', async () => {
 
 // --- a remote orchestrator's open questions, reconciled with its latest row --------------------
 
-const BLOCKS_SINCE = '2026-10-30T10:03:00.000Z'
 
 // --- a closing proposal settled by the coordinator ------------------------------------------
 
@@ -3818,7 +3808,6 @@ const UNATTENDED = { at: SINCE, line: 'En anomalie : acme/app#8 (sans worker dep
 const local = (iso: string) => { const at = new Date(iso); return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}` }
 
 // A row of the unattended lines as the screen draws it: its words, the label column's padding squeezed.
-const said = (tree: El, label: string) => shown(tree).filter(line => line.startsWith(label)).map(line => line.replace(/\s+/g, ' '))
 
 test('an orchestrator with pull requests nobody attends draws them under its block, grouped by state under a label, the repository without its owner, in local time, the unread repositories said unknown', async () => {
   const rows = paneRows({ 'sessions/u': orch('Orch: u', { unattended: UNATTENDED }), 'sessions/c': orch('Orch: c') })

@@ -6,7 +6,7 @@ import { classify, parseCheckArgs, applicable, classifyAll, contributingExcerpt,
 import { baseOf, register, resetCache, SKILL_MATCHER } from '../check.ts'
 import { branchPull, openPullAt } from '../record.ts'
 import { mount, hook, nextOf, fakeDollar, gitRuns, BASE, HEAD, type Call } from './fakes.ts'
-import { fieldsOf, listOf } from '../../core/host.ts'
+import { fieldsOf } from '../../core/host.ts'
 import { hostOf } from '../../core/capture.ts'
 
 test('files are classified by check.md Step 2', () => {

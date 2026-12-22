@@ -7,7 +7,7 @@
 import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
-  ROW_MARKER, ROW_REFRESH_MS, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
+  ROW_MARKER, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
   prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, withRemoteWorkers, replicaDrawn, type RemoteWorker, type RemoteRow,
 } from '../remote-row.ts'
 import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
@@ -15,7 +15,7 @@ import { register } from '../register.ts'
 import { fingerprint } from '../relay.ts'
 import { logLineOf, lockRun, ownerRun, prQueryRun } from './fakes.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
-import { fieldsOf, type Events, type Host, type Noun, type SessionSendResult } from '../../core/host.ts'
+import { type Host, type Noun, type SessionSendResult } from '../../core/host.ts'
 
 type World = Host<Noun>
 
