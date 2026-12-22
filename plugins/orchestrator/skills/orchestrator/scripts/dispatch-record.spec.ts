@@ -7,7 +7,6 @@ import { countShots, groupBy, keyOf, main, nextId, openLine, order, parseId, par
 import type { Ran } from './lib/process.ts'
 import { scriptJournal } from './lib/audit.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
-import { proofFindings } from '../../../hooks/auditor-causes.ts'
 import { trialLines } from './lib/yield.ts'
 
 let dir = ''
@@ -136,34 +135,25 @@ test('open: validated, refused without goals, warned on unplanned goals', async 
   assert.equal(await cli(['round', r, '1']), `1||ERROR: could not read ${r}\n`)
 })
 
-test('a close that says « merged <ref> » owes its proofs as « <ref> merged » does, and no other number\'s', async () => {
+test('a defect whose fix is merged closes at its merge, with no proof in real use', async () => {
   await withGoals()
-  const base = deps()
-  const d: Deps & World = { ...base, run: async argv => (argv[0] === 'hostname' ? ok('Box\n') : base.run(argv)) }
   const r = rec()
-  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
-  assert.match(await cli(['close', r, '1', '--verdict', 'merged torrent-mate#10 59c143cb', '--from', 'none'], d), /^1\|\|ERROR: close: .*torrent-mate#10 merged with no proof in real use on Box:/)
-  // A number that only starts another's is not said merged.
-  assert.equal(await cli(['close', r, '1', '--verdict', 'o/r#9 set aside, merged o/r#95', '--from', 'o/r#95'], d), '0||')
-  // The pull request the row's own review read is its delivery: named as --from, its merge still owes the proofs.
-  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
-  await cli(['verdict', r, '2', '--head', 'abc1234', '--result', 'fail', '--words', 'x', '--reviewed'], d)
-  await cli(['facts', r, '2', '--head', 'abc1234', '--pr', 'o/torrent-mate#11'], d)
-  assert.match(await cli(['close', r, '2', '--verdict', 'merged torrent-mate#11 59c143cb', '--from', 'o/torrent-mate#11'], d), /^1\|\|ERROR: close: .*torrent-mate#11 merged with no proof/)
+  await cli(['open', r, '--class', 'defect', '--tier', 'light'])
+  assert.equal(await cli(['close', r, '1', '--verdict', 'merged torrent-mate#10 59c143cb', '--from', 'none']), '0||')
+  assert.equal(rows()[0]?.['state'], 'closed')
+  // The pull request the row's own review read is its delivery: its merge closes the row too.
+  await cli(['open', r, '--class', 'defect', '--tier', 'light'])
+  await cli(['verdict', r, '2', '--head', 'abc1234', '--result', 'fail', '--words', 'x', '--reviewed'])
+  await cli(['facts', r, '2', '--head', 'abc1234', '--pr', 'o/torrent-mate#11'])
+  assert.equal(await cli(['close', r, '2', '--verdict', 'o/torrent-mate#11 merged 59c143cb', '--from', 'o/torrent-mate#11']), '0||')
 })
 
-test('a defect closed on a merge shows its proof on each machine, and « no occurrence » names the detector read', async () => {
+test('« no occurrence » names the detector read', async () => {
   await withGoals()
-  const base = deps()
-  const d: Deps & World = { ...base, run: async argv => (argv[0] === 'hostname' ? ok('Box\n') : base.run(argv)) }
-  mkdirSync(join(dir, 'state'), { recursive: true })
-  writeFileSync(join(dir, 'state', 'remote-machines.json'), JSON.stringify({ version: 1, machines: { 'far-2': 'user@far' } }))
+  const d = deps()
   const r = rec()
   await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
-  await cli(['note', r, '1', 'o/r#9 merged; proof box 2026-11-08: the tab opened'], d)
-  assert.match(await cli(['close', r, '1', '--verdict', 'done', '--from', 'none'], d), /^1\|\|ERROR: close: .* proof in real use on far-2:/)
-  assert.equal(rows()[0]?.['state'], 'open')
-  assert.equal(await cli(['close', r, '1', '--verdict', 'proof far-2 2026-11-08: not concerned — no iTerm2 there', '--from', 'none'], d), '0||')
+  await cli(['close', r, '1', '--verdict', 'done', '--from', 'none'], d)
 
   await cli(['open', r, '--class', 'investigation', '--tier', 'light'], d)
   assert.equal(await cli(['blocker', r, '2', 'until 2026-12-09T08:00:00Z — the change window'], d), '0||')
@@ -303,20 +293,14 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
   assert.equal(await cli(['agent', r, '2', 'Agent: a']), '1||ERROR: agent: row 2 is not open\n')
 })
 
-test('proof: a closed row takes its dated line per machine, and the detector then stays silent on it', async () => {
+test('proof: a row, closed or open, takes a dated line per machine', async () => {
   await withGoals()
   const r = rec()
   await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'one'])
-  await cli(['note', r, '1', 'carried'])
+  await cli(['note', r, '1', 'acme/app#12 merged'])
   await cli(['close', r, '1', '--verdict', 'done'])
-  // A row closed before the close asked its proofs: written under the guard's feet.
-  writeFileSync(r, readFileSync(r, 'utf8').replace('carried', 'acme/app#12 merged'))
-  const missing = (): number => proofFindings([readFileSync(r, 'utf8')], ['mac', 'server'], Date.parse('2026-11-08T11:00:00Z')).length
-  assert.equal(missing(), 1)
   assert.equal(await cli(['proof', r, '1', 'proof mac 2026-11-08T10:00Z: the watch said green']), '0||')
-  assert.equal(missing(), 1)
   assert.equal(await cli(['proof', r, '1', 'proof server 2026-11-08: not concerned —\n  no auditor there']), '0||')
-  assert.equal(missing(), 0)
   assert.equal(rows()[0]?.['note'], 'acme/app#12 merged | proof mac 2026-11-08T10:00Z: the watch said green | proof server 2026-11-08: not concerned — no auditor there')
   // An open row with no note takes it too; what is no dated proof line is refused, and so is a claim of no occurrence with no detector.
   await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'two'])

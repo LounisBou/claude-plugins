@@ -86,10 +86,8 @@
 # lands rounds later where nobody attributes it. `summary` names the classes where the
 # drop did not pay, so the reversion is a reading rather than an impression.
 #
-# A defect row (class `defect`, `fix` or `bugfix`) whose note or closing words say `<repo>#<n> merged`, the
-# pull request it came from aside, closes only with a proof in real use per machine, this one and each
-# remote-machines.json names: `proof <machine> <date>: <what was seen>`, or `...: not concerned — <why>`.
-# `proof` adds one such line to the row's note, open or closed (`note` takes open rows only, and
+# A row closes at its merge. `proof` adds a line `proof <machine> <date>: <what was seen>` to a row's
+# note, open or closed, when a fix is seen working in real use (`note` takes open rows only, and
 # replaces the note, its proof lines with it).
 # Words that claim no occurrence (`0 occurrence`, `not seen again`...) at `close`, `defer`, `note` or a
 # dating `blocker` name what was read for it, `detector: <what was read>`.

@@ -1003,12 +1003,10 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
 
 // ----- what a close or a postponement must show -----
 
-/** The line that records a proof in real use, one per machine, as the auditor reads it too. */
-const PROOF = /\bproof ([A-Za-z0-9_-]+) \d{4}-\d{2}-\d{2}/gi
 const NO_OCCURRENCE = /\b(?:0|no|zero|zéro|aucune?)\s+(?:new\s+|nouvelle\s+)?occurrences?\b|faute d['’]occurrence|\bno recurrence\b|\bnot seen again\b/i
 const DETECTOR = /\bdetector:\s*\S/i
 
-// What `proof` takes: the dated line guardProof and the auditor's detector read, then what was seen.
+// What `proof` takes: a dated line, then what was seen.
 const PROOF_LINE = /^proof [A-Za-z0-9_-]+ \d{4}-\d{2}-\d{2}.*?: \S/i
 
 /** A row's words and the ones the command adds to them. */
@@ -1021,31 +1019,6 @@ function guardOccurrence(ctx: Context, words: string): void {
   }
 }
 
-/**
- * A defect fixed by a merge is closed once the fix is seen working in real use, not on a simulated test:
- * this machine and each one remote-machines.json names carry their dated line, one the fix does not touch too.
- * `source` is the pull request the defect came from, whose merge is no fix, unless the row's own reviews read
- * it: it is then the row's delivery.
- */
-async function guardProof(ctx: Context, row: Row, words: string, source: string): Promise<void> {
-  // Said in either order: `<ref> merged`, or `merged <ref>`.
-  const saidMerged = (ref: string): boolean => words.includes(`${ref} merged`) || new RegExp(`\\bmerged ${ref.replaceAll('.', '\\.')}(?!\\d)`).test(words)
-  const delivered = [...objects(row['prs']).map(pr => pr['pr']), field(row['surface'], 'pr')].some(pr => String(pr).toLowerCase() === source.toLowerCase())
-  const merged = prRefsOf(words).filter(ref => saidMerged(ref) && (delivered || !`/${source}`.toLowerCase().endsWith(`/${ref.toLowerCase()}`)))
-  if (!isDefectClass(row['class']) || merged.length === 0) return
-  const read = await ctx.deps.run(['hostname', '-s'])
-  const here = read.status === 0 ? read.stdout.trim() : ''
-  if (here === '') die(ctx, `${ctx.cmd}: this machine's name could not be read (hostname -s): the proofs are unverified`)
-  const path = join(protectedRoot(ctx.deps.env), 'remote-machines.json')
-  const remote = field(jsonOf(path), 'machines')
-  if (isFile(path) && (typeof remote !== 'object' || remote === null)) die(ctx, `${ctx.cmd}: ${path} could not be read: the proofs are unverified`)
-  const proved = [...words.matchAll(PROOF)].map(match => match[1]?.toLowerCase())
-  const missing = [here, ...Object.keys(remote ?? {})].filter(machine => !proved.includes(machine.toLowerCase()))
-  if (missing.length > 0) {
-    die(ctx, `${ctx.cmd}: row ${text(row['id'])}: ${merged.join(', ')} merged with no proof in real use on ${missing.join(', ')}: replay the defect's own gesture there, then one \`proof <machine> <UTC date>: <what was seen>\` per machine in the note or --verdict (a machine the fix does not touch: \`proof <machine> <UTC date>: not concerned — <why>\`)`)
-  }
-}
-
 async function close(ctx: Context, id: string, args: readonly string[]): Promise<void> {
   const found = options(ctx, 'close', args, ['--verdict', '--from'])
   const verdict = last(found, '--verdict')
@@ -1053,7 +1026,6 @@ async function close(ctx: Context, id: string, args: readonly string[]): Promise
   const held = rowOf(ctx, id)
   const words = withNote(held, verdict)
   guardOccurrence(ctx, words)
-  await guardProof(ctx, held, words, last(found, '--from') || String(field(held['from'], 'pr') ?? ''))
   const from = found.some(([f]) => f === '--from') ? await fromOf(ctx, last(found, '--from')) : undefined
   const closed = stamp(ctx)
   rewrite(ctx, id, row => Object.assign(row, { state: 'closed', verdict, closed }, from === undefined ? {} : { from }))

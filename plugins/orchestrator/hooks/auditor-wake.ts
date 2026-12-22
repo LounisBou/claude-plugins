@@ -3,17 +3,16 @@
 // auditor-watch.ts writes the operator's stop in it).
 // In an auditor's session one timer reads the audited orchestration in this machine's files, never
 // the forge: the round's questions, the store's rows and the host's records of the orchestrator and
-// its agents, its dispatch records, the machines remote-machines.json names (no ssh), its launched
+// its agents, its dispatch records, its launched
 // sessions at rest (resting.ts). What auditor-causes.ts finds due goes as one wake, ending with the
 // state of each of those sessions, and what was told is kept in the store with the session. The
 // launcher's listing, read for a defect alone, is the same rule the orchestrator's own turn end
 // names its defects by.
 import { prStatesOf, unstaffedDefects, type LedgerLine, type PrStates, type ReadyRow, type ReleaseRead } from '../core/pr-ledger.ts'
 import { readPrFile, releaseRead } from './pr-file.ts'
-import { costFindings, defectFindings, idleFinding, parisDay, COST_LEVEL_DAYS, type DayFigures, openWork, parseMemory, proofFindings, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
+import { costFindings, defectFindings, idleFinding, parisDay, COST_LEVEL_DAYS, type DayFigures, openWork, parseMemory, questionFindings, restingFindings, toSay, wakeText, type Rest, type SessionState } from './auditor-causes.ts'
 import { beatReload, readName, type Ticking } from './guards.ts'
 import { readAsked } from './question.ts'
-import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { restingSessions, type Resting } from './resting.ts'
 import { bytesOfBase64, hostRecordOf, roleOf } from './session-name.ts'
 import { parseSessionName } from '../core/names.ts'
@@ -138,15 +137,10 @@ async function defectsOf($: Held, records: Records, now: number): Promise<ReadyR
   return null
 }
 
-// This machine and the remote ones the machine file names, where a fix is proved; null when unread.
-async function machinesOf($: Held): Promise<string[] | null> {
+// This machine's name, for the cost reading.
+async function hereOf($: Held): Promise<string> {
   const run = await $.process.run(['hostname', '-s'], { timeoutMs: 2000, cwd: CHILD_CWD }).catch(() => null)
-  const here = run?.exitCode === 0 ? String(run.stdout ?? '').trim() : ''
-  const text = await read($, `${await stateDir($)}/${MACHINES_FILE}`)
-  const remote = text === '' ? new Map<string, string>() : parseMachines(text)
-  if (here !== '' && typeof remote !== 'string') return [here, ...remote.keys()]
-  await logLine($, 'auditor-wake', `proofs not judged: ${typeof remote === 'string' ? `${MACHINES_FILE}: ${remote}` : "this machine's name unread"}`)
-  return null
+  return (run?.exitCode === 0 ? String(run.stdout ?? '').trim() : '') || 'this machine'
 }
 
 /*
@@ -288,14 +282,12 @@ export async function watchTick($: Held, now: number = Date.now()): Promise<numb
       findings.push(...standing.findings)
       seen = standing.seen
     }
-    const machines = await machinesOf($)
-    if (machines !== null) findings.push(...proofFindings(records.texts, machines, now))
     // The morning reading: the day before, once for each Paris day.
     const yesterday = parisDay(now, -1)
     if (cost !== yesterday) {
       const days = await callsOf($, yesterday)
       if (days !== null) {
-        findings.push(...costFindings(days, yesterday, machines?.[0] ?? 'this machine'))
+        findings.push(...costFindings(days, yesterday, await hereOf($)))
         cost = yesterday
       }
     }
