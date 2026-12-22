@@ -1,6 +1,8 @@
 // succession — the takeover, read from the state alone (decision 0007).
 //
 //   succession.sh takeover <dispatch record> [--tty <predecessor's tty>] [--name "<Orch: x>"] [--session <id>] [--worktree <dir>]
+//   succession.sh state <dispatch record> [--name "<Orch: x>"] [--session <id>] [--worktree <dir>]
+//     the same live state with no predecessor and no step, for a session compacted in place (hooks/relief.ts)
 //   succession.sh hold|release "<his words>" [--name "<Orch: x>"]
 //
 // `hold` records his word to stop, cancel or hold a succession and prints what the session that ran it
@@ -85,13 +87,15 @@ export { rowOfBrief }
 import type { Asked } from '../../../hooks/question.ts'
 
 export const USAGE =
-  'usage: succession.sh takeover <dispatch record> [--tty <predecessor tty>] [--name "<Orch: x>"] [--session <id>] [--worktree <dir>]'
+  'usage: succession.sh takeover|state <dispatch record> [--tty <predecessor tty>] [--name "<Orch: x>"] [--session <id>] [--worktree <dir>]'
 
 const here = dirname(fileURLToPath(import.meta.url))
 /** The fixed text of the successor's instructions, in the plugin. */
 export const TEMPLATE = join(here, '..', '..', '..', 'templates', 'orchestrator-succession-brief.md')
 
 export interface Request {
+  /** `state`: the live state alone, for the session that already holds the orchestration. */
+  readonly inPlace?: boolean
   readonly record: string
   readonly tty: string
   readonly name: string
@@ -105,7 +109,7 @@ const PLUGIN_DIR = /\/(deploys\/[^/]+\/[0-9a-f]{40}|plugins\/(cache|marketplaces
 /** The request the command line makes, or the reason it is refused. */
 export function parseArgs(argv: readonly string[], cwd: string): Request | { readonly error: string } {
   const [command = '', record = '', ...rest] = argv
-  if (command !== 'takeover' || record === '' || record.startsWith('--')) return { error: USAGE }
+  if ((command !== 'takeover' && command !== 'state') || record === '' || record.startsWith('--')) return { error: USAGE }
   const values: Record<string, string> = {}
   for (let k = 0; k < rest.length; k += 2) {
     const flag = rest[k] ?? ''
@@ -118,7 +122,19 @@ export function parseArgs(argv: readonly string[], cwd: string): Request | { rea
   const worktree = values['worktree'] ?? cwd
   // The project is read from the working directory: run from inside the plugin's own copy, it would be the configuration's repository.
   if (PLUGIN_DIR.test(worktree.replaceAll('\\', '/'))) return { error: `run the takeover from the project's directory, not from the plugin's (${worktree}): call <base dir>/scripts/succession.sh by its path, or pass --worktree <project dir>` }
-  return { record: resolve(cwd, record), tty: values['tty'] ?? 'none', name: values['name'] ?? '', session: values['session'] ?? '', worktree }
+  const request = { record: resolve(cwd, record), tty: values['tty'] ?? 'none', name: values['name'] ?? '', session: values['session'] ?? '', worktree }
+  if (command !== 'state') return request
+  return values['tty'] === undefined ? { ...request, inPlace: true } : { error: 'state reads no predecessor: --tty is the takeover\'s' }
+}
+
+/** What a session compacted in place reads above its live state: no predecessor, no step of a takeover. */
+export const IN_PLACE_HEAD = '# State of {{PROJECT}}, read after a compaction in place\n\nRead live at this run, verified: do not read it again. You are the same session: no predecessor, nothing to confirm, close or announce. Apply each answered question below, then go on with the open rows.\n\n'
+
+/** The template's live state and standing context alone, under the in-place head. */
+export function inPlaceTemplate(template: string): string {
+  const from = template.indexOf('## Live state')
+  const to = template.indexOf('# Expected result')
+  return `${IN_PLACE_HEAD}${template.slice(from < 0 ? 0 : from, to < 0 ? undefined : to)}`
 }
 
 /** One open question of the round, as the takeover prints it. */
@@ -1183,7 +1199,7 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
   const project = projectOf(parsed.worktree, parsed.record)
   const close = closeVerb(parsed.tty, deps.paneWindow ?? tmuxWindow)
   const moves = deps.movesHome ?? movesHome(env)
-  const text = fill(template, {
+  const text = fill(parsed.inPlace === true ? inPlaceTemplate(template) : template, {
     HIS_WORDS: wordsSection(stateRoot(env), name, parsed.tty, deps.words ?? (tty => sentOn(LAUNCHER, tty, env)), now),
     PROJECT: project,
     PREDECESSOR_NAME_PATTERN: name,
@@ -1222,7 +1238,8 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
       io.err(`succession: the to-do list of ${replaced} could not follow the record: ${(error as Error).message}\n`)
     }
   }
-  const poc = (deps.poc ?? (() => takeoverLines(env, machine)))()
+  // The PoC sets are swept by a takeover: a session compacted in place left none behind.
+  const poc = parsed.inPlace === true ? [] : (deps.poc ?? (() => takeoverLines(env, machine)))()
   io.out(poc.length === 0 ? (text.endsWith('\n') ? text : `${text}\n`) : `${text.replace(/\n*$/, '')}\n\n## PoC\n\n${poc.join('\n')}\n`)
   io.err(`takeover: chars=${text.length} rows=${open.rows.length} waiting=${waiting} ready=${owners.filter(o => o.endsWith(' READY NOT STARTED')).length} prs=${open.prs.length} agents=${open.agents.length}${open.disagree === undefined ? '' : ` agents_disagree=${open.disagree}`} questions=${open.questions.length} todo_stray=${stray.length} pruned=round:${round}\n`)
   return 0

@@ -75,8 +75,9 @@ function world(over: { rows?: string; deck?: object; round?: object[]; todo?: st
   const err: string[] = []
   const io = { out: (t: string) => { out.push(t) }, err: (t: string) => { err.push(t) } }
   const prs = over.prs ?? { 'acme/app#12': 'MERGED' }
-  const run = (...argv: string[]) => main(['takeover', record, ...argv], env, io, { cwd: dir, now: () => NOW, prState: (repo, pr) => prs[`${repo}#${pr}`], paneWindow: tty => over.windows?.[tty], list: () => over.listed, homes: () => over.homes ?? [], words: () => over.words ?? [], ...(over.readyHead === undefined ? {} : { readyHead: over.readyHead }), journal: event => { journaled.push(event) }, movesHome: over.movesHome ?? false })
-  return { state, briefs, record, out, err, run, journaled, text: () => out.join('') }
+  const call = (command: string, ...argv: string[]) => main([command, record, ...argv], env, io, { cwd: dir, now: () => NOW, prState: (repo, pr) => prs[`${repo}#${pr}`], paneWindow: tty => over.windows?.[tty], list: () => over.listed, homes: () => over.homes ?? [], words: () => over.words ?? [], ...(over.readyHead === undefined ? {} : { readyHead: over.readyHead }), journal: event => { journaled.push(event) }, movesHome: over.movesHome ?? false })
+  const run = (...argv: string[]) => call('takeover', ...argv)
+  return { state, briefs, record, out, err, run, inPlace: () => call('state'), journaled, text: () => out.join('') }
 }
 
 test('takeover prints the fixed instructions filled from the state, and writes no brief', () => {
@@ -91,6 +92,26 @@ test('takeover prints the fixed instructions filled from the state, and writes n
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(text), 'every placeholder filled')
   // Nothing about it is written beside the record: the brief is the output, never a file.
   assert.deepEqual(['succession-brief.md', 'state.md'].filter(f => existsSync(join(w.briefs, f))), [])
+})
+
+test('state prints the live state alone for a session compacted in place: no predecessor, no step, no owner passed', () => {
+  const w = world()
+  assert.equal(w.inPlace(), 0)
+  const text = w.text()
+  assert.ok(text.startsWith('# State of belt, read after a compaction in place\n\n'))
+  assert.ok(text.includes('no predecessor, nothing to confirm, close or announce'))
+  assert.ok(text.includes('\n## Live state'))
+  assert.ok(text.includes(`State directory: \`${w.state}\``))
+  for (const absent of ['SUCCESSOR ORCHESTRATOR', 'takeover confirmed', 'His words', '--expect-title', '# Expected result', '## PoC']) assert.ok(!text.includes(absent), absent)
+  assert.ok(!/\{\{[A-Z_]+\}\}/.test(text), 'every placeholder filled')
+  // The same rows as a takeover reads.
+  const taken = world()
+  assert.equal(taken.run(), 0)
+  const rows = (of: string): string | undefined => of.split('\n').find(line => line.startsWith('- Rows open'))
+  assert.equal(rows(text), rows(taken.text()))
+  assert.ok(!w.err.join('').includes('passed from'))
+  assert.match((parseArgs(['state', 'r.jsonl', '--tty', '/dev/ttys1'], '/w') as { error: string }).error, /--tty is the takeover's/)
+  assert.deepEqual(parseArgs(['state', 'r.jsonl'], '/w'), { record: '/w/r.jsonl', tty: 'none', name: '', session: '', worktree: '/w', inPlace: true })
 })
 
 test('a takeover prints first what the operator sent the predecessor, word for word, and what he sent the one before it', () => {
