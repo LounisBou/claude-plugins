@@ -35,12 +35,12 @@ test('the status line parses into the agent state, the text above it carried', (
   expect(parseStatus('I keep working.')).toBeNull()
 })
 
-test('the messages: a header, the reply address, then the text cut past the cap', () => {
+test('the messages: a header, the reply address (none for a delivery, whose agent is closed on it), then the text cut past the cap', () => {
   expect(relayText(AGENT, { kind: 'question', blocks: 'merge order', question: 'Merge first?' }, 'T'))
     .toBe(`[module] ${AGENT} asks — merge order\n${REPLY}\n\nMerge first?`)
   expect(relayText(AGENT, { kind: 'blocked', blocks: 'no fixture', question: '' }, 'T')).toBe(`[module] ${AGENT} is blocked — no fixture\n${REPLY}`)
   expect(relayText(AGENT, { kind: 'delivered', blocks: 'PR #12', question: 'head abc' }, 'T', '120,000 (12%)'))
-    .toBe(`[module] ${AGENT} reports its delivery; verify on the artifact — context 120,000 (12%) — PR #12\n${REPLY}\n\nhead abc`)
+    .toBe(`[module] ${AGENT} reports its delivery; verify on the artifact — context 120,000 (12%) — PR #12\n\nhead abc`)
   // A wait on background work carries its status line alone: the text above it is the agent's
   // acknowledgment, which the orchestrator acts on nowhere (measured: half the relayed text).
   expect(relayText(AGENT, { kind: 'waiting', blocks: '3 review lenses', question: 'Lenses running, I touch nothing.' }, 'T'))
@@ -559,7 +559,7 @@ test('each state is sent once to the orchestrator, a repeat sends nothing, a new
   expect(fx.sent.length).toBe(5)
   expect(fx.sent[1]!.text).toContain('Which base branch?')
   expect(fx.sent[2]!.text).toBe(`[module] ${AGENT} is blocked — no seed\n${REPLY}\n\nThe seed fails.`)
-  expect(fx.sent[3]!.text).toBe(`[module] ${AGENT} reports its delivery; verify on the artifact — context 120,000 (12%) — PR #12\n${UNREAD}\n${REPLY}\n\nPR #12, head abc, 40 passed.`)
+  expect(fx.sent[3]!.text).toBe(`[module] ${AGENT} reports its delivery; verify on the artifact — context 120,000 (12%) — PR #12\n${UNREAD}\n\nPR #12, head abc, 40 passed.`)
   expect(fx.sent[4]!.text).toContain('head def')
 })
 
