@@ -148,6 +148,15 @@ test('a worker is not told to write its first word first; every other role is', 
   expect(await mounted().typed(auditor.dollar, 'go on')).toMatchObject({ context: [OPQ_REMINDER, FIRST_WORD] })
 })
 
+test('a session with no role is told nothing, and its words are still kept for open', async () => {
+  forgetOpQuestions()
+  const { dollar, files } = world({ name: 'fable fix' })
+  const m = mounted()
+  expect(await m.typed(dollar, 'où en est la PR 840', { context: ['kept'] })).toMatchObject({ context: ['kept'] })
+  expect((await m.call(dollar, { action: 'open' })).isError).toBe(undefined)
+  expect(stored(files).map(entry => entry.words)).toEqual(['où en est la PR 840'])
+})
+
 test('open takes the excerpt from the latest prompt holding it, refuses one he never typed, and keeps one entry per question', async () => {
   forgetOpQuestions()
   const { dollar, files } = world({ name: 'Orch: billing' })
