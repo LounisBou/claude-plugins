@@ -2,8 +2,8 @@
 // The operator's own questions to the sessions, apart from the questions they ask him (the round,
 // round.ts): one file a month under the data root, `op-questions/<YYYY-MM>.jsonl`, one line a
 // question, the month its words were typed in (UTC); the other machines' questions, as the
-// coordinator's pull read them there (remote-pull.ts), one copy a machine under `remote/`. His words are the module's copy of the prompt
-// he typed (op-question.ts), never the model's. Written by the orchestrator's hooks module alone,
+// coordinator's pull read them there (remote-pull.ts), one copy a machine under `remote/`. His words are what he typed after
+// his command (op-question.ts), never the model's. Written by the orchestrator's hooks module alone,
 // under the store's lock, each line rewritten in place; a line that does not parse is kept as it is
 // and skipped by every reader. Pure: the handlers hold the $.
 import { parseSessionName } from '../core/names.ts'
@@ -22,25 +22,23 @@ export type OpQuestionStatus = 'open' | 'answered' | 'withdrawn'
 export interface OpQuestion {
   readonly v: typeof OPQ_VERSION
   readonly id: string
-  /** When he typed it: the instant the module read his prompt, ISO. */
+  /** When he typed it: the instant the module read his command, ISO. */
   readonly at: string
-  /** His whole prompt, as typed. */
+  /** His question, as typed. */
   readonly words: string
-  /** The question's own words within it, when the prompt carries more; null otherwise. */
+  /** The question's own words within a longer prompt, on a line of the first form; null since. */
   readonly excerpt: string | null
   readonly session: string
   readonly name: string | null
   readonly role: string | null
   readonly orchestration: string | null
   readonly machine: string
-  /** When the asked session opened it, ISO. */
+  /** When it was written here, ISO. */
   readonly opened_at: string
   readonly status: OpQuestionStatus
-  /** `message`: the visible text of the turn the session answered in, its steps joined; `text`: the text its call gave. */
+  /** `message`: the visible text of the turn the session answered in, its steps joined; `text`: a text given by a call of the first form. */
   readonly answer: { readonly text: string; readonly at: string; readonly from: 'message' | 'text' } | null
   readonly withdrawn: { readonly reason: string; readonly at: string } | null
-  /** When the session that owes the answer was nudged, ISO; absent while it was not. */
-  readonly nudged_at?: string
 }
 
 /** The month file a question typed at `at` lives in. */
@@ -60,29 +58,9 @@ export function opQuestionId(sessionId: string, now: Date, random: number = Math
   return `oq-${session}-${now.getTime().toString(36)}-${Math.floor(random * 36 ** 4).toString(36).padStart(4, '0')}`
 }
 
-/** The instant the question `id` was opened, ISO, read from its id; null for an id of another shape. */
-export function openedAt(id: string): string | null {
-  const match = /^oq-.+-([0-9a-z]+)-[0-9a-z]{4}$/.exec(id)
-  const ms = match === null ? NaN : parseInt(match[1]!, 36)
-  return Number.isFinite(ms) && ms > 0 && ms < 8.64e15 ? new Date(ms).toISOString() : null
-}
-
 /** His words as kept: whole, or their head with the cut said. */
 export function keptWords(text: string): string {
   return text.length <= OPQ_WORDS_MAX ? text : `${text.slice(0, OPQ_WORDS_MAX)} [… ${text.length - OPQ_WORDS_MAX} characters cut]`
-}
-
-const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase()
-
-/** Whether `excerpt` stands in `words`, spacing and case aside. */
-export function excerptIn(words: string, excerpt: string): boolean {
-  const wanted = spaced(excerpt)
-  return wanted !== '' && spaced(words).includes(wanted)
-}
-
-/** The same question twice: the same prompt (its instant and its words), the same excerpt or none. */
-export function sameQuestion(entry: Pick<OpQuestion, 'session' | 'at' | 'words' | 'excerpt'>, session: string, at: string, words: string, excerpt: string | null): boolean {
-  return entry.session === session && entry.at === at && entry.words === words && spaced(entry.excerpt ?? '') === spaced(excerpt ?? '')
 }
 
 // The auditor's rank after its subject (« Audit: billing 3 » audits « Orch: billing »).
@@ -129,8 +107,7 @@ export function parseOpQuestion(line: string): OpQuestion | undefined {
     : isRecord(taken) && isText(taken['reason']) && isInstant(taken['at']) ? { reason: taken['reason'], at: taken['at'] } : undefined
   if (answer === undefined || withdrawn === undefined) return undefined
   if ((status === 'answered') !== (answer !== null) || (status === 'withdrawn') !== (withdrawn !== null)) return undefined
-  const nudged = read['nudged_at']
-  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn, ...(isInstant(nudged) ? { nudged_at: nudged } : {}) }
+  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn }
 }
 
 /**

@@ -139,7 +139,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
   }
   const block = (entry: OpQuestion): Piece => {
     const open = entry.status === 'open'
-    const state = ` · unanswered${entry.nudged_at === undefined ? '' : `, nudged ${when(entry.nudged_at, now)}`}`
+    const state = ' · unanswered'
     const answer = listedTables(entry.answer?.text.trim() ?? '')
     const unfenced = answer.replace(/^```.*$/gm, '')
     const short = shortAnswer(unfenced)
