@@ -326,3 +326,15 @@ test('a second live process under one name or one session id is told to the oper
   await start(gone.dollar)
   expect(gone.toasts).toEqual([])
 })
+
+test('a successor starting while its predecessor hands over under the same name is told no twin; a third process of that name still is', async () => {
+  const record = (pid: number, id: string, status: string) => JSON.stringify({ pid, sessionId: id, name: 'Orch: x', kind: 'interactive', status, statusUpdatedAt: 1797327000000 })
+  const handover = { '194.json': record(194, 'S1', 'idle'), '7152.json': record(7152, '6340c15f-0000', 'busy') }
+  const succession = world({ env: { ORCHESTRATOR_SUCCEEDS: '6340c15f-0000' }, live: '7152\n', sessions: handover })
+  await start(succession.dollar)
+  expect(succession.toasts).toEqual([])
+  const third = world({ env: { ORCHESTRATOR_SUCCEEDS: '6340c15f-0000' }, live: '7152\n300\n', sessions: { ...handover, '300.json': record(300, 'e2532da6-0000', 'busy') } })
+  await start(third.dollar)
+  expect(third.toasts.at(-1)).toContain('answers as "Orch: x": pid 300, interactive, id e2532da6')
+  expect(third.toasts.at(-1)).not.toContain('6340c15f')
+})

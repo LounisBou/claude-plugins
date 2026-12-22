@@ -6422,7 +6422,7 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
                   account_connectors=False, gate_tokens=0, effort="", keep_tools=(),
                   drop_tools=(), keep_synced_skills=False, session=(), plugin_dirs=(),
                   caller_plugins=None, reports_to="", brief="", extra_settings=None, tier="",
-                  compact_window=0):
+                  compact_window=0, predecessor=""):
     """The command iTerm2 runs in the new tab. It is HANDED to the app, never typed, so
     its length and its bytes stop being a hazard. No model argument at all when neither a
     tier nor an explicit identifier says which: the host's own default is the right
@@ -6456,6 +6456,10 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
         # names a live owner for this session's tty: a chain outlives its owner's tab, and an
         # orchestrator relaunched without --successor leaves its agents in a dead one.
         parts.insert(2, "export ORCHESTRATOR_REPORTS_TO=%s" % shq(reports_to))
+    if predecessor:
+        # The session a successor takes over from: it still runs, under the successor's own name,
+        # while the successor starts, and the module's twin check (hooks/background.ts) leaves it out.
+        parts.insert(2, "export ORCHESTRATOR_SUCCEEDS=%s" % shq(predecessor))
     if tier:
         # The capability tier the session was launched on, for what records its events
         # (telemetry reads it by the name core's ENV declares). A launch by a model's name,
@@ -7483,7 +7487,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                            args.keep_tool, args.drop_tool, args.keep_synced_skills,
                            session_words, plugin_dirs, caller_plugins, args.orchestrator,
                            start_brief, tier=args.tier or "",
-                           compact_window=int(getattr(args, "compact_window", 0) or 0))
+                           compact_window=int(getattr(args, "compact_window", 0) or 0),
+                           predecessor=(os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+                                        if args.successor or args.coordinator_successor else ""))
 
     if DRY_RUN:
         print("launch=%s" % launch)

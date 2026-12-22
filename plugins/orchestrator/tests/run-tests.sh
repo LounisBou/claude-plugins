@@ -65,7 +65,7 @@ unset CLAUDE_CODE_SESSION_ID TMUX TMUX_PANE
 # sets it on its own command. `--role-probe` prints the names of the role variables the suite
 # still sees at its start, none when it cleared them all.
 # No export line of the launcher carries: ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID
-ROLE_VARS='ORCHESTRATOR_SPAWNED ORCHESTRATOR_AUDITOR ORCHESTRATOR_REPORTS_TO ORCHESTRATOR_BRIEF ORCHESTRATOR_TIER ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_CONTEXT_GATE_TOKENS ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID'
+ROLE_VARS='ORCHESTRATOR_SPAWNED ORCHESTRATOR_AUDITOR ORCHESTRATOR_REPORTS_TO ORCHESTRATOR_BRIEF ORCHESTRATOR_TIER ORCHESTRATOR_SUCCEEDS ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_CONTEXT_GATE_TOKENS ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID'
 # shellcheck disable=SC2086
 unset $ROLE_VARS
 if [ "${1:-}" = --role-probe ]; then
@@ -2953,6 +2953,9 @@ check "a successor with no title takes the caller's session name" "1" \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- "--name 'Orch: f'")"
 check "and comes up under remote control, under that name" "1" \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | grep -c -- "--remote-control 'Orch: f'")"
+# The successor starts beside its predecessor, under its name: told whom it succeeds, it takes it for no twin.
+check "a successor's launch names the session it succeeds, another spawn's names none" "1|1|0" \
+  "$(succ "$PSTAB" --successor | grep -c "^launch=.*export ORCHESTRATOR_SUCCEEDS=s-suite && ")|$(succ "$PSTAB" --coordinator-successor --title 'Coord: ops' | grep -c "^launch=.*export ORCHESTRATOR_SUCCEEDS=s-suite && ")|$(succ "$PSTAB" --title 'Agent: x' | grep -c 'ORCHESTRATOR_SUCCEEDS')"
 check "--no-remote-control drops the flag and keeps the name" "0|1" \
   "$(succ "$PSTAB" --successor --no-remote-control | sed -n 's/^launch=//p' | grep -c -- '--remote-control')|$(succ "$PSTAB" --successor --no-remote-control | sed -n 's/^launch=//p' | grep -c -- "--name 'Orch: f'")"
 check "a plain spawn never carries remote control" "0" \
