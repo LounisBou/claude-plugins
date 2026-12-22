@@ -41,9 +41,10 @@ export const rowItem = (row, summary) => h('details', { class: `row is-${row.sta
 export const stateBar = rows => (rows.open === 0 ? null : h('div', { class: 'bar', role: 'img', 'aria-label': STATE_ORDER.filter(state => rows[state] > 0).map(state => `${STATES[state].label} ${rows[state]}`).join(', ') },
   STATE_ORDER.filter(state => rows[state] > 0).map(state => h('span', { class: `s-${state}`, flex: rows[state], title: `${STATES[state].label} : ${rows[state]}` }))))
 
+/** A question's text; `ask` marks the question itself, which a closing proposal, all one text, has none of. */
 export const questionBody = question => [
   question.context === null ? null : prose(question.context),
-  h('div', { class: 'ask' }, prose(question.ask)),
+  h('div', { class: question.context !== null && 'ask' }, prose(question.ask)),
   question.choices.length === 0 ? null : h('ol', { class: 'choices' }, question.choices.map(choice => h('li', { class: choice.letter === question.recommended && 'recommended' },
     h('b', {}, choice.letter), h('span', {}, phrase(choice.text), choice.letter === question.recommended && h('em', {}, ' conseillé'))))),
   question.why === null ? null : h('p', { class: 'why' }, h('b', {}, 'Pourquoi : '), phrase(question.why)),
