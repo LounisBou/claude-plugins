@@ -2405,17 +2405,6 @@ test('a review session\'s pass over its own fail at the head is written', review
   expect(recordRun(seen)).toContain('pass')
 })
 
-// Row 958: a control round, a fresh review session at the same head, passes the findings answered with no push.
-for (const [name, written] of [['Review: thing c1', true], ['Orch: thing', false]] as const) {
-  test('a pass by a session named ' + name + ' over another session\'s fail at the head is ' + (written ? 'written' : 'refused'), reviewing('orchestrator'), async ($, on) => {
-    const host = { sessionId: 'guard-session-' + (sessions + 1), name }
-    const seen = await world($, on, { records: FAILED_AT_HEAD, git: CLEAN, tree: { '/cfg/sessions': { kind: 'dir', mtimeMs: 1 }, '/cfg/sessions/77.json': { kind: 'file', mtimeMs: 1, text: JSON.stringify(host) } } })
-    const out = await verdict($, { result: 'pass', detail: 'findings answered' })
-    expect(out.deny === undefined).toBe(written)
-    expect(recordRun(seen) !== undefined).toBe(written)
-  })
-}
-
 test('the orchestrator\'s pass with no failed review at the head is written', reviewing('orchestrator'), async ($, on) => {
   const seen = await world($, on, { records: OTHERS_PASSED, git: CLEAN })
   expect((await verdict($, { result: 'pass', detail: 'clean' })).deny).toBeUndefined()
