@@ -61,6 +61,13 @@ def check(browser, base, root, width, height, shots):
         settled(kind)
     expect(bar.filter(has_text="Questions").locator(".count")).to_have_text("2")
 
+    # The quick figures stand at the head of Sessions, and each leads to its entries.
+    page.goto(base + "/")
+    figures = page.locator("[data-figures]")
+    expect(figures.locator("b")).to_have_text(["2", "4", "2", "2"])
+    figures.get_by_text("questions").click()
+    page.wait_for_url(base + "/questions")
+
     # A tap opens an entry on its detail.
     page.goto(base + "/")
     shop = entries.filter(has=page.locator(".title", has_text="Orch: boutique"))

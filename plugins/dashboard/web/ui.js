@@ -62,7 +62,18 @@ function sessionEntry(session) {
   })
 }
 
-const sessions = ({ sessions: list }) => [head('Sessions'), list.length === 0 ? note('no live session') : list.map(sessionEntry)]
+/** What a separate page of quick figures would say, in one line at the head of the tab: each figure leads to its entries. */
+function figures({ state: { counts }, sessions: list, decisions: { entries } }) {
+  const figure = (count, one, many, tone, href) => h(href === null ? 'p' : 'a', { class: `figure is-${count === 0 ? 'idle' : tone}`, href },
+    h('b', {}, count), h('span', {}, count > 1 ? many : one))
+  // Another machine sends only its workers waiting on him: its busy ones are not known here.
+  const busy = list.flatMap(session => session.workers).filter(worker => worker.tone === 'busy').length
+  return h('div', { class: 'figures', 'data-figures': true }, figure(counts.questions, 'question', 'questions', 'waiting', '/questions'),
+    figure(counts.decisions, 'décision', 'décisions', 'error', '/decisions'), figure(entries.filter(one => one.kind === 'merge').length, 'dont PR à fusionner', 'dont PR à fusionner', 'done', '/decisions'),
+    figure(busy, 'worker occupé ici', 'workers occupés ici', 'live', null))
+}
+
+const sessions = ({ sessions: list, ...data }) => [figures({ sessions: list, ...data }), head('Sessions'), list.length === 0 ? note('no live session') : list.map(sessionEntry)]
 
 // --- Questions and Décisions -------------------------------------------------------------------
 

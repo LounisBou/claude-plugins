@@ -1,7 +1,7 @@
 // The pages' addresses: one a tab, in the panel's order, and one a report.
 
 export const TABS = [
-  { page: 'sessions', path: '/', name: 'Sessions', reads: { sessions: '/api/sessions' } },
+  { page: 'sessions', path: '/', name: 'Sessions', reads: { sessions: '/api/sessions', decisions: '/api/decisions' } },
   { page: 'questions', path: '/questions', name: 'Questions', reads: { questions: '/api/questions' } },
   { page: 'answers', path: '/reponses', name: 'Réponses', reads: { answers: '/api/answers' } },
   { page: 'decisions', path: '/decisions', name: 'Décisions', reads: { decisions: '/api/decisions' } },

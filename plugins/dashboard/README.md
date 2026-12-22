@@ -2,7 +2,7 @@
 
 The orchestrator's supervision panel, on a phone or a desktop: the same tabs in the same order (Sessions,
 Questions, Réponses, Décisions, Demandes), the same entries and words, and one more, Rapports. An entry
-shows what the panel's card shows; a tap opens its detail. The pages follow the files as they change, and
+shows what the panel's card shows; a tap opens its detail. One line of quick figures heads Sessions. The pages follow the files as they change, and
 install on a phone's home screen.
 
 It reads the orchestrator's data root and writes nothing: the server answers `GET` and `HEAD` alone. It
