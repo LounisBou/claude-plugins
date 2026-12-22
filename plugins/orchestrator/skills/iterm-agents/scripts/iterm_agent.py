@@ -5548,6 +5548,17 @@ def watched(lines_of):
     return read
 
 
+def dictation_shown(lines):
+    """Whether the host says below its prompt box, the one typed_input reads among `lines`, that a
+    dictation records, whatever the box holds: the words still heard are drawn faint."""
+    for start in range(len(lines) - 2, -1, -1):
+        if PROMPT_RULE.match(lines[start]) and PROMPT_FIRST.match(lines[start + 1]):
+            end = next((at for at in range(start + 2, len(lines)) if PROMPT_RULE.match(lines[at])),
+                       len(lines))
+            return any(VOICE_SHOWN.search(line) for line in lines[end + 1:])
+    return False
+
+
 def await_own_box(what, tty, lines_of):
     """Wait, before a successor's kill, until its own prompt on `tty` holds nothing he typed and
     has not sent; a screen that cannot be read, or shows no prompt box, holds the kill on nothing."""
@@ -9325,15 +9336,20 @@ def cmd_close(args):
             banner = badge_banner(args.tty)
         read = watched(lines_of)
         # His order to close past his text: saved, then that text alone is read as none. His
-        # schedule stands, and what he types after it is waited for. A dictation's placeholder is
-        # never read as none: it holds no words of his, so a later dictation would pass as it.
+        # schedule stands, and what he types after it is waited for. Under a dictation nothing is
+        # read as none: the words he speaks are not in the box, which may read as the saved text.
         gone = discard_typed("close", args.tty, read, discarding) if discarding is not None else ""
         if gone:
-            whole = read
+            seen = []
+
+            def lines():
+                seen[:] = lines_of() or []
+                return seen
+            whole = watched(lines)
 
             def read():
                 text = whole()
-                return "" if text == gone != DICTATING else text
+                return "" if text == gone and not dictation_shown(seen) else text
         typed, last_look = await_leave("close", host_tty, read,
                                        live_name_on(host_tty) or stable_title(args.expect), banner)
     elif guarded and discarding is not None and discard_typed(

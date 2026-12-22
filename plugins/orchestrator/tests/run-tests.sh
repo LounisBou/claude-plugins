@@ -8291,6 +8291,17 @@ res=$(ESTATE="$ESTATE/dictated" GATE_DISCARD='ferme' GATE_OWN_WAIT=1 GATE_CLOSE=
   PEMPTY="$PEMPTY" unsent_takeover "$PDICTATE")
 check "a dictation after his order keeps a succession's predecessor: its words are in no saved text" "1|killed=" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys966 still holds text .*His text: «(a dictation in progress')|$(printf '%s\n' "$res" | tail -1)"
+# He dictates more into the box that holds the saved text: the words are faint, so it reads the same.
+PMORE="$PRULE Orch: x
+$(printf '\033[39m❯\302\240')je réponds
+  sur deux lignes$(printf '\033[2m et j ajoute en dictant\033[0m')
+$PRULE
+$(printf '  \033[31m● REC\033[39m\033[2m · tap to send\033[0m')"
+mkdir -p "$ESTATE/more"
+res=$(ESTATE="$ESTATE/more" GATE_DISCARD='ferme' GATE_OWN_WAIT=1 GATE_CLOSE=1 GATE_SIM=1 GATE_SAY='-500@human@x' GATE_SCREENS='1@9999@PMORE' \
+  PMORE="$PMORE" unsent_takeover "$PTYPED")
+check "a dictation over the text his order discards keeps a succession's predecessor" "1|killed=" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys966 still holds text .*His text: «je réponds')|$(printf '%s\n' "$res" | tail -1)"
 # The cases of the first review of this guard. `closed` runs an auditor's close and answers its
 # output; `kept` counts a refusal of his unanswered message, then what was killed.
 closed() { GATE_CLOSE=1 GATE_SIM=1 unsent_takeover "$PEMPTY"; }
