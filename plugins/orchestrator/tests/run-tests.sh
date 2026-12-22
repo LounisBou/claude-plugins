@@ -16533,6 +16533,8 @@ check "an orchestrator's settings cut the synced skills, the plugins it never us
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leansettings)"
 check "a successor, an auditor and the coordinator's successor carry the cuts and no setting for remote control" '{"disableAgentView":true,"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"disableAgentView":true,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"disableAgentView":true,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | leansettings)|$(audl --auditor --title 'Audit: tm' | leansettings)|$(crdl --coordinator-successor --title 'Coord: ops' | leansettings)"
+check "a review session, under either name, loses superpowers with the pr-review plugins and keeps norms; an agent keeps superpowers" "1|1|0|0" \
+  "$(leanl --title 'Review: x' | leansettings | grep -c '"enabledPlugins":{"pr-review@m":false,"pr-review-toolkit@o":false,"superpowers@o":false}')|$(leanl --title 'Work: review x' | leansettings | grep -c '"superpowers@o":false')|$(leanl --title 'Review: x' | leansettings | grep -c 'norms@m')|$(leanl --title 'Agent: x' | leansettings | grep -c 'superpowers')"
 # The host's ← on an empty prompt moved a busy session to the background as a fork that lost
 # his message (mini-tech2, 2026-12-15): every launch turns agent view off.
 check "every launch path turns agent view off: spawn, successor, wake, open, auditor, coordinator-successor, rotate" "1|1|1|1|1|1|1" \

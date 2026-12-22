@@ -333,7 +333,13 @@ AGENT_UNUSED = ("AskUserQuestion", "mcp__cloudflare", "mcp__bugs-bot", PR_REVIEW
 # with the one it depends on (implement with superpowers): left on, the host does not load it and
 # counts an error.
 PR_REVIEW_PLUGINS = ("pr-review", "pr-review-toolkit")
+# A review session and an auditor implement nothing: superpowers (its start text, read again after
+# every compaction, and its skills) and implement go (his word, 2026-12-22; 122 review sessions in
+# 24 hours on three machines carried that text). A review keeps norms, which its round may run.
+REVIEW_SESSION = "review"
 ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
+                    REVIEW_SESSION: PR_REVIEW_PLUGINS + ("superpowers", "implement"),
+                    AUDIT: ("superpowers", "implement"),
                     ORCH: PR_REVIEW_PLUGINS + ("superpowers", "implement", "norms")}
 # The host's own switches for what it adds to a session's context on its own. The first is
 # internal and undocumented, the second too: a probe proves each on the host version that
@@ -6493,7 +6499,8 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     # plugin stays the one that loads (or, for an auditor's successor, the plugin set its
     # predecessor ran on). Both under a settings file's entries for the same plugin, and no
     # other key of the caller's settings.
-    plugins = dict(plugins_off(title_role(title), keep_tools), **(caller_plugins or {}))
+    off_for = REVIEW_SESSION if REVIEW_TITLE.match(title) else title_role(title)
+    plugins = dict(plugins_off(off_for, keep_tools), **(caller_plugins or {}))
     if plugins:
         settings["enabledPlugins"] = dict(plugins, **settings.get("enabledPlugins", {}))
     settings.update(host_cuts(title_role(title)))
