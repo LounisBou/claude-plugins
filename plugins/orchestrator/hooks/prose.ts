@@ -41,10 +41,12 @@ function questionsOf(text: string): string[] {
 }
 
 // What the session says it lacks from him, stated and not asked (seen 2026-12-22: « il me manque toujours : la photo du
-// câblage… » ended a turn over a to-do dated ahead, and he read it as nothing asked of him). First person only, so that
-// what it reports of another's need is none, or said to be of his part (« il manque … de votre part »); « il ne me manque
-// rien » denies one.
-const NEED = /(?:\bme (?:manque|manquent|faut|faudra|faudrait)\b(?!(?: plus)? rien\b))|\bj['’]ai (?:(?:encore|toujours) )?besoin d|\bI (?:still )?need (?:\S+ ){0,3}from you\b|\bI (?:still )?need your\b|\bwaiting on you for\b|\bil manque [^.!?]*\bde (?:ta|votre) part\b/i
+// câblage… » ended a turn over a to-do dated ahead, and he read it as nothing asked of him). First person, or said to be
+// of his part, so that what it reports of another's need is none; « il ne me manque rien » denies one.
+const NEED = /\bme (?:manque|manquent|faut|faudra|faudrait)\b(?!(?: plus)? rien\b)|\bj['’]ai (?:(?:encore|toujours) )?besoin d|\bI (?:still )?need (?:\S+ ){0,3}from you\b|\bI (?:still )?need your\b|\bwaiting on you for\b|\bil manque (?:(?!\brien\b)[^.!?;:,])*\bde (?:ta|votre) part\b/i
+// A session narrates its own needs too (« il me faudra relancer un agent »), and a turn refused for one costs a turn: a
+// need is one of him only when its sentence addresses him or opens a list.
+const HIM = /(?<!\p{L})(?:vous|votre|vos|toi|tu|ton|ta|tes|you|your)(?!\p{L})/iu
 
 // The items of the list that follows line `at`, blank lines before it skipped.
 function listUnder(lines: readonly string[], at: number): string[] {
@@ -56,11 +58,13 @@ function listUnder(lines: readonly string[], at: number): string[] {
   return items.slice(0, end < 0 ? items.length : end).flatMap(item => sentencesOf(item.replace(LIST_MARK, '')))
 }
 
-/** The needs `answer` states to the operator, wherever it puts them; one that opens a list carries its items. */
-export function proseNeeds(answer: string): string[] {
-  const lines = ownWords(answer).split('\n')
-  return lines.flatMap((line, at) => sentencesOf(line).filter(sentence => NEED.test(sentence))
-    .map(sentence => (sentence.endsWith(':') ? [sentence, ...listUnder(lines, at)].join(' ') : sentence)))
+// The sentences of `text`'s own words that state a need of him; one that opens a list carries its items.
+function needsOf(text: string): string[] {
+  const lines = ownWords(text).split('\n')
+  return lines.flatMap((line, at) => sentencesOf(line).filter(sentence => NEED.test(sentence)).flatMap((sentence) => {
+    const items = sentence.endsWith(':') ? listUnder(lines, at) : []
+    return items.length > 0 || HIM.test(sentence) ? [[sentence, ...items].join(' ')] : []
+  }))
 }
 
 // The last paragraph of a text: what the turn closes on. A sentence ending in « ? » in an earlier paragraph reports,
@@ -95,6 +99,15 @@ export function proseQuestions(answer: string, asked: readonly string[] = [], ow
   return questionsOf(lastParagraph(answer)).filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)))
 }
 
+/**
+ * The needs `answer` states to the operator, wherever it puts them, but those a question stored with `ask` carries
+ * (`asked`, its block shown) and those restating one of the session's own questions (`own`).
+ */
+export function proseNeeds(answer: string, asked: readonly string[] = [], own: readonly string[] = []): string[] {
+  const stored = new Set(asked.flatMap(needsOf).map(letters))
+  return needsOf(answer).filter(need => !stored.has(letters(need)) && !own.some(ask => restates(need, ask)))
+}
+
 // The questions the session asked with `ask`, whatever their state: a restatement after the answer is no new one.
 const ownAsks = (entries: readonly Asked[], sessionId: string): string[] => entries.filter(entry => entry.sender.session === sessionId).map(entry => entry.ask)
 
@@ -106,7 +119,9 @@ const askedTexts = (entries: readonly Asked[]): string[] =>
 // answer, the needs it states.
 function unasked(text: string, entries: readonly Asked[], sessionId: string): string[] {
   const open = entries.some(entry => entry.status === 'open' && entry.sender.session === sessionId)
-  return [...new Set([...proseQuestions(text, askedTexts(entries), ownAsks(entries, sessionId)), ...(open ? [] : proseNeeds(text))])]
+  const asked = askedTexts(entries)
+  const own = ownAsks(entries, sessionId)
+  return [...new Set([...proseQuestions(text, asked, own), ...(open ? [] : proseNeeds(text, asked, own))])]
 }
 
 /** What `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries any. */
