@@ -408,6 +408,24 @@ test('an auditor\'s takeover prints the report\'s last section alone, capped, an
   assert.ok(long.length < REPORT_STATE_CAP + 200 && long.startsWith('## state\n') && long.endsWith('the section starts at line 3 of the report]'))
 })
 
+test('auditor-takeover finds window 0 for a tty given without /dev/', () => {
+  const w = world()
+  const bin = join(dir, 'bin')
+  mkdirSync(bin, { recursive: true })
+  // tmux names a pane by its device path, and a takeover line may give the bare name (2026-12-22).
+  writeFileSync(join(bin, 'tmux'), "#!/bin/sh\nprintf '/dev/ttys004 0\\n'\n", { mode: 0o755 })
+  const out: string[] = []
+  const deps: Deps = { env: { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir }, now: () => new Date(), git: () => undefined, words: () => [] }
+  const path = process.env['PATH']
+  process.env['PATH'] = `${bin}:${path}`
+  try {
+    assert.equal(main(['auditor-takeover', '--name', 'Audit: cost', '--tty', 'ttys004', '--report', join(w.briefs, 'r.md'), '--repository', w.worktree], { out: t => { out.push(t) }, err: () => {} }, deps), 0)
+  } finally {
+    process.env['PATH'] = path
+  }
+  assert.match(out.join(''), /takeover --tty ttys004 --expect-title "Audit: cost"/)
+})
+
 test('coordinator-takeover prints the capped notes and the to-do list, or none', () => {
   const w = world()
   const run = () => { w.out.length = 0; assert.equal(w.run('coordinator-takeover', '--name', 'Coord: machine', '--tty', '/dev/ttys002'), 0); return w.text() }
