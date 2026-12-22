@@ -49,6 +49,10 @@ const NEED = /\bme (?:manque|manquent|faut|faudra|faudrait)\b(?!(?: plus)? rien\
 // need is one of him only when its sentence addresses him or opens a list.
 const HIM = /(?<!\p{L})(?:vous|votre|vos|toi|tu|ton|ta|tes|you|your)(?!\p{L})/iu
 
+// What it asks him to tell it, with no « ? » (seen in the transcripts of 2026-12-16 to 2026-12-21, nine turn ends:
+// « dites-moi si vous avez ce matériel », « dis-moi si tu veux que je le fasse »): the form itself addresses him.
+const TELL = /(?<!\p{L})(?:dis|dites)[- ]moi(?!\p{L})|(?<!\p{L})à (?:toi|vous) de (?:me )?dire(?!\p{L})|\btell me (?:if|whether|which|what|when|where)\b|\blet me know\b/iu
+
 // The items of the list that follows line `at`, blank lines before it skipped.
 function listUnder(lines: readonly string[], at: number): string[] {
   const rest = lines.slice(at + 1)
@@ -62,15 +66,12 @@ function listUnder(lines: readonly string[], at: number): string[] {
 // The sentences of `text`'s own words that state a need of him; one that opens a list carries its items.
 function needsOf(text: string): string[] {
   const lines = ownWords(text).split('\n')
-  return lines.flatMap((line, at) => sentencesOf(line).filter(sentence => NEED.test(sentence)).flatMap((sentence) => {
+  return lines.flatMap((line, at) => sentencesOf(line).filter(sentence => NEED.test(sentence) || TELL.test(sentence)).flatMap((sentence) => {
     const items = sentence.endsWith(':') ? listUnder(lines, at) : []
-    return items.length > 0 || HIM.test(sentence) ? [[sentence, ...items].join(' ')] : []
+    return items.length > 0 || HIM.test(sentence) || TELL.test(sentence) ? [[sentence, ...items].join(' ')] : []
   }))
 }
 
-// The last paragraph of a text: what the turn closes on. A sentence ending in « ? » in an earlier paragraph reports,
-// it does not ask the operator.
-const lastParagraph = (text: string): string => text.split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '').at(-1) ?? ''
 
 // A question the session asked with `ask`, restated in its own words (« Ma question précédente reste ouverte :
 // puis-je … ? », seen 2026-12-10): it holds half the significant words of that question, two at least. Measured
@@ -101,13 +102,17 @@ function recalls(sentence: string, open: Asked): boolean {
 const bareIds = (text: string, open: readonly Asked[]): string => open.reduce((bare, one) => bare.replaceAll(`\`${one.id}\``, one.id), text)
 
 /**
- * The questions the last paragraph of `answer` puts in its own words, but those that are whole questions of the
+ * The questions `answer` puts to him in its own words: those of its last paragraph, what the turn closes on, and those
+ * of an earlier one that address him (seen 2026-12-16: « Avez-vous un PICkit ? », then a paragraph on something else);
+ * any other sentence ending in « ? » above the last paragraph reports. All but those that are whole questions of the
  * fields of one stored with `ask` (`asked`), whose block the answer rightly shows, those that restate one of
  * the session's own questions (`own`), which its wait already carries, and those that recall one of `open`.
  */
 export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  return questionsOf(lastParagraph(bareIds(answer, open)))
+  const paragraphs = bareIds(answer, open).split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '')
+  const found = [...paragraphs.slice(0, -1).flatMap(questionsOf).filter(sentence => HIM.test(sentence)), ...questionsOf(paragraphs.at(-1) ?? '')]
+  return [...new Set(found)]
     .filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)) && !open.some(one => recalls(sentence, one)))
 }
 
