@@ -28,6 +28,15 @@
       }
     },
     {
+      "name": "dashboard",
+      "source": "./plugins/dashboard",
+      "description": "The supervision panel on the web, for a phone (installable) and a desktop: its tabs — sessions, questions, answers, decisions, requests — and one for the reports, read live from the orchestrator's own files, never written.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Lounis Bou"
+      }
+    },
+    {
       "name": "drift",
       "source": "./plugins/drift",
       "description": "Proves that a change meant to change nothing changed nothing: two refs built and their outputs compared byte by byte, their pages captured and compared pixel by pixel, their changed SVG files rendered and compared alike.",

@@ -21,6 +21,8 @@
     "plugins/pr-review/hooks/**/*.ts",
     "plugins/statusbar/hooks/**/*.ts",
     "plugins/orchestrator/types/*.d.ts",
+    "plugins/dashboard/server/*.ts",
+    "plugins/dashboard/tests/*.ts",
     "plugins/drift/skills/*/scripts/**/*.ts",
     "plugins/learning/skills/*/scripts/**/*.ts",
     "plugins/preview/skills/*/scripts/**/*.ts",
