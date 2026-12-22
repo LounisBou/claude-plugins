@@ -46,6 +46,8 @@ describe('the router', { skip: hasCaddy ? false : 'caddy is not installed' }, ()
       mkdirSync(join(sites, id, 'app'), { recursive: true })
       writeFileSync(join(sites, id, 'index.html'), stamp(`<head><link rel="manifest" href="/manifest.webmanifest"></head><body>app of ${id}</body>`, id, 'c0ffee'))
       writeFileSync(join(sites, id, 'app', 'main.js'), `// ${id}`)
+      mkdirSync(join(sites, id, 'assets'), { recursive: true })
+      writeFileSync(join(sites, id, 'assets', 'index-DiIXtz2p.js'), `// hashed ${id}`)
       writeFileSync(join(sites, id, 'logo.png'), id)
     }
     const web = join(scratch, 'web')
@@ -111,6 +113,14 @@ describe('the router', { skip: hasCaddy ? false : 'caddy is not installed' }, ()
 
   it('assets follow their path, not the cookie', async () => {
     assert.equal((await get('/_poc/185-A/app/main.js', '171A+175C')).body, '// 185-A')
+  })
+
+  it('only a content-hashed name is cached for a year; every other name revalidates', async () => {
+    const hashed = await get('/_poc/185-A/assets/index-DiIXtz2p.js')
+    assert.equal(hashed.headers['cache-control'], 'public, max-age=31536000, immutable')
+    assert.equal((await get('/_poc/185-A/index.html')).headers['cache-control'], 'no-cache')
+    assert.equal((await get('/_poc/185-A/')).headers['cache-control'], 'no-cache')
+    assert.equal((await get('/_poc/185-A/app/main.js')).headers['cache-control'], 'no-cache')
   })
 
   it('the API is relayed with a host-only cookie', async () => {
