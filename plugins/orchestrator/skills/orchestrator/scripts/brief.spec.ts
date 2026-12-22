@@ -426,6 +426,30 @@ test('auditor-takeover finds window 0 for a tty given without /dev/', () => {
   assert.match(out.join(''), /takeover --tty ttys004 --expect-title "Audit: cost"/)
 })
 
+test('rotation names the window of a tty given without /dev/ on its rotate line', () => {
+  const w = world()
+  const bin = join(dir, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'tmux'), "#!/bin/sh\nprintf '/dev/ttys004\\tAgent: the pane name\\n'\n", { mode: 0o755 })
+  const phaseBrief = join(w.briefs, 'routes.md')
+  writeFileSync(phaseBrief, '# brief\n')
+  const git: Record<string, string> = {
+    'rev-parse --abbrev-ref HEAD': 'feat/routes', 'rev-parse --short=12 origin/main': 'abc123def456', 'rev-parse --short=12 HEAD': 'fed321fed321',
+    'log --oneline --no-decorate origin/main..HEAD': '', 'status --porcelain': '',
+  }
+  const out: string[] = []
+  const deps: Deps = { env: { ORCHESTRATOR_STATE_DIR: w.state, HOME: dir }, now: () => new Date(), git: (_dir, args) => git[args.join(' ')], paneWindow: () => 1 }
+  const path = process.env['PATH']
+  process.env['PATH'] = `${bin}:${path}`
+  try {
+    assert.equal(main(['rotation', '--record', w.record, '--row', '2', '--phase-brief', phaseBrief, '--worktree', w.worktree, '--orchestrator', ORCH,
+      '--tty', 'ttys004', '--title', 'Agent: api routes', '--out', join(w.briefs, 'routes-r1.md'), '--repo', 'acme/app'], { out: t => { out.push(t) }, err: () => {} }, deps), 0)
+  } finally {
+    process.env['PATH'] = path
+  }
+  assert.match(out.join(''), /rotate --old-tty ttys004 .*--expect-title 'Agent: the pane name'\n$/)
+})
+
 test('coordinator-takeover prints the capped notes and the to-do list, or none', () => {
   const w = world()
   const run = () => { w.out.length = 0; assert.equal(w.run('coordinator-takeover', '--name', 'Coord: machine', '--tty', '/dev/ttys002'), 0); return w.text() }
