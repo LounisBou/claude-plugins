@@ -133,6 +133,8 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
   const sessions = new Map<string, Session>()
   const questions = new Map<string, number>()
   const turns: { session: string; tokens: number }[] = []
+  /** The week's turns of the sessions' own loops, by who opened them. */
+  const openers = new Map<string, number>()
   /** The waits of the week's answered questions. */
   const answered: number[] = []
   const calls = new Map<string, Map<string, Call>>()
@@ -200,6 +202,8 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
         }
         const context = num(e['context_tokens'])
         if (context !== undefined) turns.push({ session: id, tokens: context })
+        const opener = text(e['agent']) === undefined ? text(e['opened_by']) : undefined
+        if (opener !== undefined) openers.set(opener, (openers.get(opener) ?? 0) + 1)
         s.firstContext ??= context
       } else if (kind === 'tool_call') {
         if (e['outcome'] === 'refused') s.refused.push({ day, plugin: isPlugin(text(e['decided_by'])), by: text(e['decided_by']) })
@@ -219,7 +223,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       }
     }
   }
-  return { sessions, questions, turns, calls, answered }
+  return { sessions, questions, turns, calls, answered, openers }
 }
 
 /** What the report reads of an `api_call` event: when it began, its prompt, and what it read and wrote of the prompt cache. */
@@ -399,6 +403,26 @@ function dispatchRows(module: string, skipped: { n: number }): DispatchRow[] {
   return rows
 }
 
+/**
+ * Two figures of drift, said and never judged: who opens the turns (him, or a plugin's module), and how many rows
+ * stand open against how many the week opened and closed.
+ */
+export function driftLines(openers: ReadonlyMap<string, number>, rows: readonly { row: Record<string, unknown>; opened: number; closed: number | undefined }[], inWindow: (day: string) => boolean): string[] {
+  const all = [...openers.values()].reduce((n, count) => n + count, 0)
+  const his = openers.get('operator') ?? 0
+  const byPlugins = [...openers].filter(([by]) => by.startsWith('plugin:')).reduce((n, [, count]) => n + count, 0)
+  const each = [...openers].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([by, count]) => `${by} ${count}`).join(', ')
+  const opened = rows.filter(r => inWindow(parisDay(r.opened)))
+  const classes = new Map<string, number>()
+  for (const r of opened) classes.set(text(r.row['class']) ?? 'no class', (classes.get(text(r.row['class']) ?? 'no class') ?? 0) + 1)
+  const byClass = [...classes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([name, count]) => `${name} ${count}`).join(', ')
+  return [
+    'drift',
+    `  turns by who opened them: ${all === 0 ? NA('no turn_end of the week says who opened it') : `${his} by him, ${byPlugins} by a plugin's module, of ${all} (${each})`}`,
+    `  dispatch rows: ${rows.filter(r => r.closed === undefined).length} open now; the week opened ${opened.length}${opened.length === 0 ? '' : ` (${byClass})`} and closed ${rows.filter(r => r.closed !== undefined && inWindow(parisDay(r.closed))).length}`,
+  ]
+}
+
 /** The deploy state of the catalogue under the configuration directory, or why there is none. */
 function deployState(config: string): { state: DeployState } | { why: string } {
   const path = join(config, DEPLOYS_DIR, DEPLOY_MARKETPLACE, DEPLOY_STATE_FILE)
@@ -557,7 +581,7 @@ export function report(input: ReportInput): string[] {
   const priced = readPrices(priceFile)
   const unit = new UnitCosts('prices' in priced ? priced.prices : undefined, addDays(start, -1), end)
   const spend = new Spend()
-  const { sessions, questions, turns, calls, answered } = gather(input, start, end, skipped, unit, spend)
+  const { sessions, questions, turns, calls, answered, openers } = gather(input, start, end, skipped, unit, spend)
   const isTool = (name: string): boolean => tools.some(t => t.toLowerCase() === name.toLowerCase())
   const remotes = new Map<string, string | undefined>()
   const repositoryAt = (dir: string): string | undefined => (remotes.has(dir) ? remotes.get(dir) : remotes.set(dir, input.repositoryAt(dir)).get(dir))
@@ -830,6 +854,7 @@ export function report(input: ReportInput): string[] {
   const night = tools.length === 0 ? NA('no tool repository') : tools.map(repo => `${repo} ${lastNight(input.gh, repo)}`).join('; ')
   numbered.splice(6, 0, `  last scheduled CI on main: ${night}`)
   out.push('', ...numbered)
+  out.push('', ...driftLines(openers, rows, day => inWindow(day)))
   out.push('', ...checkLines(input))
   if (skipped.n > 0) out[0] += ` (${skipped.n} unreadable event lines or files left out)`
   return out
