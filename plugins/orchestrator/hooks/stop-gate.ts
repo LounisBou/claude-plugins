@@ -498,10 +498,10 @@ export const refusedLaunchLeft = (refusal: string): string =>
   `The launcher refused a launch: ${refusal}\nTell the operator now with \`ask\`, quoting this refusal, then call \`declare_wait\` operator. `
   + 'Never do the work that session was to do (an auditor\'s, a worker\'s, a review) with a subagent or your own reading without his word.'
 
-/** The refusal of a turn end whose last message puts a question to the operator in prose, not with `ask`. */
+/** The refusal of a turn end whose last message puts a question or a need to the operator in prose, not with `ask`. */
 export const proseQuestionLeft = (questions: readonly string[]): string =>
-  `Your last message asks the operator in prose, which he never sees as a question: ${questions.map(q => `« ${q} »`).join(' ')}\n`
-  + 'Ask it with `mcp__orchestrator__ask` and end your turn with its block, or take the question out of your message.'
+  `Your last message asks the operator in prose, or says what you need from him, which he never sees as a question: ${questions.map(q => `« ${q} »`).join(' ')}\n`
+  + 'Ask it with `mcp__orchestrator__ask` and end your turn with its block, or take it out of your message.'
 
 // A declared done or deferred wait, over the facts wait.ts read: the rows still open. None
 // open: the declaration is taken.

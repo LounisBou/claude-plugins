@@ -22,7 +22,7 @@ import { register as registerAll } from '../register.ts'
 import { statusText } from '../commands.ts'
 import { DECLARATIONS } from '../wait.ts'
 import { register as registerWaitDeadline } from '../wait-deadline.ts'
-import { proseQuestions, register as registerProse } from '../prose.ts'
+import { proseNeeds, proseQuestions, register as registerProse } from '../prose.ts'
 import { logLineOf, blockOf, lockRun } from './fakes.ts'
 import { drawScreen, textOf } from './screen.ts'
 import { monthFile } from '../op-question-format.ts'
@@ -4617,6 +4617,22 @@ test('a question the session quotes back, in « » or a quoted line, is not one 
   expect(proseQuestions('**Question :** voulez-vous que je relance ?')).toEqual(['Question : voulez-vous que je relance ?'])
 })
 
+test('a need stated to the operator is read wherever the answer puts it, its list with it', () => {
+  expect(proseNeeds('Pour lire l\'essai, **il me faut** la position de la ceinture.\n\nJe surveille la CI.')).toEqual(['Pour lire l\'essai, il me faut la position de la ceinture.'])
+  expect(proseNeeds('Il me manque deux choses :\n\n1. la position ;\n2. l\'étape debout.\n\nJe reprends ensuite.')).toEqual(['Il me manque deux choses : la position ; l\'étape debout.'])
+  for (const one of ['J\'ai encore besoin de ce que vous voyez sur la ceinture.', 'Il me faudrait votre accord.', 'I still need your APK.', 'I need the two photos from you.', 'I am waiting on you for the labels.']) {
+    expect(proseNeeds(one)).toEqual([one])
+  }
+})
+
+test('a need quoted, reported of another, or denied is none of the session\'s', () => {
+  for (const none of [
+    'Vous m\'aviez écrit : « il me manque le câble ».', '> il me manque le câble', '| Work: p1 | il me manque le câble |', '```\nil me manque le câble\n```',
+    'Le worker signale qu\'il lui manque un accès.', 'Il ne me manque rien.', 'Il ne me faut plus rien pour merger.', 'Je n\'ai pas besoin de vous.',
+    'Il manque toujours des preuves pour la ligne 960.', 'J\'attends votre merge de infra#195.', 'The worker says it is waiting on the CI.',
+  ]) expect(proseNeeds(none)).toEqual([])
+})
+
 test('a short question is one, though a stored question holds its words', () => {
   for (const short of ['Voulez-vous continuer ?', 'Tu confirmes ?', 'On merge ?']) {
     expect(proseQuestions(`Le build est vert. ${short}`, ['On merge infra#195 maintenant ?'])).toEqual([short])
@@ -4678,6 +4694,23 @@ test('a worker\'s prose question never reaches the operator\'s pane', async () =
   }
   expect(await raised('Work: leak')).toBeUndefined()
   expect(await raised('Orch: phase-3')).toEqual([expect.objectContaining({ text: 'Puis-je éditer les assertions ?' })])
+})
+
+test('a need stated with no question open reaches the pane, and none while one is', async () => {
+  const raised = async (status: string | null): Promise<string[] | undefined> => {
+    const chains = composedChains()
+    const fx = fakeDollar({ launchName: 'Orch: phase-3' })
+    const file = SESSIONS.replace('/sessions', '/shown/s-one')
+    if (status !== null) {
+      const asked = askedObject('s-one', 'Orch: phase-3', '2026-12-10T13:31:35.632Z', { ask: 'Which one?', status })
+      fx.files.set(`${ROUND}/${asked.id}.json`, JSON.stringify(asked) + '\n')
+    }
+    await drive(chains, 'turn.start', fx.dollar, { turnId: 't', text: '' })
+    await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, answer: 'Il me manque la photo du câblage.' })
+    return JSON.parse(String(fx.files.get(file) ?? '{}')).prose?.map((one: { text: string }) => one.text)
+  }
+  expect(await raised(null)).toEqual(['Il me manque la photo du câblage.'])
+  expect(await raised('open')).toBeUndefined()
 })
 
 test('a turn end that runs after the next turn started notes no wait, and still replaces what its own ask replaced', async () => {

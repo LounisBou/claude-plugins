@@ -1,8 +1,9 @@
 // hooks/prose.ts
-// A question written to the operator in a turn's answer instead of asked with `ask`: it waits in a tab nobody
-// reads (seen 2026-12-02: an auditor wrote three in four hours, none in the pane). The turn's end raises it on the
-// session's shown file, which the « Questions » tab draws; nothing is refused. It stays until the operator types in
-// that tab, or a turn of the session asks with `ask`. A question of the session's restated is none (seen 2026-12-10).
+// A question written to the operator in a turn's answer instead of asked with `ask`, or a need of the session's stated
+// there with no question open: it waits in a tab nobody reads (seen 2026-12-02: an auditor wrote three in four hours,
+// none in the pane). The stop gate refuses it once (guards.ts), and the turn's end raises it on the session's shown
+// file, which the « Questions » tab draws. It stays until the operator types in that tab, or a turn of the session asks
+// with `ask`. A question of the session's restated is none (seen 2026-12-10).
 import { askedThisTurn, readAsked, type Asked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
@@ -28,12 +29,37 @@ function ownWords(text: string): string {
 
 const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
+const LIST_MARK = /^\s*(?:[-*+]|\d+\.)\s+/
+
+// The sentences of one line, each bare of its list mark, its label and its emphasis.
+const sentencesOf = (line: string): string[] => line.split(/(?<=[.!?][*_)\]]*)\s+/)
+  .map(sentence => sentence.trim().replace(LIST_MARK, '').replace(/^_[^_]+_\s*:\s*/, '').replace(/\*\*/g, '').replace(/[*_)\]\s]+$/, ''))
+
 // The sentences of a text's own words that end in « ? » and hold a word, however short (« On merge ? »).
 function questionsOf(text: string): string[] {
-  return ownWords(text).split('\n')
-    .flatMap(line => line.split(/(?<=[.!?][*_)\]]*)\s+/))
-    .map(sentence => sentence.trim().replace(/^(?:[-*+]|\d+\.)\s+/, '').replace(/^_[^_]+_\s*:\s*/, '').replace(/\*\*/g, '').replace(/[*_)\]\s]+$/, ''))
-    .filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
+  return ownWords(text).split('\n').flatMap(sentencesOf).filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
+}
+
+// What the session says it lacks from him, stated and not asked (seen 2026-12-22: « il me manque toujours : la photo du
+// câblage… » ended a turn over a to-do dated ahead, and he read it as nothing asked of him). First person only, so that
+// what it reports of another's need is none; « il ne me manque rien » denies one.
+const NEED = /(?:\bme (?:manque|manquent|faut|faudra|faudrait)\b(?!(?: plus)? rien\b))|\bj['’]ai (?:(?:encore|toujours) )?besoin d|\bI (?:still )?need (?:\S+ ){0,3}from you\b|\bI (?:still )?need your\b|\bwaiting on you for\b/i
+
+// The items of the list that follows line `at`, blank lines before it skipped.
+function listUnder(lines: readonly string[], at: number): string[] {
+  const rest = lines.slice(at + 1)
+  const first = rest.findIndex(line => line.trim() !== '')
+  if (first < 0) return []
+  const items = rest.slice(first)
+  const end = items.findIndex(line => !LIST_MARK.test(line))
+  return items.slice(0, end < 0 ? items.length : end).flatMap(item => sentencesOf(item.replace(LIST_MARK, '')))
+}
+
+/** The needs `answer` states to the operator, wherever it puts them; one that opens a list carries its items. */
+export function proseNeeds(answer: string): string[] {
+  const lines = ownWords(answer).split('\n')
+  return lines.flatMap((line, at) => sentencesOf(line).filter(sentence => NEED.test(sentence))
+    .map(sentence => (sentence.endsWith(':') ? [sentence, ...listUnder(lines, at)].join(' ') : sentence)))
 }
 
 // The last paragraph of a text: what the turn closes on. A sentence ending in « ? » in an earlier paragraph reports,
@@ -75,10 +101,16 @@ const ownAsks = (entries: readonly Asked[], sessionId: string): string[] => entr
 const askedTexts = (entries: readonly Asked[]): string[] =>
   entries.flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
 
-/** The questions the last paragraph of `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries one. */
+// What `text` puts to the operator without `ask`: its questions, and, no question of the session's being open for him to
+// answer, the needs it states.
+function unasked(text: string, entries: readonly Asked[], sessionId: string): string[] {
+  const open = entries.some(entry => entry.status === 'open' && entry.sender.session === sessionId)
+  return [...new Set([...proseQuestions(text, askedTexts(entries), ownAsks(entries, sessionId)), ...(open ? [] : proseNeeds(text))])]
+}
+
+/** What `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries any. */
 export async function proseQuestionsOf($: Held, sessionId: string, message: string): Promise<string[]> {
-  const entries = await readAsked($)
-  return proseQuestions(message, askedTexts(entries), ownAsks(entries, sessionId))
+  return unasked(message, await readAsked($), sessionId)
 }
 
 // The notices kept but those that restate a question of the session's.
@@ -92,10 +124,9 @@ async function note($: Held, answer: string, carried: readonly string[], askedBy
   const role = roleOf((await selfOf($, sessionId)).name)
   if (role === null || role === 'worker') return
   const entries = await readAsked($)
-  const asked = askedTexts(entries)
   const own = ownAsks(entries, sessionId)
   const at = new Date().toISOString()
-  const found: ProseQuestion[] = [...new Set(proseQuestions([...carried, answer].join('\n'), asked, own))].map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
+  const found: ProseQuestion[] = unasked([...carried, answer].join('\n'), entries, sessionId).map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
   const replaces = askedByIt()
   await publishShown($, sessionId, shown => {
     const held = replaces ? [] : unrestated(shown.prose ?? [], own)

@@ -2171,7 +2171,29 @@ test("a question put to the operator in prose holds an orchestrator's, a coordin
   expect((await endTurn(handlers, dollar, over)).block).toBe(proseQuestionLeft([question]))
 })
 
+// Seen 2026-12-22: « Pour que le banc démarre, il me manque toujours : … » ended an orchestrator's turn over a to-do dated
+// ahead, with no question open; the operator read it as nothing asked of him.
+test('a need stated to the operator with no question of the session open holds its turn end once', async () => {
+  const working = { background_tasks: [{ type: 'shell', status: 'running', command: 'npm test' }], session_crons: [] }
+  const stated = 'Le banc n\'a pas encore eu lieu.\n\nPour que le banc démarre, il me manque toujours :\n- la photo du câblage ;\n- le poste d\'Arthur.'
+  const need = 'Pour que le banc démarre, il me manque toujours : la photo du câblage ; le poste d\'Arthur.'
+  const end = async (launchName: string, message: string, round: Record<string, string> = {}) => {
+    const { dollar } = fakeDollar({ launchName, round })
+    return (await endTurn(mounted().handlers, dollar, { ...working, last_assistant_message: message })).block
+  }
+  for (const launchName of ['Orch: belt', 'Coord: general', 'Audit: belt']) expect(await end(launchName, stated)).toBe(proseQuestionLeft([need]))
+  // A worker's report goes to its launcher, never to the operator.
+  expect(await end('Agent: p1', stated)).toBeUndefined()
+  // With a question of the session's open, he has something to answer; answered or another session's, he has not.
+  expect(await end('Orch: belt', stated, { 'q-a1b2c3-1.json': ASKED_HERE })).toBeUndefined()
+  const answered = askedHere({ status: 'answered', answer: { text: 'A', by: 'pane', at: '2026-11-14T11:00:00Z', settler: 'Orch: belt' } })
+  expect(await end('Orch: belt', stated, { 'q-a1b2c3-1.json': answered })).toBe(proseQuestionLeft([need]))
+  const theirs = askedHere({ sender: { session: 'other', name: 'Orch: other', role: 'orchestrator', machine: 'box-1' } })
+  expect(await end('Orch: belt', stated, { 'q-a1b2c3-1.json': theirs })).toBe(proseQuestionLeft([need]))
+})
+
 test('the successor spawn is the launcher\'s spawn with --successor alone', () => {
+
   expect(isSuccessorSpawn('bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --successor --title "Orch: x"')).toBe(true)
   expect(isSuccessorSpawn('python3 -I /p/iterm_agent.py spawn --successor')).toBe(true)
   expect(isSuccessorSpawn('bash /p/iterm-agent.sh spawn --title "Agent: x"')).toBe(false)
