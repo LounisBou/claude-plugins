@@ -7722,6 +7722,59 @@ hint = Line([('❯', False), ('\\u00a0', False)] + [(c, True) for c in 'Try this
 print(ia.plain_cells(typed).replace(chr(0xa0), ' ') + '|' + ia.plain_cells(hint).strip())")"
 check "a colour's own arguments are no faint; 2 sets it, 22, 0 and an empty style reset it" "False|True|False|False|False" \
   "$(ipy "print('|'.join(str(ia.faint_after(p, f)) for p, f in (('38;5;2', False), ('1;2', False), ('22', True), ('0', True), ('', True))))")"
+# Screens captured (`capture-pane -e`) from a real host 2.1.355 in a private tmux, their first rows
+# (the host's banner) cut: each was read wrong before, or must stay an empty box.
+boxread() { BOX="$1" GUARD="${2:-}" BELOW="${3:-}" ipy "
+import json, os
+screen = json.load(open('$ROOT/tests/fixtures/prompt-boxes.json'))[os.environ['BOX']] + os.environ['BELOW']
+ia.NOTICE_NAME = os.environ['GUARD']
+text = ia.typed_input(ia.unfaint(screen).split(chr(10)))
+print('None' if text is None else text.replace(chr(10), '⏎'))"; }
+STASHNOTE="(a draft put aside with Ctrl+S: its words are not on the screen)"
+check "a rule he typed under an empty first line is his text, never the box's edge" "────────────⏎mon tableau" \
+  "$(boxread blank-then-rule)"
+check "a rule he typed further down cuts nothing" "intro de lui⏎────────────⏎suite de lui" "$(boxread rule-inside)"
+check "a box taller than its room, its top scrolled out: his lines, and how many are above" "↑ 31 more⏎ligne 31|ligne 44" \
+  "$(boxread tall-end | sed -E 's/^(↑ 31 more⏎ligne 31)⏎.*⏎(ligne 44)$/\1|\2/')"
+check "its cursor back at the top: his lines and how many are below, never the status bar" "ligne 0|ligne 14⏎↓ 31 more" \
+  "$(boxread tall-start | sed -E 's/^(ligne 0)⏎.*⏎(ligne 14⏎↓ 31 more)$/\1|\2/')"
+check "both edges scrolled, their counts drawn faint on a theme of ANSI colours" "↑ 15 more⏎ligne 15|ligne 24⏎↓ 16 more" \
+  "$(boxread tall-middle-ansi | sed -E 's/^(↑ 15 more⏎ligne 15)⏎.*⏎(ligne 24⏎↓ 16 more)$/\1|\2/')"
+check "a window too narrow for the rule before the session's name still shows its box" "mon texte|mon texte" \
+  "$(boxread narrow-40)|$(boxread narrow-24)"
+check "a status bar naming a session with REC is no dictation" "" "$(boxread bar-names-rec)"
+check "a draft put aside with Ctrl+S is text, beside what the box holds" "$STASHNOTE|${STASHNOTE}⏎second" \
+  "$(boxread stashed)|$(boxread stashed-and-typed)"
+check "messages of his that wait for the turn's end are text" \
+  "❯ message en file|❯ message en file⏎❯ deuxième message⏎sur deux lignes⏎❯ x+" \
+  "$(boxread queued)|$(boxread queued-three | sed -E 's/x{90}.*/x+/')"
+check "one whose first line is scrolled out of a short window is text all the same" "… +7 lines" "$(boxread queued-short-window)"
+check "a queued message quoting a tool's result is whole, its « ⎿ » no end of it" \
+  "❯ regarde cette erreur⏎⎿  Error: boom⏎corrige-la|❯ premier⏎⎿  Error: un⏎❯ second⏎⎿  Error: deux" \
+  "$(boxread queued-quoting-a-result)|$(boxread queued-two-quoting-results)"
+QUEUENOTE="(a message of his waits for the turn's end: its words are not on the screen)"
+check "one scrolled out of sight in fullscreen still holds the box; a host at rest scrolled up does not" \
+  "$QUEUENOTE|$QUEUENOTE|" \
+  "$(boxread queued-scrolled-away-ansi)|$(boxread queued-scrolled-away-narrow)|$(boxread scrolled-idle)"
+check "so is one a plugin's prompt follows, with a draft put aside, both told faint on ANSI colours" \
+  "❯ go: think 12⏎❯ message à lui⏎❯ [module] une ligne due⏎sa suite⏎$STASHNOTE" "$(boxread queued-before-plugin-ansi)"
+check "a plugin's prompt or a peer's message that waits is no text of his; a busy host's box on ANSI colours is empty, not absent" \
+  "||" "$(boxread plugin-prompt-queued)|$(boxread peer-message-queued)|$(boxread busy-ansi)"
+check "a succession's guard leaves his queued words to the transcript: a « vas-y » there holds nothing" "|" \
+  "$(boxread queued 'Orch: x')|$(boxread queued-scrolled-away-ansi 'Orch: x')"
+# No dictation was recorded: a real host drew « ● REC » as its status bar, the two others are added.
+DICTATES="(a dictation in progress: its words are not on the screen yet)"
+check "a dictation while a message of his waits holds a succession, recorded, heard or transcribed" \
+  "$DICTATES|$DICTATES|$DICTATES" \
+  "$(boxread queued-over-a-rec-row 'Orch: x')|$(boxread queued-scrolled-away-ansi 'Orch: x' $'  \033[2mlistening…\033[0m')|$(boxread queued-scrolled-away-ansi 'Orch: x' $'  \033[33mTranscribing…\033[39m')"
+check "the words of the host's queue hint are his text when he types them, in a close as in a succession" \
+  "Press up to edit queued messages : ne ferme pas|❯ go: think 24⏎❯ message en file⏎Press up to edit queued messages : ne ferme pas|Press up to edit queued messages : ne ferme pas" \
+  "$(boxread hint-typed-while-queued 'Orch: x')|$(boxread hint-typed-while-queued)|$(boxread hint-typed-ansi 'Orch: x')"
+HINT_AT="$(ipy "
+def said(*cells): return ia.typed_input(ia.placeholder_cursor([('─' * 20 + chr(10) + '❯\u00a0', False, False), *cells, (chr(10) + '─' * 20, False, False)]).split(chr(10)))
+hint = 'ress up to edit queued messages'
+print(said(('P', False, True), (hint + ', Enter to send them now', True, False)) == ia.QUEUED, said(('P', False, True), (hint + ' yourself', True, False)), said(('P', False, False), (hint, True, False)), sep='|')")"
+check "the host's second wording holds a close too; a longer faint text or one after his own letter is no hint" "True||P" "$HINT_AT"
 # await_unsent on a read that answers in turn, its clock a step per read: nothing typed closes at
 # once; text then sent goes on after it and says so; text kept past the bound, or unread once
 # seen, refuses with nothing closed; a prompt that cannot be read refuses at once.
