@@ -3157,7 +3157,7 @@ AUDLAUNCH=$(printf '%s' "$AUDOUT" | sed -n 's/^launch=//p')
 check "an auditor is named by its title and comes up under remote control under it" "1|1" \
   "$(printf '%s' "$AUDLAUNCH" | grep -c -- "--name 'Audit: tm'")|$(printf '%s' "$AUDLAUNCH" | grep -c -- "--remote-control 'Audit: tm'")"
 check "and without the setting that turns remote control off" "0" "$(printf '%s' "$AUDLAUNCH" | grep -c -- 'remoteControlAtStartup')"
-check "an auditor runs on the caller's model with no flag to ask for it" "1" "$(printf '%s' "$AUDLAUNCH" | grep -c -- '--model aud-model')"
+check "an auditor runs on Fable with no flag to ask for it, whatever its caller runs on" "1|0" "$(printf '%s' "$AUDLAUNCH" | grep -c -- '--model fable --effort high')|$(printf '%s' "$AUDLAUNCH" | grep -c -- '--model aud-model')"
 check "an auditor anchors on self, past no agent, and the dry run says what it is" "1|1|1" \
   "$(printf '%s' "$AUDOUT" | grep -c '^anchor=self$')|$(printf '%s' "$AUDOUT" | grep -c '^auditor=yes$')|$(printf '%s' "$AUDOUT" | grep -c '^successor=no$')"
 check "an auditor sits on the LEFT of the orchestrator it audits; a successor and a plain anchor sit on its RIGHT" "left|right|right" \
@@ -3194,16 +3194,16 @@ for AUDFLAG in --successor '--right-of self' '--left-of /dev/ttys555' --title-fr
   check "an auditor refuses $AUDFLAG" "1|1" \
     "$(aud --auditor --title 'Audit: x' $AUDFLAG >/dev/null 2>&1; echo $?)|$(aud --auditor --title 'Audit: x' $AUDFLAG | grep -c "is not an auditor's")"
 done
-check "an auditor with no readable pair is refused, naming where its transcript was looked for" "1" \
-  "$(CLAUDE_CODE_SESSION_ID=s-aud-none ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" bash "$AGENT" spawn --dir "$WORK" --auditor --title 'Audit: x' --prompt p 2>&1 | grep -cF "no transcript for session s-aud-none under $ORCHESTRATOR_PROJECTS_DIR")"
-check "--inherit-model beside --auditor asks for what is already implied" "1" \
+check "an auditor launched by a session whose pair cannot be read is launched all the same: it reads none" "0|1" \
+  "$(CLAUDE_CODE_SESSION_ID=s-aud-none ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" bash "$AGENT" spawn --dir "$WORK" --auditor --title 'Audit: x' --prompt p 2>&1 | grep -cF "no transcript for session s-aud-none")|$(CLAUDE_CODE_SESSION_ID=s-aud-none ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" bash "$AGENT" spawn --dir "$WORK" --auditor --title 'Audit: x' --prompt p 2>&1 | sed -n 's/^launch=//p' | grep -c -- '--model fable --effort high')"
+check "--inherit-model beside --auditor runs it on its caller's pair" "1" \
   "$(audl --auditor --inherit-model --title 'Audit: x' | grep -c -- '--model aud-model')"
 # An auditor given its pair runs on it (the caller's pair is read only when none is given).
 AUDPAIR=$(aud --auditor --model m-x --effort low --title 'Audit: tm')
 check "an auditor given --model and --effort runs on that pair, not its caller's" "1|0" \
   "$(printf '%s' "$AUDPAIR" | grep -c -- '--model m-x --effort low')|$(printf '%s' "$AUDPAIR" | grep -c -- '--model aud-model')"
-check "an auditor given neither runs on its caller's model and effort" "1" \
-  "$(audl --auditor --title 'Audit: tm' | grep -c -- '--model aud-model --effort high')"
+check "an auditor given neither runs on Fable at effort high, not on its caller's pair" "1|0" \
+  "$(audl --auditor --title 'Audit: tm' | grep -c -- '--model fable --effort high')|$(audl --auditor --title 'Audit: tm' | grep -c -- '--model aud-model')"
 check "an auditor given a model without an effort is refused" "1" \
   "$(aud --auditor --model m-x --title 'Audit: tm' >/dev/null 2>&1; echo $?)"
 

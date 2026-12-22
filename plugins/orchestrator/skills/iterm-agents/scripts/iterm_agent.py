@@ -127,6 +127,9 @@ LAYOUT_WAIT = 15
 ANSWERED = False
 CHAINS_DIR = os.path.join(DATA_DIR, "chains")
 AUDITORS_DIR = os.path.join(DATA_DIR, "auditors")
+# The pair an auditor given none runs on: the newest Fable by its family alias, at the effort
+# every Fable auditor was launched with by hand before.
+AUDITOR_MODEL, AUDITOR_EFFORT = "fable", "high"
 SELF_TTY = os.environ.get("ORCHESTRATOR_SELF_TTY", "")
 
 
@@ -2323,78 +2326,6 @@ def auditor_record_write(tty, session, launcher):
     a stranger's. The app's session id is the identity: a tty is recycled minutes after a
     close, and the record of a closed auditor must not open a later session on it."""
     write_json(auditor_record_path(tty), {"tty": tty, "session": session, "launcher": launcher})
-
-
-def watch_record_path(tty):
-    """The watch of the auditor whose host runs on `tty` (the module's auditor-watch.ts reads it,
-    and adds the operator's `stopped`): not the placement record above, which is its tab's."""
-    return os.path.join(AUDITORS_DIR, os.path.basename(tty) + ".watch.json")
-
-
-def watch_link(of, own, successor):
-    """What an auditor's spawn records of its watch: `audited`, the orchestrator `--of` (`of`) or
-    the caller (`own`) runs, named without its reference. A successor carries its predecessor's
-    record, its name and the operator's stop with it. Empty when there is no orchestrator to watch."""
-    if successor:
-        try:
-            with open(watch_record_path(own)) as fh:
-                record = json.load(fh)
-        except (OSError, ValueError):
-            return {}
-        record = record if isinstance(record, dict) else {}
-        return {key: record[key] for key in ("audited", "auditor", "stopped") if record.get(key)}
-    tty = own if (of or "self") == "self" else role_host_tty(of)
-    name = session_name_on(tty) if tty else None
-    if not name or name == UNREADABLE_NAME or title_role(name) != ORCH:
-        return {}
-    return {"audited": re.sub(r" \[[0-9A-Za-z]+\]\Z", "", current_name(name.strip()))}
-
-
-def watch_before(auditor, audited=None):
-    """The newest earlier watch record of the auditor `auditor` (on `audited`, when named), on
-    whatever tty: a session resumed keeps its watch, and the operator's stop of it. None when
-    there is none."""
-    newest = None
-    try:
-        names = os.listdir(AUDITORS_DIR)
-    except OSError:
-        return None
-    for name in names:
-        if not name.endswith(".watch.json"):
-            continue
-        path = os.path.join(AUDITORS_DIR, name)
-        try:
-            with open(path) as fh:
-                record = json.load(fh)
-            written = os.path.getmtime(path)
-        except (OSError, ValueError):
-            continue
-        if isinstance(record, dict) and record.get("auditor") == auditor and record.get("audited") \
-                and (audited is None or record.get("audited") == audited) \
-                and (newest is None or written > newest[0]):
-            newest = (written, record)
-    return newest[1] if newest else None
-
-
-def remember_watch(tty, of, own, successor, auditor="", resumed=False):
-    """Write the watch of the auditor just made on `tty`, under its name `auditor`. Every auditor
-    spawn writes it, an empty one too, so a recycled tty never keeps an earlier audit's; a session
-    resumed keeps what it watched and the stop he gave it, even when its orchestrator's name is
-    not read yet. Nothing here ends the launch."""
-    try:
-        link = watch_link(of, own, successor)
-        if not successor and auditor:
-            earlier = watch_before(auditor, link.get("audited")) if resumed else None
-            if earlier and not link.get("audited"):
-                link = {"audited": earlier["audited"]}
-            if link.get("audited"):
-                link["auditor"] = auditor
-                if earlier and isinstance(earlier.get("stopped"), str) and earlier["stopped"]:
-                    link["stopped"] = earlier["stopped"]
-        write_json(watch_record_path(tty), {"tty": tty, **link})
-    except Exception as exc:
-        print("spawn: the watch of the auditor on %s could not be recorded: %s"
-              % (tty, " ".join(str(exc).split()) or type(exc).__name__), file=sys.stderr)
 
 
 def auditor_placed_by(tty, session, launcher):
@@ -7088,8 +7019,11 @@ def pair_of_launch(args, auditor_successor, pair_from=""):
                 % (args.resume, exc))
         return model, effort, "transcript %s" % path
     if args.auditor and args.model:
-        # An auditor given its pair runs on it; given none, on its caller's live pair below.
+        # An auditor given its pair runs on it.
         return args.model, args.effort, pair_from or "flag"
+    if args.auditor and not args.inherit:
+        # Given none, on the newest Fable, whatever its caller runs on (his ruling, 2026-12-22).
+        return AUDITOR_MODEL, AUDITOR_EFFORT, "the auditor's own pair"
     roles = (args.successor or auditor_successor or args.auditor or args.coordinator_successor)
     if args.resume and not args.wake and not roles:
         # A closed agent resumed reads its cache only on the model and effort it ran on: its
@@ -7109,10 +7043,10 @@ def pair_of_launch(args, auditor_successor, pair_from=""):
     succession = roles or args.inherit
     if succession:
         # A succession of any role runs on its caller's live pair, with or without the flag:
-        # the successor of an orchestrator or of an auditor, an auditor, the coordinator's
-        # successor, and an agent spawned with --inherit-model.
+        # the successor of an orchestrator or of an auditor, the coordinator's successor, and
+        # an agent or an auditor spawned with --inherit-model.
         model, effort, path = args.caller_pair or own_pair(
-            "a successor, an auditor or an inheriting spawn")
+            "a successor or an inheriting spawn")
         return model, effort, "transcript %s" % path
     if args.wake:
         if args.resume:
@@ -7193,10 +7127,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # The tier's binding, read by the entry (tier.ts) after the line's refusals.
     args.tier_bound = tuple(getattr(args, "tier_bound", None) or ("", "")) if args.tier else None
     # So is the caller's pair, for the launches that always read it there: an inheriting
-    # agent, an auditor and the coordinator's successor.
-    args.caller_pair = (own_pair("a successor, an auditor or an inheriting spawn")
+    # agent or auditor and the coordinator's successor.
+    args.caller_pair = (own_pair("a successor or an inheriting spawn")
                         if (args.inherit and not args.resume)
-                        or (args.auditor and not args.model and not args.resume)
                         or args.coordinator_successor
                         else None)
     # The anchor first, before a prompt file is written or a trust record changed: an
@@ -7364,7 +7297,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # The caller's launch is read in the caller's own plan, before a routed plan replaces it: a
     # successor's pair too, which is on its caller's transcript.
     if args.plan and args.successor:
-        args.caller_pair = own_pair("a successor, an auditor or an inheriting spawn")
+        args.caller_pair = own_pair("a successor or an inheriting spawn")
     plugin_dirs, caller_plugins = caller_plugin_launch(auditor_successor)
     caller_config = os.environ.get("CLAUDE_CONFIG_DIR", "")
     routed = route_plan(args.plan) if args.plan else None
@@ -7662,9 +7595,6 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if line:
             print(line)
         remember_auditor(ITERM, made["tab_tty"], own)
-    if args.auditor or auditor_successor:
-        # Before the verification too: the auditor's first turn end reads it.
-        remember_watch(new_tty, args.of, own, auditor_successor, stable_title(args.title or ""), bool(args.resume))
     if unplaced and not DRY_RUN:
         print(unplaced)
         misplaced = 1
