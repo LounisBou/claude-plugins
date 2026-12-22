@@ -347,7 +347,7 @@ const DELIVERS = 'reports its delivery; verify on the artifact'
 export const isDeliveryReport = (text: string): boolean => new RegExp(`^\\[module\\] [^\\n]+ ${DELIVERS}`).test(text.trimStart())
 
 // The report sent up: to the coordinator for an orchestrator, to its orchestrator for an
-// agent. A header naming the session and its state, the address the answer goes back to,
+// agent. A header naming the session and its state, the address the answer goes back to (none for a delivery),
 // then the text the turn carried, cut past the cap and said; a wait on background work that
 // names what it watches carries its status line alone. A report, never an order: it carries no approval, no merge, no undraft
 // and no stand-down. A delivery carries its facts line (factsLine) under its header when read, and its `brief`
@@ -362,8 +362,10 @@ export function relayText(name: string, wait: Wait, since: string, context: stri
   const said = ('blocks' in wait && wait.kind !== 'operator' && wait.blocks ? ` — ${wait.blocks}` : '')
     + (wait.kind === 'delivered' && facts ? `\n${facts}` : '')
   if (wait.kind === 'delivered' && brief) return `${header}${said}\n${brief}`
-  if (!wait.question || (wait.kind === 'waiting' && wait.blocks)) return `${header}${said}\n${reply}`
-  return `${header}${said}\n${reply}\n\n${cutQuestion(wait.question)}`
+  // A delivery's agent is closed on it: no address to answer at.
+  const address = wait.kind === 'delivered' ? '' : `\n${reply}`
+  if (!wait.question || (wait.kind === 'waiting' && wait.blocks)) return `${header}${said}${address}`
+  return `${header}${said}${address}\n\n${cutQuestion(wait.question)}`
 }
 
 // The question as a report carries it, the coordinator's round entry included: cut past

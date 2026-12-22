@@ -684,7 +684,7 @@ test('a store that fails keeps no agent open unsaid: unmarked it stays open for 
   failing = 'held-deliveries'
   await deliveredPass(dollar, NOW)
   expect(closed()).toContain('/dev/ttys002')
-  expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002, session s-mine) is closed on its delivery')
+  expect(prompts.at(-1)).toContain('[module] Work: mine is closed on its delivery; within the hour the launcher\'s `spawn --resume s-mine --dir "/w/clone" --title "Work: mine"` resumes it.')
 })
 
 const RECORD = '/briefs/billing/dispatch-record.jsonl'
@@ -907,6 +907,6 @@ test('close lines alone wake no orchestrator at rest past its cache: they are ke
   await deliveredPass(dollar, NOW)
   expect(closed()).toEqual(['/dev/ttys002'])
   expect(prompts).toEqual([])
-  expect([...files].find(([path]) => path.endsWith('/store/news/sessions/s-me'))?.[1]).toContain('Work: mine (/dev/ttys002, session s-mine) is closed on its delivery')
+  expect([...files].find(([path]) => path.endsWith('/store/news/sessions/s-me'))?.[1]).toContain('[module] Work: mine is closed on its delivery; within the hour the launcher\'s `spawn --resume s-mine --dir "/w/clone" --title "Work: mine"` resumes it.')
   expect(JSON.parse(files.get(HELD)!)).toEqual([])
 })
