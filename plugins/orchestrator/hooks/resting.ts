@@ -11,7 +11,6 @@ import { parseChain } from '../core/chain-entries.ts'
 import { launcherOf } from '../core/orchestration.ts'
 import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { IDLE_MS } from './auditor-causes.ts'
 import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
 import { beatReload, type Ticking } from './guards.ts'
 import { messageOf, type Host, type On } from './host.ts'
@@ -33,6 +32,8 @@ type Reads = Host<'env' | 'fs' | 'process'>
 // The beat's own nouns: the reading's, and those of the reload it asks.
 type Beating = Held & Ticking
 
+/** How long a session rests before it is told. */
+export const IDLE_MS = 20 * 60_000
 export const RESTING_TICK_MS = 5 * 60_000
 /** A session in a turn of its own, or a reading that failed, is read again this soon. */
 export const RESTING_RETRY_MS = 60_000
@@ -247,22 +248,24 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
 type Arming = { armed: { sessionId: string; timer: unknown } | null }
 
 // One timer, armed again after each reading, so a slow one never overlaps the next.
-function arm($: Beating, memory: Arming, sessionId: string, delay: number): void {
+function arm($: Beating, memory: Arming, sessionId: string, delay: number, reads = true): void {
   const mine = { sessionId, timer: undefined as unknown }
   memory.armed = mine
   mine.timer = $.clock.after(delay, async () => {
     if (memory.armed !== mine) return
-    let next = RESTING_RETRY_MS
-    try {
-      next = await restingTick($)
-    } catch (err) {
-      await logLine($, 'resting', messageOf(err))
-    }
-    // Apart from it: a resting reading that judges nothing keeps no row's date from being told.
-    try {
-      await dueRowsTick($)
-    } catch (err) {
-      await logLine($, 'row-due', messageOf(err))
+    let next = reads ? RESTING_RETRY_MS : RESTING_TICK_MS
+    if (reads) {
+      try {
+        next = await restingTick($)
+      } catch (err) {
+        await logLine($, 'resting', messageOf(err))
+      }
+      // Apart from it: a resting reading that judges nothing keeps no row's date from being told.
+      try {
+        await dueRowsTick($)
+      } catch (err) {
+        await logLine($, 'row-due', messageOf(err))
+      }
     }
     // After the reading, so that a reload cuts none of it short.
     try {
@@ -270,7 +273,7 @@ function arm($: Beating, memory: Arming, sessionId: string, delay: number): void
     } catch (err) {
       await logLine($, 'resting', `reload not decided: ${messageOf(err)}`)
     }
-    if (memory.armed === mine) arm($, memory, sessionId, next)
+    if (memory.armed === mine) arm($, memory, sessionId, next, reads)
   })
 }
 
@@ -279,8 +282,9 @@ async function armSupervisor($: Beating, memory: Arming): Promise<void> {
   try {
     const sessionId = await $.session.id()
     const role = memory.armed?.sessionId === sessionId ? null : await sessionRole($, sessionId)
-    if (role !== 'orchestrator' && role !== 'coordinator') return
-    arm($, memory, sessionId, RESTING_TICK_MS)
+    if (role !== 'orchestrator' && role !== 'coordinator' && role !== 'auditor') return
+    // An auditor is read nothing and told nothing: its beat only decides the reload of the plugins.
+    arm($, memory, sessionId, RESTING_TICK_MS, role !== 'auditor')
     await logLine($, 'resting', `armed for session ${sessionId}, next reading due ${new Date(Date.now() + RESTING_TICK_MS).toISOString()}`)
   } catch (err) {
     await logLine($, 'resting', `not armed: ${messageOf(err)}`)

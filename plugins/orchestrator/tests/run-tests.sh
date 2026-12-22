@@ -4372,7 +4372,7 @@ check "a command planted under a skill's name falls the check, and names it" "co
 # `orchestrator:<file>`, and a copy would list it twice. A command file of that kind the table does
 # not know is one whose short name nobody chose; one of the other kind the table names is doubled.
 # The panes have no command file: the module registers `/supervision`, so they have no short name.
-COMMAND_NAMES='audit:orchestrator-audit audit-stop:orchestrator-audit-stop coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping uninstall:orchestrator-uninstall'
+COMMAND_NAMES='audit:orchestrator-audit coordinator:coordinator coordinator-end:coordinator-end install:orchestrator-install sleeping:orchestrator-sleeping uninstall:orchestrator-uninstall'
 short_names_wrong() {  # <commands dir> <table>: one line per command named, unnamed, unknown or doubled
   local pair f stem listed
   for f in "$1"/*.md; do

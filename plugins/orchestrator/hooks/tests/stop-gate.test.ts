@@ -556,7 +556,8 @@ test('a stop always passes, no reason logged and nothing journalled, whatever is
 
 // --- a turn end with nothing to wake the session ------------------------------------------
 
-const RESTING = ['Orch: belt', 'Audit: belt', 'Coord: general']
+// The roles a turn's end can be refused; an auditor's never is (see the test below).
+const RESTING = ['Orch: belt', 'Coord: general']
 const REST_CHAIN = '{"tab_id":"T1","tty":"/dev/ttys003","owner":"17"}\n'
 const AT_REST = { background_tasks: [], session_crons: [] }
 
@@ -566,7 +567,7 @@ async function endTurn(handlers: Guards, dollar: World, over: Record<string, unk
   return fieldsIn(await handlers['classic.Stop'](dollar, e, async x => below ?? x))
 }
 
-test('an orchestrator, an auditor or a coordinator ending a turn with no wait and nothing running is refused toward ask', async () => {
+test('an orchestrator or a coordinator ending a turn with no wait and nothing running is refused toward ask', async () => {
   for (const launchName of RESTING) {
     // Nothing spawned, then an agent of its own that is idle: neither wakes the session.
     for (const spawned of [{}, { listing: IDLE_ROW, chain: REST_CHAIN }]) {
@@ -654,24 +655,13 @@ test('an agent blocked on its own command until an instant still to come lets th
   expect(await blockedUntil(-600_000)).toBe(NOTHING_WAKES)
 })
 
-// A watched auditor's record, on the tty the session runs on (auditor-watch.ts).
-const watchFile = (record: object) => ({ [`${STATE}/auditors/ttys001.watch.json`]: JSON.stringify({ tty: '/dev/ttys001', ...record }) })
-
-test('a watched auditor ending a turn with no wait is not refused: the module wakes it', async () => {
-  const { dollar } = fakeDollar({ launchName: 'Audit: belt', files: watchFile({ audited: 'Orch: belt' }) })
+// 2026-12-22, his ruling: an auditor is a session given a mission in his words, with no role of its own.
+test('an auditor ending a turn with no wait is never refused; an orchestrator and a coordinator are, and offered done', async () => {
+  const { dollar } = fakeDollar({ launchName: 'Audit: belt' })
   expect((await endTurn(mounted().handlers, dollar)).block).toBeUndefined()
-})
-
-test('an auditor whose watch the operator stopped, or that watches none, is refused and offered done; so is any other role', async () => {
-  const sessions = [
-    { launchName: 'Audit: belt', files: watchFile({ audited: 'Orch: belt', stopped: '2026-12-01T09:00:00.000Z' }) },
-    { launchName: 'Audit: belt', files: watchFile({}) },
-    { launchName: 'Orch: belt', files: watchFile({ audited: 'Orch: other' }) },
-    { launchName: 'Coord: general', files: watchFile({ audited: 'Orch: other' }) },
-  ]
-  for (const setup of sessions) {
-    const { dollar } = fakeDollar(setup)
-    expect((await endTurn(mounted().handlers, dollar)).block).toBe(NOTHING_WAKES)
+  for (const launchName of ['Orch: belt', 'Coord: general']) {
+    const other = fakeDollar({ launchName })
+    expect((await endTurn(mounted().handlers, other.dollar)).block).toBe(NOTHING_WAKES)
   }
 })
 
