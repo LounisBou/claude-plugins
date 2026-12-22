@@ -223,6 +223,8 @@ test('a recorded delivery is closed at once, its orchestrator told how to resume
   expect(closed()).toEqual(['/dev/ttys002'])
   expect(prompts).toHaveLength(1)
   expect(prompts[0]).toContain('spawn --resume s-mine --dir "/w/clone" --title "Work: mine"')
+  // The launcher is named, its deployed path never spelled out in each line.
+  expect(prompts[0]).not.toContain('iterm-agent.sh')
   expect(JSON.parse(files.get(MARK)!)).toEqual({ session: 's-mine', agent: 'Work: mine', orchestration: 'Orch: billing', head: HEAD, unanswered: '2026-12-02T10:59:00.000Z', at: new Date(NOW).toISOString() })
 })
 

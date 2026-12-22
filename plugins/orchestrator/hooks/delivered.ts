@@ -11,7 +11,6 @@
 // A review session that recorded its own verdict on the pull request of its brief needs none of that: once it rests and a
 // turn's end was sent to its orchestrator after the verdict, it is closed, whatever its status line, the repository its
 // store row names or the head it delivered. Without a verdict of its own, only its delivery closes it.
-import { launcherOf } from '../core/orchestration.ts'
 import { roleOf } from '../core/names.ts'
 import { parsePrRecord, type PrRecord } from '../core/pr-record.ts'
 import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
@@ -156,8 +155,8 @@ async function closeOne($: Held, self: string, orchestration: string, one: Resti
     await logLine($, 'delivered', `${one.name} not closed on its delivery: ${done.why ?? 'no reason given'}`)
     return null
   }
-  const resume = `bash ${launcherOf($.plugin.root)} spawn --resume ${one.session} --dir "${cwd ?? '<its checkout>'}" --title "${one.name}" --prompt "<the work>"`
-  return `[module] ${one.name} (${one.tty}, session ${one.session}) ${CLOSED} Work coming back on it, within the hour: \`${resume}\`; later, a fresh worker.${done.why === null ? '' : ` (${done.why})`}`
+  const resume = `spawn --resume ${one.session} --dir "${cwd ?? '<its checkout>'}" --title "${one.name}" --prompt "<the work>"`
+  return `[module] ${one.name} (${one.tty}, session ${one.session}) ${CLOSED} Within the hour, the launcher's \`${resume}\` resumes it; later, a fresh worker.${done.why === null ? '' : ` (${done.why})`}`
 }
 
 // The close of one agent said: kept with the lines waiting, else in memory, which tells it all the same.
