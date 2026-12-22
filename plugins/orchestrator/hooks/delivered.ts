@@ -138,11 +138,10 @@ async function ownVerdict($: Held, one: Resting, read: Reading): Promise<string 
 }
 
 // Closes one agent on its recorded delivery, when its facts allow it: the line that says it, null when it stays open.
-async function closeOne($: Held, self: string, orchestration: string, one: Resting, delivered: NonNullable<Resting['delivered']>, now: number, review: boolean): Promise<string | null> {
+async function closeOne($: Held, self: string, orchestration: string, one: Resting, delivered: NonNullable<Resting['delivered']>, now: number): Promise<string | null> {
   const records = await linesOf($, await projectRecords($, await dataDir($), self, orchestration), orchestration)
   // A wait that does not say done: the caller has read its review's verdict, which ends it.
-  // A review session's pin stays for the round's other records (close-agent.ts, `review`), whichever path closes it.
-  const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records, one.session), ended: one.delivered === null, ...(review ? { review: true as const } : {}) }
+  const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, cost: await costRowOf($, one.name, records, one.session), ended: one.delivered === null }
   const cwd = await cwdOf($, one.session)
   const facts = await closeFacts($, target)
   if (facts.kind !== 'close') {
@@ -191,7 +190,7 @@ async function closeDelivered($: Held, self: string, orchestration: string, now:
         await logLine($, 'delivered', `${one.name} kept open: ${why}`)
         continue
       }
-      const line = await closeOne($, self, orchestration, one, delivered, now, read !== null)
+      const line = await closeOne($, self, orchestration, one, delivered, now)
       if (line !== null) await say($, self, orchestration, line)
     } catch (err) {
       await logLine($, 'delivered', `${one.name} not closed: ${messageOf(err)}`)
