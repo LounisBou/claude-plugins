@@ -1,6 +1,6 @@
 # {{PROJECT}} — {{TITLE}}
 
-You are the implementer of row {{ROW_ID}} of the dispatch record. You implement; the orchestrator reviews.
+{{HIS_WORDS}}You are the implementer of row {{ROW_ID}} of the dispatch record.
 
 Row: {{ROW}}
 Spec: {{SPEC}}

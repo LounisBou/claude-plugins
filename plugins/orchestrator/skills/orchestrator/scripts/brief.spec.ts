@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { lint } from './brief-lint.ts'
 import { rowOfBrief } from './succession.ts'
-import { citedSections, main, NOTES_CAP, parseArgs, missionOf, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
+import { citedSections, hisWordsOn, main, NOTES_CAP, parseArgs, missionOf, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
 import type { Sent } from './lib/operator-words.ts'
 
 let dir = ''
@@ -88,6 +88,23 @@ test('phase: the brief is printed from the row, the plan and the spec goals.md n
   assert.ok(!brief.includes('orchestrator:lens'), 'no lens reader in the brief')
   assert.deepEqual(lintOf(brief), [])
   assert.ok(brief.length < 5000, `a short brief: ${brief.length} characters`)
+})
+
+// His ruling of 2026-12-22: a brief opens on his own words, taken by the code from his list of requests, and what the
+// orchestrator adds stands under its own heading; a row no request of his turned into says so.
+test('phase: the brief opens on his words for the row, word for word and dated, then the orchestrator\'s additions', () => {
+  const w = world({ 'rev-parse --short=12 origin/main': 'abc123def456' })
+  const item = (id: number, words: string, rows: number[]) => JSON.stringify({ v: 1, id, opened: '2026-12-20T08:00:00Z', label: words.slice(0, 20), state: id === 2 ? 'closed' : 'open', verdict: '', words, said_at: `2026-12-2${id}T09:1${id}:00Z`, from: 'tab', rows })
+  writeFileSync(join(w.state, 'todo', 'Orch: belt.jsonl'), [item(1, 'Les routes renvoient 500, corrige ça !', [2]), item(2, 'et ajoute le test qui manque', [2, 3]), item(3, 'autre sujet', [7])].join('\n') + '\n')
+  assert.equal(w.phase(), 0)
+  const brief = readFileSync(join(w.briefs, 'routes.md'), 'utf8')
+  const his = '## His words, which outrank everything below\n\n- 2026-12-21T09:11:00Z: « Les routes renvoient 500, corrige ça ! »\n- 2026-12-22T09:12:00Z: « et ajoute le test qui manque »\n\n## The orchestrator\'s additions\n\nYou are the implementer of row 2'
+  assert.ok(brief.includes(his), brief.slice(0, 600))
+  assert.ok(brief.indexOf('## His words') < brief.indexOf('Row: 2 API: routes'), 'his words stand above the row')
+  assert.ok(!brief.includes('autre sujet'), 'the words of another row are not his words on this one')
+  assert.deepEqual(lintOf(brief), [])
+  assert.ok(hisWordsOn(undefined, '2').includes('None: no request of his turned into this row, the work comes from a session.'))
+  assert.ok(hisWordsOn('not json\n', '2').includes('None: no request of his'))
 })
 
 // His decision of 2026-12-01: the scope of a correction is the defect reported, nothing more. A few-line fix had been given
