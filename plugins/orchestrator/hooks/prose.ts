@@ -1,9 +1,10 @@
 // hooks/prose.ts
-// A question written to the operator in a turn's answer instead of asked with `ask`: it waits in a tab nobody
-// reads (seen 2026-12-02: an auditor wrote three in four hours, none in the pane). The turn's end raises it on the
-// session's shown file, which the « Questions » tab draws; nothing is refused. It stays until the operator types in
-// that tab, or a turn of the session asks with `ask`. A question of the session's restated is none (seen 2026-12-10),
-// nor a recall of one still open, whatever session asked it (seen 2026-12-16).
+// A question written to the operator in a turn's answer instead of asked with `ask`, or a need of the session's stated
+// there with no question open: it waits in a tab nobody reads (seen 2026-12-02: an auditor wrote three in four hours,
+// none in the pane). The stop gate refuses it once (guards.ts), and the turn's end raises it on the session's shown
+// file, which the « Questions » tab draws. It stays until the operator types in that tab, or a turn of the session asks
+// with `ask`. A question of the session's restated is none (seen 2026-12-10), nor a recall of one still open, whatever
+// session asked it (seen 2026-12-16).
 import { askedThisTurn, readAsked, type Asked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
@@ -29,12 +30,42 @@ function ownWords(text: string): string {
 
 const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
+const LIST_MARK = /^\s*(?:[-*+]|\d+\.)\s+/
+
+// The sentences of one line, each bare of its list mark, its label and its emphasis.
+const sentencesOf = (line: string): string[] => line.split(/(?<=[.!?][*_)\]]*)\s+/)
+  .map(sentence => sentence.trim().replace(LIST_MARK, '').replace(/^_[^_]+_\s*:\s*/, '').replace(/\*\*/g, '').replace(/[*_)\]\s]+$/, ''))
+
 // The sentences of a text's own words that end in « ? » and hold a word, however short (« On merge ? »).
 function questionsOf(text: string): string[] {
-  return ownWords(text).split('\n')
-    .flatMap(line => line.split(/(?<=[.!?][*_)\]]*)\s+/))
-    .map(sentence => sentence.trim().replace(/^(?:[-*+]|\d+\.)\s+/, '').replace(/^_[^_]+_\s*:\s*/, '').replace(/\*\*/g, '').replace(/[*_)\]\s]+$/, ''))
-    .filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
+  return ownWords(text).split('\n').flatMap(sentencesOf).filter(sentence => sentence.endsWith('?') && /\p{L}/u.test(sentence))
+}
+
+// What the session says it lacks from him, stated and not asked (seen 2026-12-22: « il me manque toujours : la photo du
+// câblage… » ended a turn over a to-do dated ahead, and he read it as nothing asked of him). First person, or said to be
+// of his part, so that what it reports of another's need is none; « il ne me manque rien » denies one.
+const NEED = /\bme (?:manque|manquent|faut|faudra|faudrait)\b(?!(?: plus)? rien\b)|\bj['’]ai (?:(?:encore|toujours) )?besoin d|\bI (?:still )?need (?:\S+ ){0,3}from you\b|\bI (?:still )?need your\b|\bwaiting on you for\b|\bil manque (?:(?!\brien\b)[^.!?;:,])*\bde (?:ta|votre) part\b/i
+// A session narrates its own needs too (« il me faudra relancer un agent »), and a turn refused for one costs a turn: a
+// need is one of him only when its sentence addresses him or opens a list.
+const HIM = /(?<!\p{L})(?:vous|votre|vos|toi|tu|ton|ta|tes|you|your)(?!\p{L})/iu
+
+// The items of the list that follows line `at`, blank lines before it skipped.
+function listUnder(lines: readonly string[], at: number): string[] {
+  const rest = lines.slice(at + 1)
+  const first = rest.findIndex(line => line.trim() !== '')
+  if (first < 0) return []
+  const items = rest.slice(first)
+  const end = items.findIndex(line => !LIST_MARK.test(line))
+  return items.slice(0, end < 0 ? items.length : end).flatMap(item => sentencesOf(item.replace(LIST_MARK, '')))
+}
+
+// The sentences of `text`'s own words that state a need of him; one that opens a list carries its items.
+function needsOf(text: string): string[] {
+  const lines = ownWords(text).split('\n')
+  return lines.flatMap((line, at) => sentencesOf(line).filter(sentence => NEED.test(sentence)).flatMap((sentence) => {
+    const items = sentence.endsWith(':') ? listUnder(lines, at) : []
+    return items.length > 0 || HIM.test(sentence) ? [[sentence, ...items].join(' ')] : []
+  }))
 }
 
 // The last paragraph of a text: what the turn closes on. A sentence ending in « ? » in an earlier paragraph reports,
@@ -66,6 +97,9 @@ function recalls(sentence: string, open: Asked): boolean {
   return sentence.includes(open.id) || (asker !== '' && letters(sentence).includes(asker) && restates(sentence, open.ask))
 }
 
+// An open question's id written as code would be dropped with the rest of what is quoted.
+const bareIds = (text: string, open: readonly Asked[]): string => open.reduce((bare, one) => bare.replaceAll(`\`${one.id}\``, one.id), text)
+
 /**
  * The questions the last paragraph of `answer` puts in its own words, but those that are whole questions of the
  * fields of one stored with `ask` (`asked`), whose block the answer rightly shows, those that restate one of
@@ -73,10 +107,19 @@ function recalls(sentence: string, open: Asked): boolean {
  */
 export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  // An open question's id written as code would be dropped with the rest of what is quoted.
-  const bare = open.reduce((text, one) => text.replaceAll(`\`${one.id}\``, one.id), answer)
-  return questionsOf(lastParagraph(bare))
+  return questionsOf(lastParagraph(bareIds(answer, open)))
     .filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)) && !open.some(one => recalls(sentence, one)))
+}
+
+/**
+ * The needs `answer` states to the operator, wherever it puts them, but those a question stored with `ask` carries
+ * (`asked`, its block shown), those restating one of the session's own questions (`own`) and those recalling one of
+ * `open`.
+ */
+export function proseNeeds(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
+  const stored = new Set(asked.flatMap(needsOf).map(letters))
+  return needsOf(bareIds(answer, open))
+    .filter(need => !stored.has(letters(need)) && !own.some(ask => restates(need, ask)) && !open.some(one => recalls(need, one)))
 }
 
 // The questions the session asked with `ask`, whatever their state: a restatement after the answer is no new one.
@@ -88,10 +131,19 @@ const askedTexts = (entries: readonly Asked[]): string[] =>
 
 const stillOpen = (entries: readonly Asked[]): Asked[] => entries.filter(entry => entry.status === 'open')
 
-/** The questions the last paragraph of `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries one. */
+// What `text` puts to the operator without `ask`: its questions, and, no question of the session's being open for him to
+// answer, the needs it states.
+function unasked(text: string, entries: readonly Asked[], sessionId: string): string[] {
+  const open = stillOpen(entries)
+  const waiting = open.some(entry => entry.sender.session === sessionId)
+  const asked = askedTexts(entries)
+  const own = ownAsks(entries, sessionId)
+  return [...new Set([...proseQuestions(text, asked, own, open), ...(waiting ? [] : proseNeeds(text, asked, own, open))])]
+}
+
+/** What `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries any. */
 export async function proseQuestionsOf($: Held, sessionId: string, message: string): Promise<string[]> {
-  const entries = await readAsked($)
-  return proseQuestions(message, askedTexts(entries), ownAsks(entries, sessionId), stillOpen(entries))
+  return unasked(message, await readAsked($), sessionId)
 }
 
 // The notices kept but those that restate a question of the session's.
@@ -105,10 +157,9 @@ async function note($: Held, answer: string, carried: readonly string[], askedBy
   const role = roleOf((await selfOf($, sessionId)).name)
   if (role === null || role === 'worker') return
   const entries = await readAsked($)
-  const asked = askedTexts(entries)
   const own = ownAsks(entries, sessionId)
   const at = new Date().toISOString()
-  const found: ProseQuestion[] = [...new Set(proseQuestions([...carried, answer].join('\n'), asked, own, stillOpen(entries)))].map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
+  const found: ProseQuestion[] = unasked([...carried, answer].join('\n'), entries, sessionId).map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
   const replaces = askedByIt()
   await publishShown($, sessionId, shown => {
     const held = replaces ? [] : unrestated(shown.prose ?? [], own)

@@ -675,7 +675,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
         }
       }
-      // A question put to the operator in prose, not asked with `ask`, holds the turn's end once, whatever else would let it pass.
+      // A question or a need put to the operator in prose, not asked with `ask`, holds the turn's end once, whatever else would let it pass.
       if (!refired) {
         const prose = await quietly($, () => proseQuestionsOf($, sessionId, String(e.last_assistant_message ?? '')), until, [])
         if (prose.length > 0) {
