@@ -119,3 +119,22 @@ export function orchForm(raw: string): string {
   }
   return name
 }
+
+const REFERENCE = / \[[^\]\s]+\]$/
+
+/**
+ * The orchestration a session's name says it runs: the name in the house shape, without its reference, which is
+ * what a successor keeps; null for a name of any other role. A hand-typed « Orch:x », or the former « Orch : x »,
+ * is spelled the current way first.
+ */
+export function orchestrationOf(name: string | null | undefined): string | null {
+  const bare = (name ?? '').trim().replace(REFERENCE, '').trim().replace(/^(\S+?) ?: */u, '$1: ')
+  const parsed = parseSessionName(bare)
+  return parsed?.role === 'orchestrator' ? sessionName('Orch', parsed.subject) : null
+}
+
+/** The owner a dispatch record's owner file (`<record>.owner`) names: its first line, as the orchestration when it reads as one, null when the file is blank. */
+export function ownerOf(text: string): string | null {
+  const line = (text.split('\n')[0] ?? '').trim()
+  return line === '' ? null : orchestrationOf(line) ?? line
+}

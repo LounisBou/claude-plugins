@@ -8,7 +8,7 @@
 
 import { withDeadline as cancelAtDeadline, DeadlineExceeded } from '../core/deadline.ts'
 import type { WaitKind } from '../core/orchestration.ts'
-import { parseSessionName, sessionName } from '../core/names.ts'
+import { orchestrationOf, ownerOf } from '../core/names.ts'
 import type { ChainEntry } from '../core/chain-entries.ts'
 import { reportStatus } from '../core/method.ts'
 import { untilOf } from '../core/pr-ledger.ts'
@@ -614,23 +614,8 @@ export function parseGoalsCheck(path: string, text: string): GoalsReading | null
 
 // A dispatch record belongs to one orchestration: dispatch-record.sh writes its name in
 // `<record>.owner` at the first write, and a session answers for no other's rows or goals.
-// The orchestration is the session's name in the house shape, without its reference, which
-// is what a successor keeps; the file will hold the orchestration's id the day it has one.
-// The shape is core's: a hand-typed « Orch:x », or the former « Orch : x », is spelled the
-// current way first.
-const REFERENCE = / \[[^\]\s]+\]$/
-export function orchestrationOf(name: string | null | undefined): string | null {
-  const bare = (name ?? '').trim().replace(REFERENCE, '').trim().replace(/^(\S+?) ?: */u, '$1: ')
-  const parsed = parseSessionName(bare)
-  return parsed?.role === 'orchestrator' ? sessionName('Orch', parsed.subject) : null
-}
-
-// The owner an owner file names: its first line, as the orchestration when it reads as one,
-// null when the file is blank.
-export function ownerOf(text: string): string | null {
-  const line = (text.split('\n')[0] ?? '').trim()
-  return line === '' ? null : orchestrationOf(line) ?? line
-}
+// The orchestration of a name and the owner a file names are core's (names.ts).
+export { orchestrationOf, ownerOf }
 
 // A record with no owner is read as it always was; an owned one only by its owner.
 export const isOwnRecord = (owner: string | null, own: string | null): boolean => owner === null || owner === own

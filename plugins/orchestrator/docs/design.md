@@ -92,7 +92,7 @@ skills/orchestrator/scripts/ci-watch.sh      the one wait on a pull request's ch
 skills/orchestrator/scripts/draft-guard.sh, skills/orchestrator/scripts/draft-guard.ts, skills/orchestrator/scripts/draft-guard.spec.ts  which failing checks of a draft pull request are draft guards
 skills/orchestrator/scripts/dispatch-record.sh  one row per dispatch, and the routing signal
 skills/orchestrator/scripts/goals.sh, skills/orchestrator/scripts/goals.ts, skills/orchestrator/scripts/goals.spec.ts  the spec's goals of one build
-skills/orchestrator/scripts/lib/goals-file.ts  the goals file's format, for goals.ts and succession.ts
+skills/orchestrator/scripts/lib/goals-file.ts  the goals file's format, core's `goals-file.ts`, for goals.ts and succession.ts
 skills/orchestrator/scripts/workspace.sh    launches workspace.ts: a clone per phase, a pinned worktree per review round
 skills/orchestrator/scripts/rhythm.sh       an audit's net balance, from git alone
 skills/orchestrator/scripts/poc.sh, skills/orchestrator/scripts/poc.ts, skills/orchestrator/scripts/poc.spec.ts  a project's PoC set, its state and the guards of its publication
@@ -201,7 +201,7 @@ hooks/succession-standing.ts         where this session stands under that hold: 
 hooks/succession-quiet.ts            the guard on a successor's spawn: refused while an agent's delivery has no verdict, reply or close
 hooks/tab-state.ts                   the state a window shows in its home session's tab bar, pure
 hooks/pr-file.ts                     the machine's one pull request file (`<state>/prs.json`), refreshed in one GraphQL call under its lock
-hooks/pr-file-format.ts              the pull request file's format, pure, read by pr-file.ts, the sweep, the coordinator's facts and the takeover
+hooks/pr-file-format.ts              the pull request file's format, core's `pr-file-format.ts`, read by pr-file.ts, the sweep, the coordinator's facts and the takeover
 hooks/close-agent.ts                 the module's close of an agent done with its Ready or merged pull request, an act of the tick
 hooks/delivered.ts                   a worker's delivery on its orchestrator's side: held to be told with the others in one prompt, its session closed on it; a review session closed on its own recorded verdict
 hooks/closed-delivery.ts             the store's files of the sessions closed on their delivery
@@ -214,11 +214,11 @@ hooks/unattended.ts                  the pull requests of the orchestration's ow
 hooks/ledger.ts                      the ledger line of a pull request written where it is created, and the tick's wake on the orchestration's pull requests (`prWake`)
 hooks/row-owner.ts                   who owns an open row, pure, read by succession.ts and ledger.ts
 hooks/settle.ts                      the `settle` tool's pure half: the call's fields checked and what a closure writes
-hooks/todo-format.ts                 the to-do list's format, owned here and in no core
+hooks/todo-format.ts                 the to-do list's format, core's `todo-format.ts`: the dashboard reads it too
 hooks/todo.ts                        the `todo` tool: a request of the operator that outlasts the turn, recorded in the holder's own list
 hooks/asked-key.ts                   what makes two questions one, pure: the key a question asked with `ask` is stored under
 hooks/question.ts                    the `ask` and `settle` tools, and the one closure of a round entry
-hooks/op-question-format.ts          the operator's own questions to the sessions, one file a month, pure
+hooks/op-question-format.ts          the operator's own questions to the sessions, one file a month, core's `op-question-format.ts`
 hooks/op-question.ts                 the `op_question` tool: his question opened from the prompt he typed, answered or withdrawn
 hooks/op-question-pane.ts            the « Réponses » tab of `/supervision`: those questions and their answers, every machine's
 hooks/for-you-pane.ts                the « Décisions » and « Questions » tabs of `/supervision`: what waits on the operator alone, since when and in which tab
