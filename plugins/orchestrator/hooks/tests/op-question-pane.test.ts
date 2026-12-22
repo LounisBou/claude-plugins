@@ -11,9 +11,7 @@ import { logLineOf, lockRun } from './fakes.ts'
 import { drawScreen } from './screen.ts'
 import { scrollTrack } from '../supervision.ts'
 import { hostOf } from '../../core/capture.ts'
-import type { Host, Noun } from '../../core/host.ts'
 
-type World = Host<Noun>
 
 const HOME = '/tmp/opq-pane-home'
 const ROOT = `${HOME}/.claude/claude-orchestrator`

@@ -274,8 +274,6 @@ TITLE_SHAPE = name_shape(ORCH, *WORKER_WORDS)
 # operator tells the three apart in his window by the role word. So `Audit:` is accepted
 # under --auditor alone and refused everywhere else, the way `Orch:` is refused on a plain
 # anchor: a title is a claim about what a session is, and the launcher holds it to that.
-AUDIT_TITLE_SHAPE = name_shape(AUDIT)
-AUDIT_ROLE = AUDIT + ":"
 # An auditor's NAME, as a succession derives it from the caller: the strict title above, or
 # one whose role word carries a qualifier, « Audit neutre : <subject> », the name an auditor
 # the operator launches by hand may take. Accepted only where the name is read, never typed:
@@ -333,7 +331,13 @@ AGENT_UNUSED = ("AskUserQuestion", "mcp__cloudflare", "mcp__bugs-bot", PR_REVIEW
 # with the one it depends on (implement with superpowers): left on, the host does not load it and
 # counts an error.
 PR_REVIEW_PLUGINS = ("pr-review", "pr-review-toolkit")
+# A review session and an auditor implement nothing: superpowers (its start text, read again after
+# every compaction, and its skills) and implement go (his word, 2026-12-22; 122 review sessions in
+# 24 hours on three machines carried that text). A review keeps norms, which its round may run.
+REVIEW_SESSION = "review"
 ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
+                    REVIEW_SESSION: PR_REVIEW_PLUGINS + ("superpowers", "implement"),
+                    AUDIT: ("superpowers", "implement"),
                     ORCH: PR_REVIEW_PLUGINS + ("superpowers", "implement", "norms")}
 # The host's own switches for what it adds to a session's context on its own. The first is
 # internal and undocumented, the second too: a probe proves each on the host version that
@@ -736,24 +740,6 @@ def write_mcp_file(names, catalogue, title):
     with open(path, "w") as fh:
         json.dump({"mcpServers": {n: catalogue["servers"][n] for n in names}}, fh, indent=2)
     return path
-
-
-def need_iterm2():
-    """Imported here, never at module scope: reading the tier map or a tty must work on a
-    machine that has no window server, no iTerm2 and no venv."""
-    try:
-        import iterm2  # noqa: F401
-    except ImportError:
-        die(
-            "the iterm2 module is not available. Create the plugin's environment with\n"
-            "  /orchestrator:install\n"
-            "or install it yourself: python3 -m venv "
-            + os.path.join(STATE_DIR, "venv")
-            + " && "
-            + os.path.join(STATE_DIR, "venv", "bin", "pip")
-            + " install iterm2"
-        )
-    return sys.modules["iterm2"]
 
 
 # --- iTerm2 answers, or it is said why (§46) ---------------------------------------
@@ -6164,14 +6150,6 @@ def cmd_list(_args):
             print(line)
 
 
-def read_text(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return fh.read()
-    except (OSError, ValueError):
-        return ""
-
-
 def write_prompt_file(prompt, title):
     os.makedirs(PROMPTS_DIR, exist_ok=True)
     path = state_file_path("prompt", title, "txt")
@@ -6493,7 +6471,8 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     # plugin stays the one that loads (or, for an auditor's successor, the plugin set its
     # predecessor ran on). Both under a settings file's entries for the same plugin, and no
     # other key of the caller's settings.
-    plugins = dict(plugins_off(title_role(title), keep_tools), **(caller_plugins or {}))
+    off_for = REVIEW_SESSION if REVIEW_TITLE.match(title) else title_role(title)
+    plugins = dict(plugins_off(off_for, keep_tools), **(caller_plugins or {}))
     if plugins:
         settings["enabledPlugins"] = dict(plugins, **settings.get("enabledPlugins", {}))
     settings.update(host_cuts(title_role(title)))

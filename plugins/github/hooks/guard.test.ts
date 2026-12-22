@@ -12,8 +12,7 @@ const clocked = new WeakSet<object>()
 const mock = { ...hostMock, clock: (on: TestOn, options?: { readonly now?: number }) => (clocked.add(on), hostMock.clock(on, options)) }
 // The choices a consent question offered, which an old consent file still holds.
 const CONSENT_GRANT = 'Accorder'
-const CONSENT_REFUSE = 'Refuser'
-import { dialogOf, fieldsOf, listOf } from '../core/host.ts'
+import { dialogOf, fieldsOf } from '../core/host.ts'
 
 const ROOT = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/\/$/, '')
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
@@ -161,7 +160,6 @@ function record(kind: string, result: string, at = '2026-11-01T10:00:00Z', over:
 }
 
 const FOUR = Object.fromEntries([record('review', 'pass'), record('norms', 'pass'), record('e2e', 'pass')])
-const FOUR_REVIEW = record('review', 'pass')[0]
 
 // The pull request's state as the engine leaves it: its labels and its draft move with pr-readiness and pr-draft.
 type Pull = { labels: string[]; draft: boolean; reads: number }
@@ -2085,7 +2083,7 @@ test('an E2E "ran" of "cd /work && SDKROOT=/x npm run e2e" is observed after the
 
 test('an E2E run under a Node env prefix or an nvm preamble is observed as its command, given bare or as typed', async ($, on) => {
   const moved = { 'log -g -1 --date=unix --format=%gd HEAD': { exitCode: 0, stdout: 'HEAD@{1000}\n' } }
-  const seen = await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })
+  await world($, on, { git: { ...CLEAN, ...moved }, tree: SESSION_DIR })
   for (const [line, ran] of [
     ['PATH=/n/v22.18.0/bin:$PATH E2E_PORT=4191 npm run a', 'npm run a'],
     ['PATH="$HOME/n/bin:$PATH" npm run b', 'PATH="$HOME/n/bin:$PATH" npm run b'],
@@ -2509,7 +2507,6 @@ test('a stamp from today prunes nothing', async ($, on) => {
 
 // The operator's words, quoted with their date: what auto-merge rests on.
 const HIS_WORDS = '« on est en auto-merge, pour cette orchestration infra compris », 2026-11-18T19:33Z'
-const typed = ($: Engine, text: string, kind = 'composer') => $.prompt.submit({ text, origin: { kind }, wait: false })
 const setAutoMerge = (on: boolean, words: string, repo = 'acme/thing') =>
   gh('auto-merge-set', { repo, on, words }, undefined)
 const listed = (seen: Seen) => JSON.parse(String(seen.files[AUTO_MERGE])).repositories
@@ -4376,7 +4373,6 @@ const askWaiver = ($: Engine, question = WAIVER_Q, labels = ['Accorder', 'Refuse
 })
 const consentWrites = (seen: Seen) => seen.writes.filter((w) => w.path.startsWith(CONSENTS + '/dialog-')).map((w) => JSON.parse(w.text))
 // What the dialog's answer leaves, the module's date being its clock's.
-const DIALOG = { v: 1, subject: { kind: 'e2e-waiver', repo: 'acme/thing', pr: 12 }, question: WAIVER_Q, by: 'tab', at: '2026-11-02T12:00:00Z' }
 const granted = (over: Record<string, unknown> = {}) => consent({ answer: 'Accorder', ...over })
 
 
@@ -4605,10 +4601,6 @@ test('auto-deploy-set on adds the declared commands on his dated words too', asy
 })
 
 // Two answers to the same question: the newest one is the operator's word.
-const answers = (older: string, newer: string): World => consentWorld({
-  a: consent({ subject: { kind: 'auto-deploy', repo: INFRA, env: 'prod' }, entry: 'a', answer: older, by: 'coordinator', at: '2026-11-03T10:00:00Z' }),
-  b: consent({ subject: { kind: 'auto-deploy', repo: INFRA, env: 'prod' }, entry: 'b', answer: newer, by: 'coordinator', at: '2026-11-04T10:00:00Z' }),
-}, '/cfg/consents/acme/infra')
 
 
 
@@ -4797,7 +4789,7 @@ test('a record on a light-lane stacked pull request no workflow starts on keeps 
 })
 
 test('the same record with the repository\'s light CI off still owes the review', async ($, on) => {
-  const seen = await world($, on, {
+  await world($, on, {
     gate: {
       repo: 'acme/thing', pr: 12, state: 'open', draft: false, head: HEAD, labels: ['Ready'], stacked: true, base: 'feat-a', changed: 130, mine: true,
       ci: { result: 'NONE', total: 0, running: 0, failed: [], skipped: [], unstarted: true },

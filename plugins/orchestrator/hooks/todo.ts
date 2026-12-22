@@ -513,7 +513,7 @@ async function closing($: Held, me: { name: string }, action: 'row' | 'wait' | '
 
 const closedLine = (item: TodoItem): string => `- to-do ${todoName(item)}: ${item.verdict}. ` + (item.verdict.startsWith(DROPPED)
   ? 'He dropped it: stop its work, and close its rows that no other open to-do names.'
-  : 'He saw it work: ask him nothing more about it; its rows stay followed for the other machines.')
+  : 'He saw it work: ask him nothing more about it.')
 
 /** The line a holder is told for the items he closed from the « Demandes » tab. */
 export const closedText = (items: readonly TodoItem[]): string => ['[module] The operator closed from his « Demandes » tab:', ...items.map(closedLine)].join('\n')

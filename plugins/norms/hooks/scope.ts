@@ -4,17 +4,6 @@
 // appends for the command and for each norms agent. No $ here: check.ts runs
 // the git and file reads and hands the facts in.
 
-export const AGENTS = [
-  'norms-pattern-conformity',
-  'norms-variable-naming',
-  'norms-test-structure',
-  'norms-diff-scope',
-  'norms-import-organization',
-  'norms-magic-values',
-  'norms-documentation',
-  'norms-test-coverage',
-] as const
-
 // commands/check.md, "Available agent shortcuts".
 export const SHORTCUTS: Record<string, string> = {
   pattern: 'norms-pattern-conformity',

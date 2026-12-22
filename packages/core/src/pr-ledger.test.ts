@@ -536,14 +536,15 @@ describe('an open defect row nobody is on', () => {
     assert.deepEqual(named(rowText({ id: 1 }) + rowText({ id: 2, class: 'fix' }) + rowText({ id: 3, class: 'bugfix' }) + rowText({ id: 4, class: 'feature' }) + rowText({ id: 5, class: undefined })), [1, 2, 3])
   })
 
-  it('is named whatever its blocker holds, a date included, but for the operator\'s deferral and a delivered row awaiting its proof', () => {
+  it('is named whatever its blocker holds, a date included, but for the operator\'s deferral', () => {
     for (const blocker of ['measure p95', 'none', 'row 4 closed', 'PR acme/app#9 merged', 'release installed', undefined]) {
       assert.deepEqual(named(rowText({ blocker })), [12], String(blocker))
     }
     // A date holds a defect nobody launched in none: it is named, and ready, as a row with no date.
     assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z' })), [12])
     assert.deepEqual(readyRows({ texts: [rowText({ blocker: 'until 2999-01-01T00:00:00Z' })], lines: [], live: new Set(), now: NOW }).map(r => r.id), [12])
-    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' })), [])
+    // A merge its note states holds it by no date: a merged row is closed, never held for a proof.
+    assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' })), [12])
     assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' })), [])
     assert.deepEqual(named(rowText({ blocker: 'until 2999-01-01T00:00:00Z', class: 'feature' })), [])
     // A reading planned at an instant keeps its date; any other class, a row never launched, takes none.
@@ -553,7 +554,7 @@ describe('an open defect row nobody is on', () => {
       assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z' }, NOW), false, String(klass))
       assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z', agent: 'Agent: one' }, NOW), true, String(klass))
       assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z', deferred: 'later, 2026-11-14' }, NOW), true, String(klass))
-      assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' }, NOW), true, String(klass))
+      assert.equal(heldByDate({ class: klass, blocker: 'until 2999-01-01T00:00:00Z', note: 'acme/app#9 merged' }, NOW), false, String(klass))
     }
     // A date that has come is no date it waits on.
     assert.deepEqual(named(rowText({ blocker: 'until 2026-11-14T11:00:00Z' })), [12])
@@ -602,34 +603,6 @@ describe('an open defect row nobody is on', () => {
     assert.deepEqual(of([], MERGED_AT - 1), [12], 'no pull request recorded')
     assert.deepEqual(of(['acme/app#99'], MERGED_AT - 1), [12], 'a pull request the file does not hold')
     assert.deepEqual(of(['acme/app#7'], MERGED_AT - 1), [12], 'its only pull request closed')
-  })
-
-  it('is held by a date while a delivered row awaits its proof, by its pull request\'s state first, then by its words in any language', () => {
-    const DATE = 'until 2999-01-01T00:00:00Z'
-    const states = prStatesOf([
-      { repo: 'LounisBou/claude-plugins', pr: 1059, state: 'MERGED' }, { repo: 'geonativefr/front-office', pr: 2043, state: 'MERGED' },
-      { repo: 'geonativefr/front-office', pr: 2067, state: 'MERGED' }, { repo: 'geonativefr/front-office', pr: 2100, state: 'OPEN' },
-    ])
-    const held = (change: Record<string, unknown>, known: typeof states = states): boolean => heldByDate({ class: 'defect', blocker: DATE, ...change }, NOW, known)
-    // Row 981: the recorded pull request (prs) is merged, its note says nothing of it in the words the module reads.
-    assert.equal(held({ prs: [{ pr: 'LounisBou/claude-plugins#1059', lines: 31, lane: 'light' }], note: 'In service on the three machines; left: the real-use reading' }), true)
-    // Row 313: « fusionnée » names no pull request; the row's own is its surface's.
-    assert.equal(held({ surface: { kind: 'ui', pr: 'geonativefr/front-office#2043' }, why: 'fusionnée ; preuve en usage réel après la prochaine mise en staging (front-office#2028 dans develop)' }), true)
-    // Row 341: no prs, its why names the merged pull request by its short name.
-    assert.equal(held({ why: 'fusionnée (front-office#2067) ; preuve en usage réel après la prochaine mise en staging' }), true)
-    assert.equal(held({ why: 'à reprendre (front-office#2067) ; preuve plus tard' }), true)
-    // The recorded pull request's real state wins over words: open, or closed unmerged, holds nothing.
-    assert.equal(held({ prs: [{ pr: 'geonativefr/front-office#2100' }], note: 'front-office#2100 merged', why: 'fusionnée' }), false)
-    assert.equal(held({ prs: [{ pr: 'geonativefr/front-office#2100' }, { pr: 'geonativefr/front-office#2067' }] }), false)
-    // Without the file, the words say it, French too, but « non fusionnée » does not.
-    assert.equal(held({ why: 'fusionnée (front-office#2067) ; preuve' }, new Map()), true)
-    assert.equal(held({ why: 'non fusionnée (front-office#2067)' }, new Map()), false)
-    assert.equal(held({ why: 'le correctif est fusionné ; preuve plus tard' }, new Map()), true)
-    assert.equal(held({ why: 'pas encore fusionnée' }, new Map()), false)
-    assert.equal(held({ why: 'ne fusionne pas encore' }, new Map()), false)
-    // A row never launched, whose fix no state nor word says merged, is held by no date.
-    assert.equal(held({ why: 'à corriger (front-office#2100)' }), false)
-    assert.equal(held({ why: 'une date choisie' }), false)
   })
 
   it('is left out once a live agent or an open pull request holds it, the operator ruled it later, or it is closed', () => {

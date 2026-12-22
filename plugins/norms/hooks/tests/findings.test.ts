@@ -8,7 +8,7 @@ import { register as registerCheck, resetCache } from '../check.ts'
 import { journal as writeJournal } from '../observe.ts'
 import { register as registerRecord } from '../record.ts'
 import { fakeDollar, gitRuns, hook, HEAD, mount, nextOf, type FakeSetup, type Call, type World, hooksOn } from './fakes.ts'
-import { fieldsOf, listOf } from '../../core/host.ts'
+import { fieldsOf } from '../../core/host.ts'
 import { watchJournal } from './journal.ts'
 
 const PR_12 = { number: 12, head: { sha: HEAD }, base: { ref: 'main' } }

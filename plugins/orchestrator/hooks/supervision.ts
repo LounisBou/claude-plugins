@@ -56,7 +56,7 @@ import {
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
 import { newViewsMemory, openView, syncViews, type ViewHome } from './remote-view.ts'
 import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
-import { deckOf, deckText, deckIsNews, DECK_FILE, DECK_VERSION, type Deck, type DeckUsage } from './deck.ts'
+import { deckOf, deckText, deckIsNews, DECK_FILE, type Deck, type DeckUsage } from './deck.ts'
 import { newBook, settle, ingest, rewind, forget, usageOf, appendedArgv, consumedOf, COST_RULE, type Price, type Prices, type UsageBook } from './usage.ts'
 import { heldSuccessions, landFlightsOf, standingDown } from './succession-standing.ts'
 import { CHILD_CWD, configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
@@ -496,18 +496,6 @@ export function gateKey(id: string): string {
   return `gates/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
-// What an orchestrator last sent its coordinator of its row (`rows/<id>`, remote-row.ts):
-// the send path is its one writer.
-export function rowKey(id: string): string {
-  return `rows/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
-}
-
-// The last answer of a coordinator on another machine this session took (`answered/<id>`, its
-// entry's id and start): the receive path is its one writer, and it goes with the session's row.
-export function answeredKey(id: string): string {
-  return `answered/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
-}
-
 // The successor an orchestrator learnt from its « takeover confirmed » (`successors/<id>`,
 // remote-row.ts): the receive path is its one writer, and it goes with the session's row.
 export function successorKey(id: string): string {
@@ -853,7 +841,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
       // and keeps the successor it learnt for its own later end.
       const known = text === '' || !!row?.pid
       if (known) gone.set(`sessions/${name}`, parseSuccessor(String(await $.fs.read(`${await storeOf($)}/successors/${name}`).catch(() => ''))))
-      dead.push(`${dir}/${name}`, `${await storeOf($)}/waits/${name}`, `${await storeOf($)}/rested/${name}`, `${await storeOf($)}/gates/${name}`, `${await storeOf($)}/rows/${name}`, `${await storeOf($)}/told/${name}`, `${await storeOf($)}/inherit/${name}`, `${await storeOf($)}/shown/${name}`, `${await storeOf($)}/due/${name}`)
+      dead.push(`${dir}/${name}`, `${await storeOf($)}/waits/${name}`, `${await storeOf($)}/rested/${name}`, `${await storeOf($)}/gates/${name}`, `${await storeOf($)}/told/${name}`, `${await storeOf($)}/inherit/${name}`, `${await storeOf($)}/shown/${name}`, `${await storeOf($)}/due/${name}`)
       if (known) dead.push(`${await storeOf($)}/successors/${name}`)
     }
   }
@@ -899,7 +887,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${rowKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${answeredKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${refusedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`, `${store}/${dueKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${refusedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`, `${store}/${dueKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -2467,7 +2455,7 @@ let shownPane: PaneMemory = freshPane()
 // directory the module writes in is listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'rows', 'answered', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)

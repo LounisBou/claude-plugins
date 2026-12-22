@@ -7,7 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { GithubPane, GithubPaneRow } from '../types/index.d.ts'
 import { CHILD_CWD, reasonOf, type Events, type FsEntry, type Host, type On } from '../core/host.ts'
 import {
-  AUTO_DEPLOY_FILE, bashDeploys, DEPLOY_ENVS, type DeployEnv, firstRefusal, parseDeclared, parseDeployList, skillDeploys, type Declared, type Deploy, type DeployList,
+  AUTO_DEPLOY_FILE, bashDeploys, DEPLOY_ENVS, firstRefusal, parseDeclared, parseDeployList, skillDeploys, type Declared, type Deploy, type DeployList,
 } from './deploy.ts'
 import { ACCEPTANCE, DETAIL_MAX, KINDS, parsePrRecord, SCRIPTED, type PrRecord } from '../core/pr-record.ts'
 import { FORGE, forgeContext, parseRecordStatus, type ForgePost } from '../core/forge-status.ts'
@@ -16,7 +16,7 @@ import { PLAN_NEEDS, REVIEW_ROUNDS } from '../core/readiness.ts'
 import {
   covers, EXEMPT_DIR, expired, expiryLine, exemptionLine, exemptionPath, isExpiryLine, isInstant, isRepoName, parseExemption, parsePrFiles, runtimeFiles, type Exemption, type PrFile,
 } from './e2e-scope.ts'
-import { parsePlan, PLAN_DIR, PLAN_WRITER, planExcuses, needText, planInput, planPath, planText, WAIVED, type CheckPlan, type Excused, type Waivable } from './check-plan.ts'
+import { parsePlan, PLAN_DIR, PLAN_WRITER, planExcuses, needText, planInput, planPath, planText, WAIVED, type CheckPlan, type Excused } from './check-plan.ts'
 import { normalise } from './guards.ts'
 import { guardsRepo, MAIN_HEAD_RULE, mainHeadRefusal } from './main-head.ts'
 import { holdsStack, parseStackPlan, stackLeftLine, stackMergedLine, stackRefusedLine, stackTop, type StackPlan } from './stack.ts'

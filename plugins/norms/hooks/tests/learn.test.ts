@@ -5,7 +5,7 @@
 import { expect, test } from 'claude-code/testing'
 import { MAX_PRS, parsePrNumbers, register, threadOf, USAGE } from '../learn.ts'
 import { fakeDollar, gitRuns, hook, mount, nextOf, hooksOn } from './fakes.ts'
-import { fieldsOf, listOf } from '../../core/host.ts'
+import { fieldsOf } from '../../core/host.ts'
 import { watchJournal } from './journal.ts'
 
 const matcher = { command: 'norms:learn' }

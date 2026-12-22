@@ -21,8 +21,7 @@ import { openWait, settleWait } from './lib/row-wait.ts'
 import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, trialLines, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
-import { archiveOf, everyAgentOf, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, ledgerLineOf, ledgerLines, parsePrRef, prKey, prStatesOf, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
-import { parsePrFile, prFilePath } from '../../../hooks/pr-file-format.ts'
+import { archiveOf, everyAgentOf, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
 import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
@@ -47,8 +46,8 @@ const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ')
 const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && !isReadingClass(klass) && (typeof agent !== 'string' || agent === '')
 const PARKED_DEFECT = 'a defect row with no worker takes no `measure` blocker and no date: put a worker on it in this turn, the measure its first phase (its blocker `none`); it waits only on an artifact the module reads, `PR <owner/repo>#<n> merged`, `row <n> closed` or `release installed`'
 // A row nobody launched takes no date, whatever its class: only the operator's deferral (`defer`) and a reading planned at an instant do.
-const isDatedDefect = (ctx: Context, blocker: string, row: Record<string, unknown>): boolean =>
-  untilOf(blocker) !== undefined && !heldByDate({ ...row, blocker: 'until 2999-01-01T00:00:00Z' }, 0, prStatesOf(parsePrFile(fileText(prFilePath(stateRoot(ctx.deps.env))) ?? '')?.prs ?? []))
+const isDatedDefect = (blocker: string, row: Record<string, unknown>): boolean =>
+  untilOf(blocker) !== undefined && !heldByDate({ ...row, blocker: 'until 2999-01-01T00:00:00Z' }, 0)
 // A date is written with why it was chosen, `until <ISO UTC time> — <reason>`: the reason is recorded apart, in `why`.
 const DATED = /^(until \S+)(?: —(.*))?$/s
 // A reason no moment brings: a measure of the machine or a figure, or a question of the operator's by its id.
@@ -631,8 +630,8 @@ function mergedIn(lines: ReturnType<typeof ledgerLines>, words: string): string[
 }
 
 /**
- * The pull requests a row's note says merged, kept on the row with their lane as the note is written: a row waits for
- * its proof long after its merge, and one closed weeks later had no lane meanwhile. One whose lane is known is not read again.
+ * The pull requests a row's note says merged, kept on the row with their lane as the note is written: a row closed
+ * long after its merge had no lane meanwhile. One whose lane is known is not read again.
  */
 async function keepMerged(ctx: Context, id: string, note: string): Promise<void> {
   const row = rowOf(ctx, id)
@@ -715,7 +714,7 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   if (effort !== '' && model === '') die(ctx, 'open: --effort needs --model')
   if (explore && model === '') die(ctx, 'open: --explore needs --model')
   if (blocker !== undefined && !blockerValid(blocker)) die(ctx, `open: --blocker takes ${BLOCKER_FORMS}, got: ${blocker}`)
-  if (blocker !== undefined && (isParkedDefect(blocker, klass, undefined) || isDatedDefect(ctx, blocker, { class: klass }))) die(ctx, `open: ${PARKED_DEFECT}, got: ${blocker}`)
+  if (blocker !== undefined && (isParkedDefect(blocker, klass, undefined) || isDatedDefect(blocker, { class: klass }))) die(ctx, `open: ${PARKED_DEFECT}, got: ${blocker}`)
   const fault = blocker === undefined ? undefined : datedFault(blocker, why, !isParkedDefect('measure ', klass, undefined))
   if (fault !== undefined) die(ctx, `open: ${fault}`)
   // The spec's goals are written before the first dispatch, or done is measured against the plan alone.
@@ -1307,7 +1306,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     const written = (args[0] ?? '').replace(/\s+/g, ' ').trim()
     const { blocker: value, why } = cmd === 'blocker' ? datedParts(written) : { blocker: written, why: '' }
     if (cmd === 'blocker' && !blockerValid(value)) die(ctx, `blocker: ${BLOCKER_FORMS}, got: ${value}`)
-    if (cmd === 'blocker' && (isParkedDefect(value, rowOf(ctx, id)['class'], rowOf(ctx, id)['agent']) || isDatedDefect(ctx, value, rowOf(ctx, id)))) die(ctx, `blocker: row ${id}: ${PARKED_DEFECT}, got: ${value}`)
+    if (cmd === 'blocker' && (isParkedDefect(value, rowOf(ctx, id)['class'], rowOf(ctx, id)['agent']) || isDatedDefect(value, rowOf(ctx, id)))) die(ctx, `blocker: row ${id}: ${PARKED_DEFECT}, got: ${value}`)
     if (cmd === 'blocker' && truthy(rowOf(ctx, id)['deferred']) && untilOf(value) === undefined) die(ctx, `blocker: row ${id} is deferred, its blocker is its revisit date: until <ISO UTC time> — <reason> (undefer it to give it another blocker), got: ${value}`)
     // A deferred row takes its date alone, a parked defect no measure: neither is sent toward one.
     const row = rowOf(ctx, id)

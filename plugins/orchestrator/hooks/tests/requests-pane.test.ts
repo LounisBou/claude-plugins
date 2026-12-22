@@ -11,8 +11,8 @@ import { reposToRead } from '../pr-file.ts'
 import { scrollTrack } from '../supervision.ts'
 import { lostPress } from '../window.ts'
 import { logLineOf, lockRun } from './fakes.ts'
-import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
-import type { Events, Host, Next, Noun, On } from '../../core/host.ts'
+import { capture, hooksOn, hostOf } from '../../core/capture.ts'
+import type { Host, Noun } from '../../core/host.ts'
 
 type World = Host<Noun>
 
