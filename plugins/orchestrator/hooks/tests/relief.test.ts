@@ -1,9 +1,8 @@
 // hooks/tests/relief.test.ts
-// The relief in place over a faked $: an orchestration the data file names is compacted where it
-// runs at the end of the turn that passes the context gate, then given its state to read again;
-// one the file does not name is left to its succession.
+// The relief in place over a faked $: an orchestrator is compacted where it runs at the end of the
+// turn that passes the context gate, then given its state to read again.
 import { expect, test } from 'claude-code/testing'
-import { RELIEF_FILE, register as registerRelief, relievedInPlace, reliefPrompt } from '../relief.ts'
+import { register as registerRelief, reliefPrompt } from '../relief.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import { recordsRegistryPath } from '../../core/orchestration.ts'
@@ -24,13 +23,12 @@ const measured = (tokens: number) =>
   JSON.stringify({ version: 1, context_tokens: tokens, context_window: 1000000, context_percent: Math.round(tokens / 10000), model: 'm', updated_at: '2026-12-22T18:00:00.000Z' })
 const MEASURE = `${MODULE}/measure/${SESSION}.json`
 
-type Options = { names?: string[]; tokens?: number | null; role?: string; record?: boolean; compact?: () => Promise<unknown> }
+type Options = { tokens?: number | null; role?: string; record?: boolean; compact?: () => Promise<unknown> }
 
 function world(options: Options = {}) {
   const files = new Map<string, string>()
   files.set(`${MODULE}/store/sessions/${SESSION}`, row(NAME, options.role ?? 'orchestrator'))
   if (options.tokens !== null) files.set(MEASURE, measured(options.tokens ?? 310000))
-  if (options.names) files.set(`${MODULE}/${RELIEF_FILE}`, JSON.stringify({ names: options.names }))
   if (options.record !== false) {
     files.set(recordsRegistryPath(MODULE, SESSION), `${RECORD}\n`)
     files.set(RECORD, '')
@@ -74,51 +72,40 @@ const ended = async (dollar: World, over: Record<string, unknown> = {}, hooks = 
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
-test('the file names the orchestrations relieved in place, and nothing else does', () => {
-  expect(relievedInPlace(JSON.stringify({ names: [NAME] }), NAME)).toBe(true)
-  expect(relievedInPlace(JSON.stringify({ names: ['Orch: other'] }), NAME)).toBe(false)
-  expect(relievedInPlace('', NAME)).toBe(false)
-  expect(relievedInPlace('{', NAME)).toBe(false)
-  expect(relievedInPlace(JSON.stringify({ names: [NAME] }), null)).toBe(false)
-})
-
-test('an orchestration the file names, past the gate at a turn end, is compacted in place then given its state to read again', async () => {
-  const w = world({ names: [NAME] })
+test('an orchestrator past the gate at a turn end is compacted in place then given its state to read again', async () => {
+  const w = world()
   await ended(w.dollar)
   expect(w.ran).toEqual(['compact'])
   expect(w.submitted).toEqual([reliefPrompt('/plugins/orch', [RECORD])])
   expect(w.submitted[0]).toContain(`/plugins/orch/skills/orchestrator/scripts/succession.sh state ${RECORD}`)
-  expect(w.logs.some(line => line.includes('compacted in place'))).toBe(true)
+  expect(w.logs.some(line => line.includes('compacted in place and given its state'))).toBe(true)
 })
 
-test('an orchestration the file does not name is left to its succession', async () => {
-  const none = world()
-  await ended(none.dollar)
-  const other = world({ names: ['Orch: other'] })
-  await ended(other.dollar)
-  expect([none.ran, none.submitted, other.ran, other.submitted]).toEqual([[], [], [], []])
-})
-
-test('under the gate, in a subagent, on an interrupted turn, for another role or with no record of its own, nothing is compacted', async () => {
-  const under = world({ names: [NAME], tokens: 120000 })
+test('under the gate or not measured since a compaction, in a subagent, on an interrupted turn or for another role, nothing is compacted', async () => {
+  const under = world({ tokens: 120000 })
   await ended(under.dollar)
-  const sub = world({ names: [NAME] })
-  await ended(sub.dollar, { agentId: 'a1' })
-  const aborted = world({ names: [NAME] })
-  await ended(aborted.dollar, { isAborted: true })
-  const worker = world({ names: [NAME], role: 'worker' })
-  await ended(worker.dollar)
-  const bare = world({ names: [NAME], record: false })
-  await ended(bare.dollar)
-  expect([under.ran, sub.ran, aborted.ran, worker.ran, bare.ran]).toEqual([[], [], [], [], []])
-  expect(bare.logs.some(line => line.includes('owns no record'))).toBe(true)
-})
-
-test('a session not measured since its compaction, or compacted a moment ago, is not compacted again', async () => {
-  const unmeasured = world({ names: [NAME], tokens: null })
+  const unmeasured = world({ tokens: null })
   await ended(unmeasured.dollar)
   expect(unmeasured.ran).toEqual([])
-  const w = world({ names: [NAME] })
+  const sub = world()
+  await ended(sub.dollar, { agentId: 'a1' })
+  const aborted = world()
+  await ended(aborted.dollar, { isAborted: true })
+  const worker = world({ role: 'worker' })
+  await ended(worker.dollar)
+  expect([under.ran, sub.ran, aborted.ran, worker.ran]).toEqual([[], [], [], []])
+})
+
+test('an orchestrator with no record of its own is compacted and left at rest', async () => {
+  const bare = world({ record: false })
+  await ended(bare.dollar)
+  expect(bare.ran).toEqual(['compact'])
+  expect(bare.submitted).toEqual([])
+  expect(bare.logs.some(line => line.includes('no record of its own'))).toBe(true)
+})
+
+test('a session just compacted is not compacted again at its next turn end, its row still reading past the gate', async () => {
+  const w = world()
   const hooks = capture(registerRelief as (on: On<World>) => void)
   await ended(w.dollar, {}, hooks)
   await ended(w.dollar, {}, hooks)
@@ -126,7 +113,7 @@ test('a session not measured since its compaction, or compacted a moment ago, is
 })
 
 test('a compaction the host refuses is said in the log, and no prompt is sent', async () => {
-  const w = world({ names: [NAME], compact: async () => { throw new Error('busy') } })
+  const w = world({ compact: async () => { throw new Error('busy') } })
   await ended(w.dollar)
   expect(w.submitted).toEqual([])
   expect(w.logs.some(line => line.includes('failed: busy'))).toBe(true)

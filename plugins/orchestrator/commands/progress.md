@@ -47,9 +47,7 @@ whatever this command printed.
    - **Routing** — one line per `signal=` from the summary, each said as what it
      obliges: a tier reverted for a class, a cascade stopped, a class owed a second
      reader. No signal is left as a number the reader must interpret.
-   - **Your context** — the measure file's figures; if past the gate —
-     the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000 — say that
-     succession is next and when (the quiet boundary you will use).
+   - **Your context** — the measure file's figures.
 6. Every figure carries the command that produced it; a figure you cannot
    re-derive from an artifact is not written.
 

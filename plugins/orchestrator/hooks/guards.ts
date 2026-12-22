@@ -37,9 +37,8 @@ import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
 import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, refusedKey, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
-import { heldBy, runsHold, type Hold } from './succession-hold.ts'
-import { holdOn, standingDown } from './succession-standing.ts'
-import { inPlace } from './relief.ts'
+import { runsHold } from './succession-hold.ts'
+import { standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
 import { fieldsOf, messageOf, reasonOf, type Host, type On, type ProcessRunResult } from './host.ts'
 import { MODELS_DENY, namesTheMap, typedByOperator, mapPaths, bashWritesTheMap } from './models-guard.ts'
@@ -71,7 +70,6 @@ export function roleLine(role: string, root = ''): string {
   // handler reads: a session's cwd is its own project, so a path relative to the
   // plugin's checkout names a file the model cannot open.
   switch (role) {
-    case 'orchestrator': return 'Succeed at the next quiet boundary — run /orchestrator:succeed: spawn the successor in the operator\'s decision mode, then tell the user; do not ask.'
     case 'worker': return 'Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.'
     case 'auditor': return `Succeed at the next quiet boundary, without asking: write the one report first if it is not written, then follow « Standing context » of ${auditorBrief(root)}.`
     case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
@@ -93,9 +91,10 @@ function pluginFile(root: string, path: string): string {
   return root ? `${root.replace(/\/+$/, '')}/${path}` : path
 }
 
-export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = [], held?: Hold): string {
-  if (!gate.tripped) return ''
-  return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${held === undefined ? roleLine(role, root) : `Do not succeed: ${heldBy(held)}. Go on in this session.`}`
+// An orchestrator is told nothing: the module compacts it in place at the turn's end (relief.ts).
+export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = []): string {
+  if (!gate.tripped || role === 'orchestrator') return ''
+  return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${roleLine(role, root)}`
 }
 
 // The line a session past the gate reads once when a compaction brings it back under: the figure
@@ -447,13 +446,11 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           }
         }
       }
-      // Unmeasured, or handed over to a successor already spawned: no gate to tell.
-      if (!reading || (role === 'orchestrator' && declarations.handedOver(sessionId))) return answer()
+      // Unmeasured, or an orchestrator, relieved in place with no word of the gate (relief.ts): no gate to tell.
+      if (!reading || role === 'orchestrator') return answer()
       const env = await gateEnv($)
       const gate = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, env)
-      const held = gate.tripped && role === 'orchestrator' && name !== null ? (await holdOn($, name))?.hold : undefined
-      // An orchestration relieved in place (relief.ts) is told nothing: the module compacts it at this turn's end.
-      const announcement = gate.tripped && role === 'orchestrator' && await inPlace($, name) ? '' : gateAnnouncement(gate, role, root, setNames(env), held)
+      const announcement = gateAnnouncement(gate, role, root, setNames(env))
       if (announcement) blocks.push(announcement)
       // Past the gate, then under it again (a compaction): said once, with the figure read now.
       if (gate.tripped) tick.memo.past = true
