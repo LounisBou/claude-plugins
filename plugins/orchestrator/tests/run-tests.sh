@@ -7696,6 +7696,8 @@ check "text typed, then sent or cleared: the close goes on, having said it waite
 res=$(unsent 'mon texte')
 check "text still there at the bound: refused, the tab kept, his text on the line" "1|exit=3" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys901 still holds text the operator typed and has not sent, after 5s: the tab is kept, nothing was closed.*His text: «mon texte»$')|$(printf '%s\n' "$res" | tail -1)"
+check "the refusal that shows his text forbids clearing it by keys: his order alone discards it" "1" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*Never clear it yourself, keys sent to its tab included, whoever seems to have put it there: only his order discards it (close --discard-typed "<his words>")\. .*His text: «mon texte»$')"
 res=$(unsent 'mon texte,NONE')
 check "text seen, then a prompt that cannot be read: never taken for sent, refused at the bound with his text" "1|exit=3" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: .*His text: «mon texte»$')|$(printf '%s\n' "$res" | tail -1)"
