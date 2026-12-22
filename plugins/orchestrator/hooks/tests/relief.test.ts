@@ -17,14 +17,19 @@ const SESSION = 's-orch'
 const NAME = 'Orch: trial'
 const RECORD = '/w/briefs/trial/dispatch-record.jsonl'
 
-const row = (name: string, role: string, tokens: number) =>
-  JSON.stringify({ role, name, repo: null, context_percent: Math.round(tokens / 10000), context_tokens: tokens, window: 1000000, model: 'm', busy: false, updated_at: '2026-12-22T18:00:00.000Z' })
+// The row's own figure is a turn late: the gate is read on the measure file.
+const row = (name: string, role: string) =>
+  JSON.stringify({ role, name, repo: null, context_percent: 31, context_tokens: 310000, window: 1000000, model: 'm', busy: false, updated_at: '2026-12-22T18:00:00.000Z' })
+const measured = (tokens: number) =>
+  JSON.stringify({ version: 1, context_tokens: tokens, context_window: 1000000, context_percent: Math.round(tokens / 10000), model: 'm', updated_at: '2026-12-22T18:00:00.000Z' })
+const MEASURE = `${MODULE}/measure/${SESSION}.json`
 
-type Options = { names?: string[]; tokens?: number; role?: string; record?: boolean; compact?: () => Promise<unknown> }
+type Options = { names?: string[]; tokens?: number | null; role?: string; record?: boolean; compact?: () => Promise<unknown> }
 
 function world(options: Options = {}) {
   const files = new Map<string, string>()
-  files.set(`${MODULE}/store/sessions/${SESSION}`, row(NAME, options.role ?? 'orchestrator', options.tokens ?? 310000))
+  files.set(`${MODULE}/store/sessions/${SESSION}`, row(NAME, options.role ?? 'orchestrator'))
+  if (options.tokens !== null) files.set(MEASURE, measured(options.tokens ?? 310000))
   if (options.names) files.set(`${MODULE}/${RELIEF_FILE}`, JSON.stringify({ names: options.names }))
   if (options.record !== false) {
     files.set(recordsRegistryPath(MODULE, SESSION), `${RECORD}\n`)
@@ -63,8 +68,7 @@ function world(options: Options = {}) {
   return { dollar, files, logs, ran, submitted }
 }
 
-const ended = async (dollar: World, over: Record<string, unknown> = {}): Promise<void> => {
-  const hooks = capture(registerRelief as (on: On<World>) => void)
+const ended = async (dollar: World, over: Record<string, unknown> = {}, hooks = capture(registerRelief as (on: On<World>) => void)): Promise<void> => {
   await hookOf(hooks, 'turn.complete', {}).handler(dollar, over, (async (x: unknown) => x) as Next<Events['turn.complete']>)
   // The command and the prompt are not awaited by the turn's end: let them run.
   await new Promise(resolve => setTimeout(resolve, 0))
@@ -108,6 +112,17 @@ test('under the gate, in a subagent, on an interrupted turn, for another role or
   await ended(bare.dollar)
   expect([under.ran, sub.ran, aborted.ran, worker.ran, bare.ran]).toEqual([[], [], [], [], []])
   expect(bare.logs.some(line => line.includes('owns no record'))).toBe(true)
+})
+
+test('a session not measured since its compaction, or compacted a moment ago, is not compacted again', async () => {
+  const unmeasured = world({ names: [NAME], tokens: null })
+  await ended(unmeasured.dollar)
+  expect(unmeasured.ran).toEqual([])
+  const w = world({ names: [NAME] })
+  const hooks = capture(registerRelief as (on: On<World>) => void)
+  await ended(w.dollar, {}, hooks)
+  await ended(w.dollar, {}, hooks)
+  expect(w.ran).toEqual(['compact'])
 })
 
 test('a compaction the host refuses is said in the log, and no prompt is sent', async () => {

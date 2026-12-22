@@ -11,9 +11,9 @@
 // `compact` asked at a turn end took 17 s and left 73,518 tokens, the state read again 77,061, in
 // four model calls, a fact held by the conversation alone kept; `clear` took 0.5 s, left 74,518
 // after the same reading under a new session id, and lost that fact.
-import { tripGate } from './gauge-core.ts'
+import { measureFilePath, parseMeasure, tripGate } from './gauge-core.ts'
 import { parseSessionRow, sessionKey, storeOf } from './supervision.ts'
-import { dataDir, gateEnv, logLine, stateDir } from './module-io.ts'
+import { configDir, dataDir, gateEnv, logLine, moduleDir, stateDir } from './module-io.ts'
 import { ownRecords } from './ledger.ts'
 import { holdOn } from './succession-standing.ts'
 import { reasonOf, type Host, type On } from './host.ts'
@@ -39,39 +39,45 @@ export async function inPlace($: Host<'env' | 'fs'>, name: string | null): Promi
   return relievedInPlace(String(await $.fs.read(`${await dataDir($)}/${RELIEF_FILE}`).catch(() => '')), name)
 }
 
+// A session compacted is not compacted again within this long: a state that alone passes the gate starts no loop.
+export const RELIEF_EVERY_MS = 10 * 60 * 1000
+
 /** The line a session compacted in place reads: where its state is read again. */
 export function reliefPrompt(root: string, records: readonly string[]): string {
   const reads = records.map(record => `\`${root.replace(/\/+$/, '')}/skills/orchestrator/scripts/succession.sh state ${record}\``).join(' and ')
   return `[orchestrator module] Your context was compacted in place at the context gate. Read your state again with ${reads}, then go on.`
 }
 
-async function relieve($: Relieving, relieving: Set<string>): Promise<void> {
+async function relieve($: Relieving, relieved: Map<string, number>, now: number): Promise<void> {
   const id = await $.session.id()
-  if (relieving.has(id)) return
+  if (now - (relieved.get(id) ?? -Infinity) < RELIEF_EVERY_MS) return
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(id)}`).catch(() => '')))
   if (row?.role !== 'orchestrator' || row.name === null || !(await inPlace($, row.name))) return
-  if (!tripGate(row.context_percent, row.context_tokens, row.window, await gateEnv($)).tripped) return
+  // The measure file, not the row: the row keeps the figure of a turn before (seen in service, 2026-12-22:
+  // a session just compacted read 142,935 on its row and was compacted again). A compaction removes
+  // the file, and the first tool call after it measures again.
+  const reading = parseMeasure(String(await $.fs.read(measureFilePath(await configDir($), id, await moduleDir($))).catch(() => '')))
+  if (!reading || !tripGate(reading.context_percent, reading.context_tokens, reading.context_window, await gateEnv($)).tripped) return
   // His word that holds a succession holds this one too.
   if ((await holdOn($, row.name)) !== null) return
   const records = await ownRecords($, await stateDir($), id, row.name)
   // No record of its own to read again: the session is left as it is, and the log says so.
   if (records.length === 0) return logLine($, 'relief', `${row.name} is past the gate and owns no record: not compacted`)
-  relieving.add(id)
-  await logLine($, 'relief', `compacting ${row.name} in place at ${row.context_tokens} tokens`)
+  relieved.set(id, now)
+  await logLine($, 'relief', `compacting ${row.name} in place at ${reading.context_tokens} tokens`)
   // Not awaited: the host runs the command once the session is idle, which this completion still holds.
   $.command.run({ command: 'compact' })
     .then(() => $.prompt.submit({ text: reliefPrompt($.plugin.root, records) }))
     .then(() => logLine($, 'relief', `${row.name} compacted in place and given its state to read again`))
     .catch((err: unknown) => logLine($, 'relief', `the relief in place of ${row.name} failed: ${reasonOf(err)}`))
-    .finally(() => { relieving.delete(id) })
 }
 
 export function register(on: On<Relieving>): void {
-  // The sessions a relief is under way for: a turn that ends meanwhile starts no second one.
-  const relieving = new Set<string>()
+  // When each session was last compacted here.
+  const relieved = new Map<string, number>()
   on('turn.complete', {}, async ($, e, next) => {
     try {
-      if (e.agentId === undefined && e.isAborted !== true) await relieve($, relieving)
+      if (e.agentId === undefined && e.isAborted !== true) await relieve($, relieved, Date.now())
     } catch (err) {
       await logLine($, 'relief', reasonOf(err))
     }
