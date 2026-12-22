@@ -8030,14 +8030,37 @@ UNSENT_NEVER = ("Never clear it yourself, keys sent to its tab included, whoever
                 "put it there: only his order discards it (close --discard-typed \"<his words>\")")
 # The host's prompt box: a rule above and below, its first line led by its mark and a no-break
 # space: ❯, ! in bash mode, or no mark where it is drawn faint (a busy host on a theme of ANSI
-# colours).
-PROMPT_RULE = re.compile("^\\s*\u2500{8,}")
+# colours). The rules start at the first column, his own lines two further, so a rule he typed is
+# no edge. A narrow window keeps of the upper one the session's name and its last cell.
+PROMPT_TOP = re.compile("^\u2500{8,}| \u2500$")
+PROMPT_RULE = re.compile("^\u2500{8,}")
 PROMPT_FIRST = re.compile("^\\S?\u00a0")
+# The edge of a box taller than its room, saying how many of his lines are past it: « ─── ↑ 37
+# more ─── » above, his mark then out of sight, « ─── ↓ 24 more ─── » below.
+PROMPT_MORE = re.compile("^\u2500+ ([\u2191\u2193] [0-9]+ more)(?: |$)")
+# What the host draws of his text outside its box: on the row above it, that Ctrl+S put a draft
+# aside; and, under the messages he sent during a turn that has not taken them, how to send them
+# at once. It draws neither for a peer's message, a plugin's prompt or a task's notification.
+STASH_SHOWN = re.compile("(?:^\\s*|\u00b7 )draft stashed(?:\\s*$| \u00b7 )", re.M)
+QUEUE_SHOWN = re.compile("^\\s*(?:\u23bf\\s+)?(?:Queued \u00b7 \\S.*|(?:ctrl\\+\\S+ )+to send now)\\s*$", re.M)
+# The placeholders of an empty box while a message of his waits, whatever the conversation above
+# shows. Only one drawn faint right after the box's mark is the host's, never these words typed: a
+# reading holds QUEUE_HINTED in its place, a NUL, which no screen carries.
+QUEUE_HINTS = ("Press up to edit queued messages",
+               "Press up to edit queued messages, Enter to send them now")
+QUEUE_HINTED = "\x00"
+QUEUED = "(a message of his waits for the turn's end: its words are not on the screen)"
+STASHED = "(a draft put aside with Ctrl+S: its words are not on the screen)"
 # What the host draws below its box while a dictation (/voice) records or is transcribed: « REC »
 # in tap mode and « Transcribing… » once he stops, not faint; « listening… », « keep holding… »
 # and, in fullscreen, « processing… », faint, which VOICE_FAINT keeps in a capture read as text.
 VOICE_FAINT = re.compile("(?:^|\\s)(?:listening|keep holding|processing|Transcribing)\u2026")
-VOICE_SHOWN = re.compile("(?:^|\\s)\\S?\\s?REC(?:\\s|$)|" + VOICE_FAINT.pattern)
+# « REC » counts as the first word of its row or after its dot: a status bar may name one.
+VOICE_SHOWN = re.compile("(?:^\\s*(?:\\S\\s)?|\\s\u25cf\\s)REC(?:\\s|$)|" + VOICE_FAINT.pattern)
+# What tells of his text and is drawn faint, always or on a theme of ANSI colours: kept.
+# So is a busy host's mark there, with its no-break space: without it the line shows no box.
+FAINT_KEPT = (VOICE_FAINT, STASH_SHOWN, QUEUE_SHOWN,
+              re.compile("^(?:[\u2191\u2193] [0-9]+ more|[\u276f!]\u00a0)$"))
 # What a box read empty under a dictation holds, for the refusal that shows him his text.
 DICTATING = "(a dictation in progress: its words are not on the screen yet)"
 # The escape sequences a pane's capture carries: a style (SGR), any other CSI, an OSC (a link).
@@ -8081,25 +8104,45 @@ def inverse_after(params, inverse):
     return inverse
 
 
+def queue_hint(cells, run):
+    """QUEUE_HINTED when the faint `run` of `cells` is a placeholder of QUEUE_HINTS, whole or cut to
+    the window's width, with nothing between the box's mark and it but the cursor on its first
+    letter; else ""."""
+    before = [cell for cell in cells[:run[0]] if cell[0]]
+    row = "".join(cell[0] for cell in before).rpartition("\n")[2]
+    mark = PROMPT_FIRST.match(row)
+    ahead = row[mark.end():] if mark else ""
+    if not mark or ahead and not (before[-1][2] and ahead == before[-1][0]):
+        return ""
+    words = ahead + "".join(cells[j][0] for j in run).partition("\n")[0].rstrip()
+    cut = words[:-1] if len(words) > 1 and words[-1] == "\u2026" else None
+    return QUEUE_HINTED if any(words == hint or cut and hint.startswith(cut)
+                               for hint in QUEUE_HINTS) else ""
+
+
 def placeholder_cursor(cells):
     """`cells`, as `(text, faint, inverse)`, with what the host draws faint left out: its
     placeholder and its suggestions, and the inverse cell right before one, its cursor on the
-    placeholder's first letter (the rest of it faint). A faint run that says a dictation records
-    (VOICE_FAINT) is kept: it tells an empty box from one whose words are still heard."""
-    kept, run = set(), []
+    placeholder's first letter (the rest of it faint). A faint run that tells of text of his
+    (FAINT_KEPT) is kept: a dictation's words still heard, a draft put aside, a queued message.
+    The placeholder that says one waits leaves its sign (`queue_hint`)."""
+    kept, hints, run = set(), {}, []
     for i, cell in enumerate(cells + [("end", False, False)]):
         if cell[1]:
             run.append(i)
             continue
         if cell[0] and run:
-            if VOICE_FAINT.search("".join(cells[j][0] for j in run)):
+            said = "".join(cells[j][0] for j in run)
+            if any(kept_faint.search(said) for kept_faint in FAINT_KEPT):
                 kept.update(run)
+            else:
+                hints[run[0]] = queue_hint(cells, run)
             run = []
     out = []
     for i, (text, faint, inverse) in enumerate(cells):
         if faint:
             # A line's break stays: a capture resets faint only on the line after.
-            out.append(text if i in kept else "\n" * text.count("\n"))
+            out.append(text if i in kept else hints.get(i, "") + "\n" * text.count("\n"))
             continue
         if inverse and text and not text.endswith("\n"):
             after = next((cell for cell in cells[i + 1:] if cell[0]), None)
@@ -8142,27 +8185,63 @@ def plain_cells(line):
     return placeholder_cursor(cells).rstrip(" ")
 
 
+def queued_text(above):
+    """The messages he sent during a turn that has not taken them, as the lines `above` the box
+    draw them, marks kept, "" when none is seen. A message sent just before them, with nothing
+    drawn since, reads as one of them: only its colour tells it. A row « ⎿ » is a tool's result
+    once a message is read, unless the rows right above it lead to a mark: he pasted that one."""
+    at = next((i for i in range(len(above) - 1, -1, -1) if QUEUE_SHOWN.search(above[i])), 0)
+    queue, first, read, result = [], 0, False, False
+    for line in reversed(above[:at]):
+        if not line.strip():
+            if read and result:
+                break
+            continue
+        marked = re.match("[\u276f!\u203a] ", line)
+        if not (marked or line.startswith("  ")):
+            break
+        queue.insert(0, line.strip())
+        first = 0 if marked else first + 1
+        read = read or bool(marked)
+        result = not marked and (result or line.lstrip().startswith("\u23bf"))
+    else:
+        # Up to the screen's first row: his lines there go on from a mark scrolled out of it.
+        first = 0
+    return "\n".join(queue[first:])
+
+
 def typed_input(lines):
     """What the host's prompt box among `lines` (faint cells left out) holds: the text after
-    its mark and the lines down to the rule below, "" when the box is empty; None when no box
+    its mark and the lines down to the edge below, "" when the box is empty; None when no box
     is drawn (a dialog in its place, a host still drawing, a shell), never taken for empty.
+    An edge that hides lines of his (PROMPT_MORE) stands in the text for them.
     A dictation in progress holds text even where the box reads empty: the host draws the words
-    it still hears faint, as it draws its placeholder, and says it records below the box."""
+    it still hears faint, as it draws its placeholder, and says it records below the box.
+    So do a draft he put aside, and a message of his that waits for the turn's end; a succession's
+    guard (NOTICE_NAME) leaves the latter to the transcript, where his « vas-y » is one."""
     for start in range(len(lines) - 2, -1, -1):
         first = PROMPT_FIRST.match(lines[start + 1])
-        if not (first and PROMPT_RULE.match(lines[start])):
+        more = PROMPT_MORE.match(lines[start])
+        if not (first and PROMPT_TOP.search(lines[start]) or more and "\u2191" in more.group(1)):
             continue
-        body = [lines[start + 1][first.end():]]
+        body = [more.group(1)] if more else []
+        body.append(lines[start + 1][first.end() if first else 0:])
         below = len(lines)
         for at in range(start + 2, len(lines)):
-            if PROMPT_RULE.match(lines[at]):
+            more = PROMPT_MORE.match(lines[at])
+            if more or PROMPT_RULE.match(lines[at]):
+                body += [more.group(1)] if more else []
                 below = at + 1
                 break
             body.append(lines[at])
         text = "\n".join(line.replace("\u00a0", " ").strip() for line in body).strip()
+        waits = QUEUE_HINTED in text
+        text = text.replace(QUEUE_HINTED, "").strip()
         if not text and any(VOICE_SHOWN.search(line) for line in lines[below:]):
-            return DICTATING
-        return text
+            text = DICTATING
+        aside = STASHED if start and STASH_SHOWN.search(lines[start - 1]) else ""
+        queued = "" if NOTICE_NAME else queued_text(lines[:start]) or (QUEUED if waits else "")
+        return "\n".join(part for part in (queued, aside, text) if part)
     return None
 
 

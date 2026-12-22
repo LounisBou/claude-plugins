@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
+import { driftLines, parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
 
 const WEEK = '2026-11-08'
 const NOW = Date.parse('2026-11-14T12:00:00Z')
@@ -76,6 +76,35 @@ test('an empty store prints every figure it cannot compute as n/a with its reaso
     assert.equal(out.filter(l => l.startsWith('20')).length, 7)
     assert.equal(find(out, '  cost '), '  cost    n/a — none known in the week')
     assert.equal(find(out, '  tokens '), '  tokens  n/a — none known in the week')
+  })
+})
+
+test('the drift lines: who opened the week\'s turns, and the rows open now against those the week opened and closed', () => {
+  const at = (day: string) => Date.parse(`${day}T10:00:00Z`)
+  const inWeek = (day: string) => day >= '2026-11-08' && day <= '2026-11-14'
+  const rows = [
+    { row: { class: 'defect' }, opened: at('2026-11-09'), closed: undefined },
+    { row: { class: 'defect' }, opened: at('2026-11-10'), closed: at('2026-11-12') },
+    { row: { class: 'feature' }, opened: at('2026-11-11'), closed: undefined },
+    { row: {}, opened: at('2026-10-01'), closed: at('2026-11-13') },
+    { row: { class: 'docs' }, opened: at('2026-10-02'), closed: undefined },
+  ]
+  assert.deepEqual(driftLines(new Map([['operator', 12], ['plugin:orchestrator', 30], ['peer', 3], ['plugin:github', 5]]), rows, inWeek), [
+    'drift',
+    '  turns by who opened them: 12 by him, 35 by a plugin\'s module, of 50 (plugin:orchestrator 30, operator 12, plugin:github 5, peer 3)',
+    '  dispatch rows: 3 open now; the week opened 3 (defect 2, feature 1) and closed 2',
+  ])
+  assert.deepEqual(driftLines(new Map(), [], inWeek).slice(1), [
+    '  turns by who opened them: n/a — no turn_end of the week says who opened it',
+    '  dispatch rows: 0 open now; the week opened 0 and closed 0',
+  ])
+})
+
+test('an empty store prints its two drift lines, none judged', () => {
+  scratch({}, config => {
+    const out = lines(config)
+    assert.equal(find(out, '  turns by who opened them: '), '  turns by who opened them: n/a — no turn_end of the week says who opened it')
+    assert.equal(find(out, '  dispatch rows: '), '  dispatch rows: 0 open now; the week opened 0 and closed 0')
   })
 })
 

@@ -261,6 +261,7 @@ tests/tmux-e2e.sh                    agents as windows of a home session, driven
 tests/succession-e2e.sh              a message of the operator during a handover, on live hosts: the predecessor kept until it is answered or taken up
 tests/question-relay-proof.sh        a home succession watched on a live machine, with a dry run over fixtures
 tests/fixtures/tap-settings.json     a settings.json wired the way the tap installer wired it, for the unwrap
+tests/fixtures/prompt-boxes.json     prompt boxes captured from a real host, for the guard of what he typed and has not sent
 tests/fixtures/transcript-renamed.jsonl  a transcript whose last custom-title entry is a rename
 tests/fixtures/rhythm-repo.sh        builds the dated repository rhythm.sh is tested on
 tests/fixtures/spawn-dry-run.sh      prints the dry run of every spawn form, for the suite to hold to the recorded one
