@@ -218,6 +218,10 @@ def args_of(command, options=None, **given):
         values[name] = ""
     values.update(options or {})
     values.update(given)
+    # `ps` takes a tty's bare name (ttys005, pts/3), the app and tmux only its device path.
+    for name in ("tty", "old_tty", "left_of", "right_of"):
+        if re.fullmatch(r"tty\w+|pts/\d+", values.get(name) or ""):
+            values[name] = "/dev/" + values[name]
     return argparse.Namespace(**values)
 
 

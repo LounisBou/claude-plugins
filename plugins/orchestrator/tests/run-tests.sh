@@ -8677,7 +8677,7 @@ check "and one whose window 0 shows the placeholder alone ends its server as bef
 # refuses it, nothing closed; the placeholder alone closes it. Where the API cannot serve (the
 # module missing, the app not answering), the prompt cannot be read: the close refuses, the
 # reason and the way out on its line, and no rung below closes the tab over his text.
-iterm_close() { MODE="$1" ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
+iterm_close() { MODE="$1" TTY="${2:-/dev/ttys906}" ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
 import asyncio, os
 mode = os.environ['MODE']
 closed = []
@@ -8694,7 +8694,7 @@ R = Line([('─', False)] * 40)
 box = Line([('❯', False), ('\u00a0', False)] + ([(c, False) for c in 'ma réponse'] if mode == 'typed' else [(c, True) for c in 'Try this']))
 class Sess:
     async def async_get_screen_contents(self): return Contents([R, box, R])
-async def find_tab(app, tty): return None, None, Sess()
+async def find_tab(app, tty): return None, None, Sess() if tty == '/dev/ttys906' else None
 class Api:
     @staticmethod
     async def async_get_app(connection): return None
@@ -8716,7 +8716,7 @@ ia.name_lingering = lambda pids: None
 ia.terminal_for = lambda tty: ia.ITERM
 ia.close_tab = lambda tty, expect: closed.append(tty)
 try:
-    ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys906', '--expect-title', 'Agent: x', '--keep-checkout']))
+    ia.cmd_close(ia.args_from_line('close', ['--tty', os.environ['TTY'], '--expect-title', 'Agent: x', '--keep-checkout']))
 except SystemExit as e:
     print('exit=%s' % e.code)
 print('closed=' + ','.join(closed))" 2>&1; }
@@ -8725,6 +8725,11 @@ check "close of an iTerm2 tab whose prompt holds his text: refused, nothing clos
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys906 still holds text .*His text: «ma réponse»$')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"
 res=$(iterm_close empty)
 check "and one whose prompt shows the faint placeholder alone is closed as before" "closed 1 session on /dev/ttys906|closed=/dev/ttys906" \
+  "$(printf '%s\n' "$res" | grep '^closed 1')|$(printf '%s\n' "$res" | grep '^closed=')"
+# `ps` takes a tty's bare name, the app only its device path: the guard found the host and read
+# no tab, so an empty box was refused as « no prompt box » (2026-12-22).
+res=$(iterm_close empty ttys906)
+check "a tty given without /dev/ reads that tab's prompt box and closes it" "closed 1 session on /dev/ttys906|closed=/dev/ttys906" \
   "$(printf '%s\n' "$res" | grep '^closed 1')|$(printf '%s\n' "$res" | grep '^closed=')"
 res=$(iterm_close noapi)
 check "where the app's API cannot serve, the close refuses with its reason and the way out, and no rung closes the tab" "1|exit=3|closed=" \
