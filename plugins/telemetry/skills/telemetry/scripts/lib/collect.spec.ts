@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
-  agentClosed, agentSpawned, askOf, bashOf, checkOf, Collector, CUTS, cutFields, cutText, deciderOf, FLUSH_AT, firstTurn, LINE_MAX, MESSAGE_MAX, MESSAGE_RAW_MAX, mcpOf, openerOf, orchestrationOf, originOf, permissionAsk, projectOf, renamedTo, repositoryOf, roleOf,
+  agentClosed, agentSpawned, askOf, bashOf, checkOf, Collector, CUTS, cutFields, cutText, deciderOf, FLUSH_AT, firstTurn, LINE_MAX, MESSAGE_MAX, MESSAGE_RAW_MAX, mcpOf, orchestrationOf, originOf, permissionAsk, projectOf, renamedTo, repositoryOf, roleOf,
   sessionEnd, sessionStart, sessionTitleOf, titleFromTranscriptHead, toolEvents, transcriptToolEvents, turnEnd, usageFacts,
 } from '../../../../hooks/collect.ts'
 import { redactValue } from './redact.ts'
@@ -63,17 +63,6 @@ test('turn_end: duration, tokens, context and cost; never the answer', () => {
   const child = turnEnd(AT, S, F('turn.complete.child'), usageFacts(F('usage')))
   assert.equal(child['agent'], 'a1b2c3')
   assert.equal(child['context_tokens'], undefined)
-})
-
-test('turn_end says who opened the turn of the session\'s own loop: him, a plugin\'s module, or the host\'s kind', () => {
-  assert.deepEqual([openerOf({ kind: 'composer' }), openerOf({ kind: 'bridge' }), openerOf({ kind: 'plugin', name: 'orchestrator' }), openerOf({ kind: 'plugin' }), openerOf({ kind: 'peer' }), openerOf(undefined), openerOf({})],
-    ['operator', 'operator', 'plugin:orchestrator', 'plugin:unknown', 'peer', undefined, undefined])
-  assert.equal(turnEnd(AT, S, F('turn.complete'), usageFacts(F('usage')), undefined, 'plugin:orchestrator')['opened_by'], 'plugin:orchestrator')
-  assert.equal(turnEnd(AT, S, F('turn.complete.child'), usageFacts(F('usage')), undefined, 'operator')['opened_by'], undefined)
-  const collector = new Collector()
-  collector.opened({ kind: 'plugin', name: 'orchestrator' })
-  collector.opened({ kind: 'composer' })
-  assert.deepEqual([collector.takeOpener(), collector.takeOpener()], ['plugin:orchestrator', undefined])
 })
 
 test('Collector.turnCost: the difference with the previous turn, the first turn whole, a lower figure costs nothing and keeps the baseline, no figure no change', () => {

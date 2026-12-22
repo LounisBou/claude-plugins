@@ -156,12 +156,6 @@ export function mount(on: On, collector: Collector): void {
     return result
   })
 
-  // Who opens each turn of the session's own loop: him, a plugin's module or a peer (the weekly report counts them).
-  on('prompt.submit', async (_$, e, next) => {
-    if (e['agentId'] === undefined) collector.opened(e['origin'])
-    return next(e)
-  })
-
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     await quietly($, 'turn.complete tool calls', async () => {
@@ -175,7 +169,7 @@ export function mount(on: On, collector: Collector): void {
       const session = await $.session.id()
       if (e['agentId'] === undefined) await readTitle($, collector)
       const usage = usageFacts(await $.session.usage())
-      const events = [turnEnd(at, session, e, usage, collector.turnCost(usage.costUsd), e['agentId'] === undefined ? collector.takeOpener() : undefined)]
+      const events = [turnEnd(at, session, e, usage, collector.turnCost(usage.costUsd))]
       const child = typeof e['agentId'] === 'string' ? e['agentId'] : undefined
       if (child !== undefined) events.push(agentClosed(at, session, child, collector.closing(child), e))
       if (child === undefined) collector.turns++

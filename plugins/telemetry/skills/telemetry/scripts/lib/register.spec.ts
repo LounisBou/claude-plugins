@@ -76,7 +76,7 @@ const written = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 
 test('register mounts the observers and the export command', () => {
   const names: string[] = []
   register((event: string, ...rest: unknown[]) => names.push(rest.length === 2 ? `${event}:${(rest[0] as Record<string, string>)['command']}` : event))
-  assert.deepEqual(names, ['session.start', 'turn.start', 'prompt.submit', 'turn.complete', 'tool.check', 'classic.PermissionRequest', 'tool.call', 'agent.spawn', 'session.end', 'command.run:telemetry:export'])
+  assert.deepEqual(names, ['session.start', 'turn.start', 'turn.complete', 'tool.check', 'classic.PermissionRequest', 'tool.call', 'agent.spawn', 'session.end', 'command.run:telemetry:export'])
   assert.deepEqual(scriptArgv('/r', 'append', '/c'), ['node', '--experimental-strip-types', '--no-warnings', '/r/skills/telemetry/scripts/telemetry.ts', 'append', '--config', '/c'])
 })
 
@@ -102,19 +102,6 @@ test('a session: every result passes through, the events are written at the main
   assert.equal(runs.length, 2)
   const last = JSON.parse(runs[1]?.stdin ?? '{}') as Record<string, unknown>
   assert.deepEqual([last['event'], last['turns']], ['session_end', 1])
-})
-
-test('a turn\'s event says who opened it: the first prompt the turn took, and the next turn starts unnamed', async () => {
-  const { $, runs } = host({})
-  const { hook } = hooks()
-  await hook('session.start')($, F('session.start'), through({}))
-  await hook('prompt.submit')($, { origin: { kind: 'plugin', name: 'orchestrator' }, text: 'a delivery' }, through({}))
-  await hook('prompt.submit')($, { origin: { kind: 'composer' }, text: 'typed meanwhile' }, through({}))
-  await hook('prompt.submit')($, { agentId: 'a1b2c3', origin: { kind: 'composer' }, text: 'to a subagent' }, through({}))
-  await hook('turn.complete')($, F('turn.complete'), through({ text: '' }))
-  await hook('turn.complete')($, F('turn.complete'), through({ text: '' }))
-  const ends = runs.flatMap(r => (r.stdin ?? '').trim().split('\n')).filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>).filter(e => e['event'] === 'turn_end')
-  assert.deepEqual(ends.map(e => e['opened_by']), ['plugin:orchestrator', undefined])
 })
 
 test('a spawned session: every event carries the orchestrator it reports to and the tier it was launched on', async () => {

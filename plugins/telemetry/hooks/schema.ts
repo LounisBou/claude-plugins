@@ -83,7 +83,6 @@ export const EVENT_SCHEMA = {
       field('window', 'number', 'The context window (the session\'s own loop only).', TOKENS),
       field('cost_usd', 'number', 'The session\'s cumulative cost, up to this turn: never sum it across events.', 'usd'),
       field('turn_cost_usd', 'number', 'This turn\'s own cost: `cost_usd` less the previous turn\'s (the first turn: its whole value). Sum this one across events.', 'usd'),
-      field('opened_by', 'string', 'Who opened the turn (the session\'s own loop only): `operator` for a prompt he typed, `plugin:<name>` for one a plugin\'s module submitted, else the host\'s kind of the prompt\'s origin.'),
     ],
   },
   api_call: {

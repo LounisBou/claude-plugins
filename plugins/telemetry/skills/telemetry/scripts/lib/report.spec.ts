@@ -89,9 +89,9 @@ test('the drift lines: who opened the week\'s turns, and the rows open now again
     { row: {}, opened: at('2026-10-01'), closed: at('2026-11-13') },
     { row: { class: 'docs' }, opened: at('2026-10-02'), closed: undefined },
   ]
-  assert.deepEqual(driftLines(new Map([['operator', 12], ['plugin:orchestrator', 30], ['peer', 3], ['plugin:github', 5]]), rows, inWeek), [
+  assert.deepEqual(driftLines(new Map([['operator', 12], ['module', 35], ['session', 3]]), rows, inWeek), [
     'drift',
-    '  turns by who opened them: 12 by him, 35 by a plugin\'s module, of 50 (plugin:orchestrator 30, operator 12, plugin:github 5, peer 3)',
+    '  turns by who opened them: 12 by him, 35 by a plugin\'s module, of 50 (module 35, operator 12, session 3)',
     '  dispatch rows: 3 open now; the week opened 3 (defect 2, feature 1) and closed 2',
   ])
   assert.deepEqual(driftLines(new Map(), [], inWeek).slice(1), [

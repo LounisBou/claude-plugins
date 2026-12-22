@@ -208,7 +208,7 @@ export function usageFacts(usage: unknown): UsageFacts {
  * this turn's cumulative figure and the previous one (`Collector.turnCost`); `cost_usd` stays the
  * session's cumulative figure.
  */
-export function turnEnd(at: number, session: string, input: unknown, usage: UsageFacts, turnCostUsd?: number, openedBy?: string): Event {
+export function turnEnd(at: number, session: string, input: unknown, usage: UsageFacts, turnCostUsd?: number): Event {
   const e = record(input)
   const u = record(e['usage'])
   const refusal = record(e['refusal'])
@@ -225,20 +225,7 @@ export function turnEnd(at: number, session: string, input: unknown, usage: Usag
     window: e['agentId'] === undefined ? usage.window : undefined,
     cost_usd: usage.costUsd,
     turn_cost_usd: turnCostUsd,
-    opened_by: e['agentId'] === undefined ? openedBy : undefined,
   })
-}
-
-/**
- * Who a prompt comes from, as the host's origin names it: `operator` for what he typed (at the terminal or
- * through the bridge), `plugin:<name>` for a prompt a plugin's module submitted, else the host's own kind.
- */
-export function openerOf(origin: unknown): string | undefined {
-  const o = record(origin)
-  const kind = text(o['kind'])
-  if (kind === undefined) return undefined
-  if (kind === 'composer' || kind === 'bridge') return 'operator'
-  return kind === 'plugin' ? `plugin:${text(o['name']) ?? 'unknown'}` : kind
 }
 
 export function sessionEnd(at: number, session: string, input: unknown, facts: UsageFacts & { turns?: number }): Event {
@@ -782,19 +769,6 @@ export class Collector {
   private actor: { title: string; role: string } | undefined
   private headRead = false
   private origin: Origin = {}
-  private opener: string | undefined
-
-  /** A prompt the session's own loop takes: the first since its last turn ended names who opened the turn. */
-  opened(origin: unknown): void {
-    this.opener ??= openerOf(origin)
-  }
-
-  /** Who opened the turn that just ended, forgotten for the next one. */
-  takeOpener(): string | undefined {
-    const by = this.opener
-    this.opener = undefined
-    return by
-  }
 
   /**
    * The cost of the turn that just ended, from the session's cumulative `costUsd`: the difference

@@ -404,13 +404,14 @@ function dispatchRows(module: string, skipped: { n: number }): DispatchRow[] {
 }
 
 /**
- * Two figures of drift, said and never judged: who opens the turns (him, or a plugin's module), and how many rows
+ * Two figures of drift, said and never judged: who opens the turns (him, or a plugin's module: `opened_by`, read from the
+ * transcript, opening.ts), and how many rows
  * stand open against how many the week opened and closed.
  */
 export function driftLines(openers: ReadonlyMap<string, number>, rows: readonly { row: Record<string, unknown>; opened: number; closed: number | undefined }[], inWindow: (day: string) => boolean): string[] {
   const all = [...openers.values()].reduce((n, count) => n + count, 0)
   const his = openers.get('operator') ?? 0
-  const byPlugins = [...openers].filter(([by]) => by.startsWith('plugin:')).reduce((n, [, count]) => n + count, 0)
+  const byPlugins = openers.get('module') ?? 0
   const each = [...openers].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([by, count]) => `${by} ${count}`).join(', ')
   const opened = rows.filter(r => inWindow(parisDay(r.opened)))
   const classes = new Map<string, number>()
