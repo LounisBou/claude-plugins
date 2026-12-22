@@ -4072,9 +4072,9 @@ check "a wake trusts the checkout in its sleeper's own record, not its caller's"
 rm -f "$CRDSTATE/sleeping.json"
 check "a spawn exports its caller's plan, in a tab or a home window alike" "1|1" \
   "$(crdl --title 'Agent: plan' | grep -cF "export CLAUDE_CONFIG_DIR=$CRDCFG &&")|$(crdl --wake --title 'Orch: alpha' --model m --effort high | grep -cF "export CLAUDE_CONFIG_DIR=$CRDCFG &&")"
-# A new orchestrator opened on the operator's order: by a coordinator or an orchestrator only,
-# read by the caller's name, right of it, in no chain, under remote control, on the deep tier
-# unless told. An agent, an auditor or a session with no name never opens one.
+# A new orchestrator opened on the operator's order: by a coordinator, an orchestrator or a
+# session of no role, read by the caller's name, right of it, in no chain, under remote control,
+# on the deep tier unless told. An agent or an auditor never opens one.
 OPSTATE="$WORK/opstate"; mkdir -p "$OPSTATE/chains"; OPPS="$WORK/ps-open.txt"
 opn() { local caller="$1"; shift
   if [ "$caller" = - ]; then printf '/dev/ttys900 /opt/x/claude\n' > "$OPPS"
@@ -4092,8 +4092,8 @@ check "an orchestrator launched under the former « Orch : gateway » opens one 
   "$(opn 'Orch : gateway' --open --title 'Orch: x' | grep -c '^open=yes$')"
 check "an orchestrator opens one too, and a model it names wins over the tier" "1|1" \
   "$(opn 'Orch: gateway' --open --title 'Orch: x' | grep -c '^open=yes$')|$(opn 'Orch: gateway' --open --title 'Orch: x' --model a-model --effort high | sed -n 's/^launch=//p' | grep -c -- '--model a-model')"
-check "an agent, an auditor or a session with no name never opens one" "1|1|1|1" \
-  "$(opn 'Agent: x' --open --title 'Orch: x' >/dev/null 2>&1; echo $?)|$(opn 'Agent: x' --open --title 'Orch: x' | grep -c 'a worker never opens an orchestrator')|$(opn 'Audit: x' --open --title 'Orch: x' | grep -c 'a worker never opens an orchestrator')|$(opn - --open --title 'Orch: x' | grep -c "this session reads 'no name'")"
+check "an agent or an auditor never opens one; a session of no role, named or not, does" "1|1|1|1|1|1" \
+  "$(opn 'Agent: x' --open --title 'Orch: x' >/dev/null 2>&1; echo $?)|$(opn 'Agent: x' --open --title 'Orch: x' | grep -c 'a worker never opens an orchestrator')|$(opn 'Audit: x' --open --title 'Orch: x' | grep -c 'a worker never opens an orchestrator')|$(opn - --open --title 'Orch: x' | grep -c '^open=yes$')|$(opn 'Fix: plugins' --open --title 'Orch: x' | grep -c '^open=yes$')|$(ORCHESTRATOR_AUDITOR=1 opn - --open --title 'Orch: x' | grep -c "this session reads 'no name'")"
 # A new orchestrator is born on the plan asked with --plan: 1, 2, or auto by the quota files of
 # the state directory; the caller's own plan when auto has no fresh reading of both. An agent and
 # an orchestrator's successor take no --plan; an auditor, its successor and the coordinator's do.
@@ -10484,10 +10484,12 @@ printf '/dev/ttys900 claude --name geonative-fix\n' > "$WORK/ps-renamedcoord.txt
 renamed() { ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$1" ORCHESTRATOR_SELF_TTY=/dev/ttys900 \
   ORCHESTRATOR_SELF_ID=S-ME CLAUDE_CONFIG_DIR="$WORK/orchcfg" CLAUDE_CODE_SESSION_ID=s-orch \
   ORCHESTRATOR_PS_TABLE="$WORK/ps-renamedcoord.txt" bash "$AGENT" spawn --dir "$WORK" --prompt p $(needs_tier "${@:2}") "${@:2}" 2>&1; }
-check "a coordinator renamed away from Coord is no auditor to the guard: its record names it, a stranger of that name is still refused" "0|1" \
+check "a coordinator renamed away from Coord is no auditor to the guard: its record names it, and a session of that name with no record has no role" "0|0" \
   "$(renamed "$RENSTATE" --title 'Orch: x' --successor >/dev/null 2>&1; echo $?)|$(renamed "$WORK/orchstate" --title 'Orch: x' --successor | grep -c "this session is")"
+check "a session of no role wakes an orchestrator and launches a session of any name" "1|1|1" \
+  "$(renamed "$WORK/orchstate" --title 'Orch: x' --wake --model a-model --effort high | grep -c '^wake=yes$')|$(renamed "$WORK/orchstate" --title 'Work: y' --model a-model --effort high | grep -c '^name=Work: y$')|$(renamed "$WORK/orchstate" --title 'Fix: z' --title-free --model a-model --effort high | grep -c '^name=Fix: z$')"
 check "the refusal names what the caller is not, whatever its name, and the tail naming the flags stays" "1|1|0" \
-  "$(renamed "$WORK/orchstate" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's ('geonative-fix')")|$(renamed "$WORK/orchstate" --title 'Orch: x' --wake --model a-model --effort high | grep -c "opens no orchestrator tab with --wake or an Orch title, and --open is a coordinator's or an orchestrator's; its only successor is its own audit session, --successor without --title")|$(renamed "$WORK/orchstate" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an auditor's")"
+  "$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "this session is not an orchestrator's or a coordinator's ('Audit neutre : f')")|$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "opens no orchestrator tab with --wake or an Orch title, and --open is a coordinator's or an orchestrator's; its only successor is its own audit session, --successor without --title")|$(orchp "$NEUTRALPS" --title 'Orch: x' --wake --model a-model --effort high | grep -c "an auditor's")"
 check "an auditor named otherwise opens no orchestrator tab as a successor either" "1" \
   "$(orchp "$NEUTRALPS" --title 'Orch: x' --successor | grep -c "Audit neutre : f")"
 check "an auditor's --open is refused, as an agent's is" "1|1" \
