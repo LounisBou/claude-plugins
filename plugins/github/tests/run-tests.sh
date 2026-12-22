@@ -2434,6 +2434,20 @@ for line in open(sys.argv[1] + '/sent.jsonl'):
 " "$F7" 2>/dev/null
 }
 
+# The repository that builds the method is outside it: a command puts no label there after its own work, and the
+# module's list (hooks/ready.ts) is the engine's.
+new7 outside
+check "outside the method a command labels nothing after its own work" "None|0" \
+  "$(env GH_FIXTURES="$F7" GH_TOKEN=x python3 -c "
+import sys
+sys.path.insert(0, sys.argv[1])
+from ghlib import meta
+print(meta.follow_readiness('LounisBou', 'claude-plugins', 7, 'not-ready'))
+" "$GHDIR")|$([ -f "$F7/sent.jsonl" ] && wc -l < "$F7/sent.jsonl" | tr -d ' ' || echo 0)"
+check "the module and the engine hold the same list of repositories outside the method" \
+  "$(python3 -c "import sys; sys.path.insert(0, sys.argv[1]); from ghlib import meta; print(' '.join(sorted(meta.OUTSIDE_METHOD)))" "$GHDIR")" \
+  "$(grep -E '^export const OUTSIDE_METHOD' "$ROOT/hooks/ready.ts" | grep -oE "'[^']+'" | tr -d "'" | sort | tr '\n' ' ' | sed 's/ $//')"
+
 echo "== The forge's protection =="
 
 protect_fix() {

@@ -346,6 +346,10 @@ shell names its repository, else it is refused with `github: <command> refused: 
 the repository with -R owner/name.`; a GraphQL merge or undraft names none and is
 always refused, with the tool call to run instead.
 
+**Outside the method.** On `LounisBou/claude-plugins`, the repository that builds the method, the ready
+guard refuses no act and no `Ready` or `Not Ready` label is written (`OUTSIDE_METHOD`, `hooks/ready.ts` and
+`engine/ghlib/meta.py`): its sessions verify what they judge useful and merge.
+
 **Auto-merge split.** In the shell, a merge runs only in a
 repository listed in `auto-merge.json`, and the ready guard applies on top.
 Elsewhere it is refused, so the operator is asked in the
