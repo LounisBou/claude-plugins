@@ -90,13 +90,13 @@ export function heldReport(answer: string): string {
   return [cut, ...lost, ...(status ? [status] : [])].join('\n')
 }
 
-// A delivery whose text names its report file, as its orchestrator is told it: its verdict line, or the path alone, and
-// each list to dispatch, never a copy of the report. Null when it names no file: its text is then all there is to read.
+// A delivery whose text names its report file, as its orchestrator is told it: each of its verdict lines (one per
+// pull request), or the path alone, and each list to dispatch, never a copy of the report. Null when it names no file: its text is then all there is to read.
 export function deliveryBrief(report: string): string | null {
   const path = reportPathOf(report)
   if (path === null) return null
-  const verdict = report.split('\n').reverse().find(line => verdictOf(line) !== null)?.trim() ?? ''
-  const said = verdict.length > VERDICT_LIMIT ? cutAt(verdict, VERDICT_LIMIT, path) : verdict
+  const verdicts = new Set(report.split('\n').filter(line => verdictOf(line) !== null).map(line => line.trim()))
+  const said = [...verdicts].map(line => (line.length > VERDICT_LIMIT ? cutAt(line, VERDICT_LIMIT, reportPathOf(line) ?? path) : line)).join('\n')
   const lists = (report.match(TO_DISPATCH) ?? []).filter(list => !said.includes(list))
   return [...(said ? [said] : []), ...(said.includes(path) ? [] : [`report: ${path}`]), ...lists].join('\n')
 }

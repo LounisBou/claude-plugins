@@ -6,7 +6,7 @@
 // agent, and a send that fails logged without holding the turn.
 import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
-import { parseStatus, relayText, gateText, noStatusText, NO_STATUS_KEY, hostStopOf, stopInTail, stopText, chainOwnerTty, RELAY_CAP, heldReport, readDeliveryFacts, keptCi, factsLine, deliveredHead, falseClaims, type DeliveryFacts, type FactsRun, type KeptGate } from '../relay.ts'
+import { parseStatus, relayText, gateText, noStatusText, NO_STATUS_KEY, hostStopOf, stopInTail, stopText, chainOwnerTty, RELAY_CAP, heldReport, deliveryBrief, readDeliveryFacts, keptCi, factsLine, deliveredHead, falseClaims, type DeliveryFacts, type FactsRun, type KeptGate } from '../relay.ts'
 import { VERDICT_LIMIT } from '../../core/verdict.ts'
 import { register } from '../register.ts'
 import { register as registerWaitDeadline } from '../wait-deadline.ts'
@@ -1758,46 +1758,144 @@ test('a delivery that names its report is told on its verdict line, with no copy
     + `facts (read by the module): tree clean, 0 unpushed, head abcdef0 = #12's head, CI green at abcdef0\n${VERDICT}\nto dispatch: a.ts:3`])
 })
 
-test('a delivery said again on the word of another agent is told once; any other done at its head is told, in its words', async () => {
+test('a delivery over two pull requests is told on both verdict lines, a long one cut and said, a bare path on its own line', async () => {
+  const other = 'owner/lib#7 1234567 — lib part — blocking: a.ts:3 — report: /lib.md'
+  expect(deliveryBrief(`${other}\n${VERDICT}\n${VERDICT}\nstatus: done — both pushed`)).toBe(`${other}\n${VERDICT}`)
+  const long = `owner/lib#7 1234567 — ${'l'.repeat(VERDICT_LIMIT)} — blocking: none — report: /lib.md`
+  expect(deliveryBrief(`${long}\n${VERDICT}`)).toBe(`${long.slice(0, VERDICT_LIMIT)} … (cut: full report at /lib.md)\n${VERDICT}`)
+  expect(deliveryBrief('All done, report: /r.md\nstatus: done — pushed')).toBe('report: /r.md')
+  expect(deliveryBrief('owner/app#12 abcdef0 — tests only — blocking: none\nreport: /r.md')).toBe('owner/app#12 abcdef0 — tests only — blocking: none\nreport: /r.md')
+})
+
+// A worker's turns, each opened by the given words and ended on `said`: how many ends are told by then.
+function turnsOf(fx: ReturnType<typeof fake>) {
   const chains = mounted()
-  const fx = fake({ repo: REPO_AT })
-  const call = (tool: string) => drive(chains.filter(hook => JSON.stringify(hook.matcher ?? {}) === '{}'), 'tool.call', fx.dollar, { tool })
   let turn = 0
-  // A turn the given word opens, ending on a done at the same head, and how many are told by then.
-  const done = async (said: string, open: () => Promise<unknown>, tool?: string) => {
-    await open()
-    await drive(chains, 'turn.start', fx.dollar, {})
-    if (tool) await call(tool)
-    turn += 1
-    await drive(chains, 'turn.complete', fx.dollar, turnEnd(said, `t${turn}`))
-    return fx.sent.length
+  const prompted = (origin: { kind: string }, more: object = {}) => drive(chains, 'prompt.submit', fx.dollar, { origin, text: 'a word', ...more })
+  return {
+    prompted,
+    // A peer's message is received, then taken as the prompt of a turn.
+    from: async (name: string) => {
+      await drive(chains, 'session.receive', fx.dollar, peer(name, 'a word'))
+      await prompted({ kind: 'peer' })
+    },
+    ends: async (said: string, tool?: string) => {
+      await drive(chains, 'turn.start', fx.dollar, {})
+      if (tool) await drive(chains.filter(hook => JSON.stringify(hook.matcher ?? {}) === '{}'), 'tool.call', fx.dollar, { tool })
+      turn += 1
+      await drive(chains, 'turn.complete', fx.dollar, turnEnd(said, `t${turn}`))
+      return fx.sent.length
+    },
   }
-  const from = (name: string) => () => drive(chains, 'session.receive', fx.dollar, peer(name, 'a word'))
-  const typed = () => drive(chains, 'prompt.submit', fx.dollar, { origin: { kind: 'composer' }, text: 'a word' })
-  expect(await done(doneWith('Delivered.', 'pushed'), typed)).toBe(1)
-  expect(await done(doneWith('Nothing to send again.', 'pushed, not armed'), from('Audit: belt'))).toBe(1)
-  expect(await done(doneWith('The auditor agreed.', 'agreed'), from('Audit: belt'), 'SendMessage')).toBe(1)
+}
+const AUDIT = 'Audit: belt'
+const waitOf = (fx: ReturnType<typeof fake>) => JSON.parse(fx.files.get(WAIT)!) as Record<string, unknown>
+
+test('a delivery said again on the word of another agent is told once, and still closes its session', async () => {
+  const fx = fake({ repo: REPO_AT })
+  const { prompted, from, ends } = turnsOf(fx)
+  await prompted({ kind: 'composer' })
+  expect(await ends(doneWith('Delivered.', 'pushed'), 'Edit')).toBe(1)
+  await from(AUDIT)
+  expect(await ends(doneWith('Nothing to send again.', 'pushed, not armed'))).toBe(1)
   expect(fx.logged.some(line => line.includes('its delivery at abcdef0 was told already'))).toBe(true)
-  // Untold, it still closes the session on its delivery (resting.ts reads both).
-  const kept = JSON.parse(fx.files.get(WAIT)!) as Record<string, unknown>
-  expect([kept['waiting'], kept['delivered_head'], typeof kept['relayed_at']]).toEqual(['delivered', SHA, 'string'])
-  // Work done on that word, a blocker named, his orchestrator's word, the operator's: each is news.
-  expect(await done(doneWith('Captures taken again.', 'captures'), from('Audit: belt'), 'Edit')).toBe(2)
-  expect(await done(doneWith('It refuses.', 'refused').replace('blocking: none', 'blocking: a.ts:3'), from('Audit: belt'))).toBe(3)
-  expect(await done(doneWith('Because the seed is shared.', 'answered'), from(ORCH))).toBe(4)
+  // The host's receipt of a message sent is nobody's word.
+  await from(AUDIT)
+  await prompted({ kind: 'unclassified' }, { isMeta: true })
+  expect(await ends(doneWith('The auditor agreed.', 'agreed'), 'SendMessage')).toBe(1)
+  // Untold, in other words or the very same, it still closes the session on its delivery (resting.ts reads both).
+  await from(AUDIT)
+  expect(await ends(doneWith('Delivered.', 'pushed'))).toBe(1)
+  expect([waitOf(fx)['waiting'], waitOf(fx)['delivered_head'], typeof waitOf(fx)['relayed_at']]).toEqual(['delivered', SHA, 'string'])
+  // An answered delivery said again asks no second answer.
+  await from(ORCH)
+  expect(await ends(doneWith('Noted.', 'read'))).toBe(2)
+  expect(unanswered(fx)).toBeNull()
+  await from(AUDIT)
+  expect(await ends(doneWith('The auditor agreed again.', 'agreed again'))).toBe(2)
+  expect(unanswered(fx)).toBeNull()
+})
+
+test('any other done at a head told already is told, in its words', async () => {
+  const fx = fake({ repo: REPO_AT })
+  const { prompted, from, ends } = turnsOf(fx)
+  await prompted({ kind: 'composer' })
+  expect(await ends(doneWith('Delivered.', 'pushed'))).toBe(1)
+  await from(AUDIT)
+  expect(await ends(doneWith('Captures taken again.', 'captures'), 'Edit')).toBe(2)
+  await from(AUDIT)
+  expect(await ends(doneWith('It refuses.', 'refused').replace('blocking: none', 'blocking: a.ts:3'))).toBe(3)
+  await from(ORCH)
+  expect(await ends(doneWith('Because the seed is shared.', 'answered'))).toBe(4)
   expect(fx.sent[3]!.text).toContain('Because the seed is shared.')
-  expect(await done(doneWith('As you asked.', 'answered him'), typed)).toBe(5)
-  // Another agent's word beside the orchestrator's, or the operator's: the turn may answer either.
-  await from(ORCH)()
-  expect(await done(doneWith('Noted.', 'read by him'), from('Audit: belt'))).toBe(6)
-  await typed()
-  expect(await done(doneWith('Noted.', 'read by the operator'), from('Audit: belt'))).toBe(7)
+  // Another agent's word beside the orchestrator's, the operator's or an unnamed one: the turn may answer either.
+  for (const [at, open] of [() => from(ORCH), () => prompted({ kind: 'composer' }), () => prompted({ kind: 'unclassified' })].entries()) {
+    await open()
+    await from(AUDIT)
+    expect(await ends(doneWith('Noted.', `noted ${at}`))).toBe(5 + at)
+  }
+  // Two turns no message opened, a background notice's say: the second has no word of another agent behind it.
+  await ends(doneWith('The monitor fired.', 'nothing new'))
+  expect(await ends(doneWith('It fired again.', 'still nothing'))).toBe(9)
   // A turn end since not sent: only a send closes the session.
-  fx.files.set(WAIT, JSON.stringify({ ...JSON.parse(fx.files.get(WAIT)!) as object, relayed_at: null }))
-  expect(await done(doneWith('Agreed.', 'agreed at last'), from('Audit: belt'))).toBe(8)
+  fx.files.set(WAIT, JSON.stringify({ ...waitOf(fx), relayed_at: null }))
+  await from(AUDIT)
+  expect(await ends(doneWith('Agreed.', 'agreed at last'))).toBe(10)
   // A question told since, answered by another agent: the done is a new state.
-  expect(await done('Which base?\nstatus: question — base', from('Audit: belt'))).toBe(9)
-  expect(await done(doneWith('Base settled.', 'settled'), from('Audit: belt'))).toBe(10)
+  await from(AUDIT)
+  expect(await ends('Which base?\nstatus: question — base')).toBe(11)
+  await from(AUDIT)
+  expect(await ends(doneWith('Base settled.', 'settled'))).toBe(12)
+})
+
+// The orchestrator's order, then a turn that ends with no status line, sent to nobody: what it was asked, or did, is still owed.
+test("an answer or a work left unsent by a silent turn end is told at the next done, whoever's word opened it", async () => {
+  for (const [who, tool] of [[ORCH, undefined], [AUDIT, 'Edit']] as const) {
+    const fx = fake({ repo: REPO_AT })
+    const { prompted, from, ends } = turnsOf(fx)
+    await prompted({ kind: 'composer' })
+    expect(await ends(doneWith('Delivered.', 'pushed'))).toBe(1)
+    await from(who)
+    expect(await ends('Working on it.', tool)).toBe(1)
+    await from(AUDIT)
+    expect(await ends(doneWith('The seed is shared, as asked.', 'answered'))).toBe(2)
+    expect(fx.sent[1]!.text).toContain('The seed is shared, as asked.')
+  }
+})
+
+test('a word of the orchestrator come while a delivery was being told is answered by the next turn', async () => {
+  const fx = fake({ repo: REPO_AT })
+  const { prompted, from, ends } = turnsOf(fx)
+  await prompted({ kind: 'composer' })
+  const { session } = fx.dollar
+  const usage = session.usage
+  session.usage = async () => {
+    session.usage = usage
+    await from(ORCH)
+    return usage()
+  }
+  expect(await ends(doneWith('Delivered.', 'pushed'))).toBe(1)
+  await from(AUDIT)
+  expect(await ends(doneWith('As you asked.', 'answered'))).toBe(2)
+})
+
+test('a claim now false, said again and refused by the host, leaves no delivery to close the session on', async () => {
+  const fx = fake({ repo: REPO_AT })
+  const { prompted, from, ends } = turnsOf(fx)
+  await prompted({ kind: 'composer' })
+  await ends(doneWith('Delivered.', 'pushed'))
+  expect(waitOf(fx)['delivered_head']).toBe(SHA)
+  const { run } = fx.dollar.process
+  fx.dollar.process.run = async (argv, init) => argv.join(' ') === 'git status --porcelain' ? { exitCode: 0, stdout: ' M a.ts\n', stderr: '' } : run(argv, init)
+  const refused: string[] = []
+  fx.dollar.session.send = async (message: { text: string }) => {
+    refused.push(message.text)
+    return { isDelivered: false, reason: 'busy' }
+  }
+  await from(AUDIT)
+  await ends(doneWith('Agreed.', 'agreed'))
+  expect(refused[0]).toContain('FALSE CLAIM')
+  expect(waitOf(fx)['delivered_head'] ?? null).toBeNull()
 })
 
 test('a done on the word of another agent is told when its head is new or its claim false', async () => {

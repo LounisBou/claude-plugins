@@ -2438,11 +2438,12 @@ let inFlightAtStop: readonly string[] | null = null
 // turn whose end last wrote its key to the wait. A held turn end reads them to know whether its
 // session moved on. A reload forgets it, with the held turn ends. `answered` and `worked` are the
 // turn's: its orchestrator wrote to an agent that had delivered, and a tool other than SendMessage ran.
-// `asked` and `told` are the turns counted when a word last came: its orchestrator's or any prompt but a peer's, and
-// another agent's. `asked` starts at 0, so a session's first turn is never taken for a restatement.
+// The rest are turns counted: `asked` when a word of its orchestrator, or any prompt but a peer's, last came, `told` when
+// another agent's did, `toolAt` when a tool last ran, `saidAt` the last turn whose end was sent. A word or a work that
+// `saidAt` does not cover is still owed, however many turns ended unsent since. A reload owes: `asked` is not before it.
 let relayMemory = freshRelayMemory()
 function freshRelayMemory() {
-  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false, asked: 0, told: -1 }
+  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false, asked: 0, told: -1, toolAt: 0, saidAt: 0 }
 }
 
 // The coordinator's round reading, module memory that register and registerWake share: a reload
@@ -2785,7 +2786,10 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   })
   on('tool.call', {}, async ($, e, next) => {
     // A SendMessage is no work: the relay's own send of the turn before is one, and so is a word of acknowledgment.
-    if (!e.agentId && e['tool'] !== 'SendMessage') relayMemory.worked = true
+    if (!e.agentId && e['tool'] !== 'SendMessage') {
+      relayMemory.worked = true
+      relayMemory.toolAt = relayMemory.turns
+    }
     return next(e)
   }).catch(async ($, e, next) => next(e))
   on('prompt.submit', {}, async ($, e, next) => {
@@ -2797,8 +2801,9 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
   on('turn.complete', {}, async ($, e, next) => {
     // A turn that only took its orchestrator's word in: read now, before the next message.
     const acknowledges = relayMemory.answered && !relayMemory.worked
-    // A word that came during the turn before may be this turn's. Another agent's alone, and no work done: whatever the turn says was said.
-    const restates = !relayMemory.worked && relayMemory.told >= relayMemory.turns - 1 && relayMemory.asked < relayMemory.turns - 1
+    // Another agent's word opened the turn (one that came during the turn before may be this one's), and nothing asked of the
+    // session nor done by it since its last end sent: whatever the turn says was said. A word come during that end's turn was not in it.
+    const restates = relayMemory.told >= relayMemory.turns - 1 && relayMemory.asked < relayMemory.saidAt && relayMemory.toolAt <= relayMemory.saidAt
     if (!e.agentId) relayMemory.answered = relayMemory.worked = false
     try {
       // A turn the person interrupted is his; any other end is read, a stop the host wrote included.
@@ -3784,20 +3789,25 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     if (!movedOn(held)) await leaveProposal($, sessionId, null)
     return null
   }
-  // A done after a delivery told, in a turn that only took another agent's word in, is that delivery said again.
-  const restates = held.restates === true && wait?.kind === 'delivered' && typeof before?.relayed_at === 'string' && !namesWork(whole)
   // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there, an
   // answered delivery's acknowledgment too.
-  const unanswered = role === 'worker' && wait?.kind === 'delivered' && !((held.acknowledges || restates) && before?.unanswered === null)
+  const unanswered = role === 'worker' && wait?.kind === 'delivered' && !(held.acknowledges && before?.unanswered === null)
     ? held.deliveredAt ??= new Date().toISOString() : before?.unanswered
   const patch = wait
     ? { ...waitPatch(before, wait, new Date().toISOString()), ...(unanswered === undefined ? {} : { unanswered }) }
     : before?.waiting ? clearedWait(before) : null
-  // What a delivery said again leaves unsent still closes its session: the head told, and when.
-  const told = restates && before ? { delivered_head: before.delivered_head ?? null, relayed_at: before.relayed_at ?? null } : {}
-  if (patch && !movedOn(held)) await writeWait($, sessionId, { ...patch, ...told, relayed, relayed_id: relayedId, name, pid })
+  if (patch && !movedOn(held)) await writeWait($, sessionId, { ...patch, relayed, relayed_id: relayedId, name, pid })
   if (orchestrating && !movedOn(held)) {
     await leaveProposal($, sessionId, wait?.kind === 'done' && patch ? roundEntry(sessionId, name, wait, patch.waiting_since!, new Date().toISOString()) : null)
+  }
+  // A state after a delivery told, in a turn that only took another agent's word in, is that delivery said again. Left
+  // unsent, it still closes its session, and asks no second answer: only then is the wait given back what the send told.
+  const restates = held.restates === true && typeof before?.relayed_at === 'string' && !namesWork(whole)
+  const saidAgain = async (why: string) => {
+    if (restates && before && patch && !movedOn(held)) {
+      await writeWait($, sessionId, { ...patch, ...(before.unanswered === null ? { unanswered: null } : {}), delivered_head: before.delivered_head ?? null, relayed_at: before.relayed_at ?? null, relayed, relayed_id: relayedId, name, pid })
+    }
+    return nothing(why)
   }
   if (orchestrating && wait?.kind === 'operator') return null
   if (!wait && inFlight !== null && inFlight.length > 0) return nothing('its work is still in flight')
@@ -3808,7 +3818,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (relayed === key) {
     // The fingerprint of a question whose entry the coordinator closed (its answer comes by a
     // message, which forgets nothing) or archived blocks nothing: only an entry still open does.
-    if (!orchestrating || !wait || wait.kind !== 'done') return nothing('this state was relayed already')
+    if (!orchestrating || !wait || wait.kind !== 'done') return saidAgain('this state was relayed already')
     coordinator = await coordinatorAddress($)
     if (!coordinator?.local || await entryIsOpen($, roundEntryId(sessionId, wait))) return null
   } else if (orchestrating) {
@@ -3857,7 +3867,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   if (read && !head) await logLine($, 'delivered', `${name} records no head, so it is not closed on this delivery: ${facts}`)
   // A head told already is said again, or carries an answer: its own words are then its news, as they are when no head was read to vouch for it.
   const again = head !== null && head === before?.delivered_head
-  if (again && restates) return nothing(`its delivery at ${head.slice(0, 7)} was told already, and only another agent wrote since`)
+  if (again && restates) return saidAgain(`its delivery at ${head.slice(0, 7)} was told already, and only another agent wrote since`)
   const text = wait ? relayText(name, wait, patch!.waiting_since!, context, facts, head === null || again ? null : deliveryBrief(whole)) : noStatusText(name, context, answer)
   // Checked and taken with no wait between: two tries of one state never both send it. One that
   // finds it being sent tries again later; one that finds it delivered since it started sends nothing.
@@ -3867,6 +3877,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   let sent: Awaited<ReturnType<typeof $.session.send>>
   try {
     sent = await $.session.send({ to, text })
+    if (sent?.isDelivered) relayMemory.saidAt = Math.max(relayMemory.saidAt, held.turn)
     if (sent?.isDelivered) await markRelayed($, sessionId, { ...(patch ?? before), ...(head ? { delivered_head: head } : {}) }, key, name, pid, held)
   } finally {
     relayMemory.sending.delete(key)
