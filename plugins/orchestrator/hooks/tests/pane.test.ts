@@ -4688,6 +4688,16 @@ test('a notice restating a question of the session leaves at its turn end, and w
   expect(await restating('prompt.submit', 'answered')).toEqual(['Puis-je arrêter le serveur oublié ?'])
 })
 
+test('a coordinator recalling an open question of the session that asked it raises no notice', async () => {
+  const chains = composedChains()
+  const fx = fakeDollar({ launchName: 'Coord: general' })
+  const asked = askedObject('s-two', 'Orch: TorrentMate', '2026-12-10T13:31:35.632Z', { ask: TM_ASK })
+  fx.files.set(`${ROUND}/${asked.id}.json`, JSON.stringify(asked) + '\n')
+  await drive(chains, 'turn.start', fx.dollar, { turnId: 't', text: '' })
+  await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, answer: 'J\'attends ta réponse à Orch: TorrentMate : puis-je allumer le client qBittorrent sur tm-design ?\n' })
+  expect(JSON.parse(String(fx.files.get(SESSIONS.replace('/sessions', '/shown/s-one')) ?? '{}')).prose).toBeUndefined()
+})
+
 test('only the last paragraph of an answer asks the operator: a question of an earlier one reports', () => {
   expect(proseQuestions('Voulez-vous continuer ? Je lance sinon.')).toEqual(['Voulez-vous continuer ?'])
   expect(proseQuestions('Le worker demande est-ce qu\'il le montre avant son premier tour ? Il attend.\n\nJe tranche.')).toEqual([])

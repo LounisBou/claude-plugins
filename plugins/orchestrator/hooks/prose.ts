@@ -3,7 +3,8 @@
 // there with no question open: it waits in a tab nobody reads (seen 2026-12-02: an auditor wrote three in four hours,
 // none in the pane). The stop gate refuses it once (guards.ts), and the turn's end raises it on the session's shown
 // file, which the « Questions » tab draws. It stays until the operator types in that tab, or a turn of the session asks
-// with `ask`. A question of the session's restated is none (seen 2026-12-10).
+// with `ask`. A question of the session's restated is none (seen 2026-12-10), nor a recall of one still open, whatever
+// session asked it (seen 2026-12-16).
 import { askedThisTurn, readAsked, type Asked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
@@ -81,31 +82,44 @@ const RESTATED_FLOOR = 2
 const significant = (text: string): Set<string> => new Set(text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
   .split(/[^\p{L}\p{N}]+/u).filter(word => word.length >= SIGNIFICANT_LETTERS))
 
-/** Whether `sentence` restates the question `ask`. */
+/** Whether `sentence` restates the question `ask`, the words `ask` quotes left out as the sentence's are. */
 function restates(sentence: string, ask: string): boolean {
   const said = significant(sentence)
-  const asked = [...significant(ask)]
+  const asked = [...significant(ownWords(ask))]
   const shared = asked.filter(word => said.has(word)).length
   return shared >= RESTATED_FLOOR && shared >= asked.length * RESTATED_SHARE
 }
 
+// A question still open, recalled: the sentence holds its id, or names its asker and restates it (a coordinator
+// recalls the ones it relays, which are not its own).
+function recalls(sentence: string, open: Asked): boolean {
+  const asker = letters(open.sender.name)
+  return sentence.includes(open.id) || (asker !== '' && letters(sentence).includes(asker) && restates(sentence, open.ask))
+}
+
+// An open question's id written as code would be dropped with the rest of what is quoted.
+const bareIds = (text: string, open: readonly Asked[]): string => open.reduce((bare, one) => bare.replaceAll(`\`${one.id}\``, one.id), text)
+
 /**
  * The questions the last paragraph of `answer` puts in its own words, but those that are whole questions of the
- * fields of one stored with `ask` (`asked`), whose block the answer rightly shows, and those that restate one of
- * the session's own questions (`own`), which its wait already carries.
+ * fields of one stored with `ask` (`asked`), whose block the answer rightly shows, those that restate one of
+ * the session's own questions (`own`), which its wait already carries, and those that recall one of `open`.
  */
-export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = []): string[] {
+export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  return questionsOf(lastParagraph(answer)).filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)))
+  return questionsOf(lastParagraph(bareIds(answer, open)))
+    .filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)) && !open.some(one => recalls(sentence, one)))
 }
 
 /**
  * The needs `answer` states to the operator, wherever it puts them, but those a question stored with `ask` carries
- * (`asked`, its block shown) and those restating one of the session's own questions (`own`).
+ * (`asked`, its block shown), those restating one of the session's own questions (`own`) and those recalling one of
+ * `open`.
  */
-export function proseNeeds(answer: string, asked: readonly string[] = [], own: readonly string[] = []): string[] {
+export function proseNeeds(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
   const stored = new Set(asked.flatMap(needsOf).map(letters))
-  return needsOf(answer).filter(need => !stored.has(letters(need)) && !own.some(ask => restates(need, ask)))
+  return needsOf(bareIds(answer, open))
+    .filter(need => !stored.has(letters(need)) && !own.some(ask => restates(need, ask)) && !open.some(one => recalls(need, one)))
 }
 
 // The questions the session asked with `ask`, whatever their state: a restatement after the answer is no new one.
@@ -115,13 +129,16 @@ const ownAsks = (entries: readonly Asked[], sessionId: string): string[] => entr
 const askedTexts = (entries: readonly Asked[]): string[] =>
   entries.flatMap(entry => [entry.subject, entry.context, entry.ask, ...entry.choices.map(choice => choice.text), entry.why ?? '', entry.blocks])
 
+const stillOpen = (entries: readonly Asked[]): Asked[] => entries.filter(entry => entry.status === 'open')
+
 // What `text` puts to the operator without `ask`: its questions, and, no question of the session's being open for him to
 // answer, the needs it states.
 function unasked(text: string, entries: readonly Asked[], sessionId: string): string[] {
-  const open = entries.some(entry => entry.status === 'open' && entry.sender.session === sessionId)
+  const open = stillOpen(entries)
+  const waiting = open.some(entry => entry.sender.session === sessionId)
   const asked = askedTexts(entries)
   const own = ownAsks(entries, sessionId)
-  return [...new Set([...proseQuestions(text, asked, own), ...(open ? [] : proseNeeds(text, asked, own))])]
+  return [...new Set([...proseQuestions(text, asked, own, open), ...(waiting ? [] : proseNeeds(text, asked, own, open))])]
 }
 
 /** What `message` puts to the operator in prose, the session's stored asks read now: the stop gate refuses a turn end that carries any. */
