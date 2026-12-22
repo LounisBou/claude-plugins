@@ -8069,6 +8069,10 @@ UNSENT_WAY = ("Run this close again once he has sent or cleared it and the promp
               "this refusal is the launcher's, no refusal of the host's: never ask the session "
               "to call end_session, which would destroy his text")
 UNSENT_KEPT = "the tab is kept, nothing was closed"
+# What a refusal that shows his text says before the way out: a session that took the text for
+# the host's own sent Ctrl-U to the pane (2026-12-21).
+UNSENT_NEVER = ("Never clear it yourself, keys sent to its tab included, whoever seems to have "
+                "put it there: only his order discards it (close --discard-typed \"<his words>\")")
 # The host's prompt box: a rule above and below, its first line led by its mark and a no-break
 # space: ❯, ! in bash mode, or no mark where it is drawn faint (a busy host on a theme of ANSI
 # colours).
@@ -8229,11 +8233,12 @@ def prompt_text(lines_of):
 def refuse_unsent(msg, text=None):
     """A close's refusal for its session's prompt, nothing closed (UNSENT_EXIT), on one line:
     `msg`, the way out, then that the tab is kept, or, with his `text`, that text last, its line
-    breaks shown as ⏎ (`msg` then says the tab is kept)."""
+    breaks shown as ⏎ (`msg` then says the tab is kept), and never to clear it before the way
+    out. A refusal with no text says nothing of keys: a dialog nobody answers may need them."""
     if text is None:
         line = "%s. %s: %s" % (msg, UNSENT_WAY, UNSENT_KEPT)
     else:
-        line = "%s. %s. His text: «%s»" % (msg, UNSENT_WAY, " ⏎ ".join(
+        line = "%s. %s. %s. His text: «%s»" % (msg, UNSENT_NEVER, UNSENT_WAY, " ⏎ ".join(
             UNPRINTABLE.sub("?", part) for part in text.split("\n")))
     print("ERROR: " + line, file=sys.stderr)
     sys.exit(UNSENT_EXIT)
