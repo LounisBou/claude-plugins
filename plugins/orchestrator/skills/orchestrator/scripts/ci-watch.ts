@@ -159,6 +159,20 @@ export function logPath(options: Options, base: boolean): string {
   return ciWatchLogPath(options.stateDir, options.repo, options.pr, base)
 }
 
+/**
+ * Removes a pull request's owner file, then its log, once its watch has ended for good. A removal that fails
+ * stops no watch: the file stays listed, as before this removal existed.
+ */
+function removeWatchFiles(options: Options): void {
+  const log = logPath(options, false)
+  try {
+    rmSync(`${log}.session`, { force: true })
+    rmSync(log, { force: true })
+  } catch {
+    // As the watch's own log: a removal that fails stops no watch.
+  }
+}
+
 /** The least seconds between two reads of a run's state: its end is seen up to that late. */
 const RUN_POLL = 60
 
@@ -356,7 +370,7 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
   // The pull request is no longer open: closed without merge ends here; merged is followed onto
   // the base branch's push runs at the merge commit, unless --no-base. `during`: the watch saw it
   // open first, so no push run on the base branch ends the watch on the merge, exit 0.
-  const ended = async (current: PullRequest, during = false): Promise<Said> => {
+  const endedWatch = async (current: PullRequest, during = false): Promise<Said> => {
     if (!(current.state === 'MERGED' && options.base)) return new Said(`closed ${who} ${current.state}`, 4)
     const view = await gh(['pr', 'view', pr, '--json', 'mergeCommit,baseRefName', '--jq', '(.mergeCommit.oid // "") + " " + .baseRefName'], { stderr: 'pipe' })
     if (view.status !== 0) throw fail('gh pr view', view)
@@ -422,6 +436,14 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
         }
       }
     }
+  }
+
+  // The pull request is no longer open, and its watch ends for good: its owner file and its log go, so the
+  // directory lists only the watches of open pull requests. The base branch's log stays, the record of its runs.
+  const ended = async (current: PullRequest, during = false): Promise<Said> => {
+    const said = await endedWatch(current, during)
+    removeWatchFiles(options)
+    return said
   }
 
   // The pull request read again: closed, merged or moved ends the watch here.
