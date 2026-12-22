@@ -4550,10 +4550,14 @@ check "no template, command or orchestrator skill teaches --successor --inherit-
   "$(grep -rlE -e '--successor( [^`]*)? --inherit-model' "$ROOT/templates" "$ROOT/commands" "$ROOT/skills/orchestrator" 2>/dev/null | wc -l | tr -d ' ')"
 AUDSUCCFILLED="$WORK/audit-succession-filled.md"
 mkdir -p "$WORK/aud-fill/audits"; : > "$WORK/aud-fill/audits/2026-11-27-tm.md"
+# The launch brief the takeover reads his words from, where `audit` wrote it: beside the reports' directory.
+printf '## His words\n\nlis chaque écran\n' > "$WORK/aud-fill/audit-tm-brief.md"
 [ -f "$AUDSUCCTPL" ] && PATH="$WORK/no-tmux:$PATH" ORCHESTRATOR_STATE_DIR="$WORK/aud-fill" HOME="$WORK/aud-fill" bash "$ROOT/skills/orchestrator/scripts/brief.sh" \
   auditor-takeover --name 'Audit: tm [a1b2c3]' --tty /dev/ttys950 --report "$WORK/aud-fill/audits/2026-11-27-tm.md" --repository "$WORK" > "$AUDSUCCFILLED" 2>/dev/null
 check "the auditor's succession brief, every placeholder filled, lints clean" "yes|0" \
   "$([ -s "$AUDSUCCFILLED" ] && echo yes || echo no)|$(bash "$ROOT/skills/orchestrator/scripts/brief-lint.sh" "$AUDSUCCFILLED" >/dev/null 2>&1; echo $?)"
+check "and it carries his words from the launch brief, with no mission of its own" "1|0" \
+  "$(grep -c '^lis chaque écran$' "$AUDSUCCFILLED")|$(grep -c 'You watch the orchestrator' "$AUDSUCCFILLED")"
 grep -v -- '--expect-title' "$AUDSUCCFILLED" > "$WORK/audit-succession-open.md"
 check "and without its close of the predecessor it is a finding" "1" \
   "$(bash "$ROOT/skills/orchestrator/scripts/brief-lint.sh" "$WORK/audit-succession-open.md" 2>&1 | grep -c "succession brief without the predecessor's close")"
@@ -14952,7 +14956,7 @@ SNMARK='installed-by: claude-orchestrator'
 SNH="$WORK/home-short"; mkdir -p "$SNH/.claude"; stub_venv "$SNH"
 SND="$SNH/.claude/commands"
 snout=$(inst "$SNH" 2>&1)
-check "the installer writes one command per short name, each marked as the plugin's" "7|7|7" \
+check "the installer writes one command per short name, each marked as the plugin's" "6|6|6" \
   "$(ls "$SND" 2>/dev/null | wc -l | tr -d ' ')|$(grep -lx "$SNMARK" "$SND"/*.md 2>/dev/null | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c 'short command written: ')"
 check "each copy is its plugin command, the plugin root spelled out and the marker after the opening line" "" \
   "$(diff <(sed "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g" "$ROOT/commands/sleeping.md" | awk -v m="$SNMARK" 'NR == 2 { print m } { print }') "$SND/orchestrator-sleeping.md" 2>&1)"
@@ -14966,7 +14970,7 @@ check "no copy is written for the panes, whose command the module registers" "no
 # An update: a copy written by an earlier version names that version's root; it is rewritten.
 sed -i.bak "s#$ROOT#/old/plugin/root#g" "$SND/coordinator.md"; rm -f "$SND"/*.bak
 snout=$(inst "$SNH" 2>&1)
-check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|6" \
+check "an update rewrites a copy an earlier version wrote, and leaves the current ones" "0|1|5" \
   "$(grep -c '/old/plugin/root' "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c 'short command rewritten: .*coordinator.md')|$(printf '%s\n' "$snout" | grep -c 'short command up to date: ')"
 # The operator's own file of the same name: kept as written, said, and skipped.
 printf -- '---\ndescription: my own coordinator\n---\nmine\n' > "$SND/coordinator.md"
@@ -14974,15 +14978,15 @@ snout=$(inst "$SNH" 2>&1)
 check "an operator's file of the same name is never overwritten, and the installer says so" "mine|1" \
   "$(tail -1 "$SND/coordinator.md")|$(printf '%s\n' "$snout" | grep -c "kept: $SND/coordinator.md is not this plugin's")"
 snout=$(uninst "$SNH" 2>&1)
-check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|6" \
+check "uninstall removes the plugin's copies alone, the operator's file kept" "coordinator.md|5" \
   "$(ls "$SND")|$(printf '%s\n' "$snout" | grep -c 'short command removed: ')"
 SNDRY="$WORK/home-short-dry"; mkdir -p "$SNDRY/.claude"
 snout=$(inst "$SNDRY" --dry-run 2>&1)
-check "a dry run lists each short command and writes none" "none|7" \
+check "a dry run lists each short command and writes none" "none|6" \
   "$([ -d "$SNDRY/.claude/commands" ] && echo written || echo none)|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command written: ')"
 stub_venv "$SNDRY"; inst "$SNDRY" >/dev/null 2>&1
 snout=$(uninst "$SNDRY" --dry-run 2>&1)
-check "an uninstall dry run lists the copies and removes none" "7|7" \
+check "an uninstall dry run lists the copies and removes none" "6|6" \
   "$(ls "$SNDRY/.claude/commands" | wc -l | tr -d ' ')|$(printf '%s\n' "$snout" | grep -c '\[dry-run\] short command removed: ')"
 # The shell file, through the real scripts under a fake HOME, once per shell: install adds the
 # one line to that shell's profile and a copy beside the state, a second install changes
