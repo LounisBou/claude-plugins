@@ -3482,8 +3482,11 @@ class ItermTerminal(Terminal):
             if sess is None:
                 die("screen: no session found on %s" % tty)
             contents = await sess.async_get_screen_contents()
-            return last_lines(screen_lines(contents.line(i).string
-                                           for i in range(contents.number_of_lines)), lines)
+            drawn = [contents.line(i) for i in range(contents.number_of_lines)]
+            shown = screen_lines(line.string for line in drawn)
+            if typed_input(shown):
+                shown = box_as_typed(shown, [plain_cells(line) for line in drawn])
+            return last_lines(shown, lines)
         return run(go)
 
     def prompt_lines(self, tty):
@@ -3888,9 +3891,13 @@ class TmuxTerminal(Terminal):
 
     def screen(self, tty, lines):
         pane = self.window_of(tty, "screen")
-        out = tmux_out(self.on(["capture-pane", "-p", "-t", pane.pane, "-S", "-%d" % max(lines, 0)]),
-                       "screen")
-        return last_lines([l.rstrip() for l in out.split("\n")], lines)
+        capture = self.on(["capture-pane", "-p", "-t", pane.pane, "-S", "-%d" % max(lines, 0)])
+        shown = tmux_out(capture, "screen").split("\n")
+        if typed_input(shown):
+            # A box holding text: read again with its styles, which tell a suggestion from typing.
+            styled = tmux_out(capture + ["-e"], "screen")
+            shown = box_as_typed(ESCAPE.sub("", styled).split("\n"), unfaint(styled).split("\n"))
+        return last_lines([l.rstrip() for l in shown], lines)
 
     def prompt_lines(self, tty):
         pane = self.lookup(tty)
@@ -7897,13 +7904,18 @@ def cmd_screen(args):
     if not args.tty:
         die("screen: --tty is required")
 
-    term = terminal_for(args.tty)
+    term, tty = terminal_for(args.tty), args.tty
     if term is ITERM:
-        # The pane itself, from its server: its tab shows whichever window of it is viewed.
-        server = home_of_window0(args.tty)[0]
-        if server and home_auditor(server):
-            term = TmuxTerminal(server)
-    for line in term.screen(args.tty, args.lines) or []:
+        # The pane itself, from its server: its tab shows whichever window of it is viewed, and a
+        # home tab is named for the session in window 0, the one a close reads.
+        socket, _, host_tty = close_host_tty(tty)
+        if host_tty != tty:
+            term, tty = TmuxTerminal(socket), host_tty
+        else:
+            server = home_of_window0(tty)[0]
+            if server and home_auditor(server):
+                term = TmuxTerminal(server)
+    for line in term.screen(tty, args.lines) or []:
         print(line)
 
 
@@ -8221,6 +8233,25 @@ def typed_input(lines):
             return DICTATING
         return text
     return None
+
+
+# What `screen` says under a box it drew without the host's suggestion.
+SUGGESTION_LEFT_OUT = "(the host's suggestion in this box, not typed, is left out)"
+
+
+def box_as_typed(shown, bare):
+    """`shown`, a screen's lines, its prompt box drawn as the close guard reads it, from `bare`,
+    the same lines without what the host draws faint; where that takes text out of the box, a
+    line under it says so."""
+    if typed_input(shown) == typed_input(bare):
+        return shown
+    for start in range(len(bare) - 2, -1, -1):
+        if PROMPT_RULE.match(bare[start]) and PROMPT_FIRST.match(bare[start + 1]):
+            end = next((at for at in range(start + 2, len(bare)) if PROMPT_RULE.match(bare[at])),
+                       len(bare))
+            return shown[:start + 1] + bare[start + 1:end] + shown[end:end + 1] \
+                + [SUGGESTION_LEFT_OUT] + shown[end + 1:]
+    return shown
 
 
 def captured(pane, socket=""):

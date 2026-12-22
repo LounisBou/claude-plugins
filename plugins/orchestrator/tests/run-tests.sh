@@ -6569,6 +6569,9 @@ check "and leaves to the app an auditor's own tab, and window 0 of a home server
   "$(audhome "$WORK/ps-audhome.txt" "$AUDSCREEN
 screen('/dev/ttys801')")|$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
 screen('/dev/ttys950')")"
+check "screen on a home tab reads its window 0 from its server, not whichever window the tab shows" \
+  "its prompt, on orch-abcdef12" "$(audhome "$WORK/ps-orchhome.txt" "$AUDSCREEN
+screen('/dev/ttys811')")"
 # The caller is not always IN the app. A session running in another terminal — a multiplexer,
 # a plain shell, a remote one — still has a tty, `self_tty` still resolves it, and the app has
 # no session on it. The chain is the app's and cannot be kept for a caller the app does not
@@ -7609,6 +7612,37 @@ check "the prompt box: a faint placeholder is nothing typed, the operator's line
   "$(PE="$PEMPTY" PT="$PTYPED" ipy "
 import os
 print('|' + ia.typed_input(ia.unfaint(os.environ['PE']).split(chr(10))) + '|' + ia.typed_input(ia.unfaint(os.environ['PT']).split(chr(10))) + '|' + str(ia.typed_input(['\$ ls', 'a'])) + '|')" | nl_join)"
+# `screen` printed the host's suggestion as plain text, and a session told him he had typed it
+# (2026-12-22). The escapes are a capture's: a rule's colour, a suggestion drawn faint.
+check "screen draws no suggestion as box text, on tmux and on iTerm2, says one was left out, and keeps what he typed" \
+  "❯|(the host's suggestion in this box, not typed, is left out)⏎❯ je réponds⏎|(the host's suggestion in this box, not typed, is left out)" \
+  "$(ipy "
+import asyncio, types
+R = '\x1b[38;5;244m\x1b[49m' + '─' * 40
+def tmux(box):
+    raw = '\n'.join([R, '\x1b[39m❯\u00a0' + box, R])
+    ia.tmux_out = lambda args, what: raw if '-e' in args else ia.ESCAPE.sub('', raw)
+    term = ia.TmuxTerminal('orch-suite')
+    term.window_of = lambda tty, what: types.SimpleNamespace(pane='%1')
+    return '|'.join(l.replace('\u00a0', ' ') for l in term.screen('/dev/ttys901', 40) if not l.startswith('─'))
+class Line:
+    def __init__(self, text, faint=False): self.string, self.faint = text, faint
+    def string_at(self, x): return self.string[x]
+    def style_at(self, x): return types.SimpleNamespace(faint=self.faint and x > 1, inverse=False) if x < len(self.string) else None
+class Sess:
+    async def async_get_screen_contents(self):
+        lines = [Line('─' * 40), Line('❯\u00a0! pm2 restart personalscraper-watch', True), Line('─' * 40)]
+        return types.SimpleNamespace(number_of_lines=len(lines), line=lines.__getitem__)
+async def find_tab(app, tty): return None, None, Sess()
+class Api:
+    @staticmethod
+    async def async_get_app(connection): return None
+ia.find_tab = find_tab
+ia.run = lambda go: asyncio.run(go(Api, None))
+print(tmux('\x1b[2m! pm2 restart personalscraper-watch\x1b[0m'))
+print(tmux('je réponds'))
+print('|'.join(l.replace('\u00a0', ' ').rstrip('❯ ') for l in ia.ITERM.screen('/dev/ttys901', 40) if not l.startswith('─')))
+" | nl_join)"
 # Bash mode draws ! as the mark; a busy host on a theme of ANSI colours draws ❯ faint, so it is
 # left out with the faint cells; a dialog (a permission, a question) draws no box at all.
 check "bash mode's ! box holds his command, a faint mark's box his text; a dialog shows no box, never an empty one" \
