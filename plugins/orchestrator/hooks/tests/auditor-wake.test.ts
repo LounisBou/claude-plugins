@@ -393,7 +393,8 @@ test('the spend of the day before well above the 7 days\' level wakes the audito
   expect(prompts).toHaveLength(1)
 })
 
-test('the spend of a day file past what one read may take is read all the same', async () => {
+// Megabytes through the fake's dd: seconds alone, past the kit's 5 s on a loaded machine.
+test('the spend of a day file past what one read may take is read all the same', { timeoutMs: 30_000 }, async () => {
   const { dollar, files, prompts } = world()
   level(files)
   // 120 calls, 100 of them big, after 5 MB of other events: the calls straddle the dd windows.
