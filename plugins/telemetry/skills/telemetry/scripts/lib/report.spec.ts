@@ -82,7 +82,7 @@ test('an empty store prints every figure it cannot compute as n/a with its reaso
 test('the other machines\' events count with this one\'s: each machine said with its sessions and its last event, a session of another machine attributed by its project alone', () => {
   const there = [
     ev('2026-11-10T09:00:00Z', 'session_start', S(5), { project: 'acme/product', cwd: '/home/there/product' }),
-    ev('2026-11-10T09:30:00Z', 'turn_end', S(5), { role: 'orchestrator', cost_usd: 3, turn_cost_usd: 3, context_tokens: 250_000, opened_by: 'module' }),
+    ev('2026-11-10T09:30:00Z', 'turn_end', S(5), { role: 'orchestrator', cost_usd: 3, turn_cost_usd: 3, context_tokens: 350_000, opened_by: 'module' }),
     ev('2026-11-11T08:15:00Z', 'turn_end', S(6), { cwd: '/home/there/elsewhere', cost_usd: 1, turn_cost_usd: 1, context_tokens: 50_000, opened_by: 'operator' }),
   ].map(e => JSON.stringify(e))
   const others = { machines: [{ machine: 'there', days: ['2026-11-10.jsonl', '2026-11-11.jsonl', '2026-11-12.jsonl'], read: (name: string) => (name === '2026-11-12.jsonl' ? undefined : `${there.filter(l => l.includes(name.slice(0, 10))).join('\n')}\n`) }] }
@@ -98,7 +98,7 @@ test('the other machines\' events count with this one\'s: each machine said with
     assert.equal(find(out, '  attribution:'), '  attribution: 0 by the ancestry of a directory that names no repository; 1 left unattributed (1 ran on another machine and names no project)')
     assert.match(find(out, '  acme/product '), /product +\$3\.00/)
     assert.match(find(out, 'spend by day'), /machines here, there$/)
-    assert.match(find(out, '1 context height'), /^1 context height: 1 of 3 turns above 200k/)
+    assert.match(find(out, '1 context height'), /^1 context height: 1 of 3 turns above 300k/)
     assert.equal(find(out, '  turns by who opened them'), '  turns by who opened them: 2 by him, 1 by a plugin\'s module, of 3 (operator 2, module 1)')
   })
   scratch({ events }, config => {
@@ -310,7 +310,7 @@ test('context height by role, an orchestrator\'s life and first turn, and the li
   const events = [
     ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator' }),
     turn('2026-11-10T08:01:00Z', S(1), 80_000),
-    turn('2026-11-10T08:02:00Z', S(1), 250_000),
+    turn('2026-11-10T08:02:00Z', S(1), 350_000),
     ev('2026-11-10T09:00:00Z', 'session_end', S(1), { duration_ms: 3_600_000, role: 'orchestrator' }),
     ev('2026-11-10T08:00:00Z', 'session_start', S(2), { role: 'agent' }),
     turn('2026-11-10T08:01:00Z', S(2), 40_000),
@@ -329,7 +329,7 @@ test('context height by role, an orchestrator\'s life and first turn, and the li
   ]
   scratch({ events, measure, record }, config => {
     const out = lines(config)
-    assert.equal(find(out, '1 '), '1 context height: 1 of 4 turns above 200k (25 %), peak 250k; orchestrator 1/2, worker 0/1, other 0/1')
+    assert.equal(find(out, '1 '), '1 context height: 1 of 4 turns above 300k (25 %), peak 350k; orchestrator 1/2 median 215k, worker 0/1 median 40k, other 0/1 median 41k')
     assert.equal(find(out, '2 '), '2 life of an orchestrator session: median 3.0 h over 2 orchestrator sessions (target ≥ 2.0 h)')
     assert.equal(find(out, '3 '), '3 first turn of a new session: median 65k over 2 orchestrator sessions (target ≤ 60k)')
     assert.match(find(out, '4 '), /\(target ≤ 60 min\); row open → close median 2\.0 h over 2$/)
@@ -635,7 +635,7 @@ test('what happened before or after the week is read for the cost baseline only:
   const prs = merged([[7, '2026-11-10T09:00:00Z', '2026-11-10T09:30:00Z']])
   scratch({ events }, config => {
     const out = lines(config, { gh: ghFor({ prs: { 'acme/tool': prs }, runs: { 'acme/tool': '[]' } }) })
-    assert.equal(find(out, '1 '), '1 context height: 0 of 1 turns above 200k (0 %), peak 50k; orchestrator 0/1')
+    assert.equal(find(out, '1 '), '1 context height: 0 of 1 turns above 300k (0 %), peak 50k; orchestrator 0/1 median 50k')
     assert.equal(find(out, '2 '), '2 life of an orchestrator session: median 2.0 h over 1 orchestrator sessions (target ≥ 2.0 h)')
     assert.equal(find(out, '3 '), '3 first turn of a new session: median 50k over 1 orchestrator sessions (target ≤ 60k)')
     assert.equal(find(out, '  acme/tool#7 '), '  acme/tool#7    30 min  $2.00')
@@ -885,11 +885,11 @@ test('cold rewrites: the write floor is inclusive, a write not above the read is
 
 test('api_call events enter no cost, context or token figure of the report', () => {
   const events = [
-    ev('2026-11-09T09:00:00Z', 'turn_end', S(1), { cost_usd: 5, turn_cost_usd: 5, context_tokens: 300_000 }),
+    ev('2026-11-09T09:00:00Z', 'turn_end', S(1), { cost_usd: 5, turn_cost_usd: 5, context_tokens: 350_000 }),
     apiCall(S(1), '2026-11-09T09:30:00.000Z', 'p1', 'm1', usageOf(0, 30_000)),
   ]
   scratch({ events }, config => {
-    assert.match(find(lines(config), '1 context height'), /^1 context height: 1 of 1 turns above 200k/)
+    assert.match(find(lines(config), '1 context height'), /^1 context height: 1 of 1 turns above 300k/)
   })
 })
 
@@ -1049,7 +1049,7 @@ test('a launched orchestrator\'s first call, the operator\'s wait and the idle t
   const events = [
     ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator', spawned: true }),
     ev('2026-11-10T08:00:00Z', 'session_start', S(2), { role: 'orchestrator', spawned: false }),
-    call('2026-11-10T08:00:10Z', S(1), 'a', 50_000, 'p1'),
+    call('2026-11-10T08:00:10Z', S(1), 'a', 55_000, 'p1'),
     call('2026-11-10T09:00:10Z', S(1), 'b', 60_000, 'p2'),
     // A second call of the same turn, an hour on: no gap between turns.
     call('2026-11-10T10:00:10Z', S(1), 'b2', 60_000, 'p2'),
@@ -1061,7 +1061,7 @@ test('a launched orchestrator\'s first call, the operator\'s wait and the idle t
   ]
   scratch({ events }, config => {
     const out = lines(config)
-    assert.equal(find(out, '9 '), '9 first call of a launched orchestrator: median 50k over 1 sessions, 1 above 30k (target ≤ 30k)')
+    assert.equal(find(out, '9 '), '9 first call of a launched orchestrator: median 55k over 1 sessions, 1 above 50k (target ≤ 50k)')
     assert.match(line(out, 'operator wait:'), /: 2 answered questions, median 10 min, total 20 min /)
     assert.match(line(out, 'sessions idle between turns:'), /: orchestrator median 60 min over 1 gaps/)
   })
@@ -1092,7 +1092,7 @@ test('spend weighs each count of a call at its rate; the context over 300k and t
   scratch({ events }, config => {
     const out = lines(config)
     assert.equal(line(out, '  2026-11-10  0.'), '  2026-11-10  0.17M, 2 calls; over 300k of context 50.0 % of calls, 96.0 % of tokens')
-    assert.match(find(out, '9 '), /: median 370k over 1 sessions, 1 above 30k /)
+    assert.match(find(out, '9 '), /: median 370k over 1 sessions, 1 above 50k /)
   })
 })
 
