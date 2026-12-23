@@ -111,6 +111,17 @@ test('the exemption travels as its rules and its end, a revocation too, and one 
   expect(copied).toEqual({ v: 1, repo: 'acme/app', exempt: true, paths: ['docs/**'], labels: [], detail: 'copied from the forge, posted by operator', session: 'forge', at: LATER, until: '2026-12-01T00:00:00Z' })
   expect(exemptionFromBody('{"e":"yes"}', 'acme/app', LATER, 'operator')).toBeUndefined()
   expect(exemptionFromBody('not json', 'acme/app', LATER, 'operator')).toBeUndefined()
+  // The review it excuses travels as `r`; a body without it reads as before, one where it is not true as none.
+  const lane = exemptionBody(exemption({ review: true }))
+  expect(lane).toBe('{"e":true,"p":["docs/**"],"l":[],"r":true}')
+  expect(exemptionFromBody(lane, 'acme/app', LATER, 'operator')?.review).toBe(true)
+  expect(copied).not.toHaveProperty('review')
+  expect(exemptionFromBody('{"e":true,"p":[],"l":[],"r":"yes"}', 'acme/app', LATER, 'operator')).toBeUndefined()
+  // Its exception list travels as `x`, and is none without the review.
+  const listed = exemptionBody(exemption({ review: true, except_file: '.github/lane.txt' }))
+  expect(listed).toBe('{"e":true,"p":["docs/**"],"l":[],"r":true,"x":".github/lane.txt"}')
+  expect(exemptionFromBody(listed, 'acme/app', LATER, 'operator')).toMatchObject({ review: true, except_file: '.github/lane.txt' })
+  expect(exemptionFromBody('{"e":true,"p":[],"l":[],"x":".github/lane.txt"}', 'acme/app', LATER, 'operator')).toBeUndefined()
   const revoked = status('readiness/exemption', 'success', 'v1 ' + LATER + ' {"e":false,"p":[],"l":[]}')
   expect(forgeSync(sides({ statuses: [revoked], exemption: exemption() })).exemption?.exempt).toBe(false)
   expect(forgeSync(sides({ exemption: exemption() })).posts.map((post) => post.name)).toEqual(['exemption'])

@@ -203,7 +203,7 @@ rule and the JSON has `images`, one `{url, path, reused, title}` per file.
 - The guard reads the PR's head from GitHub (`pr-gate`) and lists `<root>/<owner>/<name>/<head>/`; a record at another sha counts only when carried (below).
 - Per kind, the latest `at` decides: a later `fail` overrides an earlier `pass`. A file that does not parse, or whose `repo`, `head` or `pr` disagree with its path or the PR, is skipped, named in the refusal when a kind is missing or not accepted.
 - What a record lets pass and what is owed: core's `pr-record.ts` (`accepts`) and `readiness.ts` (`missingEvidence`).
-- The check plan, the E2E exemption (below) and the light lane (no plan and a small diff, `readiness.ts`) stand for the kinds they excuse, a `waived` at an earlier head for later ones while newest; named in `Ready`; a `fail` holds.
+- The check plan, the exemption (below) and the light lane (`readiness.ts`) stand for the kinds they excuse, a `waived` at an earlier head for later ones while newest; named in `Ready`; a `fail` holds.
 - A kind missing at the head takes its latest accepted record across earlier heads of the same commit count and `pr-fingerprint` (`<kind> carried from <head7>`). A head with a merge of the base goes by `diff`.
 - Otherwise a moved head voids every record; one of an unpushed commit counts once that sha is on the PR.
 
@@ -220,7 +220,7 @@ Core's `pr-record.ts` declares each kind's producer, the only plugin github writ
 | any session that runs the E2E (`mcp__github__record`, module-only) | e2e | `{pr, repo?, ran, detail?, dir?}` or `{pr, repo?, result: waived\|not-applicable, detail, dir?}`, producer `session-e2e` (below, and « Guards ») |
 
 A review record is refused from a session that pushed the head it reviews
-(`${CLAUDE_CONFIG_DIR:-~/.claude}/pushed-heads/<sha>`, read machine-wide, pruned with the records).
+(`pushed-heads/<sha>` beside `pr-records`, machine-wide, pruned with the records).
 
 **E2E from its run.** `ran` names a foreground Bash command run to its end in the checkout (its dir, or after `cd <absolute path> &&`) since `HEAD` moved, given alone or as typed: `source …/nvm.sh`, `nvm use`, `export NAME=value` (each `&&`) and leading `NAME=value` set aside. A pipe, `;`, `&` (not `N>&M`), newline (a whole line `set -o pipefail;|&& <cmd> 2>&1 | tail -<N>` without `cd` observes `<cmd>`), open quote, `\` or non-plain first word: quoted, never matched. Exit 0 is `pass`, else `fail`.
 `result: pass|fail` with neither, or a `ran` not seen, is written `stated, not
@@ -233,13 +233,14 @@ Not producers: `start-review`, `process-comments`, a human GitHub `APPROVED`.
 - **No runtime.** `not-applicable` only when no PR file (`pr-files` at the head) holds runtime.
 - **Check plan.** `mcp__orchestrator__review`'s `{pr, plan}`: e2e `required|none|screenshots`, norms `required|none`, review
   `required[: max <n>]|one-pass` (core's `readiness.ts`), each `<need>[: <reason>]`, a reason unless the first; rules
-  in `writing/pull-requests.md`. One file per PR in `<data dir>/check-plans/`, posted on the PR;
-  `pr-plan {pr}` prints it as the gate reads it (JSON).
-- **Standing exemption.** `{repo, exempt: true, detail, paths?, labels?, until?}` exempts a repository's
-  pull requests, all or those carrying one of `labels` or whose files all match `paths` (globs);
-  `exempt: false` revokes it. `detail` quotes the operator's dated words. One file per repository, `<data dir>/e2e-exempt/<owner>/<name>.json`; one that does
-  not parse exempts nothing. `until` (ISO UTC to the second) ends it at that instant: past it, it
-  excuses nothing and the gate adds `E2E exemption of <repo> expired at <until>`.
+  in `writing/pull-requests.md`. One file per PR in `<data dir>/check-plans/`, posted on it;
+  `pr-plan {pr}` prints it (JSON).
+- **Standing exemption.** `{repo, exempt: true, detail, paths?, labels?, until?, review?, except_file?}` exempts a repository's
+  pull requests from E2E, all or those carrying one of `labels` or whose files all match `paths` (globs).
+  `review: true`: from the review too where every rule holds (one required), with no check plan, no `feat` title, no file
+  matching `except_file` (a file of globs on the base branch; unread or empty excuses none).
+  `exempt: false` revokes it. File: `<data dir>/e2e-exempt/<owner>/<name>.json`; unparsed, it exempts nothing.
+  `until` (ISO UTC to the second) ends it, and the gate says so.
 
 ### Light CI
 
@@ -299,7 +300,7 @@ Not read on that route: an engine script run through a variable, `eval`, `uv run
 `${CLAUDE_PLUGIN_ROOT}/engine/gh.py` (run `python3 "<root>/engine/gh.py" …`), a `gh alias`, a
 script or subprocess running `gh` or the engine, `curl` on the API.
 
-**Records.** Writing under the records root, the E2E exemptions or the check plans goes through. A Write or an Edit of the exemptions or the plans is observed.
+**Records.** Writing under the records root, the exemptions or the check plans goes through; a Write or an Edit of the last two is observed.
 
 `mcp__github__record {pr, repo?, result?, ran?, detail, kind?, dir?, companions?}` writes one record
 when the `HEAD` of `dir` (default: the session's) is the head `pr-gate`

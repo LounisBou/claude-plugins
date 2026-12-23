@@ -435,8 +435,8 @@ function posted(head: string, result: string, session = 's-rev'): Record<string,
 const EARLIER = 'f'.repeat(40)
 const PASSED = { pr: 128, repo: 'acme/thing', dir: '/work/thing', verdict: 'pass' }
 const NO_REVIEW = 'No review session has posted a verdict at 0123456 of acme/thing#128, nor a fail at another head of it: nothing written, no round counted. '
-  + 'In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. '
-  + 'Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.'
+  + 'In the light lane (no check plan, a small diff) or under the operator\'s exemption from the review, no verdict is due: the gate puts Ready on its green CI. '
+  + 'Otherwise have the review session record its verdict at this head first, then record yours.'
 
 test('an orchestrator alone is refused before the gate\'s record and the round\'s count; once another session posted at that head, its verdict is written', async () => {
   // Its own record at the head is no review.

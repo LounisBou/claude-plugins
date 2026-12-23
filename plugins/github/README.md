@@ -240,6 +240,17 @@ run observed in the session's Bash calls (`ran`): the E2E command alone, one for
 why the closest run did not match (`pipe`, `chain`, `background`, `text`, `directory`, `moved`). With none, or a `ran` not seen,
 it is written marked `stated, not computed`, and observed. `engine/REFERENCE.md` « Records » holds the record contract.
 
+The operator's standing exemption of a repository (`mcp__github__record {repo, exempt: true, paths?, labels?,
+until?, review?, except_file?, detail}`, his words quoted with their date in `detail`) stands for the E2E record of
+the pull requests it covers: all, or those one of its rules names. With `review: true` it stands for the review too,
+of a narrower set: a pull request with no check plan that every rule given holds for (its files all in `paths`, one
+of `labels` carried; one rule at least is required), whose title opens no feature, and none of whose files matches a
+glob of `except_file`. That file is the repository's own list of what keeps its review inside the scope (one glob a
+line, `#` for a comment), read on the pull request's base branch and never at its head; unread, absent or empty, it
+excuses no review, and none is read for a stacked pull request. Green CI is then all such a pull request owes. For
+another one the gate adds, beside the review it misses, the first rule that failed: `Review and E2E exemption of
+<repo> does not cover its review: <why>`.
+
 The module puts `Ready` itself: after a record is written, and after a
 `pr-gate` or `pr-checks` read through the tool, it reads readiness at the head, CI included,
 and puts `Ready` when nothing is missing, or `Not Ready` back on a pull request that

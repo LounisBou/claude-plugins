@@ -1,7 +1,8 @@
 // When a pull request needs no E2E record: files that hold no runtime, and a repository's standing exemption.
 import { expect, test } from 'claude-code/testing'
 import {
-  covers, expired, expiryLine, exemptionLine, isExpiryLine, exemptionPath, globMatches, isInstant, isRepoName, parseExemption, parsePrFiles, runtimeFiles, type Exemption,
+  covers, coversReview, expired, expiryLine, exemptionLine, isExpiryLine, isUncoveredLine, exemptionPath, globMatches, isInstant, isRepoName, outsidePaths, parseExcepted, parseExemption,
+  parsePrFiles, runtimeFiles, uncoveredLine, type Exemption,
 } from './e2e-scope.ts'
 
 const VERSION_ONLY = '@@ -2,3 +2,3 @@\n   "name": "github",\n-  "version": "0.19.4",\n+  "version": "0.19.5",\n   "author": {'
@@ -132,6 +133,85 @@ test('an exemption with an expiry has run out at that instant, not before; one w
   expect(expired(limited, at)).toBe(true)
   expect(expired(limited, at + 1)).toBe(true)
   expect(expired(EXEMPTION, Number.MAX_SAFE_INTEGER)).toBe(false)
+})
+
+// ---- the exemption that excuses the review too: green CI is enough ----
+
+const LANE: Exemption = { ...EXEMPTION, paths: ['webui/'], review: true }
+
+test('an exemption file keeps the review it excuses, only as true, and a revocation keeps none', () => {
+  expect(parseExemption(LANE)).toEqual(LANE)
+  expect(parseExemption(EXEMPTION)).not.toHaveProperty('review')
+  for (const bad of [false, 'yes', 1, null]) expect(parseExemption({ ...LANE, review: bad }), String(bad)).toBeUndefined()
+  expect(parseExemption({ ...LANE, exempt: false })).not.toHaveProperty('review')
+})
+
+test('the lines of an exemption that excuses the review say so, the one that ran out too', () => {
+  expect(exemptionLine(LANE)).toBe('Review and E2E exemption of acme/thing (paths webui/), 2026-11-13: no E2E on thing, 2026-11-13')
+  const limited = { ...LANE, until: '2026-11-15T22:00:00Z' }
+  expect(expiryLine(limited)).toBe('Review and E2E exemption of acme/thing expired at 2026-11-15T22:00:00Z: it no longer excuses the review or E2E')
+  expect(isExpiryLine(expiryLine(limited))).toBe(true)
+  expect(isExpiryLine(exemptionLine(limited))).toBe(false)
+})
+
+test('an exception list goes with the review alone, as a path inside the repository', () => {
+  const listed = { ...LANE, except_file: '.github/lane-except.txt' }
+  expect(parseExemption(listed)).toEqual(listed)
+  expect(parseExemption({ ...EXEMPTION, except_file: '.github/lane-except.txt' })).toBeUndefined()
+  for (const bad of ['', '/etc/passwd', '../x', 'a/./b', 'a b', 7, null]) expect(parseExemption({ ...LANE, except_file: bad }), String(bad)).toBeUndefined()
+  expect(parseExemption({ ...listed, exempt: false })).not.toHaveProperty('except_file')
+  expect(parseExcepted('# what may delete\n\n webui/src/rm/** \nwebui/api.ts\n')).toEqual(['webui/src/rm/**', 'webui/api.ts'])
+  expect(parseExcepted('\n# none\n')).toEqual([])
+})
+
+test('the files outside an exemption\'s paths are named once each, a moved file\'s old path too', () => {
+  const files = [{ filename: 'webui/a.vue' }, { filename: 'src/a.py' }, { filename: 'webui/b.vue', previous_filename: 'src/b.vue' }, { filename: 'src/a.py' }]
+  expect(outsidePaths(LANE, files)).toEqual(['src/a.py', 'src/b.vue'])
+  expect(outsidePaths(LANE, [{ filename: 'webui/a.vue' }])).toEqual([])
+})
+
+test('the review is excused only where every rule given holds, and the first that fails is the reason', () => {
+  const lane: Exemption = { ...LANE, labels: ['screen-lane'], except_file: '.github/lane-except.txt' }
+  const inside = [{ filename: 'webui/a.vue' }, { filename: 'webui/src/b.ts' }]
+  const list = ['webui/src/rm/**']
+  expect(coversReview(lane, ['Screen-Lane'], inside, 'fix: a screen', list)).toEqual({ excused: true })
+  // E2E alone, a revocation, or no scope: none.
+  expect(coversReview({ ...EXEMPTION, paths: ['webui/'] }, [], inside, 'fix: x')).toEqual({ excused: false })
+  expect(coversReview({ ...lane, exempt: false }, ['screen-lane'], inside, 'fix: x', list)).toEqual({ excused: false })
+  expect(coversReview({ ...EXEMPTION, review: true }, [], inside, 'fix: x')).toEqual({ excused: false, why: 'it names neither paths nor labels' })
+  // Files outside its paths, three named at most; a moved file's old path counts.
+  const outside = [...inside, { filename: 'a' }, { filename: 'webui/c.vue', previous_filename: 'b' }, { filename: 'c' }, { filename: 'd' }]
+  expect(coversReview(lane, ['screen-lane'], outside, 'fix: x', list)).toEqual({ excused: false, why: 'outside its paths, a, b, c and 1 more' })
+  // A file its exception list names, an old path too.
+  expect(coversReview(lane, ['screen-lane'], [...inside, { filename: 'webui/src/rm/x.ts' }], 'fix: x', list))
+    .toEqual({ excused: false, why: 'webui/src/rm/x.ts is in its exception list .github/lane-except.txt' })
+  expect(coversReview(lane, ['screen-lane'], [{ filename: 'webui/x.ts', previous_filename: 'webui/src/rm/x.ts' }], 'fix: x', list).excused).toBe(false)
+  // None of its labels, where one is enough for E2E.
+  expect(coversReview(lane, ['Not Ready'], inside, 'fix: x', list)).toEqual({ excused: false, why: 'it carries none of its labels (screen-lane)' })
+  expect(covers(lane, ['Not Ready'], inside)).toBe(true)
+  // A title that opens a feature; one unread excuses nothing and names nothing.
+  expect(coversReview(lane, ['screen-lane'], inside, 'feat(webui): a screen', list)).toEqual({ excused: false, why: 'its title opens a feature' })
+  expect(coversReview(lane, ['screen-lane'], inside, undefined, list)).toEqual({ excused: false })
+  // Its exception list unread or empty, said last: every other rule holds.
+  const unread = { excused: false, why: 'its exception list .github/lane-except.txt cannot be read on its base branch, or is empty', list: true }
+  expect(coversReview(lane, ['screen-lane'], inside, 'fix: x')).toEqual(unread)
+  expect(coversReview(lane, ['screen-lane'], inside, 'fix: x', [])).toEqual(unread)
+  expect(coversReview(lane, ['Not Ready'], inside, 'fix: x')).not.toHaveProperty('list')
+  // Files unread or none: nothing excused, nothing named.
+  expect(coversReview(lane, ['screen-lane'], undefined, 'fix: x', list)).toEqual({ excused: false })
+  expect(coversReview(lane, ['screen-lane'], [], 'fix: x', list)).toEqual({ excused: false })
+  // Labels alone need no file; paths alone no label.
+  expect(coversReview({ ...LANE, paths: [], labels: ['screen-lane'] }, ['screen-lane'], undefined, 'fix: x')).toEqual({ excused: true })
+  expect(coversReview(LANE, [], inside, 'fix: x')).toEqual({ excused: true })
+})
+
+test('the line of a review the exemption does not stand for says why, and is told from the others', () => {
+  const line = uncoveredLine(LANE, 'outside its paths, src/a.py')
+  expect(line).toBe('Review and E2E exemption of acme/thing does not cover its review: outside its paths, src/a.py')
+  expect(isUncoveredLine(line)).toBe(true)
+  expect(isUncoveredLine(exemptionLine(LANE))).toBe(false)
+  expect(isUncoveredLine('review: no record at 0123456')).toBe(false)
+  expect(isExpiryLine(line)).toBe(false)
 })
 
 test('the lines of an exemption with an expiry name it, the one that ran out says it no longer excuses E2E', () => {

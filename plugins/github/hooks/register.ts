@@ -14,7 +14,8 @@ import { FORGE, forgeContext, parseRecordStatus, type ForgePost } from '../core/
 import { FORGE_SESSION, forgeSync, POSTS_PER_TICK, supersededTests } from './forge-sync.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS } from '../core/readiness.ts'
 import {
-  covers, EXEMPT_DIR, expired, expiryLine, exemptionLine, exemptionPath, isExpiryLine, isInstant, isRepoName, parseExemption, parsePrFiles, runtimeFiles, type Exemption, type PrFile,
+  covers, EXEMPT_DIR, expired, expiryLine, exemptionLine, exemptionPath, isExpiryLine, isInstant, isRepoName, isRepoPath, isUncoveredLine, coversReview, parseExcepted, parseExemption,
+  parsePrFiles, runtimeFiles, uncoveredLine, type Exemption, type PrFile, type ReviewCover,
 } from './e2e-scope.ts'
 import { parsePlan, PLAN_DIR, PLAN_WRITER, planExcuses, needText, planInput, planPath, planText, WAIVED, type CheckPlan, type Excused } from './check-plan.ts'
 import { normalise } from './guards.ts'
@@ -1148,26 +1149,6 @@ async function runOut($: Mod, exemption: Exemption): Promise<boolean> {
   }
 }
 
-// The line of the operator's exemption that covers this pull request, or undefined. Any doubt (a
-// file or a list of files that cannot be read) covers nothing: the E2E record is asked as before.
-async function e2eExemptionOf($: Mod, gate: Gate): Promise<string | undefined> {
-  const exemption = await readExemption($, gate.repo)
-  if (!exemption?.exempt || (await runOut($, exemption))) return undefined
-  let files: PrFile[] | undefined
-  if (exemption.paths.length > 0) files = await prFiles($, gate.repo, Number(gate.pr)).catch(() => undefined)
-  return covers(exemption, gate.labels, files) ? exemptionLine(exemption) : undefined
-}
-
-// What a pull request misses, and one line more when its repository's exemption ran out while its E2E record is
-// missing: the operator's limit is why the exemption no longer stands for it. A rule by labels it does not carry,
-// or an E2E that failed, was never the exemption's to excuse: no line. A rule by paths is not read here, the line stays.
-async function missingWithExpiry($: Mod, gate: Gate, missing: string[]): Promise<string[]> {
-  if (!missing.some((item) => item.startsWith('e2e: no record'))) return missing
-  const exemption = await readExemption($, gate.repo)
-  if (!exemption?.exempt || !(await runOut($, exemption))) return missing
-  return exemption.paths.length > 0 || covers(exemption, gate.labels, undefined) ? [...missing, expiryLine(exemption)] : missing
-}
-
 // The pull request's check plan as it stands, or undefined when there is none or it cannot be read: then it owes every proof.
 async function readPlan($: Mod, repo: string, pr: number): Promise<CheckPlan | undefined> {
   try {
@@ -1181,12 +1162,73 @@ async function readPlan($: Mod, repo: string, pr: number): Promise<CheckPlan | u
   }
 }
 
-// The kinds that stand without a record at the head: those the plan excuses, E2E under the operator's exemption, and the
-// review and the E2E of a pull request in the light lane.
-async function excusedOf($: Mod, gate: Gate): Promise<Excused> {
-  const exempt = await e2eExemptionOf($, gate)
+// The globs of an exemption's exception list, read on the pull request's base branch and never at its head (a pull
+// request would take its own files off the list), or undefined when it cannot be read there.
+async function exceptedOf($: Mod, gate: Gate, path: string): Promise<string[] | undefined> {
+  if (!gate.base) return undefined
+  try {
+    const read: unknown = JSON.parse(await runGh($, 'file-at-ref', { path, ref: gate.base }, gate.repo))
+    const { content, binary } = (read ?? {}) as Record<string, unknown>
+    return typeof content === 'string' && binary !== true ? parseExcepted(content) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Whether the exemption stands for the review of a pull request with no check plan, its exception list read only once
+// every other rule holds. A base another pull request heads holds a list nobody reviewed: none is read there.
+async function reviewCoverOf($: Mod, gate: Gate, exemption: Exemption, files: PrFile[] | undefined): Promise<ReviewCover> {
+  const cover = coversReview(exemption, gate.labels, files, gate.title)
+  if (cover.excused || !cover.list || exemption.except_file === undefined) return cover
+  if (gate.stacked === true) return { excused: false, why: 'it is stacked on ' + (gate.base || 'another pull request') + ', whose exception list no review read' }
+  return coversReview(exemption, gate.labels, files, gate.title, await exceptedOf($, gate, exemption.except_file))
+}
+
+/*
+ * What stands for a pull request's records, and what the gate says beside those it still misses.
+ * excused: the kinds that stand without a record at the head: those the plan excuses, E2E under the operator's exemption,
+ *   the review too when that exemption excuses it (`review`, every rule it gives: coversReview) and the pull request
+ *   has no check plan, and the review and the E2E of a pull request in the light lane. Any doubt (an exemption file, a
+ *   list of files or an exception list that cannot be read) covers nothing: the records are asked as before.
+ * ranOut: the repository's exemption, past the operator's limit. planned: the pull request has a check plan.
+ * uncovered: the line saying why an exemption that excuses the review does not stand for this one.
+ */
+type Lane = { excused: Excused; planned: boolean; ranOut?: Exemption; uncovered?: string }
+
+async function laneOf($: Mod, gate: Gate): Promise<Lane> {
+  const exemption = await readExemption($, gate.repo)
+  const ranOut = exemption?.exempt === true && (await runOut($, exemption))
+  const standing = exemption?.exempt === true && !ranOut ? exemption : undefined
+  let files: PrFile[] | undefined
+  if (standing && (standing.paths.length > 0 || standing.except_file !== undefined)) files = await prFiles($, gate.repo, Number(gate.pr)).catch(() => undefined)
+  const line = standing && covers(standing, gate.labels, files) ? exemptionLine(standing) : undefined
   const plan = await readPlan($, gate.repo, Number(gate.pr))
-  return { ...lightExcuses(plan !== undefined, gate, await lightCiOffOf($, gate)), ...(exempt ? { e2e: exempt } : {}), ...planExcuses(plan) }
+  // A check plan states the review it wants: the exemption stands for none it planned.
+  const review = standing?.review && !plan ? await reviewCoverOf($, gate, standing, files) : undefined
+  return {
+    excused: {
+      ...lightExcuses(plan !== undefined, gate, await lightCiOffOf($, gate)),
+      ...(line ? { e2e: line } : {}),
+      ...(standing && review?.excused ? { review: exemptionLine(standing) } : {}),
+      ...planExcuses(plan),
+    },
+    planned: plan !== undefined,
+    ...(exemption && ranOut ? { ranOut: exemption } : {}),
+    ...(standing && review && !review.excused && review.why !== undefined ? { uncovered: uncoveredLine(standing, review.why) } : {}),
+  }
+}
+
+// What a pull request misses, and one line more beside a record the exemption would have stood for:
+// - the exemption ran out while its E2E record is missing, or its review record when it excused the review: the
+//   operator's limit is why it no longer stands. A rule by labels the pull request does not carry, or a run that
+//   failed, was never the exemption's to excuse: no line. A rule by paths is not read here, the line stays.
+// - its review record is missing and an exemption that excuses the review does not stand for it: the line says why.
+function missingWithLane(gate: Gate, missing: string[], lane: Lane): string[] {
+  const lacks = (kind: string) => missing.some((item) => item.startsWith(kind + ': no record'))
+  if (lane.uncovered !== undefined && lacks('review')) return [...missing, lane.uncovered]
+  const exemption = lane.ranOut
+  if (!exemption || !(lacks('e2e') || (exemption.review === true && !lane.planned && lacks('review')))) return missing
+  return exemption.paths.length > 0 || covers(exemption, gate.labels, undefined) ? [...missing, expiryLine(exemption)] : missing
 }
 
 type Readiness = { gate?: Gate; missing: string[]; carried?: Carried[]; error?: string }
@@ -1208,8 +1250,9 @@ async function readiness($: Mod, repo: string, pr: number, sha?: string, holding
     throw err
   }
   const carried = await carriedRecords($, gate, files)
-  const missing = missingItems(gate, files, sha, await excusedOf($, gate), carried, holding ? 'gate' : undefined, await lightCiOffOf($, gate))
-  return { gate, missing: await missingWithExpiry($, gate, missing), carried }
+  const lane = await laneOf($, gate)
+  const missing = missingItems(gate, files, sha, lane.excused, carried, holding ? 'gate' : undefined, await lightCiOffOf($, gate))
+  return { gate, missing: missingWithLane(gate, missing, lane), carried }
 }
 
 /*
@@ -1455,12 +1498,13 @@ async function readGate($: Mod, repo: string, pr: number, known?: Gate, always =
   let ciText: string | undefined
   try {
     gate = known ?? parseGate(await runGh($, 'pr-gate', { pr }, repo))
-    excused = await excusedOf($, gate)
+    const lane = await laneOf($, gate)
+    excused = lane.excused
     const files = await headRecords($, gate)
     const { head } = gate
     carried = await carriedRecords($, gate, files, () => sinkOf($, watch, head))
     const off = await lightCiOffOf($, gate)
-    missing = await missingWithExpiry($, gate, missingItems(gate, files, undefined, excused, carried, undefined, off))
+    missing = missingWithLane(gate, missingItems(gate, files, undefined, excused, carried, undefined, off), lane)
     accepted = reviewAccepted(gate, files)
     ciText = stackedCi(gate, files, carried, off)
   } catch (err: unknown) {
@@ -2346,9 +2390,9 @@ async function heldNotReady($: Mod, name: string, repo: string, pr: number, r: R
   }
 }
 
-// Whether a pull request misses only records absent at its head, the exemption's expiry line beside them.
+// Whether a pull request misses only records absent at its head, the exemption's line (ran out, or not standing for its review) beside them.
 function missesOnlyRecords(missing: string[]): boolean {
-  return onlyAbsentRecords(missing.filter((item) => !isExpiryLine(item)))
+  return onlyAbsentRecords(missing.filter((item) => !isExpiryLine(item) && !isUncoveredLine(item)))
 }
 
 /*
@@ -2991,8 +3035,9 @@ const RULES_MAX = 50
 const isRule = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length <= RULES_MAX && value.every((v) => typeof v === 'string' && v.trim() !== '' && v.length <= 200)
 
-// The record tool's {repo, exempt, detail, paths?, labels?}: the operator exempts a repository's pull
-// requests from E2E (all, or those a rule names), or revokes it, in their words.
+// The record tool's {repo, exempt, detail, paths?, labels?, until?, review?, except_file?}: the operator exempts a
+// repository's pull requests from E2E (all, or those a rule names), from the review too with `review` (green CI is
+// then enough for those every rule holds for, less the files its exception list names), or revokes it, in their words.
 async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answer> {
   if (typeof e['exempt'] !== 'boolean') return { deny: 'github: an E2E exemption says in or out: {"exempt": true} or {"exempt": false}' }
   const repo = await targetRepo($, { repo: e['repo'], args: {} })
@@ -3011,6 +3056,13 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
     const now = await Promise.resolve($.clock.now()).then(Number, () => NaN)
     if (!(Date.parse(until) > now)) return { deny: 'github: "until" ' + until + ' is already past: an exemption that ends before it begins exempts nothing.' }
   }
+  const review: unknown = e['review'] ?? undefined
+  if (review !== undefined && typeof review !== 'boolean') return { deny: 'github: "review" is true to exempt from the review too, or left out.' }
+  if (review === true && !e['exempt']) return { deny: 'github: an E2E exemption is revoked with no "review": revoking it ends what it excused, the review included.' }
+  if (review === true && paths.length === 0 && labels.length === 0) return { deny: 'github: an exemption from the review names its scope: "paths", "labels" or both.' }
+  const list: unknown = e['except_file'] ?? undefined
+  if (list !== undefined && review !== true) return { deny: 'github: "except_file" goes with "review": true, the lane it leaves files out of.' }
+  if (list !== undefined && (typeof list !== 'string' || !isRepoPath(list))) return { deny: 'github: "except_file" is the path of a file in the repository, read on the base branch: .github/lane-except.txt' }
   const refused = quotedWordsRefusal('an E2E exemption', detail)
   if (refused) return await refuse($, REFUSED.recordUnquoted, refused, { repo })
   const dir = await dataDir($)
@@ -3023,7 +3075,10 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
   }
   const exempt: boolean = e['exempt']
   const kept = exempt ? { paths: paths.map((p: string) => p.trim()), labels: labels.map((l: string) => l.trim()) } : { paths: [], labels: [] }
-  const body = { v: 1, repo: repo.toLowerCase(), exempt, ...kept, detail, session, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), ...(until === undefined ? {} : { until }) }
+  const body = {
+    v: 1, repo: repo.toLowerCase(), exempt, ...kept, detail, session, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+    ...(until === undefined ? {} : { until }), ...(review === true ? { review, ...(list === undefined ? {} : { except_file: list }) } : {}),
+  }
   const path = exemptionPath(dir, repo)
   await withListLock($, path, () => writeAutoMerge($, path, JSON.stringify(body, null, 2) + '\n'))
   if (!exempt) return { result: 'github: ' + repo + ' no longer exempt from E2E' }
@@ -3031,6 +3086,14 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
     ...(kept.labels.length > 0 ? ['carrying ' + kept.labels.join(' or ')] : []),
     ...(kept.paths.length > 0 ? ['whose files all match ' + kept.paths.join(' or ')] : []),
   ]
+  if (review === true) {
+    // Every rule holds for the review; one is enough for E2E.
+    return {
+      result: 'github: ' + repo + ' exempt from the review for its pull requests ' + rules.join(' and ') + ', a title that opens a feature aside'
+        + (list === undefined ? '' : ', and the files ' + list + ' names on the base branch') + '; from E2E for those ' + rules.join(' or ')
+        + (until === undefined ? '' : '; until ' + until),
+    }
+  }
   return { result: 'github: ' + repo + ' exempt from E2E for ' + (rules.length > 0 ? 'its pull requests ' + rules.join(' or ') : 'all its pull requests') + (until === undefined ? '' : ' until ' + until) }
 }
 
@@ -3627,7 +3690,7 @@ export function register(on: On<Mod>): void {
         description:
           'Record a pull request\'s E2E at its head, from a clean checkout of it: pass or fail computed from "ran" (a command line this session ran there in Bash), or stated with none, or a "ran" not seen, '
           + 'not-applicable with its reason when no file holds runtime (docs, tests, CI, prompts), or waived on the operator\'s quoted, dated words. '
-          + '{repo, exempt, paths?, labels?, until?} exempts a repository\'s pull requests for good, or until the instant given '
+          + '{repo, exempt, paths?, labels?, until?, review?, except_file?} exempts a repository\'s pull requests for good, or until the instant given '
           + '(false revokes) and quotes the operator\'s dated words in detail. See '
           + root + '/engine/REFERENCE.md « Records ».',
         inputSchema: {
@@ -3643,6 +3706,8 @@ export function register(on: On<Mod>): void {
             paths: { type: 'array', items: { type: 'string' }, description: 'exempt only pull requests whose files all match these globs' },
             labels: { type: 'array', items: { type: 'string' }, description: 'exempt only pull requests carrying one of these labels' },
             until: { type: 'string', description: 'the exemption ends at this instant, ISO UTC to the second (2026-11-15T22:00:00Z)' },
+            review: { type: 'boolean', description: 'true: the exemption excuses the review too where every rule given holds, green CI is enough' },
+            except_file: { type: 'string', description: 'with review: a repository file of globs, read on the base branch, whose files keep their review' },
             plan: {
               type: 'object',
               description: 'the check plan, from ' + PLAN_WRITER.tool + ' only: each "<need>" or "<need>: <reason>"; one left out needs the first; a required review "required: max <n>", its rounds from 1 to ' + REVIEW_ROUNDS.cap,
