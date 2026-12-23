@@ -34,7 +34,7 @@ declared once in `plugins/telemetry/hooks/schema.ts`. The writer accepts exactly
 kinds, and the export generates the logs repository's schema pages from the same list (« Index »).
 
 `role` is read from the title by core's `parseSessionName` (`orchestrator`, `coordinator`,
-`agent`, `auditor`), `reviewer` for a title starting with `Review`, else `other`. Merges and
+`worker`, `auditor`), `reviewer` for a title starting with `Review`, else `other`. Merges and
 readiness are the github tool's calls (`tool_call.command`: `pr-merge`, `pr-gate`,
 `pr-ready`, `pr-readiness`).
 
@@ -86,11 +86,9 @@ seven day files:
 
 The store alone says what is done: nothing else is kept, so a sweep run twice writes nothing twice.
 
-**Not done: the dispatch record's own rows.** The `dispatch` events are still read from the
-`dispatch-record.sh` command lines. The record's owner publishes its writes in its journal (audit
-events `step` and `link`: record, row, step, head, session), which carry neither the class, the
-tier, the model, the effort nor every subcommand; the events come from the owner once its
-published facts hold what the command line gives.
+**The dispatch record's own rows.** A `dispatch` event is read from the event the record's script
+publishes in the orchestrator's journal (core's audit contract, kind `dispatch`), by the day's
+sweep (`lib/sweep.ts`), never from a command line.
 
 ## What is not recorded (secrets win over « toutes les données »)
 
