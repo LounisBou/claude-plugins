@@ -214,6 +214,22 @@ test('a turn end that carries the session\'s whole cumulative cost as its own, w
   })
 })
 
+// Seen 2026-12-23: one audit changed session seventeen times in a day, and no figure of the report said it.
+test('the life of an auditor\'s and a coordinator\'s sessions is said beside the orchestrators\'', () => {
+  const events = [
+    ev('2026-11-10T09:00:00Z', 'session_end', S(1), { duration_ms: 7_200_000, role: 'orchestrator' }),
+    ev('2026-11-10T09:00:00Z', 'session_end', S(2), { duration_ms: 1_200_000, role: 'auditor' }),
+    ev('2026-11-10T10:00:00Z', 'session_end', S(3), { duration_ms: 2_400_000, role: 'auditor' }),
+    ev('2026-11-10T10:00:00Z', 'session_end', S(4), { duration_ms: 3_600_000, role: 'worker' }),
+  ]
+  scratch({ events }, config => {
+    assert.equal(find(lines(config), '2 '), '2 life of an orchestrator session: median 2.0 h over 1 orchestrator sessions (target ≥ 2.0 h); auditor median 30 min over 2')
+  })
+  scratch({ events: events.slice(1) }, config => {
+    assert.equal(find(lines(config), '2 '), '2 life of an orchestrator session: n/a — no orchestrator session ended in the week; auditor median 30 min over 2')
+  })
+})
+
 test('a start written while the session runs, by a module loaded again, is no new session: its turn there is no first turn', () => {
   const events = [
     ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator' }),

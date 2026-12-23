@@ -893,7 +893,10 @@ export function report(input: ReportInput): string[] {
   }
   const high = turns.filter(t => t.tokens > TARGETS.contextTokens).length
   const orchestrators = [...sessions].filter(([, s]) => s.role === 'orchestrator')
-  const lives = orchestrators.flatMap(([, s]) => (s.life !== undefined && Number.isFinite(s.life) ? [s.life] : []))
+  const livesOf = (role: string): number[] => [...sessions].flatMap(([, s]) => (s.role === role && s.life !== undefined && Number.isFinite(s.life) ? [s.life] : []))
+  const lives = livesOf('orchestrator')
+  // The other roles that hold a mission across sessions: a short life there is a succession every few minutes.
+  const otherLives = ['auditor', 'coordinator'].flatMap(role => { const xs = livesOf(role); return xs.length === 0 ? [] : [`${role} median ${span(median(xs) ?? 0)} over ${xs.length}`] })
   const starts = new Map<string, number>()
   for (const { name, value } of filesOf(join(module, MEASURE_DIR), json, skipped, '.json')) {
     const measured = parseMeasure(JSON.stringify(value))
@@ -944,7 +947,7 @@ export function report(input: ReportInput): string[] {
   const onMain = runs.flatMap(([, r]) => (typeof r === 'string' ? [] : r.map(record).filter(x => inWindow(dayOf(text(x['createdAt']))))))
   const figures: string[] = [
     turns.length === 0 ? NA('no turn_end event with a context fill in the week') : `${high} of ${turns.length} turns above ${tok(TARGETS.contextTokens)} (${pct(high, turns.length)}), peak ${tok(turns.reduce((n, t) => Math.max(n, t.tokens), 0))}; ${[...roleTurns].map(([role, xs]) => `${role} ${xs.filter(x => x > TARGETS.contextTokens).length}/${xs.length} median ${tok(median(xs) ?? 0)}`).join(', ')}`,
-    lives.length === 0 ? NA('no orchestrator session ended in the week') : `median ${span(median(lives) ?? 0)} over ${lives.length} orchestrator sessions (target ≥ ${span(TARGETS.generationMs)})`,
+    `${lives.length === 0 ? NA('no orchestrator session ended in the week') : `median ${span(median(lives) ?? 0)} over ${lives.length} orchestrator sessions (target ≥ ${span(TARGETS.generationMs)})`}${otherLives.length === 0 ? '' : `; ${otherLives.join(', ')}`}`,
     firsts.length === 0 ? NA('no orchestrator start in a measure file and no turn_end of one') : `median ${tok(median(firsts) ?? 0)} over ${firsts.length} orchestrator sessions (target ≤ ${tok(TARGETS.firstTurnTokens)})`,
     merged === undefined && lineMedian === undefined ? NA('no pull request merged and no line closed in the week') : `pull request ${merged === undefined ? NA('none merged') : `median ${span(merged)} over ${delays.length}${unlisted > 0 ? `, ${unlisted} repository listing(s) n/a` : ''}`}; row → merge ${mergeMedian === undefined ? NA('no row names a pull request merged in the week') : `median ${span(mergeMedian)} over ${toMerge.length}`} (target ≤ ${span(TARGETS.lineToMergeMs)}); row open → close ${lineMedian === undefined ? NA('none closed') : `median ${span(lineMedian)} over ${lines.length}`}`,
     round.length === 0 ? NA('no operator question in round/ for the week') : `${repeated} of ${round.length} questions repeat an earlier one's blocks line, exact match (a floor; target 0)`,
