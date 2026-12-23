@@ -400,7 +400,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       }
       const { name, tty } = await readName($, tick.memo.transcript ?? '', sessionId)
       const role = roleOf(name)
-      if (!role) return answer()                       // a session never spoken to
+      // A session of no role is never spoken to: it loads a newer install as the others do, and is told nothing.
       // The coordinator's line names a file: the plugin's own directory makes it
       // openable from any cwd. The module's environment carries no
       // CLAUDE_PLUGIN_ROOT (the host sets it for hook processes only), so the
@@ -411,7 +411,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       const reading = parseMeasure(String(raw ?? ''))
       // The reload asked at the last turn's end left this very module in place: it loaded nothing.
       if (tick.memo.asked) {
-        blocks.push(versionAnnouncement(tick.memo.asked))
+        if (role) blocks.push(versionAnnouncement(tick.memo.asked))
         tick.memo.failed = tick.memo.asked.installed
         await markReloadFailed($, sessionId)
         tick.memo.asked = null
@@ -421,21 +421,22 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // read its conf; an orchestrator only once its generation has lived. A reload that did not load,
       // asked by a module since replaced, is told. A worker ends at its merge and keeps its version,
       // unless it was spawned resident: it ends at none.
-      if (role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(reading, Date.now()))
+      if (!role || role === 'coordinator' || role === 'auditor' || (role === 'orchestrator' && generationLived(reading, Date.now()))
         || (role === 'worker' && await isResident($, tty))) {
         const newer = await newerInstalled($.plugin.root, (path: string) => $.fs.read(path), tick.memo.toldCommit)
         if (newer) {
           const { ask, decided, failed } = await weighReload($, tick.memo, newer)
-          if (failed) blocks.push(versionAnnouncement(failed))
+          if (failed && role) blocks.push(versionAnnouncement(failed))
           if (decided) {
             if (await changesRuntime($, newer)) {
               if (ask) tick.memo.reload = newer
-              if (role !== 'auditor') await reloadHomes($, newer)
+              if (role && role !== 'auditor') await reloadHomes($, newer)
             }
             tick.memo.toldCommit = newer.installed
           }
         }
       }
+      if (!role) return answer()
       // Unmeasured, or an orchestrator or an auditor, relieved in place with no word of the gate (relief.ts): no gate to tell.
       if (!reading || relievedInPlace(role)) return answer()
       const env = await gateEnv($)
