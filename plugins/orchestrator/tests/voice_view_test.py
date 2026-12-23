@@ -11,6 +11,7 @@ import json
 import os
 import pty
 import queue
+import re
 import select
 import shlex
 import shutil
@@ -27,9 +28,11 @@ sys.path.insert(0, os.path.join(ROOT, "hooks"))
 import voice_view as vv  # noqa: E402
 
 SAID = "bonjour le monde ceci est un essai"
+HEARD = "bonjour le"  # what the engine's box holds, dimmed, while it records
 
 ENGINE = r'''#!%(python)s
-# Stands in for the hidden CLI in hold mode: Spaces held record, a release gives a transcript.
+# Stands in for the hidden CLI in hold mode: Spaces held record, the words it hears dimmed, and a release gives a
+# transcript.
 import json, os, select, sys, time, tty
 open(%(argv)r, "w").write(json.dumps(sys.argv[1:]))
 tty.setraw(0)
@@ -37,7 +40,7 @@ text, state, run, last = "", "idle", 0, 0.0
 def draw():
     line = "❯\xa0" + (text or "\x1b[2mTry \"stub\"\x1b[0m")
     if state == "rec":
-        line = "❯\xa0" + text + "▁"
+        line = "❯\xa0" + text + "\x1b[2m" + %(heard)r + "\x1b[0m▁"
     os.write(1, ("\x1b[H\x1b[2J" + "─" * 20 + "\r\n" + line + "\r\n" + "─" * 20).encode())
 draw()
 while True:
@@ -376,6 +379,14 @@ class Rules(unittest.TestCase):
     def test_an_engine_that_cannot_be_ended_ends_no_view(self):
         vv.Engine({"dir": "/nonexistent", "tmux": "/nonexistent/tmux", "socket": "none"}).kill()
 
+    def test_the_words_heard_are_the_box_s_without_its_hint_and_their_end_where_too_long(self):
+        self.assertEqual(vv.spoken("bonjour", "le monde", "a hint"), "bonjour le monde")
+        self.assertEqual(vv.spoken("", "a hint", "a hint"), "")
+        self.assertEqual(vv.spoken("bonjour", 'Try "fix the bug"', ""), "bonjour")
+        self.assertEqual(vv.last_words("un deux trois", 20), "un deux trois")
+        self.assertEqual(vv.last_words("un deux trois quatre", 12), "…quatre")
+        self.assertEqual(vv.last_words("abcdefghij", 5), "…ghij", "a word longer than the room is cut")
+
     def test_a_dictation_is_sent_as_the_cli_sends_it(self):
         self.assertTrue(vv.submits("un deux trois", "tap", False))
         self.assertFalse(vv.submits("un deux", "tap", False))
@@ -396,7 +407,8 @@ class Home:
             json.dump({"voice": {"enabled": voice, "mode": "tap"}, "language": "french"}, handle)
         engine = os.path.join(self.dir, "cli")
         with open(engine, "w", encoding="utf-8") as handle:
-            handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": said.format(dir=self.dir)})
+            handle.write(ENGINE % {"python": sys.executable, "argv": self.argv, "said": said.format(dir=self.dir),
+                                   "heard": HEARD})
         os.chmod(engine, 0o755)
         TEMPORARY.append(self.dir)
         # Stands in for this Mac's clipboard, which no test touches.
@@ -750,6 +762,33 @@ class View(Viewed):
         self.until(lambda: SAID.encode() in self.logged())
         self.pause()
         self.assertEqual(self.given().replace(b"\x1b[13u", b"\r"), b"\x1b[200~" + SAID.encode() + b"\x1b[201~\rz")
+
+    def test_the_view_s_bottom_line_says_the_recording_and_its_words_to_this_view_alone(self):
+        other, fd = pty.fork()  # a second client of the same session
+        if other == 0:
+            os.execvpe("tmux", ["tmux", "-L", self.remote, "attach", "-t", "home"], self.home.env)
+        self.pause(1.0)
+        self.dictate()
+        sign = re.escape(("%s %s" % (vv.REC, HEARD)).encode())
+        self.until(lambda: re.search(rb"(?<!\x1b\]0;)" + sign, self.seen))
+        self.assertIn(b"\x1b]0;" + ("%s %s" % (vv.REC, HEARD)).encode() + b"\x07", self.seen, "and in the tab's title")
+        self.seen = b""
+        self.type(b" ")
+        self.until(lambda: SAID.encode() in self.logged())
+        tab = b" " + self.home.tmux(self.remote, "display-message", "-p", "-t", "home", "#W").stdout.strip() + b" "
+        self.until(lambda: self.seen.rfind(tab) > self.seen.rfind("transcribing".encode()) > 0)  # the line is the tabs' again
+        os.kill(other, 1)
+        seen = b""
+        while select.select([fd], [], [], 0.2)[0]:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            seen += data
+        os.waitpid(other, 0)
+        self.assertNotIn(b"REC", seen, "another client of the session is shown nothing")
 
     def test_a_view(self):
         for key in (b"a", b"b", b" ", b"c"):

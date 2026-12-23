@@ -25,6 +25,11 @@ dropped; a paste begun during one is dropped. The remote receives text, never au
 no typed Space asked for is ignored. With no remote relay, with voice off in the operator's settings, with
 no tmux or no host CLI here, or with the `off` file there, no Space is asked about and the keys pass.
 
+What the tab's title says (the recording sign, why a text was not given, a copy that failed) is also sent
+to a remote relay that said « shows », which shows it on the view's bottom line. While the engine records,
+the sign is followed by the words its box holds so far, read every LOOK_HEARD and said again every
+SAY_AGAIN (a click in the view clears its line); the end of them where they are longer than the terminal.
+
 <config> is JSON: version 1, tmux and cli (the host's), each a path or null, dir (this relay's own), off,
 socket (the engine's tmux server), configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null)
 and, if not pbcopy, copy.
@@ -40,6 +45,7 @@ import secrets
 import select
 import shlex
 import signal
+import struct
 import subprocess
 import sys
 import termios
@@ -80,6 +86,9 @@ SETTLE_MIN, SETTLE_STABLE, SETTLE_EMPTY, SETTLE_MAX = 0.35, 0.3, 1.5, 10.0
 IDLE_LIMIT, TOTAL_LIMIT = 60.0, 600.0  # as the CLI's tap mode: no new word, and in all
 READY_MAX = 40.0
 LISTEN_MAX = 6.0  # a ready engine that shows no level bar by then does not record
+LOOK_HEARD = 0.25  # how often the engine's box is read while it records
+SAY_AGAIN = 2.0  # the words unchanged are said again this often
+REC = "● REC (Space: stop, Esc: cancel)"
 CHECK_MAX = 3.0  # a remote that has not answered by then has said no
 CLEARS = 60  # a leftover of several lines goes a line at a time
 NOTICE, KEPT_NOTICE = 3.0, 10.0
@@ -129,6 +138,20 @@ def voice_settings(config):
 def usable(config):
     tools = all(config.get(key) and os.access(config[key], os.X_OK) for key in ("tmux", "cli"))
     return tools and voice_settings(config)["enabled"]  # the `off` file is read at each Space (may_ask)
+
+
+def spoken(text, dim, placeholder):
+    """The words in the engine's box: those it has settled and, dimmed, those it still hears. Its hint is none."""
+    heard = "" if dim == placeholder or dim.startswith('Try "') else dim
+    return " ".join(part for part in (text, heard) if part)
+
+
+def last_words(words, room):
+    """`words`, or their end cut at a word where they are longer than `room`."""
+    if len(words) <= room:
+        return words
+    kept = words[len(words) - max(room, 2) + 1:]
+    return "…" + kept[kept.find(" ") + 1:]
 
 
 def submits(text, mode, auto):
@@ -431,14 +454,14 @@ class Engine:
                                 env=self.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         try:
-            started = changed = look = time.monotonic()
+            started = changed = look = told = time.monotonic()
             heard, listening, limited = None, False, False
             while not stop.is_set():
                 keys.stdin.write(b"send-keys -t engine" + b" Space" * HELD + b"\n")
                 keys.stdin.flush()
                 now = time.monotonic()
                 if now >= look:
-                    look = now + (0.5 if listening else 0.15)
+                    look = now + (LOOK_HEARD if listening else 0.15)
                     screen = self.capture()
                     text, dim, level = input_line(screen)
                     if level and not listening:
@@ -448,6 +471,9 @@ class Engine:
                         raise RuntimeError("no recording: " + under_box(screen))
                     if (text, dim) != heard:
                         heard, changed = (text, dim), now
+                    if listening and (changed == now or now - told >= SAY_AGAIN):
+                        told = now
+                        post("words", spoken(text, dim, placeholder))
                     if not limited and (now - changed > IDLE_LIMIT or now - started > TOTAL_LIMIT):
                         limited = True
                         post("limit")
@@ -473,7 +499,7 @@ class Engine:
             time.sleep(0.1)
             text, dim, level = input_line(self.capture())
             now = time.monotonic()
-            if text != last or level or (dim and dim != placeholder and not dim.startswith('Try "')):
+            if text != last or level or spoken("", dim, placeholder):
                 last, since = text, now
             elif now - released >= (SETTLE_MIN if text else SETTLE_EMPTY) and now - since >= SETTLE_STABLE:
                 break
@@ -843,6 +869,7 @@ def run(config, argv):
     def send(data, typed=False):
         to_child.extend(drops.feed(data, typed))
     remote_relay = False
+    remote_shows = False  # the remote relay shows a line in the view
     off_seen = False
 
     def may_ask():
@@ -871,6 +898,20 @@ def run(config, argv):
             titled = True
         label = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", label)  # an engine's words end no title
         to_term.extend(b"\x1b]0;" + label.encode() + b"\x07")
+        show(label)
+
+    def show(label):
+        """The title's words on the view's bottom line too, where its remote relay shows them; none clears it."""
+        if remote_shows:
+            send(b"\x1b]7771;show;" + label.encode().hex().encode() + b"\x07")
+
+    def recording(words=""):
+        """The sign, and after it the words heard so far, their end where the terminal is narrower."""
+        try:
+            columns = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))[1] or 80  # no size: 80
+        except OSError:
+            columns = 80
+        title(REC + (" " + last_words(words, columns - len(REC) - 2) if words else ""))
 
     def untitle():
         nonlocal titled, notice_until
@@ -878,6 +919,7 @@ def run(config, argv):
         if titled:
             to_term.extend(b"\x1b[23;0t" + (output.title or b""))
             titled = False
+            show("")
 
     def notice(label, seconds=NOTICE, kind="voice"):
         nonlocal notice_until
@@ -984,6 +1026,8 @@ def run(config, argv):
                     for word in said:
                         if word == "ready":
                             remote_relay = True
+                        elif word == "shows":
+                            remote_shows = True
                         elif word == "start":
                             apply(keys.start_said(now))
                         elif word in ("empty", "busy") and pending is not None:
@@ -1016,7 +1060,10 @@ def run(config, argv):
                         continue
                     elif kind == "listening":
                         keys.heard = True
-                        title("● REC (Space: stop, Esc: cancel)")
+                        recording()
+                    elif kind == "words":
+                        if keys.state == "recording":
+                            recording(value)
                     elif kind == "limit":
                         if keys.state == "recording":
                             apply(keys.stop())
