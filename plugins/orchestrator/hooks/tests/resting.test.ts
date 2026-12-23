@@ -2,7 +2,7 @@
 // The launched sessions that are not working, over a faked $: the store's rows, wait files, chains and host records of
 // one orchestrator's tick, and what it closes, tells itself and tells the operator.
 import { expect, test } from 'claude-code/testing'
-import { IDLE_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
+import { CLOSE_MS, IDLE_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { atRestPastCache } from '../supervision.ts'
 import { register as registerSupervision, relayTurnEnd } from '../supervision.ts'
@@ -909,4 +909,90 @@ test('close lines alone wake no orchestrator at rest past its cache: they are ke
   expect(prompts).toEqual([])
   expect([...files].find(([path]) => path.endsWith('/store/news/sessions/s-me'))?.[1]).toContain('[module] Work: mine is closed on its delivery; within the hour the launcher\'s `spawn --resume s-mine --dir "/w/clone" --title "Work: mine"` resumes it.')
   expect(JSON.parse(files.get(HELD)!)).toEqual([])
+})
+
+// A session of no role (s-me) that launched one of no role (s-mine, window @2); s-lost, of no role too, sits on a tty
+// its chain still names for a window long gone.
+function launchedWorld() {
+  const made = world()
+  const { files } = made
+  const row = (id: string, pid: string, tty: string, name: string, pane: number) => files.set(`${DATA}/store/sessions/${id}`, JSON.stringify({
+    role: null, name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(),
+    pid, tty: `/dev/${tty}`, tmux: `home:@${pane}.%${pane}`, chain_owner: `tmux:/s:%${pane}`,
+  }))
+  row('s-me', '501', 'ttys001', 'Fable: plugins', 1)
+  row('s-mine', '502', 'ttys002', 'Fix: mine', 2)
+  row('s-lost', '505', 'ttys005', 'Notes', 5)
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Fix: mine', status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone' }))
+  files.delete(`${DATA}/store/waits/s-mine`)
+  const entry = (window: number, tty: string) => JSON.stringify({ tab_id: `tmux:/s:@${window}`, tty: `/dev/${tty}`, owner: 'tmux:/s:%1' })
+  files.set(`${DATA}/chains/ttys001.jsonl`, `${entry(2, 'ttys002')}\n${entry(9, 'ttys005')}\n`)
+  return made
+}
+
+test('a session of no role is told the session it launched, of no role too, and nothing else of the machine; left at rest past the bound it is closed', async () => {
+  const { dollar, prompts, closes, pushes, checkout } = launchedWorld()
+  await restingTick(dollar, NOW)
+  // Its own alone: no orphan closed or told, nothing of the operator's own session on a recycled tty.
+  expect(closes).toEqual([])
+  expect(pushes).toEqual([])
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]!.split('\n')).toHaveLength(1)
+  for (const part of ['Fix: mine (/dev/ttys002, session s-mine) has not been working for 720 min', 'send it its next step', 'the module closes it 90 min into its rest']) expect(prompts[0]).toContain(part)
+  // Told, and still at rest: a tree that holds work keeps it open, said once.
+  checkout.status = ' M a.ts\n'
+  await restingTick(dollar, NOW + 500)
+  await restingTick(dollar, NOW + 1000)
+  expect(prompts).toHaveLength(2)
+  expect(prompts[1]).toContain('Fix: mine (/dev/ttys002, session s-mine) rested 720 min and is not closed: tree not clean')
+  expect(closes).toEqual([])
+  // Clean, it is closed by the launcher's close, and said.
+  checkout.status = ''
+  await restingTick(dollar, NOW + 1500)
+  expect(closes.map(argv => argv.slice(3))).toEqual([['--tty', '/dev/ttys002', '--expect-title', 'Fix: mine']])
+  expect(prompts[2]).toContain('rested 720 min and is closed')
+  expect(prompts[2]).toContain('spawn --resume s-mine')
+})
+
+test('a session told before the close bound is not closed, nor one that waits on something', async () => {
+  const { dollar, files, prompts, closes } = launchedWorld()
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Fix: mine', status: 'idle', statusUpdatedAt: NOW - CLOSE_MS + 60_000, cwd: '/w/clone' }))
+  await restingTick(dollar, NOW)
+  await restingTick(dollar, NOW + 500)
+  expect(prompts).toHaveLength(1)
+  expect(closes).toEqual([])
+  // Past the bound a minute later, but waiting on work of its own: told once, kept.
+  files.set(`${DATA}/store/waits/s-mine`, JSON.stringify({ name: 'Fix: mine', pid: '502', waiting: 'waiting', blocks: 'the merge' }))
+  await restingTick(dollar, NOW + 120_000)
+  expect(closes).toEqual([])
+})
+
+test('an orchestrator\'s worker told and left at rest past the bound is closed too', async () => {
+  const { dollar, files, prompts, closed } = world()
+  files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'idle', statusUpdatedAt: LONG_AGO, cwd: '/w/clone' }))
+  files.delete(`${DATA}/store/waits/s-mine`)
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys006'])
+  await restingTick(dollar, NOW + 500)
+  expect(closed()).toEqual(['/dev/ttys006', '/dev/ttys002'])
+  expect(prompts.at(-1)).toContain('Work: mine (/dev/ttys002, session s-mine) rested 720 min and is closed')
+})
+
+test('a session of no role arms its reading once it launched a session that lives, and no longer once none does', async () => {
+  const { dollar, files } = launchedWorld()
+  const timers: (() => Promise<void>)[] = []
+  dollar.clock.after = (_ms: number, run: () => Promise<void>) => { timers.push(run); return { cancel: () => undefined } }
+  const turnEnd = () => hooksOn(capture<World>(registerResting), 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  // One that launched nothing arms nothing.
+  const chain = files.get(`${DATA}/chains/ttys001.jsonl`)!
+  files.delete(`${DATA}/chains/ttys001.jsonl`)
+  await turnEnd()
+  expect(timers).toHaveLength(0)
+  files.set(`${DATA}/chains/ttys001.jsonl`, chain)
+  await turnEnd()
+  expect(timers).toHaveLength(1)
+  // The session it launched is gone: the reading runs once more and arms nothing after it.
+  files.delete(`${DATA}/store/sessions/s-mine`)
+  await timers[0]!()
+  expect(timers).toHaveLength(1)
 })
