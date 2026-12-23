@@ -89,6 +89,11 @@ type World = {
   filesFails?: string
   // The repository's E2E exemption file, as written (an object) or as raw text.
   exemption?: unknown
+  // The pull request's title and base branch as pr-gate answers them; omitted, it says neither (a stacked one is on feat-a).
+  title?: string
+  base?: string
+  // file-at-ref's answer: the file's text, or null for a failing exit.
+  fileAtRef?: string | null
   // The pull request's check plan file, as written.
   plan?: unknown
   // The pull request's Not Ready was written by this machine, as the machine's sighting of its label keeps it.
@@ -170,6 +175,8 @@ function gateOf(w: World, pull?: Pull) {
   return w.gate ?? {
     repo: 'acme/thing', pr: 12, state: 'open', draft: pull?.draft ?? w.draft ?? false, head, labels: pull?.labels ?? w.labels ?? ['Not Ready'],
     ...(w.commits === undefined ? {} : { commits: w.commits }),
+    ...(w.title === undefined ? {} : { title: w.title }),
+    ...(w.base === undefined ? {} : { base: w.base }),
     ...(w.stacked === undefined ? {} : { stacked: w.stacked, base: 'feat-a' }),
     ...(w.mergeable === undefined ? {} : { mergeable: w.mergeable }),
     ...(w.mergeable_state === undefined ? {} : { mergeable_state: w.mergeable_state }),
@@ -361,6 +368,8 @@ async function world($: Engine, on: TestOn, w: World = {}): Promise<Seen> {
       const row = { number: 12, draft: false, head: w.forgeHead ?? HEAD, base: 'main', labels: ['Not Ready'], rollup: 'SUCCESS', statuses: w.forgeStatuses }
       return { value: { exitCode: 0, stdout: JSON.stringify({ ...(w.forgeNoViewer ? {} : { viewer: 'operator' }), rows: [row], rate: { remaining: 4000 } }), stderr: '' } }
     }
+    if (stdin.command === 'file-at-ref' && w.fileAtRef === null) return { value: { exitCode: 3, stdout: '', stderr: 'error: HTTP 404' } }
+    if (stdin.command === 'file-at-ref' && w.fileAtRef !== undefined) return { value: { exitCode: 0, stdout: JSON.stringify({ content: w.fileAtRef, binary: false }), stderr: '' } }
     if (stdin.command === 'pr-files' && w.filesFails) return { value: { exitCode: 3, stdout: '', stderr: w.filesFails } }
     if (stdin.command === 'pr-files' && w.files) return { value: { exitCode: 0, stdout: JSON.stringify(w.files), stderr: '' } }
     if (stdin.command === 'pr-fingerprint') {
@@ -3318,6 +3327,144 @@ test('a failed E2E record holds a pull request of an exempted repository', async
   expect(readinessRuns(seen)).toEqual([])
 })
 
+// ---- the exemption that excuses the review too: green CI is enough ----
+
+const LANE = { ...EXEMPT, paths: ['webui/'], review: true, detail: '« la CI verte suffit pour fusionner », 2026-12-23T13:10Z' }
+const LANE_NAMED = 'Review and E2E exemption of acme/thing (paths webui/), 2026-11-13: « la CI verte suffit pour fusionner », 2026-12-23T13:10Z'
+const NORMS = Object.fromEntries([record('norms', 'pass')])
+// A pull request of the lane as pr-gate reads it: a fix, on develop.
+const SCREEN = { title: 'fix(webui): a screen', base: 'develop' }
+const INSIDE = [{ filename: 'webui/a.vue' }, { filename: 'webui/src/b.ts' }]
+const UNCOVERED = 'Review and E2E exemption of acme/thing does not cover its review: '
+
+test('a pull request whose files all lie in the paths of an exemption that excuses the review is Ready on green CI, with no record', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, exemption: LANE, files: INSIDE })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'ready' }]])
+  expect(seen.logs).toEqual(['github: acme/thing#12 Ready at 0123456: no review needed (' + LANE_NAMED + '), no E2E needed (' + LANE_NAMED + ') and green CI hold at its head.'])
+})
+
+// What the gate answers of a pull request the exemption excuses the E2E of and not the review: the review it misses, and why in one line.
+async function uncovered($: Engine, seen: Seen): Promise<string> {
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([])
+  const missing = String((await missingProbe($)).result)
+  expect(missing).toContain('review: no record at 0123456')
+  expect(missing.split('does not cover its review').length).toBeLessThanOrEqual(2)
+  return missing
+}
+
+test('a pull request with a file outside those paths owes its review, and the gate names the file beside the missing record', async ($, on) => {
+  const files = [{ filename: 'webui/a.vue' }, { filename: 'src/a.py' }, { filename: 'webui/b.vue', previous_filename: 'core/b.vue' }, { filename: 'c.py' }, { filename: 'd.py' }]
+  const seen = await world($, on, { ...SCREEN, records: NORMS, exemption: LANE, files, autoMerge: ['acme/thing'] })
+  const missing = await uncovered($, seen)
+  expect(missing).toContain('e2e: no record at 0123456')
+  expect(missing).toContain(UNCOVERED + 'outside its paths, src/a.py, core/b.vue, c.py and 1 more')
+  // The line beside the absent records is no reason of its own: the merge is observed, as with no exemption.
+  expect(await $.tool.call(gh('pr-merge', { pr: 12 }))).toEqual({ result: 'ok' })
+  expect(seen.journal).toEqual(['github.ready.held'])
+})
+
+test('with its review recorded, a pull request outside those paths gets no line about them', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, records: TWO, exemption: LANE, files: [{ filename: 'src/a.py' }], autoMerge: ['acme/thing'] })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([])
+  const missing = await missingProbe($)
+  expect(missing.result).toContain('e2e: no record at 0123456')
+  expect(missing.result).not.toContain('does not cover its review')
+})
+
+test('files that cannot be read cover nothing and name nothing', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, records: NORMS, exemption: LANE, filesFails: 'error: rate limited', autoMerge: ['acme/thing'] })
+  expect(await uncovered($, seen)).not.toContain('does not cover its review')
+})
+
+test('an exemption from E2E alone leaves the review owed, as before', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, records: NORMS, exemption: { ...LANE, review: undefined }, files: INSIDE, autoMerge: ['acme/thing'] })
+  const missing = await uncovered($, seen)
+  expect(missing).not.toContain('e2e: no record')
+  expect(missing).not.toContain('does not cover its review')
+})
+
+for (const [where, filename] of [['inside', 'webui/a.vue'], ['outside', 'src/a.py']] as const) {
+  test('a check plan stands over the exemption: the review it plans is owed, with a file ' + where + ' the paths', async ($, on) => {
+    const plan = { ...planOf({ need: 'required' }), review: { need: 'required', reason: '', max: 1 } }
+    const seen = await world($, on, { ...SCREEN, records: NORMS, exemption: LANE, files: [{ filename }], plan, autoMerge: ['acme/thing'] })
+    expect(await uncovered($, seen)).not.toContain('does not cover its review')
+  })
+}
+
+test('a failed review holds a pull request the exemption covers', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, records: Object.fromEntries([record('review', 'fail')]), exemption: LANE, files: INSIDE })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([])
+})
+
+test('an exemption that excused the review and ran out says it no longer does, beside the review it left owed', async ($, on) => {
+  mock.clock(on, { now: RECEIVED })
+  const e2e = Object.fromEntries([record('e2e', 'pass')])
+  const seen = await world($, on, { ...SCREEN, records: { ...NORMS, ...e2e }, exemption: { ...LANE, until: BEHIND }, files: INSIDE, autoMerge: ['acme/thing'] })
+  const missing = await uncovered($, seen)
+  expect(missing).toContain('Review and E2E exemption of acme/thing expired at ' + BEHIND + ': it no longer excuses the review or E2E')
+  expect(await $.tool.call(gh('pr-merge', { pr: 12 }))).toEqual({ result: 'ok' })
+})
+
+// The lane as the operator bounds it: paths and a label, both owed, and a list of what stays under review, kept by the repository.
+const LANE_LIST = '.github/lane-except.txt'
+const BOUND = { ...LANE, labels: ['screen-lane'], except_file: LANE_LIST }
+const LANE_LABELS = ['Not Ready', 'Screen-Lane']
+const EXCEPTED = '# what may delete a file\n\nwebui/src/rm/**\n'
+const listReads = (seen: Seen) => seen.runs.filter((run) => run.command === 'file-at-ref').map((run) => [run.repo, run.args])
+
+test('a labelled pull request inside the paths, none of its files on the exception list read on its base branch, is Ready on green CI', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, exemption: BOUND, files: INSIDE, labels: LANE_LABELS, fileAtRef: EXCEPTED })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'ready' }]])
+  expect(seen.logs.join('\n')).toContain('no review needed (Review and E2E exemption of acme/thing (labels screen-lane, paths webui/)')
+  // The list is the base branch's, never the head's.
+  expect(listReads(seen)[0]).toEqual(['acme/thing', { path: LANE_LIST, ref: 'develop' }])
+})
+
+test('the same pull request with a file the exception list names owes its review, the file and the list named', async ($, on) => {
+  const files = [...INSIDE, { filename: 'webui/src/rm/purge.ts' }]
+  const seen = await world($, on, { ...SCREEN, records: NORMS, exemption: BOUND, files, labels: LANE_LABELS, fileAtRef: EXCEPTED, autoMerge: ['acme/thing'] })
+  const missing = await uncovered($, seen)
+  expect(missing).toContain(UNCOVERED + 'webui/src/rm/purge.ts is in its exception list ' + LANE_LIST)
+  // E2E keeps its rule: one is enough.
+  expect(missing).not.toContain('e2e: no record')
+})
+
+test('without one of its labels the review is owed, the label named, and the exception list is not read', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, records: NORMS, exemption: BOUND, files: INSIDE, fileAtRef: EXCEPTED, autoMerge: ['acme/thing'] })
+  expect(await uncovered($, seen)).toContain(UNCOVERED + 'it carries none of its labels (screen-lane)')
+  expect(listReads(seen)).toEqual([])
+})
+
+test('a title that opens a feature owes its review', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, title: 'feat(webui): a new screen', records: NORMS, exemption: BOUND, files: INSIDE, labels: LANE_LABELS, fileAtRef: EXCEPTED, autoMerge: ['acme/thing'] })
+  expect(await uncovered($, seen)).toContain(UNCOVERED + 'its title opens a feature')
+})
+
+for (const [label, fileAtRef] of [['that cannot be read', null], ['that is empty', '# nothing yet\n'], ['whose read answers no file', undefined]] as const) {
+  test('an exception list ' + label + ' on the base branch excuses no review, and the gate says so', async ($, on) => {
+    const seen = await world($, on, { ...SCREEN, records: NORMS, exemption: BOUND, files: INSIDE, labels: LANE_LABELS, ...(fileAtRef === undefined ? {} : { fileAtRef }), autoMerge: ['acme/thing'] })
+    expect(await uncovered($, seen)).toContain(UNCOVERED + 'its exception list ' + LANE_LIST + ' cannot be read on its base branch, or is empty')
+  })
+}
+
+test('a base branch pr-gate does not name reads no exception list: the review is owed', async ($, on) => {
+  const seen = await world($, on, { title: SCREEN.title, records: NORMS, exemption: BOUND, files: INSIDE, labels: LANE_LABELS, fileAtRef: EXCEPTED, autoMerge: ['acme/thing'] })
+  expect(await uncovered($, seen)).toContain('cannot be read on its base branch')
+  expect(listReads(seen)).toEqual([])
+})
+
+test('a stacked pull request owes its review: its base holds an exception list no review read', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, stacked: true, records: { ...NORMS, ...Object.fromEntries([record('tests', 'pass', '2026-11-01T10:00:00Z', { producer: 'light-ci' })]) },
+    exemption: BOUND, files: INSIDE, labels: LANE_LABELS, fileAtRef: EXCEPTED, autoMerge: ['acme/thing'] })
+  expect(await uncovered($, seen)).toContain(UNCOVERED + 'it is stacked on feat-a, whose exception list no review read')
+  expect(listReads(seen)).toEqual([])
+})
+
 const exemptCall = (exempt: boolean, detail: string, over: Record<string, unknown> = {}) =>
   ({ tool: 'mcp__github__record', repo: 'acme/thing', exempt, detail, ...over })
 const exemptionOf = (seen: Seen) => JSON.parse(String(seen.files[EXEMPTION]))
@@ -3333,6 +3480,43 @@ test('the operator\'s quoted, dated words exempt a repository through the record
   expect(exemptionOf(seen)).toMatchObject({ exempt: false, paths: [], labels: [] })
   expect(recordRun(seen)).toBeUndefined()
   expect(Object.keys(seen.files).filter((path) => path.includes('/consents/'))).toEqual([])
+})
+
+test('the record tool writes the review an exemption excuses, and refuses it on a revocation, with no scope or as anything but a boolean', async ($, on) => {
+  const seen = await world($, on)
+  const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], review: true }))
+  expect(set.deny).toBeUndefined()
+  expect(set.result).toBe('github: acme/thing exempt from the review for its pull requests whose files all match webui/, a title that opens a feature aside;'
+    + ' from E2E for those whose files all match webui/')
+  expect(exemptionOf(seen)).toMatchObject({ exempt: true, paths: ['webui/'], review: true, detail: HIS_EXEMPTION })
+  const revoked = await $.tool.call(exemptCall(false, HIS_EXEMPTION, { review: true }))
+  expect(revoked.deny).toContain('revoked with no "review"')
+  const worded = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], review: 'yes' }))
+  expect(worded.deny).toContain('"review" is true')
+  const unbound = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { review: true }))
+  expect(unbound.deny).toContain('an exemption from the review names its scope')
+  expect(exemptionOf(seen)).toMatchObject({ exempt: true, review: true })
+  // E2E alone: `review` left out, or false, writes none.
+  await $.tool.call(exemptCall(true, HIS_EXEMPTION, { review: false }))
+  expect(exemptionOf(seen)).not.toHaveProperty('review')
+  await $.tool.call(exemptCall(false, HIS_EXEMPTION))
+  expect(exemptionOf(seen)).toMatchObject({ exempt: false })
+  expect(exemptionOf(seen)).not.toHaveProperty('review')
+})
+
+test('the record tool writes the exception list of an exemption from the review, and refuses it without the review or as no path of the repository', async ($, on) => {
+  const seen = await world($, on)
+  const alone = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], except_file: '.github/lane-except.txt' }))
+  expect(alone.deny).toContain('"except_file" goes with "review": true')
+  for (const bad of ['/etc/passwd', '../lane.txt', 'a b.txt', 7]) {
+    const out = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], review: true, except_file: bad }))
+    expect(out.deny, String(bad)).toContain('"except_file" is the path of a file in the repository')
+  }
+  expect(seen.files[EXEMPTION]).toBeUndefined()
+  const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], labels: ['screen-lane'], review: true, except_file: '.github/lane-except.txt' }))
+  expect(set.result).toBe('github: acme/thing exempt from the review for its pull requests carrying screen-lane and whose files all match webui/, a title that opens a feature aside,'
+    + ' and the files .github/lane-except.txt names on the base branch; from E2E for those carrying screen-lane or whose files all match webui/')
+  expect(exemptionOf(seen)).toMatchObject({ exempt: true, review: true, except_file: '.github/lane-except.txt', paths: ['webui/'], labels: ['screen-lane'] })
 })
 
 test('an exemption with no rule covers every pull request of the repository', async ($, on) => {

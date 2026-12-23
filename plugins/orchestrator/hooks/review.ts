@@ -348,7 +348,7 @@ async function unreviewed($: Held, call: Record<string, unknown>): Promise<{ ref
   if (await posted(head, ['pass', 'fail'])) return {}
   const heads = (await $.fs.list(records).catch((): FsEntry[] => [])).map(entry => entry.name)
   if ((await Promise.all(heads.map(sha => posted(sha, ['fail'])))).includes(true)) return { correction: true }
-  return { refusal: `No review session has posted a verdict at ${head.slice(0, 7)} of ${repo}#${String(call['pr'])}, nor a fail at another head of it: nothing written, no round counted. In the light lane (no check plan, a small diff) no verdict is due: the gate puts Ready on its green CI. Otherwise have the review session record its verdict at this head first (a pass on your word), then record yours.` }
+  return { refusal: `No review session has posted a verdict at ${head.slice(0, 7)} of ${repo}#${String(call['pr'])}, nor a fail at another head of it: nothing written, no round counted. In the light lane (no check plan, a small diff) or under the operator's exemption from the review, no verdict is due: the gate puts Ready on its green CI. Otherwise have the review session record its verdict at this head first, then record yours.` }
 }
 
 // The record tool's answer as the tool's own: its text, an error when it refused or failed.

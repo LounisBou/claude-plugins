@@ -60,9 +60,13 @@ export function planFromBody(body: string): Checks | undefined {
   return typeof checks === 'string' ? undefined : checks
 }
 
-/** An exemption as its status's body: whether it stands, its rules and its end, as compact JSON. */
+/** An exemption as its status's body: whether it stands, its rules, its end, whether it excuses the review too (`r`) and its exception list (`x`), as compact JSON. */
 export function exemptionBody(exemption: Exemption): string {
-  return JSON.stringify({ e: exemption.exempt, p: exemption.paths, l: exemption.labels, ...(exemption.until !== undefined ? { u: exemption.until } : {}) })
+  return JSON.stringify({
+    e: exemption.exempt, p: exemption.paths, l: exemption.labels,
+    ...(exemption.until !== undefined ? { u: exemption.until } : {}), ...(exemption.review ? { r: true } : {}),
+    ...(exemption.except_file !== undefined ? { x: exemption.except_file } : {}),
+  })
 }
 
 /** The exemption a status's body gives for `repo`, made at `at`, or undefined when it is none. The operator's words stay on the machine that wrote them. */
@@ -74,9 +78,10 @@ export function exemptionFromBody(body: string, repo: string, at: string, creato
     return undefined
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
-  const { e, p, l, u } = raw as Record<string, unknown>
+  const { e, p, l, u, r, x } = raw as Record<string, unknown>
   return parseExemption({
-    v: 1, repo: repo.toLowerCase(), exempt: e, paths: p, labels: l, detail: COPIED + ', posted by ' + creator, session: FORGE_SESSION, at, ...(u !== undefined ? { until: u } : {}),
+    v: 1, repo: repo.toLowerCase(), exempt: e, paths: p, labels: l, detail: COPIED + ', posted by ' + creator, session: FORGE_SESSION, at,
+    ...(u !== undefined ? { until: u } : {}), ...(r !== undefined ? { review: r } : {}), ...(x !== undefined ? { except_file: x } : {}),
   })
 }
 
