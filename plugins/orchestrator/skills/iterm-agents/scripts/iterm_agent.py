@@ -3095,15 +3095,22 @@ def audited_home(anchor, own):
     """`(home server, why)` of the orchestrator an auditor audits: the caller's own when the
     caller is its window 0, else the server whose tab or window 0 is `anchor`. No server when
     that orchestrator runs in none; `why` says what could not be read, so the place the auditor
-    gets instead is said."""
+    gets instead is said.
+
+    A caller that is itself an auditor launches the next auditor of the orchestrator it audits:
+    the home it is a window of, else the one home whose orchestrator carries its subject."""
     if anchor == own:
         try:
             pane = TmuxTerminal().lookup(own) if own and in_home_session() else None
         except SystemExit:
             return "", "this session's home cannot be read"
+        socket = os.path.basename(os.environ.get("TMUX", "").split(",")[0]) if pane else ""
+        name = (session_name_on(own) if own and not DRY_RUN else "") or ""
+        if title_role(name) == AUDIT:
+            inside = orchestrator_home(socket) if pane is not None and pane.index != "0" else ("", "")
+            return inside if inside[0] or inside[1] else (subject_home(name), "")
         if pane is None or pane.index != "0":
             return "", ""
-        socket = os.path.basename(os.environ.get("TMUX", "").split(",")[0])
     else:
         socket = home_of_tab(anchor)
         if not socket:
@@ -3111,6 +3118,20 @@ def audited_home(anchor, own):
             if why:
                 return "", why
     return orchestrator_home(socket)
+
+
+def subject_home(name):
+    """The home server whose window 0 runs the orchestrator of the subject `name` carries
+    (« Audit: x » audits « Orch: x »), when exactly one does; "" otherwise."""
+    subject = name.partition(":")[2].strip()
+    found = []
+    for socket in home_sockets():
+        panes, _ = home_panes(socket)
+        tty = next((t for index, t in panes or [] if index == "0"), "")
+        other = (session_name_on(tty) if tty else "") or ""
+        if title_role(other) == ORCH and other.partition(":")[2].strip() == subject:
+            found.append(socket)
+    return found[0] if len(found) == 1 else ""
 
 
 def successor_window(own):

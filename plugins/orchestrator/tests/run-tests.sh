@@ -3351,6 +3351,26 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "an auditor spawned from a window past 0 of a home is no window of it: the tab path" \
     "0|probe,go,make_home,open_home_tab|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHPS="$WORK/ps-aih-win.txt" aih_spawn "$(pane_of 1 pane_tty)" "$(pane_of 1 pane_id)" --auditor --title 'Audit: tm')|$(aih_bar)"
+  # An auditor that launches the next auditor itself (--auditor from an auditor's session, as one
+  # handing over outside the takeover script does) audits no home of its own: the next one opens in
+  # the home of the orchestrator it audits, the one it is a window of, else the one whose
+  # orchestrator carries its subject. Observed 2026-12-23: such a launch made a home of its own.
+  aih_reset
+  aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' >/dev/null
+  printf '%s /opt/x/host --name Orch: x\n%s /opt/x/host --name Audit: tm\n' "$AIH0" "$(pane_of 1 pane_tty)" > "$WORK/ps-aih-next.txt"
+  check "an auditor's own launch of the next auditor, from its window of the orchestrator's home, opens there, no tab asked of the app" \
+    "0|no-app|Orch: x⏎Audit: tm⏎Audit: tm⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-next.txt" aih_spawn "$(pane_of 1 pane_tty)" "$(pane_of 1 pane_id)" --auditor --of self --title 'Audit: tm')|$(aih_bar)"
+  aih_reset
+  printf '%s /opt/x/host --name Orch: x\n/dev/ttys900 /opt/x/host --name Audit: x\n' "$AIH0" > "$WORK/ps-aih-out.txt"
+  check "and from outside it, in the home of the one orchestrator of its subject" \
+    "0|no-app|Orch: x⏎Audit: x⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-out.txt" aih_spawn /dev/ttys900 '' --auditor --title 'Audit: x')|$(aih_bar)"
+  aih_reset
+  printf '%s /opt/x/host --name Orch: x\n/dev/ttys900 /opt/x/host --name Audit: other\n' "$AIH0" > "$WORK/ps-aih-none.txt"
+  check "an auditor whose subject no orchestrator carries keeps the tab path for the next one" \
+    "0|probe,go,make_home,open_home_tab|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-none.txt" aih_spawn /dev/ttys900 '' --auditor --title 'Audit: other')|$(aih_bar)"
   check "an orchestrator's home that cannot be read gives its auditor the tab and says so on stdout, exit 1" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHUNREAD=1 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' | cut -d'|' -f1)|$(grep -cx "spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV cannot be listed (refused)" "$WORK/aih.out")|$(aih_bar)"
