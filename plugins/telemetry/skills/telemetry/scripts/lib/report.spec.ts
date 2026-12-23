@@ -565,6 +565,16 @@ test('ancestry: several siblings that agree, the nearest checkout above wins ove
   const explicit = only([ended('2026-11-10', S(1), 1, { cwd: '/p/a', project: 'acme/other' }), ended('2026-11-10', S(2), 5, { cwd: '/p/gone' })], { '/p/a': 'acme/app' })
   assert.match(find(explicit, '  acme/app '), /^ {2}acme\/app +product +\$5\.00 /)
   assert.match(find(explicit, '  acme/other '), /^ {2}acme\/other +product +\$1\.00 /)
+  // An orchestrator run from its data directory names the pull requests of one repository: its spend is that repository's.
+  // Seen 2026-12-23: the tool's own orchestrator, 120 dollars of the week, was read as unattributed. One that names two stays so.
+  const pull = (session: string, repo: string, pr: number): Record<string, unknown> => ev('2026-11-10T08:00:00Z', 'tool_call', session, { target: { repo, pr } })
+  const named = only([
+    ended('2026-11-10', S(1), 4, { cwd: '/data' }), pull(S(1), 'Acme/Tool', 7), pull(S(1), 'acme/tool', 8),
+    ended('2026-11-10', S(2), 2, { cwd: '/data' }), pull(S(2), 'acme/tool', 7), pull(S(2), 'acme/app', 3),
+  ], {})
+  assert.match(find(named, '  acme/tool '), /^ {2}acme\/tool +tool +\$4\.00 /)
+  assert.match(find(named, '  unattributed'), /^ {2}unattributed +unattributed +\$2\.00 /)
+  assert.equal(find(named, '  attribution:'), '  attribution: 0 by the ancestry of a directory that names no repository, 1 by the one repository whose pull requests the session names; 1 left unattributed (1 directory names no repository, no known checkout around it)')
   const alone = only([ended('2026-11-10', S(1), 5, { cwd: '/z/gone' })], {})
   assert.equal(find(alone, '  attribution:'), '  attribution: 0 by the ancestry of a directory that names no repository; 1 left unattributed (1 directory names no repository, no known checkout around it)')
   // The nearest checkout above wins over the checkouts below a nearer directory, nested repositories included.
