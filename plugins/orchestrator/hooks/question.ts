@@ -787,7 +787,7 @@ const keepStop = ($: Held, path: string, kept: StopKept | null): Promise<void> =
 export function stopQuestion(name: string, blocks: string): AskFields {
   return {
     subject: 'Arrêt sur ton ordre',
-    context: `${name} est à l'arrêt sur ton ordre (${blocks}). Rien n'y reprend sans ton mot, et tu n'as rien tapé dans son onglet depuis ${EXCHANGE_MS / 60_000} min.`,
+    context: `${name} est à l'arrêt sur ton ordre (${blocks}). Rien n'y reprend sans ton mot dans son onglet ou ta réponse ici.`,
     ask: 'Cet ordre tient-il encore ?',
     choices: [{ letter: 'A', text: 'Non : reprends le travail.' }, { letter: 'B', text: 'Oui : reste à l\'arrêt.' }],
     recommended: null,
@@ -825,14 +825,15 @@ function armStop($: Held, ms: number): void {
 
 /**
  * A turn of the session ended on a stop on his order: asked back to him at once when his last words there (`spoke`, ms)
- * are older than the exchange or unknown, else kept to ask about when it ends. Nothing more while one asked is kept.
+ * are older than the exchange, or unknown with no time kept for it, else kept to ask about when it ends. Nothing more
+ * while one asked is kept.
  * Answers the id asked now, or null.
  */
 export async function stopDeclared($: Held, blocks: string, spoke: number | null, now: Date = new Date()): Promise<string | null> {
   const path = await stopPath($)
   const kept = await keptStop($, path)
   if (kept !== null && 'asked' in kept) return null
-  const due = spoke === null ? now.getTime() : spoke + EXCHANGE_MS
+  const due = spoke !== null ? spoke + EXCHANGE_MS : kept !== null ? kept.due : now.getTime()
   if (due <= now.getTime()) return askStop($, path, blocks, now)
   await keepStop($, path, { due, blocks })
   armStop($, due - now.getTime())
