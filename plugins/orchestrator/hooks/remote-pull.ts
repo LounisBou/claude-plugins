@@ -83,6 +83,32 @@ const OPQ_OPEN = '"status":"open"'
 // An awk program, in file order: a line is rewritten in place, so an old open one keeps its place.
 const OPQ_PICK = `{ l[NR] = $0 } END { for (i = 1; i <= NR; i++) if (i > NR - ${OPQ_LINES} || index(l[i], ${JSON.stringify(OPQ_OPEN)})) print "${OPQ_LINE}" l[i] }`
 
+// What tells that a question was written or changed on the owner's machine: a checksum of the listing
+// of its round objects, under every module root as the read finds them. A read says it first, on a
+// line headed SIG_LINE, so that it is never newer than the objects read after it.
+const SIG_LINE = '@sig '
+const SIG = /^[0-9]+ [0-9]+$/
+const SIG_FN = [
+  'sig() { for r in "$HOME"/.claude*/claude-orchestrator; do',
+  '[ -d "$r" ] || continue;',
+  'p=$(cd -P "$r" && pwd) || continue;',
+  `d=$(sed -n 's/.*"dir"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$p/data-root.json" 2>/dev/null);`,
+  '[ -n "$d" ] && p=$d;',
+  `ls -l "$p"/${ROUND_DIR}/q-*.json 2>/dev/null;`,
+  'done | cksum; };',
+].join(' ')
+// How long one wait stays on the owner's machine, read there every second, and how long its ssh may
+// take: a question asked there ends it at once, and the coordinator's machine reads the round then
+// rather than at its next PULL_EVERY_MS.
+export const WATCH_WAIT_S = 28
+const WATCH_TIMEOUT_MS = (WATCH_WAIT_S + 15) * 1000
+export const WATCH_CHANGED = 'changed'
+
+/** The wait run on the owner's machine: it ends, saying WATCH_CHANGED, once its round is no longer the one read as `sig`. */
+export function watchScript(sig: string): string {
+  return `${SIG_FN} i=0; while [ "$i" -lt ${WATCH_WAIT_S} ]; do [ "$(sig)" = ${quoted(sig)} ] || { echo ${WATCH_CHANGED}; exit 0; }; sleep 1; i=$((i+1)); done; echo same\n`
+}
+
 /*
  * The read run on the owner's machine: each module root of the user's config directories once (two
  * config directories may share one through a link), its data root where its data-root file names
@@ -92,6 +118,7 @@ const OPQ_PICK = `{ l[NR] = $0 } END { for (i = 1; i <= NR; i++) if (i > NR - ${
  * OPQ_LINE, last: an output the host cuts loses them before a round object.
  */
 export const PULL_COMMAND = [
+  `${SIG_FN} echo "${SIG_LINE}$(sig)";`,
   'seen=;',
   'for r in "$HOME"/.claude*/claude-orchestrator; do',
   '[ -d "$r" ] || continue;',
@@ -133,11 +160,16 @@ export function inboxScript(root: string, name: string, line: string, sub = INBO
 // with the root it was read under, and how many lines under a root were no object (a file being written, or no JSON).
 type Read = { root: string; object: Record<string, unknown> }
 type Left = { root: string; name: string; text: string }
-export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; shown: Read[]; workers: Read[]; entries: Read[]; lines: Left[]; opq: string[] | null; unreadable: number }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; shown: Read[]; workers: Read[]; entries: Read[]; lines: Left[]; opq: string[] | null; unreadable: number; sig: string | null }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], rows: [], shown: [], workers: [], entries: [], lines: [], opq: null, unreadable: 0 }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], shown: [], workers: [], entries: [], lines: [], opq: null, unreadable: 0, sig: null }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
+    if (root === null && line.startsWith(SIG_LINE)) {
+      const sig = line.slice(SIG_LINE.length).trim()
+      pulled.sig = SIG.test(sig) ? sig : null
+      continue
+    }
     if (line.startsWith('@root /')) {
       root = line.slice('@root '.length).trim()
       pulled.roots.push(root)
@@ -189,8 +221,8 @@ async function heldHere($: Host<'env' | 'fs'>, asked: Asked): Promise<boolean> {
 
 // The module's memory of the reads: the root each question of each machine was last read under,
 // when each machine is read next, its wait after a failure, the cause last said for it, what was
-// said once already, the owner's object each acknowledgment written into an inbox answered, and
-// whether a pull is running.
+// said once already, the owner's object each acknowledgment written into an inbox answered,
+// whether a pull is running, and the machines a wait (watchMachine) stays on.
 type Pulls = {
   roots: Map<string, Map<string, string>>
   next: Map<string, number>
@@ -199,8 +231,9 @@ type Pulls = {
   said: Set<string>
   acked: Map<string, string>
   running: boolean
+  watching: Set<string>
 }
-const pulls: Pulls = { roots: new Map(), next: new Map(), wait: new Map(), cause: new Map(), said: new Set(), acked: new Map(), running: false }
+const pulls: Pulls = { roots: new Map(), next: new Map(), wait: new Map(), cause: new Map(), said: new Set(), acked: new Map(), running: false, watching: new Set() }
 
 /** The memory forgotten, as at a module load. */
 export function forgetPulls(): void {
@@ -211,6 +244,7 @@ export function forgetPulls(): void {
   pulls.said.clear()
   pulls.acked.clear()
   pulls.running = false
+  pulls.watching.clear()
 }
 
 type Pulling = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui' | 'prompt'>
@@ -265,6 +299,26 @@ async function sayOnChange($: Host<'plugin' | 'env' | 'process'>, key: string, c
   await logLine($, 'question', text)
 }
 
+// One wait on a machine whose round was just read as `sig`, none started while one stays there: its
+// round changed, the machine is read now, whenever its next read was due, after a pull that runs.
+// A wait that ends on nothing, or fails, starts no other: the next read of the machine does.
+// Never throws.
+async function watchMachine($: Pulling, machine: string, dest: string, sig: string): Promise<void> {
+  if (pulls.watching.has(machine)) return
+  pulls.watching.add(machine)
+  const run: ProcessRunResult | null = await $.process.run(sshArgv(dest), { stdin: watchScript(sig), timeoutMs: WATCH_TIMEOUT_MS, cwd: CHILD_CWD })
+    .catch(() => null)
+  pulls.watching.delete(machine)
+  if (run === null || run.exitCode !== 0 || String(run.stdout ?? '').trim() !== WATCH_CHANGED) return
+  try {
+    for (let tries = 20; pulls.running && tries > 0; tries--) await $.clock.sleep(500)
+    pulls.next.delete(machine)
+    await pullRemoteAsked($)
+  } catch (err) {
+    await logLine($, 'question', `the round of ${machine}, changed, was not read at once: ${messageOf(err)}`).catch(() => undefined)
+  }
+}
+
 /**
  * The coordinator's reading of every remote machine's round, each machine once per PULL_EVERY_MS:
  * each object owned there and not acknowledged here, or held here with no push state, is taken as
@@ -309,6 +363,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   }
   await sayOnChange($, machine, null, `the round of ${machine} is read over ssh (${pulled.roots.length} module root${pulled.roots.length > 1 ? 's' : ''})`)
   rememberRoots(machine, pulled)
+  if (pulled.sig !== null) void watchMachine($, machine, dest, pulled.sig)
   if (pulled.opq !== null) await keepQuestions($, machine, now, null, pulled.opq)
   await keepRows($, machine, pulled.rows, pulled.shown, pulled.workers, now, pulled.unreadable === 0)
   await takeLines($, machine, dest, pulled.lines, signal)

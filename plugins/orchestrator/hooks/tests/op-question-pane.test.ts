@@ -6,7 +6,7 @@ import { expect, test } from 'claude-code/testing'
 import { drawThread, listedTables, shortAnswer, stopThread, threadWindow } from '../op-question-pane.ts'
 import { PANE_ID } from '../tabs.ts'
 import { parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
-import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS } from '../remote-pull.ts'
+import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS, WATCH_CHANGED, watchScript } from '../remote-pull.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { drawScreen } from './screen.ts'
 import { scrollTrack } from '../supervision.ts'
@@ -24,7 +24,7 @@ const question = (id: string, over: Partial<OpQuestion> = {}): OpQuestion => ({
 })
 const lines = (...entries: OpQuestion[]) => entries.map(entry => `${JSON.stringify(entry)}\n`).join('')
 
-function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout: string; stderr: string } = () => ({ exitCode: 0, stdout: '', stderr: '' })) {
+function world(files: Map<string, string>, ssh: (stdin?: string) => { exitCode: number; stdout: string; stderr: string } = () => ({ exitCode: 0, stdout: '', stderr: '' })) {
   let now = NOW
   const submitted: string[] = []
   const panes = new Set<string>()
@@ -55,11 +55,11 @@ function world(files: Map<string, string>, ssh: () => { exitCode: number; stdout
         .map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, isLink: false })),
     },
     process: {
-      run: async (argv: readonly string[]) => {
+      run: async (argv: readonly string[], options?: { stdin?: string }) => {
         if (logLineOf(argv) !== null) return { exitCode: 0, stdout: '', stderr: '' }
         const lock = lockRun(argv, files)
         if (lock !== null) return lock
-        if (argv[0] === '/usr/bin/ssh') return ssh()
+        if (argv[0] === '/usr/bin/ssh') return ssh(options?.stdin)
         if (argv[0] === 'mv') { files.set(argv.at(-1)!, files.get(argv.at(-2)!)!); files.delete(argv.at(-2)!) }
         if (argv[0] === 'rm') for (const p of argv.slice(2)) files.delete(p)
         return { exitCode: 0, stdout: '', stderr: '' }
@@ -214,6 +214,40 @@ test('the coordinator\'s pull keeps each machine\'s questions, and keeps them wi
   answer = { exitCode: 255, stdout: '', stderr: 'ssh: no route to host' }
   await pullRemoteAsked(dollar, NOW + PULL_EVERY_MS)
   expect(copy()).toEqual({ at: new Date(NOW + PULL_EVERY_MS).toISOString(), cause: 'exit 255: ssh: no route to host', lines: [line] })
+})
+
+test('a round that changed on a machine is read at once, before its period; a wait that ends on nothing reads nothing more', async () => {
+  forgetPulls()
+  const files = new Map<string, string>([[`${ROOT}/remote-machines.json`, JSON.stringify({ version: 1, machines: { far: 'far' } })]])
+  const first = JSON.stringify(question('oq-r-1'))
+  const second = JSON.stringify(question('oq-r-2'))
+  // Each read says the signature of the round it reads; the first wait ends on a change, the next on nothing.
+  let sig = '11 22'
+  const reads: string[] = []
+  const waits: string[] = []
+  const { dollar } = world(files, stdin => {
+    if (stdin === PULL_COMMAND) {
+      reads.push(sig)
+      return { exitCode: 0, stdout: `@sig ${sig}\n@root /tmp/opq-far\n@opq-read\n@opq ${reads.length === 1 ? first : second}\n`, stderr: '' }
+    }
+    waits.push(String(stdin))
+    if (waits.length > 1) return { exitCode: 0, stdout: 'same\n', stderr: '' }
+    sig = '33 44'
+    return { exitCode: 0, stdout: `${WATCH_CHANGED}\n`, stderr: '' }
+  })
+  // The wait's own pause while a pull runs, a real one here: the pull that started it ends first.
+  dollar.clock.sleep = () => new Promise(resolve => setTimeout(resolve, 1))
+  await pullRemoteAsked(dollar, NOW)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(reads).toEqual(['11 22', '33 44'])
+  expect(waits).toEqual([watchScript('11 22'), watchScript('33 44')])
+  expect(parseRemoteCopy(files.get(`${ROOT}/${OPQ_DIR}/remote/far.json`) ?? '')?.lines).toEqual([second])
+  // A read that says no signature, as an earlier release's, starts no wait.
+  forgetPulls()
+  const { dollar: plain } = world(files, stdin => { waits.push(String(stdin)); return { exitCode: 0, stdout: '@root /tmp/opq-far\n', stderr: '' } })
+  await pullRemoteAsked(plain, NOW)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(waits.slice(2)).toEqual([PULL_COMMAND])
 })
 
 test('a month of the store that cannot be read is said on a line, never drawn as an empty store', async () => {
