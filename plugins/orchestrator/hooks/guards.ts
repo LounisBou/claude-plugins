@@ -52,6 +52,7 @@ import { fileWanted } from './pr-file.ts'
 import { ownHeldKey, ownMissing, ownMissingBlock } from './own-readiness.ts'
 import { redBlock } from './red-tests.ts'
 import { readTodos } from './todo.ts'
+import { relievedInPlace } from './relief.ts'
 import { laterTodo } from './todo-format.ts'
 
 // The nouns the guards hold.
@@ -65,25 +66,14 @@ function answered(out: unknown): { isError?: unknown; deny?: unknown; isDelivere
 }
 
 export function roleLine(role: string, root = ''): string {
-  // The role answers. The
-  // auditor's brief and the coordinator's skill are spelled from a root the
-  // handler reads: a session's cwd is its own project, so a path relative to the
-  // plugin's checkout names a file the model cannot open.
+  // The role answers. The coordinator's skill is spelled from a root the handler reads: a
+  // session's cwd is its own project, so a path relative to the plugin's checkout names a file
+  // the model cannot open.
   switch (role) {
     case 'worker': return 'Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.'
-    case 'auditor': return `Succeed at the next quiet boundary, without asking: follow « Standing context » of ${auditorBrief(root)}.`
     case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
     default: return ''
   }
-}
-
-// The auditor's succession brief, openable from any cwd: the shell gate spelled
-// the checkout's absolute root for the same reason. The root the host sets for
-// the plugin is threaded in from the handler that reads it; without one the
-// spelling stays relative — the one exposure the cutover leaves standing, this
-// module the only gate to carry it.
-function auditorBrief(root: string): string {
-  return pluginFile(root, 'templates/auditor-succession-brief.md')
 }
 
 // A file of the plugin as a role line names it: under the root when one is known.
@@ -91,9 +81,9 @@ function pluginFile(root: string, path: string): string {
   return root ? `${root.replace(/\/+$/, '')}/${path}` : path
 }
 
-// An orchestrator is told nothing: the module compacts it in place at the turn's end (relief.ts).
+// An orchestrator and an auditor are told nothing: the module compacts them in place at the turn's end (relief.ts).
 export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = []): string {
-  if (!gate.tripped || role === 'orchestrator') return ''
+  if (!gate.tripped || relievedInPlace(role)) return ''
   return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${roleLine(role, root)}`
 }
 
@@ -411,11 +401,11 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       const { name, tty } = await readName($, tick.memo.transcript ?? '', sessionId)
       const role = roleOf(name)
       if (!role) return answer()                       // a session never spoken to
-      // The auditor's and the coordinator's lines name a file: the plugin's own
-      // directory makes it openable from any cwd. The module's environment
-      // carries no CLAUDE_PLUGIN_ROOT (the host sets it for hook processes
-      // only), so the root is the engine's own $.plugin.root.
-      const root = role === 'auditor' || role === 'coordinator' ? $.plugin.root : ''
+      // The coordinator's line names a file: the plugin's own directory makes it
+      // openable from any cwd. The module's environment carries no
+      // CLAUDE_PLUGIN_ROOT (the host sets it for hook processes only), so the
+      // root is the engine's own $.plugin.root.
+      const root = role === 'coordinator' ? $.plugin.root : ''
       let raw: string | null = null
       try { raw = await $.fs.read(measureFilePath(await configDir($), sessionId, await moduleDir($))) } catch { /* no file yet: unmeasured */ }
       const reading = parseMeasure(String(raw ?? ''))
@@ -446,8 +436,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           }
         }
       }
-      // Unmeasured, or an orchestrator, relieved in place with no word of the gate (relief.ts): no gate to tell.
-      if (!reading || role === 'orchestrator') return answer()
+      // Unmeasured, or an orchestrator or an auditor, relieved in place with no word of the gate (relief.ts): no gate to tell.
+      if (!reading || relievedInPlace(role)) return answer()
       const env = await gateEnv($)
       const gate = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, env)
       const announcement = gateAnnouncement(gate, role, root, setNames(env))
