@@ -16,6 +16,7 @@ import { parseRoundQuestion } from '../../../../core/round-question.ts'
 import { median, prsOf, rowLines, span, unheldFigure, waitsOf, type FellAt, type Row } from './efficiency.ts'
 import { num, record, text } from './manifest.ts'
 import { Spend } from './spend.ts'
+import type { Others } from './machines.ts'
 import { dayFiles, eventsDir } from './store.ts'
 import { readPrices, UnitCosts, type Merged } from './unitcosts.ts'
 
@@ -53,6 +54,8 @@ export interface ReportInput {
   readonly repositoryAt: (dir: string) => string | undefined
   /** This machine's name, as the export names it. */
   readonly machine?: string
+  /** The other machines' day files, as the logs repository holds them; this machine alone when absent. */
+  readonly others?: Others
 }
 
 /** The options of `report`, or what is wrong with them. */
@@ -88,6 +91,8 @@ interface Pending {
   by: string | undefined
 }
 interface Session {
+  /** The other machine it ran on; undefined for this one. */
+  machine: string | undefined
   cwd: string | undefined
   project: string | undefined
   role: string | undefined
@@ -138,8 +143,20 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
   /** The waits of the week's answered questions. */
   const answered: number[] = []
   const calls = new Map<string, Map<string, Call>>()
-  for (const name of dayFiles(eventsDir(join(input.config, 'telemetry')))) {
-    for (const line of readFileSync(join(eventsDir(join(input.config, 'telemetry')), name), 'utf8').split('\n')) {
+  /** Each other machine's last event, as an ISO instant. */
+  const reach = new Map<string, string>()
+  const store = eventsDir(join(input.config, 'telemetry'))
+  const files: { machine: string | undefined; read: () => string | undefined }[] = [
+    ...dayFiles(store).map(name => ({ machine: undefined, read: () => readFileSync(join(store, name), 'utf8') })),
+    ...(input.others?.machines ?? []).flatMap(m => m.days.map(name => ({ machine: m.machine, read: () => m.read(name) }))),
+  ]
+  for (const file of files) {
+    const body = file.read()
+    if (body === undefined) {
+      skipped.n++
+      continue
+    }
+    for (const line of body.split('\n')) {
       let e: Record<string, unknown>
       try {
         e = record(JSON.parse(line))
@@ -153,7 +170,8 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       if (kind === undefined || id === undefined || day === undefined) continue
       unit.add(e, day)
       spend.add(e, day)
-      const s = sessions.get(id) ?? { cwd: undefined, project: undefined, role: undefined, plan: undefined, planTurns: new Map<string, number>(), before: 0, upTo: undefined, peak: undefined, restarted: false, turnCost: 0, turnCosted: 0, turnUncosted: false, inside: false, tokens: 0, life: undefined, firstContext: undefined, began: false, spawned: false, seenBefore: false, live: false, targets: new Set<string>(), refused: [], summarized: undefined }
+      if (file.machine !== undefined && (text(e['ts']) ?? '') > (reach.get(file.machine) ?? '')) reach.set(file.machine, text(e['ts']) ?? '')
+      const s = sessions.get(id) ?? { machine: file.machine, cwd: undefined, project: undefined, role: undefined, plan: undefined, planTurns: new Map<string, number>(), before: 0, upTo: undefined, peak: undefined, restarted: false, turnCost: 0, turnCosted: 0, turnUncosted: false, inside: false, tokens: 0, life: undefined, firstContext: undefined, began: false, spawned: false, seenBefore: false, live: false, targets: new Set<string>(), refused: [], summarized: undefined }
       sessions.set(id, s)
       s.cwd = text(e['cwd']) ?? s.cwd
       s.project = text(e['project']) ?? s.project
@@ -223,7 +241,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       }
     }
   }
-  return { sessions, questions, turns, calls, answered, openers }
+  return { sessions, questions, turns, calls, answered, openers, reach }
 }
 
 /** What the report reads of an `api_call` event: when it began, its prompt, and what it read and wrote of the prompt cache. */
@@ -609,11 +627,19 @@ export function report(input: ReportInput): string[] {
   const priced = readPrices(priceFile)
   const unit = new UnitCosts('prices' in priced ? priced.prices : undefined, addDays(start, -1), end)
   const spend = new Spend()
-  const { sessions, questions, turns, calls, answered, openers } = gather(input, start, end, skipped, unit, spend)
+  const { sessions, questions, turns, calls, answered, openers, reach } = gather(input, start, end, skipped, unit, spend)
   const isTool = (name: string): boolean => tools.some(t => t.toLowerCase() === name.toLowerCase())
   const remotes = new Map<string, string | undefined>()
   const repositoryAt = (dir: string): string | undefined => (remotes.has(dir) ? remotes.get(dir) : remotes.set(dir, input.repositoryAt(dir)).get(dir))
   const out: string[] = [`weekly report ${start} → ${end} (Europe/Paris), tool: ${tools.join(', ') || NA('not run in a repository and no --tool')}`]
+  const here = input.machine ?? 'this one'
+  const others = input.others?.machines ?? []
+  const active = (machine: string | undefined): number => [...sessions.values()].filter(s => s.inside && s.machine === machine).length
+  if (input.others !== undefined) {
+    const read = others.map(m => `${m.machine} ${active(m.machine)} sessions (the logs repository, its events up to ${reach.has(m.machine) ? `${parisDay(Date.parse(reach.get(m.machine) ?? ''))} ${PARIS_MINUTE.format(Date.parse(reach.get(m.machine) ?? ''))}` : 'none'})`)
+    out.push(`machines: ${[`${here} ${active(undefined)} sessions (its store)`, ...read].join('; ')}${input.others.note === undefined ? '' : ` — ${input.others.note}`}`)
+    if (others.length > 0) out.push(`  read on ${here} alone, from its own files: the refusals by guard source, the dispatch rows, the round's questions and the installs (figures 5, 7, 8 and 10)`)
+  }
 
   // Spend: a session's cost in the week is its cumulative cost at the week's end less before it; a
   // resumed session whose cumulative cost restarted lower is summed from its per-turn costs, else n/a.
@@ -634,13 +660,18 @@ export function report(input: ReportInput): string[] {
   // The checkouts that exist: the directories of the kept sessions that name a repository through git.
   const checkouts = new Map<string, string>()
   for (const { s } of kept) {
-    const repo = s.cwd === undefined ? undefined : repositoryAt(s.cwd)
+    // A directory of another machine names nothing here, or another checkout.
+    const repo = s.cwd === undefined || s.machine !== undefined ? undefined : repositoryAt(s.cwd)
     if (s.cwd !== undefined && repo !== undefined) checkouts.set(s.cwd, repo)
   }
-  const unattributed = { gone: 0, ambiguous: 0, none: 0 }
+  const unattributed = { gone: 0, ambiguous: 0, none: 0, elsewhere: 0 }
   let byAncestry = 0
   const attribute = (s: Session): string | undefined => {
     if (s.project?.includes('/')) return s.project
+    if (s.machine !== undefined) {
+      unattributed.elsewhere++
+      return undefined
+    }
     if (s.cwd === undefined) {
       unattributed.none++
       return undefined
@@ -683,7 +714,7 @@ export function report(input: ReportInput): string[] {
     if (only !== undefined && more.length === 0) prCost.set(only, (prCost.get(only) ?? 0) + cost)
     else unnamed += cost
   }
-  const active = kept.length
+  const counted = kept.length
   const share = (pick: (g: { cost: number; tokens: number }) => number): string => {
     const all = [...groups.values()].reduce((n, g) => n + pick(g), 0)
     if (all === 0) return NA('none known in the week')
@@ -691,7 +722,7 @@ export function report(input: ReportInput): string[] {
     const [tool, other] = [of(isTool), of(name => name !== 'unattributed' && !isTool(name))]
     return `tool ${pct(tool, all)}, product ${pct(other, all)}, unattributed ${pct(all - tool - other, all)}`
   }
-  out.push('', `spend (cost known for ${known} of ${active} sessions; tokens are the whole-session totals of those that ended in the week)`)
+  out.push('', `spend (cost known for ${known} of ${counted} sessions; tokens are the whole-session totals of those that ended in the week)`)
   out.push(`  cost    ${share(g => g.cost)}`, `  tokens  ${share(g => g.tokens)}`)
   const spent = [...groups.values()].reduce((n, g) => n + g.cost, 0)
   const toolShare = (100 * [...groups].reduce((n, [name, g]) => n + (isTool(name) ? g.cost : 0), 0)) / spent
@@ -700,10 +731,10 @@ export function report(input: ReportInput): string[] {
   const [low, upper] = [Math.round(toolShare), Math.round(toolShare + unattributedShare)]
   const cap = `${TARGETS.toolSpendPercent} % cap (suspended)`
   const verdict = low > TARGETS.toolSpendPercent ? `above the ${cap}` : upper <= TARGETS.toolSpendPercent ? `within the ${cap}` : `the range straddles the ${cap}`
-  out.push(spent === 0 || tools.length === 0 ? `  cap     ${NA(tools.length === 0 ? 'no tool repository' : 'no cost known in the week')}` : `  cap     tool ${low} % of the week's spend (range ${low}–${upper} %: ${Math.round(unattributedShare)} % unattributed), cost known for ${known} of ${active} sessions: ${verdict}`)
-  const left = unattributed.gone + unattributed.ambiguous + unattributed.none
+  out.push(spent === 0 || tools.length === 0 ? `  cap     ${NA(tools.length === 0 ? 'no tool repository' : 'no cost known in the week')}` : `  cap     tool ${low} % of the week's spend (range ${low}–${upper} %: ${Math.round(unattributedShare)} % unattributed), cost known for ${known} of ${counted} sessions: ${verdict}`)
+  const left = unattributed.gone + unattributed.ambiguous + unattributed.none + unattributed.elsewhere
   if (left > 0 || byAncestry > 0) {
-    const why = [[unattributed.gone, 'directory names no repository, no known checkout around it'], [unattributed.ambiguous, 'directory names no repository, the checkouts around it name several'], [unattributed.none, 'no directory and no project']] as const
+    const why = [[unattributed.gone, 'directory names no repository, no known checkout around it'], [unattributed.ambiguous, 'directory names no repository, the checkouts around it name several'], [unattributed.none, 'no directory and no project'], [unattributed.elsewhere, 'ran on another machine and names no project']] as const
     out.push(`  attribution: ${byAncestry} by the ancestry of a directory that names no repository; ${left} left unattributed${left > 0 ? ` (${why.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join('; ')})` : ''}`)
   }
   if (restartedSummed + restartedUnknown > 0) out.push(`  restarted: ${restartedSummed + restartedUnknown} resumed sessions whose cumulative cost restarted lower: ${restartedSummed} summed from their per-turn costs, ${restartedUnknown} n/a`)
@@ -851,7 +882,7 @@ export function report(input: ReportInput): string[] {
   // The open rows say where they stand now: they count in the week that holds today.
   const timed = [...closedWaits, ...(end >= parisDay(input.now) ? rows.filter(r => r.closed === undefined).flatMap(waitsAt) : [])]
 
-  out.push(...spend.lines({ days, machine: input.machine ?? 'this one', roleOf: session => sessions.get(session)?.role ?? 'other' }))
+  out.push(...spend.lines({ days, machines: [here, ...others.map(m => m.machine)], roleOf: session => sessions.get(session)?.role ?? 'other' }))
   out.push(...rowLines(closedInWeek.map(l => l.row), closedWaits))
   out.push(`  operator wait: ${answered.length === 0 ? NA('no answered question of the week records its wait') : `${answered.length} answered questions, median ${span(median(answered) ?? 0)}, total ${span(answered.reduce((a, b) => a + b, 0))} (the waits of questions open at once add up)`}`)
   out.push(`  sessions idle between turns: ${idleBetweenTurns(calls, session => sessions.get(session)?.role ?? 'other', start => inWindow(parisDay(start)))}`)
