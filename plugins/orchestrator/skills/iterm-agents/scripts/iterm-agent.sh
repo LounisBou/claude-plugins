@@ -45,7 +45,9 @@
 #   iterm-agent.sh spawn --dir <path> --auditor [--of <tty> | --of self] --title "Audit: <subject>" [--model <id> --effort <level>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
 #     an auditor: immediately left of the orchestrator it audits (the caller, else the one --of
 #     names; a coordinator names it), its model and effort (the pair given, else the newest Fable at high effort),
-#     remote control on, no chain; `move` places an auditor its own launcher made without --force
+#     remote control on, no chain; `move` places an auditor its own launcher made without --force.
+#     Called by an auditor, it launches the next auditor of the orchestrator that one audits: in
+#     the home it is a window of, else the one home whose orchestrator carries its subject
 #   iterm-agent.sh spawn [--dir <path>] --coordinator-successor --title "Coord: <subject>" [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
 #     the coordinator's own successor: first place of the caller's window, its model and effort,
 #     remote control on, no chain
