@@ -7837,10 +7837,19 @@ check "a prompt that cannot be read is never taken for an empty one: refused at 
 # empty then closes; none drawn by the bound refuses, with nothing to show.
 res=$(unsent 'NOBOX,EMPTY')
 check "no prompt box, then an empty one: the close waits, then goes on, no text seen" "1|False" \
-  "$(printf '%s\n' "$res" | grep -c '^close: the prompt on /dev/ttys901 shows no prompt box (a dialog, or a host still drawing), so what it holds is not known: waiting up to 5s')|$(printf '%s\n' "$res" | tail -1)"
+  "$(printf '%s\n' "$res" | grep -c '^close: the prompt on /dev/ttys901 shows no prompt box (a dialog, a host still drawing, or a pane that is not the host'\''s), so what it holds is not known: waiting up to 5s')|$(printf '%s\n' "$res" | tail -1)"
 res=$(unsent NOBOX)
 check "no prompt box by the bound: refused, the tab kept" "1|exit=3" \
   "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the screen on /dev/ttys901 showed no prompt box for 5s .*: the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | tail -1)"
+# A tty no tab or pane sits on gives no lines at all: that was read as a screen with no box, and
+# refused under a dialog's name after the whole wait (2026-12-22).
+res=$(ipy "
+try:
+    print(ia.await_unsent('close', '/dev/ttys901', lambda: ia.prompt_text(lambda: []), bound=5, sleep=lambda s: None, clock=lambda: 0))
+except SystemExit as e:
+    print('exit=%s' % e.code)" 2>&1)
+check "a tty no tab or pane sits on is said so, never as a screen with no box: refused at once, the tab kept" "1|exit=3" \
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys901 cannot be read (no tab or pane was found on that tty), so whether it holds text .*: the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | tail -1)"
 # The refusal is one line: the module's close keeps the last line, and a successor reads it as
 # the launcher's, never the host's, so no end_session ends the tab over his text.
 res=$(unsent 'je réponds/sur deux lignes')
@@ -9785,6 +9794,13 @@ check "--discard-typed with his words closes past his text, saves it in a file n
 res=$(ORCHESTRATOR_STATE_DIR="$DT/atkill" AT_KILL="$DT/atkill/discarded-text|mon texte" PROMPT_SEQ='mon texte' cprobe close --keep-checkout --expect-title 'Agent: x' --discard-typed 'ferme quand même, 16 déc 15:02')
 check "--discard-typed saves his text before the tab is killed: the file holds it at the moment of the kill" "1" \
   "$(printf '%s\n' "$res" | grep -c '^OUT:AT-KILL:1')"
+# A paste stands in the box as a label: the file held the label alone and passed for his text.
+# What the screen does not hold is named, in the file and after its path; text read whole says nothing more.
+plain=$(printf '%s\n' "$res" | grep -c 'that file does not hold all of it')
+res=$(ORCHESTRATOR_STATE_DIR="$DT/paste" PROMPT_SEQ='voici [Pasted text #1 +28 lines] et la suite' cprobe close --keep-checkout --expect-title 'Agent: x' --discard-typed 'ferme quand même')
+saved=$(printf '%s\n' "$res" | sed -n 's/^.*it is saved in \(.*\.txt\)$/\1/p')
+check "--discard-typed names what the box showed only a label of, in the file and after its path, and only then" "0|1|1|1|1" \
+  "$plain|$(printf '%s\n' "$res" | grep -c '^OUT:closed 1 session on /dev/ttys901')|$(printf '%s\n' "$res" | grep -c 'close: that file does not hold all of it, the screen showed only a label or a placeholder of: « \[Pasted text #1 +28 lines\] »: a paste, of which the box shows a label')|$(grep -c '^Not in this file, the screen did not hold it:$' "$saved")|$(grep -c '^- « \[Pasted text #1 +28 lines\] »: a paste, of which the box shows a label$' "$saved")"
 res=$(ORCHESTRATOR_STATE_DIR="$DT" ORCHESTRATOR_INPUT_WAIT=0 PROMPT_SEQ='mon texte' cprobe close --keep-checkout --expect-title 'Agent: x')
 check "without --discard-typed the guard is unchanged: his text refuses the close" "exit=3|0" \
   "$(printf '%s\n' "$res" | head -1)|$(printf '%s\n' "$res" | grep -c '^OUT:closed')"
