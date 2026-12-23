@@ -8265,6 +8265,29 @@ def typed_input(lines):
     return None
 
 
+# What a screen that was read and shows no prompt box may be: the launcher cannot tell which.
+NO_BOX = "a dialog, a host still drawing, or a pane that is not the host's"
+# What a prompt box shows in place of text of his the screen does not hold, and what each stands
+# for: a file of discarded text names them, so that none passes for the text itself.
+NOT_ON_SCREEN = (
+    (re.compile(r"\[Pasted text #[0-9]+(?: \+[0-9]+ lines)?\]"),
+     "a paste, of which the box shows a label"),
+    (re.compile(r"\[Image #[0-9]+\]"), "an image, of which the box shows a label"),
+    (re.compile("^[\u2191\u2193] [0-9]+ more$", re.M),
+     "lines past the edge of a box taller than its room"),
+    (re.compile(re.escape(DICTATING)), "the words of a dictation in progress"),
+    (re.compile(re.escape(QUEUED)), "a message of his that waits for the turn's end"),
+    (re.compile(re.escape(STASHED)), "a draft he put aside"),
+)
+
+
+def not_on_screen(text):
+    """What `text`, a prompt box as read, holds only a label or a placeholder of: one line each,
+    the label as shown and what it stands for."""
+    return ["« %s »: %s" % (shown, what) for pattern, what in NOT_ON_SCREEN
+            for shown in dict.fromkeys(pattern.findall(text))]
+
+
 # What `screen` says under a box it drew without the host's suggestion.
 SUGGESTION_LEFT_OUT = "(the host's suggestion in this box, not typed, is left out)"
 
@@ -8297,12 +8320,15 @@ def captured(pane, socket=""):
 def prompt_text(lines_of):
     """What the operator typed in a host's prompt and has not sent, on the lines `lines_of()`
     reads: "" when nothing, None when they show no prompt box; raises, its reason said, when
-    they cannot be read."""
+    they cannot be read, or when no tab or pane was found to read (a terminal's `prompt_lines`
+    then gives none): that is no screen without a box."""
     try:
         lines = lines_of()
     except SystemExit:
         raise RuntimeError("the reading died, its reason above")
-    return typed_input(lines or [])
+    if not lines:
+        raise RuntimeError("no tab or pane was found on that tty")
+    return typed_input(lines)
 
 
 def refuse_unsent(msg, text=None):
@@ -8323,14 +8349,17 @@ def discard_typed(what, tty, read, words):
     """His explicit order to close past his unsent text: `words` are his, quoted word for word.
     Reads the prompt once; text there is copied to a file of the data root, headed by his words
     and the time, and the path is printed before the close goes on. Answers whether text was
-    saved. A prompt that holds nothing, shows no box or cannot be read saves nothing and answers
-    False: the guard (await_unsent) then runs as it does without the order."""
+    saved. What the box showed only a label or a placeholder of (not_on_screen) is named in the
+    file and after the path: its content was never read. A prompt that holds nothing, shows no
+    box or cannot be read saves nothing and answers False: the guard (await_unsent) then runs as
+    it does without the order."""
     try:
         text = read()
     except Exception:
         return False
     if not text:
         return False
+    missing = not_on_screen(text)
     now = time.gmtime()
     directory = os.path.join(DATA_DIR, "discarded-text")
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -8341,8 +8370,14 @@ def discard_typed(what, tty, read, words):
         fh.write("%s: the operator's order to close %s past the text he typed there, at %s:\n"
                  "« %s »\n\nThe text, as it stood in the prompt:\n%s\n"
                  % (what, tty, time.strftime("%Y-%m-%dT%H:%M:%SZ", now), words, text))
+        if missing:
+            fh.write("\nNot in this file, the screen did not hold it:\n%s\n"
+                     % "\n".join("- " + line for line in missing))
     print("%s: his text typed on %s and not sent is lost by his order, « %s »: it is saved in %s"
           % (what, tty, words, path), file=sys.stderr)
+    if missing:
+        print("%s: that file does not hold all of it, the screen showed only a label or a "
+              "placeholder of: %s" % (what, "; ".join(missing)), file=sys.stderr)
     sys.stderr.flush()
     return True
 
@@ -8373,9 +8408,9 @@ def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time,
         kind = "box" if text is None else "text"
         if kind not in said and not (kind == "box" and seen):
             print("%s: the prompt on %s %s: waiting up to %ds for it to be sent or cleared"
-                  % (what, tty, "shows no prompt box (a dialog, or a host still drawing), so "
-                     "what it holds is not known" if kind == "box" else
-                     "holds text the operator typed and has not sent", bound), file=sys.stderr)
+                  % (what, tty, "shows no prompt box (%s), so what it holds is not known" % NO_BOX
+                     if kind == "box" else "holds text the operator typed and has not sent",
+                     bound), file=sys.stderr)
             sys.stderr.flush()
             said.add(kind)
         if text is not None:
@@ -8383,9 +8418,9 @@ def await_unsent(what, tty, read, bound=None, sleep=time.sleep, clock=time.time,
         now = clock()
         if now >= end:
             if not seen:
-                refuse_unsent("%s: refused: the screen on %s showed no prompt box for %ds (a "
-                              "dialog, or a host that draws none), so whether it holds text the "
-                              "operator typed and has not sent is not known" % (what, tty, bound))
+                refuse_unsent("%s: refused: the screen on %s showed no prompt box for %ds (%s), "
+                              "so whether it holds text the operator typed and has not sent is "
+                              "not known" % (what, tty, bound, NO_BOX))
             refuse_unsent("%s: refused: the prompt on %s still holds text the operator typed and "
                           "has not sent, after %ds: %s. Show him his text verbatim and say it "
                           "waits in that tab" % (what, tty, bound, UNSENT_KEPT), last)
